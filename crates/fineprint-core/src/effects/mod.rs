@@ -81,24 +81,25 @@ mod tokens_tests;
 #[cfg(test)]
 mod zones_tests;
 
-pub(crate) use continuous::for_as_long_as_window;
 pub use continuous::{
     ContinuousHost, ExpiryHook, TurnEvent, execute_continuous_instruction, expiry_hook,
     hook_expires,
 };
+pub(crate) use continuous::{for_as_long_as_window, reflexive_on};
 pub(crate) use counters::announced_counters;
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
 pub(crate) use damage::announced_damage;
 pub(crate) use damage::subject_parts;
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
 pub(crate) use flow::MAX_REPEAT;
-pub(crate) use flow::ask_yes_no;
 pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
+pub(crate) use flow::{ask_yes_no, choose_word};
 pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
 #[cfg(test)]
 pub(crate) use tokens::inline_spec;
 pub use tokens::{
-    TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction, token_spec_from_vocabulary,
+    TokenEntry, TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction,
+    token_spec_from_vocabulary,
 };
 pub(crate) use tokens::{check_modifiers, copy_exceptions, inline_template};
 pub(crate) use zones::choose_evidence;
@@ -145,6 +146,8 @@ pub struct PlayPermission {
     pub granted_by: PlayerId,
 }
 
+crate::rename::rename_ids!(PlayPermission { object, source } keep { who, also_as, exile_on_graveyard, granted_by });
+
 /// A return an `EXILE_UNTIL` instruction scheduled (REQ-DSL-010; CR 610.3, CR 610.3c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExileReturn {
@@ -159,6 +162,8 @@ pub struct ExileReturn {
     /// Whether it was exiled face down.
     pub face_down: bool,
 }
+
+crate::rename::rename_ids!(ExileReturn { object, source } keep { owner, return_to, face_down });
 
 /// A static "can't" effect the host knows about (CR 101.2: the "can't" effect takes
 /// precedence).
@@ -190,6 +195,10 @@ pub trait EffectHost: InterpEnv {
     /// Notes how much life the running LOSE_LIFE instruction made players lose, for
     /// [`InterpEnv::life_lost_this_way`].
     fn record_life_lost(&mut self, _amount: i64) {}
+    /// CR 101.2, 701.23. Whether the player can't search libraries.
+    fn cant_search(&self, _player: PlayerId) -> bool {
+        false
+    }
     /// CR 122.5. Whether the destination can receive this counter
     /// before moving it. Hosts without placement restrictions allow it.
     fn can_put_counter(&self, _object: ObjectId, _kind: &str) -> bool {
@@ -248,6 +257,11 @@ pub trait EffectHost: InterpEnv {
     /// [`ChoiceError::WorkLimit`] if they would be too many (nothing changed).
     fn reserve_objects(&self, _more: usize) -> Result<(), Interrupt> {
         Ok(())
+    }
+    /// How many cards `player` draws when an instruction says `count`, once the replacements of
+    /// drawing "one or more cards" have applied to the whole instruction (CR 121.2, CR 614.11).
+    fn cards_to_draw(&mut self, _player: PlayerId, count: usize) -> usize {
+        count
     }
     /// Whether a replacement effect could apply to a draw of `player` (CR 121.6) while an
     /// instruction draws many cards, whatever its condition is now.
@@ -662,7 +676,7 @@ pub(crate) fn choose_objects<H: EffectHost>(
         candidates: ResolvedCandidates::Objects(cands.clone()),
         min: u64_of(min),
         max: u64_of(max),
-        reveal_to,
+        reveal_to: reveal_to.clone(),
         division: None,
         default: None,
         reason: ChoiceReason {
@@ -689,11 +703,36 @@ pub(crate) fn choose_objects<H: EffectHost>(
                 if out.len() < min || out.len() > max || out.iter().any(|o| !cands.contains(o)) {
                     return Err(failure("the object selection is not a valid answer"));
                 }
+                pick_shown(host, &reveal_to, &out)?;
                 Ok(out)
             }
             _ => Err(failure("expected an object selection")),
         },
     }
+}
+
+/// REQ-CORE-004, REQ-API-004. A question shows its answer to the players that `revealTo` names, so
+/// they know the picked cards from now on, also those in a hidden zone.
+fn pick_shown<H: EffectHost>(
+    host: &mut H,
+    to: &[PlayerId],
+    picked: &[ObjectId],
+) -> Result<(), Interrupt> {
+    if to.is_empty() {
+        return Ok(());
+    }
+    let zones = host.zones().clone();
+    for &id in picked {
+        if zones.is_public_info(id) != Some(false) {
+            continue;
+        }
+        for &player in to {
+            host.knowledge_mut()
+                .add_known(&zones, id, player)
+                .map_err(knowledge_err)?;
+        }
+    }
+    Ok(())
 }
 
 /// Asks the `DIVISION` choice (CR 601.2d, CR 608.2d): `total` divided among `recipients`, each

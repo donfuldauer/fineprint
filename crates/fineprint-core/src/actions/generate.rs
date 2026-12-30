@@ -159,7 +159,7 @@ fn evaluate_class(
                 .collect()
         }
         Class::Special => {
-            let registry = SpecialActionRegistry::standard();
+            let registry = SpecialActionRegistry::offered();
             let mut face_up = host.turn_face_up_candidates(player);
             face_up.sort();
             let mut others = host.special_candidates(player);

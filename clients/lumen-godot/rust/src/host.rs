@@ -8,7 +8,7 @@
 
 use crate::bot::{Bot, Difficulty};
 use fineprint_bindings::Engine;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -19,7 +19,7 @@ use std::{
 };
 
 /// Events worth a moment on stage. Anything else is folded into the next one.
-const VISIBLE: [&str; 21] = [
+const VISIBLE: [&str; 24] = [
     "ZoneChangedEvent",
     "TokenCreatedEvent",
     "SpellCastEvent",
@@ -41,13 +41,36 @@ const VISIBLE: [&str; 21] = [
     "MeldEvent",
     "FaceDownRevealedEvent",
     "ShortcutAppliedEvent",
+    "DieRolledEvent",
+    "CoinFlippedEvent",
+    "VoteCastEvent",
 ];
 const LIMIT: u64 = 100_000;
+/// Rounds of passes in a proposal. The engine drops those that the turn has no use for.
+const ROUNDS: usize = 16;
+const LONGEST_PROPOSAL: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // one switch each in the settings
 pub struct Preferences {
     pub auto_pass: bool,
     pub auto_tap: bool,
+    /// Ask for the order of cards that go to a graveyard together.
+    pub order_graveyard: bool,
+    pub stop_own_spell: bool,
+    pub stop_end_step: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            auto_pass: true,
+            auto_tap: true,
+            order_graveyard: false,
+            stop_own_spell: false,
+            stop_end_step: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -76,6 +99,7 @@ pub enum Request {
     Next,
     Answer(Value),
     Cancel,
+    PassTurn,
     Reveal,
     Concede,
     Legal(Value),
@@ -87,7 +111,7 @@ pub enum Request {
 pub enum Reply {
     Nothing,
     Flag(bool),
-    /// `{ formats: [{ id, min, max }] }`
+    /// `{ formats: [{ id, min, max }] }`, a deck check or a legality report
     Data(Value),
     Bytes(Vec<u8>),
     Frame(Box<Frame>),
@@ -133,12 +157,75 @@ pub struct Frame {
     pub casting: Option<String>,
     pub can_cancel: bool,
     pub decisions: u64,
+    /// Library cards that the pending choice is about, by object id. The view doesn't name them.
+    pub revealed: Map<String, Value>,
+    /// A payment by hand that the engine would accept: `{ answer, sources }`.
+    pub payment_preview: Option<Value>,
+    /// Chosen modes of stack objects: the place of each in its list, and the length of the list.
+    pub modes: Map<String, Value>,
+    /// The person may propose with `PassTurn` that everyone passes until the end of their turn.
+    pub can_pass_turn: bool,
+    /// The last request was a cancel, but the spell could not be taken back.
+    pub not_cancelled: bool,
+}
+
+/// Every mode list in a part of a card definition, as the ids of its modes.
+fn mode_lists<'a>(value: &'a Value, into: &mut Vec<Vec<&'a str>>) {
+    match value {
+        Value::Array(all) => all.iter().for_each(|v| mode_lists(v, into)),
+        Value::Object(o) => {
+            if let Some(Value::Array(modes)) = o.get("modes") {
+                let ids: Option<Vec<&str>> = modes.iter().map(|m| m["id"].as_str()).collect();
+                into.extend(ids.filter(|ids| !ids.is_empty()));
+            }
+            o.values().for_each(|v| mode_lists(v, into));
+        }
+        _ => {}
+    }
+}
+
+/// The first part of a definition with this id.
+fn part_of<'a>(value: &'a Value, id: &str) -> Option<&'a Value> {
+    match value {
+        Value::Array(all) => all.iter().find_map(|v| part_of(v, id)),
+        Value::Object(o) if o.get("id").and_then(Value::as_str) == Some(id) => Some(value),
+        Value::Object(o) => o.values().find_map(|v| part_of(v, id)),
+        _ => None,
+    }
+}
+
+/// Where the chosen modes stand in their list. Mode ids are opaque, and only unique within one list.
+pub(crate) fn mode_places(
+    definition: &Value,
+    ability: Option<&str>,
+    chosen: &[&str],
+) -> Vec<(usize, usize)> {
+    let part = ability.and_then(|id| part_of(definition, id));
+    let mut lists = Vec::new();
+    mode_lists(part.unwrap_or(definition), &mut lists);
+    lists.retain(|ids| chosen.iter().all(|id| ids.contains(id)));
+    let [ids] = lists.as_slice() else {
+        return Vec::new();
+    };
+    let place = |id: &&str| ids.iter().position(|x| x == id).map(|at| (at, ids.len()));
+    chosen.iter().filter_map(place).collect()
+}
+
+/// Only in the person's own turn with an empty stack, so that nobody gives up a turn or an answer
+/// by it.
+fn can_pass_turn(q: &Value, view: &Value) -> bool {
+    q["choiceType"] == "PRIORITY_ACTION"
+        && q["payload"]["canPass"] == true
+        && q["payload"]["canProposeShortcut"] == true
+        && q["chooser"].as_u64().map(seat_id).as_deref()
+            == view["turnInfo"]["activePlayerId"].as_str()
+        && list(&view["zones"]["stack"]).is_empty()
 }
 
 impl Frame {
     /// Same names and shapes as `Frame` in `clients/lumen/src/host/protocol.ts`.
     pub fn into_value(self) -> Value {
-        json!({
+        let mut out = json!({
             "seq": self.seq,
             "view": self.view,
             "events": self.events,
@@ -151,13 +238,50 @@ impl Frame {
             "casting": self.casting,
             "canCancel": self.can_cancel,
             "decisions": self.decisions,
-        })
+        });
+        // These are left out when there is nothing to say.
+        if !self.revealed.is_empty() {
+            out["revealed"] = self.revealed.into();
+        }
+        if let Some(preview) = self.payment_preview {
+            out["paymentPreview"] = preview;
+        }
+        if !self.modes.is_empty() {
+            out["modes"] = self.modes.into();
+        }
+        if self.can_pass_turn {
+            out["canPassTurn"] = json!(true);
+        }
+        if self.not_cancelled {
+            out["notCancelled"] = json!(true);
+        }
+        out
     }
 }
 
-struct Casting {
+pub(crate) struct Casting {
     object: String,
     chooser: u64,
+    pub(crate) before: Footing,
+}
+
+/// What an announced spell changes. A real take-back restores it.
+#[derive(Clone)]
+pub(crate) struct Footing {
+    stack: usize,
+    pub(crate) hand: usize,
+    pool: Value,
+}
+
+impl Footing {
+    /// From the view of the player `me`.
+    fn of(view: &Value, me: &str) -> Self {
+        Self {
+            stack: list(&view["zones"]["stack"]).len(),
+            hand: list(&view["zones"]["hands"][me]).len(),
+            pool: pool(view, me).clone(),
+        }
+    }
 }
 
 pub struct MatchHost {
@@ -172,8 +296,8 @@ pub struct MatchHost {
     seq: u64,
     decisions: u64,
     over: Value,
-    pending: Value,
-    casting: Option<Casting>,
+    pub(crate) pending: Value,
+    pub(crate) casting: Option<Casting>,
     /// Several people share this device, for the whole match.
     shared: bool,
     events: Vec<Value>,
@@ -181,6 +305,8 @@ pub struct MatchHost {
     public: Vec<Value>,
     /// Longest time that one `next` keeps looking for something to show.
     pub(crate) budget: Duration,
+    /// Cards of the database that the engine doesn't fully know, by definition id.
+    gaps: Option<Map<String, Value>>,
     /// Set when nobody waits for an answer any more.
     stop: Arc<AtomicBool>,
 }
@@ -190,6 +316,49 @@ pub(crate) fn seat_id(player: u64) -> String {
 }
 pub(crate) fn list(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
+}
+/// Mana of a player in a view.
+fn pool<'a>(view: &'a Value, seat: &str) -> &'a Value {
+    list(&view["players"])
+        .iter()
+        .find(|p| p["playerId"] == seat)
+        .map_or(&Value::Null, |p| &p["manaPool"])
+}
+/// Every object id that a part of a view names.
+fn named<'a>(value: &'a Value, out: &mut BTreeSet<&'a str>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|v| named(v, out)),
+        Value::Object(map) => {
+            out.extend(map.get("objectId").and_then(Value::as_str));
+            map.values().for_each(|v| named(v, out));
+        }
+        _ => {}
+    }
+}
+/// The mana of a locked cost as `previewAutoTap` takes it. `None` without mana or with a symbol
+/// that has no fixed amount.
+pub(crate) fn mana(cost: &str) -> Option<Value> {
+    let mut out = BTreeMap::<&str, u64>::new();
+    let mut rest = cost;
+    while let Some((_, after)) = rest.split_once('{') {
+        let (symbol, after) = after.split_once('}')?;
+        rest = after;
+        let (key, amount) = match symbol {
+            "W" => ("white", 1),
+            "U" => ("blue", 1),
+            "B" => ("black", 1),
+            "R" => ("red", 1),
+            "G" => ("green", 1),
+            "C" => ("colorless", 1),
+            "S" => ("snow", 1),
+            n if n.bytes().all(|b| b.is_ascii_digit()) => ("generic", n.parse().ok()?),
+            _ => return None,
+        };
+        let sum = out.entry(key).or_default();
+        *sum = sum.checked_add(amount)?;
+    }
+    out.retain(|_, n| *n > 0);
+    (!out.is_empty()).then(|| json!(out))
 }
 fn chooser(q: &Value) -> Result<u64, String> {
     q["chooser"]
@@ -224,10 +393,7 @@ impl MatchHost {
             bots: BTreeMap::new(),
             humans: BTreeSet::new(),
             viewer: None,
-            prefs: Preferences {
-                auto_pass: true,
-                auto_tap: true,
-            },
+            prefs: Preferences::default(),
             seed: 0,
             seq: 0,
             decisions: 0,
@@ -238,6 +404,7 @@ impl MatchHost {
             events: Vec::new(),
             public: Vec::new(),
             budget: Duration::from_millis(400),
+            gaps: None,
             stop,
         }
     }
@@ -248,19 +415,16 @@ impl MatchHost {
             Request::Load(bytes) => self.load(&bytes).map(Reply::Data),
             Request::Valid { format, decks } => self.valid(&format, &decks).map(Reply::Flag),
             Request::InspectDeck { format, deck } => {
-                let preset = self
-                    .preset(&format)?
-                    .ok_or_else(|| format!("Unknown format {format}"))?;
-                self.call("validateDeck", json!([deck, preset]))
-                    .map(Reply::Data)
+                self.inspect_deck(&format, &deck).map(Reply::Data)
             }
             Request::Create(request) => self.create(request).map(frame),
             Request::Next => self.next().map(frame),
             Request::Answer(response) => self.answer(response).map(frame),
             Request::Cancel => self.cancel().map(frame),
+            Request::PassTurn => self.pass_turn().map(frame),
             Request::Reveal => self.reveal().map(frame),
             Request::Concede => self.concede().map(frame),
-            Request::Legal(response) => self.legal(response).map(Reply::Flag),
+            Request::Legal(response) => self.legal(response).map(Reply::Data),
             Request::Preferences(prefs) => {
                 self.prefs = prefs;
                 Ok(Reply::Nothing)
@@ -304,6 +468,55 @@ impl MatchHost {
             }
         }
         Ok(true)
+    }
+
+    /// Everything the engine has to say about one deck, and what it doesn't know yet about the
+    /// cards: `{ valid, errors, warnings, gaps }`.
+    pub fn inspect_deck(&mut self, format: &str, deck: &Value) -> Result<Value, String> {
+        let preset = self
+            .preset(format)?
+            .ok_or_else(|| format!("Unknown format {format}"))?;
+        let result = self.call("validateDeck", json!([deck, preset]))?;
+        let known = match self.gaps.take() {
+            Some(known) => known,
+            // The report covers the whole database, so once is enough.
+            None => list(&self.call("getCardSupportReport", json!([]))?)
+                .iter()
+                .filter(|row| matches!(row["status"].as_str(), Some("UNSUPPORTED" | "PARTIAL")))
+                .filter_map(|row| {
+                    let gap = json!({
+                        "status": row["status"],
+                        "knownGaps": row["knownGaps"],
+                        "residue": row["residue"],
+                        "faults": row["faults"],
+                    });
+                    Some((row["cardDefId"].as_str()?.to_owned(), gap))
+                })
+                .collect(),
+        };
+        let listed = ["main", "sideboard"]
+            .into_iter()
+            .flat_map(|part| list(&deck[part]))
+            .map(|entry| &entry["cardDefId"]);
+        let issues = ["errors", "warnings"]
+            .into_iter()
+            .flat_map(|part| list(&result[part]))
+            .map(|issue| &issue["cardDefId"]);
+        let gaps: Map<_, _> = listed
+            .chain(list(&deck["commandZone"]))
+            .chain(issues)
+            .filter_map(|id| {
+                let id = id.as_str()?;
+                Some((id.to_owned(), known.get(id)?.clone()))
+            })
+            .collect();
+        self.gaps = Some(known);
+        Ok(json!({
+            "valid": result["valid"] == true,
+            "errors": result["errors"],
+            "warnings": result["warnings"],
+            "gaps": gaps,
+        }))
     }
 
     pub fn create(&mut self, request: MatchRequest) -> Result<Frame, String> {
@@ -406,6 +619,17 @@ impl MatchHost {
         )
     }
 
+    fn view(&mut self, seat: u64) -> Result<Value, String> {
+        self.call("getPlayerView", json!([self.session, seat]))
+    }
+    fn explain(&mut self, q: &Value, response: &Value) -> Result<Value, String> {
+        let action = json!({ "requestId": q["requestId"], "response": response });
+        self.call(
+            "explainLegality",
+            json!([self.session, q["chooser"], action]),
+        )
+    }
+
     fn submit(&mut self, q: &Value, response: &Value) -> Result<(), String> {
         self.decisions += 1;
         if self.decisions > LIMIT {
@@ -474,7 +698,7 @@ impl MatchHost {
     }
 
     /// Decisions that hold no choice, and passes the player asked to skip.
-    fn obvious(&mut self, q: &Value) -> Result<Option<Value>, String> {
+    pub(crate) fn obvious(&mut self, q: &Value) -> Result<Option<Value>, String> {
         let payload = &q["payload"];
         let idle = |key: &str| list(&payload[key]).iter().all(|e| list(&e[1]).is_empty());
         let kind = q["choiceType"].as_str().unwrap_or_default();
@@ -484,16 +708,35 @@ impl MatchHost {
         if kind == "DECLARE_BLOCKERS" && idle("blockers") {
             return Ok(Some(json!({ "submitBlockers": { "blocks": [] } })));
         }
+        if kind == "ORDER_CARDS"
+            && !self.prefs.order_graveyard
+            && payload["destinations"] == json!(["Graveyard"])
+        {
+            return Ok(Some(q["defaultOnTimeout"].clone()));
+        }
         if kind != "PRIORITY_ACTION" || !self.prefs.auto_pass || payload["canPass"] != true {
             return Ok(None);
         }
         let pass = Ok(Some(json!("passPriority")));
+        let seat = chooser(q)?;
+        let (me, view) = (seat_id(seat), self.view(seat)?);
+        // Passing would lose the mana.
+        if list(pool(&view, &me))
+            .iter()
+            .any(|m| m["amount"].as_u64().is_some_and(|n| n > 0))
+        {
+            return Ok(None);
+        }
+        let own = |top: &Value| top["controllerId"] == me;
+        if self.prefs.stop_own_spell && list(&view["zones"]["stack"]).first().is_some_and(own)
+            || self.prefs.stop_end_step && view["turnInfo"]["step"] == "END"
+        {
+            return Ok(None);
+        }
         let advice = self.advice(q)?;
         if matches!(advice["passWindow"].as_str(), Some("empty" | "mana")) {
             return pass;
         }
-        let view = self.call("getPlayerView", json!([self.session, q["chooser"]]))?;
-        let me = seat_id(chooser(q)?);
         // Let my own spell resolve. Anything of an opponent is worth a pause.
         if let Some(top) = list(&view["zones"]["stack"]).first() {
             return if top["controllerId"] == me {
@@ -534,14 +777,17 @@ impl MatchHost {
     pub fn answer(&mut self, response: Value) -> Result<Frame, String> {
         let q = self.mine().ok_or("No decision is waiting for you.")?;
         let seat = chooser(&q)?;
-        self.submit(&q, &response)?;
-        if let Some(cast) = response.get("initiateCast")
-            && !self.pending.is_null()
-        {
-            self.casting = Some(Casting {
+        let casting = match response.get("initiateCast") {
+            Some(cast) => Some(Casting {
                 object: format!("OBJ_{}", cast["object"]),
                 chooser: seat,
-            });
+                before: Footing::of(&self.view(seat)?, &seat_id(seat)),
+            }),
+            None => None,
+        };
+        self.submit(&q, &response)?;
+        if casting.is_some() && !self.pending.is_null() {
+            self.casting = casting;
         }
         self.settle_payment(seat)?;
         self.frame()
@@ -572,12 +818,15 @@ impl MatchHost {
 
     /// Takes back an announced spell (CR 734.1). The engine rolls back at the payment step, so
     /// open questions are answered with anything legal first. Nothing of the detour is shown.
+    /// If the spell is still there afterwards, the frame says so and shows what happened.
     pub fn cancel(&mut self) -> Result<Frame, String> {
-        let seat = self.casting.as_ref().ok_or("Nothing to cancel.")?.chooser;
+        let casting = self.casting.as_ref().ok_or("Nothing to cancel.")?;
+        let (seat, before) = (casting.chooser, casting.before.clone());
         let (shown, open) = (self.events.len(), self.public.len());
         for _ in 0..12 {
             let q = self.pending.clone();
-            if q.is_null() || q["chooser"] != seat {
+            // With priority there is nothing left to roll back, and the default would pass.
+            if q.is_null() || q["chooser"] != seat || q["choiceType"] == "PRIORITY_ACTION" {
                 break;
             }
             if q["choiceType"] == "PAY_MANA_AND_COSTS" && q["payload"]["cancellable"] == true {
@@ -597,8 +846,18 @@ impl MatchHost {
                 options.insert(0, json!({ "selectTargets": { "targets": targets } }));
             }
             if !options.iter().any(|answer| self.submit(&q, answer).is_ok()) {
-                return Err("This spell can no longer be taken back.".into());
+                break;
             }
+        }
+        let now = Footing::of(&self.view(seat)?, &seat_id(seat));
+        let priority =
+            self.pending["choiceType"] == "PRIORITY_ACTION" && self.pending["chooser"] == seat;
+        let back = (now.stack, now.hand) == (before.stack, before.hand)
+            && (priority || now.pool == before.pool);
+        if !back {
+            let mut frame = self.frame()?;
+            frame.not_cancelled = true;
+            return Ok(frame);
         }
         self.events.truncate(shown);
         self.public.truncate(open);
@@ -611,6 +870,40 @@ impl MatchHost {
         if let Some(person) = self.person() {
             self.viewer = Some(person);
         }
+        self.frame()
+    }
+
+    /// Proposes that everyone passes until the turn ends. The other players accept it or stop it
+    /// earlier.
+    pub fn pass_turn(&mut self) -> Result<Frame, String> {
+        let q = self.mine().ok_or("No decision is waiting for you.")?;
+        let seat = chooser(&q)?;
+        let view = self.view(seat)?;
+        if !can_pass_turn(&q, &view) {
+            return Err("The rest of the turn can't be passed now.".into());
+        }
+        let mut round: Vec<u64> = list(&view["players"])
+            .iter()
+            .filter(|p| p["inGame"] == true)
+            .filter_map(|p| {
+                p["playerId"]
+                    .as_str()?
+                    .strip_prefix("PLAYER_")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        let at = round.iter().position(|p| *p == seat).unwrap_or(0);
+        round.rotate_left(at);
+        let rounds = ROUNDS.min(LONGEST_PROPOSAL / round.len().max(1));
+        let sequence: Vec<_> = std::iter::repeat_n(&round, rounds)
+            .flatten()
+            .map(|p| json!({ "player": p, "response": "passPriority" }))
+            .collect();
+        let proposal = json!({ "sequence": sequence, "until": "END_OF_TURN" });
+        let step = self.call("proposeShortcut", json!([self.session, seat, proposal]))?;
+        self.decisions += 1;
+        self.accept(step)?;
         self.frame()
     }
 
@@ -632,16 +925,121 @@ impl MatchHost {
         self.frame()
     }
 
-    pub fn legal(&mut self, response: Value) -> Result<bool, String> {
-        let Some(q) = self.mine() else {
-            return Ok(false);
+    /// Dry run of an answer: `{ legal, failures, redacted, invalidChoice }`.
+    pub fn legal(&mut self, response: Value) -> Result<Value, String> {
+        let report = match self.mine() {
+            Some(q) => self.explain(&q, &response)?,
+            None => Value::Null,
         };
-        let action = json!({ "requestId": q["requestId"], "response": response });
-        let report = self.call(
-            "explainLegality",
-            json!([self.session, q["chooser"], action]),
-        )?;
-        Ok(report["legal"] == true)
+        Ok(json!({
+            "legal": report["legal"] == true,
+            "failures": list(&report["failures"]),
+            "redacted": report["redacted"] == true,
+            "invalidChoice": report["invalidChoice"] == true,
+        }))
+    }
+
+    /// Library cards that a person has to choose from or put in order. The engine lets them
+    /// look, but the view never names these objects. Everything that is not clearly such a card
+    /// stays hidden (REQ-CORE-004).
+    pub(crate) fn revealed(
+        &mut self,
+        q: &Value,
+        view: &Value,
+    ) -> Result<Map<String, Value>, String> {
+        let mut out = Map::new();
+        let order = q["choiceType"] == "ORDER_CARDS";
+        let asked = match q["choiceType"].as_str() {
+            Some("SELECT_OBJECTS_FROM_ZONE") => list(&q["payload"]["candidates"]),
+            Some("ORDER_CARDS") => list(&q["payload"]["cards"]),
+            _ => &[],
+        };
+        let mut seen = BTreeSet::new();
+        named(view, &mut seen);
+        let asked: Vec<_> = asked
+            .iter()
+            .filter_map(Value::as_u64)
+            .map(|n| format!("OBJ_{n}"))
+            .filter(|id| !seen.contains(id.as_str()))
+            .collect();
+        if asked.is_empty() {
+            return Ok(out);
+        }
+        let all = self.call("getOmniscientState", json!([self.session]))?;
+        let Some(libraries) = all["zones"]["libraries"].as_object() else {
+            return Ok(out);
+        };
+        // The same card twice may be known only once, so every use takes one copy away.
+        let mut known: BTreeMap<_, _> = libraries
+            .keys()
+            .map(|owner| {
+                let known = &view["zones"]["libraries"][owner]["knownContents"];
+                (owner, list(known).to_vec())
+            })
+            .collect();
+        for id in asked {
+            let found = libraries.iter().find_map(|(owner, cards)| {
+                let card = list(cards).iter().find(|c| c["objectId"] == id)?;
+                Some((owner, card))
+            });
+            let Some((owner, card)) = found else { continue };
+            if out.contains_key(&id) || card["status"]["faceDown"] != false {
+                continue;
+            }
+            if order {
+                let copies = known.entry(owner).or_default();
+                let Some(at) = copies
+                    .iter()
+                    .position(|k| k.is_string() && *k == card["cardDefId"])
+                else {
+                    continue;
+                };
+                copies.remove(at);
+            }
+            out.insert(id, card.clone());
+        }
+        Ok(out)
+    }
+
+    /// Taps that would pay a cost for which the engine suggests nothing itself. The person
+    /// decides; nothing here is ever sent for them (REQ-CAST-001).
+    pub(crate) fn payment_preview(&mut self, q: &Value, advice: &Value) -> Option<Value> {
+        if q["choiceType"] != "PAY_MANA_AND_COSTS" || !advice["payment"].is_null() {
+            return None;
+        }
+        let cost = mana(q["payload"]["lockedTotal"].as_str()?)?;
+        // Without a plan there is just no preview.
+        let plans = self
+            .call("previewAutoTap", json!([self.session, q["chooser"], cost]))
+            .ok()?;
+        for plan in list(&plans) {
+            let taps = list(&plan["activations"]);
+            if taps.is_empty() {
+                continue;
+            }
+            let abilities: Vec<_> = taps
+                .iter()
+                .map(|t| json!([t["source"], t["abilityId"]]))
+                .collect();
+            let answer = json!({ "payCosts": {
+                "auto_pay": q["payload"]["autoPay"],
+                "methods": [],
+                "mana_abilities": abilities,
+            } });
+            let report = self.explain(q, &answer);
+            if !report.is_ok_and(|r| r["legal"] == true) {
+                continue;
+            }
+            let mut sources = Vec::new();
+            for tap in taps {
+                let id = format!("OBJ_{}", tap["source"]);
+                if !sources.contains(&id) {
+                    sources.push(id);
+                }
+            }
+            return Some(json!({ "answer": answer, "sources": sources }));
+        }
+        None
     }
 
     pub fn replay(&self) -> Result<Vec<u8>, String> {
@@ -652,7 +1050,40 @@ impl MatchHost {
             .export("exportReplayLog", self.session)
     }
 
-    fn frame(&mut self) -> Result<Frame, String> {
+    /// What the view tells about chosen modes, as places in the lists of their cards.
+    fn modes(&mut self, view: &Value, stack: &Value) -> Result<Map<String, Value>, String> {
+        let mut out = Map::new();
+        let zones = &view["zones"];
+        for (i, entry) in list(&zones["stack"]).iter().enumerate() {
+            let told = &entry["announcement"];
+            let chosen: Vec<&str> = list(&told["modes"])
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            if chosen.is_empty() {
+                continue;
+            }
+            let source = &stack[i]["source"];
+            let card = entry["cardDefId"].as_str().or_else(|| {
+                let graves = zones["graveyards"].as_object();
+                ["battlefield", "command", "exile"]
+                    .iter()
+                    .flat_map(|zone| list(&zones[*zone]))
+                    .chain(graves.into_iter().flat_map(Map::values).flat_map(list))
+                    .find(|c| source.is_string() && c["objectId"] == *source)
+                    .and_then(|c| c["cardDefId"].as_str())
+            });
+            let Some(card) = card else { continue };
+            let definition = self.call("getCardDefinition", json!([card]))?;
+            let places = mode_places(&definition, told["abilityId"].as_str(), &chosen);
+            if let (false, Some(id)) = (places.is_empty(), entry["objectId"].as_str()) {
+                out.insert(id.into(), json!(places));
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn frame(&mut self) -> Result<Frame, String> {
         let over = !self.over.is_null();
         let q = if over {
             Value::Null
@@ -688,19 +1119,35 @@ impl MatchHost {
         self.seq += 1;
         let human = mode == Mode::Human;
         let audience = json!([self.session, self.audience()]);
+        let view = self.call("getPlayerView", audience.clone())?;
+        let advice = if human { self.advice(&q)? } else { Value::Null };
+        // Only for the person who decides and looks (REQ-CORE-004).
+        let (revealed, payment_preview) = if human {
+            (self.revealed(&q, &view)?, self.payment_preview(&q, &advice))
+        } else {
+            (Map::new(), None)
+        };
+        let can_pass_turn = human && can_pass_turn(&q, &view);
+        let stack = self.call("demoStack", audience)?;
+        let modes = self.modes(&view, &stack)?;
         Ok(Frame {
             seq: self.seq,
-            view: self.call("getPlayerView", audience.clone())?,
-            stack: self.call("demoStack", audience)?,
+            view,
+            stack,
             events,
             mode,
             chooser: q["chooser"].as_u64().map(seat_id),
-            advice: if human { self.advice(&q)? } else { Value::Null },
+            advice,
             pending: if human { q } else { Value::Null },
             over: self.over.clone(),
             casting: self.casting.as_ref().map(|c| c.object.clone()),
             can_cancel: self.casting.is_some() && human,
             decisions: self.decisions,
+            revealed,
+            payment_preview,
+            modes,
+            can_pass_turn,
+            not_cancelled: false,
         })
     }
 }

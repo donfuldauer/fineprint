@@ -284,6 +284,11 @@ pub struct ObjectEntryView {
     pub attached_to: Option<String>,
     /// The objects attached to it, `OBJ_<n>`, ascending.
     pub attachments: Vec<String>,
+    /// On the stack: the ability, the chosen modes and the targets as announced (CR 603.3c,
+    /// 700.2b). Omitted elsewhere, when nothing was announced, and for a viewer who may not know
+    /// the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announcement: Option<super::AnnouncementView>,
 }
 
 /// A card in another player's hand: an opaque per-view slot, never the engine's object id.

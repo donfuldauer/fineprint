@@ -16,6 +16,7 @@ func _build() -> void:
 	title("Choose one" if low == 1 and high == 1 else span(low, high))
 	origin()
 	var labels: Array = payload.labels
+	if ctx.mode.is_valid(): labels = range(labels.size()).map(func(i: int) -> String: return ctx.mode.call(source, payload.labels, i))
 	_repeats = payload.get("repeatsAllowed", false)
 	_split = BoxContainer.new()
 	_split.alignment = BoxContainer.ALIGNMENT_CENTER

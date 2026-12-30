@@ -1,0 +1,15 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// CR 705, 706. Several dice or coins, and coins that nobody calls. One instruction with everything
+// that reads its results: the rest of the ability. chance.rs reads the sentences one by one.
+chance_head = _{
+      "flip " ~ (number ~ " coins" | "a coin until you lose a flip" | "a coin. if " ~ ("it" | "the coin") ~ " comes up ")
+    | "roll " ~ number ~ (" d" ~ integer | " " ~ number ~ "-sided dice")
+}
+chance_action = @{ &chance_head ~ ANY+ }
+
+// CR 614.1a, 615.5. A passage about damage that is changed before it is dealt. damage_forms.rs marks
+// it in a line that has no other reading, and reads it.
+damage_passage = @{ "\u{01}" ~ (!"\u{02}" ~ ANY)+ ~ "\u{02}" }

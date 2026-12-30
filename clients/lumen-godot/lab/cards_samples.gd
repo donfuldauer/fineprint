@@ -68,5 +68,5 @@ static func make(slug: String, style := "standard", foil := false) -> CardFace:
 	face.token = face.art in TOKENS
 	face.colors = PackedStringArray(TOKENS[face.art]) if face.token else PackedStringArray(Array("WUBRG".split("")).filter(func(c: String) -> bool: return c in face.cost))
 	for word in face.type_line.get_slice(" — ", 0).to_upper().split(" "): if word not in ["LEGENDARY", "BASIC", "TOKEN"]: face.types.append(word)
-	face.land_color = LANDS.get(face.art, "")
+	if face.art in LANDS: face.land_colors = [LANDS[face.art]]
 	return face

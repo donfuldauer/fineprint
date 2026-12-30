@@ -49,6 +49,14 @@ autowrap_mode = 3
 max_lines_visible = 2
 text_overrun_behavior = 3
 
+[node name="Say" type="RichTextLabel" parent="Row/Words"]
+unique_name_in_owner = true
+theme_type_variation = &"RichHint"
+custom_minimum_size = Vector2(0, 36)
+clip_contents = true
+scroll_active = false
+visible = false
+
 [node name="To" type="Label" parent="Row/Words"]
 unique_name_in_owner = true
 theme_type_variation = &"EntryTo"

@@ -1006,7 +1006,12 @@ pub(super) fn unusable(kind: &'static str, ability: &Value, parts: &[&str]) {
         tests: vec![],
     }]);
     assert!(report.accepted.is_empty(), "{ability}");
-    assert!(report.rejected[0].reason.contains(&why), "{report:?}");
+    // CR 605.1a. The lint of an override comes first and refuses a mana ability that is none.
+    let reason = &report.rejected[0].reason;
+    assert!(
+        reason.contains(&why) || reason.starts_with("FPL-MANA-ABILITY "),
+        "{report:?}"
+    );
     assert_eq!(e.card_definition("test.maker").cloned(), before);
 }
 
@@ -1043,7 +1048,14 @@ fn req_ing_008_phrases_that_work_stay_accepted() {
         reason.contains("FLASHBACK") && reason.contains("cost"),
         "{reason}"
     );
-    let unplayable = ["INFINITY", "MAX_SPEED", "POWER_UP", "FLASHBACK"];
+    // CR 702.155b. A token without chapter abilities has no final chapter to choose up to.
+    let unplayable = [
+        "INFINITY",
+        "MAX_SPEED",
+        "POWER_UP",
+        "FLASHBACK",
+        "READ_AHEAD",
+    ];
     let mut phrases = vec!["x".to_owned(), "test ability".into(), "Flying".into()];
     let macros = super::combat::ALL_KEYWORDS.iter();
     let alone = macros.filter(|m| m.params.iter().all(|p| !p.required));
@@ -1068,7 +1080,8 @@ fn req_ing_008_phrases_that_work_stay_accepted() {
             json!([activated("held", token(&phrase))]),
         );
         assert_eq!(fault(&d), None, "{phrase}");
-        assert_eq!(registered(&d).0, SupportStatus::AutoParsed, "{phrase}");
+        let (status, faults) = registered(&d);
+        assert_eq!(status, SupportStatus::AutoParsed, "{phrase} {faults:?}");
     }
     for t in tokens {
         let kind = &t.faces[0].name;
@@ -1282,6 +1295,25 @@ fn instances(
     all.into_iter().map(instance).collect()
 }
 
+/// Keywords with an ability that the host carries out by itself, so that the check knows no such
+/// printed ability, and the reason that it gives then.
+const HOSTED: [(&str, &str); 7] = [
+    // CR 702.35a. The exile of the discarded card.
+    ("MADNESS", "DISCARDED with MODIFY_EVENT"),
+    // CR 702.37b. The counter as the permanent is turned face up.
+    ("MORPH", "TURNED_FACE_UP with MODIFY_EVENT"),
+    // CR 702.140c. The merge instead of the entry.
+    ("MUTATE", "ENTERS with INSTEAD"),
+    // CR 702.16e.
+    ("PROTECTION", "this filter of damage"),
+    // CR 702.151b. The types of an attached Equipment.
+    ("RECONFIGURE", "isn't settled before the layer"),
+    // CR 702.136a. Haste for a counter that was declined.
+    ("RIOT", "isn't settled before the layer"),
+    // CR 702.44a. The mana spent on the resolving spell.
+    ("SUNBURST", "the filter resolving"),
+];
+
 /// REQ-ING-008, REQ-DSL-014, REQ-DSL-015, CR 701, 702: nothing that a keyword or a keyword action stands
 /// for is refused, the tokens it creates from phrases, the keywords it grants and every instruction
 /// included. The exceptions are the actions whose native effect the host doesn't have.
@@ -1293,6 +1325,7 @@ fn req_dsl_014_every_expansion_passes_the_check() {
         check_inline_tokens(&d)
     };
     let mut untested = Vec::new();
+    let mut refused = Vec::new();
     for m in super::combat::ALL_KEYWORDS.iter() {
         let mut expanded = 0;
         for k in instances(m.id, m.params) {
@@ -1306,8 +1339,17 @@ fn req_dsl_014_every_expansion_passes_the_check() {
                     // The host carries out these itself, for the keyword only. A card that has
                     // such a static ability in print can't use it.
                     let own = ["REMOVE_CARD_TYPES", "ADD_ALL_CREATURE_TYPES"];
-                    let own = own.iter().any(|op| why.contains(op));
-                    assert!(fixed && own, "{k:?}: {why}");
+                    // Its condition is the time counters, which the host reads by itself.
+                    let own = own.iter().any(|op| why.contains(op))
+                        || m.id == "IMPENDING" && why.contains("isn't settled before the layer");
+                    // CR 702.64a. So does its shield, which no printed filter can describe.
+                    let shield = m.id == "ABSORB" && why.contains("this filter of damage");
+                    let hosted = HOSTED
+                        .iter()
+                        .any(|(id, part)| m.id == *id && why.contains(part));
+                    if !(fixed && own || shield || hosted) {
+                        refused.push(format!("{k:?}: {why}"));
+                    }
                 }
             }
             // The walk expands the keyword itself, printed and granted.
@@ -1320,6 +1362,7 @@ fn req_dsl_014_every_expansion_passes_the_check() {
             untested.push(m.id);
         }
     }
+    assert_eq!(refused, Vec::<String>::new());
     let mut without_native = BTreeSet::new();
     for id in crate::keywords::ACTION_MACRO_IDS {
         let m = crate::keywords::action_macro(id).expect("macro");
@@ -1417,7 +1460,7 @@ fn req_ing_007_nested_grants_are_bounded() {
 /// played with another meaning, whatever the policy says.
 #[test]
 fn req_api_005_logs_with_a_card_that_is_refused_now_do_not_load() {
-    use crate::replay::{ReplayError, ReplayLog, load_replay_log};
+    use crate::replay::{DriftEntry, ReplayError, ReplayLog, load_replay_log};
     // CR 603.3d. Neither can a cost on a mode of a triggered ability be paid.
     let costed = modal(triggered("held", json!({})), &[paid("a", 5, true)]);
     for ability in [activated("held", token("ward 2")), costed] {
@@ -1427,19 +1470,23 @@ fn req_api_005_logs_with_a_card_that_is_refused_now_do_not_load() {
             step(&mut e, id);
         }
         let mut log = e.export_replay_log(id).expect("log");
+        let kept = log.header.definition_hashes.clone();
         let pin = log.header.definition_hashes.get_mut("test.maker");
         // As the engine wrote it while the card was AUTO_PARSED.
         *pin.expect("pin") = usable.definition_hash.clone();
         let database = [usable];
         let load = |log: &ReplayLog| load_replay_log(&mut RulesEngine::new(), log, &database, None);
-        let refused = load(&log).expect_err("refused");
-        assert!(
-            matches!(
-                refused,
-                ReplayError::Malformed(_) | ReplayError::Diverged { .. }
-            ),
-            "{refused}"
-        );
+        // The engine keeps the definition as unsupported now, so it is another one.
+        let refused = load(&log).expect("a report");
+        assert!(refused.session.is_none());
+        let [DriftEntry::DefinitionChanged { card_def_id, .. }] = refused.drift.entries.as_slice()
+        else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(card_def_id, "test.maker");
+        // A log that names the kept definition plays, but not under a policy that refuses it.
+        log.header.definition_hashes = kept;
+        assert!(load(&log).expect("loads").session.is_some());
         log.header.format.card_policy.on_unsupported = PolicyAction::Reject;
         log.header.format_hash = crate::replay::format_hash(&log.header.format).expect("hash");
         let refused = load(&log).expect_err("refused");
@@ -1662,8 +1709,17 @@ fn accepted_effects() -> Vec<Value> {
 #[test]
 fn req_ing_008_modifications_that_work_stay_accepted() {
     for list in accepted_effects() {
+        // CR 613.6. A static ability that is granted in layer 6 is too late for these layers.
+        let layers = list.as_array().expect("effects").iter();
+        let early = layers.clone().any(|e| e["layer"].as_str() < Some("6"));
         for (kind, ability) in changing(&list) {
             let d = card("test.maker", kind, json!([ability]));
+            let granted = &ability["effects"][0]["modification"]["ability"];
+            if early && granted["kind"] == "STATIC" {
+                let why = fault(&d).expect("too late");
+                assert!(why.contains("granted in layer 6"), "{why}");
+                continue;
+            }
             assert_eq!(fault(&d), None, "{ability}");
             assert_eq!(registered(&d), (SupportStatus::AutoParsed, vec![]));
         }
@@ -2206,6 +2262,11 @@ pub(super) fn fault_of(held: &Value) -> Option<String> {
     fault(&card("test.maker", kind, json!([held])))
 }
 
+/// Whether `held` is refused because an EXILE_UNTIL takes an object from the stack.
+fn leaves_stack(held: &Value) -> bool {
+    fault_of(held).is_some_and(|why| why.contains("EXILE_UNTIL from STACK"))
+}
+
 /// REQ-ING-007, REQ-ING-008, REQ-DSL-010, CR 112.1, 405.1, 601.2a: no instruction puts a card onto the
 /// stack, into the ante or outside the game, whatever holds it. Registration and an override are
 /// refused with a fault that names the ability, the instruction and the zone.
@@ -2264,10 +2325,11 @@ fn req_ing_008_destinations_that_work_stay_accepted() {
         from_stack["match"]["filters"] = json!({"from":from,"to":to,"castFrom":"HAND"});
         assert_eq!(fault_of(&from_stack), None);
     }
-    // Another name than that of a zone isn't judged here.
+    // Play passes over another name than that of a zone.
     let mut named = redirects("EXILE");
     named["replaceWith"][0]["set"]["to"] = json!("SOMEWHERE");
-    assert_eq!(fault_of(&named), None);
+    let why = fault_of(&named).expect("no zone");
+    assert!(why.contains("this change isn't supported"), "{why}");
     // A spell may be exiled for good.
     let spells = json!({"zones":["STACK"]});
     let exile = json!({"op":"MOVE","objects":spells,"toZone":"EXILE"});
@@ -2485,7 +2547,8 @@ fn req_ing_007_target_slots_are_those_in_scope() {
         // Nothing declares it.
         (modal(json!([stack(1)]), go.clone(), json!([plain])), false),
     ] {
-        assert_eq!(fault_of(&held).is_some(), refused, "{held}");
+        // Another shape of these can be a fault too: slots with one number (#474).
+        assert_eq!(leaves_stack(&held), refused, "{held}");
     }
 
     // The same for a mode that is chosen on resolution, below other instructions.
@@ -2497,7 +2560,9 @@ fn req_ing_007_target_slots_are_those_in_scope() {
         for nested in nestings(&choose(json!([inner]))) {
             let mut held = activated("held", nested);
             held["targets"] = json!([outer]);
-            assert_eq!(fault_of(&held).is_some(), refused, "{held}");
+            // The targets of the mode themselves are a fault (#473), reported after this one.
+            assert!(fault_of(&held).is_some(), "{held}");
+            assert_eq!(leaves_stack(&held), refused, "{held}");
         }
     }
 
@@ -2576,7 +2641,7 @@ fn req_ing_008_nested_target_slots_are_bounded() {
         }
         let mut held = activated("held", i);
         held["targets"] = json!([slot(0, &[zone])]);
-        assert_eq!(fault_of(&held).is_some(), zone == "STACK");
+        assert_eq!(leaves_stack(&held), zone == "STACK");
     }
 }
 

@@ -22,6 +22,8 @@ signal reveal_requested
 signal exit_requested
 signal rematch_requested
 signal leave_requested
+## Save the finished match as a file. Never during one, because the file holds every hidden card.
+signal replay_requested
 
 const PLATE := preload("res://ui/hud/plate.tscn")
 const TOAST := preload("res://ui/hud/toast.tscn")
@@ -37,6 +39,9 @@ var _decision: DecisionPanel
 var _cover: UiSheet
 var _over: UiSheet
 var _last_log := -1
+var _broken: UiSheet
+## The engine has been at work for longer than a moment.
+var _thinking := false
 var _hush: Tween
 
 func _ready() -> void:
@@ -56,6 +61,7 @@ func _ready() -> void:
 	(%Items as StackColumn).hovered.connect(stack_hovered.emit)
 	(%Items as StackColumn).opened.connect(func(item: UiTypes.StackItem) -> void:
 		var notes := PackedStringArray([item.controller + " controls this"])
+		if item.text: notes.insert(0, "This ability: " + item.text)
 		if item.targets: notes.append("Targets " + ", ".join(item.targets))
 		if item.face: detail(item.face, notes))
 	_fit()
@@ -223,6 +229,8 @@ func update_state(next: UiTypes.HudState) -> void:
 	_seat_players(next)
 	(%Turn as Label).text = "Turn %d" % next.turn if next.turn > 0 else "Before turn 1"
 	(%Now as Label).text = UiWords.step_name(next.step)
+	(%Sky as Label).text = {"DAY": "Day", "NIGHT": "Night"}.get(next.day_night, "")
+	(%Sky as Control).visible = (%Sky as Label).text != ""
 	(%Track as PhaseBar).mine = next.mine
 	(%Track as PhaseBar).step = next.step
 	accessibility_description = _turn_text(next)
@@ -302,10 +310,30 @@ func _tick(rows: Array[Dictionary]) -> void:
 
 func _wait() -> void:
 	var waiting := %Waiting as Control
-	waiting.visible = _decision == null and state != null and state.status != ""
+	waiting.visible = _decision == null and (_thinking or (state != null and state.status != ""))
 	if state == null: return
-	(%Status as Label).text = state.status
+	(%Status as Label).text = "Thinking…" if _thinking else state.status
 	(%Dots as Control).visible = not state.paused
+
+## Says that the engine needs longer than usual.
+func thinking(on: bool) -> void:
+	if on == _thinking: return
+	_thinking = on
+	_wait()
+
+## A call to the engine failed. `answer` is func(again: bool): try again, or go back to the menu, which
+## is the only way without `can_retry`.
+func trouble(reason: String, answer: Callable, can_retry := true) -> void:
+	if is_instance_valid(_broken): _broken.dismiss()
+	inspect(null)
+	var sheet := AskSheet.ask(self, "The rules engine did not answer", reason, "Try again" if can_retry else "Back to menu", answer.bind(can_retry))
+	sheet.sticky = true
+	var back := sheet.get_node(^"%No") as UiButton
+	back.text = "Back to menu"
+	back.accessibility_name = "Back to menu"
+	back.pressed.connect(answer.bind(false))
+	back.visible = can_retry
+	_broken = sheet
 
 # --------------------------------------------------------------------- decisions
 
@@ -384,6 +412,7 @@ func game_over(result: UiTypes.GameOver) -> void:
 	sheet.fill(result)
 	sheet.rematch.connect(rematch_requested.emit)
 	sheet.left.connect(leave_requested.emit)
+	sheet.replay_requested.connect(replay_requested.emit)
 	_over = sheet
 	sheet.open(self)
 

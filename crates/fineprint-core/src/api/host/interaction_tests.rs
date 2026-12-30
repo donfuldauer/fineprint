@@ -3549,6 +3549,47 @@ fn req_cast_001_target_count_tracks_x() {
     }
 }
 
+/// REQ-CAST-001, REQ-DSL-005. CR 107.3i, 601.2c. A number of targets that the text defines is
+/// counted as the targets are chosen, needs no announced X, and never goes below zero.
+#[test]
+fn req_dsl_005_target_count_follows_a_defined_value() {
+    use crate::casting::{CastKind, CastRequest, CastState, CostChoice};
+    let (mut w, _) = world(2, 1);
+    own_turn(&mut w);
+    let object = GameStartHost::hand(&w, P1)[0];
+    let hand = i64::try_from(GameStartHost::hand(&w, P1).len()).unwrap();
+    let count = json!({"COUNT":{"zones":["HAND"],"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}}});
+    for (less, expected) in [(0, hand), (hand - 1, 1), (hand + 4, 0)] {
+        let value = json!({"MATH":{"op":"SUB","lhs":count,"rhs":{"LITERAL":less}}});
+        let f = face_mut(&mut w, object);
+        f.card_types = vec!["Sorcery".into()];
+        f.abilities = serde_json::from_value(json!([{
+            "kind":"SPELL","abilityId":"targets",
+            "targets":[{"slot":0,"selector":{"zones":["BATTLEFIELD"]},"min":0,"max":4294967295u32,
+                "xBound":{"upTo":value}}],
+            "effect":[{"op":"TAP_OR_UNTAP","action":"UNTAP","objects":{"ref":"TARGET","slot":0}}]
+        }]))
+        .unwrap();
+        let req = CastRequest {
+            caster: P1,
+            object,
+            kind: CastKind::Spell {
+                face_index: 0,
+                cast_mode: "NORMAL".into(),
+            },
+        };
+        let specs = CastState::target_slots(&w, &req, &[], &CostChoice::default());
+        assert_eq!(
+            (specs[0].min, specs[0].max),
+            (0, u64::try_from(expected).unwrap())
+        );
+        assert!(matches!(
+            w.announce_at(&req, None),
+            super::resolve::Announce::Legal(_)
+        ));
+    }
+}
+
 /// REQ-CAST-001, REQ-DSL-010. A free price applies only to the
 /// permission that granted it, including its player and time window.
 #[test]

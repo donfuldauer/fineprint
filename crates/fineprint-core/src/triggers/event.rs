@@ -30,6 +30,20 @@ pub enum EventField {
     Value(FilterValue),
 }
 
+impl crate::rename::Rename for EventField {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Object(a) => {
+                a.rename(to);
+            }
+            Self::Objects(a) => {
+                a.rename(to);
+            }
+            Self::Player(_) | Self::Value(_) => (),
+        }
+    }
+}
+
 impl CanonicalEncode for EventField {
     /// `Object` 0, `Player` 1, `Value` 2 or `Objects` 3, then the value.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
@@ -70,6 +84,8 @@ pub struct TriggerEvent {
     /// Named event fields for `filters` and `bind`.
     pub fields: BTreeMap<String, EventField>,
 }
+
+crate::rename::rename_ids!(TriggerEvent { subject_pre, subject_post, fields } keep { kinds, subject_player });
 
 impl TriggerEvent {
     /// An occurrence of `kinds` with no subject and no field.

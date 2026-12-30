@@ -32,6 +32,12 @@ pub(super) struct Digital {
     replaced: Arc<BTreeMap<String, String>>,
 }
 
+impl crate::rename::Rename for Edit {
+    fn rename(&mut self, _: &mut dyn crate::rename::Names) {}
+}
+
+crate::rename::rename_ids!(Digital { base, edits, changed, specialized } keep { replaced });
+
 impl Digital {
     /// What a restarted game keeps: only the note of the replaced definitions.
     pub(super) fn restarted(&self) -> Digital {

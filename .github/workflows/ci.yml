@@ -156,7 +156,13 @@ jobs:
         shell: bash
         run: |
           cargo build --locked -p fineprint-ffi
-          cargo run --locked -p fineprint-ffi --example ffi_vectors -- target/debug/ffi-vectors.tsv
+          cargo build --locked -p fineprint-ffi --example ffi_vectors
+          # Linux runs it with the 1 MiB main thread of Windows, so that a stack overflow shows
+          # on every system.
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            ulimit -s 1024
+          fi
+          target/debug/examples/ffi_vectors target/debug/ffi-vectors.tsv
       - name: Compile and run the C caller under ASan on Linux and natively on macOS
         if: runner.os != 'Windows'
         shell: bash
@@ -267,7 +273,7 @@ jobs:
     # Unoptimised suite runs took up to 56 minutes under coverage and 61 on Windows
     # (docs/DECISIONS.md "#414 — CI job limits"). target/ is not cached, so every run compiles
     # the dependencies and the workspace.
-    timeout-minutes: 90
+    timeout-minutes: 150
     # Overrides the workflow's line-tables-only for this job only (jobs that cache target/ would
     # rebuild it on every run: a cache saved under an existing key is not replaced). Debug info
     # was about 85 of the 115 MB of each of some 510 test binaries. Panic messages keep file and
@@ -464,7 +470,7 @@ jobs:
     name: differential (ubuntu-latest)
     needs: changes
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     # Test time is mostly engine CPU time, so build with opt-level 1 and no debug info; debug
     # assertions and overflow checks stay on. Set for the whole job so that the suite and both
     # scenario steps share one build (docs/DECISIONS.md "#430 — A faster differential job").
@@ -704,7 +710,7 @@ jobs:
     name: golden-native (${{ matrix.os }})
     needs: golden-corpus
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -840,7 +846,12 @@ jobs:
           mkdir -p bindings/dotnet/native/${{ matrix.rid }}
           cp target/release/${{ matrix.lib }} bindings/dotnet/native/${{ matrix.rid }}/
       - name: Exercise native API and enforce managed coverage
-        run: dotnet test bindings/dotnet/FinePrint.Tests -c Release -p:CollectCoverage=true -p:Threshold=75 -p:ThresholdType=line
+        # The collector writes its hits before the test host exits, unlike coverlet's
+        # MSBuild integration (#472). It has no threshold, so the script checks the report.
+        shell: bash
+        run: |
+          dotnet test bindings/dotnet/FinePrint.Tests -c Release --collect "XPlat Code Coverage" --results-directory target/dotnet-coverage
+          python scripts/dotnet_coverage.py target/dotnet-coverage FinePrint.Core 75
       - uses: actions/upload-artifact@v4.6.2
         with:
           name: dotnet-runtime-${{ matrix.rid }}
@@ -948,7 +959,7 @@ jobs:
     name: cli-demo (${{ matrix.os }})
     needs: changes
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -968,7 +979,7 @@ jobs:
     name: c-demo (${{ matrix.os }})
     needs: changes
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

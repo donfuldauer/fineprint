@@ -57,6 +57,20 @@ impl ColorGrant {
 /// The caller already checked name references in the original token
 /// stream. Inside the quotes "this creature" refers to the new source.
 /// A granted ability has a fresh identity and its own targets and costs.
+/// An ability quoted inside a quoted ability is printed in single quotes. The apostrophes of
+/// possessives stay: only the pair around the last sentence is a quotation.
+fn inner_quote(text: &str) -> Option<String> {
+    let (at, mark) = text
+        .find(" with '")
+        .map(|at| (at + 6, "'"))
+        .or_else(|| text.find(" with \u{2018}").map(|at| (at + 6, "\u{2019}")))?;
+    let (head, rest) = text.split_at(at);
+    let mut body = rest.chars();
+    body.next();
+    let (body, tail) = body.as_str().rsplit_once(mark)?;
+    (matches!(tail, "" | ".") && !body.contains(mark)).then(|| format!("{head}\"{body}\"{tail}"))
+}
+
 pub(super) fn quoted(
     vocab: &RulesVocabulary,
     id: &str,
@@ -67,6 +81,8 @@ pub(super) fn quoted(
     if text.contains('"') {
         return None;
     }
+    let inner = inner_quote(text);
+    let text = inner.as_deref().unwrap_or(text);
     // CR 603.2. Each independently matching event is its own listener.
     // Shared trigger limits require a common key and cannot be split.
     if let Some((clause, body)) = text.split_once(", ")
@@ -517,6 +533,11 @@ impl Targets {
             match clause.as_rule() {
                 Rule::duration if duration.is_none() => duration = Some(modal::duration(clause)?),
                 Rule::still_type if became => (),
+                Rule::quantity_base => effects.push(part(
+                    &subject,
+                    "7b",
+                    json!({"op":"SET_BASE_PT","power":"X","toughness":"X"}),
+                )),
                 Rule::set_stats => effects.push(pt(&subject, clause.as_str())?),
                 Rule::single_stat => effects.push(super::statics::single_stat(&subject, clause)?),
                 Rule::strip_abilities => {

@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { Answer, ChoiceAdvice, Deck, DemoStackEntry, GameOver, PendingChoice, View } from "@fineprint/wasm";
+import type { Answer, CardView, ChoiceAdvice, Deck, DemoStackEntry, GameOver, PendingChoice, View } from "@fineprint/wasm";
 import type { Difficulty } from "../ui/contract";
 
 export type DomainEvent = Record<string, unknown> & { type: string };
@@ -27,20 +27,62 @@ export interface Frame {
   casting: string | null;
   canCancel: boolean;
   decisions: number;
+  /** Library cards this decision lets the viewer look at, by object id. Left out when there are none. */
+  revealed?: Record<string, CardView>;
+  /** Taps that would pay the cost, when the engine proposes no payment itself. Never sent by itself. */
+  paymentPreview?: PaymentPreview;
+  /**
+   * Chosen modes of the stack objects whose announcement the view tells: the place of each in its
+   * list, from 0, and the length of that list. Left out when there are none.
+   */
+  modes?: Record<string, [number, number][]>;
+  /** The viewer may propose that everyone passes until the end of their turn, with passTurn(). */
+  canPassTurn?: true;
+  /** The last cancel() could not take the action back. */
+  notCancelled?: true;
+}
+export interface PaymentPreview {
+  answer: Answer;
+  /** Permanents that would be tapped, in order. */
+  sources: string[];
+}
+/** What the engine says about an answer before it is given. */
+export interface Verdict {
+  legal: boolean;
+  /** The engine's own reasons. */
+  failures: ({ kind: string } & Record<string, unknown>)[];
+  /** Something the player may not see also counts. */
+  redacted: boolean;
+  invalidChoice: boolean;
 }
 export interface HostFormat { id: string; min: number; max: number }
-export interface Preferences { autoPass: boolean; autoTap: boolean }
+export interface Preferences {
+  autoPass: boolean;
+  autoTap: boolean;
+  /** Ask for the order of cards that go to a graveyard together. */
+  orderGraveyard: boolean;
+  /** No automatic pass while the player's own spell or ability is on top of the stack. */
+  stopOwnSpell: boolean;
+  /** No automatic pass in the end step. */
+  stopEndStep: boolean;
+}
 export interface MatchRequest {
   format: string;
   seed: bigint;
   decks: Deck[];
   seats: { human: boolean; difficulty: Difficulty }[];
-  preferences: Preferences;
+  preferences: Partial<Preferences>;
 }
+/** One finding of the engine's deck check, word for word. */
+export interface DeckIssue { code: string; severity: string; cardDefId: string | null; message: string }
+/** What the engine cannot do yet for one card. */
+export interface CardGaps { status: string; knownGaps: string[]; residue: Record<string, unknown>[]; faults: string[] }
 export interface DeckCheck {
   valid: boolean;
-  errors: string[];
-  warnings: string[];
+  errors: DeckIssue[];
+  warnings: DeckIssue[];
+  /** By card id: cards of the deck with incomplete support. */
+  gaps: Record<string, CardGaps>;
 }
 export interface HostApi {
   checkDeck(format: string, deck: Deck): DeckCheck;
@@ -51,10 +93,13 @@ export interface HostApi {
   next(): Frame;
   answer(response: Answer): Frame;
   cancel(): Frame;
+  /** Proposes that everyone passes until the turn ends. The other players accept it or stop it earlier. */
+  passTurn(): Frame;
   reveal(): Frame;
   concede(): Frame;
-  legal(response: Answer): boolean;
-  preferences(p: Preferences): void;
+  legal(response: Answer): Verdict;
+  /** A missing key counts as its default. */
+  preferences(p: Partial<Preferences>): void;
   replay(): Uint8Array;
 }
 export type Call = { [K in keyof HostApi]: { id: number; method: K; args: Parameters<HostApi[K]> } }[keyof HostApi];

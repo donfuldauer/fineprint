@@ -6,6 +6,9 @@ import type { Call, Frame, HostApi, Reply } from "./protocol";
 
 const text = (e: unknown) => String(e instanceof Error ? e.message : e);
 
+/** These calls change nothing in the match. */
+const QUIET = new Set<keyof HostApi>(["legal", "preferences", "checkDeck", "valid", "replay"]);
+
 /**
  * Answers the page's calls. While the page animates one moment, the next one is already played,
  * unless a person has to answer. The page still receives every moment once and in order.
@@ -28,8 +31,7 @@ export class Ahead {
     if (value && typeof value === "object" && "mode" in value && value.mode === "auto") this.stop = this.later(() => this.play());
   }
   private run(method: keyof HostApi, args: unknown[]): unknown {
-    // These calls change nothing in the match.
-    if (method !== "legal" && method !== "preferences" && method !== "checkDeck" && method !== "valid") {
+    if (!QUIET.has(method)) {
       // This call moves the match itself. A moment planned before it would repeat an old one.
       this.stop?.();
       this.stop = null;

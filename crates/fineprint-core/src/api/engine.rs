@@ -29,7 +29,8 @@ use super::types::{
 };
 use super::wire::{AnswerWire, FORMAT_VERSION, MAGIC, SessionWire, TerminalWire};
 use crate::choice::{
-    ChoiceError, ChoiceResponse, ChoiceSession, ChoiceType, PendingChoiceRequest, RequestId, Status,
+    ChoiceError, ChoiceResponse, ChoiceSession, ChoiceType, PendingChoiceRequest, RequestId,
+    ShortcutUntil, Status,
 };
 use crate::events::{EventState, ExecutedEvent};
 use crate::format::{
@@ -215,6 +216,28 @@ pub trait IRulesEngine {
         sequence: Vec<(PlayerId, ChoiceResponse)>,
     ) -> Result<StepResult, ApiError>;
 
+    /// As [`IRulesEngine::propose_shortcut`], but the agreed play goes no further than `until`
+    /// (CR 733.2a). The sequence has only passes, starting with the caller's, in the order in which
+    /// the players would get priority. With [`ShortcutUntil::EndOfTurn`] play stops when the turn
+    /// ends, however many passes are left, and as soon as the stack has a new object that another
+    /// player than the caller controls. It also stops where any shortcut does. An engine without
+    /// support refuses.
+    ///
+    /// # Errors
+    /// As for [`IRulesEngine::propose_shortcut`], and a sequence with something else than passes.
+    fn propose_shortcut_until(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+        until: ShortcutUntil,
+    ) -> Result<StepResult, ApiError> {
+        let _ = (session, player, sequence, until);
+        Err(ApiError::Internal(
+            "engine does not implement shortcuts until a point in time".into(),
+        ))
+    }
+
     /// `setPlayerYields`: stores `player`'s yield settings. A client convenience: in this
     /// version it does not change the engine's behaviour, and every pass is still a recorded
     /// answer.
@@ -245,9 +268,8 @@ pub trait IRulesEngine {
     ///
     /// The save of a determinized fork refers to the sample in this engine by a key, which has no
     /// more of the abilities on the stack than the checkpoint (CR-098, REQ-API-004). It names the
-    /// players for whom the fork was sampled. Two forks for the same players can share a key and
-    /// still go on differently. The engine then opens the later one from the saves of both, or
-    /// refuses a save whose recorded state doesn't fit.
+    /// players for whom the fork was sampled. If a fork would have the key of an earlier one that
+    /// goes on differently, it gets a key of its own, so each save opens the game it was made of.
     ///
     /// # Errors
     /// [`ApiError::UnknownSession`], [`ApiError::Internal`].
@@ -319,7 +341,9 @@ pub trait IRulesEngine {
     /// For VERIFIED cards or client overrides, first register the matching
     /// compiled database with its evidence or reproduce the original verification
     /// via `register_card_overrides`. Pass the exact registered definitions,
-    /// including provenance. Matching replay hashes alone cannot establish trust.
+    /// including provenance. One whose registration trial failed is compared as the
+    /// engine keeps it, so the definition that was submitted then will do. Matching
+    /// replay hashes alone cannot establish trust.
     ///
     /// # Errors
     /// Rejects malformed logs, bad indices, rejected actions and divergent hashes.
@@ -359,6 +383,7 @@ enum Terminal {
 type Chunk = ChoiceSession<World, (), Procedure>;
 
 /// A game around the current one (CR 730.1a).
+#[derive(Debug)]
 struct Parent {
     chunk: Chunk,
     /// Its match checkpoint as the child started (CR-098). It doesn't change until the child ends.
@@ -395,6 +420,9 @@ struct Journal {
 /// One match.
 struct Session {
     parents: Vec<Parent>,
+    /// The parents as they were before the first change of the session. The first tick was
+    /// recorded before a determinized fork has its parents.
+    opened_in: Option<Vec<Arc<Parent>>>,
     root: Option<Arc<fork::Root>>,
     sandbox: crate::sandbox::SandboxMode<Arc<World>>,
     edits: Vec<(usize, String)>,
@@ -680,18 +708,16 @@ impl Session {
                 world.play.sticker_sheets.insert(owner, sheets);
             }
             world.register_companions(owner, deck).map_err(internal)?;
-            // CR 701.48a. Retain one private slot per copy, without advancing
+            // CR 400.11a. Retain one private slot per copy, without advancing
             // the public card sequence by a secret number of candidates.
             if World::lessons_allowed(&origin.format) {
                 let mut lessons = Vec::new();
                 for entry in &deck.sideboard {
-                    if origin.cards.get(&entry.card_def_id).is_some_and(|def| {
-                        !crate::format::persona_intrigue::supplementary(def)
-                            && def
-                                .faces
-                                .first()
-                                .is_some_and(|face| face.subtypes.iter().any(|s| s == "Lesson"))
-                    }) {
+                    if origin
+                        .cards
+                        .get(&entry.card_def_id)
+                        .is_some_and(|def| !crate::format::persona_intrigue::supplementary(def))
+                    {
                         lessons.extend(std::iter::repeat_n(
                             entry.card_def_id.clone(),
                             entry.count as usize,
@@ -722,6 +748,7 @@ impl Session {
             .map_err(internal)?;
         let mut session = Session {
             parents: Vec::new(),
+            opened_in: None,
             root,
             sandbox: crate::sandbox::SandboxMode::with_default_capacity(),
             edits: Vec::new(),
@@ -761,6 +788,8 @@ impl Session {
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
+        self.opened_in
+            .get_or_insert_with(|| sandbox::share(&self.parents));
         let saved = Saved {
             parents: self.parents.iter().map(Parent::snapshot).collect(),
             chunk: self.chunk.as_ref().map(Chunk::snapshot),
@@ -929,6 +958,7 @@ impl Session {
         .with_priority(self.pending())
         .with_planar(w.play.variants.planar())
         .with_stack(w.stack_entries())
+        .with_announced(&w.play.announced)
         .with_command_state(&w.play.command.damage, w.command_leaders())
         .with_control(&w.play.control)
         .with_events(&w.events)
@@ -1696,13 +1726,14 @@ impl RulesEngine {
             Session::open(origin).map_err(|e| e.to_string())?
         };
         let restore_proposal = |session: &mut Session, proposal: super::wire::ShortcutWire| {
+            let until = proposal.until;
             let sequence = proposal
                 .sequence
                 .into_iter()
                 .map(|(p, a)| (PlayerId::new(p), ChoiceResponse::from(a)))
                 .collect::<Vec<_>>();
             session
-                .propose(PlayerId::new(proposal.player), &sequence)
+                .propose(PlayerId::new(proposal.player), &sequence, until)
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         };
@@ -1794,12 +1825,38 @@ impl RulesEngine {
 
 #[path = "sandbox.rs"]
 mod sandbox;
+pub(crate) use sandbox::Resume;
 
 #[path = "fork.rs"]
 mod fork;
 pub use fork::ForkOptions;
 
 impl RulesEngine {
+    /// Whether this registered definition is a dungeon.
+    pub(crate) fn is_dungeon(&self, id: &str) -> bool {
+        let def = self.cards.get(id);
+        def.is_some_and(|def| World::dungeon_data(def).is_some())
+    }
+
+    /// Creates the match that was created last once more, under the same id, as if the
+    /// definitions `late` weren't registered yet.
+    pub(crate) fn open_again(
+        &mut self,
+        config: MatchConfig,
+        seed: u64,
+        late: &std::collections::BTreeSet<&str>,
+    ) -> Result<MatchSessionId, ApiError> {
+        self.sessions.remove(&MatchSessionId(self.last_session));
+        self.last_session = self.last_session.saturating_sub(1);
+        let held: Vec<_> = late
+            .iter()
+            .filter_map(|&id| self.cards.remove_entry(id))
+            .collect();
+        let made = self.create_match(config, seed);
+        self.cards.extend(held);
+        made
+    }
+
     /// A rejected sandbox command can permanently mark a session without
     /// adding an action. Restore only that flag at the recorded boundary.
     pub(crate) fn replay_sandbox_latch(&mut self, id: MatchSessionId) -> Result<(), ReplayError> {
@@ -2208,13 +2265,32 @@ impl IRulesEngine for RulesEngine {
         sequence: Vec<(PlayerId, ChoiceResponse)>,
     ) -> Result<StepResult, ApiError> {
         let s = self.playing(session, player)?;
-        let result = s.propose(player, &sequence)?;
-        s.accepted(
-            session,
+        let result = s.propose(player, &sequence, None)?;
+        let until = None;
+        let action = ReplayAction::ProposeShortcut {
             player,
-            ReplayAction::ProposeShortcut { player, sequence },
-            result,
-        )
+            sequence,
+            until,
+        };
+        s.accepted(session, player, action, result)
+    }
+
+    fn propose_shortcut_until(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+        until: ShortcutUntil,
+    ) -> Result<StepResult, ApiError> {
+        let s = self.playing(session, player)?;
+        let until = Some(until);
+        let result = s.propose(player, &sequence, until)?;
+        let action = ReplayAction::ProposeShortcut {
+            player,
+            sequence,
+            until,
+        };
+        s.accepted(session, player, action, result)
     }
 
     fn submit_action(

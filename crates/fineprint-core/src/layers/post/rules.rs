@@ -52,6 +52,8 @@ pub struct RuleEntry {
     pub modification: RuleModification,
 }
 
+crate::rename::rename_ids!(RuleEntry { source, timestamp } keep { id, players, controller, modification });
+
 impl RuleEntry {
     /// Whether the entry modifies the rules for `player`.
     #[must_use]
@@ -136,7 +138,7 @@ fn procedure(kind: RuleKind) -> Procedure {
         | RuleKind::BlockCost
         | RuleKind::BlockCapacity
         | RuleKind::Evasion => Procedure::Block,
-        RuleKind::DamageAssignment => Procedure::Damage,
+        RuleKind::DamageAssignment | RuleKind::DamageRule => Procedure::Damage,
         RuleKind::TargetingRule => Procedure::Targeting,
         RuleKind::Skip => Procedure::Sequencing,
         RuleKind::UntapRule => Procedure::Untap,
@@ -158,6 +160,12 @@ pub struct RuleSet {
     /// The application position of each entry, across all kinds.
     position: BTreeMap<EffectId, usize>,
 }
+
+impl crate::rename::Rename for Procedure {
+    fn rename(&mut self, _: &mut dyn crate::rename::Names) {}
+}
+
+crate::rename::rename_ids!(RuleSet { groups } keep { position });
 
 impl RuleSet {
     /// CR-052. The pass-B action and its static layer-6 projection share a payload.
@@ -387,7 +395,7 @@ fn req_dsl_013_unique_procedure_for_every_rule_kind() {
             Block,
             "BLOCK_RESTRICTION BLOCK_REQUIREMENT BLOCK_COST BLOCK_CAPACITY EVASION",
         ),
-        (Damage, "DAMAGE_ASSIGNMENT"),
+        (Damage, "DAMAGE_ASSIGNMENT DAMAGE_RULE"),
         (Targeting, "TARGETING_RULE"),
         (Sequencing, "SKIP"),
         (Untap, "UNTAP_RULE"),

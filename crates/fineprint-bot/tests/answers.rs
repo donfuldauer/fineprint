@@ -239,7 +239,15 @@ fn every_choice_type_samples_legal_answers() {
             2,
             4,
         ),
-        (P::ShortcutResponse { sequence: labels() }, 1, 1, 3),
+        (
+            P::ShortcutResponse {
+                sequence: labels(),
+                until: None,
+            },
+            1,
+            1,
+            3,
+        ),
         (
             P::MulliganDecision {
                 hand: vec![a, b, c],
@@ -549,6 +557,7 @@ fn shortcut_sparse_prefixes_are_uniform_and_replayable() {
     let legacy = request(
         P::ShortcutResponse {
             sequence: vec!["pass".into(); 4],
+            until: None,
         },
         1,
         1,
@@ -585,7 +594,10 @@ fn shortcut_sparse_prefixes_are_uniform_and_replayable() {
     }
     q.options = ChoiceOptions::Enumerated(vec![Yes]);
     for sequence in [labels(), vec![]] {
-        q.payload = P::ShortcutResponse { sequence };
+        q.payload = P::ShortcutResponse {
+            sequence,
+            until: None,
+        };
         assert_eq!(a.answer(&q), Some(R::Accept));
     }
 }

@@ -737,9 +737,11 @@ fn support(d: CardDefinitionDSL) -> (SupportStatus, Vec<String>) {
     let r = engine.get_card_support_report().remove(0);
     (r.status, r.faults)
 }
-/// The three keywords the host cannot play, with parameters.
+/// Keywords the host cannot play, with parameters. The last two grant an ability that functions
+/// where nothing can follow their condition.
 fn unplayable() -> [(&'static str, Value); 3] {
-    let ability = activated(gain(1));
+    let mut ability = activated(gain(1));
+    ability["functionsIn"] = json!(["HAND"]);
     [
         ("POWER_UP", json!({"cost": free()})),
         ("MAX_SPEED", json!({"ability": ability})),
@@ -1185,7 +1187,7 @@ fn req_core_004_cycled_into_a_library_stays_hidden() {
         assert!(resolved, "the trigger resolved: {:?}", t.asked);
         assert!(
             events.contains(
-                r#"{"abilityId":null,"controllerId":"PLAYER_1","sourceId":null,"stackObjectId""#
+                r#"{"abilityId":null,"announcement":null,"controllerId":"PLAYER_1","sourceId":null,"stackObjectId""#
             ),
             "{events}"
         );

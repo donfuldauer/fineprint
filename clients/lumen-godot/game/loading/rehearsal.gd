@@ -10,16 +10,20 @@ extends SubViewport
 ## Null when nothing would be different. `away` moves it from the game.
 static func of(stage: Stage, view: CameraView, away := Vector3.ZERO) -> Rehearsal:
 	var lower: String = stage.lower()
-	if not stage.adaptive or lower == "" or stage.tiers[lower].msaa == stage.tiers[stage.tier].msaa: return null
-	return _new(view, away, stage.tiers[lower].msaa)
+	if not stage.adaptive or lower == "": return null
+	var next: StageTier = stage.tiers[lower]
+	var now: StageTier = stage.tiers[stage.tier]
+	if next.msaa == now.msaa and next.smoothing == now.smoothing: return null
+	return _new(view, away, next)
 
 ## With the current quality, for things that the camera of the game doesn't see.
-static func beside(stage: Stage, view: CameraView, away: Vector3) -> Rehearsal: return _new(view, away, stage.tiers[stage.tier].msaa)
+static func beside(stage: Stage, view: CameraView, away: Vector3) -> Rehearsal: return _new(view, away, stage.tiers[stage.tier])
 
-static func _new(view: CameraView, away: Vector3, edges: Viewport.MSAA) -> Rehearsal:
+static func _new(view: CameraView, away: Vector3, level: StageTier) -> Rehearsal:
 	var out := Rehearsal.new()
 	out.size = Vector2i(320, 180)
-	out.msaa_3d = edges
+	out.msaa_3d = level.msaa
+	out.screen_space_aa = level.smoothing
 	out.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	var eye := Camera3D.new()
 	eye.look_at_from_position(view.position + away, view.target + away)

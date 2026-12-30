@@ -1018,8 +1018,9 @@ impl Targets {
             let selected = super::replacement::choice(noun)?;
             let bind = format!("${}", selected["store"].as_str()?);
             let old = std::mem::replace(&mut self.declared_card_name, bind == "$chosenName");
-            let action = self.sequence(vocab, body)?;
+            let mut action = self.sequence(vocab, body)?;
             self.declared_card_name = old;
+            super::chosen::card_types(&selected["choice"], &mut action);
             let word = json!({"chosen":bind});
             if !action.iter().any(|node| uses(node, &word)) {
                 return None;
@@ -1177,7 +1178,7 @@ impl Targets {
         Some(op)
     }
 
-    fn resolution_costs(&self, payment: Pair<'_, Rule>) -> Option<Vec<Value>> {
+    pub(super) fn resolution_costs(&self, payment: Pair<'_, Rule>) -> Option<Vec<Value>> {
         payment
             .into_inner()
             .map(|p| {
@@ -1200,7 +1201,12 @@ impl Targets {
                     let amount = super::semantic::literal(p.into_inner().next()?)?;
                     return Some(json!({"cost":"PAY_LIFE","amount":amount}));
                 }
-                activated::cost(p)
+                // CR 701.21a. A source that left the battlefield can't be sacrificed any more.
+                activated::cost(p).filter(|cost| {
+                    !(self.departure
+                        && cost["cost"] == "SACRIFICE"
+                        && cost["selector"]["ref"] == "SELF")
+                })
             })
             .collect()
     }
@@ -1435,20 +1441,47 @@ impl Targets {
                         | Rule::resolution_ordinal
                         | Rule::x_threshold
                         | Rule::spent_runtime
+                        | Rule::past_condition
+                        | Rule::scaled_condition
+                        | Rule::former_test
+                        | Rule::seat_test
                 ) {
                     let price = announced_branch(first.as_str()).filter(|_| self.spell);
                     let spell_antecedent = self.spell && first.as_str().starts_with("~ was ");
-                    let cond = trigger::resolution_condition(
-                        first,
-                        self.departed_as_cost && self.slots.is_empty(),
-                        |name| {
-                            if name == "that spell" && self.recent_object.is_some() {
-                                self.prior_relation("spell")
-                            } else {
-                                self.reference(name)
+                    let at = first.as_span().start();
+                    let cond = if first.as_rule() == Rule::former_test {
+                        let written = first.as_str();
+                        match self.former_condition(first) {
+                            Some(cond) => cond,
+                            // CR 608.2h. What a spell was is noted before it leaves the stack.
+                            None => {
+                                use pest::Parser;
+                                // The rule looks ahead for the comma.
+                                let with_comma = format!("{written}, ");
+                                let mut past =
+                                    super::semantic::Core::parse(Rule::past_condition, &with_comma)
+                                        .ok()?;
+                                let past = past.next().filter(|p| p.as_str() == written)?;
+                                self.past_condition(&past, at)?
                             }
-                        },
-                    )?;
+                        }
+                    } else if first.as_rule() == Rule::past_condition {
+                        self.past_condition(&first, at)?
+                    } else if first.as_rule() == Rule::scaled_condition {
+                        self.scaled_condition(first)?
+                    } else {
+                        trigger::resolution_condition(
+                            first,
+                            self.departed_as_cost && self.slots.is_empty(),
+                            |name| {
+                                if name == "that spell" && self.recent_object.is_some() {
+                                    self.prior_relation("spell")
+                                } else {
+                                    self.reference(name)
+                                }
+                            },
+                        )?
+                    };
                     let consequence = parts.next()?;
                     // The named spell is the antecedent of "it deals" here.
                     // "That player" still refers to the previously named player.
@@ -1562,6 +1595,8 @@ impl Targets {
                             && guard.as_rule() == Rule::condition
                             && !guard.as_str().starts_with("it ")
                             && !guard.as_str().starts_with("that "));
+                    let former =
+                        guard.as_str().starts_with("that ") && guard.as_str().contains(" was a");
                     let price =
                         announced_branch(guard.as_str())
                             .filter(|_| self.spell)
@@ -1580,6 +1615,10 @@ impl Targets {
                             |name| self.reference(name),
                         )?;
                         json!({"op":"NOT","condition":check})
+                    } else if guard.as_rule() == Rule::scaled_condition {
+                        self.scaled_condition(guard)?
+                    } else if guard.as_rule() == Rule::former_test {
+                        self.former_condition(guard)?
                     } else {
                         trigger::resolution_condition_at(
                             guard,
@@ -1594,6 +1633,15 @@ impl Targets {
                         self.recent_moved = moved;
                     }
                     if let Some(alternative) = alternative {
+                        if alternative.as_rule() == Rule::otherwise_action {
+                            // CR 608.2c. Only one of the two is carried out, and neither names a
+                            // target that the other one would have to announce.
+                            let slots = self.slots.len();
+                            let other = self.sequence(vocab, alternative.into_inner().next()?)?;
+                            return (price.is_none() && self.slots.len() == slots).then(
+                                || json!({"op":"IF","cond":cond,"then":primary,"else":other}),
+                            );
+                        }
                         if alternative.as_rule() == Rule::replacement_damage {
                             let [damage] = primary.as_slice() else {
                                 return None;
@@ -1663,6 +1711,19 @@ impl Targets {
                             }
                             let alternate = self.sequence(vocab, alternative)?;
                             self.prior_set = prior;
+                            // "If that creature was a Bird" looks back at an object that the
+                            // original action removed. An action of another kind can't be known to
+                            // stand for that one.
+                            if former
+                                && primary.iter().any(|step| {
+                                    matches!(
+                                        step["op"].as_str(),
+                                        Some("DESTROY" | "SACRIFICE" | "MOVE")
+                                    ) && !alternate.iter().any(|other| other["op"] == step["op"])
+                                })
+                            {
+                                return None;
+                            }
                             alternate
                         };
                         if let Some((selected, declined)) = price {

@@ -42,6 +42,83 @@ const NEXT: Dictionary[String, String] = {
 	"COMBAT_DAMAGE": "End combat", "END_OF_COMBAT": "To second main", "POSTCOMBAT_MAIN": "To end step", "END": "End turn",
 }
 
+const TIMINGS: Dictionary[String, String] = {
+	"SORCERY_TIMING": "Only on your turn while nothing is waiting to resolve.",
+	"OWN_TURN_STACK_EMPTY": "Only on your turn while nothing is waiting to resolve.",
+	"OWN_TURN": "Only on your turn.", "OPPONENT_TURN": "Only on an opponent's turn.", "COMBAT": "Only during combat.",
+}
+const REASONS: Dictionary[String, String] = {
+	"PROHIBITED": "An effect doesn't allow this.",
+	"LAND_PLAYS_EXHAUSTED": "You have already played your lands this turn.",
+	"FACE_UP": "This card can't be turned face up now.",
+	"NO_SUCH_ACTION": "That isn't possible with this card now.",
+	"NO_PERMISSION": "Nothing lets you play this from there.",
+	"IS_LAND": "Lands are played, not cast.",
+	"LIMIT_REACHED": "This has been used as often as it can be.",
+	"SUMMONING_SICK": "This creature has to wait a turn.",
+	"CONDITION_NOT_MET": "Its condition isn't met.",
+}
+const COSTS: Dictionary[String, String] = {"TAP_SOURCE": "{T}", "UNTAP_SOURCE": "untap this", "unpayable": "a cost that can't be paid"}
+const HAPPENING: Dictionary[String, String] = {
+	"ZONE_CHANGE": "A card would move to another zone.", "DRAW": "A card would be drawn.", "DAMAGE": "Damage would be dealt.",
+	"LIFE_CHANGE": "A life total would change.", "ADD_COUNTERS": "Counters would be added.", "REMOVE_COUNTERS": "Counters would be removed.",
+	"TAP": "Something would become tapped.", "UNTAP": "Something would untap.", "CREATE_TOKEN": "A token would be created.",
+	"TURN_BEGINS": "A turn would begin.", "PHASE_BEGINS": "A phase would begin.", "STEP_BEGINS": "A step would begin.",
+	"ATTACH": "Something would become attached.", "UNATTACH": "Something would become unattached.", "BECOME_COPY": "Something would become a copy.",
+	"TURN_FACE_UP": "A card would be turned face up.", "TURN_FACE_DOWN": "A card would be turned face down.",
+}
+const ISSUES: Dictionary[String, String] = {
+	"INVALID_LEADER": "Leader", "COLOR_IDENTITY": "Color identity", "INVALID_FORMAT_CONFIG": "Rules preset", "INVALID_COUNT": "Number of copies",
+	"MAIN_TOO_SMALL": "Smallest main deck", "MAIN_TOO_LARGE": "Largest main deck", "SIDEBOARD_TOO_LARGE": "Largest sideboard",
+	"TOO_MANY_COPIES": "Copies per card", "BANNED": "Ban list", "NOT_LEGAL": "Allowed in this format", "BAN_LIST_UNAVAILABLE": "Ban list",
+	"DIGITAL_ONLY_CARD": "Digital-only card", "UNKNOWN_CARD": "Card not in the card database", "UNSUPPORTED_CARD": "Rules support",
+	"PARTIAL_CARD": "Rules support", "BELOW_MIN_SUPPORT": "Rules support",
+}
+static var _cost_word := RegEx.create_from_string("\\bunpayable\\b|\\b[A-Z]{2,}(_[A-Z]+)*\\b")
+
+## Why the engine refuses an answer, in one line. Empty when it does not.
+static func verdict(report: Dictionary) -> String:
+	if report.get("legal") == true: return ""
+	var said := PackedStringArray()
+	for f: Variant in report.get("failures", []):
+		var kind := str(f.get("kind")) if f is Dictionary else ""
+		var line: String = TIMINGS.get(str(f.get("required")), "Not at this time.") if kind == "TIMING" else REASONS.get(kind, "This isn't available now.")
+		if line not in said: said.append(line)
+	if said.is_empty() and report.get("invalidChoice") == true: said.append("That choice isn't allowed.")
+	if report.get("redacted") == true: said.append("Something hidden also affects this.")
+	return " ".join(said)
+
+## Several parts of a cost read as one line: symbols stay, engine words become plain ones.
+static func cost_text(cost: String) -> String:
+	var out := ""
+	var at := 0
+	for found in _cost_word.search_all(cost):
+		var word := found.get_string()
+		out += cost.substr(at, found.get_start() - at) + COSTS.get(word, word.to_lower().replace("_", " "))
+		at = found.get_end()
+	return out + cost.substr(at)
+
+## The event that a replacement effect would change.
+static func happening(event: String) -> String: return HAPPENING.get(event, "Something is about to happen.")
+
+## The deck rule behind a finding.
+static func issue_rule(code: String) -> String: return ISSUES.get(code, "Deck rule")
+
+## What the engine cannot do yet for a card, one line each.
+static func gap_lines(gap: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray(["Some of this card does not work yet." if gap.get("status") == "PARTIAL" else "This card does not work yet."])
+	for g: Variant in gap.get("knownGaps", []): out.append("Known gap: " + str(g))
+	for r: Variant in gap.get("residue", []):
+		var words := PackedStringArray()
+		for t: Variant in r.get("tokens", []) if r is Dictionary else []:
+			if not t is Dictionary: continue
+			for key: String in ["text", "value", "name"]: if t.get(key) != null:
+				words.append(str(t[key]))
+				break
+		if words: out.append("Not understood: “%s”" % " ".join(words))
+	for f: Variant in gap.get("faults", []): out.append("Fault: " + str(f))
+	return out
+
 ## Keywords that a face prints. Reads whole words at the start of a clause only.
 static func keywords_of(face: CardFace) -> PackedStringArray:
 	var out := PackedStringArray()

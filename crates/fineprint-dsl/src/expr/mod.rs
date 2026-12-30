@@ -527,6 +527,12 @@ pub enum PredicateAST {
         /// The reference.
         reference: ReferenceAST,
     },
+    /// `ATTACHED_TO`: the subject is a permanent attached to the object or player that `to` names
+    /// (CR 301.5, 303.4).
+    AttachedTo {
+        /// What the subject is attached to.
+        to: ReferenceAST,
+    },
     /// `SHARES`: the subject has a characteristic in common with another object.
     Shares {
         /// The property to compare.
@@ -1117,6 +1123,7 @@ impl PredicateAST {
             PredicateAST::Power { .. } => "POWER",
             PredicateAST::Toughness { .. } => "TOUGHNESS",
             PredicateAST::SameAs { .. } => "SAME_AS",
+            PredicateAST::AttachedTo { .. } => "ATTACHED_TO",
             PredicateAST::Shares { .. } => "SHARES",
             PredicateAST::Controls { .. } => "CONTROLS",
             PredicateAST::PlayerHasMaxSpeed { .. } => "PLAYER_HAS_MAX_SPEED",
@@ -1235,6 +1242,9 @@ impl PredicateAST {
             "TOUGHNESS" => PredicateAST::Toughness {
                 cmp: cmp(o)?,
                 value: value(o)?,
+            },
+            "ATTACHED_TO" => PredicateAST::AttachedTo {
+                to: ReferenceAST::from_json(o.req("to")?)?,
             },
             "SHARES" => PredicateAST::Shares {
                 attr: SharedAttr::from_json(o.req("attr")?)?,
@@ -1355,6 +1365,7 @@ impl Members for PredicateAST {
                 }
                 Ok(())
             }
+            PredicateAST::AttachedTo { to } => m.serialize_entry("to", to),
             PredicateAST::Shares { attr, with } => {
                 m.serialize_entry("attr", attr)?;
                 m.serialize_entry("with", with)

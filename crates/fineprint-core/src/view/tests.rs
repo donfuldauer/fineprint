@@ -1405,6 +1405,7 @@ fn req_net_002_core_004_mixed_stack_keeps_private_sources_hidden() {
                 controller: P2,
                 source: f.p2_hand[0],
                 stack_object: entries[2].id,
+                announcement: None,
                 ability_id: "secret-trigger".into(),
             }],
             viewer,
@@ -1493,6 +1494,7 @@ fn req_core_004_live_control_projection() {
         source,
         stack_object: id,
         ability_id: "test".into(),
+        announcement: None,
     };
     let events = redact_events(&f.src().with_control(&ctrl), &[ev], Viewer::Player(P1)).unwrap();
     assert!(

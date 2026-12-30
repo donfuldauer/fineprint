@@ -1,0 +1,17 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// CR 707.12, 608.2g. Copies of several exiled cards, offered together. copies.rs reads them.
+copy_offer = { ". you may cast any number of " ~ ("spells with total mana value " ~ number ~ " or less from among the copies" | "the copies") ~ copies_free? }
+copies_free = { " without paying their mana costs" }
+copied_batch = { "copy " ~ ("them" | "those cards") ~ copy_offer }
+// CR 607.2a. All cards that this ability has exiled so far.
+copied_archive = { "exile " ~ a_an ~ spell_kind ~ " card at random from your graveyard. then copy each card exiled with ~" ~ copy_offer ~ clause_end }
+// CR 601.2c. "Of each card type" is one optional target for every card type.
+typed_exile = { "exile up to one target " ~ typed_nonland? ~ "card of each card type from your graveyard" }
+typed_nonland = { "nonland " }
+
+// One instruction for the source and one more object, which move at the same time.
+self_and_other = { self_word ~ " and " ~ object }
+self_word = { "~" | "it" }

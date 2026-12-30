@@ -45,6 +45,8 @@ pub(super) struct Flow {
     pub(super) links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
 }
 
+crate::rename::rename_ids!(Flow { post, delayed, base_controllers, control_effects, unlocked, expiry, cast_expiry, links } keep { work, life_lost, effect_start });
+
 impl Flow {
     // A pending choice restarts the resolution from its original snapshot.
     // Changes of request ID within that replay do not open fresh budgets: `World::work_scope`
@@ -292,6 +294,8 @@ impl World {
             // The duration is read after the effect was carried out.
             ctx.bindings.remove(interp::CARRYING_OUT);
             ctx.bindings.remove(interp::SOURCE_OBJECTS);
+            ctx.bindings
+                .remove(super::activated_keywords::FOLLOWS_SOURCE);
             self.play.hooks.flow.expiry.insert(id, (hook.clone(), ctx));
         }
         Ok(true)
@@ -392,12 +396,13 @@ impl World {
     pub(super) fn expire_flow(&mut self, event: Option<&TurnEvent>) -> Result<(), Interrupt> {
         self.expire_flow_with(event, vec![])
     }
-    fn expire_flow_with(
+    pub(super) fn expire_flow_with(
         &mut self,
         event: Option<&TurnEvent>,
         mut forced: Vec<EffectId>,
     ) -> Result<(), Interrupt> {
         let mut changed = std::collections::BTreeSet::new();
+        let mut copies = std::collections::BTreeSet::new();
         loop {
             let mut remove = std::mem::take(&mut forced);
             let mut broken = Vec::new();
@@ -454,9 +459,20 @@ impl World {
                 self.play.hooks.flow.cast_expiry.remove(&id);
                 self.play.hooks.flow.unlocked.remove(&id);
                 self.play.hooks.flow.post.remove(id);
+                if let Some(effect) = self.game.effects().get(id)
+                    && effect.layer == Layer::L1a
+                    && let Affected::Objects(ids) = &effect.affected
+                {
+                    copies.extend(ids.iter().copied());
+                }
                 self.game.remove_effect(id);
             }
             self.expire_pairs();
+        }
+        // CR 611.3a, 707.2. A permanent that stops being a copy has its own static abilities.
+        if !copies.is_empty() {
+            let copies: Vec<_> = copies.into_iter().collect();
+            self.refresh_statics(&copies)?;
         }
         // CR 611.2b. A permission ends at the first loss of control,
         // even if the original player later regains that permanent.
@@ -626,7 +642,40 @@ impl FlowHost for World {
     }
 
     fn record_trial(&mut self, occurrence: crate::triggers::TriggerEvent) -> Result<(), Interrupt> {
+        self.publish_chance(&occurrence);
         self.detect_events(&[occurrence])
+    }
+
+    fn record_vote(
+        &mut self,
+        voter: PlayerId,
+        vote: &VoteChoice,
+        known_to: Option<std::collections::BTreeSet<PlayerId>>,
+    ) {
+        use crate::view::Holder;
+        // What every player may know is public, for a spectator too.
+        let seats = self.game.turn_order();
+        let known_to = known_to.filter(|known| {
+            seats
+                .iter()
+                .any(|&p| !self.eliminated(p) && !known.contains(&p))
+        });
+        let (target, label) = match vote {
+            VoteChoice::Player(p) => (Some(Holder::Player(*p)), None),
+            VoteChoice::Object(id) => (Some(Holder::Object(*id)), None),
+            VoteChoice::Mode(name) => (None, Some(name.clone())),
+            VoteChoice::YesNo(b) => (None, Some(if *b { "yes" } else { "no" }.to_owned())),
+        };
+        self.publish(crate::view::OmniscientEvent::VoteCast {
+            player: voter,
+            target,
+            label,
+            known_to,
+        });
+    }
+
+    fn extra_dice(&self, player: PlayerId) -> usize {
+        self.dice_added(player)
     }
 
     fn departures(
@@ -966,32 +1015,22 @@ impl ContinuousHost for World {
         mut effect: RuleEffect,
     ) -> Result<(), ChoiceError> {
         let ctx = self.flow_context()?;
-        // CR 608.2h, 611.2a. A resolved rule may use an announced X,
-        // or measure a characteristic right now. A later spell must
-        // not supply its own X or re-evaluate the original board.
-        if let Some(amount) = effect.modification.params.get_mut("genericAmount") {
-            let expr = serde_json::from_value(amount.clone()).map_err(undone)?;
-            let value = interp::eval_value(self, ctx, &expr).map_err(undone)?;
-            use fineprint_dsl::ability::{CostAST, RuleKind};
-            if matches!(
-                effect.modification.kind,
-                RuleKind::AttackCost | RuleKind::BlockCost
-            ) {
-                // CR 608.2h, 611.2c. Fix X on resolution but keep the
-                // set of charged creatures open until the declaration.
-                effect.modification.params.remove("genericAmount");
-                if value > 0 {
-                    let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{value}}}"))
-                        .map_err(undone)?;
-                    effect
-                        .modification
-                        .cost
-                        .get_or_insert_with(Vec::new)
-                        .push(CostAST::PayMana { mana });
-                }
-            } else {
-                *amount = serde_json::json!({"LITERAL": value.max(0)});
-            }
+        self.fix_generic_amount(ctx, &mut effect.modification)
+            .map_err(|why| crate::choice::DefinitionError::new(format!("flow: {why}")))?;
+        // CR 611.2c, 702.11b. "You gain hexproof" protects the player who controlled the
+        // resolving effect, whoever controls anything later.
+        if effect.modification.kind == fineprint_dsl::ability::RuleKind::TargetingRule
+            && effect
+                .modification
+                .params
+                .get("target_player")
+                .is_some_and(|raw| raw.get("ref").is_some_and(|r| r == "CONTROLLER"))
+        {
+            let player = ctx.controller.get();
+            effect
+                .modification
+                .params
+                .insert("target_player".into(), player.into());
         }
         self.bind_rule_references(ctx, &mut effect.modification);
         self.play
@@ -1069,6 +1108,11 @@ impl ContinuousHost for World {
     }
     fn action_occurrences_since(&self, mark: u64, instructions: &[Instruction]) -> u32 {
         // CR 603.12. Count only the described events, after replacements.
+        // A record of what the instructions before it did is no event of its own: the condition
+        // around the trigger has already found that it happened, once.
+        if matches!(instructions, [Instruction::Remember { .. }]) {
+            return 1;
+        }
         let mut count = 0u32;
         for batch in self.events.log().batches_since(mark) {
             for entry in &batch.events {

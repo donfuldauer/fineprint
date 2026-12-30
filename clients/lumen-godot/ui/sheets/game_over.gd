@@ -6,6 +6,8 @@ extends UiSheet
 
 signal rematch
 signal left
+## The sheet stays open.
+signal replay_requested
 
 const FIGURE := preload("res://ui/sheets/figure.tscn")
 
@@ -31,6 +33,7 @@ func fill(r: UiTypes.GameOver) -> void:
 	(%Again as BaseButton).pressed.connect(func() -> void:
 		dismiss()
 		rematch.emit())
+	(%Replay as BaseButton).pressed.connect(replay_requested.emit)
 	(%Leave as BaseButton).pressed.connect(func() -> void:
 		dismiss()
 		left.emit())

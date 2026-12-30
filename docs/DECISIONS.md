@@ -15746,7 +15746,7 @@ Every RULE effect also carries `keyword` and `objects S`.
 | RAVENOUS | k0 REPLACEMENT ENTERS of S, MODIFY_EVENT {counterKind "+1/+1", counterCountFrom "X"}; k1 TRIGGERED ENTERS S, interveningIf `COMPARE GE "X" 5`, DRAW{CONTROLLER, 1} |
 | SPACE_SCULPTOR | k0 STATIC SBA_RULE {designation "sector", values [alpha, beta, gamma], creatures BATTLEFIELD AND[IS_CREATURE, NOT HAS_DESIGNATION sector], chooserOrder NON_SCULPTOR_CONTROLLERS_FIRST, keepWhileSculptorControlled true, copiable false} |
 | PROTOTYPE | k0 STATIC RULE CAST_PERMISSION {cost, castMode PROTOTYPED, power, toughness} |
-| LIVING_METAL | k0 STATIC condition SELFHAS(CONTROLLED_BY ACTIVE_PLAYER), CHAR 4 on S {op ADD_TYPES, cardTypes [Artifact, Creature]} |
+| LIVING_METAL | k0 STATIC condition COMPARE EQ MEMORY "turn.controllerActive" 1, CHAR 4 on S {op ADD_TYPES, cardTypes [Artifact, Creature]} |
 | MORE_THAN_MEETS_THE_EYE | k0 STATIC ALT_COST_GRANT {cost, castMode CONVERTED} (no functionsIn) |
 | FOR_MIRRODIN | k0 TRIGGERED ENTERS S; CREATE_TOKEN{inline {Creature, Rebel, red, 2/2}, 1, modifiers {rememberAs "forMirrodin.token"}}, then ATTACH{S, REMEMBERED forMirrodin.token} |
 | BACKUP | k0 TRIGGERED ENTERS S, target 0 BATTLEFIELD IS_CREATURE (1..1); PUT_COUNTERS{TARGET 0, "+1/+1", N}; with `ability`, also IF{COUNT(BATTLEFIELD AND[SAME_AS TARGET 0, SAME_AS SELF]) = 0, [CREATE_CONTINUOUS_EFFECT{CHAR 6 {op ADD_ABILITIES, abilities [ability]} on TARGET 0, UNTIL_END_OF_TURN}]} |
@@ -15821,7 +15821,7 @@ Every RULE effect also carries `keyword` and `objects S`.
 - **PROTOTYPE:**
 1. The CAST_PERMISSION castMode PROTOTYPED needs a casting consumer.
 2. The layer-1 alternative characteristics and copiable values (719.2a, 719.3b, colour from 105.2) need the layer pipeline.
-- **LIVING_METAL:** "During your turn" is approximated by "SELF is controlled by the active player" (SELFHAS(CONTROLLED_BY ACTIVE_PLAYER)).
+- **LIVING_METAL:** "During your turn" is `turn.controllerActive`, as for a printed "during your turn" ability, so the layer code can settle it before layer 4.
 - **MORE_THAN_MEETS_THE_EYE:** Casting converted needs the 701.28 convert cast consumer.
 - **FOR_MIRRODIN:** CREATE_TOKEN has no "remember the created token" member; `modifiers.rememberAs` is opaque and the token resolver must write REMEMBERED "forMirrodin.token".
 - **BACKUP:**
@@ -18697,11 +18697,11 @@ The sandbox still accepts an injected trigger with such a mode. It is placed lik
 
 **Readings where the issue is silent:**
 
-- *Last only while a symbol is unpaid.* After a paid {T}, as in "{T}, sacrifice a creature", the default is still the lowest id, which may be the source. Putting it last there too would make costs unpayable that are offered today: "{T}, sacrifice a creature, sacrifice an artifact" with a creature as the source (lowest id) and one artifact creature. #448 applies "the source only when nothing else suffices" there as well, once its search for an assignment makes that safe.
-- *A source that has to be tapped before it can pay {Q}* stays a candidate for a pick that taps. "Tap an untapped artifact, {Q}" inside a COMPOSITE is offered and paid that way today, and no cost offered before may stop being offered. So a pick that taps leaves the source out only while its next symbol can be paid now. The same cost at top level is still not offered, because the check of the source's status before the offer is kept.
+- *Last only while a symbol is unpaid.* After a paid {T}, as in "{T}, sacrifice a creature", the default is still the lowest id, which may be the source. Putting it last there too would make costs unpayable that are offered today: "{T}, sacrifice a creature, sacrifice an artifact" with a creature as the source (lowest id) and one artifact creature. #448 applies "the source only when nothing else suffices" there as well, once its search for an assignment makes that safe. **Changed by #448:** the source now comes last after a paid symbol too; see "#448 — A cost is payable if some choice of objects pays all of it".
+- *A source that has to be tapped before it can pay {Q}* stays a candidate for a pick that taps. "Tap an untapped artifact, {Q}" inside a COMPOSITE is offered and paid that way today, and no cost offered before may stop being offered. So a pick that taps leaves the source out only while its next symbol can be paid now. The same cost at top level is still not offered, because the check of the source's status before the offer is kept. **Changed by #448:** it is offered at top level too; see "#448 — A cost is payable if some choice of objects pays all of it".
 - *That check now looks at the first listed symbol only*, up to the limit below. It refused every cost with both {T} and {Q}, which can be paid one after the other.
 - *Mana abilities:* the fixed lists gain only "sacrifice this, {T}". Others belong to #449.
-- *At most four symbols are paid early* (`MAX_EARLY_SYMBOLS`). Card definitions are untrusted, and finding out whether the source can move pays all its unpaid symbols on a scratch copy, for every moving pick: 20 sacrifices with 200 symbols took 48 seconds to pay. Four leaves room for {T} and {Q} twice. The number is that of the whole cost, not of what is still unpaid, so offers, previews, questions and payment agree. With more symbols everything is as before this change: no scratch copy, no early payment, each symbol is paid when its item comes, the source is left out of a moving pick while its next symbol can be paid and is an ordinary candidate otherwise, and a cost with both {T} and {Q} at top level is not offered.
+- *At most four symbols are paid early* (`MAX_EARLY_SYMBOLS`). Card definitions are untrusted, and finding out whether the source can move pays all its unpaid symbols on a scratch copy, for every moving pick: 20 sacrifices with 200 symbols took 48 seconds to pay. Four leaves room for {T} and {Q} twice. The number is that of the whole cost, not of what is still unpaid, so offers, previews, questions and payment agree. With more symbols everything is as before this change: no scratch copy, no early payment, each symbol is paid when its item comes, the source is left out of a moving pick while its next symbol can be paid and is an ordinary candidate otherwise, and a cost with both {T} and {Q} at top level is not offered (**changed by #448:** it is offered if each symbol can be paid in its turn).
 - *The source is not tried when other objects are enough.* It is last, so a preview or an automatic pick that finds enough other objects (their number, their total mana value, one Food) takes the same ones without the scratch copy. Only the question for the payer always lists it.
 - *After "{T}, {Q}"*, when all symbols are paid and the source is ready for the first one again, it comes last in picks that tap, untap or move permanents from the battlefield. Before this change previews left it out there, so a later part of the cost still found it: "{T}, {Q}, sacrifice an artifact, remove a counter from this" inside a COMPOSITE with one other artifact. By id the preview would take the source, and an offer made before would be lost.
 - *Costs paid while something resolves* (`UNLESS`) track the symbols inside one COMPOSITE. A {T} and a sacrifice as separate items of such a cost behave as before.
@@ -19126,3 +19126,1127 @@ playing. Local changes are separate from the bundled decks and belong to
 one collection and format. Both hosts keep the pending match frame intact
 during validation. See the [deck import guide](../clients/decklist/README.md)
 for supported formats and limitations.
+
+## #448 — A cost is payable if some choice of objects pays all of it
+
+**Decision:** A spell, ability or special action whose cost picks objects is payable if at least one assignment of objects to all its items pays the whole cost, including the items inside `COMPOSITE`. The order in which permanents entered no longer matters. "Sacrifice a creature, sacrifice a creature with power 3 or more" with a 2/2 and a 5/5 is offered whichever is older.
+
+One search, in `casting/assign.rs`, answers this for offers, for the `auto_pay` flag, for the candidates and the default of a question, and for the picks nobody is asked for (total mana value, Food, the permanents tapped for waterbend).
+
+- *Order.* The items are searched in payment order, the candidates of each by ascending id, and the first solution wins. If the lowest ids pay the cost, the result is the same as before.
+- *What one object can do.* A moved object is gone. A tapped one can't be tapped again, but can still be moved. The search also knows the status an item asks for and the counters that earlier items removed.
+- *Groups.* The candidates are read from one board. Objects that the remaining items can't tell apart are one group, and a state that failed once is not searched again. For an offer, the assignment found is paid on a scratch board before it counts, because the state can refuse an action on an object it lists.
+- *Bound.* At most 4096 states per cost, shared by all ways to make the mana of one offer. Beyond that the action is offered, the question lists all candidates with the lowest ids as the default, and the payment succeeds or is reversed.
+- *Questions* list only objects that occur in an assignment that pays the rest. The default, a timeout and automatic payment take the first one. If a pick takes several objects, each listed one is possible, but a combination may not be: that answer stays legal and the action is reversed (CR 734.1).
+- *Announced options* that can't be paid are still offered (#412, point 13).
+
+**Readings where the issue is silent:**
+
+- *The source comes last* in a pick that moves permanents if the cost has an own {T} or {Q}, whether that is still unpaid or already paid. A cost without one keeps the plain order by id, and so does one with more than four symbols, as decided in #385.
+- *The source's own {T} next to a pick that taps.* "Sacrifice an artifact, tap an untapped artifact, {T}" with the source and one other artifact is now payable: the source is tapped for its {T} and sacrificed, and the other one is tapped.
+- *The status of the source before the offer* no longer decides (#385 let the first symbol at top level decide), because a payable activation must never be hidden. "Tap an untapped artifact, {Q}" and "waterbend {1}, {Q}" with an untapped source are offered and paid at top level as inside a `COMPOSITE`, also with more than four symbols if each can be paid in its turn. The search refuses {T}, {T} and {Q}, {Q}. One shortcut stays: a tapped source is not looked at further if its cost has {T} and no {Q}, because nothing else in a cost untaps it.
+- *Mana that taps the source before its {Q}.* "{1}, {Q}" with an untapped source is offered if the source has a mana ability that taps it, even if the {1} is in the pool already: the player may activate it while paying (CR 601.2g). `auto_pay` is false until the source is tapped. Without mana in the cost there is no such window, and {Q} alone stays refused.
+- *Paying can change more than the search models:* a creature that gives others power leaves, an amount counts permanents, one item puts a card where the next one looks for it, counters are put before they are removed. `CostHost::movers` and `movers` in `assign.rs` recognise this from the cost and the board. They name the permanents whose leaving changes others, such as one that gives other creatures power, or say that anything may change. If an item before the last can move such a permanent, or anything may change, the first solution is looked for by paying every step on a scratch board, at most 512 boards per cost. An offer needs any solution, not the first, so there the scratch boards are needed only for picks that move such a permanent. Reaching that number counts as reaching the bound. This costs time where a scratch board has to prove that nothing pays: ten abilities with "sacrifice a creature, exile 30 creatures with power 3 or more" on a board of 60, where exactly 30 qualify thanks to a permanent that gives others power, took 83 to 108 ms to refuse instead of 44 to 53 ms (development build).
+- *Questions with a permanent that changes others.* Looking at every candidate on scratch boards took minutes on a large board, so the model of the search saves boards in two places. Neither changes an answer that the boards reach. First, an object that occurs in an assignment which keeps all such permanents up to the last item is usable, and no board is paid for it. Second, as soon as no item before the last can move such a permanent any more, the model decides the rest of an assignment. The boards still decide the rest while an own {T} or {Q} of the source is unpaid, while the host has a rule for a pick (an announced sacrifice, crew), and where an effect could keep what is paid. The model has 4096 states of its own for this; when they run out, the search on boards goes on with everything it had.
+- *What such questions still cost* (release build, main beside it, one creature that gives the others +1/+1). Up to 30 creatures and three items, the slowest question takes 94 ms (main 29) and the slowest payment 597 ms (main 95), both for "sacrifice two, sacrifice two, sacrifice one with power 3 or more" where a creature has power 3 only through the booster. Single runs varied by about 30 %. The following was measured once, with other work on the machine. With 60 creatures the same cost takes 466 ms for a question and 2.2 s for the payment; the slowest of main for three items on that board are 60 ms and 0.3 s. With 100 permanents and ten times "sacrifice a creature" before the one with power 3: 6.9 s for the whole payment (main 1.6 s) if there are natural 5/5s, and 8.2 s if there are none and the booster entered first, which main doesn't offer. "Sacrifice ten creatures" before it without natural 5/5s takes 3.5 s (main 0.2 s); if the booster entered first, main doesn't offer it, and here the search reaches its bound after 1.9 s, so that the default is the lowest ids and the action is reversed.
+- *Replacement effects* are not seen by offers, as before. If one could keep an object that a cost moves, taps or untaps, a question lists all candidates.
+- *Automatic payment with waterbend.* `auto_pay` is true only if the pool and the permanents pay all remaining items together. It was decided for each waterbend item alone, so "sacrifice an artifact, waterbend {1}" with one artifact said true and was reversed. Now the window asks for the mana first. For the same reason it can be true where it was false, when another choice of objects needs no mana. Costs without waterbend or {Q} keep their flag.
+- *Hidden information* (REQ-CORE-004). A random discard is only counted: nothing after it is looked at on a scratch board. A pick from a library always lists all candidates.
+- *Impossible at a question.* If earlier answers left nothing that pays the rest, the action is reversed at once instead of after more questions.
+- *Announced sacrifices* (emerge, offering). An offer looks at them together with the rest of the cost: each announced permanent takes off its own mana and is the one that its item sacrifices, so it pays no other item. With two of them every pair counts. If an effect could keep an object that a cost moves, taps or untaps, the announced one may pay another item too, and the offer allows for that. Emerge is never looked at without its sacrifice, because no mana is made that the sacrifice takes off. At most 512 announcements are looked at, counting each partial one; beyond that the spell is offered. The question for the announcement still lists every permanent that fits, with the lowest id as the default, even if that one leaves the rest unpayable (#412, point 13).
+- *Special actions* make their mana first, also the mana for waterbend that no permanent is tapped for, and what is used up for it pays no other item. The offer follows that order.
+- *More ways to make the mana than are looked at.* An offer looks at 32 ways for each number of permanents tapped for waterbend. If none of them leaves the items payable and there may be more, the action is offered unless no objects can pay it at all, however the mana is made.
+- *Items with enough objects.* At the start of a payment each item is looked at once. If it finds, without the source, as many objects as all items use up together, and one more for each other card that is only revealed, no pick can leave it unpayable, and the questions for other items don't look at it again. A question replays the activation from its start, so before this the time for a cost of many separate items grew with the cube of their number.
+- *The default answer for the costs* (#450, point 7) uses the calculation of the offer, with the spell on the stack. The two read a limit differently. An offer is made unless the search shows that the cost can't be paid. The default names a cost only if the search shows that it can be paid: 4096 states, 512 boards, 512 announcements or a cut list of mana plans that decide nothing count as "not shown", and the next choice is tried. Each complete announcement, and each incomplete one with at least one permanent, takes one of the 64 probes of the default. A choice of emerge takes one probe besides, as before. An announced permanent that an effect may keep pays no other item there, because nothing shows that it stays. An offering isn't tried, because the default names no additional cost. Until now an alternative that only an offering makes payable could be the default, and the cast was reversed.
+- *Costs paid while something resolves* and special actions use the same search. Mana abilities don't yet (#449): their nested payment puts the outer items aside.
+- *Case B of the owner's second comment* needs the charge counter on the Food. If only the tapped source has counters, nothing pays the cost, and it is not offered.
+
+**Rationale:** CR 601.2h lets the player choose the objects and requires the whole cost to be paid, and CR 118.3 only asks for the resources to do so. A choice made by the engine must not decide whether an action is legal.
+
+**Alternatives:** the narrowest item first (fails for three overlapping items and changes the order of events); correcting only the offer (the default and automatic payment would still fail); refusing a bad combination (new validator rule and a contract change); trying every order of the items (their order is not the problem).
+
+**Consequences:** `World::activation_items` is gone: it paid the items greedily in listed order and hid payable costs. Offers first look at the board before any mana is made: a cost that no objects can pay is refused there without a scratch board. Then they try the lowest ids, as before, and search only if that fails. What is still to be paid is kept in `Play::items_ahead`, which is never encoded or hashed. No question, wire shape, state encoding or replay format changed; candidate lists only get shorter. Known limit: "sacrifice a creature" listed before "tap an untapped creature" stays unpayable with one creature that is not the source, because the items are paid in their listed order.
+
+## #448 — The assignment search covers the price rules of PR #522
+
+**Decision.** The bounded assignment search of #448 (`casting/assign.rs`) also understands the cost
+nodes that PR #522 added: returning several permanents, putting cards in the library, beholding
+(exiling counts as moving the object), revealing several cards, detaching, exerting, milling,
+blighting, collecting evidence and foraging. Offer, candidates, default and payment use it for these
+as for the older nodes. The ways of a forage and the cards of collected evidence are offered only if
+the rest of the cost stays payable. An unannounced `PAY_ONE_OF` is unpayable; each branch is searched
+once it is announced.
+
+Where the search can't know the answer it doesn't decide against the player: a graveyard pick after a
+mill, or a selector that depends on something the search does not model, leaves the action offered,
+and payment decides. Two parts stay outside: how removed counters are divided over several selected
+objects against a later counter cost, and the nested payments of mana abilities (#449).
+
+**Rationale.** CR 601.2h, 602.2b: the whole cost is paid or the action is reversed (734.1), so a
+price that picks objects competes with the other items whichever rule added it. Reading the order of
+milled cards in the offer would leak hidden information (REQ-CORE-004).
+
+**Alternatives.** Keep a separate greedy check for the new nodes: rejected, because entry order would
+decide payability again. Enumerate counter divisions: rejected here, it multiplies the states and no
+test of either side needs it.
+
+## #449 — Mana abilities with any cost that needs no payment window of its own
+
+**Decision.** `World::mana_cost_fault` (`api/host/payments/mana_costs.rs`) is the one judge of the
+cost of a mana ability, at registration, in offers and in payment. It accepts every combination of
+`{T}`, `{Q}`, life, energy, tapping, sacrificing, discarding (also at random), exiling from the
+battlefield, a hand or a graveyard, returning, revealing, beholding, counters, blighting, exerting,
+detaching, evidence and forage, also inside `COMPOSITE`. The follow-up for mana costs is part of the
+same change: one mana part without X is paid from the pool as it is. Refused at registration, with the
+item or the reason in the fault: `{0}`, `{X}`, `WATERBEND`, `PAY_ONE_OF`, `LOYALTY`, moves to or from a
+library, an amount of zero, an item that one object would have to pay twice, and a zone where no mana
+ability is offered. Whether the items can be paid together is decided by the assignment search of #448.
+The solver, automatic payment and the estimate for the highest X list only abilities that cost {T},
+the sacrifice of their source, or both; a mana part counts as nothing if effects reduced it to nothing.
+
+**Rationale.** The decision comment of the issue (points 1 to 8). An ability that costs mana already
+worked for some fixed shapes, so refusing them again until a follow-up would have taken away working
+cards. A `{0}` mana ability could be activated without end, and no printed cost needs it.
+
+**Alternatives.** Keep the list of accepted shapes and add more: rejected, because each order and
+combination needs its own entry. Let the solver spend life last: rejected by point 4.
+
+## #486, #410 — What a reversed cast leaves in place
+
+**Decision.** Whether a payment touched a library is read from the executed events (moves to or from a
+library except to the stack, shuffles, reveals of a library card), not from the requested action. A
+payment that isn't reversed is repeated on the restored state: a mana ability with the answers given
+then, any other item as its logged events, without replacements. The cancelled card is set aside from
+every zone it can be cast from while that happens, and returns to its place.
+
+**Rationale.** Replacements can send any cost to a library. The logged events are what happened; to
+replace them a second time would contradict CR 614.5.
+
+**Alternatives.** Ask again: rejected, the player already answered. Mark all moving costs as library
+costs: rejected, it would keep payments that must be reversed.
+
+## #482 — COLLECT_EVIDENCE and FORAGE
+
+**Decision.** Already read from the payer's own graveyard (`World::eligible`); only tests were added.
+
+**Rationale.** The code follows the `CostHost` contract. **Alternatives.** None needed.
+
+## #483 — UNLESS tracks the symbols of the whole cost
+
+**Decision.** `pay_unless_cost` sets `OwnSymbols` for the complete list, as an activation does.
+
+**Rationale.** The shared rule `candidates` then lists the source last and taps it first.
+
+**Alternatives.** Merge the items into one COMPOSITE: rejected, a second representation of one cost.
+
+## #516 — Order of payment with an announced sacrifice
+
+**Decision.** If emerge or offering announced a permanent, the items that leave permanents on the
+battlefield (tapping, waterbend, counters, blight, behold without exile) are paid first. Offer,
+questions and payment share `payment_order`. Printed costs keep their order (#448).
+
+**Rationale.** CR 601.2h lets the player choose the order, and here the engine set it.
+
+**Alternatives.** Ask for the order: rejected, no other order pays more.
+
+## #512 — Costs are determined with the spell on the stack
+
+**Decision.** Offers and default answers evaluate cost changes on a copy of the state with the spell on
+the stack and the rules rebuilt there; the locked cost uses the rules of that state too. The copy is
+made only if a change has a condition or a counted amount.
+
+**Rationale.** CR 601.2a, 601.2f. **Alternatives.** Subtract one from counts: rejected, it misses
+conditions, players' hand sizes and other permanents' abilities.
+
+## #507 — Default symbol options
+
+**Decision.** The default names the options found by the search that made the offer, with the limits of
+the other default answers; if it finds none, the first option of each symbol, as before.
+
+**Rationale.** One search, bounded (R12). Defaults in recorded matches can differ.
+
+**Alternatives.** Search again in the announcement: rejected, two judges of one cost.
+
+## #518 — A card is no candidate for its own special action
+
+**Decision.** While a special action is paid or offered, its own object can't be discarded,
+sacrificed, returned, exiled or put into a library for the cost. It can be revealed or tapped.
+
+**Rationale.** The action needs the object where it is (CR 116.2). No CR text was available; see the
+open question in the report. **Alternatives.** Let the action end with nothing: rejected, the player
+would lose the card for an action that does nothing.
+
+## #508 — Costs of special-action keywords
+
+**Decision.** Foretelling costs {2} for every foretell cost; the cast takes the real one. COMPOSITE
+costs are paid item by item. Registration refuses `PAY_ONE_OF` and `LOYALTY` for morph, disguise,
+suspend, plot and foretell, and the source's own symbols for the last three.
+
+**Rationale.** REQ-ING-008: offered and paid, or refused. **Alternatives.** Refuse every cost but one
+mana cost: rejected, the others work.
+
+## #496, #396 — Granted special actions and alternative costs
+
+**Decision.** They are read from the evaluated card: granted keywords and abilities, and
+`ALT_COST_GRANT` rules of other objects whose `objects` names the card in its zone. Printed costs are
+listed first. The ability whose cost is paid stays with the spell and the permanent (CR 400.7a,
+400.7g); otherwise a grant follows no card to a new zone, so a granted foretell or suspend does
+nothing in exile unless it is granted there. A plotted card can be cast without the keyword. A static
+ability that grants such a keyword to cards in a hand or graveyard stays refused at registration,
+except the keywords that `layers/statics.rs` lists.
+
+**Rationale.** CR 113.1a, 118.9. **Alternatives.** Keep a foretell cost with the exiled card: rejected
+without a rule that says so.
+
+## #487 — At most 64 items in one cost
+
+**Decision.** Registration refuses a definition with a cost of more than 64 items, COMPOSITE and
+PAY_ONE_OF counted through. One item with a large count is one question and isn't limited.
+
+**Rationale.** The work grows with the third power of the items, because every answer replays the
+payment; each search is bounded already. Existing tests pay 41 items.
+
+**Alternatives.** Skip the search for recorded answers: rejected, a replay compares each question with
+the one that was asked (`ChoiceError::Divergence`).
+
+## #517 — Cancelled block costs
+
+**Decision.** `block_step` asks for blockers again after a cancelled payment, as `attack_step` does.
+
+**Rationale.** CR 509.1, 734.1; the same dead end. **Alternatives.** None.
+
+## Harmonize test — The test was wrong, not the engine
+
+**Decision.** The test was wrong, not the engine: its tax had no `objects` and so taxed its own card.
+The definition now names spells on the stack; the assertions are unchanged.
+
+**Rationale.** A cost change without `objects` is about its own card. **Alternatives.** None.
+
+## #511 — Announced modes, ability ids and targets are public
+
+**Decision.** Every player and a spectator is told, in the view of the stack entry and in the event
+that puts it there, which ability it is, the ids of the chosen modes and the targets. This holds for
+triggered and activated abilities, spells and copies; the event of a mana ability has its id. The
+condition is that the source was public information when the announcement was complete (costs paid,
+CR 603.3c, 700.2b). If it wasn't, only the controller and the players who could identify the source
+are told, and the others see no part of it. A source that has left counts as known if it was public
+where it last was, or if its card is public now. What a sandbox command injected or put on the stack
+is never announced, not even to its controller. A target that the viewer can't see has no id.
+**Rationale.** CR 603.3c and 700.2b say that the modes are announced as the ability is put on the
+stack. They don't say to whom; that every player hears an announcement is inferred, as in the issue.
+R12 decides the doubtful cases: a mode or target can tell what a hidden source is.
+**Alternatives.** Only an event, not the view: a client that reconnects would miss it. Showing the
+modes of an ability with a hidden source: more complete, but it can identify the source. Reusing the
+`MODE` kind of remembered choices: `memory` belongs to objects and stays after the stack.
+
+## #511 — The checkpoint of a determinized fork still withholds the modes of others
+
+**Decision.** The view of a fork shows the public modes, since its world is a copy. Its checkpoint
+and its key still leave out a trigger's mode that somebody else chose. Announcements that the viewer
+may not know are removed from the fork.
+**Rationale.** Withholding more is safe, and three existing tests fix this encoding (#421, #494).
+**Consequence.** Two forks that differ only in a public mode have the same key although their views
+differ, so the known limit of #494 (a save of one opens the other) now also covers forks that the
+viewer can tell apart. A follow-up can add the public modes to the key.
+**Alternatives.** Changing the encoding here: a change of the save format outside this work item.
+
+## #504 — A creature type chosen in secret as a permanent enters
+
+**Decision.** `hidden` reaches the request. The answer is kept with the player who chose it, and
+views show it to that player only (and in the omniscient state). A fork for somebody else samples
+another type. The only other member allowed is the chooser CONTROLLER; a definition that sets any
+other member is refused at registration.
+**Rationale.** A flag on the request alone would leave the type in `memory`, which everybody sees.
+The ignored members had no effect, so a definition that sets them would be misread.
+**Alternatives.** Refusing `hidden` here: allowed by the issue, but the flag has a clear meaning.
+
+## #501 — Cards that can't be in a deck
+
+**Decision.** `validate_deck` refuses, in the main deck and the sideboard, every card without
+characteristics in a library: tokens, emblems, dungeons, venues, planes, schemes, personas and
+intrigue cards. The issue is `NOT_LEGAL` and names the card, the section and the entry. Personas and
+intrigue cards stay legal in the sideboard of their own format.
+**Rationale.** CR 111.1, 309.2. The test is the one that made `create_match` fail, so a deck that
+passes can't fail that way. A new issue code would have changed the contract.
+**Alternatives.** A list of layouts: it would miss the next one.
+
+## #517 — Cancelling an attack cost asks for attackers again
+
+**Decision.** The declaration is taken back and asked again, as often as the player cancels. A
+timeout of the payment cancels; a timeout of the declaration attacks with nothing, so the match goes
+on. Mana abilities that can't be reversed stay.
+**Rationale.** CR 508.1, 734.1. The window already said that it can be cancelled.
+**Alternatives.** A window that can't be cancelled has no default if the player can't pay.
+
+## #509 — Counters of keyword variants
+
+**Decision.** A counter such as "hexproof from red" is expanded as the printed keyword with the
+quality; so are the hexproof variants with several qualities, card types, subtypes or "activated and
+triggered abilities", and "trample over luminaries". The layer system keeps its own identity for the
+counter. Words that can't be read stay without effect, as before, and so does protection, which is
+not a kind of keyword counter.
+**Rationale.** CR 122.1b, 702.11d.
+**Alternatives.** Changing `keyword_id`: the layers need one identity per counter kind to remove it.
+
+## #459 — Static abilities granted by granted static abilities
+**Decision:** the grant passes repeat until no new grant appears, so a grant can grant. At most 64 nested ones are installed; the rest are left out with a public fault. The timestamp follows CR 613.7a as for a first-level grant.
+**Rationale:** the DSL can express the shape, and refusing it made valid definitions UNSUPPORTED. n objects that grant each other through d levels make n^d abilities, and definitions are untrusted (R12).
+**Alternatives:** keep refusing nested grants; no limit.
+
+## #459 — A granted static ability with an effect before layer 6 is refused
+**Decision:** registration refuses it with a fault, and play leaves it out with a fault.
+**Rationale:** the ability exists only from layer 6 on; what its effects in layers 1 to 5 do is a rules question that the brief leaves open, and before this they were ignored in silence.
+**Alternatives:** apply the parts from layer 6 on only; restart the layers.
+
+## #406 — Replacements without a reader are refused shape by shape
+**Decision:** `replacement/unread.rs`, next to the readers, lists what each event's reader takes. Everything else is refused. Granted destruction replacements are now read; an ENTERS replacement granted by a static ability, or by an effect for an object other than itself, is refused. A printed power or toughness that can't be evaluated is refused.
+**Rationale:** the readers skip unknown shapes without a fault. Filter keys of COUNTERS_PUT, ENTERS, ZONE_CHANGE and DRAWN are not judged.
+**Alternatives:** a fault at play time only; a shared table that readers and check both use (a larger refactoring).
+
+## #428 — Scope of the ability trials
+**Decision:** each activated and triggered ability of each face resolves once as a synthetic spell, with its object in a zone where it functions. Only DEFINITION_ERROR is a fault. Skipped: mana abilities, abilities that function only on the stack, and scripts that name an event, X, memory, an unbound variable, an attached object or a native effect.
+**Rationale:** the trial has no event, payment or link, so those would fail only there. A missing legal target or a work limit isn't an error of the definition.
+**Alternatives:** synthesize an event for each trigger kind.
+
+## #473, #474, #475, #485 — Shapes refused at registration
+**Decision:** refused are targets on a CHOOSE_MODE mode, slot numbers shared by targets announced together (own and mode, modes chosen together, two spell abilities of a face), more than 256 modes, and a delayed STATE trigger. Modes that are only chosen one at a time may share a number.
+**Rationale:** play carries each of these out wrongly in silence. Announcing modes costs work quadratic in their number; the cap is checked before any mode is looked at.
+**Alternatives:** renumber slots on load; make the announcement linear (it stays quadratic below the cap).
+
+## #497 — The zones of a second face
+**Decision:** `functionsIn` is judged by the characteristics of the face that has the ability: ROOM right half on the stack and battlefield, PREPARATION prepare spell on the stack and in exile, DFC_TOKEN back and MELD result on the battlefield. PROTOTYPE keeps the abilities of its main face.
+**Rationale:** an ability in a zone where its face can't be stays refused.
+**Alternatives:** skip the zone check for second faces.
+
+## Card wording — Whole-instruction draw replacement
+**Decision:** A replacement that adds N cards to a whole draw instruction is `MODIFY_EVENT {drawExtra:N}` on `DRAWN`. It is applied once per draw instruction, before its first draw; its condition is tested then.
+**Rationale:** The printed event is the whole instruction. A per-draw replacement would add N for every card.
+**Alternatives:** An `INSTEAD` replacement of each draw (wrong count); a new event kind (schema change).
+
+## Card wording — Chosen basic land type
+**Decision:** The entry choice reuses `CHOOSE` of kind `CREATURE_TYPE` with an `ENUM` of the five basic land types, stored as `chosenLandType`; `SET_TYPES {chosenLandType:true}` reads it. The two lines compile only together.
+**Rationale:** No schema change, and the client already renders an enumerated text choice.
+**Alternatives:** A new choice kind (contract change).
+
+## Card wording — A condition on the paid additional cost
+**Decision:** The face's single optional additional cost gets `costInstance:"printed"` (or keeps its own link) and the condition reads `costPaid.<link>`. With no such cost, a mandatory one, or two of them, the line stays residue.
+**Rationale:** The reference is ambiguous in every other case.
+**Alternatives:** Treating any additional cost as the referenced one.
+
+## Card wording — Prices and timing of the caster
+**Decision:** Additive rule parameters `amountFor:"CASTER"` (evaluate the amount for the player casting) and `exceptTiming:"SORCERY"` (a cast prohibition that does not hold at sorcery timing).
+**Rationale:** Rule parameters are free-form in the schema; no card-specific code is needed.
+**Alternatives:** One rule per player, which fails with more than two players.
+
+## Card wording — Mixed stack targets
+**Decision:** A target that is either a triggered ability or a spell with a quality is a `STACK` selector that omits `stackKind` and ORs the spell predicates with `HAS_DESIGNATION TRIGGERED_ABILITY`.
+**Rationale:** The linter forbids other predicates beside `stackKind`.
+**Alternatives:** Two target slots (wrong: one target).
+
+## Card wording — Paying a chosen amount of energy during resolution
+**Decision:** A number choice bounded by the player's energy, then `REMOVE_COUNTERS` of that many, then the action that reads the number.
+**Rationale:** Resolution payments cannot express `PAY_ENERGY` with a chosen amount.
+**Alternatives:** Leaving the clauses partial.
+
+## Card wording — Exiling the copied card after a copy entry
+**Decision:** `match.filters.exileCopied:true` on the entry replacement; the host queues a reflexive trigger that exiles the card only if a card was copied.
+**Rationale:** `COPY_ENTRY` must be the only `replaceWith` operation.
+**Alternatives:** Exiling during the replacement (no chance to respond).
+
+## Card wording — A second paragraph about the first one's target
+**Decision:** A conditional grant to that creature in a second paragraph joins the first when the first has exactly one target, a creature. Any other pair stays separate and is residue.
+**Rationale:** Both paragraphs are one spell ability with one target.
+**Alternatives:** A free reference across paragraphs (ambiguous with two targets).
+
+## Card wording — The controller limit of a spell-or-permanent target
+**Decision:** The controller limits both arms, as the existing "target spell or permanent" forms already read it.
+**Rationale:** Consistency; open rules question in the batch report.
+**Alternatives:** Limiting only the permanent arm.
+
+## Card wording — Order of moves in split instructions
+**Decision:** Exiling both a permanent and a graveyard is two consecutive moves. The three-way look moves one card to hand, exiles one only while two are left, and puts the rest on the bottom.
+**Rationale:** The outcome is the same unless something watches for a simultaneous batch, or fewer than three cards are seen.
+**Alternatives:** A combined move (a selector cannot join a choice and a whole zone).
+
+## Card wording — Drawing two to the power of X
+**Decision:** X doublings, each capped at one card more than the library holds.
+**Rationale:** Exact integers without overflow; a larger draw has the same result.
+**Alternatives:** A power operator in the DSL (contract change).
+
+## Card wording — Whole-clause productions
+**Decision:** Triggered and activated shapes live in `compound.pest`/`compound.rs`, next to the whole-clause rules of part A, and compile the canonical wording first, then change only the differing part of the tree. A rule that matches and cannot be expressed leaves the whole line as residue.
+**Rationale:** One place per shape, no new schema, and the ordinary wording stays the reference.
+**Alternatives:** Widening the general productions (larger risk of partial matches).
+
+## Card wording — "Put this way" after a search or a move to a graveyard
+**Decision:** `FOLLOW_MOVE` accepts neither, so the clause remembers the objects of the destination zone before the instruction and reads the ones that are new after it.
+**Rationale:** An object that changes zones is a new object (CR 400.7), and only the instructions in between ran.
+**Alternatives:** Extending `FOLLOW_MOVE` (schema validation change, proposed in the CR file).
+
+## Card wording — Reflexive triggers after "when you do" without a payment
+**Decision:** The condition is an `IF` around `REFLEXIVE_TRIGGER`, whose `ifActionTaken` is one `REMEMBER`; the host counts that as exactly one occurrence. An intervening "if" is checked again on resolution.
+**Rationale:** The described action was already observed by the guard; `REMEMBER` produces no event of its own.
+**Alternatives:** Listing the action again (executes twice or counts unrelated events).
+
+## Card wording — A bare type in "becomes the target" is a permanent
+**Decision:** A "becomes the target" trigger on a bare type now requires `IS_PERMANENT`; an added spell arm leaves the zone open. The first wording used to trigger for creature spells as well.
+**Rationale:** CR 109.2.
+**Alternatives:** Two triggers for the longer wording (would trigger twice).
+
+## Card wording — Entry trigger that stores a choice
+**Decision:** The existing but unregistered `native.choice.store` is registered and executed for triggered abilities: it stores the chosen name, color or creature type under the key an entry replacement uses. On a spell it stays unsupported.
+**Rationale:** The static ability reads one key in both cases. Making it an entry replacement would remove the chance to respond.
+**Alternatives:** A new instruction (schema change).
+
+## Card wording — The "∞" ability
+**Decision:** "∞ — [ability]" compiles to a STATIC with condition `HAS_DESIGNATION Harnessed` that grants the ability, as "max speed" does; "Harness ~" is the existing action macro. The keyword macro stays refused by the host.
+**Rationale:** The designation is known before layer 6, like the other designations of that list.
+**Alternatives:** Lifting the refusal of the macro.
+
+## Card wording — Mana for spells with two qualities
+**Decision:** Additive spending tags `spell:colorless:subtype:<x>` and `ability:colorless:subtype:<x>`, true only if both hold.
+**Rationale:** Listing two tags means "or".
+**Alternatives:** A conjunction in the parameter (a new shape for every reader).
+
+## Card wording — Short names of a pair and of two faces
+**Decision:** "A & B" is a short name and takes a plural verb; both faces of one legend may share a short name. A short name that is also a creature subtype stays refused.
+**Rationale:** CR 201.5c, 712.8a. The refusal is pinned by a test and protects "Elf" and the like.
+**Alternatives:** Accepting a subtype where the verb is singular and no article precedes it.
+
+## #403 — Created tokens carry their tapped status and counters into the entry
+
+**Decision:** The `tapped` and `counters` parts of `CREATE_TOKEN.modifiers` and `CREATE_COPY_TOKEN.except`, and the counters of `INCUBATE`, seed the entry plan of each token. There is no separate tap event, and entering triggers see the counters. The counters of the tokens of one creation are placed in one batch per run of tokens with the same controller. A host without entry plans keeps the separate batches. This replaces the decision "#60 FP-058 - Token counters arrive right after the token enters".
+
+**Rationale:** CR 603.2e, 603.6d, 614.1c, 122.6a. One batch per token would copy the match state once per token, up to the 4096 token limit.
+
+**Alternatives:** Suppressing the "becomes tapped" trigger only: entering triggers would still see the wrong state.
+
+## #460 — A replaced move judges the played face
+
+**Decision:** A replacement of the move of a land played with its back face matches the permanent as it would be on the battlefield. A `zones` filter in `affected` still names the zone that the card is in now.
+
+**Rationale:** CR 614.12 and 712.9, and the expected result in the issue. An effect about a land being put onto the battlefield should not depend on the face that is not played.
+
+**Alternatives:** Reading only the front face in the old zone (CR 712.6a). Reported as a rules question.
+
+## #461 — Entry choices read the projected entrant
+
+**Decision:** Amplify and read ahead always read the entrant in the projected battlefield. If an effect took all abilities of a Saga with read ahead, there is no question and it gets one lore counter. A face with read ahead but no chapter remains a definition error.
+
+**Rationale:** CR 614.12, 702.38a, 702.155b.
+
+**Alternatives:** Projecting only when a static ability exists: two paths for one rule.
+
+## #466 — Every face-down permanent gets a profile
+
+**Decision:** Any permanent that enters face down gets the default 2/2 profile before the entry is observed; MANIFEST and CLOAK then set their own. Sandbox commands that make a permanent face down do the same.
+
+**Rationale:** CR 708.2, 708.2a, REQ-CORE-004. Doing it in one place leaves no path that forgets it.
+
+**Alternatives:** Setting the profile only in `MOVE`: redirected moves and sandbox positions would stay wrong.
+
+## #467 — A card moved face down to a graveyard lies there face up
+
+**Decision:** The move ignores `faceDown` when the final destination is a graveyard. The definition is not refused.
+
+**Rationale:** CR 404.2. A replacement can redirect a legal face-down move to a graveyard, so a check at registration would not be enough.
+
+**Alternatives:** Refusing the definition at registration.
+
+## #468 — The condition of a destination change is checked
+
+**Decision:** Every zone-change replacement ability applies only while its condition holds, whatever its operation is.
+
+**Rationale:** CR 604.2; `INSTEAD` already worked so.
+
+**Alternatives:** None.
+
+## #499 — A flipped permanent uses its flipped half, and effects can flip
+
+**Decision:** The live host reads the flipped face for a flipped permanent that is face up. A new native effect `native.permanent.flip` (version 1, parameter `objects`) flips permanents. It does nothing to a permanent that is not a flip card, is phased out or is already flipped.
+
+**Rationale:** CR 710.1b, 710.2, 710.4. The issue asks for tests with an instruction that flips; none existed, so no card could flip in play.
+
+**Alternatives:** A new instruction: a larger contract change for the same behavior.
+
+## #425 — A copy of a sneak-in ability keeps what was attacked
+
+**Decision:** Copying a stack object copies its record of what the returned creature attacked. This holds for abilities and for spells cast with such a cost, also when the original has left the stack.
+
+**Rationale:** CR 707.10: a copy uses the objects used to pay the original's costs.
+
+**Alternatives:** Reading the record of the original: it may be gone when the copy resolves.
+
+## #505 — A damage prevention inside SOLVED
+
+**Decision:** It is applied like a printed one: only while its condition holds, with `affected` naming what is dealt the damage. The macros of the other keywords still name the sources of the damage, and their conditions are now checked too.
+
+**Rationale:** CR 702.169b. A definition author writes the inner ability like any printed ability.
+
+**Alternatives:** Refusing it at registration.
+
+## #490, #491 — Which player a rule's `players` names, per kind
+
+**Decision.** `players` of a rule binds the player whose action or object the rule is about:
+UNTAP_RULE the controller of the permanent that untaps; EVASION the defending player;
+DAMAGE_ASSIGNMENT the controller of the creature that assigns the damage; SBA_RULE about attachments
+the controller of the attachment; the transform ban the controller of the permanent. A TARGETING_RULE
+that prohibits targeting binds only the named casters, and only if it states `players`: without the
+member it binds everyone, as before.
+**Rationale.** Every other reader of a rule asks `applying(kind, player)` for the player who acts.
+The targeting rule already had `target_player` and `sources`, whose meaning must not change.
+**Alternatives.** Refusing `players` on these kinds at registration (rejected: each has an obvious
+subject). This changes two unit tests that asserted that evasion ignores `players`.
+
+## #464 — Only a chapter ability keeps a finished Saga
+
+**Decision.** A trigger that is waiting or on the stack defers the sacrifice only if it is a chapter
+ability itself, not if it merely comes from the Saga or shares an ability id with a chapter.
+**Rationale.** The issue; the ability is stored with the trigger, so its id is not needed.
+**Alternatives.** Comparing ids (rejected: ids are local and can repeat).
+
+## #404 — A moved source is followed inside compound instructions
+
+**Decision.** An activated ability whose cost or effect moved its source follows it to the new object
+in nested bodies, conditions and filters as well. A MOVE with a filter follows the source only once
+that very effect has moved it. Triggered abilities are unchanged.
+**Rationale.** CR 400.7j. The binding is kept with the flow context, so a save keeps it.
+**Alternatives.** Rewriting SELF in the script when it is announced (rejected: the move may not
+happen).
+
+## #405 — When the generic amount of a cost rule is fixed
+
+**Decision.** A resolved or injected cost effect fixes its amount when it is applied. An amount with
+`amountFor` stays live, because it differs for each payer. A static ability's amount stays live.
+**Rationale.** A resolved effect is determined once; a per-payer amount has no single value then.
+**Alternatives.** Fixing one amount per player (rejected: players' later values are what it asks for).
+
+## #386 — Conditions of static abilities, MAX_SPEED and INFINITY
+
+**Decision.** A condition is supported if it is settled before the layer of the ability's effects:
+counters, tapped or combat status and designations of the object, the speed of its controller and
+the player and count facts that the layers already read. The Harnessed designation joins them. Any
+other condition is reported at registration, printed or granted. The keywords MAX_SPEED and INFINITY
+install the static ability of their expansion, and the keyword stays the ability that generates the
+effect. Outside the battlefield only MAX_SPEED works, and only from a graveyard with an activated, a
+triggered or a static ability that changes characteristics; the speed is that of the owner, because a card
+there has no controller. Registration refuses other zones, a mana ability in a graveyard, either
+keyword inside SOLVED, on an object that is never a permanent, or in a phrase that can't name its
+ability. A static ability inside SOLVED is installed by the same path.
+**Rationale.** CR 611.3a, 613.1, 702.178a, 702.178b, 702.186b. A condition that reads what the
+effect changes would have no fixed answer. This supersedes the MAX_SPEED and INFINITY part of
+"#382 — Keywords the host cannot play are found wherever they are granted".
+**Alternatives.** Replacing the keyword by its expansion in the characteristics (rejected: "has the
+keyword" and removal need the keyword).
+
+## #387 — POWER_UP takes an optional `effect`
+
+**Decision.** `effect` is given beside `cost`, as for EXHAUST. It excludes `ability` (CR-127), needs
+one mana cost, and must not be empty. Without either the keyword stays UNSUPPORTED.
+**Rationale.** The issue decides it. This supersedes point (6) of "#76 FP-074 — Keyword macros R5",
+which left the parameter out, and the POWER_UP part of the #382 entry above.
+**Alternatives.** Only `ability` (rejected by the issue).
+
+## #389 — The price of a permission to cast from the library
+
+**Decision.** `CAST_PERMISSION` with the zone LIBRARY and a `cost` lets the player cast the card for
+that cost only, in the cast mode ALTERNATIVE. Another alternative cost, of the card or of another
+effect, is open only if a second permission without a price covers the card. The cost is one fixed
+payment of mana, life or energy; another one is refused at registration. A spectator is not a player:
+"revealed to every player" doesn't add the card to the spectator's view (SRS 2.4).
+**Rationale.** CR 118.9, 118.9a, 601.3. The effect names the cost that it allows, and only one
+alternative cost can be applied.
+**Alternatives.** An ALT_COST_GRANT beside a plain permission (rejected: the plain permission would
+also allow the mana cost).
+
+## #503 — An edit's settling repeats no loop
+
+**Decision.** The loop detector is emptied before and after the settling of each sandbox edit. The
+position an edit settles in never counts as a repetition of the position of another edit or of the
+resumed action.
+**Rationale.** Two edits at one question settled in one run of the choice context. The second one
+saw the same position again and the game was drawn as a mandatory loop (CR 104.4b, 733.4), which left
+the match without a question. The players didn't come to that position by game actions.
+**Alternatives.** One detector per intervention, kept in the state (rejected: it would be state of
+its own in the checkpoint). Refusing the second edit (rejected: it can be applied).
+
+## #452 — The round of opening hands in the checkpoint
+
+**Decision.** `Play::opening` is written as a tagged part (`opening-round`) of the transactional
+digest while it is set, so the match checkpoint, a sampled fork and the interruption digest have it.
+**Rationale.** Who kept or takes another hand is public (CR 103.5), and until cards move only this
+cursor has it. Checkpoints outside the opening round don't change.
+**Alternatives.** Only in the trusted checkpoint (rejected: a fork would treat two different public
+positions as equal).
+
+## #453, #479 — Games around an edited or rewound one
+
+**Decision.** A recorded decision keeps the suspended games around it, and a rewind restores them. The
+first tick of a determinized fork is recorded before the fork has its parents, so the session keeps
+the parents it opened in and uses them for that tick. An edit that ends a child game resumes the game
+around it by the same procedure as an answer (CR 730.5), as one replay action.
+**Rationale.** The parent belongs to the decision, not to the session.
+**Alternatives.** Working out the parents from the depth in the restored question (rejected: a parent
+that has ended can't be rebuilt). Refusing such rewinds (rejected: the issue asks for them).
+
+## #478 — A definition that failed its trial is not drift
+
+**Decision.** The loader registers the supplied definitions on its staged engine first and compares
+the pins with what that engine keeps. A pin of the supplied hash or of the kept hash is accepted. A
+definition whose content changed is still `DefinitionChanged`, and a refused load leaves the
+engine untouched.
+**Rationale.** The host has the definition it registered, not the lowered copy.
+**Alternatives.** Pinning the submitted hash (rejected: existing logs pin the kept one). Limit: a card
+that failed because another card was missing then, and passes now, is still drift. That is
+a real difference in what the engine carries out.
+
+## #514 — Nesting limit of injected nodes
+
+**Decision.** A node deeper than `fineprint_dsl::canonical::MAX_DEPTH` is refused by an iterative check
+in the engine, the replay recorder and the reference host, before anything clones or writes it. The
+refusal doesn't mark the match as sandboxed, like other text that can't be read back.
+**Rationale.** R12: writing a node recurses over its levels.
+**Alternatives.** A lower limit for commands (rejected: a second number to keep in step).
+
+## Shortcuts — A sequence of passes can end with the turn
+
+**Decision.** `until: END_OF_TURN` is allowed for a sequence of passes only. Play stops when the turn
+number or the game changes, or when the stack has a new object controlled by another player than the
+proposer. Triggers of the proposer don't stop it. If a player shortened it to a place at or after
+that end, no "must differ" restriction follows, because the place was not reached (CR 733.2c).
+**Rationale.** The client wants "pass until the end of the turn" without running into the next turn.
+The number of passes stays bounded by the sequence (at most 256).
+**Alternatives.** An open-ended "repeat passes" item (rejected: unbounded). Stopping at the
+proposer's own triggers (rejected: the request names other players only; the proposer sends a shorter
+sequence to stop there).
+
+## #494, #469 — A determinized fork carries out the open action in a sample of the game before it
+
+**Decision:** A determinized fork inside an open action samples the world before the action, not the recorded world. Cards that the viewer identified at a question of the action, or identifies now, are dealt into that sample; then the answers are given again. A secret pick or order of another player of library or hand cards is made by the sample. From the match it takes only the size, and the cards that the viewer has seen since where the pick put them. This holds whether or not the question has the `hidden` flag. A hidden choice that moved nothing takes the default answer, because its size is not public. An action during the opening deal, or one that belongs to a chunk with a sandbox edit, still uses the recorded world.
+
+**Rationale:** REQ-API-004 and the rule of #494. The recorded world already contains the result of the secret choice, so any sample of it either tells the choice or contradicts what the viewer saw.
+
+**Alternatives:** Overwriting more of the recorded world (given up in #421); refusing samples that don't fit (accepted forks would become refusals).
+
+## #454 — Hidden cards of a sample get ids of their own
+
+**Decision:** Card and object ids follow the order of the deck list, so the id of a hidden library or hand card tells which card it is. Before the sample is drawn, these cards get ids that follow from the sizes of the zones: object ids from a range that no match issues, and the same set of card ids dealt out in ascending order. Their timestamps become equal, both ends of past moves in hidden zones are unlinked in the event log, and the sample's generator is seeded from the viewer, the turn number and the depth (the state version would tell how many secret questions were answered). A card keeps its card id if the viewer has seen it in the action. An object keeps its object id if an answer that can't be sampled, a play permission, a memory or a waiting trigger names it. Leaders, companions and cards with a special back keep theirs.
+
+**Rationale:** REQ-API-004, REQ-CORE-004. The pair of matches in #454 then gives equal saves.
+
+**Alternatives:** Permuting only the existing object ids: the set of ids that are left in a library tells which cards were drawn.
+
+## #476 — What a viewer knows of secret moves, and of the order of a library
+
+**Decision:** A player who is shown library cards where they are sees their order, so a fork may keep it. Case 1: if the viewer sees the cards after the secret move, the two matches of the pair differ in what the viewer saw, and the forks may differ. Case 2: the earlier index of a card that another player found in a search is sampled. If the viewer was shown library cards after a secret order that put none on the bottom, the sample deals them at the index where they were seen. Case 3: of the knowledge of other players a fork keeps nothing about cards in hidden zones or outside the game; everybody knows a face-up card in a public zone; who may look at a face-down card there stays. Case 4: a card seen where it was tells nothing of an earlier pick, unless a reveal showed exactly the picked cards.
+
+**Rationale:** REQ-API-004, REQ-CORE-004, CR 400.2, 401.4, 701.20a. By the rules a player who looks at cards in place sees where they are, although neither the views nor the knowledge state records it.
+
+**Alternatives:** Sampling the order of library cards that were shown: the fork could contradict what the viewer saw.
+
+## #456 — `revealTo` tells the card
+
+**Decision:** The players in `revealTo` know the picked cards of a hidden zone from the answer on, and still know them where the same instruction moves them. The player views show it.
+
+**Rationale:** REQ-CORE-004. They were shown which card it is and see where it goes.
+
+**Alternatives:** A record that only the fork reads: the view would then hide a card that the player was shown.
+
+## #438 — A fork at a mulligan of a restarted game deals the seen hands again
+
+**Decision:** The definitions of each opening hand that the viewer saw since the restart are stored with the sample. The first shuffles of the new game put them on top, one hand per shuffle. They count for the key of the fork, not for the state hash.
+
+**Rationale:** REQ-API-004, REQ-TURN-003, CR 728.2. After a restart every card has a new id, so nothing else links the hand to the sample.
+
+**Alternatives:** Refusing the fork; searching for a seed that deals the hand.
+
+## #494 — Forks that share a key
+
+**Decision:** If a fork would get the key of an earlier fork whose full state differs, its key also covers the full state. The first one keeps the short key.
+
+**Rationale:** REQ-API-004, REQ-API-005. Each save opens the game it was made of. The known cases differ only in what is on the stack, such as a mode, a text or an order, and that is public by the rules.
+
+**Alternatives:** Always hashing the full state into the key, which would tell the parts that CR-098 leaves out of the checkpoint for every fork.
+
+## #423 — One replacement search per batch
+
+**Decision:** The events of one proposed batch share the list of zone-change replacement abilities and the answer whether each destruction is replaced (`api/host/replacement/shared_rules.rs`). Every step of the judging that changes the match forgets both. Only moves from the battlefield and the stack share the list.
+
+**Rationale:** Each event searched the whole board twice and copied the match, although a search reads nothing but the match, which rarely changes while a batch is judged. Destroying 4,096 creatures took 206 s and now takes 4 s, with the same state hashes at 256, 1,024, 2,025 and 4,096 creatures.
+
+**Alternatives:** A cache on the match itself (rejected: every change to the match would have to clear it). Registering the abilities with the bus as a state-based-action pass does (rejected: it changes when "instead" bodies run). Sharing for hands, libraries and graveyards too (not done: a card there can bring its own ability along).
+
+## #472 — The coverage check of the .NET job
+
+**Decision:** `coverlet.collector` 6.0.4 measures; `scripts/dotnet_coverage.py` compares the report's own integer line counts with 75%. No report, several reports, another assembly or no hit fail as lost data and name the remedy.
+
+**Rationale:** The integers avoid the rounding of the percentage, and the version is the one coverlet.msbuild had, so the counting rules stay the same.
+
+**Alternatives:** Retrying the job (rejected: hides the cause). A newer major version (rejected: unneeded change in a job that can't be run here).
+
+## C ABI transcript generator — Stack on Windows
+
+**Decision:** `ffi_vectors` runs on a thread with 16 MiB, like the C caller. CI runs it on Linux with a main thread of 1 MiB. The engine is unchanged.
+
+**Rationale:** An unoptimised `forkMatch` uses about 1 MiB in five frames that hold copies of the match by value; no function repeats, so the need doesn't grow with the input. A release build needs less than 512 KiB for the same transcript.
+
+**Alternatives:** Boxing the live world in the session (rejected for now: it touches most of `api/engine.rs` to help debug builds only).
+
+## #406 — Filters of a replacement are judged key by key
+**Decision:** `replacement/unread.rs` lists, for ZONE_CHANGE, DRAWN, COUNTERS_PUT and ENTERS, the filter keys and the forms of their values that the reader of the event takes. Every other one is refused, also a known key where its reader never looks (`player` for counters on an object, `exceptFirstDraw` on an addition to a whole draw). `ANY` is accepted only where the reader takes it as no restriction. An addition to a whole draw (`drawExtra`) is accepted without `optional`. The replacements inside SOLVED are read for every event, and every replacement of a draw follows its condition.
+**Rationale:** a dropped filter makes an ability apply too often, and the readers pass over it without a fault (REQ-ING-008).
+**Alternatives:** a table that readers and check share (a larger refactoring); refusing everything except damage prevention inside SOLVED (play can read it with one expansion).
+
+## #428 — What a trial sets up, and which of its errors count
+**Decision:** the trial also resolves mana abilities, abilities that function on the stack, and scripts that name an event, X, memory, an attached object, a variable or a native effect. A triggered ability gets an event whose subject is made from the matcher; X is 1; memory is empty; a source that names what it is attached to gets a creature as host. If a script needs something that only play knows, only an error that no state could avoid is a fault: an unknown text token, a malformed parameter, an unknown token, and a variable that neither the ability nor the engine binds.
+**Rationale:** an empty memory or a synthetic event can make an instruction fail that works in play, and "cannot set up" must not be a fault. Only four kinds of expression errors exist, so the two groups can be told apart.
+**Alternatives:** every definition error is a fault (wrong faults for natives that read their own history); one hand-written event per trigger kind.
+
+## #389 — The top card between the draws of one instruction
+**Decision:** after each draw of an effect the rules about the top card are read again, so a card that comes to the top is seen by the players who see the top card before it is drawn. During a cast or an activation nothing changes (CR 401.5). What happens to the identity of a card that stops being revealed and is revealed again (CR 401.6) stays open: the zone decisions name that rule as later work, and another sentence there lists all rules that make a new object without a change of zone and leaves it out. The later entry "#389 — A top card that is revealed again is a new object" settles that. If a question comes up between two draws, the match still shows the state before the resolution, as for every other question of a resolution; the cards seen in between are told when it is finished.
+**Rationale:** SRS REQ-ZONE-001 item 1 asks for it "each time the top card changes, including partway through … resolution", and cards are drawn one at a time (CR 121.2).
+**Alternatives:** wait until the instruction is finished (the drawn cards were never shown); a fresh object id on each new reveal (a rules question without a text in the repository).
+
+## #474 — A second modal spell ability on one face
+
+**Decision:** Registration refuses a face with more than one SPELL ability that has `modes`.
+
+**Rationale:** The cast announces one mode set, so the modes of a second ability were never chosen and it did nothing. No known card needs two. A modal ability next to abilities without modes stays accepted.
+
+**Alternatives:** Announce several mode sets: rejected, it changes the announcement contract for a shape that no card has.
+
+## #496, #396 — Static grants to cards in a hand, a graveyard or exile
+
+**Decision:** Supersedes the last sentence of the earlier entry "#496, #396 — Granted special actions and alternative costs". A static ability can give a keyword to cards in the one zone in which the host offers its cost: SCAVENGE, UNEARTH, FLASHBACK, DISTURB, ESCAPE, HARMONIZE and MAYHEM in a graveyard; CYCLING, MORPH, SUSPEND and every other alternative-cost keyword in a hand. Other pairs stay refused, and so does MADNESS: the host reads it only from the card itself. An `ALT_COST_GRANT` rule of another object with `from: ["EXILE"]` offers a face-up exiled card to its owner. An alternative cost whose `from` doesn't name exile is no cost of a card in exile.
+
+**Rationale:** Registration accepts exactly what is offered (REQ-ING-008). The granted cost was read already; only the selector and the offer from exile were missing.
+
+**Alternatives:** Refuse FORETELL and SUSPEND because the grant doesn't follow the card to exile: rejected for consistency with resolved grants, which are accepted; see the open rules question.
+
+## Mode bounds — Bounds that depend on a condition
+
+**Decision:** The bounds of a triggered ability are settled once, as it is put onto the stack; an unreadable condition counts as not met. A copy keeps the chosen modes. A spell that says to choose both modes if its additional cost was paid reuses the announcement of teamwork, with the history entry `costPaid.printed`.
+
+**Rationale:** Modes are chosen at that moment (CR 603.3c, 700.2b), and one path for paired modes keeps the offer, the label and the payment together.
+
+**Alternatives:** Read the condition again on resolution: rejected, the modes are already chosen. Activated abilities too: no known clause needs it, so it stays refused.
+
+## Mana rules — Mana that a land produces instead
+
+**Decision:** `PRODUCE_INSTEAD` is read before the costs of the mana ability are paid, and applies once per rule, in rule order, to the whole output of one activation that taps the permanent. Offers, previews and the activation read the same function. Only type and amount are replaced; spending restrictions stay. "Could produce" does not look at the rule.
+
+**Rationale:** An offer that differs from the payment would promise mana that isn't made. The two open points are rules questions in the report.
+
+**Alternatives:** A general replacement of mana events: a redesign of the mana steps.
+
+## Rule actions — Loyalty at instant speed, and cards that can't enter
+
+**Decision:** Both are rule actions with exactly stated parameters. The loyalty permission changes only the timing; the limit of one activation per turn stays. The entry ban names zones, is judged for each card where it is before the move, and never stops a resolving spell, which comes from the stack.
+
+**Rationale:** The rules are data of the card, no branch on a card (R4), and a wrong parameter is a registration fault (REQ-ING-008).
+
+**Alternatives:** Native effects: rejected, they can't express a continuous rule.
+
+## Cost reductions — Facts that new discounts count
+
+**Decision:** The designation `ADVENTURE` comes from the printed layout and only holds outside the battlefield and the stack. `opponent.colorlessLands` counts a land once, whatever amount it could make.
+
+**Rationale:** A permanent or a spell can have copied another card, so the printed layout proves nothing there.
+
+**Alternatives:** A layout predicate in the DSL: larger, for the same clauses.
+
+## Static conditions — Conditions that read linked exile
+
+**Decision:** Only COUNT and DISTINCT over cards in exile with a link `action.linked.exiled.…` are admitted.
+
+**Rationale:** Their characteristics don't depend on the layers of the battlefield, so evaluating the condition can't loop.
+
+**Alternatives:** Admit every linked reference: rejected, links to permanents can depend on later layers.
+
+## Copy effects — A permanent becomes a copy
+
+**Decision:** `native.permanent.become_copy` registers a copy effect in layer 1a with the values at resolution. When such an effect ends, the static abilities of the permanents are read again. Registration refuses unreadable parameters.
+
+**Rationale:** Copiable values are fixed when the effect begins (CR 707.2b); abilities of the original must stop with the copy.
+
+**Alternatives:** A new instruction: more surface for two clauses.
+
+## Behold — A choice as a permanent enters
+
+**Decision:** One choice offers the matching permanents the player controls and the matching cards in the hand. A chosen card is revealed; a chosen permanent only counts. No choice means that the permanent enters tapped.
+
+**Rationale:** It shares the path of `tapUnlessReveal`.
+
+**Alternatives:** Two questions (where, then which): more steps for the same result.
+
+## Parser tests — Texts of the pinned cases
+
+**Decision:** The pinned cases use changed numbers, types and symbols, so that they are not the text of a card. Where a production covers one fixed sentence, only the parts it leaves open differ.
+
+**Rationale:** R5.
+
+**Alternatives:** Pin the original clauses: rejected, they are card text.
+
+## Domain events — Results of chance and votes in the stream
+
+**Decision:** `DieRolledEvent`, `CoinFlippedEvent` and `VoteCastEvent` are host markers, published where the engine already records the roll, the flip and the vote. An open vote is told as it is cast. A vote with `hidden: true` is told after the last voter answered: to its voter and to the players that `revealTo` names; everyone else gets the event with `targetId` and `label` `null`. When `revealTo` covers every player still in the game the vote is public, for spectators too. The planar die shows symbols, has no number and gives no `DieRolledEvent`.
+**Rationale:** Telling hidden votes together matches a secret vote that is revealed afterwards, and a definition that never reveals them leaks nothing (REQ-CORE-004). The existing secrecy tests of the fork treat a hidden vote without `revealTo` as secret for good.
+**Alternatives:** One event for the whole vote (clients are already written for one per vote); publishing hidden votes at once in redacted form (a voter would then learn from the order of events only what the request order already says, but clients would show an empty line per vote during the vote).
+
+## Outside the game — Cards from outside the game
+
+**Decision:** The engine keeps the whole sideboard of each player (without supplementary cards) as definition ids, not only the Lesson cards. `learn` filters that list. Three natives use it: `native.outside.take` (into the hand, on top of or shuffled into the library; also from exile, graveyard or library; exactly N with different names; an opponent chooses from the shown cards), `native.outside.cast` and `native.outside.permit`. The question has the texts of `learn` (`"2. Name [cardDefId]"`) and only its chooser can read it. A card gets a card id when it is brought in. The permission is used by the action kind `PLAY_FROM_OUTSIDE`, which is offered (`SpecialActionRegistry::offered`) next to the standard kinds; the table of CR 116.2 is unchanged. A card that is cast or played this way passes through exile inside the action.
+**Rationale:** The number of ids in play is public, so ids for sideboard cards would tell the size of the sideboard (REQ-CORE-004). Filters are judged in a copy of the game with the card in a hand, so every predicate works without a second evaluator.
+**Alternatives:** A real zone for the outside (contradicts CR 400.11); one legal action per sideboard card (needs an object id for each).
+**Limits:** A trigger that asks where a spell was cast from sees exile for a card played from outside. A search of library, graveyard and outside may end without a card although the graveyard has one. Matches with sideboards have other state hashes than before.
+
+## Extra turns — Extra turns with riders
+
+**Decision:** `native.turn.extra_turn` takes `then` (ordinary instructions, the first thing in that turn), `without` (steps that the turn does not have) and `afterNextTurn: true` (the extra turn follows the next turn that the player actually takes). A trigger at the end step of that turn is a delayed trigger with `thisTurn` that `then` creates. An extra turn that is skipped takes its riders with it. The rule `SKIP` with `turn: "EXTRA"` makes players skip every extra turn and uses up none of their other skips. The facts are `turn.extra` and `controller.begunExtraTurn`. `PROHIBITION` `SEARCH_LIBRARY` stops searches; the rest of the effect happens.
+**Rationale:** The follow-ups of skip effects (CR 614.10b) already run at the first boundary of a turn, are saved and are covered by the state hash, so "that turn" is always the right one.
+**Alternatives:** Delayed triggers bound to a turn number (the number of an extra turn is not known when it is created).
+**Limits:** The affected player isn't asked whether the rule or a pending one-use skip applies to an extra turn first; the rule does. An extra turn after a controlled turn is created as that turn begins, so extra turns that are created during it come first.
+
+## Meld — Melding cards that were exiled
+**Decision:** `MELD` of two cards that are not on the battlefield moves the card whose definition has the MELD_RESULT face, and the other card joins it before anything sees the entry. Entry replacements, loyalty and entry triggers therefore come from the combined face only. `MELD` of two permanents keeps its old behaviour. `native.action.meld` is the same with "enters tapped and attacking".
+**Rationale:** CR 701.42a, 713.6: one permanent enters. Before, both front faces entered one after the other and their triggers happened.
+**Alternatives:** Optional fields on MELD (touches the DSL contract in more places).
+
+## Meld — Which imported card has the combined face
+**Decision:** The importer adds the combined face to the card whose own text melds the pair; gaps of the combined face are gaps of that card. The separate record of the combined face stays as it was.
+**Rationale:** `MeldedPair` requires exactly one carrier; until now no imported card had one, so no imported pair could meld.
+**Alternatives:** The lower id (arbitrary, and marks a card without a melding text partial).
+
+## Rule actions — Loyalty abilities twice each turn
+**Decision:** `TIMING_PERMISSION` with action `LOYALTY_TWICE` and `objects`; the match keeps the permanents that used a second one this turn. Two such permissions do not add up.
+**Rationale:** The printed text says twice rather than once, not once more.
+**Alternatives:** A general count per permanent; no card needs it.
+
+## Opening hand — A trigger on each opponent's first spell
+**Decision:** Revealing the card creates one one-shot delayed trigger for each opponent, bound to that opponent.
+**Rationale:** The triggers exist before any spell is cast, so the first spell each one sees is that player's first of the game; no new count is needed.
+**Alternatives:** A per-game spell count in an intervening condition.
+
+## Opening hand — A card exiled for a permanent that begins on the battlefield
+**Decision:** The cards chosen before the game are used in the order given. If a chosen card was exiled for an earlier one, it is left out without an error.
+**Rationale:** Same treatment as a chosen card that became ineligible after a question.
+**Alternatives:** Refusing the whole answer.
+
+## Damage rules — Changes to damage as resolved rule effects
+
+**Decision:** A resolved spell or ability that changes damage creates the rule effect `DAMAGE_RULE`, which carries an ordinary REPLACEMENT on `DAMAGE_DEALT`. `uses: 1` is "the next time"; `pool` is "the next N". `[PREVENT, INSTEAD{...}]` hands the handled amount, the source and the recipient to instructions. `healEarlier` removes the damage marked earlier and still deals the new damage. The rule fixes its references when it is created (CR 611.2c).
+**Rationale:** One path for printed and resolved replacements keeps the ordering of CR 616 and the once-per-event limit (CR 614.5) for both.
+**Alternatives:** A separate shield list (a second ordering), or an instruction per printed shape (not data-driven).
+**Limits:** Shields for "each creature" with separate limits, damage damage divided by choice, halving what a source deals and follow-ups on a regeneration have no form and stay residue.
+
+## Card wording — Second readings of a line
+
+**Decision:** `reword.rs` and `damage_forms.rs` run only for a line that the grammar did not read. The first replaces a wording by an equivalent one and checks the resulting AST (for example that exactly one DESTROY took the regeneration rider); the second marks a passage about damage and reads it as a rule. The text of the ability is not changed for anything else.
+**Rationale:** Lines that compiled before keep their AST byte for byte; a rewording that the checks can't confirm stays residue.
+**Alternatives:** More PEG alternatives for every combination (many, and each can shadow an existing one).
+
+## Entry choices — Words chosen as a permanent enters
+
+**Decision:** A card type is chosen from a closed list (`CARD_TYPE`). Text that names the chosen word uses `{"textToken": ...}`. If the source lost its choice the word is empty and matches nothing. Costs that remove the source ("sacrifice ~", "exile ~") together with such a word stay residue.
+**Rationale:** CR 607.2d links the word to the source; after the source left, the engine has no kept word to read in every place.
+**Alternatives:** Fix the word at activation (needs a change of the announcement in shared files).
+
+## Entry choices — Looking at a hand before an entry choice
+
+**Decision:** `MODIFY_EVENT.set.lookAtHand` is a private look by the controller before the entry choice, in the same entry replacement. The opponent is chosen first if there are several.
+**Rationale:** The look has to come before the choice and must not become public (R12).
+**Alternatives:** An instruction after the entry (too late for the choice).
+
+## Random trials — Several dice or coins in one procedure
+
+**Decision:** `RANDOM_TRIAL` with `count`, `untilLoss`, `uncalled` or `keep` throws everything first and runs its body once with totals. At most 4096 throws are made in one procedure. `extraDice` adds dice to a roll instruction and ignores the lowest ones.
+**Rationale:** Counting the heads and comparing results read all results together; a bound keeps flipping until a loss finite for the work limit.
+**Alternatives:** A loop of single trials (the body can't see the other results).
+
+## Mode bounds — Bounds that ask whether a spell was kicked
+
+**Decision:** A mode header whose bounds grow if the spell was kicked is read for triggered abilities only. A spell with the same header stays residue.
+**Rationale:** The modes of a triggered ability are chosen after the spell was cast (CR 603.3c), so the payment is known. A spell chooses its modes before the costs (CR 601.2b), and the engine does not connect the intent to pay with the number of modes.
+**Alternatives:** Read the recorded payment for spells too (it is not there yet, so the extra modes would never be offered).
+
+## Copies of cards — Offers over several copies of cards
+
+**Decision:** `native.copy.cast_copy_of_card` takes `offer` and `maxManaValue`. All copies are created, then the existing `CAST_FROM` offer runs over them with one common limit. Targeting a card of each card type takes one optional target slot per card type, exiled together. A line that exiles a card and copies every card exiled with its source is linked only if no other line of the face mentions exile.
+**Rationale:** The limit, the order of casting and the X bound already exist for `CAST_FROM`. A card with two types can fill either of its slots, which is the assignment that the wording asks for.
+**Alternatives:** A new DSL instruction (another contract change with the same content).
+
+## Copies of cards — A copy of a card that becomes a permanent is a token
+
+**Decision:** A permanent spell that a copy of a card became resolves to a token, like the copy of a spell (CR 608.3f). Prepared copies are excluded.
+**Rationale:** The card texts that cast such copies say so. Before, the permanent stayed a "card copy" that was neither a card nor a token.
+**Alternatives:** Mark it as a token only for the new `offer` (two kinds of permanents for one rule).
+
+## Targets — Targets controlled by different players
+
+**Decision:** The target group `DIFFERENT_CONTROLLERS` works as `DIFFERENT_MANA_VALUES` does, also when the targets are checked again on resolution: if one player controls both by then, neither is a legal target.
+**Rationale:** Same property of a set of targets, same recheck.
+**Alternatives:** Two slots with a relation (assumes a player as the anchor).
+
+## #494 — Every id in a determinized fork is judged by one renaming pass
+
+**Decision:** Supersedes "#454 — Hidden cards of a sample get ids of their own" and, for sandbox edits, the last sentence of "#494, #469 — A determinized fork carries out the open action in a sample of the game before it". `crate::rename` visits every id in the state. Each type of the state lists for every field whether it holds ids, and a new field in neither list doesn't compile. Before anything is sampled, `World::veil` gives a new name to every id that the player can't know:
+- library and hand objects that the player doesn't identify, face-down cards in public zones included (their card ids only: the object is public);
+- objects that left such a zone, and both ends of past moves there;
+- timestamps, by rank, with their generator reset.
+Every reference (memories, permissions, delayed and waiting triggers, stickers, per-turn records, last-known information, the answers of the action) gets the same new name. Hidden cards are told apart only by which lists name them, never by their old ids. A remembered set of hidden cards is dealt again among the cards that are in that zone now. An object id stays only if the player was offered or named it.
+So a pick of another player is compared by its card and not by its object, also when the player knew the card. The key of a fork says for whom it was made, so forks for two players differ even where their samples agree.
+A library card of an enclosing game that a child game showed keeps its definition but gets a new card id as well, in the order of the child cards that showed it: the child game doesn't tell which copy it was.
+A hidden leader keeps its card id and its definition, because everybody knows which card it is; whether it is in the library or in the hand is drawn. A card with a special back keeps its card id.
+An action interrupted by a sandbox edit is carried out again from its start, edit included. Only the deal before the opening hands is sampled from the recorded world, with a generator that the match doesn't determine.
+Library cards that a search showed are dealt anywhere, since a search doesn't tell their order. Library cards that were offered to the player by place, without their faces, keep object and place.
+
+**Rationale:** REQ-API-004, REQ-CORE-004, R12. A list of what to hide was incomplete each time it was reviewed. The twin tests compare the whole state, the save, the view, the open question and refusals of forks of two matches that differ only in hidden facts.
+
+**Alternatives:** A second state type that is built from the views (every rules procedure would need it); refusing forks in the situations that leaked (accepted forks would become refusals).
+
+## #494 — What another player knew of a face-down permanent or spell
+
+**Decision:** A fork drops it. The controller may look at the card anyway (CR 708.5). For a face-down card in exile the knowledge stays, because nothing else records who may look at it there.
+
+**Rationale:** REQ-CORE-004. Whether somebody saw the card before it was put there face down is known to them alone.
+
+**Alternatives:** Dropping it for exile too: a player could then not play their own foretold card in the fork.
+
+## #494 — Sideboard cards that were brought into the game unrevealed
+
+**Decision:** The match records which sideboard entry a card came from if it was brought in without being revealed, and that is part of the state. A fork for another player counts such a card as an unknown card of that sideboard, so with open deck lists the lists don't tell which one was taken. The player who took it keeps the record.
+
+**Rationale:** REQ-API-004, REQ-CORE-004, CR 400.11. What was left in the sideboard is hidden, but the difference between the open list and the known cards told it.
+
+**Alternatives:** Leaving the taken card out of the count (the count of unknown cards then tells that one is missing).
+
+## #494 — What the key of a fork still tells about sandbox edits
+
+**Decision:** The key of a fork covers the digest of the sandbox commands of the match, with the object ids that they name. This is a known exception to the rule of #494 and holds only for matches with sandbox edits, which are marked as such.
+
+**Rationale:** REQ-API-004. The host itself issues sandbox commands, so nobody plays such a match against hidden information. Leaving the digest out would give forks after different edits the same key.
+
+**Alternatives:** A digest over the commands as the viewer was told them (possible later).
+
+## #389 — A top card that is revealed again is a new object
+
+**Decision:** Under a rule that reveals the top card of a library to everybody, a card that stops being revealed, because the rule ends or because another card covers it, and is revealed there again gets a new object id. The card id, the place and who knows it stay. No zone change happens and nothing triggers. A look that only one player has reveals nothing, so there the object stays. The state hash changes only in games in which such a rule has applied.
+
+**Rationale:** CR 401.6. The entry on zones names this rule, next to the zones in which an object becomes new without a zone change, as later work. This closes it.
+
+**Alternatives:** Keeping the object, so that an effect that still names it would find it.
+
+## #428 — How many cards the ability trials change, and what they cost
+
+**Decision:** The trials stay on for every registration. On the local full database, 9,113 playable cards had a gap before this work and 8,725 have one now. 456 cards gained and 68 lost. All 68 had one of three causes, which are fixed. Registering that database (36,668 definitions, release build without link-time optimisation, one thread, three runs each) takes 60 to 61 s with the trials and 27 to 28 s without them, so 0.9 ms more per card. Decoding the file (12.6 s) is not in these times.
+A token that a card names by id and that isn't registered yet is no fault of that card: its status may not depend on the order of the ids.
+
+**Rationale:** REQ-ING-008, REQ-ING-010a.
+
+**Alternatives:** Trials only when a database is built: a definition registered by a host would keep faults that only play shows.
+
+## Card wording — A card put below the top of a library
+
+**Decision:** A position second or third from the top moves the object to the top of its owner's library and then puts the cards that were there back above it, in their order.
+**Rationale:** The DSL has only top and bottom positions; this gives the same final order with no contract change.
+**Alternatives:** A numbered position in MOVE (contract change); leaving the shape unsupported.
+
+## Card wording — A follow-up when a look put no card into the hand
+
+**Decision:** Read as: the hand holds as many cards after the look as before it. Only accepted after a look with exactly one move to hand and no draw.
+**Rationale:** Nothing else in such a sequence changes the hand.
+**Alternatives:** A moved-objects record on the look; leaving the shape unsupported.
+
+## Card wording — The generated trial and a turn that ends conditionally
+
+**Decision:** The trial expects a spell to be exiled when it ends the turn only on the caster's own turn, because the trial casts on the caster's turn.
+**Rationale:** The definition is right; the trial's expectation was not.
+**Alternatives:** Leaving such cards unsupported.
+
+## Card wording — Readings of further trigger wording
+
+**Decision:** A passive wording for an attack on the enchanted player reads as the same event as the active one (ATTACKS, defender ENCHANTED, one occurrence per attacking player). Returning a dead or departed card to "your" hand reads as a move to the hand (a card only goes to its owner's hand). A group of other attackers is read only in triggers of the source whose subject is the source, because "other" leaves out the source. A list of different tokens is read only when it ends the ability, so that no later pronoun can name just the last one. Two counter placements joined by "and" compile to two consecutive PUT_COUNTERS.
+**Rationale:** Meaning first: each restriction keeps a sentence as residue where the reading could differ.
+**Alternatives:** A batch over all attacking players (needs team-turn semantics); a single simultaneous counter instruction (no DSL node).
+
+## Card wording — A shortened name can skip a middle word
+
+**Decision:** The tokenizer also accepts the first word, the first two words, and the first plus the last word of a card's own name (part before a comma) as a name for the card. A full stop inside an initial is allowed. The existing test that the words are used as a subject, an owner or an object stays in force. A pair joined by "and" may take a plural verb and still names one object.
+
+**Rationale:** Printed lines name a card by such a short form. The wrong reading, a reference to another object, was already excluded by the existing check for the position of the name.
+
+**Alternatives:** A list of short names per card (card data, not allowed); every subset of words (too many false hits).
+
+## Card wording — "Where X is ..." is read as a definition of the announced X
+
+**Decision:** A clause with a defined X is read exactly like the same clause with an announced X. The definition then takes the place of X: directly in continuous effects, divided totals and unless-costs, and otherwise as `withX` of one REPEAT around the instructions that use X, so that it is determined once. The line stays residue if a word of the definition could name something of the rest of the line, or if X is also in a cost or a quoted ability.
+
+**Rationale:** CR 107.3i and 608.2h as already cited in the repository. One rule replaces a copy of the definition in every action.
+
+**Alternatives:** One grammar rule per action with its own definition (what the grammar did so far); evaluating the value at each use (wrong when an earlier step changes it).
+
+## Card wording — A number of targets can be a value
+
+**Decision:** `xBound` of a target slot also accepts `{"upTo": <value>}`. The host counts it as the targets are chosen: for spells and activated abilities in the announcement, for triggered abilities as they are put on the stack. It never goes below zero. A copy keeps at least the number of targets of the original. The definition may not depend on a target or a bound object.
+
+**Rationale:** "Up to X target ..., where X is ..." names a number that has to be known before the resolution (CR 601.2c), so `withX` can't supply it.
+
+**Alternatives:** A fixed large maximum with a check at resolution (offers illegal choices).
+
+## Card wording — "As you cast this spell" and "as you activate this ability"
+
+**Decision:** This rider is accepted only where every use of X is a number of targets or a divided total. Otherwise the line stays residue.
+
+**Rationale:** Those are the uses that the host settles in the announcement. An amount used at the resolution would be read too late.
+
+**Alternatives:** Ignoring the rider (changes the amount), or remembering a value at the announcement (needs a new host field; listed as future work).
+
+## Card wording — "That much" mana and mana of unknown kind
+
+**Decision:** "Add that much ..." is the amount of the triggering event only when it is the first action of that trigger. An activated ability that adds mana through one of the new readings stays residue unless the reading states whether it is a mana ability.
+
+**Rationale:** After another action "that much" can be the result of that action. A missing mark would put a mana ability on the stack.
+
+**Alternatives:** Marking every such ability as a mana ability (the payment code supports only certain shapes).
+
+## Card wording — Cards revealed from a hand and counted
+
+**Decision:** "Reveal any number of ... cards in your hand" becomes one CHOOSE_FROM with a hidden choice, a REVEAL of the chosen cards, and the rest of the ability in the same body. "Card revealed this way" counts the chosen cards that are still in the hand.
+
+**Rationale:** Uses only existing instructions, and works when no card is chosen.
+
+**Alternatives:** A new measured result "revealed" in the host.
+
+## Card wording — Conditions in the past tense
+
+**Decision:** "If that creature was a [kind]" after an instruction that moves or destroys the target is a `REMEMBER` of a `COUNT` directly before this instruction and an `IF` on the remembered number. It is only read for a target slot with a maximum of one, never for the object of an event, and never together with "instead".
+**Rationale:** CR 608.2h asks for the object as it last existed. A count taken before the instruction needs no last known information.
+**Alternatives:** A predicate over last known information. This would be a wider contract change.
+
+## Card wording — "it" after a condition that names no object
+
+**Decision:** After an intervening "if", "it" still names the object of the event when the condition names no object ("if you have no cards in hand"). When the condition names an object ("if you control an artifact"), the line stays residue.
+**Rationale:** The second case has two possible antecedents for the parser.
+**Alternatives:** Always take the object of the event.
+
+## Card wording — Order of a condition and its rule
+
+**Decision:** A line whose condition comes first or last is read a second time with the condition in the other place. "Each [noun] you control gets +N/+N as long as it's a creature" becomes a group of creatures.
+**Rationale:** Both orders mean the same. A second reading only starts when the first one fails.
+**Alternatives:** Both orders in every grammar rule.
+
+## Card wording — A class level covers replacement effects
+
+**Decision:** The level of a class section is also the condition of a replacement ability in the section.
+**Rationale:** The section already gates its static and triggered abilities the same way.
+**Alternatives:** None that keeps the ability off below its level.
+
+## Card wording — Offers to other players
+
+**Decision:** "[A player] may have ~ deal N damage to them. If they don't, …" and "… unless [a player] has ~ deal N damage to them" are `MAY` for this player with a remembered answer. "Any player" and "any opponent" use the group form of `MAY`: every player answers in turn order, then the damage is dealt.
+**Rationale:** Damage is not a cost, so `UNLESS` does not fit. An action that the player takes themselves (pay, discard, sacrifice) stays an `UNLESS`.
+**Alternatives:** A new cost kind for damage.
+
+## Card wording — Numbers "this way"
+
+**Decision:** A number of things done "this way" is remembered under `tally.<verb>.<noun>`. A line that reads such a number without an instruction that writes it stays residue, also when a later "X" would not be covered.
+**Rationale:** Chosen cards and permanents are counted from the selection. Destroyed, sacrificed, discarded, milled and exiled objects are counted from what really happened.
+**Alternatives:** Counting the group before the instruction. This is wrong with indestructible permanents.
+
+## Card wording — Conditions about an object that has left use a LAST_KNOWN mark in COUNT
+**Decision:** "If that creature was a [type]" compiles to a COUNT of one reference with the designation `LAST_KNOWN` in the same conjunction. The evaluator then tests the other conditions on the object's current view, or on its last known one.
+**Rationale:** CR 608.2h. ATTR already reads that view, but predicates only saw the battlefield. No schema change is needed, because designation names are open.
+**Alternatives:** A new predicate in the schema (a contract change); leaving every such sentence unsupported.
+
+## Card wording — A short name that is also a rules word is read as a name only in the part before a comma
+**Decision:** When the first part of a face's full name equals a subtype or keyword word, the text may use it as the source's name, but not beside "or", "and/or" or "non-".
+**Rationale:** The full name shows the short form. In alternatives the word is a type.
+**Alternatives:** Never reading such words as names (the ability then silently filters by type, which was the earlier wrong reading).
+
+## Card wording — Duties of each player run as one mandatory payment per player
+**Decision:** "Each opponent discards a card. Each opponent who can't loses 3 life" is a FOR_EACH over the players with a mandatory UNLESS inside. Only a duty of exactly one object is accepted.
+**Rationale:** CR 609.3: with more than one object a player does as much as possible, which one payment can't express.
+**Alternatives:** Two separate passes with a remembered result, which would act simultaneously but needs a new record.
+
+## Card wording — "It" and "they" mean the subject or the player of the event only without a rival
+**Decision:** A later "it" becomes the event's subject, and "they" the event's player, only if nothing before the pronoun names another object or player. Otherwise the line stays unread.
+**Rationale:** CR 608.2c. A wrong antecedent gives a wrong card.
+**Alternatives:** Always the nearest noun.
+
+## Card wording — "That creature" is the damaged one when an attached permanent's creature deals the damage
+**Decision:** In "Whenever equipped creature deals damage to a creature", "that creature" is the recipient. "It" stays unread.
+**Rationale:** The equipped creature is always called "equipped creature".
+**Alternatives:** Leaving the line unread.
+
+## Card wording — Tokens without printed numbers need an ability that defines both
+**Decision:** An inline creature token without power and toughness is accepted only if its quoted ability defines both; the inline numbers are then 0/0.
+**Rationale:** CR 604.3. The defining ability in layer 7a sets the values.
+**Alternatives:** Optional numbers in the token schema (a contract change).
+
+## Card wording — A state of the source in an intervening condition is tested as it last was
+**Decision:** "If it doesn't have flying" counts the source with `LAST_KNOWN`. "If it's renowned" tests the source directly (`HAS_DESIGNATION`), which the engine also judges from its last known state once it has left.
+**Rationale:** CR 603.4, 608.2h: the condition is checked again on resolution, when the source may have left.
+**Alternatives:** Counting only the battlefield, which would counter the ability when the source has left.
+
+## Card wording — What "instead" replaces
+**Decision:** An alternative introduced by "instead" that repeats an earlier action of the sentence before it stands for that sentence from this action on. One that repeats only some of those actions is not read.
+**Rationale:** CR 608.2c. Before, only the last action was replaced, so an alternative with several actions did the first one twice.
+**Alternatives:** Always replace the whole sentence (wrong when the alternative names only the last action).
+
+## #474 — Target numbers across the spell abilities of a face
+**Decision:** The importer numbers the targets of all spell abilities of a face consecutively, and a trial of an ability takes the qualities of a paid object from its costs.
+**Rationale:** The targets are announced together (CR 601.2c); the payment stores those qualities (CR 608.2h), and a trial pays nothing.
+**Alternatives:** Separate numbers per ability in the announcement (a wider contract change).
+
+## #494 — What a determinized fork keeps of public reveals and shown cards
+**Decision:** a card that every player has identified stays known in a determinized fork, wherever it is hidden now. A player who was shown a single card as it went into a library also knows its place there until the library is shuffled.
+**Rationale:** REQ-API-004: a fork is built from what the player knows. Without this, a card revealed to all was sampled again, so the fork contradicted the match.
+**Alternatives:** keep only what the viewer alone knows (loses public reveals).
+
+## #511 — When an announcement becomes known
+**Decision:** the ability, modes and targets of a spell or activated ability are kept before its costs are paid and told once they are paid, together with the cast or activation event.
+**Rationale:** CR 601.2i, 602.2b. The event is published as the payment ends, before the script is bound to the stack object.
+**Alternatives:** tell it when the script is bound (the event would lack it).
+
+## #379, #478 — Replays of a match into which a dungeon was spawned later
+**Decision:** a log is opened with every dungeon that the engine has. If the opening checkpoint differs, it is opened again without the dungeons that its own sandbox commands name, up to six of them.
+**Rationale:** definitions are compared as the engine keeps them, so a definition registered after the start of the match is no drift any more, but the opening state lists the dungeons known at the start.
+**Alternatives:** record the list in the log header (a contract change); report drift (the log is sound).
+
+## #428 — Trials of abilities outside the battlefield
+**Decision:** the trial of an ability that functions in another zone has a permanent on the battlefield too, so that a selector that can't be evaluated shows its error.
+**Rationale:** over an empty battlefield no predicate is evaluated, and the fault appeared only in play.
+**Alternatives:** check each predicate without an object (the evaluator needs one).
+
+## CR 712.4 — Counters that a melded permanent enters with
+**Decision:** the two cards are united before the entry is completed, so loyalty and other printed entry counters come from the combined face.
+**Rationale:** the permanent that enters is the melded one.
+**Alternatives:** none.
+
+## Sandbox edits — When the rules of a new permanent apply
+**Decision:** the rules in force are read again after every sandbox command, also when the caller asks for no checks and triggers.
+**Rationale:** a prohibition or permission of a permanent that was just placed was unknown until the next step, so the offers were wrong.
+**Alternatives:** leave it to the caller's next check (the offers of the current priority stay wrong).
+
+## Card wording — "Instead" with an action of another kind after a destroyed or moved object
+**Decision:** "Destroy that. If it was a …, … instead" is read only if the alternative can stand for the earlier action. Otherwise the text stays unread.
+**Rationale:** the test looks back at an object that the first action already moved, so doing both, or the wrong one, would be a silent error.
+**Alternatives:** test before the first action (right for some texts only).
+
+## PR 526 — CI job limits
+
+**Decision:** the limits of five CI jobs grow: `test` from 90 to 150 minutes, `differential` from 75 to 120, `golden-native` and `c-demo` from 45 to 75, `cli-demo` from 35 to 60. What runs, the job names and the coverage floors stay as they are.
+
+**Rationale:** the engine has grown, so its optimised build takes about twice as long: in run 52746262420 `cli-demo (windows-latest)` took 21 minutes instead of 8 and `c-demo (windows-latest)` 23 instead of 11. `test (windows-latest)` took 69 of its 90 minutes before the new tests were added.
+
+**What depends on the value:** `scripts/pr-wait.sh ci` waits 110 minutes by default, and its caller re-arms it.
+
+**Alternatives:** splitting the engine crate or the test job (possible later; it changes more than a limit).
+
+## PR 526 — Dependency tests copy no ability bodies
+
+**Decision:** when a static ability asks whether its selector matches an object, the copy of the object holds only its keyword abilities (`without_bodies` in `layers/statics.rs`). No predicate reads any other ability of its subject.
+
+**Rationale:** nested grants give every object many large abilities, and each dependency test copied them all. The bounded worst case of #459 took 199 s in CI and now takes 6 s, with the same results.
+
+**Alternatives:** sharing the ability list by reference count (changes the type everywhere).

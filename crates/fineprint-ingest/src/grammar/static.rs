@@ -425,6 +425,9 @@ fn cast_limit(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<Vec<Value>> 
                 trigger::compare(json!({"MEMORY":"turn.controllerActive"}), "1")?;
         } else if action.ends_with(" during combat") {
             prohibit["duringCombat"] = json!(true);
+        } else if action.ends_with(" of the chosen type") {
+            prohibit["objects"] = json!({"zones":["STACK"]});
+            prohibit["ofChoice"] = json!("chosenType");
         }
         if what.as_str() != "spells" {
             prohibit["objects"] = spells(what, false)?;
@@ -1360,6 +1363,15 @@ pub(super) fn exile_count(kind: &str, opponents: bool, reference: Option<&str>) 
 }
 
 fn collection_for(text: &str, reference: Option<&str>) -> Option<Value> {
+    if let Some(count) = super::group_forms::tallied(text) {
+        return Some(count);
+    }
+    if let Some(count) = super::trigger_forms::counted(text) {
+        return Some(count);
+    }
+    if let Some(count) = super::quantity_forms::counted(text) {
+        return Some(count);
+    }
     if let Some((prefix, rest)) = text.split_once("cards you own in exile") {
         let both = match rest {
             "" => false,
@@ -1770,7 +1782,7 @@ pub(super) fn remove_keyword_id(pair: Pair<'_, Rule>) -> String {
     }
 }
 
-fn keyword(text: &str) -> String {
+pub(super) fn keyword(text: &str) -> String {
     text.replace(' ', "_").to_ascii_uppercase()
 }
 
@@ -3224,6 +3236,9 @@ pub(super) fn apply(
 ) -> Option<()> {
     let mut parts = pair.into_inner();
     let mut rule = parts.next()?;
+    if super::clauses::is_static(rule.as_rule()) {
+        return super::clauses::static_ability(&rule, id, envelope, vocab);
+    }
     let gate = if rule.as_rule() == Rule::gate {
         let gate = rule;
         rule = parts.next()?;
@@ -3289,7 +3304,7 @@ pub(super) fn apply(
         } else {
             false
         };
-        if cond.as_str().contains(" had ") {
+        if cond.as_str().contains(" had ") && !cond.as_str().starts_with("you had ") {
             return None;
         }
         let implicit = cond.as_rule() == Rule::recent_guard && cond.as_str().starts_with("it ")
@@ -3311,6 +3326,7 @@ pub(super) fn apply(
             && (cond.as_str().starts_with("~ is ")
                 || cond.as_str().starts_with("~ isn't ")
                 || cond.as_str().starts_with("~ has ")
+                || cond.as_str().ends_with(" exiled with ~")
                 || cond.as_rule() == Rule::combat_source_stat
                 || cond.as_rule() == Rule::recent_guard)
         {
@@ -4107,8 +4123,32 @@ pub(super) fn apply(
                 ]
             }
         }
-        Rule::chosen_type => vec![json!({"type":"CHAR","layer":"4","affected":{"ref":"SELF"},
-            "modification":{"op":"ADD_TYPES","chosenSubtype":true}})],
+        // CR 305.7, 607.2d. Without "in addition" a land keeps none of its other land types.
+        Rule::chosen_type => {
+            let adds = rule.as_str().contains(" in addition to ");
+            let owner = rule.into_inner().next()?.as_str();
+            let owner = owner
+                .strip_suffix(" is")
+                .or_else(|| owner.strip_suffix(" are"))?;
+            if !adds && !owner.contains("land") && owner != "~" {
+                return None;
+            }
+            let group = match owner {
+                "~" | "enchanted land" | "enchanted creature" | "equipped creature" => {
+                    affected(owner)?
+                }
+                _ => {
+                    let noun = owner.strip_prefix("each ").or(owner.strip_prefix("all "));
+                    selection::live_filter(noun.unwrap_or(owner), false)?
+                }
+            };
+            let change = if adds {
+                json!({"op":"ADD_TYPES","chosenSubtype":true})
+            } else {
+                json!({"op":"SET_TYPES","chosenLandType":true})
+            };
+            vec![json!({"type":"CHAR","layer":"4","affected":group,"modification":change})]
+        }
         Rule::chosen_group => {
             let key = if rule.as_str().contains(" of the chosen color ") {
                 "chosenColor"
@@ -4248,8 +4288,12 @@ pub(super) fn bind_soulbond(lines: &mut [super::ParsedAbility]) {
 // CR 607.1. A reference to a choice names a unique entry ability on this face.
 pub(super) fn stores_choice(lines: &[super::ParsedAbility], key: &str) -> bool {
     use fineprint_dsl::ability::{AbilityAST, ReplacementOp};
+    use fineprint_dsl::effect::Instruction;
     lines.iter().flat_map(|line|&line.ast).filter(|ability|{
-        matches!(ability,AbilityAST::Replacement(a) if matches!(a.replace_with.as_slice(),[ReplacementOp::Choose{store,..}] if store==key))
+        matches!(ability,AbilityAST::Replacement(a) if matches!(a.replace_with.as_slice(),[.., ReplacementOp::Choose{store,..}] if store==key))
+            // CR 607.2d. An entry trigger can make the choice as well.
+            || matches!(ability,AbilityAST::Triggered(a) if matches!(a.effect.as_slice(),[Instruction::NativeEffect(n)]
+                if n.id == "native.choice.store" && n.params.get("store").is_some_and(|s| s == key)))
     }).count()==1
 }
 
@@ -5200,7 +5244,12 @@ mod tests {
         assert_eq!(gain["replaceWith"][1]["set"]["gainPreventedLife"], true);
         let shield = parse("{T}: Prevent all combat damage target creature would deal this turn. You gain life equal to the damage prevented this way.","1","2").unwrap();
         assert!(shield.to_string().contains("gainPreventedLife"));
-        assert!(parse("If damage would be dealt to Synthetic Prism, prevent that damage and remove that many eccentricity counters from it.","1","2").is_none());
+        // CR 122.1: a counter can have any name.
+        let named = parse("If damage would be dealt to Synthetic Prism, prevent that damage and remove that many eccentricity counters from it.","1","2").unwrap();
+        let removal = &named["replaceWith"][1]["instructions"][0];
+        assert_eq!(removal["op"], "REMOVE_COUNTERS");
+        assert_eq!(removal["kind"], "eccentricity");
+        assert_eq!(removal["count"]["MEMORY"], "event.amount");
     }
 
     // REQ-ING-006. CR 614.1d, 502.2. Never drop an unparsed untap condition.
@@ -5222,7 +5271,6 @@ mod tests {
         }
         for tail in [
             " and remove that many +1/+1 counters from another creature.",
-            " and remove a fancydust counter from it.",
             " and remove a +1/+1 counter from it. Then draw a card.",
         ] {
             assert!(
@@ -6117,7 +6165,7 @@ mod tests {
             ast("Synthetic Prism costs {3} less to cast for each creature that died this turn.");
         assert_eq!(
             died["effects"][0]["genericAmount"]["MATH"]["rhs"]["HISTORY"]["CREATURES_DIED_THIS_TURN"],
-            json!({})
+            json!({"where":{"pred":"IS_CREATURE"}})
         );
         let prior =
             ast("Synthetic Prism costs {1} less to cast if you've cast another spell this turn.");

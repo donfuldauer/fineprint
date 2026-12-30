@@ -49,6 +49,8 @@ pub mod native;
 pub mod objects;
 /// Permanent state on the battlefield: status, designations, control, attachments, combat (REQ-ZONE-001).
 pub mod permanent;
+/// New names for every id in a state, for determinized forks (REQ-API-004).
+pub(crate) mod rename;
 /// The replacement and prevention bus: collection, precedence tiers, choice, shields, child events (REQ-EVENT-001).
 pub mod replacement;
 /// Replay logs: the `.fpreplay` format and header, the recording engine wrapper, drift detection and strict replay, and the golden-replay harness (REQ-API-005).

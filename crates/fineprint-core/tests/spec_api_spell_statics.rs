@@ -336,7 +336,8 @@ fn req_dsl_014_harmonize_reduces_the_total_cost() {
             big.seal().unwrap(),
             def(LAND_GREEN),
         ];
-        let tax = json!({"type":"RULE","kind":"COST_INCREASE","cost":pay("{1}")});
+        let tax = json!({"type":"RULE","kind":"COST_INCREASE","cost":pay("{1}"),
+            "objects":{"zones":["STACK"]}});
         cards.push(card("test.tax", "Enchantment", "{0}", json!([rule(tax)])));
         let mut g = Game::new(cards);
         g.play("test.probe", "NORMAL");

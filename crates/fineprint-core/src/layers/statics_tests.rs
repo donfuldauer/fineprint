@@ -263,21 +263,47 @@ fn req_layer_001_a_text_changing_static_ability_selects_without_text_words() {
     );
 }
 
-// REQ-ING-007/008, REQ-LAYER-003. One grant generation is a bounded
-// operation. Registration must not accept an extra recursive level.
+/// REQ-ING-007, REQ-ING-008, REQ-LAYER-003 (CR 613.1f). A granted static ability can itself grant
+/// one. Play installs one generation after the other, so no depth is a reason.
 #[test]
-fn req_layer_003_reject_nested_static_generators() {
-    let direct = ability(&json!([on_self(
-        "7c",
-        json!({"op":"MODIFY_PT","power":1,"toughness":1})
-    )]));
-    let effect = on_self("6", json!({"op":"ADD_ABILITY","ability":direct}));
-    assert!(fixed(&json!([effect])).is_ok());
-    let nested = ability(&json!([effect]));
-    let twice = on_self("6", json!({"op":"ADD_ABILITY","ability":nested}));
-    assert!(
-        fixed(&json!([twice]))
-            .unwrap_err()
-            .contains("nested static grant")
-    );
+fn req_layer_003_nested_static_grants_are_no_reason() {
+    let mut nodes = json!([on_self("7c", pump())]);
+    for depth in 0..20 {
+        assert_eq!(fixed(&nodes), Ok(()), "{depth}");
+        let inner = json!({"kind":"STATIC","abilityId":format!("s{depth}"),"effects":nodes});
+        nodes = json!([on_self("6", json!({"op":"ADD_ABILITY","ability":inner}))]);
+    }
+}
+
+/// REQ-ING-008, REQ-LAYER-001 (CR 613.1). A granted ability exists from layer 6 on, so only an
+/// effect in an earlier layer comes too late, wherever it stands in the group.
+#[test]
+fn req_ing_008_only_an_earlier_layer_is_too_late_for_a_grant() {
+    let late = |effects: Value| {
+        let AbilityAST::Static(a) = ability(&effects) else {
+            panic!("static")
+        };
+        grant_too_late(&a)
+    };
+    for part in [
+        on_self("6", grant()),
+        on_self("7b", json!({"op":"SET_BASE_PT","power":1,"toughness":1})),
+        on_self("7c", pump()),
+    ] {
+        assert_eq!(late(json!([part])), None, "{part}");
+    }
+    let words = json!({"op":"REPLACE_TEXT_WORD","category":"COLOR_WORD","from":"red","to":"blue"});
+    for (layer, m) in [("3", words), ("4", types()), ("5", colors())] {
+        let op = m["op"].as_str().expect("op").to_owned();
+        for list in [
+            json!([on_self(layer, m.clone())]),
+            json!([on_self("7c", pump()), on_self(layer, m)]),
+        ] {
+            let why = late(list).expect("too late");
+            assert!(
+                why.contains(&op) && why.contains(&format!("layer {layer}")),
+                "{why}"
+            );
+        }
+    }
 }

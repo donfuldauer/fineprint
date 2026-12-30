@@ -1106,7 +1106,18 @@ fn good_groups() -> Vec<(&'static str, Value)> {
         ("RULE and CHAR", json!([rule(), node("7b", base())])),
     ]
 }
-/// Registration accepts the parts in every place, and so does an override.
+/// Whether a part applies before layer 6, where abilities are granted (CR 613.1). Such a part of a
+/// granted static ability would do nothing, so issue #459 has it reported.
+fn is_before_layer_6(nodes: &Value) -> bool {
+    let mut layers = nodes.as_array().unwrap().iter().map(|n| &n["layer"]);
+    layers.any(|l| {
+        ["1a", "1b", "2", "3", "4", "5"]
+            .iter()
+            .any(|early| l == early)
+    })
+}
+/// Registration accepts the parts in every place, and so does an override. A granted static ability
+/// can't have parts of an earlier layer, so there both refuse them.
 #[track_caller]
 fn accepted_everywhere(rows: &[(String, Value)]) {
     let old = everywhere(&json!([node("6", add_keyword("FLYING"))]))
@@ -1119,6 +1130,10 @@ fn accepted_everywhere(rows: &[(String, Value)]) {
             let result = build(json!([ability]), face).and_then(|d| {
                 if held == Held::Printed && is_computed(nodes) {
                     return is_accepted_or(&d, STATIC_SIZE);
+                }
+                if place.starts_with("static granted") && is_before_layer_6(nodes) {
+                    is_refused(&d, &[INNER, "of an ability granted in layer 6"])?;
+                    return overridden(old, &d, false);
                 }
                 is_accepted(&d)?;
                 overridden(old, &d, true)

@@ -706,6 +706,7 @@ fn req_api_004_secret_choice_that_brought_a_card_out_is_repeated() {
         t.cast_until("CR 701.23a");
         assert_eq!(t.local(t.id).chooser, P2);
         let library = t.session(t.id).live.zones.contents(ZoneId::Library(P2));
+        let hand = t.session(t.id).live.zones.len(ZoneId::Hand(P2));
         let card = t.session(t.id).live.zones.object(library[3]).unwrap().card;
         t.answer(
             t.id,
@@ -723,7 +724,9 @@ fn req_api_004_secret_choice_that_brought_a_card_out_is_repeated() {
                 assert_eq!(zone, ZoneId::Graveyard(P2));
                 assert_eq!(t.name(f, card), t.name(t.id, card));
             } else {
-                assert_eq!(zone, ZoneId::Library(P2), "the default finds nothing");
+                // Which card it was stays hidden, but not that one card came to the hand.
+                assert!(matches!(zone, ZoneId::Library(P2) | ZoneId::Hand(P2)));
+                assert_eq!(now.zones.len(ZoneId::Hand(P2)), hand + 1);
             }
         }
     }

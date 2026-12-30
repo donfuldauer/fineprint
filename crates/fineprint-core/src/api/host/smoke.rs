@@ -24,6 +24,38 @@ pub(crate) struct SpellTrial {
     pub(crate) defs: Arc<BTreeMap<CardId, CardDefinitionDSL>>,
 }
 
+/// Why a trial ended without a result.
+enum TrialError {
+    /// Play would leave out a part of the definition, or stop at a work limit.
+    Fault {
+        /// The part can't be carried out at all ([`DEFINITION_ERROR`]).
+        definition: bool,
+        why: String,
+    },
+    /// Anything else, a state that the trial can't set up included.
+    Other(String),
+}
+
+impl TrialError {
+    fn text(self) -> String {
+        match self {
+            TrialError::Fault { why, .. } | TrialError::Other(why) => why,
+        }
+    }
+}
+
+impl From<String> for TrialError {
+    fn from(why: String) -> Self {
+        TrialError::Other(why)
+    }
+}
+
+impl From<&str> for TrialError {
+    fn from(why: &str) -> Self {
+        TrialError::Other(why.to_owned())
+    }
+}
+
 impl SpellTrial {
     /// Run once with instructions, or as a negative control with the same cast and
     /// targets but no effect. A control still makes the same final zone change.
@@ -39,6 +71,81 @@ impl SpellTrial {
         helpers: impl IntoIterator<Item = (ObjectId, &'a crate::support::smoke::TrialPermanent)>,
         check_state: bool,
     ) -> Result<Self, String> {
+        let world = self.staged(face_index, catalog, helpers, check_state)?;
+        let prepared = |x| {
+            let mut ready = world.clone();
+            ready
+                .prepare_trial(control, face_index, x)
+                .map(|undefined| (ready, undefined))
+        };
+        // CR 601.2b, 107.3a. An effect does something with X = 1; a target may need X = 0.
+        let (ready, announced) = prepared(1).or_else(|error| {
+            prepared(0)
+                .or_else(|_| {
+                    prepared(MAX_CHOSEN_X)
+                        .and_then(|(w, free)| free.then_some((w, free)).ok_or(String::new()))
+                })
+                .map_err(|_| error)
+        })?;
+        let (state, asked) =
+            Self::run_trial(ready, &mut 1, check_state).map_err(TrialError::text)?;
+        // CR 107.3f. A live match has to be able to carry out every X that a player can choose.
+        if (announced || asked)
+            && let Ok((ready, _)) = prepared(MAX_CHOSEN_X)
+        {
+            let mut x = MAX_CHOSEN_X;
+            let result = Self::run_trial(ready, &mut x, check_state);
+            result.map_err(|e| format!("with X = {x}: {}", e.text()))?;
+        }
+        Ok(Self::capture(&state))
+    }
+
+    /// REQ-ING-010a, CR 602.2, 603.3. Resolves the script of the spell of this trial as an activated or
+    /// triggered ability of `source`, an object in a zone of this kind, with its costs paid, its
+    /// condition met and what `setup` says. Gives the fault if play can't carry out its definition, and
+    /// nothing if it can or if the trial has no legal target or another state that the ability needs.
+    pub(crate) fn resolve_ability<'a>(
+        self,
+        (source, zone, setup): (ObjectId, ZoneKind, &crate::support::smoke::Setup),
+        catalog: &BTreeMap<String, CardDefinitionDSL>,
+        helpers: impl IntoIterator<Item = (ObjectId, &'a crate::support::smoke::TrialPermanent)>,
+    ) -> Option<String> {
+        let world = self.staged(0, catalog, helpers, false).ok()?;
+        // CR 601.2b, 107.3a. As in [`Self::resolve_face`].
+        let mut world = [1, 0].into_iter().find_map(|x| {
+            let mut ready = world.clone();
+            ready.prepare_trial(false, 0, x).ok()?;
+            Some(ready)
+        })?;
+        // What went wrong before has nothing to do with this ability.
+        if world.work_fault().is_some() {
+            return None;
+        }
+        let source = world.trial_source(source, zone, setup)?;
+        let kind = world.trial_kind(source, setup)?;
+        if world.work_fault().is_some() {
+            return None;
+        }
+        let entry = world.play.stack.last_mut()?;
+        entry.source = Some(source);
+        entry.kind = kind;
+        match Self::run_trial(world, &mut 1, false) {
+            Err(TrialError::Fault {
+                definition: true,
+                why,
+            }) => Some(why),
+            _ => None,
+        }
+    }
+
+    /// The live world with the spell of this trial on the stack and every helper as its test needs it.
+    fn staged<'a>(
+        self,
+        face_index: u32,
+        catalog: &BTreeMap<String, CardDefinitionDSL>,
+        helpers: impl IntoIterator<Item = (ObjectId, &'a crate::support::smoke::TrialPermanent)>,
+        check_state: bool,
+    ) -> Result<World, String> {
         let [spell] = self.zones.contents(ZoneId::Stack)[..] else {
             return Err("expected one spell".into());
         };
@@ -80,31 +187,7 @@ impl SpellTrial {
         world.trial_name_catalog(card, face_index)?;
         world.trial_supplements(card)?;
         world.play.inline_subgames = true;
-        let prepared = |x| {
-            let mut ready = world.clone();
-            ready
-                .prepare_trial(control, face_index, x)
-                .map(|undefined| (ready, undefined))
-        };
-        // CR 601.2b, 107.3a. An effect does something with X = 1; a target may need X = 0.
-        let (ready, announced) = prepared(1).or_else(|error| {
-            prepared(0)
-                .or_else(|_| {
-                    prepared(MAX_CHOSEN_X)
-                        .and_then(|(w, free)| free.then_some((w, free)).ok_or(String::new()))
-                })
-                .map_err(|_| error)
-        })?;
-        let (state, asked) = Self::run_trial(ready, &mut 1, check_state)?;
-        // CR 107.3f. A live match has to be able to carry out every X that a player can choose.
-        if (announced || asked)
-            && let Ok((ready, _)) = prepared(MAX_CHOSEN_X)
-        {
-            let mut x = MAX_CHOSEN_X;
-            let result = Self::run_trial(ready, &mut x, check_state);
-            result.map_err(|e| format!("with X = {x}: {e}"))?;
-        }
-        Ok(Self::capture(&state))
+        Ok(world)
     }
 
     fn capture(state: &World) -> Self {
@@ -215,7 +298,11 @@ impl SpellTrial {
 
     /// Resolves the prepared spell, and whether that asked for an X, which is `x` then, or the
     /// nearest value that is offered.
-    fn run_trial(world: World, x: &mut u64, check_state: bool) -> Result<(World, bool), String> {
+    fn run_trial(
+        world: World,
+        x: &mut u64,
+        check_state: bool,
+    ) -> Result<(World, bool), TrialError> {
         let mut asked = false;
         // Each choice replay needs its own turn plan, just as in live resolution.
         let mut session = ChoiceSession::start(world, move |world, choices| {
@@ -288,12 +375,15 @@ impl SpellTrial {
             return Err("spell failed to resolve within the trial budget".into());
         };
         if let Some(err) = &state.play.error {
-            return Err(format!("resolution failed: {err:?}"));
+            return Err(format!("resolution failed: {err:?}").into());
         }
         // REQ-ING-008. A match leaves out what exceeds a work limit or can't be carried out;
         // registration refuses it.
-        if let Some(fault) = state.work_fault() {
-            return Err(fault.to_owned());
+        if let Some((definition, why)) = state.left_out() {
+            return Err(TrialError::Fault {
+                definition,
+                why: why.to_owned(),
+            });
         }
         if !matches!(output, ResolveOutcome::Resolved { .. }) {
             return Err("spell failed to resolve within the trial budget".into());
@@ -306,6 +396,117 @@ impl SpellTrial {
 }
 
 impl World {
+    /// A new permanent of `player` with this definition, for the trial of an ability.
+    fn trial_permanent(&mut self, d: &CardDefinitionDSL, player: PlayerId) -> Option<ObjectId> {
+        let card = self.game.issue_card_id().ok()?;
+        Arc::make_mut(&mut self.defs).insert(card, d.clone());
+        let request = MoveRequest::new(ZoneKind::Battlefield);
+        let id = self
+            .zones
+            .create_object(&mut self.ids, card, player, request)
+            .ok()?;
+        self.game
+            .stamp_object(id, crate::layers::StampReason::EntersZone)
+            .ok()?;
+        self.permanents.enter(id, player, 0).ok()?;
+        Some(id)
+    }
+
+    /// REQ-ING-010a. Attaches the object `source` of a trial to its host, or moves it onto the stack if
+    /// its ability functions there. Gives the object that it is then.
+    fn trial_source(
+        &mut self,
+        source: ObjectId,
+        zone: ZoneKind,
+        setup: &crate::support::smoke::Setup,
+    ) -> Option<ObjectId> {
+        let player = self.zones.object(source)?.owner;
+        let other = match &setup.host {
+            Some(other) => Some(self.trial_permanent(other, player)?),
+            None => None,
+        };
+        if zone == ZoneKind::Stack {
+            let request = MoveRequest {
+                controller: Some(player),
+                ..MoveRequest::new(ZoneKind::Stack)
+            };
+            let id = self
+                .zones
+                .move_object(&mut self.ids, source, request)
+                .ok()?
+                .new;
+            self.game
+                .stamp_object(id, crate::layers::StampReason::EntersZone)
+                .ok()?;
+            return Some(id);
+        }
+        if let Some(host) = other.filter(|_| zone == ZoneKind::Battlefield) {
+            let target = crate::permanent::AttachTarget::Permanent(host);
+            self.permanents.attach(source, target).ok()?;
+        }
+        Some(source)
+    }
+
+    /// REQ-ING-010a, CR 603.2, 603.3. What the trial's entry on the stack is: an activated ability of
+    /// `source`, or a triggered one whose event has the values that its matcher binds.
+    fn trial_kind(
+        &mut self,
+        source: ObjectId,
+        setup: &crate::support::smoke::Setup,
+    ) -> Option<EntryKind> {
+        use crate::triggers::{EventField, PendingTrigger, TriggerOrigin, WaitingTrigger};
+        use fineprint_dsl::ability::{FilterValue, Trigger};
+        let Some(event) = &setup.event else {
+            return Some(EntryKind::Activated);
+        };
+        let player = self.zones.object(source)?.owner;
+        let mut order = self.game.turn_order().iter().copied();
+        let opponent = order.find(|&p| p != player)?;
+        let subject = match &event.subject {
+            None => source,
+            Some((d, opposing)) => {
+                self.trial_permanent(d, if *opposing { opponent } else { player })?
+            }
+        };
+        let bound = match &event.ability.trigger {
+            Trigger::Event(m) => m.bind.clone().unwrap_or_default(),
+            Trigger::PhaseStep { .. } | Trigger::State(_) => BTreeMap::new(),
+        };
+        let number = || EventField::Value(FilterValue::Int(1));
+        let mut bindings: BTreeMap<_, _> = bound
+            .into_iter()
+            .map(|(field, var)| {
+                let value = match field.as_str() {
+                    "player" | "controller" | "eventController" | "byPlayer" | "by" | "caster"
+                    | "defendingPlayer" | "attackingPlayer" => EventField::Player(player),
+                    "recipient" | "defender" | "causedBy" => EventField::Player(opponent),
+                    "amount" | "batchCount" | "castX" | "remaining" | "turnOrdinal" => number(),
+                    _ => EventField::Object(subject),
+                };
+                (var, value)
+            })
+            .collect();
+        // What the host captures for a step trigger of an attached object.
+        if let Some(crate::permanent::AttachTarget::Permanent(host)) =
+            self.permanents.attached_to(source)
+        {
+            bindings.insert("$stepEnchanted".into(), EventField::Object(host));
+        }
+        // CR 603.5. The trial takes the optional effect.
+        let mut ability = event.ability.clone();
+        ability.optional = None;
+        let waiting = WaitingTrigger {
+            source,
+            controller: player,
+            ability_id: ability.base.ability_id.clone(),
+            look_back: None,
+            event_indices: vec![],
+            bindings,
+        };
+        let trigger = PendingTrigger::from_waiting(waiting, &ability, TriggerOrigin::Event);
+        Some(EntryKind::Triggered(trigger))
+    }
+
     // REQ-ING-010a, CR 201.4. Isolated trials often contain only the subject
     // spell. Supply a public face for each otherwise empty class of card names.
     // No card is added to a zone or to the registered definitions. This keeps
@@ -816,7 +1017,8 @@ impl World {
                 if mode.targets.iter().flatten().all(|slot| {
                     slot.if_cost
                         .is_some_and(|condition| condition.requires_payment())
-                        || self.spell_candidates(&ctx, slot).len() >= slot.bounds(ctx.x).0 as usize
+                        || self.spell_candidates(&ctx, slot).len()
+                            >= self.slot_bounds(&ctx, slot).0 as usize
                 }) {
                     modes.push(index);
                 }
@@ -843,7 +1045,7 @@ impl World {
         script.freeze_optional_targets(false);
         let mut targets = Vec::new();
         for (slot_index, slot) in script.slots.iter().enumerate() {
-            let (min, max) = slot.bounds(ctx.x);
+            let (min, max) = self.slot_bounds(&ctx, slot);
             let mut candidates = self.spell_candidates(&ctx, slot);
             candidates.sort_by_key(|t| matches!(t,ChoiceTarget::Player(q) if *q==p));
             if slot.per_opponent == Some(true) {

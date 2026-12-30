@@ -33,6 +33,8 @@ pub struct Permanents {
     unblocked: BTreeSet<ObjectId>,
 }
 
+crate::rename::rename_ids!(Permanents { permanents, defenders, unblocked } keep { layer_change });
+
 impl Permanents {
     /// An empty container.
     #[must_use]

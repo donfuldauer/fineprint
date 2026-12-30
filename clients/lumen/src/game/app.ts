@@ -3,25 +3,27 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { Plane, Raycaster, Vector2, Vector3 } from "three";
-import type { Answer, CardView, View } from "@fineprint/wasm";
+import type { Answer, CardView, Integer, PendingChoice, PlayerView, View } from "@fineprint/wasm";
 import { createSound } from "../audio/index";
 import { BATTLEFIELDS } from "../battlefields/index";
 import { createCards, manaGlyph, setHaloPatterns, SLEEVES } from "../cards/index";
 import { COMPANIONS } from "../companions/index";
 import type { BattlefieldId, CardFace, CardObject, Cards, CompanionId, QualityTier, SleeveId, Sound, StageEvent, Vfx } from "../contracts";
 import { connect, type Host } from "../host/client";
-import type { Frame } from "../host/protocol";
+import type { Frame, Preferences } from "../host/protocol";
 import { Stage } from "../stage/stage";
 import { guessTier } from "../stage/quality";
 import { createDecision, createHud, createMenus } from "../ui/index";
 import type {
-  Decision, DecisionContext, FormatInfo, Hud, HudState, Loadout, MatchSetup, MenuScreen, Menus, MenuState, SeatState, Settings, UiDeps, ZoneName,
+  Decision, DecisionContext, FormatInfo, Hud, HudState, Loadout, MatchSetup, MenuScreen, Menus, MenuState, SeatState, Settings, TriggerInfo, UiDeps, ZoneName,
 } from "../ui/contract";
+import { verdictText } from "../ui/reasons";
 import { createVfx } from "../vfx/index";
 import { deckLibrary } from "./deckLibrary";
 import { decksFor, describe, seatDecks } from "./formats";
-import { identify, narrate, Sources } from "./narrate";
+import { identify, narrate, SILENT, Sources } from "./narrate";
 import { faceOf, homeOf, printed, readPack, words, type Collection } from "./pack";
+import { abilityText, chosenModes, parseTrigger, UNKNOWN, type Ability } from "./reading";
 import { restore, save } from "./store";
 import { Table } from "./table";
 import { isTall } from "./layout";
@@ -32,6 +34,10 @@ const RIVAL_SLEEVE: Record<string, SleeveId> = { ziggurat: "gilded", vesper: "um
 const RIVAL_PET: Record<string, CompanionId> = { ziggurat: "tock", vesper: "umbra", neon: "pip", meridian: "ember" };
 const MAX_DATABASE = 256 * 1024 * 1024;
 const MAX_DECKS = 32 * 1024 * 1024;
+/** An engine call that takes longer than this gets a word on screen. */
+const MOMENT = 600;
+/** The hand limit of a player without one. */
+const NO_LIMIT = 9223372036854775807n;
 
 /** One running match. Leaving it settles every open wait. */
 interface Match {
@@ -50,6 +56,8 @@ interface Match {
   paused: boolean;
   over: boolean;
   gone: boolean;
+  /** The engine has been busy for more than a moment. */
+  slow: boolean;
   /** Wakes the loop when it waits for a person. */
   wake: ((next: () => Promise<Frame>) => void) | null;
   unpause: (() => void) | null;
@@ -71,6 +79,8 @@ export class App {
   private formats: FormatInfo[] = [];
   private editor?: MenuState["editor"];
   private host: Host | null = null;
+  /** A fresh engine is on its way after the last one failed. */
+  private mending: Promise<void> | null = null;
   private match: Match | null = null;
   private decision: Decision | null = null;
   private exhibit: CardObject | null = null;
@@ -137,6 +147,7 @@ export class App {
         if (last) void this.start({ ...last, seed: last.seed + 1n });
       },
       leave: () => this.leave(),
+      saveReplay: () => void this.saveReplay(),
     });
     this.apply(this.settings, false);
     this.listen(canvas);
@@ -179,16 +190,26 @@ export class App {
     const host = connect();
     try {
       const formats = await host.load(next.database);
-      const playable: FormatInfo[] = [];
+      const playable: FormatInfo[] = [], ready = new Set<string>();
+      const fit = next.pack.fit ??= new Map();
       for (const f of formats.formats) {
-        const { decks, defaults } = decksFor(next.pack, f.id);
-        const seats = Array.from({ length: f.min }, (_, i) => defaults[i] ?? i % decks.length);
         // A bot match in this mode runs for thousands of decisions with the showcase decks.
         if (next.showcase && f.id === "subgame") continue;
-        if (await host.valid(f.id, seatDecks(next.pack, f.id, seats))) playable.push(describe(f));
+        fit.delete(f.id);
+        const listings = next.pack.byFormat?.[f.id] ?? next.pack.decks;
+        const { decks, defaults } = decksFor(next.pack, f.id);
+        const seats = Array.from({ length: Math.max(f.min, listings.length) }, (_, i) => defaults[i] ?? i % decks.length);
+        // A format that takes only some of the supplied decks offers those. One that takes none starts in the deck builder.
+        if (!(await host.valid(f.id, seatDecks(next.pack, f.id, seats)))) {
+          const good: typeof listings = [];
+          for (const d of listings) if (await host.valid(f.id, [d.deck])) good.push(d);
+          fit.set(f.id, good);
+        }
+        if (fit.get(f.id)?.length !== 0) ready.add(f.id);
+        playable.push(describe(f));
       }
-      if (!playable.length) throw new Error("No format accepts these decks.");
-      const order = (id: string) => (id === next.pack.formatId ? 0 : 1);
+      if (!ready.size) throw new Error("No format accepts these decks.");
+      const order = (id: string) => (id === next.pack.formatId ? 0 : ready.has(id) ? 1 : 2);
       this.editor = await deckLibrary(next, playable, host);
       this.formats = playable.sort((a, b) => order(a.id) - order(b.id));
     } catch (error) {
@@ -226,9 +247,13 @@ export class App {
     setHaloPatterns(next.patternHalos);
     if (this.match) {
       this.match.table.timeline.speed = next.speed;
-      void this.match.host.preferences({ autoPass: next.autoPass, autoTap: next.autoTap });
+      this.match.host.preferences(this.preferences()).catch(() => {});
     }
     if (store) this.persist();
+  }
+  private preferences(): Preferences {
+    const { autoPass, autoTap, orderGraveyard, stopOwnSpell, stopEndStep } = this.settings;
+    return { autoPass, autoTap, orderGraveyard, stopOwnSpell, stopEndStep };
   }
   private state(): MenuState {
     const { pack, label } = this.collection;
@@ -296,21 +321,28 @@ export class App {
     this.endMatch();
     this.show(null);
     this.screen = null;
+    await this.mending;
     const host = this.host!;
     const { pack } = this.collection;
     const { decks } = decksFor(pack, setup.format);
     const decksUsed = setup.seats.map((s) => decks[s.deck] ?? decks[0]);
     let first: Frame;
+    const slow = setTimeout(() => this.menus.busy(true), MOMENT);
     try {
+      if (!decks.length) throw new Error("Build a deck for this format first.");
       first = await host.create({
         format: setup.format, seed: setup.seed, decks: seatDecks(pack, setup.format, setup.seats.map((s) => s.deck)),
         seats: setup.seats.map(({ human, difficulty }) => ({ human, difficulty })),
-        preferences: { autoPass: this.settings.autoPass, autoTap: this.settings.autoTap },
+        preferences: this.preferences(),
       });
     } catch (error) {
       if (!this.menus.visible) this.menus.show("play", this.state());
       this.menus.error(message(error));
+      if (host.dead) this.mend();
       return;
+    } finally {
+      clearTimeout(slow);
+      this.menus.busy(false);
     }
     const ids = first.view.players.map((p) => p.playerId);
     const humans = new Set(ids.filter((_, i) => setup.seats[i].human));
@@ -354,7 +386,7 @@ export class App {
     table.compact = matchMedia("(pointer: coarse)").matches;
     const match: Match = {
       setup, host, table, viewer: solo, sources: new Sources(), frame: null, names, avatars, humans, lives,
-      log: [], paused: false, over: false, gone: false, wake: null, unpause: null,
+      log: [], paused: false, over: false, gone: false, slow: false, wake: null, unpause: null,
     };
     this.match = match;
     this.sound.scene(wanted);
@@ -374,7 +406,7 @@ export class App {
     let frame = first;
     // ?skip=n opens a watched match at its n-th decision.
     const skip = match.humans.size ? 0 : Number(this.query.get("skip")) || 0;
-    while (frame.mode === "auto" && frame.decisions < skip) frame = { ...(await match.host.next()), events: [] };
+    while (frame.mode === "auto" && frame.decisions < skip) frame = { ...(await this.advance(match)), events: [] };
     while (!match.gone) {
       const { view, mode } = frame;
       const viewer = mode === "human" ? view.viewerId : match.humans.size === 1 ? match.viewer : view.viewerId;
@@ -388,8 +420,11 @@ export class App {
       if (before) frame.events = identify(frame.events, before, view, match.frame!.stack);
       match.sources.attribute(frame, before, (c) => this.collection.pack.cards?.[c.cardDefId ?? ""]?.description ?? "");
       match.frame = frame;
-      if (before) for (const line of narrate(frame.events, before, view, (id) => this.label(id, before)))
-        this.note(match, line.text, line.seat);
+      const lines = before ? narrate(frame.events, before, view, (id) => this.label(id, before)) : [];
+      for (const line of lines) this.note(match, line.text, line.seat);
+      // Nothing on the table shows these, so the player hears them at once.
+      const results = lines.filter((line) => line.loud).map((line) => line.text);
+      if (results.length) this.hud.toast(results.join(" "));
       this.refresh();
       if (before && before.turnInfo.turnNumber !== view.turnInfo.turnNumber) this.turn(match, view);
       else if (!before && view.turnInfo.activePlayerId) this.turn(match, view);
@@ -401,7 +436,7 @@ export class App {
         if (match.paused) await new Promise<void>((done) => (match.unpause = done));
         if (match.gone) return;
         const quiet = !frame.events.length;
-        const [next] = await Promise.all([match.host.next(), match.table.timeline.wait(quiet ? 0.02 : 0.24)]);
+        const [next] = await Promise.all([this.advance(match), match.table.timeline.wait(quiet ? 0.02 : 0.24)]);
         frame = next;
       } else if (mode === "handoff") {
         this.hud.handoff(match.names.get(frame.chooser ?? "") ?? "Next player");
@@ -411,15 +446,63 @@ export class App {
     }
   }
 
+  /** Runs one engine call and says so when it takes longer than a moment. */
+  private async timed(match: Match, call: () => Promise<Frame>): Promise<Frame> {
+    const timer = setTimeout(() => {
+      match.slow = true;
+      if (this.match === match) this.refresh();
+    }, MOMENT);
+    try {
+      return await call();
+    } finally {
+      clearTimeout(timer);
+      if (match.slow) {
+        match.slow = false;
+        if (this.match === match) this.refresh();
+      }
+    }
+  }
+  private async advance(match: Match): Promise<Frame> {
+    for (;;) {
+      try {
+        return await this.timed(match, () => match.host.next());
+      } catch (error) {
+        await this.trouble(match, error);
+      }
+    }
+  }
+  /** Lets the player try a failed call again. Going back to the menu ends the match. */
+  private async trouble(match: Match, error: unknown) {
+    if (match.gone) throw error;
+    console.error(error);
+    await new Promise<void>((done) => this.hud.trouble({
+      reason: message(error) + (match.host.dead ? " This match can’t go on." : ""),
+      retry: match.host.dead ? undefined : done,
+      leave: () => {
+        this.leave();
+        this.mend();
+        done();
+      },
+    }));
+    if (match.gone) throw error;
+  }
+  /** Loads the same cards into a fresh engine. */
+  private mend() {
+    this.mending ??= this.open(this.collection).then(() => {
+      if (this.menus.visible) this.menus.update(this.state());
+    }, (error) => this.menus.error(message(error))).finally(() => (this.mending = null));
+  }
+
   /** Waits for a click that names the next engine call. A refused call asks again. */
   private async wait(match: Match): Promise<Frame> {
     for (;;) {
       const next = await new Promise<() => Promise<Frame>>((resolve) => (match.wake = resolve));
       match.wake = null;
       try {
-        return await next();
+        return await this.timed(match, next);
       } catch (error) {
         if (match.gone) throw error;
+        if (match.host.dead) await this.trouble(match, error);
         this.sound.sfx("ui.error");
         this.hud.toast(message(error), "error");
         if (match.frame?.mode === "human") this.pose(match, match.frame);
@@ -435,17 +518,22 @@ export class App {
   private pose(match: Match, frame: Frame) {
     this.settle();
     const q = frame.pending!;
-    const send = (answer: Answer) => match.wake?.(() => {
+    const send = (answer: Answer) => match.wake?.(async () => {
       this.settle();
-      return match.host.answer(answer);
+      const next = await match.host.answer(answer);
+      this.told(match, q, answer);
+      return next;
     });
     const { view } = frame;
     const context: DecisionContext = {
-      label: (id) => this.label(id), face: (id) => match.table.face(id), portrait: this.deps.portrait, manaGlyph, sound: this.sound,
+      label: (id) => this.label(id), face: (id) => this.face(id), portrait: this.deps.portrait, manaGlyph, sound: this.sound,
       onTable: (id) => match.frame!.view.zones.battlefield.some((c) => c.objectId === id),
       ability: (object, id) => this.ability(object, id), legal: (answer) => match.host.legal(answer),
       canMulligan: q.choiceType === "MULLIGAN_DECISION", casting: frame.casting ? this.label(frame.casting) : null,
-      cancel: frame.canCancel ? () => match.wake?.(() => match.host.cancel()) : undefined,
+      cancel: frame.canCancel ? () => this.takeBack(match) : undefined,
+      passTurn: frame.canPassTurn ? () => this.passTurn(match) : undefined,
+      card: (id) => (this.collection.pack.cards?.[id] ? printed(id, this.collection.pack) : null),
+      trigger: (label) => this.trigger(label), effect: (label) => this.effect(label), cardNames: () => this.cardNames(), preview: frame.paymentPreview,
       stack: view.zones.stack.length, step: view.turnInfo.step ?? view.turnInfo.phase ?? "",
       mine: view.turnInfo.activePlayerId === match.viewer, send,
     };
@@ -458,6 +546,37 @@ export class App {
     });
     this.refresh();
     document.body.dataset.choice = q.choiceType;
+  }
+  private passTurn(match: Match) {
+    match.wake?.(async () => {
+      this.settle();
+      return match.host.passTurn();
+    });
+  }
+  /** Takes back the spell being cast. When that failed the player hears so, and sees what happened. */
+  private takeBack(match: Match) {
+    match.wake?.(async () => {
+      this.settle();
+      const next = await match.host.cancel();
+      if (next.notCancelled) this.hud.toast("This spell can't be taken back any more. The match goes on from here.");
+      return next;
+    });
+  }
+  /** Remembers what an answer means for the stack, and logs the choices no event tells about. */
+  private told(match: Match, q: PendingChoice, answer: Answer) {
+    if (match.gone) return;
+    const a = typeof answer === "object" ? answer : null;
+    if (q.choiceType === "PRIORITY_ACTION")
+      match.sources.start(a && "activate" in a ? { source: "OBJ_" + a.activate.object, ability: a.activate.ability_id } : null);
+    if (!a || q.hidden) return;
+    const who = match.names.get("PLAYER_" + q.chooser) ?? "A player";
+    if (q.choiceType === "CHOOSE_MODES" && "selectModes" in a) {
+      const said = a.selectModes.modes.map((i) => q.payload.labels[i]).filter(Boolean);
+      if (said.length) this.note(match, `${who} chooses: ${said.join(" / ")}`, "PLAYER_" + q.chooser);
+    } else if (q.choiceType === "CHOOSE_REPLACEMENT_EFFECT" && "selectReplacement" in a) {
+      const effect = q.payload.effects[a.selectReplacement.index];
+      if (effect !== undefined) this.note(match, `${who} applies this first: ${this.effect(effect).name}.`, "PLAYER_" + q.chooser);
+    }
   }
   private settle() {
     const old = this.decision;
@@ -523,6 +642,7 @@ export class App {
     this.settle();
     match.table.dispose();
     this.hud.gameOver(null);
+    this.hud.trouble(null);
     this.hud.handoff(null);
     this.hud.inspect(null);
     this.hud.hide();
@@ -570,6 +690,23 @@ export class App {
     else this.hud.toast("Wait for the current action to finish.");
   }
 
+  /** The whole match as a file that the engine can play again. */
+  private async saveReplay() {
+    const { match } = this;
+    // The file holds hidden cards too.
+    if (!match?.over) return;
+    try {
+      const bytes = await match.host.replay();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "application/octet-stream" }));
+      link.download = "lumen-match.fpreplay";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    } catch (error) {
+      this.hud.toast(message(error), "error");
+    }
+  }
+
   /* ------------------------------------------------------------------- hud */
 
   private note(match: Match, text: string, seat: string | null) {
@@ -579,15 +716,27 @@ export class App {
   }
   private label(id: string, also?: View): string {
     const { match } = this;
-    if (!match) return id;
+    if (!match) return UNKNOWN;
     const seat = match.names.get(id);
     if (seat) return seat;
-    const old = also && [...also.zones.battlefield, ...also.zones.stack, ...also.zones.command].find((c) => c.objectId === id);
-    const c = match.table.object(id) ?? this.search(match.frame?.view, id) ?? old;
+    if (id.startsWith("PLAYER_")) return "a player";
+    const z = also?.zones;
+    const old = z && [...z.battlefield, ...z.stack, ...z.command, ...z.exile, ...Object.values(z.graveyards).flat()].find((c) => c.objectId === id);
     // The log outlives a handoff, so it never names what only one person may look at.
+    const c = this.find(id) ?? old ?? (also ? undefined : match.frame?.revealed?.[id]) ?? match.sources.card(id);
     if (c?.status?.faceDown) return "A face-down card";
-    if (!c?.cardDefId) return "A hidden card";
+    if (!c?.cardDefId) return UNKNOWN;
     return faceOf(c, this.collection.pack)?.name ?? words(c.cardDefId);
+  }
+  private find(id: string): CardView | undefined {
+    return this.match?.table.object(id) ?? this.search(this.match?.frame?.view, id);
+  }
+  /** Face of a visible card, or of a library card that the open decision shows. */
+  private face(id: string): CardFace | null {
+    const shown = this.match?.table.face(id);
+    if (shown) return shown;
+    const c = this.find(id) ?? this.match?.frame?.revealed?.[id];
+    return c ? faceOf(c, this.collection.pack, c.ownerId === this.match?.viewer ? this.loadout : undefined) : null;
   }
   private search(view: View | undefined, id: string): CardView | undefined {
     if (!view) return undefined;
@@ -596,14 +745,70 @@ export class App {
       for (const c of list) if ("objectId" in c && c.objectId === id) return c as CardView;
     return undefined;
   }
-  /** Printed line of an activated ability, matched by order. */
+  /** Printed line of an ability, or its keyword. Empty when neither is known. */
+  private line(c: CardView | undefined, abilityId: string): string {
+    if (!c?.cardDefId || c.status?.faceDown) return "";
+    const abilities = (c.evaluatedCharacteristics?.abilities ?? []) as Ability[];
+    const text = abilityText(this.collection.pack.cards?.[c.cardDefId]?.description ?? "", abilities, abilityId);
+    return text || words(abilities.find((a) => a.abilityId === abilityId)?.keyword ?? "");
+  }
   private ability(object: string, abilityId: string): string {
-    const c = this.match?.table.object(object);
-    const text = c?.cardDefId ? this.collection.pack.cards?.[c.cardDefId]?.description ?? "" : "";
-    const lines = text.split("\n").filter((l) => /^[^.]*:/.test(l));
-    const all = (c?.evaluatedCharacteristics?.abilities ?? []) as { kind?: string; abilityId?: string }[];
-    const at = all.filter((a) => /activated|mana/i.test(a.kind ?? "")).findIndex((a) => a.abilityId === abilityId);
-    return lines[at] ?? (lines.length === 1 ? lines[0] : "");
+    return this.line(this.find(object), abilityId);
+  }
+  /** What a stack entry does. Without an id only the one ability of its kind can be meant. */
+  private entryText(c: CardView, kind: string, abilityId: string | undefined, modes: [number, number][]): string {
+    const said = c.cardDefId && !c.status?.faceDown ? chosenModes(this.collection.pack.cards?.[c.cardDefId]?.description ?? "", modes) : [];
+    const chosen = said.length ? "Chosen: " + said.join(" / ") : "";
+    return [kind === "spell" ? "" : this.abilityLine(c, kind, abilityId), chosen].filter(Boolean).join("\n");
+  }
+  private abilityLine(c: CardView, kind: string, abilityId: string | undefined): string {
+    if (abilityId) return this.line(c, abilityId);
+    const same = ((c.evaluatedCharacteristics?.abilities ?? []) as Ability[]).filter((a) => a.kind === kind.toUpperCase());
+    return same.length === 1 && same[0].abilityId ? this.line(c, same[0].abilityId) : "";
+  }
+  private trigger(label: string): TriggerInfo | null {
+    const t = parseTrigger(label);
+    if (!t) return null;
+    const c = t.source ? this.find(t.source) ?? this.match?.sources.card(t.source) : undefined;
+    return {
+      name: capital(t.source ? this.label(t.source) : UNKNOWN), text: this.line(c, t.ability),
+      face: c && !c.status?.faceDown ? faceOf(c, this.collection.pack) : null, about: t.about.map((id) => this.label(id)),
+    };
+  }
+  /** A replacement effect comes as a bare ability id. Its card is named only when no other card fits. */
+  private effect(label: string): { name: string; text: string } {
+    const z = this.match?.frame?.view.zones;
+    const fits = z ? [...z.battlefield, ...z.stack, ...z.command, ...z.exile, ...Object.values(z.graveyards).flat()].filter((c) =>
+      c.cardDefId && !c.status?.faceDown && ((c.evaluatedCharacteristics?.abilities ?? []) as Ability[]).some((a) => a.abilityId === label)) : [];
+    if (new Set(fits.map((c) => c.cardDefId)).size === 1) return { name: this.label(fits[0].objectId), text: this.line(fits[0], label) };
+    return { name: /\s/.test(label) && !/^(etb )?effect \S+$/i.test(label) ? label : "An effect", text: "" };
+  }
+  private cardNames(): string[] {
+    return Object.entries(this.collection.pack.cards ?? {}).filter(([, m]) => !m.token).map(([id, m]) => m.name || words(id));
+  }
+  /** What a seat's plate shows besides life, zones, mana and counters. */
+  private marks(p: PlayerView, view: View): string[] {
+    const { match } = this;
+    const more = p as PlayerView & {
+      maxHandSize?: Integer; designations?: { companion?: string; speed?: Integer | null; citysBlessing?: boolean; ringTemptCount?: Integer };
+    };
+    const turn = view.turnInfo as View["turnInfo"] & { monarch?: string | null; initiative?: string | null };
+    const marks: string[] = [], limit = more.maxHandSize, d = more.designations;
+    if (p.playerId === turn.activePlayerId && p.landsPlayedThisTurn !== null) marks.push(`Lands ${p.landsPlayedThisTurn}/${p.landPlaysAllowed}`);
+    if (limit !== undefined && Number(limit) !== 7) marks.push(BigInt(limit) === NO_LIMIT ? "No hand limit" : `Hand limit ${limit}`);
+    for (const [card, n] of Object.entries(p.leaderDamageTaken ?? {})) {
+      if (!Number(n)) continue;
+      const z = view.zones;
+      const c = [...z.battlefield, ...z.command, ...z.stack, ...z.exile, ...Object.values(z.graveyards).flat()].find((x) => x.cardId === card) ?? match?.sources.byCard(card);
+      marks.push(`Leader damage ${n} from ${c ? this.label(c.objectId) : UNKNOWN}`);
+    }
+    if (turn.monarch === p.playerId) marks.push("Monarch");
+    if (turn.initiative === p.playerId) marks.push("Initiative");
+    if (d?.citysBlessing) marks.push("City’s blessing");
+    if (d?.speed !== undefined && d.speed !== null) marks.push(`Speed ${d.speed}`);
+    if (Number(d?.ringTemptCount ?? 0)) marks.push(`Ring ${d!.ringTemptCount}`);
+    if (d?.companion) marks.push(`Companion ${printed(d.companion, this.collection.pack).name}`);
+    return marks;
   }
   private refresh() {
     const { match } = this;
@@ -613,25 +818,28 @@ export class App {
     const { turnInfo: turn, zones } = view;
     const halos = this.decision?.halos();
     const seats = view.players.map((p): SeatState => ({
-      id: p.playerId, name: match.names.get(p.playerId) ?? p.playerId, avatar: match.avatars.get(p.playerId) ?? "",
+      id: p.playerId, name: match.names.get(p.playerId) ?? "A player", avatar: match.avatars.get(p.playerId) ?? "",
       mine: p.playerId === match.viewer, human: match.humans.has(p.playerId), life: match.lives.get(p.playerId) ?? p.life, hand: p.handCount, library: p.libraryCount,
       graveyard: zones.graveyards[p.playerId]?.length ?? 0, exile: zones.exile.filter((c) => c.ownerId === p.playerId).length,
       command: zones.command.filter((c) => c.ownerId === p.playerId).length,
-      mana: p.manaPool.map((m) => ({ color: (/^[WUBRG]$/.test(m.color) ? m.color : COLOR[m.color.toUpperCase()] ?? "C") as "C", amount: m.amount })),
+      mana: p.manaPool.map((m) => ({ color: (/^[WUBRG]$/.test(m.color) ? m.color : COLOR[m.color.toUpperCase()] ?? "C") as "C", amount: m.amount, restricted: m.restrictions?.length > 0 })),
+      marks: this.marks(p, view),
       counters: (p.counters as Record<string, number> | undefined) ?? {}, active: p.playerId === turn.activePlayerId,
       priority: p.playerId === (frame.chooser ?? turn.priorityPlayerId), lost: !p.inGame, halo: halos?.get(p.playerId) ?? "none",
     }));
-    const thinking = frame.chooser && frame.mode === "auto" && !match.humans.has(frame.chooser) ? `${match.names.get(frame.chooser)} is thinking` : "";
+    const thinking = match.slow ? "Thinking…" : frame.chooser && frame.mode === "auto" && !match.humans.has(frame.chooser) ? `${match.names.get(frame.chooser)} is thinking` : "";
     this.hud.update({
       seats, turn: Number(turn.turnNumber), mine: turn.activePlayerId === match.viewer && match.viewer !== null, step: turn.step ?? turn.phase ?? "",
+      dayNight: turn.dayNight === "DAY" || turn.dayNight === "NIGHT" ? turn.dayNight : null,
       stack: frame.stack.map((s, i) => {
         const shown = zones.stack[i];
         const source = s.object ?? s.source ?? shown?.objectId ?? "";
         const c = shown ?? this.search(view, source);
         const named = s.kind === "spell" || c?.cardDefId;
         return {
-          key: shown?.objectId ?? source, title: named ? this.label(shown?.objectId ?? source) : `A${s.kind === "activated" ? "n" : ""} ${s.kind} ability`, kind: s.kind, controller: match.names.get(s.controller) ?? s.controller,
+          key: shown?.objectId ?? source, title: named ? capital(this.label(shown?.objectId ?? source)) : `A${s.kind === "activated" ? "n" : ""} ${s.kind} ability`, kind: s.kind, controller: match.names.get(s.controller) ?? "A player",
           mine: s.controller === match.viewer, face: c ? faceOf(c, this.collection.pack) : null,
+          text: c ? this.entryText(c, s.kind, shown?.announcement?.abilityId ?? match.sources.ability(shown?.objectId ?? ""), (shown && frame.modes?.[shown.objectId]) ?? []) : "",
           targets: s.targets.filter((t) => t !== null).map((t) => this.label(/^STACK_/.test(t) ? zones.stack[Number(t.slice(6))]?.objectId ?? t : t)),
         };
       }),
@@ -646,11 +854,22 @@ export class App {
     const { match } = this;
     if (!match?.frame) return;
     const z = match.frame.view.zones;
-    const list: CardView[] = zone === "graveyard" ? z.graveyards[player] ?? []
-      : zone === "library" ? [] : z[zone].filter((c) => c.ownerId === player);
+    if (zone === "library") return this.browseLibrary(player);
+    const list: CardView[] = zone === "graveyard" ? z.graveyards[player] ?? [] : z[zone].filter((c) => c.ownerId === player);
     const faces = list.map((c) => faceOf(c, this.collection.pack)).filter((f) => f !== null);
-    if (zone === "library") return this.hud.toast("Libraries stay secret.");
     this.hud.zone(`${match.names.get(player)}: ${zone}`, faces);
+  }
+  /** Library cards that the viewer knows. Those with a known place come first, from the top down. */
+  private browseLibrary(player: string) {
+    const { match } = this;
+    const library = match!.frame!.view.zones.libraries[player] as { knownContents?: string[]; knownPositions?: Record<string, string> } | undefined;
+    const placed = Object.entries(library?.knownPositions ?? {}).map(([at, id]) => ({ at: Number(at), id })).sort((a, b) => a.at - b.at);
+    const rest = [...library?.knownContents ?? []];
+    for (const { id } of placed) if (rest.includes(id)) rest.splice(rest.indexOf(id), 1);
+    if (!placed.length && !rest.length) return this.hud.toast("You don’t know any card in this library.");
+    const { pack } = this.collection;
+    this.hud.zone(`${match!.names.get(player)}: known library cards`, [...placed.map((c) => c.id), ...rest].map((id) => printed(id, pack)),
+      [...placed.map(({ at }) => (at ? `${at + 1} from the top` : "On top")), ...rest.map(() => "Place unknown")]);
   }
 
   private readonly ground = new Plane(new Vector3(0, 1, 0), -0.6);
@@ -734,7 +953,7 @@ export class App {
       const typing = (e.target as HTMLElement).closest?.("input, select, textarea, button, a, [role=slider], dialog");
       if (e.key === "Escape" && this.live && !e.defaultPrevented && !document.querySelector("dialog[open]")) {
         const cancel = this.match?.frame?.canCancel && this.decision;
-        if (cancel) this.match!.wake?.(() => this.match!.host.cancel());
+        if (cancel) this.takeBack(this.match!);
         else document.querySelector<HTMLElement>('#ui [aria-label="Match menu"]')?.click();
       } else if ((e.key === " " || e.key === "Enter") && !typing && this.live && !e.repeat) {
         e.preventDefault();
@@ -749,7 +968,21 @@ export class App {
   private choose(id: string) {
     if (this.decision?.pick({ object: id })) return;
     this.sound.sfx("ui.error", { gain: 0.6 });
-    if (this.match?.table.isInHand(id)) this.hud.toast(this.decision ? "That card cannot be played now." : "Wait for your turn to act.");
+    if (!this.match?.table.isInHand(id)) return;
+    if (this.decision) void this.explain(id);
+    else this.hud.toast("Wait for your turn to act.");
+  }
+  /** Asks the engine why a card in hand can't be played. */
+  private async explain(id: string) {
+    const { match, decision } = this, c = this.find(id);
+    let why = "";
+    if (match && c && match.frame?.pending?.choiceType === "PRIORITY_ACTION") {
+      const object = Number(id.slice(4));
+      const draft: Answer = c.evaluatedCharacteristics?.cardTypes.includes("LAND")
+        ? { playLand: { object, face_index: 0 } } : { initiateCast: { object, face_index: 0, cast_mode: "NORMAL" } };
+      why = await match.host.legal(draft).then(verdictText, () => "");
+    }
+    if (this.decision === decision) this.hud.toast(why || "That card cannot be played now.");
   }
   private click(id: string | null) {
     const table = this.live?.table;
@@ -760,6 +993,8 @@ export class App {
       if (this.decision) this.decision.pick({ object: id });
       return;
     }
+    const library = table?.pileAt(this.pointer.x, this.pointer.y);
+    if (library) return this.browse(library, "library");
     this.world.at(this.pointer.x, this.pointer.y)?.poke();
   }
   private detail(id: string) {
@@ -774,6 +1009,12 @@ export class App {
     if (c.markedDamage) notes.push(`${c.markedDamage} damage marked`);
     for (const [k, n] of Object.entries(c.counters)) if (n) notes.push(`${n} × ${words(k)} counter`);
     if (c.status.tapped) notes.push("Tapped");
+    if (c.status.flipped) notes.push("Flipped");
+    if (c.status.phasedOut) notes.push("Phased out");
+    for (const [k, v] of Object.entries((c.designations ?? {}) as Record<string, unknown>))
+      if (v !== false && !SILENT.includes(k)) notes.push(words(k) + (v === true ? "" : ": " + String(v)));
+    for (const { kind, value } of Object.values(c.memory ?? {}))
+      notes.push(`Chosen ${words(kind).toLowerCase()}: ${value.startsWith("PLAYER_") ? this.label(value) : /^[A-Z_]+$/.test(value) ? words(value) : value}`);
     if (c.summoningSick && c.evaluatedCharacteristics?.cardTypes.includes("CREATURE") && this.match!.frame!.view.zones.battlefield.includes(c))
       notes.push("Just arrived: cannot attack or tap yet");
     if (c.controllerId !== c.ownerId) notes.push(`Owned by ${this.label(c.ownerId)}`);
@@ -844,6 +1085,7 @@ export class App {
 }
 
 const COLOR: Record<string, string> = { WHITE: "W", BLUE: "U", BLACK: "B", RED: "R", GREEN: "G", COLORLESS: "C" };
+const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 function delay(seconds: number, done: (self: { update(dt: number): void; dispose(): void }) => void) {
   const item = {

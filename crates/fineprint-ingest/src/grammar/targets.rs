@@ -81,6 +81,7 @@ pub(crate) fn subtype(word: &str) -> Option<&'static str> {
                         "fungus" => "fungi".into(),
                         "child" => "children".into(),
                         "goose" => "geese".into(),
+                        "hero" => "heroes".into(),
                         _ if singular.ends_with('y')
                             && singular
                                 .as_bytes()
@@ -544,12 +545,20 @@ fn combat_relation(text: &str) -> Option<(&str, Value)> {
 
 // Strip postfixes independently. Both "creature you control with flying" and
 // "creature with flying you control" have the same intersection of predicates.
-fn postfix(mut text: &str) -> Option<(&str, Vec<Value>)> {
+fn postfix(text: &str) -> Option<(&str, Vec<Value>)> {
+    postfix_of(text, false)
+}
+
+/// `live` says whether the group is of permanents as they are now, with their attachments.
+fn postfix_of(mut text: &str, live: bool) -> Option<(&str, Vec<Value>)> {
     let mut restrictions = Vec::new();
     for _ in 0..2 {
         // A trailing controller in the count belongs to that count, not
         // to the candidate being compared with it.
-        if let Some((head, quality)) = text.split_once(" with ")
+        if let Some((head, condition)) = super::group_forms::quality(text, live) {
+            restrictions.push(condition);
+            text = head;
+        } else if let Some((head, quality)) = text.split_once(" with ")
             && quality.contains(" the number of ")
         {
             restrictions.push(value_constraint(quality)?);
@@ -685,12 +694,24 @@ fn postfix(mut text: &str) -> Option<(&str, Vec<Value>)> {
 }
 
 pub(crate) fn filter(text: &str, another: bool) -> Option<Value> {
-    let (text, mut restrictions) = postfix(text)?;
+    filter_of(text, another, false)
+}
+
+fn filter_of(text: &str, another: bool, live: bool) -> Option<Value> {
+    let (text, mut restrictions) = postfix_of(text, live)?;
     let (text, other) = text
         .strip_prefix("other ")
         .map_or((text, another), |n| (n, true));
-    let text = if let Some(noun) = text.strip_prefix("stickered ") {
-        restrictions.push(json!({"pred":"HAS_DESIGNATION","kind":"STICKERED"}));
+    let text = if let Some((noun, kind)) = [
+        ("stickered ", "STICKERED"),
+        ("renowned ", "Renowned"),
+        ("monstrous ", "Monstrous"),
+        ("suspected ", "Suspected"),
+    ]
+    .iter()
+    .find_map(|(word, kind)| Some((text.strip_prefix(word)?, kind)))
+    {
+        restrictions.push(json!({"pred":"HAS_DESIGNATION","kind":kind}));
         noun
     } else {
         text
@@ -709,13 +730,13 @@ pub(crate) fn filter(text: &str, another: bool) -> Option<Value> {
 // available to look-back triggers, card filters or printed characteristics.
 pub(crate) fn live_filter(text: &str, another: bool) -> Option<Value> {
     let Some((prefix, rest)) = text.split_once(' ') else {
-        return filter(text, another);
+        return filter_of(text, another, true);
     };
     let state = prefix.strip_prefix("un").unwrap_or(prefix);
     if !matches!(state, "equipped" | "enchanted" | "modified") {
-        return filter(text, another);
+        return filter_of(text, another, true);
     }
-    let mut target = filter(rest, another)?;
+    let mut target = filter_of(rest, another, true)?;
     target.as_object_mut()?.remove("zones");
     let modifier = json!({"pred":"HAS_DESIGNATION","kind":state.to_ascii_uppercase()});
     let modifier = if prefix == state {
@@ -879,6 +900,10 @@ impl Targets {
     /// Never carry a singular antecedent out of an optional, conditional or multi-target
     /// clause. A transfer leaves only last-known characteristics, not a live target.
     pub(super) fn track_subject(&mut self, start: usize, clause_kind: Rule, text: &str) {
+        // damage_forms.rs has already noted what its passage names.
+        if clause_kind == Rule::damage_passage {
+            return;
+        }
         self.recent_group = (matches!(
             clause_kind,
             Rule::tap_object | Rule::distribution | Rule::put | Rule::remove | Rule::pump
@@ -979,6 +1004,7 @@ impl Targets {
             | Rule::switch_pt
             | Rule::tap_object
             | Rule::stack_action
+            | Rule::paired_counters
             | Rule::control_change => self.recent_object = Some(start),
             Rule::destroy
             | Rule::yard_move
@@ -986,6 +1012,9 @@ impl Targets {
             | Rule::exile
             | Rule::bounce
             | Rule::move_library
+            | Rule::counter_mixed
+            | Rule::colored_target
+            | Rule::small_target
             | Rule::counter_spell => {
                 self.recent_object = Some(start);
                 self.recent_moved = true;
@@ -1107,6 +1136,7 @@ impl Targets {
                 (" with equal mana value", "EQUAL_MANA_VALUE"),
                 (" with the same mana value", "EQUAL_MANA_VALUE"),
                 (" with different mana values", "DIFFERENT_MANA_VALUES"),
+                (" controlled by different players", "DIFFERENT_CONTROLLERS"),
             ]
             .into_iter()
             .find_map(|(suffix, kind)| target.strip_suffix(suffix).map(|s| (s, kind)))
@@ -1204,6 +1234,14 @@ impl Targets {
             }
             return Some(json!({"zones":["BATTLEFIELD"],"op":"OR","conditions":[same,
                 {"op":"AND","conditions":requirements}]}));
+        }
+        if target.contains(" attached to ")
+            && let Some(group) = self.attached(target)
+        {
+            return Some(group);
+        }
+        if target.starts_with("that player or ") {
+            return self.either_holder(target);
         }
         let (mut min, mut max) = (1, 1);
         // One declared target plus a resolution-time group. Keep the
@@ -1419,6 +1457,7 @@ impl Targets {
                         || group.contains(" target opponent controls")
                         || group.contains(" that player controls")
                         || group.contains(" that opponent controls")
+                        || group.contains(" that player or that ")
                     {
                         return self.controlled_group(group, None);
                     }
@@ -1466,7 +1505,7 @@ impl Targets {
                         (false, rest)
                     }
                 } else if let Some((number, rest)) = target.split_once(' ')
-                    && rest.starts_with("target ")
+                    && (rest.starts_with("target ") || rest.starts_with("other target "))
                 {
                     if number == "x" {
                         x_bound = Some("EXACT");
@@ -1479,7 +1518,11 @@ impl Targets {
                         }
                         min = max;
                     }
-                    (false, rest)
+                    if let Some(other) = rest.strip_prefix("other ") {
+                        (true, other)
+                    } else {
+                        (false, rest)
+                    }
                 } else {
                     (false, target)
                 };

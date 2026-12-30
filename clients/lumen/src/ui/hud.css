@@ -109,3 +109,12 @@ dialog.lost { filter: none; } .lx-over .box { position: relative; display: grid;
   .lx-ticker { top: calc(max(var(--pad), env(safe-area-inset-top)) + 9.4rem); max-width: 70vw; } .crowd .lx-ticker { top: calc(max(var(--pad), env(safe-area-inset-top)) + 13.4rem); }
   .lx-me { transition: opacity .25s, visibility .25s; } .lx-hud:has(.lx-dock .sheet:not([hidden], .folded)) .lx-me { opacity: 0; visibility: hidden; }
 }
+
+/* ---------------------------------------------------- states and details */
+.tag.plain { background: rgb(40 36 50 / .8); box-shadow: inset 0 0 0 1px rgb(228 195 134 / .35); }
+.lx-plate .marks { max-width: 17rem; }
+.lx-plate .gem small { margin-left: .2rem; font-size: .62rem; font-weight: 700; text-shadow: 0 1px 3px #000; }
+.lx-phases .sky { display: inline-flex; align-items: center; gap: .25rem; color: #e8dcc4; font-size: .8rem; font-weight: 650; }
+.entry .say { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: #ddd2c1; font: 400 .8rem/1.2 var(--lx-prose); overflow-wrap: anywhere; }
+.entry .text [hidden], .lx-phases .sky[hidden] { display: none; }
+@media (max-width: 600px), (max-height: 480px) { .entry .say { display: none; } }

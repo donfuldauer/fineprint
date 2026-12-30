@@ -144,6 +144,39 @@ impl World {
         Ok(())
     }
 
+    /// CR 708.2, 708.2a. A permanent that `report` put onto the battlefield face down has the
+    /// characteristics of a face-down permanent before anything observes it. Whoever moved it can
+    /// then give it others.
+    pub(super) fn hide_entrants(
+        &mut self,
+        report: &crate::replacement::BusReport,
+    ) -> Result<(), Interrupt> {
+        let entered: Vec<_> = report
+            .executed
+            .iter()
+            .flat_map(|b| &b.events)
+            .filter_map(|e| match e.outcome {
+                crate::events::Outcome::ZoneChange(m)
+                    if m.to == ZoneId::Battlefield && m.old != m.new =>
+                {
+                    Some(m.new)
+                }
+                _ => None,
+            })
+            .collect();
+        for id in entered {
+            let down = self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.status().face_down);
+            if down && !self.play.face_down_effects.contains_key(&id) {
+                self.set_face_down_profile(id, "DEFAULT")
+                    .map_err(Interrupt::Error)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn expire_face_down(&mut self) -> Result<(), Interrupt> {
         let expired = self
             .play
@@ -264,9 +297,12 @@ impl StateHost for World {
             })
     }
     fn flip_prohibited(&self, id: ObjectId) -> bool {
+        let controller = self.live_controller(id);
         self.live_rules().is_ok_and(|rules| {
             rules.entries(RuleKind::Prohibition).iter().any(|e| {
                 e.modification.params.get("action").and_then(|v| v.as_str()) == Some("TRANSFORM")
+                    // REQ-DSL-013. `players` names the controllers whose permanents can't.
+                    && controller.is_none_or(|p| e.applies_to(p))
                     && self.combat_selects(e, "objects", id)
             })
         })
@@ -399,7 +435,11 @@ impl StateHost for World {
         let Some((x, y)) = self.zones.object(a).zip(self.zones.object(b)) else {
             return false;
         };
+        // CR 701.42b. Tokens can't be melded.
+        let token = |card| self.events.markers().is_token(card);
         x.owner == y.owner
+            && !token(x.card)
+            && !token(y.card)
             && self
                 .defs
                 .get(&x.card)

@@ -122,6 +122,12 @@ pub enum ReplacementOp {
         /// How much is prevented.
         amount: Option<ValueExpressionAST>,
     },
+    /// `CHANGE_AMOUNT{add}`: the amount of the event plus a value read as the event would happen
+    /// (CR 614.1a). MODIFY_EVENT writes the fixed changes.
+    ChangeAmount {
+        /// What is added to the amount.
+        add: ValueExpressionAST,
+    },
     /// `CHOOSE{choice,store}`: a choice made as the event happens, stored under `store`.
     Choose {
         /// The decision (boxed: it is much larger than the other variants).
@@ -141,6 +147,7 @@ impl ReplacementOp {
             ReplacementOp::Instead { .. } => "INSTEAD",
             ReplacementOp::Skip => "SKIP",
             ReplacementOp::Prevent { .. } => "PREVENT",
+            ReplacementOp::ChangeAmount { .. } => "CHANGE_AMOUNT",
             ReplacementOp::Choose { .. } => "CHOOSE",
         }
     }
@@ -213,7 +220,9 @@ impl ReplacementOp {
                 Ok(())
             }
             ReplacementOp::Choose { store, .. } => check_free_str(store, "store"),
-            ReplacementOp::Skip | ReplacementOp::Prevent { .. } => Ok(()),
+            ReplacementOp::Skip
+            | ReplacementOp::Prevent { .. }
+            | ReplacementOp::ChangeAmount { .. } => Ok(()),
         }
     }
 }
@@ -283,6 +292,9 @@ impl FromJson for ReplacementOp {
                     .map(ValueExpressionAST::from_json)
                     .transpose()?,
             },
+            "CHANGE_AMOUNT" => ReplacementOp::ChangeAmount {
+                add: ValueExpressionAST::from_json(o.req("add")?)?,
+            },
             "CHOOSE" => ReplacementOp::Choose {
                 choice: Box::new(ChoiceSpec::from_json(o.req("choice")?)?),
                 store: free_str(o.req("store")?, "store")?,
@@ -321,6 +333,7 @@ impl Members for ReplacementOp {
             }
             ReplacementOp::Skip => Ok(()),
             ReplacementOp::Prevent { amount } => put_opt(m, "amount", amount.as_ref()),
+            ReplacementOp::ChangeAmount { add } => m.serialize_entry("add", add),
             ReplacementOp::Choose { choice, store } => {
                 m.serialize_entry("choice", choice)?;
                 m.serialize_entry("store", store)

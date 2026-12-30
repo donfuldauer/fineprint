@@ -67,8 +67,8 @@ test("REQ-CORE-004: a shared device hides every hand until its owner confirms", 
   expect(open(next, "PLAYER_1") + open(next, "PLAYER_2")).toBe(0);
 });
 
-test("REQ-CAST-001: an announced spell can be taken back", () => {
-  // Payment stays manual, so the announcement waits at its cost.
+/** Plays until the person has announced a spell. Payment stays manual, so it waits at its cost. */
+function announce() {
   const { host, frame } = match([true, false], { preferences: { autoPass: true, autoTap: false } });
   let now = settle(host, frame);
   for (let i = 0; i < 400; i++) {
@@ -80,21 +80,50 @@ test("REQ-CAST-001: an announced spell can be taken back", () => {
       if (land) now = host.answer(land);
       else if (cast) {
         const hand = now.view.zones.hands.PLAYER_1.length, board = now.view.zones.battlefield.length;
-        now = host.answer(cast);
-        expect(now.casting).not.toBeNull();
-        expect(now.canCancel).toBe(true);
-        now = host.cancel();
-        expect(now.casting).toBeNull();
-        expect(now.pending.choiceType).toBe("PRIORITY_ACTION");
-        expect(now.view.zones.stack).toHaveLength(0);
-        expect(now.view.zones.hands.PLAYER_1).toHaveLength(hand);
-        expect(now.view.zones.battlefield).toHaveLength(board);
-        return;
+        return { host, now: host.answer(cast), hand, board };
       } else now = host.answer("passPriority");
     } else now = host.answer(q.defaultOnTimeout);
     now = settle(host, now);
   }
   throw new Error("No spell could be cast.");
+}
+
+test("REQ-CAST-001: an announced spell can be taken back", () => {
+  const { host, now, hand, board } = announce();
+  expect(now.casting).not.toBeNull();
+  expect(now.canCancel).toBe(true);
+  const back = host.cancel();
+  expect(back.casting).toBeNull();
+  expect(back.pending.choiceType).toBe("PRIORITY_ACTION");
+  expect(back.view.zones.stack).toHaveLength(0);
+  expect(back.view.zones.hands.PLAYER_1).toHaveLength(hand);
+  expect(back.view.zones.battlefield).toHaveLength(board);
+  expect("notCancelled" in back).toBe(false);
+});
+
+test("REQ-CAST-001: a take-back that did not restore the position says so and keeps its events", () => {
+  const { host } = announce();
+  // As if a card had left the hand on the way.
+  host.casting.before.hand += 1;
+  const kept = { type: "LifeChangedEvent", playerId: "PLAYER_1", delta: -1 };
+  host.events.push(kept);
+  const now = host.cancel();
+  expect(now.notCancelled).toBe(true);
+  expect(now.events).toContainEqual(kept);
+  expect("notCancelled" in host.frame()).toBe(false);
+});
+
+test("REQ-CAST-001: a take-back never passes priority", () => {
+  const { host } = announce();
+  host.cancel();
+  // As if the spell had been announced without a payment, so that its caster has priority again.
+  const asked = host.pending;
+  expect(asked.choiceType).toBe("PRIORITY_ACTION");
+  host.casting = { chooser: asked.chooser, before: { ...host.position(asked.chooser), stack: -1 } };
+  const now = host.cancel();
+  expect(host.pending).toBe(asked);
+  expect(now.casting).toBeNull();
+  expect(now.notCancelled).toBe(true);
 });
 
 test("a conceding player ends a duel", () => {
@@ -245,4 +274,311 @@ test("REQ-NFR-003: imported metadata cannot populate local decks or trust invali
   expect(printed("test.second", collection).name).toBe("Second");
   const bad = { ...pack.decks[0].deck, commandZone: [{}] };
   expect(() => readPack({ decks: [{ name: "Invalid command", deck: bad }] })).toThrow(/deck/);
+});
+
+/* The frames below ask made-up questions at a real position, so no special cards are needed. */
+/** A person at their first decision after the opening hand. */
+function seated(prefs = {}) {
+  const { host, frame } = match([true, false], { preferences: { autoPass: true, autoTap: true, ...prefs } });
+  const now = settle(host, frame);
+  const next = settle(host, host.answer({ keepHand: { bottom: [] } }));
+  expect(now.mode + next.mode).toBe("humanhuman");
+  expect(next.pending.choiceType).toBe("PRIORITY_ACTION");
+  return { host, now: next };
+}
+const number = (id) => Number(id.slice(4));
+
+test("REQ-CORE-004: a library search shows its candidates and nothing else", () => {
+  const { host, now } = seated();
+  const all = host.engine.getOmniscientState(host.session).zones;
+  const library = all.libraries.PLAYER_1, [mine] = now.view.zones.hands.PLAYER_1, [theirs] = all.hands.PLAYER_2;
+  expect("revealed" in now).toBe(false);
+  const real = host.pending;
+  const ids = [library[3], library[5], mine, theirs].map((c) => number(c.objectId));
+  host.pending = { ...real, choiceType: "SELECT_OBJECTS_FROM_ZONE", payload: { candidates: ids }, min: 0, max: 1 };
+  const search = host.frame();
+  expect(search.mode).toBe("human");
+  expect(Object.keys(search.revealed).sort()).toEqual([library[3].objectId, library[5].objectId].sort());
+  expect(search.revealed[library[3].objectId]).toEqual(library[3]);
+  // The rest of the frame still names no other library card.
+  expect(JSON.stringify(search.view, (_k, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain('"' + library[4].objectId + '"');
+
+  // Face-down cards and anything unknown stay out.
+  const omniscient = host.engine.getOmniscientState.bind(host.engine);
+  host.engine.getOmniscientState = (session) => {
+    const state = structuredClone(omniscient(session));
+    state.zones.libraries.PLAYER_1[3].status.faceDown = true;
+    delete state.zones.libraries.PLAYER_1[5].status;
+    return state;
+  };
+  expect("revealed" in host.frame()).toBe(false);
+  host.engine.getOmniscientState = omniscient;
+
+  // Nobody but the chooser gets them.
+  host.viewer = null;
+  const cover = host.frame();
+  expect(cover.mode).toBe("handoff");
+  expect("revealed" in cover).toBe(false);
+  host.humans.clear();
+  const watched = host.frame();
+  expect(watched.mode).toBe("auto");
+  expect("revealed" in watched).toBe(false);
+});
+
+test("REQ-CORE-004: an order shows only as many copies as the player knows", () => {
+  const { host } = seated();
+  const { libraries } = host.engine.getOmniscientState(host.session).zones;
+  const library = libraries.PLAYER_1;
+  // Two copies of one card. The player knows of one.
+  const twins = library.map((c) => library.filter((d) => d.cardDefId === c.cardDefId)).find((l) => l.length > 1);
+  const view = host.engine.getPlayerView.bind(host.engine);
+  let known = [twins[0].cardDefId];
+  host.engine.getPlayerView = (...args) => {
+    const v = structuredClone(view(...args));
+    v.zones.libraries.PLAYER_1.knownContents = known;
+    return v;
+  };
+  host.pending = { ...host.pending, choiceType: "ORDER_CARDS", payload: { cards: twins.slice(0, 2).map((c) => number(c.objectId)), destinations: ["Top", "Bottom"] } };
+  expect(Object.keys(host.frame().revealed)).toEqual([twins[0].objectId]);
+  known = [];
+  expect("revealed" in host.frame()).toBe(false);
+});
+
+test("REQ-CAST-001: automatic passing stops for floating mana and where the player asked for it", () => {
+  const { host } = seated();
+  const q = host.pending, view = host.engine.getPlayerView.bind(host.engine);
+  let change = () => {};
+  host.engine.getPlayerView = (...args) => {
+    const v = structuredClone(view(...args));
+    change(v);
+    return v;
+  };
+  const own = (v) => { v.zones.stack = [{ objectId: "OBJ_1", controllerId: "PLAYER_1" }]; };
+  const ending = (v) => {
+    v.zones.stack = [];
+    Object.assign(v.turnInfo, { phase: "ENDING", step: "END", activePlayerId: "PLAYER_1" });
+  };
+  change = own;
+  expect(host.obvious(q)).toBe("passPriority");
+  host.preferences({ autoPass: true, autoTap: true, stopOwnSpell: true });
+  expect(host.obvious(q)).toBeNull();
+  // Keys that are left out are off.
+  host.preferences({ autoPass: true, autoTap: true });
+  expect(host.obvious(q)).toBe("passPriority");
+  change = ending;
+  expect(host.obvious(q)).toBe("passPriority");
+  host.preferences({ stopEndStep: true });
+  expect(host.obvious(q)).toBeNull();
+  host.preferences({});
+  change = (v) => {
+    ending(v);
+    v.players.find((p) => p.playerId === "PLAYER_1").manaPool = [{ color: "GREEN", amount: 1, restrictions: [] }];
+  };
+  expect(host.obvious(q)).toBeNull();
+  // Mana of somebody else is no reason to stop.
+  change = (v) => {
+    ending(v);
+    v.players.find((p) => p.playerId === "PLAYER_2").manaPool = [{ color: "GREEN", amount: 1, restrictions: [] }];
+  };
+  expect(host.obvious(q)).toBe("passPriority");
+});
+
+test("REQ-CAST-001: the graveyard order is only asked for on request", () => {
+  const { host } = seated({ autoPass: false });
+  const answer = { submitOrdering: { top: [], bottom: [], graveyard: [1, 2] } };
+  const q = { ...host.pending, choiceType: "ORDER_CARDS", payload: { cards: [1, 2], destinations: ["Graveyard"] }, defaultOnTimeout: answer };
+  expect(host.obvious(q)).toEqual(answer);
+  expect(host.obvious({ ...q, payload: { ...q.payload, destinations: ["Top", "Graveyard"] } })).toBeNull();
+  host.preferences({ orderGraveyard: true });
+  expect(host.obvious(q)).toBeNull();
+});
+
+test("REQ-API-002: a dry run returns the engine's reasons", async () => {
+  const { host } = seated();
+  expect(host.legal("passPriority")).toEqual({ legal: true, failures: [], redacted: false, invalidChoice: false });
+  const failures = [{ kind: "TIMING", required: "OWN_TURN" }];
+  host.engine.explainLegality = () => ({ legal: false, failures, redacted: true, invalidChoice: false, permissions: [] });
+  const verdict = host.legal("passPriority");
+  expect(verdict).toEqual({ legal: false, failures, redacted: true, invalidChoice: false });
+  const { verdictText } = await server.ssrLoadModule("/src/ui/reasons.ts");
+  expect(verdictText(verdict)).toBe("Only on your turn. Something hidden also affects this.");
+  expect(verdictText({ legal: false, failures: [], redacted: false, invalidChoice: true })).toBe("That choice isn't allowed.");
+  host.pending = null;
+  expect(host.legal("passPriority")).toEqual({ legal: false, failures: [], redacted: false, invalidChoice: false });
+});
+
+test("REQ-CAST-001: a payment preview is a legal answer and is never sent by itself", async () => {
+  const { host } = seated();
+  const { manaPart } = await server.ssrLoadModule("/src/host/host.ts");
+  expect(manaPart("{2}{G}{G}, TAP_SOURCE")).toEqual({ generic: 2, green: 2 });
+  expect(manaPart("{0}")).toBeNull();
+  expect(manaPart("{1}{G/W}")).toBeNull();
+
+  host.pending = { ...host.pending, choiceType: "PAY_MANA_AND_COSTS", payload: { lockedTotal: "{1}{G}", methods: [], manaAbilities: [], autoPay: true, optional: false, cancellable: true } };
+  const asked = [], sent = [];
+  host.engine.submitAction = (...args) => sent.push(args);
+  host.engine.previewAutoTap = (_session, _seat, cost) => {
+    asked.push(cost);
+    return [{ activations: [] }, { activations: [{ source: 8, abilityId: "bad" }] }, { activations: [{ source: 5, abilityId: "a0" }, { source: 5, abilityId: "a1" }] }];
+  };
+  host.engine.explainLegality = (_session, _seat, { response }) => ({ legal: response.payCosts.mana_abilities[0][1] !== "bad", failures: [], redacted: false, invalidChoice: false });
+  expect(host.frame().paymentPreview).toEqual({
+    answer: { payCosts: { auto_pay: true, methods: [], mana_abilities: [[5, "a0"], [5, "a1"]] } }, sources: ["OBJ_5"],
+  });
+  expect(asked[0]).toEqual({ generic: 1, green: 1 });
+  expect(sent).toEqual([]);
+  host.engine.explainLegality = () => ({ legal: false, failures: [], redacted: false, invalidChoice: false });
+  expect("paymentPreview" in host.frame()).toBe(false);
+  host.engine.previewAutoTap = () => { throw new Error("no plan"); };
+  expect("paymentPreview" in host.frame()).toBe(false);
+});
+
+test("REQ-FMT-001: the deck check names the card, the rule and the missing support", () => {
+  const { host } = match([true, false]);
+  const deck = structuredClone(pack.decks[0].deck), [first] = deck.main;
+  first.count--;
+  deck.main.push({ cardDefId: "test.absent", count: 1 });
+  const report = host.engine.getCardSupportReport.bind(host.engine);
+  host.engine.getCardSupportReport = (filter) => filter.cardDefId === first.cardDefId
+    ? [{ cardDefId: first.cardDefId, status: "PARTIAL", knownGaps: ["test gap"], residue: [], lints: [], faults: ["test fault"], stale: false }]
+    : report(filter);
+  const check = host.checkDeck("core-duel", deck);
+  expect(Object.keys(check).sort()).toEqual(["errors", "gaps", "valid", "warnings"]);
+  expect(check.valid).toBe(false);
+  for (const issue of [...check.errors, ...check.warnings]) {
+    expect(typeof issue.code).toBe("string");
+    expect(typeof issue.message).toBe("string");
+  }
+  expect(check.errors.some((e) => e.cardDefId === "test.absent")).toBe(true);
+  expect(check.gaps[first.cardDefId]).toEqual({ status: "PARTIAL", knownGaps: ["test gap"], residue: [], faults: ["test fault"] });
+});
+
+test("saving a replay or asking a question keeps the moment that is already played", () => {
+  let played = 0, planned = null;
+  const host = { next: () => ({ mode: "auto", seq: ++played }), replay: () => new Uint8Array([1]), legal: () => ({ legal: true }) };
+  const replies = [];
+  const ahead = new Ahead(host, (reply) => replies.push(reply), (task) => {
+    planned = task;
+    return () => { planned = null; };
+  });
+  const call = (method) => ahead.handle({ id: replies.length, method, args: [] });
+  call("next");
+  planned();
+  expect(played).toBe(2);
+  call("replay");
+  call("legal");
+  call("next");
+  expect(replies.at(-1).value.seq).toBe(2);
+});
+
+test("a land shows every color it makes and a searching land shows none", async () => {
+  const { landColors } = await server.ssrLoadModule("/src/game/reading.ts");
+  expect(landColors([], "{T}: Add {G} or {W}.")).toEqual(["W", "G"]);
+  expect(landColors(["Island", "Swamp"], "")).toEqual(["U", "B"]);
+  expect(landColors([], "{T}: Add one mana of any color.")).toEqual(["W", "U", "B", "R", "G"]);
+  expect(landColors([], "{T}: Add {C}.\n{T}, Pay 1 life: Add {R}.")).toEqual(["R", "C"]);
+  // Symbols of a cost and names of land types that are only searched for do not count.
+  expect(landColors([], "{G}, {T}, Sacrifice this land: Search your library for a Forest or Plains card.")).toEqual([]);
+});
+
+test("REQ-API-002: trigger labels are read without showing an id", async () => {
+  const { abilityText, parseTrigger } = await server.ssrLoadModule("/src/game/reading.ts");
+  expect(parseTrigger("object 12 ability a1")).toEqual({ source: "OBJ_12", ability: "a1", about: [] });
+  expect(parseTrigger("player 2 ability a3")).toEqual({ source: "PLAYER_2", ability: "a3", about: [] });
+  expect(parseTrigger("hidden card ability a1")).toEqual({ source: null, ability: "a1", about: [] });
+  expect(parseTrigger("object 12 ability a1 with who=player 2, what=object 31")).toEqual({ source: "OBJ_12", ability: "a1", about: ["PLAYER_2", "OBJ_31"] });
+  expect(parseTrigger("Draw a card.")).toBeNull();
+
+  // Matched by id and place in the text, not by the order of the list.
+  const text = "Vigilance\nWhen this enters, draw a card.\nWhenever this attacks, gain 1 life.";
+  const abilities = [
+    { abilityId: "late", kind: "TRIGGERED", textSpan: [43, 80] }, { abilityId: "word", kind: "KEYWORD", textSpan: [0, 9] },
+    { abilityId: "early", kind: "TRIGGERED", textSpan: [10, 42] },
+  ];
+  expect(abilityText(text, abilities, "late")).toBe("Whenever this attacks, gain 1 life.");
+  expect(abilityText(text, abilities, "early")).toBe("When this enters, draw a card.");
+  expect(abilityText(text, abilities, "absent")).toBe("");
+});
+
+test("REQ-API-002: chosen modes are told in the words of the card", async () => {
+  const { chosenModes } = await server.ssrLoadModule("/src/game/reading.ts");
+  const { modePlaces } = await server.ssrLoadModule("/src/host/host.ts");
+  const text = "Choose one or both:\n• Draw a card.\n• Gain 2 life.";
+  expect(chosenModes(text, [[1, 2]])).toEqual(["Gain 2 life."]);
+  expect(chosenModes(text, [[0, 2], [1, 2]])).toEqual(["Draw a card.", "Gain 2 life."]);
+  expect(chosenModes(text + "\nVigilance\n• One.\n• Two.", [[0, 2]])).toEqual(["Option 1"]);
+  expect(chosenModes(text, [[2, 3]])).toEqual(["Option 3"]);
+
+  // Ids are opaque. Two abilities may use the same ones.
+  const list = (...ids) => ({ min: 1, max: 1, modes: ids.map((id) => ({ id })) });
+  const card = { faces: [{ abilities: [{ id: "a", modes: list("x", "y") }, { id: "b", modes: list("y", "z", "x") }] }] };
+  expect(modePlaces(card, "a", ["y"])).toEqual([[1, 2]]);
+  expect(modePlaces(card, "b", ["x"])).toEqual([[2, 3]]);
+  expect(modePlaces(card, null, ["z"])).toEqual([[1, 3]]);
+  expect(modePlaces(card, null, ["x"])).toEqual([]);
+});
+
+test("REQ-CORE-004: the history tells more and stays silent about unseen cards", async () => {
+  const { narrate } = await server.ssrLoadModule("/src/game/narrate.ts");
+  const { UNKNOWN } = await server.ssrLoadModule("/src/game/reading.ts");
+  const view = { zones: { battlefield: [], stack: [] } };
+  const names = { PLAYER_1: "First", PLAYER_2: "Second", OBJ_1: "Synthetic Card" };
+  const lines = narrate([
+    { type: "ZoneChangedEvent", objectId: "OBJ_1", from: "BATTLEFIELD", to: "EXILE" },
+    { type: "ZoneChangedEvent", objectId: "OBJ_9", from: "HAND", to: "LIBRARY" },
+    { type: "CardRevealedEvent", objectId: "OBJ_9" },
+    { type: "DamageDealtEvent", target: { kind: "PLAYER", id: "PLAYER_2" }, amount: 3 },
+    { type: "LifeChangedEvent", playerId: "PLAYER_2", delta: -3 },
+    { type: "LifeChangedEvent", playerId: "PLAYER_1", delta: 2 },
+    { type: "EngineFaultEvent", kind: "BUDGET_EXCEEDED", details: null },
+    { type: "PlayerLeftGameEvent", playerId: "PLAYER_2", reason: "CONCEDED" },
+  ], view, view, (id) => names[id] ?? UNKNOWN).map((l) => l.text);
+  expect(lines).toEqual([
+    "Synthetic Card goes from the battlefield to exile.", "Second takes 3 damage.", "First gains 2 life.",
+    "The rules engine could not carry something out and went on (budget exceeded).", "Second concedes and leaves the game.",
+  ]);
+  expect(lines.join(" ")).not.toMatch(/OBJ_|PLAYER_/);
+});
+
+test("REQ-API-002: the rest of the own turn can be passed at once", () => {
+  const { host, frame } = match([true, false], { preferences: { autoPass: false, autoTap: true } });
+  let now = settle(host, frame);
+  expect(() => host.passTurn()).toThrow();
+  for (let i = 0; i < 200 && !now.canPassTurn; i++) now = settle(host, host.answer(now.pending.choiceType === "PRIORITY_ACTION" ? "passPriority" : now.pending.defaultOnTimeout));
+  expect(now.canPassTurn).toBe(true);
+  expect(now.view.turnInfo.activePlayerId).toBe("PLAYER_1");
+  expect(now.view.zones.stack).toEqual([]);
+  const turn = now.view.turnInfo.turnNumber, asked = now.decisions;
+  const seen = [];
+  now = host.passTurn();
+  for (seen.push(...now.events); now.mode === "auto"; seen.push(...now.events)) now = host.next();
+  expect(seen.some((e) => e.type === "ShortcutAppliedEvent" && e.playerId === "PLAYER_1")).toBe(true);
+  // It ends with the turn, or earlier at a choice that is not a pass.
+  expect(now.mode === "over" || now.view.turnInfo.turnNumber > turn || now.pending.choiceType !== "PRIORITY_ACTION").toBe(true);
+  expect(now.decisions).toBeGreaterThan(asked);
+});
+
+test("REQ-CORE-004: results of chance and votes are told and marked", async () => {
+  const { narrate } = await server.ssrLoadModule("/src/game/narrate.ts");
+  const view = { zones: { battlefield: [], stack: [] } };
+  const names = { PLAYER_1: "First", PLAYER_2: "Second" };
+  const lines = narrate([
+    { type: "DieRolledEvent", playerId: "PLAYER_1", sides: 20, natural: 12, result: 14 },
+    { type: "DieRolledEvent", playerId: "PLAYER_1", sides: 6, natural: 3, result: 3 },
+    { type: "CoinFlippedEvent", playerId: "PLAYER_2", heads: true, won: false },
+    { type: "VoteCastEvent", playerId: "PLAYER_1", targetId: "PLAYER_2", label: null },
+    { type: "VoteCastEvent", playerId: "PLAYER_2", targetId: null, label: "MERCY" },
+  ], view, view, (id) => names[id]);
+  expect(lines.map((l) => l.text)).toEqual([
+    "First rolls 12 on a 20-sided die, which counts as 14.", "First rolls 3 on a 6-sided die.",
+    "Second flips a coin: heads, and loses the flip.", "First votes for Second.", "Second votes for mercy.",
+  ]);
+  expect(lines.every((l) => l.loud)).toBe(true);
+});
+
+test("REQ-API-002: options that stand for cards are recognised", async () => {
+  const { cardOption } = await server.ssrLoadModule("/src/ui/words.ts");
+  expect(cardOption("2. Synthetic Card [test.card]")).toEqual({ name: "Synthetic Card", id: "test.card", about: "" });
+  expect(cardOption("3. Synthetic Card [test.card] (companion)")).toEqual({ name: "Synthetic Card", id: "test.card", about: "Companion" });
+  expect(cardOption("Decline")).toBeNull();
 });

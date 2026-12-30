@@ -553,28 +553,30 @@ fn mana_costs() -> [(&'static str, Value); 6] {
 }
 
 /// REQ-ING-008: a mana ability with a cost that can't be paid for it, by itself and granted. The
-/// fault names the cost.
+/// fault names the cost. The costs that can be paid are played in `spec_api_cost_fixes_mana.rs`.
 #[test]
 fn req_ing_008_mana_ability_with_another_cost_is_a_fault() {
-    let other = json!({"zones": ["BATTLEFIELD"], "pred": "IS_CREATURE"});
-    let counters = json!({"cost": "REMOVE_COUNTERS", "from": itself(), "kind": "charge",
-        "amount": lit(1)});
+    let none = json!({"cost": "PAY_LIFE", "amount": lit(0)});
+    let mill = json!({"cost": "MILL", "amount": lit(1)});
+    let library = json!({"cost": "PUT_IN_LIBRARY", "zone": "BATTLEFIELD", "selector": itself(),
+        "bottom": true});
     let costs = [
-        (json!([pay_life(), pay_life()]), "PAY_LIFE"),
-        (json!([tap(), pay_life(), pay_life()]), "PAY_LIFE"),
-        (json!([pay_life(), tap()]), "PAY_LIFE"),
+        (json!([pay_life(), none]), "PAY_LIFE"),
         (json!([mana("{X}")]), "PAY_MANA"),
         (json!([mana("{X}"), tap()]), "PAY_MANA"),
         (json!([tap(), mana("{0}")]), "PAY_MANA"),
         (
             json!([mana("{1}"), tap(), sacrifice(itself(), 2)]),
+            "SACRIFICE",
+        ),
+        (json!([tap(), sacrifice(itself(), 2)]), "SACRIFICE"),
+        // CR 605.1a: with these it is no mana ability.
+        (json!([tap(), mill]), "MILL"),
+        (json!([library]), "PUT_IN_LIBRARY"),
+        (
+            json!([{"cost": "COMPOSITE", "costs": [tap(), mana("{X}")]}]),
             "PAY_MANA",
         ),
-        (json!([sacrifice(other.clone(), 2)]), "SACRIFICE"),
-        (json!([tap(), sacrifice(other, 2)]), "SACRIFICE"),
-        (json!([tap(), sacrifice(itself(), 2)]), "SACRIFICE"),
-        (json!([tap(), counters]), "REMOVE_COUNTERS"),
-        (json!([{"cost": "UNTAP_SOURCE"}]), "UNTAP_SOURCE"),
         // Each part is fine, but not twice.
         (json!([tap(), tap()]), "cost"),
         (json!([sacrifice(itself(), 1), tap(), tap()]), "cost"),
@@ -639,7 +641,10 @@ fn req_ing_008_mana_ability_with_another_output_is_a_fault() {
     let good_reveal = reveal(json!({"mana": "{G}", "life": 1}));
     let effects = [
         ("no mana", json!([gain(1)])),
-        ("mana and life", json!([add("{G}"), gain(1)])),
+        (
+            "mana and two cards",
+            json!([add("{G}"), {"op": "DRAW", "player": you(), "count": lit(2)}]),
+        ),
         ("life and mana", json!([gain(1), add("{G}")])),
         (
             "a branch",
@@ -1134,9 +1139,14 @@ fn req_ing_008_play_a_mode_leaves_only_the_native_out() {
 #[test]
 fn req_ing_008_play_refused_mana_abilities_are_not_offered() {
     let bad = [
-        mana_ability(OWN, json!([pay_life(), pay_life()]), json!([add("{G}")])),
+        mana_ability(OWN, json!([mana("{X}"), tap()]), json!([add("{G}")])),
         mana_ability(OWN, json!([mana("{0}"), tap()]), json!([add("{G}")])),
-        makes(json!([add("{G}"), gain(1)])),
+        mana_ability(
+            OWN,
+            json!([tap(), {"cost": "MILL", "amount": lit(1)}]),
+            json!([add("{G}")]),
+        ),
+        makes(json!([gain(1), add("{G}")])),
         makes(json!([nope()])),
     ];
     each_case(bad.map(|a| (a.to_string(), a)), |ability| {

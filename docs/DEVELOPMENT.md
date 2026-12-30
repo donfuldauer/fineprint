@@ -317,9 +317,15 @@ documentation is the specification.
   opponent's from the prior's supplementary entries; without enough of them they stay
   undefined). A face-down card in the command zone is drawn only from list entries with a
   secretly chosen name, and such cards never enter a hand or library; its names are redrawn from
-  the registered card names. A sideboard is kept for its owner, or for all with open lists. A search inside a cast or resolution replays the unfinished action against
-  the sampled cards. If the sample cannot reproduce that decision, the fork fails without
-  changing the original. See `docs/DECISIONS.md` for resumable decisions and portability.
+  the registered card names. A sideboard is kept for its owner, or for all with open lists. Before
+  the sample is drawn, library and hand cards that the viewer cannot identify get ids that do not
+  tell which card they are (`api/host/veil.rs`). A fork inside a cast, a resolution or another open
+  action samples the game before the action, with the cards that the viewer has seen since, and
+  carries out the action again (`api/fork/action.rs`). Secret picks and orders of other players are
+  made by the sample; only their size and what the viewer saw of them come from the match. If the
+  sample cannot reproduce the open question, the fork fails without changing the original. While
+  the opening deal is unfinished, or if a sandbox edit belongs to the action, the recorded world is
+  sampled instead and the ids stay. See `docs/DECISIONS.md` for resumable decisions and portability.
 
 ## Interactive API host (#334 FP-193)
 
@@ -362,9 +368,10 @@ and an activated mana ability that `World::fixed_production` can't run
 (`docs/DECISIONS.md`, "#446 — An ability with an instruction that the host can't
 run is a fault at registration"). Under `Warn` such a card can still be played,
 and the ability is dropped as described above.
-Registration still does not guarantee that every ability will run: it does not
-try abilities other than those of a spell, and it does not check which events a
-replacement can watch or the zone of a mana ability.
+It also tries each activated and triggered ability once
+(`support/ability_trials.rs`), and refuses a replacement that no reader of its
+event takes (`api/host/replacement/unread.rs`). Neither guarantees that every
+ability will run: a trial has no real event, payment or history.
 It also refuses token instructions, characteristic modifications and granted
 keywords that play can never carry out, in every ability, branch and face
 (`api/host/inline_tokens.rs`; `docs/DECISIONS.md`, "#442 — Modifications that
@@ -376,6 +383,28 @@ charge; modes of spells and activated abilities can have one (`docs/DECISIONS.md
 It also refuses a printed replacement ability with a limited number of uses
 (`shield`), which nothing counts (`docs/DECISIONS.md`, "#451 — A printed
 replacement with a limited number of uses is refused").
+
+A cost can have at most 64 items, those inside `COMPOSITE` and `PAY_ONE_OF`
+included (`payments/limits.rs`, `MAX_COST_ITEMS`). Registration refuses a
+definition with a longer one; one item with a large count isn't limited
+(`docs/DECISIONS.md`, "#487 — At most 64 items in one cost").
+
+Registration also refuses a special action that could never be taken
+(`api/host/specials.rs`, `special_fault`). For morph, disguise, suspend, plot and
+foretell, printed or granted, the keyword cost can't have `PAY_ONE_OF` or
+`LOYALTY`; for suspend, plot and foretell it also can't tap, untap or exert the
+source (`docs/DECISIONS.md`, "#508 — Costs of special-action keywords"). The
+other shapes that play would pass over in silence are listed in
+`api/host/silent_shapes.rs`.
+
+Costs that pick objects are paid by the first choice of objects that pays all
+their items (`casting/assign.rs`; `docs/DECISIONS.md`, "#448 — A cost is payable
+if some choice of objects pays all of it"). A known limit is the order of the
+items: with "sacrifice a creature" listed before "tap an untapped creature" on a
+printed ability and only one creature, the cost stays unpayable unless that
+creature is the source (#385). Another is time: a cost of several
+items takes seconds on boards of about 100 permanents if an earlier item can move
+a permanent that changes others.
 
 The two-seat sessions in `tests/spec_api_live_matrix.rs` exercise the following
 operations through the public API.
@@ -452,6 +481,20 @@ lacks the proposal needed for announcement and payment. The mana adapter
 handles intrinsic lands, fixed WUBRGC output (up to 4096 units per activation)
 and the registered reveal-top producer. Arbitrary mana programs remain
 unsupported.
+
+A mana ability can have any combination of costs that the payment pipeline can
+pay without a payment window of its own (`payments/mana_costs.rs`;
+`docs/DECISIONS.md`, "#449"): `{T}`, `{Q}`, life, energy, tapping, sacrificing,
+discarding, exiling, returning, revealing, counters, exerting, detaching,
+beholding, blighting, evidence and forage, also in a `COMPOSITE`. One mana part
+without X is paid from the mana that is already in the pool. `{0}`, `{X}`,
+`WATERBEND`, `PAY_ONE_OF`, `LOYALTY` and every cost that moves cards to or from
+a library are faults at registration, and so is a mana ability that functions
+outside the battlefield without exiling or discarding its own card there. The
+auto-tap solver, the default payment and the highest X count only abilities that
+cost `{T}`, the sacrifice of their source, or both. The player activates all
+others, at priority or in the payment window, and an offer counts their mana
+only once it is in the pool.
 
 Costs use the announcement and payment pipeline. Choose hybrid and life-paid
 symbols in written order, including symbols on selected modes and additional
@@ -546,8 +589,10 @@ span when present, `keyword` the keyword id, `grantedBy` the `EFF_<n>` of the la
 that added it, `isActivatableNow` (`ACTIVATED` only) `false` for the object's controller and in
 the omniscient state, absent for everyone else. No rules text. `memory` holds the remembered
 choices (`{kind, value}` with `kind` `COLOR`, `CREATURE_TYPE`, `CARD_NAME`, `PLAYER`, `NUMBER`,
-`MODE`, `ANCHOR`) of identifiable objects only; spell history and Linked Store references are
-never exposed.
+`MODE`, `ANCHOR`) of identifiable objects only; a choice made in secret as the permanent entered
+is shown only to the player who made it and in the omniscient state; spell history and Linked
+Store references are never exposed. An entry of the stack has `announcement` when the viewer may
+know it (see "Domain event stream").
 
 **Id strings**: `PLAYER_<n>`, `OBJ_<n>`, `CARD_<n>`, `EFF_<n>` with `n` the numeric id
 (`fineprint_base` ids define no display form). Opaque hand slots: `HAND_<owner>_<slot>`.
@@ -589,7 +634,7 @@ engine path produces these events; a follow-up unit wires per-viewer events into
 - Input, trusted and omniscient, never sent to a client: `OmniscientEvent` (`TriggerPutOnStack`,
   `TriggerRemoved`, `CostPaid`, `DesignationChanged`, `Transform`, `Merge`, `Meld`,
   `ControlChanged`, `AttachmentChanged`, `PlayerLeftGame`, `ShortcutApplied`, `EngineFault`,
-  `CardsDrawn`, `LookedAtCards`, and `RulesTrace(RulesTraceInput)` in debug builds), with
+  `CardsDrawn`, `LookedAtCards`, `DieRolled`, `CoinFlipped`, `VoteCast`, and `RulesTrace(RulesTraceInput)` in debug builds), with
   `Holder`, `TriggerRemovedReason`, `PlayerLeftReason`, `EventZone`, `TraceEffect`,
   `TraceLayerStep`, `TraceReplacementChoice`.
 - `redact_events(&src, &events, viewer) -> Result<Vec<EngineDomainEvent>, ViewError>`: exactly
@@ -608,7 +653,9 @@ No floats; enum values are UPPER_SNAKE. `HolderView` is `{kind: "OBJECT" | "PLAY
 
 | `type` | members |
 |---|---|
-| `TriggerPutOnStackEvent` | `controllerId`, `sourceId`, `stackObjectId`, `abilityId` |
+| `TriggerPutOnStackEvent` | `controllerId`, `sourceId`, `stackObjectId`, `abilityId`, `announcement` |
+| `SpellCastEvent` | `playerId`, `objectId`, `announcement` |
+| `AbilityActivatedEvent` | `playerId`, `sourceId`, `stackObjectId` (`null` for a mana ability), `announcement` |
 | `TriggerRemovedEvent` | `controllerId`, `sourceId`, `abilityId`, `reason` (`INTERVENING_IF_FALSE`, `NO_LEGAL_TARGETS`) |
 | `CostPaidEvent` | `playerId`, `sourceId`, `costKinds`, `objectIds`, `withheldObjectCount` |
 | `DesignationChangedEvent` | `designation`, `holder`, `value` (`true`, an integer or a text) |
@@ -622,6 +669,9 @@ No floats; enum values are UPPER_SNAKE. `HolderView` is `{kind: "OBJECT" | "PLAY
 | `EngineFaultEvent` | `kind`, `details` |
 | `CardsDrawnEvent` | `playerId`, `count`, `objectIds` |
 | `LookedAtCardsEvent` | `playerId`, `count`, `zone` (`LIBRARY`, `HAND`, `BATTLEFIELD`, `GRAVEYARD`, `STACK`, `EXILE`, `COMMAND`), `objectIds` |
+| `DieRolledEvent` | `playerId`, `sides`, `natural`, `result` (integers; `natural` is the face, `result` includes modifiers). Not for a die with symbols |
+| `CoinFlippedEvent` | `playerId`, `heads`, `won` (`null` for a flip that nobody wins or loses) |
+| `VoteCastEvent` | `playerId`, `targetId` (a vote for a player or an object), `label` (a vote for a word; `yes` or `no` for a yes-or-no vote) |
 | `RulesTraceEvent` (debug) | `layerOrder[{layer, effectId}]`, `dependencyLoopsResolved[[effectId]]`, `replacementTierChoices[{tier, effectId}]` |
 
 **Redaction policy.** From the viewer's projection (`Knowledge::project` for a player, the
@@ -633,6 +683,7 @@ the command zone), and *identified* iff visible with its card. Player ids are al
 | event | policy |
 |---|---|
 | TriggerPutOnStack, TriggerRemoved | controller and reason always; `sourceId` / `stackObjectId` iff visible; `abilityId` iff the source is identified |
+| `announcement` of an event or of a stack entry in a view: `{abilityId, modes, targets: [{slot, target: HolderView}]}` | everybody if the source was public information when the announcement was complete, else only the players who could identify the source and the controller; otherwise `null` in an event and omitted in a view. `abilityId` is `null` for a spell; a target's `id` is `null` if the object isn't visible. Never for what a sandbox command injected or put on the stack |
 | CostPaid | player and cost kinds always; `sourceId` iff visible; `objectIds` the visible ones in order, `withheldObjectCount` the rest |
 | DesignationChanged | player holder: all shown; visible object: all shown; hidden object: `designation` and `value` null, `holder` `{OBJECT, null}` |
 | Transform | `objectId` iff visible; `faceIndex` iff identified |
@@ -643,6 +694,8 @@ the command zone), and *identified* iff visible with its card. Player ids are al
 | EngineFault | `kind` always; `details` always `null` (may contain hidden information) |
 | CardsDrawn | the drawing player: `count` and the visible drawn ids; everyone else: `count` only, `objectIds: []` |
 | LookedAtCards | the looking player: `count`, `zone` and the visible ids; everyone else: `count` and `zone`, `objectIds: []` ("P1 looked at a card") |
+| DieRolled, CoinFlipped | everything always |
+| VoteCast | an open vote: `playerId`, `label`, and `targetId` iff the object is visible. A secret vote (`hidden` choice) is published after the last vote; the voter and the players that `revealTo` names see it, everyone else gets `targetId` and `label` `null` |
 | RulesTrace | structure preserved; `effectId` (`EFF_<n>`) iff the effect's source is identified |
 
 **Debug gate.** `RulesTraceEvent`, `RulesTraceInput`, `TraceLayerStepView` and
@@ -1081,6 +1134,11 @@ cc -std=c11 -Wall -Wextra -Wpedantic -Werror -fsanitize=address -fno-omit-frame-
 target/debug/ffi-caller target/debug/ffi-vectors.tsv
 ```
 
+The engine moves whole matches through its stack frames, and an unoptimised build keeps every copy:
+`forkMatch` then needs more than 1 MiB, which is the whole main thread on Windows. The generator
+therefore runs on a thread of 16 MiB, the stack that the C caller is linked with on Windows. Give a debug build of a native host at least 4 MiB. CI
+runs the generator on Linux with a main thread of 1 MiB (`ulimit -s 1024`).
+
 ## CI
 
 The workflow is `.github/workflows/ci.yml` (owned by #3 FP-002). It runs on every
@@ -1152,6 +1210,7 @@ bytes.
 | `differential (ubuntu-latest)` | `cargo test --workspace --locked --features fineprint-core/full-recompute`, then `spec_layers_cache_diff` (layer-result `*.digest` files) and `spec_layers_cache_diff_state` (`GameState::state_hash` `*.statehash` files) in both modes (`cargo test --workspace --locked --test spec_layers_cache_diff --test spec_layers_cache_diff_state`, without and then with `--features fineprint-core/full-recompute`) with an absolute `FINEPRINT_DIFF_DIR` (`target/differential/cached` and `target/differential/full`), then a step that fails unless both directories hold the same files with identical bytes and at least 7 `*.statehash` files (REQ-LAYER-005; the cached-mode suite is the `test` job). The whole job builds with `CARGO_PROFILE_DEV_OPT_LEVEL=1` and `CARGO_PROFILE_DEV_DEBUG=0` (debug assertions and overflow checks stay on). On a pull request, only when `differential` (above) |
 | `bench (ubuntu-latest)` | `cargo bench --locked -p fineprint-core --bench layers_recompute -- --noplot`; Criterion writes to `$RUNNER_TEMP/criterion` (`CRITERION_HOME`, outside the cached `target`, so no earlier result is published); the summary step fails unless all four groups have results, writes their median table to the job summary, and that directory is uploaded as an artifact (actions/upload-artifact v4.6.2) for the trend (REQ-NFR-009). NOT a required status check |
 | `c-abi` | Regenerate the header and run the C transcript with AddressSanitizer on Linux, plus native C runs on Windows and macOS for code changes |
+| `dotnet` | `dotnet test` of the .NET binding on Linux, Windows and macOS with `coverlet.collector`, then `scripts/dotnet_coverage.py`: at least 75% of the lines of `FinePrint.Core`. A missing report or one without a hit fails as lost data. NOT a required status check |
 | `req-coverage` | `python3 -m unittest discover -s scripts/tests -v` runs the scanner regression suite and the `main-status` and `rerun-main` tests before `python3 scripts/req_coverage.py` (whole plan, `GH_TOKEN` from `github.token`, permissions `contents: read`, `issues: read`) |
 | `main-status` | `main` only (skipped on pull requests): opens or comments on the `ci:main-broken` issue when broken, closes it only when every job succeeded, and leaves it alone when incomplete (permissions `contents: read`, `issues: write`). NOT a required status check |
 | `rerun-main` (workflow `.github/workflows/rerun-main.yml`) | `python3 scripts/main_ci.py rerun` after a failed CI run on `main` (permissions `actions: write`, `contents: read`). NOT a required status check |

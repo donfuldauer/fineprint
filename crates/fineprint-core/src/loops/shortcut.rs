@@ -17,7 +17,7 @@ use std::fmt;
 use fineprint_base::encode::{CanonicalEncode, put_variant};
 use fineprint_base::ids::PlayerId;
 
-use crate::choice::{ChoicePayload, ChoiceResponse};
+use crate::choice::{ChoicePayload, ChoiceResponse, ShortcutUntil};
 
 /// The deepest nesting of [`ShortcutItem::Repeat`] a proposal may have (a top-level `Repeat`
 /// has depth 1). Deeper proposals are rejected with [`ShortcutError::NestingTooDeep`], so every
@@ -346,6 +346,8 @@ pub struct ShortcutProposal {
     items: Vec<ShortcutItem>,
     /// The compiled form.
     seq: Seq,
+    /// Where it ends at the latest.
+    until: Option<ShortcutUntil>,
 }
 
 /// Proposes a shortcut (REQ-LOOP-001 item 4): the player with priority, `proposer`, describes
@@ -373,6 +375,7 @@ pub fn propose_shortcut(
             proposer,
             items,
             seq,
+            until: None,
         }),
         Err(e) => {
             dismantle(items);
@@ -428,6 +431,20 @@ fn validate(
 }
 
 impl ShortcutProposal {
+    /// The same proposal, ending at `until` at the latest. The host applies it: the ending points
+    /// of the round are places in the sequence.
+    #[must_use]
+    pub fn with_until(mut self, until: Option<ShortcutUntil>) -> Self {
+        self.until = until;
+        self
+    }
+
+    /// Where the shortcut ends at the latest, if not only with its sequence.
+    #[must_use]
+    pub fn until(&self) -> Option<ShortcutUntil> {
+        self.until
+    }
+
     /// The player who suggested the shortcut.
     #[must_use]
     pub fn proposer(&self) -> PlayerId {
@@ -498,7 +515,10 @@ impl ShortcutProposal {
                 sequence.push(format!("{:?}:{}", step.player, step.choice));
             }
         }
-        Ok(ChoicePayload::ShortcutResponse { sequence })
+        Ok(ChoicePayload::ShortcutResponse {
+            sequence,
+            until: self.until,
+        })
     }
 }
 
@@ -640,14 +660,19 @@ impl CanonicalEncode for ShortcutItem {
 }
 
 impl CanonicalEncode for ShortcutRound {
-    /// The proposer, the proposed items, the turn order, the current end and the number of
-    /// responses so far (REQ-NFR-006). The rest follows from these.
+    /// The proposer, the proposed items, the turn order, the current end, the number of
+    /// responses so far and, only if there is one, the tag `until` and the latest end
+    /// (REQ-NFR-006). The rest follows from these.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         self.proposal.proposer.encode_canonical(out);
         self.proposal.items.encode_canonical(out);
         self.turn_order.encode_canonical(out);
         self.current_end.encode_canonical(out);
         (self.responded as u64).encode_canonical(out);
+        if let Some(until) = self.proposal.until {
+            out.extend_from_slice(b"until");
+            until.encode_canonical(out);
+        }
     }
 }
 
@@ -1239,7 +1264,8 @@ mod tests {
                     "PlayerId(2):pre".to_owned(),
                     "PlayerId(1):a".to_owned(),
                     "PlayerId(1):a".to_owned(),
-                ]
+                ],
+                until: None,
             })
         );
         assert_eq!(

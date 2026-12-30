@@ -31,6 +31,8 @@ pub struct CostStages {
     pub total_effects: Vec<RuleEntry>,
 }
 
+crate::rename::rename_ids!(CostStages { grants, increases, reductions, total_effects } keep {});
+
 impl CostStages {
     /// Puts the reductions in the order `order`, chosen by the player (CR 601.2f: "If multiple
     /// cost reductions apply, the player may apply them in any order.").

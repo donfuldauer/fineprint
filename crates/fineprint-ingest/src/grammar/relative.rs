@@ -59,6 +59,8 @@ impl Targets {
         receiver: Option<&Value>,
     ) -> Option<Value> {
         for actor in [
+            "that player or that luminary's controller",
+            "that player or that permanent's controller",
             "they",
             "target player",
             "target opponent",
@@ -157,7 +159,12 @@ impl Targets {
         if let Some(owner) = text.strip_suffix(" life total") {
             return Some(player_attr(self.quantity_actor(owner, receiver)?, "LIFE"));
         }
-        let count = self.relative_collection(value.into_inner().next()?, receiver)?;
+        let inner = value.into_inner().next()?;
+        if inner.as_rule() == Rule::quantity_history {
+            let player = self.quantity_actor("that player", receiver)?;
+            return super::quantity_forms::history(text, &player);
+        }
+        let count = self.relative_collection(inner, receiver)?;
         Some(if text.starts_with("twice ") {
             scaled(json!({"LITERAL":2}), count)
         } else {

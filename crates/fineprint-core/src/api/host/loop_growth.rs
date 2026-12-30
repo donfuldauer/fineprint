@@ -230,6 +230,8 @@ impl World {
             // Bookkeeping of the session, the answers and the published events, which no check
             // reads, or which follows from the rest.
             child_checkpoint: _,
+            restarts: _,
+            deals: _,
             unfinished: _,
             decision: _,
             // Which question the run came from, and what a recorded world adds for the match
@@ -241,6 +243,7 @@ impl World {
             decided: _,
             viewers: _,
             trigger_modes: _,
+            announced: _,
             child_seed: _,
             inline_subgames: _,
             returned_children: _,
@@ -260,6 +263,7 @@ impl World {
             domain: _,
             cursor: _,
             reversed: _,
+            melding: _,
             rules: _,
             costs: _,
             empty: _,
@@ -272,7 +276,10 @@ impl World {
             ante,
             command,
             digital,
+            top_reveals,
+            extra_turns,
             lessons,
+            brought,
             sticker_sheets,
             chosen_sheets,
             stickers,
@@ -285,6 +292,8 @@ impl World {
             sneak,
             own_symbols,
             cost_actions,
+            items_ahead,
+            previewed,
             activating,
             paying_on_resolution,
             paying_kicker,
@@ -338,6 +347,7 @@ impl World {
             lands,
             pools,
             used_turn,
+            loyalty_again,
             used_game,
             loyalty,
             attacked,
@@ -379,9 +389,21 @@ impl World {
             "uses",
             &(used_turn, used_game, loyalty, state_triggers, state_keys),
         );
+        if !loyalty_again.is_empty() {
+            put("loyaltyAgain", loyalty_again);
+        }
         put(
             "formats",
-            &(variants, agenda_reveals, ante, command, digital, lessons),
+            &(
+                variants,
+                agenda_reveals,
+                ante,
+                command,
+                digital,
+                top_reveals,
+                (lessons, brought),
+                extra_turns,
+            ),
         );
         put(
             "players",
@@ -437,6 +459,7 @@ impl World {
             "costs",
             &(
                 (own_symbols, cost_actions, activating, nested_cost, spending),
+                (items_ahead, previewed),
                 (paying_on_resolution, announced_sacrifices, delayed_costs),
             ),
         );

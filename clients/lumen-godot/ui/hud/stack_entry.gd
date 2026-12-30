@@ -17,7 +17,9 @@ func fill(next_item: UiTypes.StackItem, next: bool) -> void:
 	(%By as Label).text = ("Next · " if next else "") + item.controller
 	(%Title as Label).text = item.title
 	(%To as Label).text = "→ " + ", ".join(item.targets)
-	accessibility_name = "%s, %s of %s%s" % [item.title, item.kind, item.controller, ", targets " + ", ".join(item.targets) if item.targets else ""]
+	UiKit.write(%Say, item.text, 13)
+	(%Say as Control).tooltip_text = item.text
+	accessibility_name = "%s, %s of %s%s%s" % [item.title, item.kind, item.controller, ": " + item.text if item.text else "", ", targets " + ", ".join(item.targets) if item.targets else ""]
 	if first:
 		(%Kind as UiIcon).symbol = item.kind
 		var art := %Art as Control
@@ -44,6 +46,7 @@ func fit() -> void:
 	($Row as BoxContainer).add_theme_constant_override(&"separation", 8 if small else 11)
 	if phone: (%Title as Label).add_theme_font_size_override(&"font_size", 13)
 	else: (%Title as Label).remove_theme_font_size_override(&"font_size")
+	(%Say as Control).visible = item.text != "" and not small
 	(%To as Label).visible = not item.targets.is_empty() and not small
 
 ## Warms the left part with the color of the card.

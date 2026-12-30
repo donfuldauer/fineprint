@@ -5285,3 +5285,275 @@ and defaults to zero when it was not cast. A nonempty map applies only
 when a donor was chosen. Entry combines those counters with other entry
 changes before counter replacements. Neither the extra counters nor the
 tapped status change copiable values. Omitted means no additional counters.
+
+## CR-369 — View and domain events (SRS 15.2, 15.4): what was announced on the stack
+Requested by: public-state (#511)   Kind: additive   Status: open
+Change:
+- New wire type `Announcement` = `{abilityId: string | null, modes: string[], targets: [{slot:
+  integer, target: HolderView}]}` (`HolderView` = `{kind: "OBJECT" | "PLAYER", id: string | null}`,
+  unchanged). `abilityId` is `null` for a spell; `modes` has the ids of the chosen modes.
+- An object entry of the view (`ObjectEntryView`) gets the optional member `announcement`. It is
+  present only for an entry of the stack whose announcement the viewer may know, and omitted
+  otherwise. The view reads the current targets, so changed targets are shown.
+- `SpellCastEvent`, `AbilityActivatedEvent` and `TriggerPutOnStackEvent` get `announcement`
+  (`null` when withheld). `AbilityActivatedEvent` also gets `stackObjectId` (`null` for a mana
+  ability). Data without these members still decodes.
+- Rust: new public `view::{Announcement, AnnouncementView, AnnouncedTargetView}`; the three
+  `OmniscientEvent` variants get `announcement`, and `AbilityActivated` gets `stack_object`. Code
+  that builds or matches these variants without `..` must add the fields.
+Why: REQ-NET-004, REQ-CORE-004. The controller announces the modes as the ability is put on the
+stack (CR 603.3c, 700.2b), and no view or event told the other players. Withheld (R12) from who
+could not identify the source, and for what a sandbox command injected or put on the stack.
+Consumers affected: `bindings/wasm-js` and `bindings/dotnet` types (updated; both keep unknown
+members). `include/fineprint.h` passes JSON and doesn't change. The clients ignore the new members
+until they use them.
+
+## CR-370 — Token host hook (revises CR-261) and a native flip effect
+Requested by: entry-moves (#403, #499)   Kind: hook replaced, native effect added   Status: open
+Change:
+- The trait hook `emit_tapped_tokens` is replaced by `emit_entering_tokens(choices, events,
+  attachment, entry: &TokenEntry) -> Result<Option<BusReport>>`. `TokenEntry` = `{tapped: bool,
+  counters: BTreeMap<String, i64>}` is exported from `effects`. The default returns `Ok(None)`: the
+  tokens are then tapped and get their counters in separate batches, as before.
+- New native effect `native.permanent.flip`, version 1, parameter `objects` (a selector). Cards
+  that flip can use it; no wire type changes.
+
+## CR-371 — Keys and ids of determinized forks (revises CR-098)
+Requested by: forks (#438, #454, #456, #469, #476, #494)   Kind: behaviour; no schema change   Status: open
+Change:
+- `forkMatch` with `determinizeFor`: library and hand cards that the player cannot identify have
+  other `OBJ_n` and `CARD_n` ids in the fork than in the match. The object ids start at 2^49. Ids
+  of cards that the player identifies, and object ids that their open question lists, stay.
+- All keys, saves and checkpoints of determinized forks change. A fork that goes on differently
+  from an earlier one with the same key gets a key of its own.
+- `revealTo` of an object choice: its players identify the picked cards afterwards, also in their
+  views (`getPlayerView`).
+
+## CR-372 — Conditional mode bounds on triggered abilities
+Requested by: leftovers (REQ-DSL-005, REQ-ING-008)   Kind: additive   Status: open
+Change:
+- `modes.conditional` is accepted on a TRIGGERED ability. The bounds are settled once, when the
+  ability is put onto the stack. It stays refused on ACTIVATED abilities.
+- A SPELL whose conditional bounds compare `costPaid.printed` with at least 1 announces both modes
+  if the printed additional cost is paid, as `costPaid.teamwork` already did. The label of the
+  choice starts with "Additional cost (both modes)".
+Why: abilities that choose one mode, or more if a condition holds.
+Consumers affected: DSL decoder and encoder, live host, ingest, clients that show choice labels.
+
+## CR-373 — Three rule actions: PRODUCE_INSTEAD, LOYALTY, ENTER_BATTLEFIELD
+Requested by: leftovers (REQ-DSL-014, REQ-CAST-001, REQ-EVENT-001)   Kind: additive   Status: open
+Change:
+- `MANA_RULE` `{action: "PRODUCE_INSTEAD", objects, atLeast, mana}`: a matching permanent tapped for
+  at least `atLeast` mana produces `mana` (coloured or colourless symbols, at most 16) instead.
+- `TIMING_PERMISSION` `{action: "LOYALTY", timing: "INSTANT", objects}`: the player may activate
+  loyalty abilities of these permanents whenever an instant could be cast.
+- `PROHIBITION` `{action: "ENTER_BATTLEFIELD", objects}`: `objects` names cards in a graveyard, a
+  library, a hand or exile; they can't be put onto the battlefield from there.
+- Any other or missing parameter is a registration fault.
+Why: these clauses had no form in the DSL.
+Consumers affected: live host, registration, ingest. No wire type changes.
+
+## CR-374 — Facts for cost reductions: ADVENTURE and `opponent.colorlessLands`
+Requested by: leftovers (REQ-CAST-002)   Kind: additive   Status: open
+Change:
+- `HAS_DESIGNATION` `ADVENTURE` holds for a card with an adventurer layout outside the battlefield
+  and the stack.
+- The value `{MEMORY: "opponent.colorlessLands"}` counts the lands that opponents control and that
+  could produce colourless mana.
+Why: discounts that count these cards.
+Consumers affected: live host, expression reader, ingest.
+
+## CR-375 — `tapUnlessBehold` on an ENTERS replacement
+Requested by: leftovers (REQ-EVENT-001)   Kind: additive   Status: open
+Change:
+- The replacement parameter `tapUnlessBehold` names what the player may behold: a matching permanent
+  they control, or a matching card in their hand, which is revealed. Otherwise the permanent enters
+  tapped.
+Why: the existing reveal parameter offers only cards in the hand.
+Consumers affected: live host, registration, ingest.
+
+## CR-376 — Static conditions that read linked exile
+Requested by: leftovers (REQ-DSL-014)   Kind: additive   Status: open
+Change:
+- The condition of a static ability may use COUNT and DISTINCT over a selector in EXILE with
+  `SAME_AS {ref: "LINKED", linkId: "action.linked.exiled.…"}`. Other LINKED reads stay refused.
+Why: bonuses that depend on the types among the cards exiled with the source.
+Consumers affected: layer engine, registration, ingest.
+
+## CR-377 — Native effect `native.permanent.become_copy`
+Requested by: leftovers (REQ-DSL-015)   Kind: additive   Status: open
+Change:
+- Version 1, parameters `objects` and `of` (selectors) and `duration` (a DurationAST), all required.
+  The permanents become copies of the one object `of`, with its copiable values at resolution.
+  Unreadable or extra parameters are a registration fault.
+Why: no instruction makes an existing permanent a copy of another object.
+Consumers affected: native registry, live host, ingest allow-list.
+
+## CR-378 — Proposals from the card wording work, part A
+Requested by: parser-a   Kind: additive (proposals)   Status: open
+None of these is needed by the merged code.
+
+1. **Selectors:** allow characteristic predicates beside `stackKind`, so that a mixed stack target can name the kind of stack object in one typed field instead of `HAS_DESIGNATION kind:"TRIGGERED_ABILITY"`.
+2. **Resolution payments:** allow `PAY_ENERGY` in `UNLESS.mandatory` and with `costX`, so that paying a chosen amount of energy is a payment instead of a counter removal.
+3. **`COPY_ENTRY`:** allow one follow-up operation on the copied card, replacing `match.filters.exileCopied`.
+4. **Documentation:** list the additive free-form names now read by the host: `MODIFY_EVENT.set.drawExtra`, `set.counterMultiplier:"SPELLS_CAST_THIS_TURN"` with `set.counterFilter`, `CHOOSE.store:"chosenLandType"`, `SET_TYPES.chosenLandType`, `ADD_ABILITY.ofChoice:"chosenName"`, rule parameters `amountFor:"CASTER"` and `exceptTiming:"SORCERY"`, `costInstance:"printed"`, and `MEMORY controller.turnsTaken`.
+5. **Missing vocabulary seen in this batch:** a predicate for cards with a second spell face of the adventure kind; the types of mana a land could produce; a mana-production replacement for lands tapped for two or more mana; an entry field `tapUnlessBehold`.
+
+## CR-379 — Proposals from the card wording work, part B
+Requested by: parser-b   Kind: additive (proposals)   Status: open
+None of these is needed by the merged code.
+
+1. **Conditional mode bounds:** `ModeSetAST.conditional` is refused outside spells. Allow it for triggered abilities, evaluated as the ability is put onto the stack, for a header whose mode bounds grow when a condition holds.
+2. **`FOLLOW_MOVE`:** accept `SEARCH_LIBRARY` and `MOVE` to a graveyard as its first instruction, replacing the remembered zone contents.
+3. **Becoming a copy:** an instruction that makes a permanent a copy of an object, with a duration.
+4. **Outside the game:** a selector zone for the cards a player owns outside the game.
+5. **Extra turns:** let `native.turn.extra_turn` name the turn it follows, so that it can come after an opponent's controlled turn in a multiplayer game.
+6. **Free casts with a budget:** a permission to cast any number of copied cards with a total mana value limit.
+7. **Documentation:** list the additive free-form names now read by the host: `native.choice.store {choice, store}`, spending tags `spell:colorless:subtype:<x>` and `ability:colorless:subtype:<x>`, and `HAS_DESIGNATION Harnessed` as a static condition.
+
+## CR-380 — Effect of a power-up ability
+Requested by: rules-turn (#387)   Kind: additive keyword parameter   Status: open
+
+REQ-DSL-014, REQ-CAST-001, REQ-ING-016. `POWER_UP` can carry an optional `effect` parameter, a
+non-empty list of instructions, as `EXHAUST` does. The declared `cost` must then be one mana cost.
+The expansion is the activated ability with that cost and effect, activated once per game, and the
+same entry-turn reduction (CR 702.193a, 702.193b) as before. `effect` and the `ability` parameter of
+CR-127 exclude each other: `ability` stays the form for targets, modes, conditions and timing.
+
+A cost-only instance remains readable and is still reported as UNSUPPORTED. Older readers reject the
+new parameter.
+
+## CR-381 — `cost` of a `CAST_PERMISSION` rule for zone `LIBRARY`
+Requested by: rules-turn (#389)   Kind: additive (meaning of an existing field)   Status: open
+- No schema field is added. `cost` on a `CAST_PERMISSION` whose zone is `LIBRARY`, in mode
+  `ALTERNATIVE`, now means the fixed price paid instead of the mana cost.
+- A price the host cannot charge is refused at registration instead of being ignored.
+- Reason: issue #389. Compatibility: definitions without `cost` behave as before.
+
+## CR-382 — The round of opening hands in the match checkpoint
+Requested by: session-tools (#452)   Kind: additive (a tagged part, written only while it is set)   Status: open
+**Change:** the transactional digest ends with the tag `opening-round` and the opening cursor while the
+players decide about their opening hands, also in a restarted game.
+**Why:** two matches in which the first player kept or takes another hand had equal checkpoints and
+different futures (REQ-NFR-006, REQ-CORE-006).
+**Consumers affected:** trusted replay verification. Match checkpoints taken **during the opening
+round** change, and so do the keys of forks made then; all others stay. Nearly every match has an opening
+round, so a replay log recorded before this change **that has a `matchHashesV1` stream no longer
+loads** (it diverges at the first question): record it again, as after CR-098. Logs without that
+stream, the state hashes, views and the save format are unaffected. The golden corpus is made anew on
+every run, so no committed hash changes.
+
+## CR-383 — Shortcuts that end with the turn
+Requested by: session-tools (the client work)   Kind: additive on the wire; a source change for Rust users   Status: open
+**Change:**
+- New `ShortcutUntil` (`END_OF_TURN`), non-exhaustive, and `IRulesEngine::propose_shortcut_until` with
+  a default that refuses.
+- `proposeShortcut` of the bindings takes an optional `until` in the proposal.
+- The `SHORTCUT_RESPONSE` payload has an optional `until`. The save and the replay action have it too.
+  All three leave it out when it isn't set, and text without it reads as before.
+- The canonical encodings of the payload and of an open negotiation have a tagged part only when set.
+- Rust: `ChoicePayload::ShortcutResponse` and `ReplayAction::ProposeShortcut` have the new field
+  `until: Option<ShortcutUntil>`. Struct patterns need it or `..`.
+**Why:** a client can't offer "pass until the end of the turn" safely with a plain sequence of passes,
+which can run into the next turn (REQ-LOOP-001, REQ-API-002).
+**Consumers affected:** clients may send and show `until`. An older engine can't read a save or log that
+has it. Existing saves, logs and hashes stay valid.
+
+## CR-384 — Die, coin and vote events
+Requested by: engine-a   Kind: additive   Status: open
+REQ-NET-004, REQ-CORE-004. CR 705, 706, 701.38. Additive. The SRS 15.4 stream gains
+`DieRolledEvent{playerId, sides, natural, result}`, `CoinFlippedEvent{playerId, heads, won}` and
+`VoteCastEvent{playerId, targetId, label}`. `won` is `null` for a flip that nobody wins or loses.
+A vote has `targetId` (a player or an object) or `label` (a word; `yes` or `no`). Both are `null`
+when the vote is secret from the viewer, and `targetId` also when the object is not visible.
+
+## CR-385 — Cards from outside the game
+Requested by: engine-a   Kind: additive   Status: open
+REQ-ZONE-001, REQ-DSL-015, REQ-CORE-004. CR 400.11a, 601.2, 608.2d, 608.2g. Additive. Native ids
+`native.outside.take@1` (`filter`, `count`, `exactly`, `mandatory`, `to`, `reveal`, `also`,
+`differentNames`, `opponentChooses`, `restToLibrary`), `native.outside.cast@1` (`filter`) and
+`native.outside.permit@1`. New `SpecialAction` kind `PLAY_FROM_OUTSIDE`: its object is the handle of
+the permission, not a card. The card is asked for with `CHOOSE_OPTION_OR_VALUE` (option types
+`Outside` and `Way`).
+
+## CR-386 — Extra turns
+Requested by: engine-a   Kind: additive   Status: open
+REQ-TURN-003, REQ-DSL-014, REQ-DSL-015. CR 500.7, 614.10, 724.1, 701.23. Additive.
+`native.turn.extra_turn@1` accepts `then`, `without` and `afterNextTurn`;
+`native.turn.control_player@1` accepts a player selector (resolved to an id before it is recorded).
+Rules: `SKIP` with `turn: "EXTRA"` and `players`; `PROHIBITION` with `action: "SEARCH_LIBRARY"` and
+`players`. Conditions: `MEMORY` `turn.extra` and `controller.begunExtraTurn` (0 or 1).
+
+## CR-387 — Melding exiled cards and a second loyalty activation
+Requested by: engine-a   Kind: additive   Status: open
+- New native `native.action.meld@1` params `{objects}`: MELD, entering tapped and attacking.
+- New action value `LOYALTY_TWICE` of the rule `TIMING_PERMISSION` (params `objects`, `players`).
+- Imported MELD definitions: the card that melds the pair now has a second face `MELD_RESULT` (ability ids `f1…`). Definition hashes of these cards change.
+- `MELD` of cards outside the battlefield emits one ENTERS event instead of two.
+
+## CR-388 — Actions before the game from an opening hand
+Requested by: engine-a   Kind: additive   Status: open
+- `BEGIN_ON_BATTLEFIELD` accepts params `counter` (kind), `exileFromHand` (bool), `notStarting` (bool).
+- `REVEAL_FROM_OPENING_HAND` accepts `perOpponent: true` with a `delayed` trigger on `CAST` whose subject is `EACH_OPPONENT`.
+
+## CR-389 — DSL additions for damage rules, entry choices, random trials, targets and copies (DSL JSON)
+Requested by: engine-b   Kind: additive   Status: open
+
+- `ReplacementOp` `CHANGE_AMOUNT{add: ValueExpression}`: adds a value, read as the event would happen, to the amount (damage).
+- `RuleKind` `DAMAGE_RULE` (only inside `CREATE_CONTINUOUS_EFFECT`): `{ability: REPLACEMENT on DAMAGE_DEALT, uses?: 1, pool?: ValueExpression}`; `uses` and `pool` exclude each other. Refused on a printed STATIC ability.
+- `replaceWith` of a damage ability: `[INSTEAD{instructions}]`, `[PREVENT{amount?}, INSTEAD{instructions}]`; the instructions read `{"MEMORY":"event.amount"}`, `$damageSource`, `$damageRecipient`.
+- `MODIFY_EVENT.set.healEarlier: true` on `DAMAGE_DEALT`; `MODIFY_EVENT.set.recipient` also takes a `SAME_AS` predicate.
+- Filters of `DAMAGE_DEALT`: `leaveHalf: "UP" | "DOWN"`, `ofChoice: "chosenType"`.
+- `MODIFY_EVENT.set.lookAtHand: "AN_OPPONENT"` on `ENTERS` of the source itself.
+- `ChoiceKind` `CARD_TYPE`; `CREATURE_TYPE` and `CARD_TYPE` take a closed list `candidates: {"ENUM": [...]}` as a permanent enters and in `CHOOSE_FROM`.
+- `{"textToken": "chosenType" | "chosenColor" | "chosenName"}`: the word that the source of the ability keeps (CR 607.2d); an empty word if it has none.
+- Public view: a kept choice can have the kind `CARD_TYPE`; `ChoiceValue::CardType` has the canonical tag 7.
+
+### RANDOM_TRIAL: several dice or coins
+
+New optional members: `count` (value), `untilLoss` (true, coins), `uncalled` (true, coins), `keep` (`HIGHEST`, `LOWEST`, `CHOSEN`; needs `count`, dice only). The body runs once after all throws. Memory keys it may read: `trial.result`, `trial.other` (the die not chosen), `trial.total`, `trial.distinct`, `trial.highest`, `trial.even`, `trial.odd`, `trial.wins`, `trial.losses`, `trial.heads`, `trial.tails`. Absent members keep the earlier meaning and the earlier wire form.
+
+### REPLACEMENT on ROLLED_DIE
+
+`MODIFY_EVENT{set:{"extraDice":n}}` (1 to 16) as the only operation, affected player as usual: the player rolls n more dice in each roll instruction and ignores the n lowest.
+
+### Targets, copies of cards
+
+- `TargetGroup` `DIFFERENT_CONTROLLERS`: no two chosen targets have the same controller (a distinct group, like `DIFFERENT_MANA_VALUES`).
+- `native.copy.cast_copy_of_card@1`: optional `offer` (`ONE`, `ANY`) and `maxManaValue` (value; needs `offer`). With `offer`, all copies are made first and then offered together, as `CAST_FROM` offers cards. `optional` has no further effect then.
+- A permanent spell that a copy of a card became now resolves to a token (CR 608.3f). Before, it stayed a card copy on the battlefield.
+
+## CR-390 — Ids in determinized forks, once more (revises CR-371)
+Requested by: engine-c (#494, #389)   Kind: behaviour; no schema change   Status: open
+Change:
+- `forkMatch` with `determinizeFor`: every `OBJ_n` and `CARD_n` that the player can't know differs from the match, wherever it stands: also the card ids of face-down public cards, and ids in triggers, permissions, memories and last-known information. Timestamps are renumbered. Ids that the player's view or open question shows stay.
+- All keys, saves and checkpoints of determinized forks change again.
+- A fork after a sandbox edit inside an unfinished action samples the game before the action.
+- A library card that a rule showing the top card to everybody reveals again after an interruption has a new `OBJ_n`. The state hash of games with such a rule changes; that of other games does not.
+
+## CR-391 — `xBound` of a target slot accepts a value
+Requested by: card wording, modes (REQ-DSL-005)   Kind: additive   Status: open
+Change:
+- `xBound` may be `{"upTo": <ValueExpression>}` besides `"EXACT"` and `"UP_TO"`. As before, `min` must be 0 and `max` 4294967295. Existing definitions keep their meaning and encoding.
+Reason: a number of targets that a sentence defines has to be known as they are chosen, without an announced X (CR 601.2c).
+
+## CR-392 — the predicate `ATTACHED_TO`
+Requested by: card wording, statics   Kind: additive   Status: open
+Change:
+REQ-DSL-003, REQ-ING-006. CR 301.5, 303.4. New object predicate
+`{"pred":"ATTACHED_TO","to":<reference>}`: true for a permanent on the battlefield that is attached
+right now to an object or player that `to` names. Existing encodings are unchanged. It is not
+admitted in static abilities (`layers/statics.rs` refuses it), only where an instruction resolves.
+
+## CR-393 — `CONTROLLER_OF` a player
+Requested by: card wording, statics   Kind: additive   Status: open
+Change:
+REQ-DSL-003. CR 115.4. `CONTROLLER_OF` a reference that resolves to a player is that player. It
+was unresolved before, so an instruction that used it did nothing. `OWNER_OF` is unchanged.
+
+## CR-394 — `REMEMBER` keeps a measured result
+Requested by: card wording, statics   Kind: additive   Status: open
+Change:
+REQ-DSL-009. CR 608.2h. In a `REPEAT` body, `REMEMBER{into: MEMORY, value: {MEMORY:
+"resolution.action.*"}}` directly after an action reads the result of this action, like `DRAW` or
+`GAIN_LIFE` in the same place. Later instructions can read the remembered number.

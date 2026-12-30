@@ -21,20 +21,33 @@ use fineprint_dsl::ability::AbilityAST;
 use fineprint_dsl::card::{Origin, ProvenanceDSL};
 use fineprint_dsl::text::{NameRefKind, TextToken};
 use fineprint_dsl::vocab::RulesVocabulary;
+use serde_json::Value;
 
 mod activated;
 pub(crate) use activated::{equipment_terms, keyword_payments};
 mod actors;
 mod amounts;
+mod chance;
+mod chosen;
+mod clauses;
+mod compound;
+mod copies;
 mod counters;
+mod damage_forms;
 mod digital;
+mod extras;
 mod flow;
 mod forms;
+mod group_forms;
+mod joined_forms;
 mod library;
+mod library_forms;
 mod modal;
 mod postponed;
+mod quantity_forms;
 mod relative;
 mod replacement;
+mod reword;
 #[path = "targets.rs"]
 mod selection;
 pub(crate) use selection::{filter as permanent_filter, subtype as subtype_term};
@@ -46,13 +59,35 @@ mod statics;
 pub(crate) use statics::defined_stats;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_engine_b;
+#[cfg(test)]
+mod tests_event_a;
+#[cfg(test)]
+mod tests_event_b;
+#[cfg(test)]
+mod tests_event_c;
+#[cfg(test)]
+mod tests_group_forms;
+#[cfg(test)]
+mod tests_joined_forms;
+#[cfg(test)]
+mod tests_library_forms;
+#[cfg(test)]
+mod tests_quantity_forms;
+#[cfg(test)]
+mod tests_regained;
+#[cfg(test)]
+mod tests_trigger_forms;
 mod tokens;
 #[path = "triggers.rs"]
 mod trigger;
+mod trigger_forms;
+mod wider;
 mod zones;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
-pub const GRAMMAR_VERSION: &str = "12";
+pub const GRAMMAR_VERSION: &str = "13";
 
 /// Stage 5 output. Each entry in `abilities[face]` corresponds to one tokenized line
 /// (including structured abilities with several physical lines).
@@ -106,6 +141,66 @@ pub struct ParsedAbility {
     pub residue: String,
 }
 
+/// Gives the targets of the spell abilities of one face numbers of their own, because they are
+/// announced together (CR 601.2c) and a number names one target.
+fn distinct_targets(lines: &mut [ParsedAbility]) {
+    fn numbers(v: &Value, found: &mut std::collections::BTreeSet<u64>) {
+        match v {
+            Value::Object(map) => {
+                found.extend(map.get("slot").and_then(Value::as_u64));
+                map.values().for_each(|v| numbers(v, found));
+            }
+            Value::Array(items) => items.iter().for_each(|v| numbers(v, found)),
+            _ => {}
+        }
+    }
+    fn shift(v: &mut Value, by: u64) {
+        match v {
+            Value::Object(map) => {
+                // An ability that this one grants or creates announces its own targets.
+                if map.contains_key("abilityId") {
+                    return;
+                }
+                if let Some(slot) = map.get_mut("slot")
+                    && let Some(n) = slot.as_u64()
+                {
+                    *slot = n.saturating_add(by).into();
+                }
+                map.values_mut().for_each(|v| shift(v, by));
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| shift(v, by)),
+            _ => {}
+        }
+    }
+    let mut used = std::collections::BTreeSet::new();
+    for node in lines.iter_mut().flat_map(|line| &mut line.ast) {
+        let AbilityAST::Spell(spell) = &*node else {
+            continue;
+        };
+        if spell.targets.is_none() && spell.modes.is_none() {
+            continue;
+        }
+        let Ok(mut body) = serde_json::to_value(&*node) else {
+            continue;
+        };
+        let mut own = std::collections::BTreeSet::new();
+        for key in ["targets", "modes"] {
+            numbers(&body[key], &mut own);
+        }
+        if !own.is_disjoint(&used) {
+            let by = used.last().map_or(0, |n: &u64| n.saturating_add(1));
+            if let Some(map) = body.as_object_mut() {
+                map.values_mut().for_each(|v| shift(v, by));
+            }
+            if let Ok(moved) = serde_json::from_value(body) {
+                *node = moved;
+                own = own.into_iter().map(|n| n.saturating_add(by)).collect();
+            }
+        }
+        used.extend(own);
+    }
+}
+
 impl ParsedAbility {
     pub(crate) fn attached_mode_costs(&self) -> bool {
         self.mode_costs.iter().all(|(id, cost)| {
@@ -142,10 +237,22 @@ impl ParsedAbility {
                     | "native.turn.skip"
                     | "native.turn.end_turn"
                     | "native.game.result"
+                    | "native.permanent.become_copy"
                     | "native.turn.end_combat"
+                    | "native.turn.control_player"
+                    | "native.outside.cast"
+                    | "native.outside.permit"
+                    | "native.outside.take"
+                    | "native.action.meld"
                     | "native.digital"
             )
         }) || (self
+            .required_native
+            .iter()
+            .all(|id| id == "native.choice.store")
+            // CR 607.2d. Only an ability of a permanent has a place to keep its choice.
+            && self.ast.iter().all(|node| matches!(node, AbilityAST::Triggered(_))))
+            || (self
             .required_native
             .iter()
             .all(|id| id == "native.mana.add")
@@ -349,7 +456,13 @@ impl<'a> Grammar<'a> {
                     .flatten()
                     .and_then(|ast| trigger::bind_doors(ast, record, f))
                     .and_then(|ast| zones::bind_search_name(ast, ability, record.faces.get(f)?))
-                    .filter(|ast| flow::scoped_words(ast, &ability.original));
+                    .and_then(|ast| {
+                        if flow::scoped_words(&ast, &ability.original) {
+                            Some(ast)
+                        } else {
+                            chosen::kept_words(ast, &ability.original)
+                        }
+                    });
                 // CR 712.6a-b. Only the front of a double-faced card
                 // exists in hand, library, exile and command. A replacement
                 // printed on the reverse can see the transformed spell or
@@ -384,6 +497,17 @@ impl<'a> Grammar<'a> {
                         residue: ability.original.clone(),
                     },
                 });
+            }
+            for at in chosen::link(&mut lines) {
+                let line = &mut lines[at];
+                line.ast.clear();
+                line.required_native.clear();
+                line.mode_costs.clear();
+                line.confidence = 0;
+                line.residue.clone_from(&face.abilities[at].original);
+            }
+            if let Some(printed) = record.faces.get(f) {
+                clauses::bind_face(&printed.name, face, &mut lines);
             }
             // A malformed payment in a structured section invalidates
             // that section before it is lowered into granted abilities.
@@ -496,6 +620,16 @@ impl<'a> Grammar<'a> {
                     .unsupported
                     .retain(|k| !k.eq_ignore_ascii_case("visit"));
             }
+            // CR 702.186a. The symbol is a keyword only together with its ability.
+            if lines.iter().all(|line| line.residue.is_empty())
+                && lines
+                    .iter()
+                    .flat_map(|line| &line.ast)
+                    .any(compound::is_infinity)
+            {
+                keywords.unsupported.remove("INFINITY");
+            }
+            distinct_targets(&mut lines);
             abilities.push(lines);
         }
         ParsedCard {
@@ -611,7 +745,11 @@ impl<'a> Grammar<'a> {
             if let Some(tail) =
                 source.strip_prefix("you may reveal ~ from your opening hand. if you do, ")
             {
-                let text = if let Some(body) =
+                let first_spell =
+                    tail.strip_prefix("when each opponent casts their first spell of the game, ");
+                let text = if let Some(body) = first_spell {
+                    format!("whenever an opponent casts a spell, {body}")
+                } else if let Some(body) =
                     tail.strip_prefix("at the beginning of the first upkeep, ")
                 {
                     format!("at the beginning of each upkeep, {body}")
@@ -664,6 +802,12 @@ impl<'a> Grammar<'a> {
                     "delayed".into(),
                     serde_json::to_value(action).ok()?,
                 )]));
+                if first_spell.is_some() {
+                    marker
+                        .params
+                        .get_or_insert_default()
+                        .insert("perOpponent".into(), true.into());
+                }
                 return Some(vec![AbilityAST::Keyword(marker)]);
             }
             // CR 614.1d, 502.2. The first clause applies once, the
@@ -698,11 +842,17 @@ impl<'a> Grammar<'a> {
             }
             let marker = match source.strip_suffix('.').unwrap_or(&source) {
                 "~ can be your leader" => Some("LEADER_ELIGIBLE"),
-                "if ~ is in your opening hand, you may begin the game with it on the battlefield" => {
-                    Some("BEGIN_ON_BATTLEFIELD")
-                }
                 _ => None,
             };
+            if let Some(params) = wider::opening_entry(source.strip_suffix('.').unwrap_or(&source))
+            {
+                let mut base = fineprint_dsl::ability::AbilityBase::new(id);
+                base.text_span = Some(span);
+                let mut marker =
+                    fineprint_dsl::ability::KeywordInstanceAST::new(base, "BEGIN_ON_BATTLEFIELD");
+                marker.params = (!params.is_empty()).then_some(params);
+                return Some(vec![AbilityAST::Keyword(marker)]);
+            }
             if let Some(keyword) = marker {
                 let mut base = fineprint_dsl::ability::AbilityBase::new(id);
                 base.text_span = Some(span);
@@ -713,6 +863,10 @@ impl<'a> Grammar<'a> {
         }
         if matches!(line.kind, AbilityKind::Chapter { .. }) {
             return modal::chapters(self.vocab, line, id, span);
+        }
+        if let Some(text) = render_tokens(&line.body.tokens, "~").strip_prefix("∞ — ") {
+            let text = text.to_ascii_lowercase();
+            return compound::infinity(self.vocab, id, span, &text, printed).map(|a| vec![a]);
         }
         if matches!(line.kind, AbilityKind::Modal { .. }) {
             return modal::compile(self.vocab, line, id, span, mode_costs);
@@ -801,18 +955,30 @@ impl<'a> Grammar<'a> {
         }
         // A recognized keyword anchor with invalid arguments must not be
         // discarded as a flavor word when its suffix happens to be a spell.
+        // CR 207.2c. An ability word has no arguments: a keyword action that it introduces
+        // ("double the power of ...") is read by the instruction grammar instead.
+        let action = |id: &str| {
+            let name = id.replace('_', " ");
+            self.vocab
+                .keyword_actions
+                .iter()
+                .any(|k| k.name.eq_ignore_ascii_case(&name))
+        };
         if line.anchor.is_some()
-            && fragments.iter().any(|p| {
-                matches!(
-                    p.binding,
-                    Binding::InvalidParameters(_) | Binding::Unsupported(_)
-                )
+            && fragments.iter().any(|p| match &p.binding {
+                Binding::InvalidParameters(id) => !action(id),
+                Binding::Unsupported(_) => true,
+                _ => false,
             })
         {
             return None;
         }
-        let text =
-            trigger::source_pronouns(render_tokens(&line.body.tokens, "~").to_ascii_lowercase());
+        let text = trigger::source_pronouns(joined_forms::one_source(
+            // The comma belongs to the sentence around the quoted ability.
+            render_tokens(&line.body.tokens, "~")
+                .to_ascii_lowercase()
+                .replace(",\" where x is ", "\", where x is "),
+        ));
         if line.anchor.is_none()
             && (text.starts_with("equipped creature gets ")
                 || text.starts_with("enchanted creature gets "))

@@ -115,6 +115,11 @@ fn req_ing_008_mana_abilities_with_a_supported_cost_have_no_fault() {
             vec!["TAP_SOURCE", "SACRIFICE"],
         ),
         ("Sacrifice Synthetic Offer", vec!["SACRIFICE"]),
+        (
+            "{T}, Sacrifice a creature, Sacrifice a creature",
+            vec!["TAP_SOURCE", "SACRIFICE", "SACRIFICE"],
+        ),
+        ("Discard a card, Discard a card", vec!["DISCARD", "DISCARD"]),
     ] {
         for output in ["{G}", "{C}", "{U}{G}"] {
             let one = format!("{cost}: Add {output}.");
@@ -142,11 +147,6 @@ fn req_ing_008_mana_abilities_with_another_cost_are_unsupported() {
         ("{T}, Pay 0 life: Add {C}.", "PAY_LIFE"),
         ("{X}, {T}: Add {C}.", "PAY_MANA"),
         ("{X}: Add {G}.", "PAY_MANA"),
-        (
-            "{T}, Sacrifice a creature, Sacrifice a creature: Add {G}.",
-            "SACRIFICE",
-        ),
-        ("Discard a card, Discard a card: Add {R}.", "DISCARD"),
     ];
     each(&texts, |r, item| {
         assert!(mana_costs(r).iter().any(|c| c == item), "{r:?}");
@@ -169,13 +169,8 @@ fn req_ing_008_unread_mana_abilities_are_not_accepted_as_complete() {
     let texts = [
         "Pay 0 life: Add {C}.",
         "{X}, {T}: Add {C}.",
-        "{W/U}, {T}: Add {G}{G}.",
-        "Sacrifice two creatures: Add {C}{C}.",
-        "Remove a charge counter from Synthetic Offer: Add {G}.",
-        "{T}: Add {G}. You gain 1 life.",
         "{T}: Target player adds {G}.",
         "{T}: Add one mana of any color except green.",
-        "When Synthetic Offer enters, add {G}.",
     ];
     each(&texts.map(|t| (t, ())), |r, ()| {
         let incomplete = [SupportStatus::Partial, SupportStatus::Unsupported];
@@ -187,8 +182,16 @@ fn req_ing_008_unread_mana_abilities_are_not_accepted_as_complete() {
         }
         Ok(())
     });
-    // The control: a text that is read as a whole.
-    each(&[("{T}: You gain 1 life.", ())], |r, ()| {
+    // The control: texts that are read as a whole and that the engine carries out.
+    let complete = [
+        "{T}: You gain 1 life.",
+        "{W/U}, {T}: Add {G}{G}.",
+        "Sacrifice two creatures: Add {C}{C}.",
+        "Remove a charge counter from Synthetic Offer: Add {G}.",
+        "{T}: Add {G}. You gain 1 life.",
+        "When Synthetic Offer enters, add {G}.",
+    ];
+    each(&complete.map(|t| (t, ())), |r, ()| {
         let whole = r.whole && r.status == SupportStatus::AutoParsed && r.faults.is_empty();
         whole.then_some(()).ok_or_else(|| "not accepted".into())
     });

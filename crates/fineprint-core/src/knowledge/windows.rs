@@ -30,12 +30,25 @@ pub(crate) enum RevealedUntil {
     LeavesStack(ObjectId),
 }
 
+impl crate::rename::Rename for RevealedUntil {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::LeavesStack(a) => {
+                a.rename(to);
+            }
+            Self::UpkeepEnds | Self::Placed => (),
+        }
+    }
+}
+
 /// A card that stays revealed: the object it is in the hand (CR 400.7) and the reasons.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Revealed {
     object: ObjectId,
     reasons: BTreeSet<RevealedUntil>,
 }
+
+crate::rename::rename_ids!(Revealed { object, reasons } keep {});
 
 impl Knowledge {
     /// Reveals the card `id` to every player and, if it is in a hand, keeps it revealed `until`

@@ -108,6 +108,7 @@
 
 mod activate;
 mod announce;
+mod assign;
 pub(crate) use announce::{PROBE_BUDGET, legal_candidates, targeting_allows};
 mod copies;
 mod cost;
@@ -129,6 +130,12 @@ pub use announce::{
     Proposal, RolledBack, StopReason, TargetSlotSpec, announce,
 };
 pub(crate) use announce::{CostHints, announce_with};
+#[cfg(test)]
+pub(crate) use assign::BOARDS;
+pub(crate) use assign::{
+    Budget, Mana, Outlook, Usable, outlook, payable, reads, reads_status, take_turn, usable,
+};
+pub use assign::{ItemsAhead, PickRule};
 pub(crate) use copies::change_targets_with_requirement;
 pub use copies::{
     ChangeMode, ChangeOutcome, ChangeRequest, CopyForEachOutcome, CopyForEachRequest, CopyOutcome,
@@ -143,7 +150,7 @@ pub use pay::{
     ManaActivation, PayError, PayOutcome, PayRolledBack, PayState, PayStopReason, pay_total_cost,
 };
 pub(crate) use pay::{
-    PaymentUse, optional_payment, pay_locked, resolution_payment, waterbend_mana,
+    PaymentUse, optional_payment, pay_locked, payment_order, resolution_payment, waterbend_mana,
 };
 
 pub use activate::{

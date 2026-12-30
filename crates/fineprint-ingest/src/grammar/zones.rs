@@ -162,6 +162,15 @@ impl Targets {
         let different = parts
             .next_if(|p| p.as_rule() == Rule::search_distinct)
             .is_some();
+        // CR 107.3. The text defines its own X, which only the quantity may use.
+        let count = if let Some(part) = parts.next_if(|p| p.as_rule() == Rule::search_where) {
+            if count != json!("X") || selector.to_string().contains("\"X\"") {
+                return None;
+            }
+            self.expression(part.into_inner().next()?, None)?
+        } else {
+            count
+        };
         let reveal = parts
             .next_if(|p| p.as_rule() == Rule::search_reveal)
             .is_some();
@@ -1376,6 +1385,9 @@ impl Targets {
         if !grave_subject
             && !own_target
             && (rule == Rule::bounce && text.ends_with(" to your hand")
+                    // CR 400.3. A card that just left the battlefield goes to its owner's
+                    // hand whoever the sentence calls "your".
+                    && !((self.departure || self.event_dies) && matches!(object, "it" | "~"))
                 || rule == Rule::move_library
                     && first.as_rule() != Rule::yard_target
                     && text.ends_with(" of your library"))
@@ -1388,6 +1400,8 @@ impl Targets {
             self.spell_or_permanent(object)?
         } else if first.as_rule() == Rule::joined_targets {
             self.joined_targets(first)?
+        } else if first.as_rule() == Rule::self_and_other {
+            self.self_and_other(first)?
         } else if (grave_subject
             && matches!(
                 rule,
@@ -1468,7 +1482,17 @@ impl Targets {
                 let to = if recipient.as_rule() == Rule::attach_selection {
                     super::selection::live_filter(recipient.as_str().split_once(' ')?.1, false)?
                 } else {
-                    self.reference(recipient.as_str())?
+                    // CR 701.3a. Nothing attaches to itself, so after one target "it" is the
+                    // permanent whose own event this is.
+                    if recipient.as_str() == "it"
+                        && self.event_self
+                        && objects["ref"] == "TARGET"
+                        && self.slots.len() == self.first_slot + 1
+                    {
+                        json!({"ref":"SELF"})
+                    } else {
+                        self.reference(recipient.as_str())?
+                    }
                 };
                 json!({"op":"ATTACH","objects":objects,"to":to})
             }
@@ -1734,7 +1758,7 @@ impl Targets {
     }
 }
 
-const RETURN_LINK: &str = "action.linked.exiled.";
+pub(super) const RETURN_LINK: &str = "action.linked.exiled.";
 
 /// CR 607.2a. Only complete departure abilities are linked. An orphaned
 /// return is rejected by bind_linked_returns once all producers are known.
@@ -1811,7 +1835,11 @@ pub(super) fn linked_return(
     })).ok()
 }
 
-fn link_producer(producer: &mut super::ParsedAbility, link: &str) -> Option<()> {
+pub(super) fn link_producer(
+    producer: &mut super::ParsedAbility,
+    link: &str,
+    chosen: bool,
+) -> Option<()> {
     // Multiple events on a single line share the same exile source.
     // Only mutate the line after every producer has been verified.
     if producer.ast.is_empty() {
@@ -1819,13 +1847,18 @@ fn link_producer(producer: &mut super::ParsedAbility, link: &str) -> Option<()> 
     }
     let mut linked = producer.ast.clone();
     for ability in &mut linked {
-        link_one(ability, link)?;
+        link_one(ability, link, chosen)?;
     }
     producer.ast = linked;
     Some(())
 }
 
-fn link_one(producer: &mut fineprint_dsl::ability::AbilityAST, link: &str) -> Option<()> {
+/// `chosen` also accepts an exile action that picks its cards while it resolves.
+fn link_one(
+    producer: &mut fineprint_dsl::ability::AbilityAST,
+    link: &str,
+    chosen: bool,
+) -> Option<()> {
     use fineprint_dsl::ability::AbilityAST;
     use fineprint_dsl::effect::{Instruction, MemoryStore, RememberSource};
     use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST, Zone};
@@ -1839,13 +1872,34 @@ fn link_one(producer: &mut fineprint_dsl::ability::AbilityAST, link: &str) -> Op
     }
     let sequence = match effect.as_mut_slice() {
         [Instruction::May { body, .. }] => body,
+        // CR 607.2a. The selection is what the action exiles.
+        [
+            Instruction::ChooseFrom {
+                each_chooser: None,
+                also_choose: None,
+                pile_chooser: None,
+                body,
+                ..
+            },
+        ] if chosen => body,
         _ => effect,
     };
+    // A hand that is revealed first adds nothing to what is exiled.
+    let start = usize::from(chosen && matches!(sequence.first(), Some(Instruction::Reveal { .. })));
+    let decided = matches!(
+        sequence.get(start),
+        Some(Instruction::Move {
+            choice: Some(_),
+            ..
+        })
+    );
+    if decided && !chosen {
+        return None;
+    }
     let [
         Instruction::Move {
             objects,
             to_zone: Zone::Exile,
-            choice: None,
             ..
         }
         | Instruction::ExileUntil {
@@ -1854,7 +1908,7 @@ fn link_one(producer: &mut fineprint_dsl::ability::AbilityAST, link: &str) -> Op
             ..
         },
         rest @ ..,
-    ] = sequence.as_mut_slice()
+    ] = &mut sequence.as_mut_slice()[start..]
     else {
         return None;
     };
@@ -1875,7 +1929,7 @@ fn link_one(producer: &mut fineprint_dsl::ability::AbilityAST, link: &str) -> Op
     let saved = ObjectSelectorAST::Ref(ReferenceAST::Remembered { key: key.clone() });
     let source = RememberSource::Objects(std::mem::replace(objects, saved));
     sequence.insert(
-        0,
+        start,
         Instruction::Remember {
             key,
             into: MemoryStore::Memory,
@@ -1900,7 +1954,8 @@ pub(super) fn bind_linked_returns(
             let [link] = ability.base().link_ids.as_deref()? else {
                 return None;
             };
-            link.starts_with(RETURN_LINK).then(|| (index, link.clone()))
+            (link.starts_with(RETURN_LINK) && !link.starts_with(super::compound::SHARED))
+                .then(|| (index, link.clone()))
         })
         .collect();
     if returns.is_empty() {
@@ -1917,7 +1972,7 @@ pub(super) fn bind_linked_returns(
         .collect();
     if let ([(reader, link)], [provider]) = (returns.as_slice(), producers.as_slice())
         && reader != provider
-        && link_producer(&mut lines[*provider], link).is_some()
+        && link_producer(&mut lines[*provider], link, true).is_some()
     {
         return;
     }
@@ -1946,7 +2001,7 @@ pub(super) fn bind_linked_returns(
             {
                 continue;
             }
-            if link_producer(&mut lines[*provider], link).is_some() {
+            if link_producer(&mut lines[*provider], link, false).is_some() {
                 ability.base.link_ids = Some(vec![link.clone()]);
                 rule.params.insert("ofLinkedName".into(), json!(link));
                 lines[*i].ast[0] = AbilityAST::Static(ability);

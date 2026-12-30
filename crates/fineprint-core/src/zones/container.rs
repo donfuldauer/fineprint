@@ -29,6 +29,8 @@ struct PlayerZones {
     outside: Arc<BTreeMap<OutsidePool, BTreeSet<CardId>>>,
 }
 
+crate::rename::rename_ids!(PlayerZones { library, hand, graveyard, outside } keep {});
+
 /// The zone containers of a game (REQ-ZONE-001, REQ-CORE-002).
 ///
 /// Per player: a library, a hand and a graveyard (CR 400.1); shared: the battlefield, the
@@ -81,6 +83,8 @@ pub struct Zones {
     /// of equality and of the canonical encoding.
     max_issued: u64,
 }
+
+crate::rename::rename_ids!(Zones { special_backs, players, battlefield, stack, exile, command, objects, cards, outside_index, retired } keep { layer_change, config, max_issued });
 
 /// Inserts `id` into the top-first sequence `seq` at `position`; an index past the bottom means
 /// the bottom (CR 401.7).
@@ -336,25 +340,25 @@ impl Zones {
         Arc::make_mut(&mut self.cards).remove(&record.card);
     }
 
-    /// Takes the library card `id` out of every zone while something happens that has to go as
-    /// if it were elsewhere (CR 734.1), and returns its record for [`Zones::put_back`]. This is
+    /// Takes the card `id`, which is in a zone a spell can be cast from, out of every zone while
+    /// something happens that has to go as if it were elsewhere (CR 734.1), and returns its record for [`Zones::put_back`]. This is
     /// no zone change: no id is issued and none is retired.
     pub(crate) fn set_aside(&mut self, id: ObjectId) -> Option<ObjectRecord> {
         let record = self.record(id).ok()?;
-        if !matches!(record.zone, ZoneId::Library(_)) {
+        if matches!(record.zone, ZoneId::Battlefield | ZoneId::Stack) {
             return None;
         }
         self.remove_object(record);
         Some(record)
     }
 
-    /// Puts a card that [`Zones::set_aside`] took out on top of its library again, as the same
-    /// object.
-    pub(crate) fn put_back(&mut self, record: ObjectRecord) {
+    /// Puts a card that [`Zones::set_aside`] took out into its zone again, as the same object.
+    /// `position` matters only in a library and a graveyard.
+    pub(crate) fn put_back(&mut self, record: ObjectRecord, position: Position) {
         let req = MoveRequest {
-            position: Position::Top,
+            position,
             face_down: record.face_down,
-            ..MoveRequest::new(ZoneKind::Library)
+            ..MoveRequest::new(record.zone.kind())
         };
         self.place(
             record.id,
@@ -665,6 +669,64 @@ impl Zones {
                 .mark(crate::layers::Invalidation::ZoneChange);
         }
         Ok(())
+    }
+
+    /// #389. The library card `id` becomes a new object where it is, with a fresh id. Returns
+    /// that id.
+    ///
+    /// # Errors
+    /// [`ZoneError::UnknownObject`] if `id` is no library object, or an error of the generator;
+    /// nothing changes then.
+    pub(crate) fn renew(
+        &mut self,
+        ids: &mut IdGenerator<ObjectId>,
+        id: ObjectId,
+    ) -> Result<ObjectId, ZoneError> {
+        let record = self.objects.get(&id).copied();
+        let record = record.filter(|o| matches!(o.zone, ZoneId::Library(_)));
+        let record = record.ok_or(ZoneError::UnknownObject(id))?;
+        let (probe, new) = self.issue_fresh(ids)?;
+        for pz in Arc::make_mut(&mut self.players).values_mut() {
+            if pz.library.contains(&id) {
+                let library = Arc::make_mut(&mut pz.library).iter_mut();
+                library.filter(|o| **o == id).for_each(|o| *o = new);
+            }
+        }
+        let objects = Arc::make_mut(&mut self.objects);
+        objects.remove(&id);
+        objects.insert(new, ObjectRecord { id: new, ..record });
+        Arc::make_mut(&mut self.cards).insert(record.card, new);
+        self.commit_issued(ids, probe, new);
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
+        Ok(new)
+    }
+
+    /// REQ-API-004. Lets each object of `cards`, which are in libraries and hands, stand for the
+    /// card next to it. In each library they come in the given order, in the places that they had
+    /// among themselves; everything else stays where it is.
+    pub(crate) fn arrange(&mut self, cards: &[(ObjectId, CardId)]) {
+        let objects = Arc::make_mut(&mut self.objects);
+        let by_card = Arc::make_mut(&mut self.cards);
+        for &(id, card) in cards {
+            if let Some(record) = objects.get_mut(&id) {
+                record.card = card;
+                by_card.insert(card, id);
+            }
+        }
+        for pz in Arc::make_mut(&mut self.players).values_mut() {
+            let library = Arc::make_mut(&mut pz.library);
+            let inside: BTreeSet<ObjectId> = library.iter().copied().collect();
+            let mut order = cards.iter().filter(|(id, _)| inside.contains(id));
+            let moved: BTreeSet<ObjectId> = cards.iter().map(|&(id, _)| id).collect();
+            for id in library.iter_mut().filter(|id| moved.contains(*id)) {
+                if let Some(&(next, _)) = order.next() {
+                    *id = next;
+                }
+            }
+        }
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
     }
 
     /// The record of the object `id`, if it is in a zone.

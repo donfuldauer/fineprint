@@ -9,7 +9,7 @@ var _yes := true
 func _build() -> void:
 	title("Use this ability?")
 	origin()
-	note(payload.description, &"RichProse")
+	note(trigger(payload.description).line(), &"RichProse")
 	var menu: Variant = (q.get("options") as Dictionary).get("enumerated") if q.get("options") is Dictionary else null
 	_yes = not menu is Array or "yes" in menu
 	if _yes: extra("No", submit.bind("no"), "ui.back")

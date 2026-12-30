@@ -5,22 +5,22 @@
 // Selection scope and cardinality are independent. Only explicit targets allocate slots.
 event_object = { "that creature" | "that permanent" | "that card" | "that artifact" | "that land" | "that enchantment" | "that luminary" | "that battle" | "it" }
 object_player = _{ ("target spell's" | "its" | "that " ~ permanent ~ "'s" | "that spell's" | "that card's" | "enchanted " ~ permanent ~ "'s" | "equipped creature's") ~ (" controller" | " owner") }
-player = { object_player | "defending player" | "that attacking player" | "that player" | "that opponent" | ("another " | "a different " | "different ")? ~ ("target player" | "target opponent") | "each opponent" | "each other player" | "each player on your team" | "each of your teammates" | "each player" }
+player = { either_holder | object_player | "defending player" | "that attacking player" | "that player" | "that opponent" | ("another " | "a different " | "different ")? ~ ("target player" | "target opponent") | "each opponent" | "each other player" | "each player on your team" | "each of your teammates" | "each player" }
 recipient = { "target player or battle" | "target battle or player" | "target creature token, player, or luminary" | "target player or luminary" | "target creature or player" | "target creature or opponent" | "target opponent or luminary" | "target player or creature" | player | event_object | "any target" | "you" | object }
 controller = { " your team controls" | " you neither own nor control" | " defending player controls" | " you control" | " you don't control" | " an opponent controls" | " your opponents control" | " opponents control" }
 permanent = { "creature" | "artifact" | "enchantment" | "land" | "permanent" | "luminary" | "battle" }
 targeted_group = { ("all " | "each ") ~ (types | qualified) ~ (" target player controls" | " target opponent controls") ~ quality? }
 target_range = { number ~ (" or more" | (", " ~ number){1,7} ~ ", or " ~ number | " or " ~ number) }
-target_prefix = { ("any number of " ~ "other "? | "another " | "a different " | "different " | ("up to " ~ number | target_range) ~ " " ~ "other "? | number ~ " ")? ~ "target " }
+target_prefix = { ("any number of " ~ "other "? | "another " | "a different " | "different " | ("up to " ~ number | target_range) ~ " " ~ "other "? | number ~ " " ~ "other "?)? ~ "target " }
 all_types = { "all " ~ qualified ~ (", " ~ !"and " ~ qualified){0,5} ~ (", and " | " and ") ~ qualified ~ controller? }
-effect_controller = _{ ownership | controller | " that player controls" | " that opponent controls" }
+effect_controller = _{ ownership | controller | " " ~ either_holder ~ " controls" | " that player controls" | " that opponent controls" }
 ownership = { " you control but don't own" | " you own but don't control" | " you own or control" | " you control or own" | " you don't own" | " you own" }
 // One verb, two independently announced targets (CR 115.3).
 joined_targets = { &target_prefix ~ object ~ " and " ~ &target_prefix ~ object ~ &(EOI | "." | "," | " and " | " until " | " to ") }
 // CR 601.2c. A shared property among chosen objects is distinct from
 // sharing a property with a separate reference.
-joint_quality = _{ (" with total " ~ ("mana value" | "power" | "toughness") ~ " " ~ number ~ " or less") | (" that share a card type" | " that share a permanent type" | " that share a creature type" | " that share a color" | " with the same name" | " that share a name" | " with equal power" | " with the same power" | " with equal toughness" | " with the same toughness" | " with equal mana value" | " with the same mana value" | " with different mana values") ~ !(" with " | " as " | ASCII_ALPHA) }
-object = { shared_group | event_object | targeted_group | all_types | (target_prefix | "each " | "all ") ~ ("other ")? ~ !("card" | "spell") ~ (types | qualified) ~ effect_controller? ~ (joint_quality | quality)? }
+joint_quality = _{ (" with total " ~ ("mana value" | "power" | "toughness") ~ " " ~ number ~ " or less") | (" that share a card type" | " that share a permanent type" | " that share a creature type" | " that share a color" | " with the same name" | " that share a name" | " with equal power" | " with the same power" | " with equal toughness" | " with the same toughness" | " with equal mana value" | " with the same mana value" | " with different mana values" | " controlled by different players") ~ !(" with " | " as " | ASCII_ALPHA) }
+object = { attached_pair | attached_set | shared_group | event_object | targeted_group | all_types | (target_prefix | "each " | "all ") ~ ("other ")? ~ !("card" | "spell") ~ (types | qualified) ~ effect_controller? ~ (joint_quality | quality)? }
 suspended_selection = { ("target " ~ (("nonland "? ~ "permanent" ~ (" with a time counter on it" | " you control")? ~ " or ")? ~ "suspended card" ~ " you own"?)) | ("each " ~ ("permanent" ~ (" with a time counter on it" | " you control")? ~ " and each ")? ~ "suspended card" ~ " you own"?) }
 subject = { shared_group | "~" | "^" | "enchanted " ~ permanent | "equipped creature" | object }
 creature = { same_name_group | event_object | target_prefix ~ (types | qualified) ~ effect_controller? ~ (joint_quality | quality)? }
@@ -32,7 +32,7 @@ filtered_group = { (types | qualified) ~ controller? ~ (!chosen_quality ~ qualit
 // End an open term before an action verb. The optional compound suffix covers
 // subtypes modifying permanent types, token kinds and compound permanents.
 qualified = @{ (modifier ~ (", " | " ")){0,4} ~ (("time keeper" ~ "s"?) | word) ~ (" " ~ (permanent | "token") ~ "s"?){0,2} }
-modifier = _{ "stickered" | "equipped" | "unequipped" | "enchanted" | "unenchanted" | "modified" | "unmodified" | "attacking or blocking" | "blocking or attacking" | "attacking" | "blocking" | "blocked" | "unblocked" | "tapped" | "untapped" | "face-down" | "face-up" | "non" ~ word | "historic" | "worthy" | "basic" | "snow" | "legendary" | "world" | "multicolored" | "monocolored" | color }
+modifier = _{ "stickered" | "renowned" | "monstrous" | "suspected" | "equipped" | "unequipped" | "enchanted" | "unenchanted" | "modified" | "unmodified" | "attacking or blocking" | "blocking or attacking" | "attacking" | "blocking" | "blocked" | "unblocked" | "tapped" | "untapped" | "face-down" | "face-up" | "non" ~ word | "historic" | "worthy" | "basic" | "snow" | "legendary" | "world" | "multicolored" | "monocolored" | color }
 // Modifier lists share the final head noun. Keep the color and
 // combat-state alternatives inside a single object predicate.
 shared_modifiers = @{ (color | "attacking" | "blocking" | "blocked" | "unblocked" | "tapped" | "untapped") ~ (", " ~ (color | "attacking" | "blocking" | "blocked" | "unblocked" | "tapped" | "untapped")){0,5} ~ (", or " | " or " | " and/or ") ~ (color | "attacking" | "blocking" | "blocked" | "unblocked" | "tapped" | "untapped") ~ " " ~ qualified }
@@ -46,13 +46,13 @@ turn_damage = _{ ("combat " | "noncombat ")? ~ "damage" }
 turn_quality = { " that " ~ ("entered the battlefield" | "entered" | "attacked" | ("dealt " ~ turn_damage ~ (" to a player" | " to you" | " to an opponent" | " to ~")?) | (("was dealt " | "were dealt " | "has been dealt " | "have been dealt ") ~ turn_damage ~ (" by ~")?)) ~ " this turn" }
 // A quality asks about the keyword regardless of its parameter. Keep it
 // separate from grants, which need an actual cost or number.
-tested_keyword = @{ "flashback" | "cycling" | "equip" | "suspend" | "crew" | "saddle" | "ward" | "toxic" | "poisonous" | "rampage" | "renown" | "mobilize" | "annihilator" | "afflict" | "afterlife" | "bushido" | "frenzy" | "absorb" | "outlast" }
+tested_keyword = @{ "modular" | "level up" | "flashback" | "cycling" | "equip" | "suspend" | "crew" | "saddle" | "ward" | "toxic" | "poisonous" | "rampage" | "renown" | "mobilize" | "annihilator" | "afflict" | "afterlife" | "bushido" | "frenzy" | "absorb" | "outlast" }
 attack_quality = { (" that's" | " that are" | " that is")? ~ " attacking " ~ ("you or a luminary you control" | "you or luminaries you control" | "you and/or luminaries you control" | "your opponents and/or luminaries they control" | "your opponents" | "an opponent" | "that player" | "you") }
 combat_quality = { (" that's" | " that are" | " that is")? ~ (" blocking or blocked by " | " blocked by or blocking " | " blocking " | " blocked by ") ~ ("~" | "enchanted creature" | "equipped creature" | "it") }
 name_quality = { (" not named ~" | " named ~" | " with the same name as " ~ ("~" | "enchanted creature" | "equipped creature")) ~ controller? }
 walk_alternatives = _{ (static_keyword ~ " or " ~ basic_walk) | (basic_walk ~ " or " ~ (basic_walk | static_keyword)) }
 printed_symbol = @{ "{" ~ (ASCII_ALPHANUMERIC | "/")+ ~ "}" ~ " in " ~ ("its" | "their") ~ " mana cost" ~ "s"? }
-quality = { name_quality | attack_quality | combat_quality | chosen_quality | shared_quality | turn_quality | ((" that have " | " that has ") ~ counter_quality) | (" with " | " without ") ~ ("a basic land type" | printed_symbol | stat_quality | counter_quality | walk_alternatives | basic_walk | tested_keyword | static_keyword) ~ controller? ~ attack_quality? }
+quality = { wide_quality | name_quality | attack_quality | combat_quality | chosen_quality | shared_quality | turn_quality | ((" that have " | " that has ") ~ counter_quality) | (" with " | " without ") ~ ("a basic land type" | printed_symbol | stat_quality | counter_quality | walk_alternatives | basic_walk | tested_keyword | static_keyword) ~ controller? ~ attack_quality? }
 quality_term = _{ "power" | "toughness" | "mana value" }
 quality_aggregate = _{ "the " ~ (("greatest " | "least " | "highest " | "lowest ") ~ quality_term ~ " among " | "total " ~ quality_term ~ " of ") ~ (yard_collection | "other "? ~ (types | qualified) ~ (controller | " on the battlefield")?) }
 quality_rhs = _{ (number ~ " plus ")? ~ (quality_aggregate | ("~'s " ~ quality_term) | ("the number of " ~ ((kind ~ " counters on ~") | "cards in your hand" | yard_collection | ("other "? ~ (types | qualified) ~ (" you control" | " on the battlefield")))) | number) }

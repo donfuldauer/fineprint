@@ -78,6 +78,8 @@ enum ActionWire {
     ProposeShortcut {
         player: u64,
         sequence: Vec<(u64, ResponseWire)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<crate::choice::ShortcutUntil>,
     },
     Sandbox {
         request: String,
@@ -109,7 +111,12 @@ struct Probe {
 impl From<&ReplayAction> for ActionWire {
     fn from(a: &ReplayAction) -> ActionWire {
         match a {
-            ReplayAction::ProposeShortcut { player, sequence } => ActionWire::ProposeShortcut {
+            ReplayAction::ProposeShortcut {
+                player,
+                sequence,
+                until,
+            } => ActionWire::ProposeShortcut {
+                until: *until,
                 player: player.get(),
                 sequence: sequence
                     .iter()
@@ -141,7 +148,12 @@ impl From<&ReplayAction> for ActionWire {
 impl From<ActionWire> for ReplayAction {
     fn from(a: ActionWire) -> ReplayAction {
         match a {
-            ActionWire::ProposeShortcut { player, sequence } => ReplayAction::ProposeShortcut {
+            ActionWire::ProposeShortcut {
+                player,
+                sequence,
+                until,
+            } => ReplayAction::ProposeShortcut {
+                until,
                 player: PlayerId::new(player),
                 sequence: sequence
                     .into_iter()

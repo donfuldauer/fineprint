@@ -1182,6 +1182,12 @@ fn picks(t: &Table) -> Vec<(ObjectId, String)> {
     picks.flatten().map(|id| (id, name(id))).collect()
 }
 
+/// What the picks of [`picks`] are. A card that the viewer didn't pick keeps no object id that the
+/// match gave it while it was hidden (#494), so another player's pick is compared by its card.
+fn picked_cards(t: &Table) -> Vec<String> {
+    picks(t).into_iter().map(|(_, name)| name).collect()
+}
+
 /// REQ-API-004, CR 701.23b. That nothing was found is known, so it stays so in the sample.
 #[test]
 fn req_api_004_failed_search_stays_failed_in_a_fork() {
@@ -1206,9 +1212,9 @@ fn req_api_004_known_picks_are_kept_in_a_fork() {
                 assert_eq!(picks(&t), real, "{what:?} {child}");
             }
             let mut t = secretly(Secretly::Finds, Some(index), child, true);
-            let real = picks(&t);
+            let real = picked_cards(&t);
             t.id = t.fork(Some(P1));
-            assert_eq!(picks(&t), real, "{child}");
+            assert_eq!(picked_cards(&t), real, "{child}");
         }
     }
     let foe = json!({"ref": "EACH_OPPONENT"});
@@ -1374,15 +1380,11 @@ fn req_api_004_observed_picks_are_kept_in_a_fork() {
     for op in [shown_to, discarded, revealed, revealed_to] {
         for (index, known) in [(0, false), (0, true), (1, true)] {
             let mut t = from_hand(&op, index, known);
-            let real = picks(&t);
+            let real = picked_cards(&t);
             for salt in 0..3 {
-                let kept = sampled(&mut t, salt).2;
-                if op["choice"]["revealTo"].is_null() {
-                    assert_eq!(kept, real, "{op} {index} {known}");
-                } else {
-                    // The match doesn't record that this viewer knows the card, only the pick.
-                    assert_eq!(kept[0].0, real[0].0, "{op} {index} {known}");
-                }
+                let kept = sampled(&mut t, salt).2.into_iter().map(|(_, name)| name);
+                let kept: Vec<_> = kept.collect();
+                assert_eq!(kept, real, "{op} {index} {known}");
             }
         }
     }
@@ -2585,32 +2587,21 @@ fn req_api_004_answers_of_another_player_stay_out_of_the_checkpoint_of_a_fork() 
                 "min": {"LITERAL": 1}, "max": {"LITERAL": 1}}})
     };
     // The questions before player 1 is asked, and whether the last of them is hidden. Only a vote
-    // can be. The question for the type is asked openly even if its definition says otherwise
-    // (#504), so nothing is asserted there.
-    let cases: [(&str, Op, usize, Option<bool>); 8] = [
-        ("mode", mode, 1, Some(false)),
-        ("may", may_gain, 1, Some(false)),
-        ("vote", |who| vote(who, "YES_NO", false), 1, Some(false)),
-        (
-            "hidden vote",
-            |who| vote(who, "YES_NO", true),
-            1,
-            Some(true),
-        ),
-        (
-            "vote on a mode",
-            |who| vote(who, "MODE", false),
-            1,
-            Some(false),
-        ),
+    // and the type can be (#504).
+    let cases: [(&str, Op, usize, bool); 8] = [
+        ("mode", mode, 1, false),
+        ("may", may_gain, 1, false),
+        ("vote", |who| vote(who, "YES_NO", false), 1, false),
+        ("hidden vote", |who| vote(who, "YES_NO", true), 1, true),
+        ("vote on a mode", |who| vote(who, "MODE", false), 1, false),
         (
             "hidden vote on a mode",
             |who| vote(who, "MODE", true),
             1,
-            Some(true),
+            true,
         ),
-        ("type", enter, 2, Some(false)),
-        ("hidden type", enter, 2, None),
+        ("type", enter, 2, false),
+        ("hidden type", enter, 2, true),
     ];
     for (name, op, count, hidden) in cases {
         for chooser in [P1, P2] {
@@ -2618,12 +2609,12 @@ fn req_api_004_answers_of_another_player_stay_out_of_the_checkpoint_of_a_fork() 
             let build = |second: bool| {
                 let op = op(&who);
                 let effect = json!([op, may(gain(1)), op, may(gain(1))]);
-                let unit = enters_with_a_type(hidden.is_none());
+                let unit = enters_with_a_type(hidden);
                 let main = [spell(SPELL, effect), unit];
                 let mut t = Table::with(&main, &[], 2, |c| c.format.starting_hand_size = 8);
                 t.act(P1, SPELL, None);
                 let asked = give(&mut t, count, second);
-                assert!(hidden.is_none_or(|hidden| asked == hidden), "{name}");
+                assert_eq!(asked, hidden, "{name}");
                 t
             };
             let real = [false, true].map(|second| open_part(&build(second)));
@@ -3159,7 +3150,7 @@ fn req_api_004_sandbox_commands_of_the_match_stay_out_of_a_fork() {
         ("amount, open action", &|n| amount(true, n)),
         ("edit that asks", &asking),
     ];
-    for (name, build) in cases {
+    for (case, build) in cases {
         let (mut real, mut forks, mut own) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         let mut keys = BTreeSet::new();
         for n in [0, 1] {
@@ -3181,12 +3172,14 @@ fn req_api_004_sandbox_commands_of_the_match_stay_out_of_a_fork() {
                 t.id = fork;
             }
         }
-        assert_eq!(real.len(), 2, "{name}");
-        assert_eq!(forks.len(), 1, "{name}");
-        // The key has the commands, but not what the references named.
-        assert_eq!(keys.len(), if name == FIXED { 1 } else { 2 }, "{name}");
+        assert_eq!(real.len(), 2, "{case}");
+        assert_eq!(forks.len(), 1, "{case}");
+        // The key has the commands, but not what the references named. An edit that asks is made
+        // again in the sample, so it names the card there.
+        let same = case == FIXED || case == "edit that asks";
+        assert_eq!(keys.len(), if same { 1 } else { 2 }, "{case}");
         // Two with the fork's own command, and one of the forks of both.
-        assert_eq!(own.len(), 3, "{name}");
+        assert_eq!(own.len(), 3, "{case}");
     }
 }
 
@@ -3324,13 +3317,11 @@ fn req_api_004_checkpoint_and_key_of_a_fork_have_the_same_digest() {
     }
 }
 
-/// REQ-API-004, REQ-API-005. Two forks that differ only in what their viewer isn't told have the
-/// same key, also if they go on differently. The engine has only the later one for the saves of
-/// both (#494): the save of the earlier one opens the later one, with the edits of the earlier one
-/// if it had any, or is refused once the recorded game has gone another way. Nothing else happens
-/// to either of them.
+/// REQ-API-004, REQ-API-005. Two forks whose checkpoints are equal can still go on differently.
+/// Then they have different keys (#494), so the save of each opens the game that it was made of,
+/// with its own edits, whichever fork was made last.
 #[test]
-fn req_api_004_forks_with_the_same_key_share_their_saves() {
+fn req_api_004_forks_that_go_on_differently_have_their_own_saves() {
     let mut t = trigger_with_mode(None, false, true, false);
     let other = trigger_with_mode(None, true, true, false);
     let first = t.id;
@@ -3354,14 +3345,14 @@ fn req_api_004_forks_with_the_same_key_share_their_saves() {
 
     t.id = second;
     into_fork(&mut t, 3);
-    assert_eq!(key(&t), earlier);
+    assert_ne!(key(&t), earlier);
     let later = t.id;
     let saved = t.save(later);
     let theirs = end(&mut t);
     assert_ne!(theirs, own);
     t.id = t.e.deserialize_state(&before).unwrap();
-    assert_eq!(end(&mut t), theirs);
-    // With an edit it is the later fork after the same edit.
+    assert_eq!(end(&mut t), own);
+    // With an edit it is the same fork after the edit.
     let edited = [fork_before_edit, t.e.deserialize_state(&saved).unwrap()].map(|id| {
         t.id = id;
         gain_life(&mut t, false);
@@ -3371,10 +3362,11 @@ fn req_api_004_forks_with_the_same_key_share_their_saves() {
         t.id = t.e.deserialize_state(&save).unwrap();
         end(&mut t)
     });
-    assert_eq!(edited[0], edited[1]);
-    assert_ne!(edited[0], theirs);
-    let refused = t.e.deserialize_state(&after);
-    assert!(matches!(refused, Err(ApiError::CorruptState(_))));
+    assert_ne!(edited[0], edited[1]);
+    assert_ne!(edited[0], own);
+    assert_ne!(edited[1], theirs);
+    t.id = t.e.deserialize_state(&after).unwrap();
+    assert_eq!([P1, P2, P3].map(|p| t.life(p)), own);
 
     // Both forks are as they were.
     for (id, lives) in [(fork, own), (later, theirs)] {
@@ -3383,9 +3375,10 @@ fn req_api_004_forks_with_the_same_key_share_their_saves() {
     }
     t.id = later;
     into_restored(&mut t);
-    // A new fork of the first match makes its saves usable again.
+    // The same fork again has the same key.
     t.id = first;
     into_fork(&mut t, 3);
+    assert_eq!(key(&t), earlier);
     t.id = t.e.deserialize_state(&after).unwrap();
     assert_eq!([P1, P2, P3].map(|p| t.life(p)), own);
 }
@@ -3518,20 +3511,8 @@ fn req_api_004_key_of_a_fork_names_its_viewers() {
                 assert!(a.0 != b.0 || a.1 == b.1, "{one:?} {other:?}: checkpoint");
             }
         }
-        // Player 1 of a fork for player 2, and the other way round: nothing is sampled
-        // differently, and both leave out what either of them isn't told.
-        assert_eq!(made[4], made[5]);
-        // The state digest is the same here: only what the key has beside it tells them apart.
-        if asks_first {
-            let hashes = [P1, P2].map(|viewer| {
-                let real = t.id;
-                t.id = key_of_fork(&mut t, &[viewer]).2;
-                let hash = t.live().checkpoint_hash();
-                t.id = real;
-                hash
-            });
-            assert_eq!(hashes[0], hashes[1]);
-        }
+        // The fork for player 1 of one for player 2, and the other way round, aren't compared: a key
+        // says for whom its fork was made, also where the samples agree (docs/DECISIONS.md, #494).
         // The save for player 1 opens its own after the one for player 2 was made.
         let real = t.id;
         let first = key_of_fork(&mut t, &[P1]);
@@ -4073,4 +4054,138 @@ fn req_api_004_answers_of_the_match_are_counted_once() {
     let left: Vec<_> = left.iter().map(|d| d.decider.get()).collect();
     assert_eq!(left, [total - 3, total - 2, total - 1].map(|n| n as u64));
     t.answer(R::No);
+}
+
+/// Three items of a cost that share their objects: two creatures, one creature, and one with power
+/// 3 or more.
+fn shared_cost() -> Value {
+    let having = |more: &[Value]| {
+        let conditions = [&[json!({"pred": "IS_CREATURE"})], more].concat();
+        json!({"zones": ["BATTLEFIELD"], "op": "AND", "conditions": conditions})
+    };
+    let sacrifice = |selector: Value, n: i64| json!({"cost": "SACRIFICE", "selector": selector, "count": {"LITERAL": n}});
+    let strong = json!({"pred": "POWER", "cmp": "GE", "value": {"LITERAL": 3}});
+    json!([
+        sacrifice(having(&[]), 2),
+        sacrifice(having(&[]), 1),
+        sacrifice(having(&[strong]), 1)
+    ])
+}
+
+/// Player 1 with a permanent and a spell that have [`shared_cost`], four 3/3 creatures, four 1/1
+/// ones and another 1/1 that gives all creatures +1/+1.
+fn shared_cost_table() -> Table {
+    let sized = |id: &str, power: i64, abilities: Value| {
+        let mut d = card(id, "Creature", abilities);
+        (d.faces[0].power, d.faces[0].toughness) = (
+            Some(fineprint_dsl::expr::ValueExpressionAST::Literal(power)),
+            Some(fineprint_dsl::expr::ValueExpressionAST::Literal(power)),
+        );
+        d.seal().unwrap()
+    };
+    let creatures = json!({"zones": ["BATTLEFIELD"], "pred": "IS_CREATURE"});
+    let boost = json!([{"kind": "STATIC", "abilityId": "b", "effects": [{"type": "CHAR",
+        "layer": "7c", "affected": creatures,
+        "modification": {"op": "MODIFY_PT", "power": 1, "toughness": 1}}]}]);
+    let more = json!({"kind": "STATIC", "abilityId": "more", "functionsIn": ["STACK"],
+        "effects": [{"type": "RULE", "kind": "ADDITIONAL_COST_REQUIRE", "keyword": "more",
+            "optional": false, "cost": shared_cost()}]});
+    let cast = json!([{"kind": "SPELL", "abilityId": "run", "effect": [gain(1)]}, more]);
+    let use_it = json!([{"kind": "ACTIVATED", "abilityId": "go", "cost": shared_cost(),
+        "effect": [gain(1)]}]);
+    let others = [
+        permanent(use_it),
+        sized("test.live_small", 1, json!([])),
+        sized("test.live_large", 3, json!([])),
+        sized("test.live_leader", 1, boost),
+    ];
+    let mut t = Table::new(&[card(SPELL, "Instant", cast)], &others, 2);
+    t.spawn(UNIT, P1);
+    let names = [
+        "large", "large", "small", "leader", "small", "large", "small", "large", "small",
+    ];
+    for name in names {
+        t.spawn(&format!("test.live_{name}"), P1);
+    }
+    t
+}
+
+/// The usual answer, or with `last` the highest ids that a question for objects lists.
+fn pick(q: &Q, last: bool) -> R {
+    match &q.payload {
+        ChoicePayload::SelectObjectsFromZone { candidates } if last => {
+            let n = usize::try_from(q.min).unwrap();
+            let objects = candidates[candidates.len() - n..].to_vec();
+            R::SubmitObjectSelection { objects }
+        }
+        _ => usual(q),
+    }
+}
+
+/// What the rest of a payment shows, question by question, until the stack is empty again: the
+/// question with its default, the checkpoint and the hash of the state.
+fn rest_of_payment(t: &mut Table, last: bool) -> Vec<(String, String, String)> {
+    let mut seen = vec![];
+    loop {
+        let q = t.question();
+        let hash = format!("{:?}", t.live().state_hash());
+        assert!(t.live().play.no_cost_is_being_paid(), "live state at {q:?}");
+        let (default, bounds) = (&q.default_on_timeout, (q.min, q.max));
+        let shown = format!("{:?} {:?} {bounds:?} {default:?}", q.chooser, q.payload);
+        seen.push((shown, t.session().match_checkpoint(), hash));
+        if is_priority(&q) && q.chooser == P1 && t.stack().is_empty() {
+            return seen;
+        }
+        let answer = pick(&q, last);
+        t.answer(answer);
+    }
+}
+
+/// REQ-NFR-006, REQ-API-005, REQ-API-002, REQ-CORE-006, CR 601.2h, 602.2b: a match that is saved
+/// and restored at any question of a payment, or forked there, goes on like the one that wasn't:
+/// the same questions and defaults, checkpoints and hashes until the ability or spell has
+/// resolved. What the payment keeps only while it is made is never there at a question.
+#[test]
+fn req_nfr_006_payment_goes_on_after_a_restore_and_in_a_fork() {
+    for ability in [Some("go"), None] {
+        for last in [false, true] {
+            let begin = || {
+                let mut t = shared_cost_table();
+                t.act(P1, ability.map_or(SPELL, |_| UNIT), ability);
+                t
+            };
+            let mut whole = begin();
+            let life = whole.life(P1);
+            let expected = rest_of_payment(&mut whole, last);
+            assert_eq!(
+                whole.life(P1),
+                life + 1,
+                "{ability:?} was paid and resolved"
+            );
+            let asked = |(q, ..): &&(String, String, String)| q.contains("candidates");
+            assert_eq!(
+                expected.iter().filter(asked).count(),
+                3,
+                "{ability:?} {last}"
+            );
+            whole.verify_replay();
+            for at in 0..expected.len() - 1 {
+                for fork in [false, true] {
+                    let mut t = begin();
+                    // The earlier questions, answered as before.
+                    for _ in 0..at {
+                        let answer = pick(&t.question(), last);
+                        t.answer(answer);
+                    }
+                    if fork {
+                        t.id = t.fork(None);
+                    } else {
+                        into_restored(&mut t);
+                    }
+                    let rest = rest_of_payment(&mut t, last);
+                    assert_eq!(rest, expected[at..], "{ability:?} {last} {at} fork {fork}");
+                }
+            }
+        }
+    }
 }

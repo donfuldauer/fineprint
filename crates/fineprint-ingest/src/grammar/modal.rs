@@ -17,6 +17,9 @@ use pest::{Parser, iterators::Pair};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+/// Another wording of one mode, if there is one.
+type Reading<'a> = &'a dyn Fn(&String) -> Option<String>;
+
 // The tokenizer groups choose headers. Spree has no "choose" word after
 // reminder removal, so join its following bullet lines before keyword binding.
 pub(super) fn group_spree(face: &mut TokenizedFace) {
@@ -116,16 +119,50 @@ pub(super) fn compile(
         }
         return Some(nodes);
     }
-    compile_header(vocab, line, id, span, costs, header)
+    let header = super::quantity_forms::singular(&header).unwrap_or(header);
+    let again = header.clone();
+    compile_header(vocab, line, id, span, costs, header).or_else(|| {
+        // What a mode says about damage or about its amounts can have its own reading.
+        let AbilityKind::Modal { modes } = &line.kind else {
+            return None;
+        };
+        let texts: Vec<_> = modes
+            .iter()
+            .map(|mode| render_tokens(&mode.tokens, "~").to_ascii_lowercase())
+            .collect();
+        let damage = |text: &String| super::damage_forms::mark(text);
+        let amount = |text: &String| super::quantity_forms::mode_text(text);
+        let either = |text: &String| amount(text).or_else(|| damage(text));
+        let readings: [Reading<'_>; 3] = [&damage, &amount, &either];
+        let mut tried: Vec<Vec<Option<String>>> = Vec::new();
+        for reading in readings {
+            let marked: Vec<_> = texts.iter().map(reading).collect();
+            if marked.iter().all(Option::is_none) || tried.contains(&marked) {
+                continue;
+            }
+            costs.clear();
+            let read = compile_modes(vocab, line, id, span, costs, again.clone(), &marked);
+            if read.is_some() {
+                return read;
+            }
+            tried.push(marked);
+        }
+        None
+    })
 }
 
 // CR 601.2b. Conditions on which modes can be selected use the game
 // state as the spell is announced. Costs and targets are not yet paid
 // or selected, so restrict this grammar to independent state checks.
-fn choice_bounds(header: &str, modes: usize) -> Option<Value> {
+fn choice_bounds(header: &str, modes: usize, triggered: bool) -> Option<Value> {
     let pass = header.strip_prefix("choose one. if ")?;
     let (test, action) = pass.split_once(", ")?;
     let test = test.strip_suffix(" as you cast ~").unwrap_or(test);
+    // CR 603.3c. The spell has been cast, so its costs are known.
+    if triggered && matches!(test, "it was kicked" | "~ was kicked") {
+        let when = trigger::compare(json!({"MEMORY":"costPaid.kicker"}), "1 or more")?;
+        return bounds(when, action, modes);
+    }
     let condition = Core::parse(Rule::condition, test).ok()?.next()?;
     if condition.as_str() != test
         || !condition.clone().into_inner().all(|item| {
@@ -146,11 +183,25 @@ fn choice_bounds(header: &str, modes: usize) -> Option<Value> {
                 && item.as_str() == test
                 && action == "choose both instead."
                 && modes == 2)
+                // The one cost of the card, announced together with both modes.
+                || (item.as_rule() == Rule::printed_cost_test
+                    && item.as_str() == test
+                    && !triggered
+                    && action == "choose both instead."
+                    && modes == 2)
+                // CR 603.3c. The state as the ability is put onto the stack. A
+                // spell in the course of being cast could be counted wrongly.
+                || (triggered && item.as_rule() == Rule::player_test)
         })
     {
         return None;
     }
     let when = trigger::condition(condition)?;
+    bounds(when, action, modes)
+}
+
+/// The number of modes that "choose both instead" and the like allow.
+fn bounds(when: Value, action: &str, modes: usize) -> Option<Value> {
     let (min, max) = match action {
         "you may choose both instead." if modes == 2 => (1, 2),
         "choose both instead." if modes == 2 => (2, 2),
@@ -159,7 +210,9 @@ fn choice_bounds(header: &str, modes: usize) -> Option<Value> {
         "choose one or more instead." => (1, modes),
         _ => return None,
     };
-    Some(json!({"when":when,"min":min,"max":max}))
+    let mut bounds = json!({"min":min,"max":max});
+    bounds["when"] = when;
+    Some(bounds)
 }
 
 /// CR 700.2d, 700.2i. Each affordable multiset is one legal option.
@@ -260,9 +313,22 @@ fn compile_header(
     vocab: &RulesVocabulary,
     line: &TokenizedAbility,
     id: &str,
+    span: (u32, u32),
+    costs: &mut BTreeMap<String, CostAST>,
+    header: String,
+) -> Option<Vec<AbilityAST>> {
+    compile_modes(vocab, line, id, span, costs, header, &[])
+}
+
+/// `other` has another text for some of the modes.
+fn compile_modes(
+    vocab: &RulesVocabulary,
+    line: &TokenizedAbility,
+    id: &str,
     mut span: (u32, u32),
     costs: &mut BTreeMap<String, CostAST>,
     header: String,
+    other: &[Option<String>],
 ) -> Option<Vec<AbilityAST>> {
     let AbilityKind::Modal { modes } = &line.kind else {
         return None;
@@ -292,7 +358,24 @@ fn compile_header(
         }
         (if up_to.is_some() { 0 } else { max }, max)
     } else if header.starts_with("choose one. if ") {
-        conditional = Some(choice_bounds(&header, modes.len())?);
+        conditional = Some(choice_bounds(&header, modes.len(), false)?);
+        (1, 1)
+    } else if let Some((event, rest)) = header.split_once(", choose one. if ") {
+        // CR 700.2b. The event is read as for "choose one —".
+        let plain = format!("{event}, choose one —");
+        let mut fields = Core::parse(Rule::mode_header, &plain)
+            .ok()?
+            .next()?
+            .into_inner();
+        let beginning = fields.next()?;
+        if beginning.as_rule() != Rule::trigger {
+            return None;
+        }
+        immediate = trigger::immediate_subject(&beginning);
+        trigger::apply(beginning, &mut envelope)?;
+        targets.event = true;
+        let bounds = format!("choose one. if {rest}");
+        conditional = Some(choice_bounds(&bounds, modes.len(), true)?);
         (1, 1)
     } else if spree {
         (1, modes.len())
@@ -350,7 +433,10 @@ fn compile_header(
     let mut full_text = header;
     let mut mode_costs = BTreeMap::new();
     for (i, mode) in modes.iter().enumerate() {
-        let text = render_tokens(&mode.tokens, "~").to_ascii_lowercase();
+        let text = match other.get(i) {
+            Some(Some(text)) => text.clone(),
+            _ => render_tokens(&mode.tokens, "~").to_ascii_lowercase(),
+        };
         full_text.push(' ');
         full_text.push_str(&text);
         let mut parts = Core::parse(Rule::mode_body, &text)
@@ -431,16 +517,22 @@ pub(super) fn chapters(
         return None;
     }
     let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
-    let body = Core::parse(Rule::mode_body, &text)
-        .ok()?
-        .next()?
-        .into_inner()
-        .next()?;
-    if body.as_rule() != Rule::instructions {
-        return None;
-    }
-    let mut targets = Targets::default();
-    let effect = targets.sequence(vocab, body)?;
+    let read = |text: &str| {
+        let body = Core::parse(Rule::mode_body, text)
+            .ok()?
+            .next()?
+            .into_inner()
+            .next()?;
+        if body.as_rule() != Rule::instructions {
+            return None;
+        }
+        let mut targets = Targets::default();
+        let effect = targets.sequence(vocab, body)?;
+        Some((effect, targets))
+    };
+    let (effect, targets) = read(&text)
+        .or_else(|| read(&super::damage_forms::mark(&text)?))
+        .or_else(|| read(&super::quantity_forms::mode_text(&text)?))?;
     let mut seen = std::collections::BTreeSet::new();
     chapters
         .iter()

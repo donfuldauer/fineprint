@@ -77,6 +77,7 @@ func _ready() -> void:
 	hud.emote_requested.connect(_emote)
 	hud.rematch_requested.connect(rematch)
 	hud.leave_requested.connect(leave)
+	hud.replay_requested.connect(_save_replay)
 	stage.quality_changed.connect(_follow_quality)
 	get_viewport().size_changed.connect(_fit)
 	_follow_quality()
@@ -108,8 +109,10 @@ func _exit_tree() -> void:
 func _boot() -> void:
 	Sound.scene("menu")
 	loading.tell("Shuffling the showcase decks")
-	# A picture first, because the next step takes a moment.
-	await get_tree().process_frame
+	# A picture first, because the next step takes a moment. The splash window of the system covers this one
+	# until the loading screen has really been drawn.
+	for i in 2: await PrintedTexture.drawn()
+	LumenHost.hide_splash()
 	loading.tell("Waking the rules engine")
 	_showcase = Collection.new()
 	await _showcase.open_showcase(self)
@@ -241,7 +244,11 @@ func _apply_settings() -> void:
 	if match_flow == null: return
 	match_flow.table.timeline.speed = s.speed
 	match_flow.auto_pass = s.auto_pass
-	collection.host.preferences({"autoPass": s.auto_pass, "autoTap": s.auto_tap})
+	collection.host.preferences(_preferences())
+
+func _preferences() -> Dictionary:
+	var s := save.settings
+	return {"autoPass": s.auto_pass, "autoTap": s.auto_tap, "orderGraveyard": s.order_graveyard, "stopOwnSpell": s.stop_own_spell, "stopEndStep": s.stop_end_step}
 
 func _set_auto_pass(on: bool) -> void:
 	var next: UiTypes.Settings = save.settings.duplicate()
@@ -293,13 +300,21 @@ func start(setup: UiTypes.MatchSetup) -> void:
 	state.pack = collection.pack
 	state.loadout = save.loadout
 	var host := collection.host
+	if (collection.pack.decks_for(setup.format).decks as Array).is_empty():
+		_uncover()
+		if not menus.visible: menus.show_screen("play", _menu_state())
+		return menus.error("Build a deck for this format first.")
 	var choices := PackedInt32Array()
 	for s in setup.seats: choices.append(s.deck)
+	var working := [true]
+	get_tree().create_timer(MatchFlow.PATIENCE, true, false, true).timeout.connect(func() -> void: if working[0] and turn == _starts and menus.visible: menus.busy(true))
 	var reply: LumenReply = await host.wait(host.create({
 		"format": setup.format, "seed": setup.seed, "decks": collection.pack.seat_decks(setup.format, choices),
 		"seats": setup.seats.map(func(s: UiTypes.SeatSetup) -> Dictionary: return {"human": s.human, "difficulty": s.difficulty}),
-		"preferences": {"autoPass": save.settings.auto_pass, "autoTap": save.settings.auto_tap}}))
+		"preferences": _preferences()}))
+	working[0] = false
 	if turn != _starts: return
+	menus.busy(false)
 	if not reply.ok():
 		_uncover()
 		if not menus.visible: menus.show_screen("play", _menu_state())
@@ -357,7 +372,9 @@ func _open_table(state: MatchState, host: LumenHost, first: Dictionary) -> void:
 	flow.announced.connect(world.react)
 	flow.tension_changed.connect(Sound.intensity)
 	flow.finished.connect(_on_finished)
-	if options.has("watch"): flow.reported.connect(func(line: String) -> void: print(line))
+	if options.has("watch"): flow.reported.connect(func(line: String) -> void:
+		print(line)
+		if options.text("quit").begins_with("turn") and line.begins_with("Turn %d:" % options.text("quit").trim_prefix("turn").to_int()): quit())
 	flow.setup(state, host, hud, vfx, _seat_point)
 	input.match_flow = flow
 	hud.game_over(null)
@@ -400,6 +417,30 @@ func leave() -> void:
 	Sound.scene("menu")
 	Sound.intensity(0)
 	menus.show_screen("home", _menu_state())
+
+## Only after the match, because the log holds every hidden card (REQ-CORE-004).
+func _save_replay() -> void:
+	if match_flow == null or not match_flow.state.over: return
+	var flow := match_flow
+	var reply: LumenReply = await collection.host.wait(collection.host.replay())
+	if flow != match_flow: return
+	if not reply.ok(): return hud.toast(reply.error, "error")
+	var bytes: PackedByteArray = reply.value
+	var dialog := FileDialog.new()
+	dialog.use_native_dialog = true
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	dialog.filters = PackedStringArray(["*.fpreplay ; Replays"])
+	dialog.current_file = "lumen-match.fpreplay"
+	dialog.title = "Save replay"
+	add_child(dialog)
+	dialog.file_selected.connect(func(path: String) -> void:
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		var done := file != null and file.store_buffer(bytes)
+		if file: file.close()
+		hud.toast("Replay saved." if done else "The replay could not be saved there.", "info" if done else "error"))
+	dialog.visibility_changed.connect(func() -> void: if not dialog.visible: dialog.queue_free.call_deferred())
+	dialog.popup_centered_ratio(0.7)
 
 func rematch() -> void:
 	if match_flow == null: return

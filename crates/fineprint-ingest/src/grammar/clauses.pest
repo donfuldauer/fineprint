@@ -1,0 +1,101 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// Whole-clause shapes whose sentences share one antecedent, amount or choice. Each rule covers
+// its complete text up to a sentence boundary. A longer clause falls back to the general rules.
+clause_end = _{ &("." | ", then " | EOI) }
+extra_effect = _{ compound_effect | counter_mixed | tiered_removal | rescaled_damage | exile_marked | energy_sweep | energy_burn | graded_look | three_ways | hand_exchange | hand_bottom | field_and_yard | name_purge | name_search | total_return | color_priced | strip_destroy | land_exchange | shield_spells | shared_ward | colored_target | small_target | return_either | gain_draw_discard | spare_airbend | hand_only_casting | attacker_exile | power_draw | target_yards | colored_sacrifice | burn_opposition | further_effect | wider_effect | library_form }
+
+// CR 113.9, 115.5, 405.4. Spells of given kinds and triggered abilities in one target.
+stack_sort = @{ !(("or" | "and" | "triggered" | "activated") ~ !ASCII_ALPHA) ~ ASCII_ALPHA+ }
+counter_mixed = { "counter target " ~ (
+      ("triggered ability or " ~ stack_sort ~ " spell")
+    | (stack_sort ~ " spell" ~ (", " ~ stack_sort ~ " spell"){0,3} ~ (", or " | " or ") ~ "triggered ability")
+    | (stack_sort ~ (", " ~ stack_sort){1,4} ~ ", or " ~ stack_sort ~ " spell")
+) ~ clause_end }
+
+// CR 608.2c. The second limit replaces the first for the same target.
+tiered_removal = { "destroy target " ~ permanent ~ " if it has mana value " ~ number ~ " or less. destroy that " ~ permanent ~ " if it has mana value " ~ number ~ " or less instead if " ~ condition ~ clause_end }
+rescaled_damage = { rescaled_first ~ ". if " ~ condition ~ ", instead " ~ ("it" | "~") ~ " deals " ~ number ~ " damage to that " ~ permanent ~ (" and you " ~ rescaled_rider)? ~ clause_end }
+rescaled_first = { "~ deals " ~ number ~ " damage to target " ~ permanent ~ (" or " ~ permanent)? }
+rescaled_rider = { library_action | "gain " ~ number ~ " life" | "draw " ~ quantity ~ " card" ~ "s"? }
+exile_marked = { "if a " ~ ("creature" | "permanent") ~ " dealt damage by ~ would die this turn, exile it instead" ~ clause_end }
+
+// CR 107.14. The chosen amount is paid once and measured by the rest of the clause.
+energy_gain = { counter_symbols | number ~ " {e}" }
+energy_kinds = { permanent ~ ((", " ~ !"and " ~ permanent){0,4} ~ (", and " | " and ") ~ permanent)? }
+energy_sweep = { "you get " ~ energy_gain ~ ", then you may pay any amount of {e}. destroy each " ~ energy_kinds ~ " with mana value less than or equal to the amount of {e} paid this way" ~ clause_end }
+energy_burn = { "choose target " ~ permanent ~ (" or " ~ permanent)? ~ ". you get " ~ energy_gain ~ ", then you may pay any amount of {e}. ~ deals that much damage to that " ~ permanent ~ clause_end }
+
+// The condition is tested after looking, before the first card moves.
+look_order = { "on the bottom of your library in " ~ ("any" | "a random") ~ " order" }
+look_count = { number ~ " cards of your library" ~ (", where x is " ~ value_of)? }
+graded_look = { "look at the top " ~ look_count ~ ". put " ~ number ~ " of " ~ ("them" | "those cards") ~ " into your hand" ~ (
+      (" and the rest " ~ look_order ~ ". if " ~ condition ~ ", instead put " ~ number ~ " of them into your hand and the rest " ~ look_order)
+    | (". if " ~ condition ~ ", put " ~ number ~ " of " ~ ("them" | "those cards") ~ " into your hand instead. put the rest " ~ look_order)
+) ~ clause_end }
+three_ways = { "look at the top three cards of your library. put one of them into your hand, put one of them on the bottom of your library, and exile one of them. you may play the exiled card " ~ ("this turn" | "until end of turn") ~ clause_end }
+hand_exchange = { "exile all " ~ "the "? ~ "cards from your hand, then draw that many cards. until the end of your next turn, you may play cards exiled this way" ~ clause_end }
+hand_bottom = { "put any number of cards from your hand on the bottom of your library, then draw that many cards" ~ (" plus " ~ number)? ~ clause_end }
+
+field_and_yard = { "target opponent exiles " ~ ("a " | "an ") ~ permanent ~ " they control and their graveyard" ~ clause_end }
+name_purge = { "exile a card from an opponent's graveyard. then search its owner's graveyard, hand, and library for any number of cards with that name and exile them. that player shuffles, then draws a card for each card exiled from their hand this way" ~ clause_end }
+name_search = { "choose target card in a graveyard other than a basic land card. search its owner's graveyard, hand, and library for any number of cards with " ~ ("the same name as that card" | "that name") ~ " and exile them. then that player shuffles" ~ clause_end }
+total_return = { "return up to two " ~ spell_kind ~ " cards with total mana value " ~ number ~ " or less from your graveyard to the battlefield" ~ clause_end }
+
+// CR 106.1a, 601.2h.
+color_priced = { ("exile " | "destroy ") ~ object ~ " if its mana value is less than or equal to the number of colors of mana spent to cast ~" ~ clause_end }
+strip_destroy = { "each " ~ filtered_group ~ " loses all abilities until end of turn. destroy those creatures" ~ clause_end }
+land_exchange = { "sacrifice any number of lands. search your library for up to that many land cards, put " ~ ("them" | "those cards") ~ " onto the battlefield tapped, then shuffle" ~ clause_end }
+
+shield_spells = { "spells you control can't be countered this turn" ~ clause_end }
+shared_ward = { "you and permanents you control gain hexproof from " ~ color ~ (" and from " ~ color){0,4} ~ " until end of turn" ~ clause_end }
+
+colored_target = { ("destroy " | "exile ") ~ "target " ~ permanent ~ (" or " ~ permanent)? ~ " that's " ~ color ~ (" or " ~ color){0,3} ~ clause_end }
+small_target = { ("destroy " | "exile ") ~ "target creature with power or toughness " ~ number ~ " or less" ~ clause_end }
+return_either = { "return target spell or " ~ qualified ~ (" an opponent controls" | " you don't control")? ~ " to its owner's hand" ~ clause_end }
+gain_draw_discard = { "you gain " ~ number ~ " life, draw " ~ quantity ~ " card" ~ "s"? ~ ", then discard " ~ quantity ~ " card" ~ "s"? ~ clause_end }
+spare_airbend = { "choose up to one target creature, then airbend " ~ ("all other creatures" | "each other creature") ~ clause_end }
+hand_only_casting = { "until your next turn, " ~ ("your opponents can't cast spells from anywhere other than their hands" | "each opponent can't cast spells from anywhere other than their hand") ~ clause_end }
+attacker_exile = { "exile all attacking creatures target player controls. that player may search their library for that many basic land cards, put " ~ ("those cards" | "them") ~ " onto the battlefield tapped, then shuffle" ~ clause_end }
+power_draw = { ("target player" | "target opponent") ~ " draws 2ˣ cards" ~ clause_end }
+target_yards = { "exile any number of target players' graveyards" ~ clause_end }
+colored_sacrifice = { "each player sacrifices all " ~ ("permanents they control that are one or more colors" | "colored permanents they control") ~ clause_end }
+burn_opposition = { "~ deals " ~ number ~ " damage to each opponent and each " ~ permanent ~ (" and " ~ permanent)? ~ " they control" ~ clause_end }
+
+// A second paragraph about the one creature that the first paragraph targeted.
+same_creature_sequel = { SOI ~ "if " ~ condition ~ ", that creature " ~ grants ~ " " ~ duration ~ "."? ~ EOI }
+
+// The same about the creatures that the first paragraph tapped.
+same_group_sequel = { SOI ~ "if " ~ condition ~ ", those creatures don't untap during their controllers' next untap steps" ~ "."? ~ EOI }
+
+// Conditions that read one public fact.
+extra_condition = _{ group_condition | compound_condition | further_condition | printed_cost_test | yard_pair_test | opponent_color_test | other_origin_test }
+printed_cost_test = { "~'s additional cost was paid" }
+yard_pair_test = { "there is " ~ ("a " | "an ") ~ spell_kind ~ " card and " ~ ("a " | "an ") ~ spell_kind ~ " card in your graveyard" }
+opponent_color_test = { "an opponent has cast " ~ ("a " | "an ") ~ color ~ (" or " ~ color){0,3} ~ " spell this turn" }
+other_origin_test = { "~ wasn't cast from your hand" }
+
+// Static abilities.
+extra_static = _{ land_of_choice | named_land_grant | ordinal_flyer | priced_history | priced_offturn | price_floor | sorcery_only | group_ward | yard_type_discount | further_static | wider_static }
+land_of_choice = { "~ is the chosen type" ~ !" in addition" }
+named_land_grant = { "lands with the chosen name have " ~ quoted_grant }
+ordinal_flyer = { "the first " ~ spell_kind ~ " spell with " ~ static_keyword ~ " you cast during each of your turns costs {" ~ integer ~ "} less to cast" }
+priced_history = { "each spell a player casts costs {" ~ integer ~ "} more to cast for each other spell that player has cast this turn" }
+priced_offturn = { "each spell costs {" ~ integer ~ "} more to cast except during its controller's turn" }
+price_floor = { "as long as ~ is untapped, each spell that would cost less than " ~ number ~ " mana to cast costs " ~ number ~ " mana to cast" }
+sorcery_only = { ("each opponent" | "your opponents") ~ " can cast spells only any time they could cast a sorcery" }
+group_ward = { "as long as ~ has " ~ ("a " | "an ") ~ kind ~ " counter on " ~ ("it" | "him" | "her") ~ ", you and other " ~ qualified ~ " you control have hexproof" }
+yard_type_discount = { "~ costs {" ~ integer ~ "} less to cast for each card type among cards in your graveyard" }
+
+// Replacement effects.
+extra_replacement = _{ whole_draw | whole_roll | land_type_entry | early_entry | named_copy | cast_loyalty | color_exile | further_replacement }
+whole_draw = { "as long as you have " ~ guard_amount ~ " card" ~ "s"? ~ " in hand, if you would draw one or more cards, you draw that many cards plus " ~ number ~ " instead" }
+// CR 614.1a. One change of the whole roll.
+whole_roll = { "if you would roll one or more dice, instead roll that many dice plus " ~ number ~ " and ignore the " ~ ("lowest roll" | number ~ " lowest rolls") }
+land_type_entry = { "as ~ enters, choose a basic land type" ~ (". then you may pay " ~ number ~ " life. if you don't, it enters tapped")? }
+early_entry = { "~ enters tapped unless it's your first, second, or third turn of the game" }
+named_copy = { "you may have ~ enter as a copy of any " ~ spell_kind ~ " card in a graveyard, except " ~ ("his" | "her" | "its") ~ " name is ~ and " ~ ("he's" | "she's" | "it's") ~ " a " ~ token_copy_stats ~ " " ~ copy_types ~ " in addition to " ~ ("his" | "her" | "its") ~ " other types. when you do, exile that card" }
+cast_loyalty = { "~ enters with an additional " ~ kind ~ " counter on " ~ ("it" | "him" | "her") ~ " for each " ~ stack_sort ~ (" and " ~ stack_sort)? ~ " spell you've cast this turn" }
+color_exile = { "if a " ~ color ~ (" or " ~ color){0,3} ~ " permanent, spell, or card not on the battlefield would be put into a graveyard, exile it instead" }

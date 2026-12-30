@@ -4,10 +4,10 @@
 
 import {
   RulesEngine, choiceAdvice, demoStack,
-  type Answer, type GameOver, type Integer, type PendingChoice,
+  type Answer, type CardView, type GameOver, type Integer, type ManaCost, type PendingChoice, type View,
 } from "@fineprint/wasm";
 import { Bot } from "./bot";
-import type { DomainEvent, Frame, HostApi, MatchRequest, Preferences } from "./protocol";
+import type { CardGaps, DeckCheck, DeckIssue, DomainEvent, Frame, HostApi, MatchRequest, PaymentPreview, Preferences, Verdict } from "./protocol";
 
 const seatId = (n: Integer) => "PLAYER_" + n;
 /** Events worth a moment on stage. Anything else is folded into the next one. */
@@ -16,8 +16,77 @@ const VISIBLE = new Set([
   "BlockDeclaredEvent", "DamageDealtEvent", "LifeChangedEvent", "CountersChangedEvent", "TriggerPutOnStackEvent",
   "TriggerRemovedEvent", "TransformEvent", "ControlChangedEvent", "AttachmentChangedEvent", "CardsDrawnEvent",
   "PlayerLeftGameEvent", "CardRevealedEvent", "MergeEvent", "MeldEvent", "FaceDownRevealedEvent", "ShortcutAppliedEvent",
+  "DieRolledEvent", "CoinFlippedEvent", "VoteCastEvent",
 ]);
 const LIMIT = 100_000;
+/** Rounds of passes in a proposal. The engine drops those that the turn has no use for. */
+const ROUNDS = 16;
+const LONGEST_PROPOSAL = 256;
+const MANA: Record<string, keyof ManaCost> = {
+  W: "white", U: "blue", B: "black", R: "red", G: "green", C: "colorless", S: "snow",
+};
+
+/** The mana part of a locked cost, or null when it has none or holds a symbol that has no fixed price. */
+export function manaPart(lockedTotal: string): ManaCost | null {
+  const cost: ManaCost = {};
+  let sum = 0;
+  for (const [, symbol] of lockedTotal.matchAll(/\{([^{}]*)\}/g)) {
+    const key = /^\d{1,6}$/.test(symbol) ? "generic" : Object.hasOwn(MANA, symbol) ? MANA[symbol] : null;
+    if (!key) return null;
+    const n = key === "generic" ? Number(symbol) : 1;
+    cost[key] = Number(cost[key] ?? 0) + n;
+    sum += n;
+  }
+  return sum ? cost : null;
+}
+/** Missing keys take their defaults. */
+const complete = (p: Partial<Preferences>): Preferences => ({
+  autoPass: p.autoPass ?? true, autoTap: p.autoTap ?? true, orderGraveyard: p.orderGraveyard ?? false,
+  stopOwnSpell: p.stopOwnSpell ?? false, stopEndStep: p.stopEndStep ?? false,
+});
+/** Every mode list in a part of a card definition, as the ids of its modes. */
+function modeLists(value: unknown, into: string[][] = []): string[][] {
+  if (Array.isArray(value)) for (const v of value) modeLists(v, into);
+  else if (value && typeof value === "object") {
+    const { modes } = value as { modes?: unknown };
+    if (Array.isArray(modes) && modes.length && modes.every((m) => typeof m?.id === "string")) into.push(modes.map((m) => m.id));
+    for (const v of Object.values(value)) modeLists(v, into);
+  }
+  return into;
+}
+/** The first part of a definition with this id. */
+function partOf(value: unknown, id: string): unknown {
+  if (!value || typeof value !== "object") return null;
+  if (!Array.isArray(value) && (value as { id?: unknown }).id === id) return value;
+  for (const v of Object.values(value)) {
+    const found = partOf(v, id);
+    if (found) return found;
+  }
+  return null;
+}
+/** Where the chosen modes stand in their list. Mode ids are opaque, and only unique within one list. */
+export function modePlaces(definition: unknown, abilityId: string | null, chosen: readonly string[]): [number, number][] {
+  const lists = modeLists((abilityId === null ? null : partOf(definition, abilityId)) ?? definition)
+    .filter((ids) => chosen.every((id) => ids.includes(id)));
+  return lists.length === 1 ? chosen.map((id) => [lists[0].indexOf(id), lists[0].length]) : [];
+}
+/** Ids of every object the view names. */
+function named(value: unknown, into = new Set<string>()): Set<string> {
+  if (Array.isArray(value)) for (const v of value) named(v, into);
+  else if (value && typeof value === "object") {
+    const { objectId, cardDefId } = value as Record<string, unknown>;
+    if (typeof objectId === "string") { if (cardDefId) into.add(objectId); }
+    else for (const v of Object.values(value)) named(v, into);
+  }
+  return into;
+}
+/** A player's mana in a form that can be compared. */
+const poolOf = (view: View, seat: string) => JSON.stringify(
+  (view.players.find((p) => p.playerId === seat)?.manaPool ?? []).filter((m) => Number(m.amount) > 0)
+    .map((m) => [m.color, String(m.amount), [...(m.restrictions ?? [])].sort()]).map((m) => JSON.stringify(m)).sort(),
+);
+/** What must be as before for a take-back to count. */
+interface Before { stack: number; hand: number; pool: string }
 
 /** Trusted in-process match host (REQ-NET-001). Runs inside a worker, also in Node for tests. */
 export class MatchHost implements HostApi {
@@ -27,13 +96,13 @@ export class MatchHost implements HostApi {
   private bots = new Map<Integer, Bot>();
   private humans = new Set<Integer>();
   private viewer: Integer | null = null;
-  private prefs: Preferences = { autoPass: true, autoTap: true };
+  private prefs: Preferences = complete({});
   private seed = 0n;
   private seq = 0;
   private decisions = 0;
   private over: GameOver | null = null;
   private pending: PendingChoice | null = null;
-  private casting: { object: string; chooser: Integer } | null = null;
+  private casting: { object: string; chooser: Integer; before: Before } | null = null;
   /** Several people share this device, for the whole match. */
   private shared = false;
   private events: DomainEvent[] = [];
@@ -52,13 +121,21 @@ export class MatchHost implements HostApi {
     return { formats: engine.getFormats().map((f) => ({ id: f.formatId, min: f.players.min, max: f.players.max })) };
   }
 
-  checkDeck(format: string, deck: MatchRequest["decks"][number]) {
+  checkDeck(format: string, deck: MatchRequest["decks"][number]): DeckCheck {
     const engine = this.need();
     const preset = engine.getFormats().find((f) => f.formatId === format);
     if (!preset) throw new Error("Choose an available format.");
     const result = engine.validateDeck(deck, { ...preset, banlistRef: null });
-    const message = (issue: Record<string, unknown>) => String(issue.message ?? issue.code);
-    return { valid: result.valid, errors: result.errors.map(message), warnings: result.warnings.map(message) };
+    const errors = result.errors as unknown as DeckIssue[], warnings = result.warnings as unknown as DeckIssue[];
+    const ids = new Set([...deck.main, ...deck.sideboard].map((e) => e.cardDefId));
+    for (const id of deck.commandZone ?? []) ids.add(id);
+    for (const issue of [...errors, ...warnings]) if (issue.cardDefId) ids.add(issue.cardDefId);
+    const gaps: Record<string, CardGaps> = {};
+    for (const id of ids) for (const row of engine.getCardSupportReport({ cardDefId: id })) {
+      if (row.cardDefId !== id || (row.status !== "UNSUPPORTED" && row.status !== "PARTIAL")) continue;
+      gaps[id] = { status: row.status, knownGaps: row.knownGaps, residue: row.residue, faults: row.faults };
+    }
+    return { valid: result.valid, errors, warnings, gaps };
   }
 
   valid(format: string, decks: MatchRequest["decks"]): boolean {
@@ -86,7 +163,7 @@ export class MatchHost implements HostApi {
     this.session = engine.createMatch({ format, decks: request.decks, startingPlayer: null }, request.seed);
     this.players = engine.getPlayers(this.session);
     this.seed = request.seed;
-    this.prefs = request.preferences;
+    this.prefs = complete(request.preferences);
     this.bots.clear();
     this.humans.clear();
     this.players.forEach((p, i) => {
@@ -162,13 +239,20 @@ export class MatchHost implements HostApi {
       return { submitAttackers: { attacks: [] } };
     if (q.choiceType === "DECLARE_BLOCKERS" && !q.payload.blockers.some(([, a]) => a.length))
       return { submitBlockers: { blocks: [] } };
+    // The order in a graveyard rarely matters, so it is only asked for on request.
+    if (q.choiceType === "ORDER_CARDS" && !this.prefs.orderGraveyard
+      && q.payload.destinations.length === 1 && q.payload.destinations[0] === "Graveyard") return q.defaultOnTimeout;
     if (q.choiceType !== "PRIORITY_ACTION" || !this.prefs.autoPass || !q.payload.canPass) return null;
     const engine = this.need();
-    const window = choiceAdvice(engine, this.session, q.chooser, q.requestId).passWindow;
-    if (window === "empty" || window === "mana") return "passPriority";
     const view = engine.getPlayerView(this.session, q.chooser);
     const me = seatId(q.chooser);
+    // Passing would lose the mana the player just made.
+    if (view.players.find((p) => p.playerId === me)?.manaPool.some((m) => m.amount > 0)) return null;
     const top = view.zones.stack[0];
+    if (this.prefs.stopOwnSpell && top?.controllerId === me) return null;
+    if (this.prefs.stopEndStep && view.turnInfo.step === "END") return null;
+    const window = choiceAdvice(engine, this.session, q.chooser, q.requestId).passWindow;
+    if (window === "empty" || window === "mana") return "passPriority";
     // Let my own spell resolve. Anything of an opponent is worth a pause.
     if (top) return top.controllerId === me ? "passPriority" : null;
     const { step, phase, activePlayerId } = view.turnInfo;
@@ -194,9 +278,10 @@ export class MatchHost implements HostApi {
   answer(response: Answer): Frame {
     const q = this.pending;
     if (!q || !this.isHuman(q) || q.chooser !== this.viewer) throw new Error("No decision is waiting for you.");
+    const cast = typeof response === "object" && "initiateCast" in response ? response.initiateCast : null;
+    const before = cast && this.position(q.chooser);
     this.submit(q, response);
-    if (typeof response === "object" && "initiateCast" in response && this.pending)
-      this.casting = { object: "OBJ_" + response.initiateCast.object, chooser: q.chooser };
+    if (cast && before && this.pending) this.casting = { object: "OBJ_" + cast.object, chooser: q.chooser, before };
     this.settlePayment(q.chooser);
     return this.frame();
   }
@@ -214,17 +299,24 @@ export class MatchHost implements HostApi {
     }
   }
 
+  private position(chooser: Integer): Before {
+    const view = this.need().getPlayerView(this.session, chooser), seat = seatId(chooser);
+    return { stack: view.zones.stack.length, hand: view.zones.hands[seat]?.length ?? 0, pool: poolOf(view, seat) };
+  }
+
   /**
    * Takes back an announced spell (CR 734.1). The engine rolls back at the payment step, so
    * open questions are answered with anything legal first. Nothing of the detour is shown.
+   * If the position is not as before, the frame says so and shows everything that happened.
    */
   cancel(): Frame {
-    const chooser = this.casting?.chooser;
-    if (chooser === undefined) throw new Error("Nothing to cancel.");
+    if (!this.casting) throw new Error("Nothing to cancel.");
+    const { chooser, before } = this.casting;
     const shown = this.events.length, open = this.public.length;
     for (let i = 0; i < 12; i++) {
       const q = this.pending;
-      if (!q || q.chooser !== chooser) break;
+      // With priority there is nothing left to roll back, and the default would pass.
+      if (!q || q.chooser !== chooser || q.choiceType === "PRIORITY_ACTION") break;
       if (q.choiceType === "PAY_MANA_AND_COSTS" && q.payload.cancellable) {
         this.submit(q, "cancelAndRollback");
         break;
@@ -240,11 +332,35 @@ export class MatchHost implements HostApi {
           return false;
         }
       });
-      if (!ok) throw new Error("This spell can no longer be taken back.");
+      if (!ok) break;
     }
+    const now = this.position(chooser), q = this.pending;
+    const back = now.stack === before.stack && now.hand === before.hand
+      && ((q?.choiceType === "PRIORITY_ACTION" && q.chooser === chooser) || now.pool === before.pool);
+    if (!back) return { ...this.frame(), notCancelled: true };
     this.events.length = shown;
     this.public.length = open;
     this.casting = null;
+    return this.frame();
+  }
+
+  /** Only in the player's own turn with an empty stack, so that nobody gives up a turn or an answer by it. */
+  private canPassTurn(q: PendingChoice, view: View) {
+    return q.choiceType === "PRIORITY_ACTION" && q.payload.canPass && q.payload.canProposeShortcut
+      && view.turnInfo.activePlayerId === seatId(q.chooser) && !view.zones.stack.length;
+  }
+  passTurn(): Frame {
+    const q = this.pending, engine = this.need();
+    if (!q || !this.isHuman(q) || q.chooser !== this.viewer) throw new Error("No decision is waiting for you.");
+    const view = engine.getPlayerView(this.session, q.chooser);
+    if (!this.canPassTurn(q, view)) throw new Error("The rest of the turn can't be passed now.");
+    const seats = view.players.filter((p) => p.inGame).map((p) => p.playerId), at = seats.indexOf(seatId(q.chooser));
+    const round = [...seats.slice(at), ...seats.slice(0, at)].map((seat) => BigInt(seat.replace("PLAYER_", "")));
+    const rounds = Math.min(ROUNDS, Math.floor(LONGEST_PROPOSAL / round.length));
+    const sequence = Array.from({ length: rounds }, () => round).flat().map((player) => ({ player, response: "passPriority" as const }));
+    const step = engine.proposeShortcut(this.session, q.chooser, { sequence, until: "END_OF_TURN" });
+    this.decisions++;
+    this.accept(step.pending, step.gameOver);
     return this.frame();
   }
 
@@ -265,16 +381,86 @@ export class MatchHost implements HostApi {
     return this.frame();
   }
 
-  legal(response: Answer): boolean {
+  legal(response: Answer): Verdict {
     const q = this.pending;
-    if (!q || q.chooser !== this.viewer) return false;
-    return this.need().explainLegality(this.session, q.chooser, { requestId: q.requestId, response }).legal;
+    if (!q || q.chooser !== this.viewer) return { legal: false, failures: [], redacted: false, invalidChoice: false };
+    const { legal, failures, redacted, invalidChoice } =
+      this.need().explainLegality(this.session, q.chooser, { requestId: q.requestId, response });
+    return { legal, failures, redacted, invalidChoice };
   }
-  preferences(p: Preferences) {
-    this.prefs = p;
+  preferences(p: Partial<Preferences>) {
+    this.prefs = complete(p);
   }
   replay() {
     return this.need().exportReplayLog(this.session);
+  }
+
+  /**
+   * The library cards a decision lets its chooser look at (REQ-CORE-004). Only candidates of this
+   * request count, never a hand or a face-down card. For an order, the chooser must know the card already.
+   */
+  private revealed(q: PendingChoice, view: View): Record<string, CardView> {
+    const out: Record<string, CardView> = {};
+    const ids = q.choiceType === "SELECT_OBJECTS_FROM_ZONE" ? q.payload.candidates
+      : q.choiceType === "ORDER_CARDS" ? q.payload.cards : null;
+    if (!ids?.length) return out;
+    const known = named(view.zones);
+    const wanted = ids.map((n) => "OBJ_" + n).filter((id) => !known.has(id));
+    if (!wanted.length) return out;
+    const { libraries } = this.need().getOmniscientState(this.session).zones;
+    const cards = new Map<string, { card: CardView; owner: string }>();
+    for (const [owner, list] of Object.entries(libraries)) if (Array.isArray(list)) for (const card of list) cards.set(card.objectId, { card, owner });
+    const copies = new Map<string, string[]>();
+    for (const id of wanted) {
+      const found = cards.get(id);
+      if (!found || found.card.status?.faceDown !== false) continue;
+      if (q.choiceType === "ORDER_CARDS") {
+        const { owner } = found;
+        if (!copies.has(owner)) {
+          const list = view.zones.libraries[owner]?.knownContents;
+          copies.set(owner, Array.isArray(list) ? [...list] : []);
+        }
+        const left = copies.get(owner)!, at = left.indexOf(found.card.cardDefId ?? "");
+        if (at < 0) continue;
+        left.splice(at, 1);
+      }
+      out[id] = found.card;
+    }
+    return out;
+  }
+  /** What the view tells about chosen modes, as places in the lists of their cards. */
+  private modes(view: View, stack: ReturnType<typeof demoStack>): Record<string, [number, number][]> {
+    const out: Record<string, [number, number][]> = {};
+    view.zones.stack.forEach((entry, i) => {
+      const told = entry.announcement;
+      if (!told?.modes.length) return;
+      const source = stack[i]?.source;
+      const card = entry.cardDefId ?? [...view.zones.battlefield, ...view.zones.command, ...view.zones.exile, ...Object.values(view.zones.graveyards).flat()]
+        .find((c) => c.objectId === source)?.cardDefId;
+      const places = card ? modePlaces(this.need().getCardDefinition(card), told.abilityId, told.modes) : [];
+      if (places.length) out[entry.objectId] = places;
+    });
+    return out;
+  }
+  /** Taps that pay the cost in one click. Only shown: the player decides (REQ-CAST-001). */
+  private preview(q: PendingChoice): PaymentPreview | null {
+    if (q.choiceType !== "PAY_MANA_AND_COSTS") return null;
+    const cost = manaPart(q.payload.lockedTotal);
+    if (!cost) return null;
+    try {
+      const engine = this.need();
+      for (const { activations } of engine.previewAutoTap(this.session, q.chooser, cost)) {
+        if (!activations.length) continue;
+        const answer: Answer = {
+          payCosts: { auto_pay: q.payload.autoPay, methods: [], mana_abilities: activations.map((a) => [a.source, a.abilityId]) },
+        };
+        if (engine.explainLegality(this.session, q.chooser, { requestId: q.requestId, response: answer }).legal)
+          return { answer, sources: [...new Set(activations.map((a) => "OBJ_" + a.source))] };
+      }
+    } catch {
+      // Without a plan the player pays by hand.
+    }
+    return null;
   }
 
   private frame(): Frame {
@@ -293,19 +479,29 @@ export class MatchHost implements HostApi {
     const events = this.shared && this.viewer === null ? this.public : this.events;
     this.events = [];
     this.public = [];
+    const view = engine.getPlayerView(this.session, this.audience());
+    const advice = mode === "human" && q ? choiceAdvice(engine, this.session, q.chooser, q.requestId) : null;
+    const revealed = mode === "human" && q ? this.revealed(q, view) : {};
+    const paymentPreview = mode === "human" && q && !advice?.payment ? this.preview(q) : null;
+    const stack = demoStack(engine, this.session, this.audience());
+    const modes = this.modes(view, stack);
     return {
       seq: ++this.seq,
-      view: engine.getPlayerView(this.session, this.audience()),
-      stack: demoStack(engine, this.session, this.audience()),
+      view,
+      stack,
       events,
       mode,
       chooser: q ? seatId(q.chooser) : null,
       pending: mode === "human" ? q : null,
-      advice: mode === "human" && q ? choiceAdvice(engine, this.session, q.chooser, q.requestId) : null,
+      advice,
       over: this.over,
       casting: this.casting?.object ?? null,
       canCancel: this.casting !== null && mode === "human",
       decisions: this.decisions,
+      ...(Object.keys(revealed).length ? { revealed } : {}),
+      ...(paymentPreview ? { paymentPreview } : {}),
+      ...(Object.keys(modes).length ? { modes } : {}),
+      ...(mode === "human" && q && this.canPassTurn(q, view) ? { canPassTurn: true as const } : {}),
     };
   }
 }

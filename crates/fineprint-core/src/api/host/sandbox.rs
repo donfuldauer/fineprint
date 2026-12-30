@@ -62,6 +62,7 @@ impl World {
             // These are owned by the surrounding procedure until it suspends.
             self.scheduler = None;
             self.turn_state = TurnState::new();
+            self.play.opening = None;
         }
         self.play.decision = Some(index);
         self.play.last_decision = Some(index);
@@ -209,6 +210,17 @@ impl World {
             .into_iter()
             .map(|(p, v)| (p, i64::from(v)))
             .collect();
+        // CR 122.1c, 122.1d, 122.1h. These counters work however they were put on. The edit triggers
+        // nothing, so its events aren't walked.
+        if let SandboxCommand::MutatePermanent { object, mutations } = command {
+            for mutation in mutations {
+                if let crate::sandbox::PermanentMutation::SetCounter { kind, amount } = mutation
+                    && *amount > 0
+                {
+                    crate::effects::ensure_counter_rules(self, *object, kind).map_err(refuse)?;
+                }
+            }
+        }
         if let (Some(id), Some(def)) = (applied.spawned, spawn) {
             let card = self.zones.object(id).ok_or_else(|| reject(id))?.card;
             Arc::make_mut(&mut self.defs).insert(card, def);
@@ -222,6 +234,23 @@ impl World {
             }
             self.game
                 .stamp_object(id, crate::layers::StampReason::EntersZone)
+                .map_err(reject)?;
+        }
+        if matches!(command, SandboxCommand::MutatePermanent { .. }) {
+            self.expire_face_down().map_err(refuse)?;
+        }
+        let edited = match command {
+            SandboxCommand::MutatePermanent { object, .. } => Some(*object),
+            _ => applied.spawned,
+        };
+        // CR 708.2a. A permanent made face down shows nothing of its card.
+        if let Some(id) = edited.filter(|id| !self.play.face_down_effects.contains_key(id))
+            && self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.status().face_down)
+        {
+            crate::effects::StateHost::set_face_down_profile(self, id, "DEFAULT")
                 .map_err(reject)?;
         }
         if matches!(
@@ -284,8 +313,11 @@ impl SandboxHost for World {
         *self = Arc::unwrap_or_clone(snapshot);
     }
     fn apply(&mut self, command: &SandboxCommand) -> Result<SandboxApplied, SandboxError> {
-        self.apply_with_choices(command, &mut ChoiceContext::interactive())
-            .map_err(refuse)
+        let applied = self
+            .apply_with_choices(command, &mut ChoiceContext::interactive())
+            .map_err(refuse)?;
+        self.follow_edit();
+        Ok(applied)
     }
     fn run_sba_and_triggers(&mut self) -> Result<(), SandboxError> {
         self.settle_edit(&mut ChoiceContext::interactive())
@@ -301,6 +333,7 @@ impl World {
     ) -> Result<(), Interrupt> {
         if let Some(command) = &request.movement {
             self.apply_with_choices(command, choices)?;
+            self.follow_edit();
         }
         if request.settle {
             self.settle_edit(choices)?;
@@ -308,8 +341,20 @@ impl World {
         Ok(())
     }
 
+    /// CR 611.3b. The static abilities of the edited position count at once, not only from the next
+    /// time that a player receives priority. A fault in them is reported there, as in play.
+    fn follow_edit(&mut self) {
+        if let Ok(rules) = self.live_rules() {
+            self.play.rules = rules;
+        }
+    }
+
     fn settle_edit(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        // CR 104.4b, 733.4. The match didn't come to this position by itself. That an edit settles
+        // where another edit did, or where the resumed action goes on, repeats no loop.
+        choices.loops = None;
         crate::turn::settle_before_priority(self, choices)?;
+        choices.loops = None;
         self.check_game_over();
         Ok(())
     }
@@ -418,10 +463,12 @@ impl World {
                     // limits the players and objects by the range of influence of `controller`.
                     let outer = self.play.hooks.current.replace(ctx.clone());
                     let players = self.injected_rule_players(&ctx, &modification);
+                    let amount = self.fix_generic_amount(&ctx, &mut modification);
                     self.bind_rule_references(&ctx, &mut modification);
                     self.play.hooks.current = outer;
                     // A refusal comes before the timestamp, so it changes nothing.
                     let players = players?;
+                    amount.map_err(reject)?;
                     let timestamp = self.game.issue_timestamp().map_err(reject)?;
                     let id =
                         fineprint_base::ids::EffectId::new(self.play.injected_layers.len() as u64);
@@ -592,7 +639,12 @@ impl World {
                             }
                             ("tapped", FilterValue::Bool(_)) => true,
                             ("prepared", FilterValue::Bool(flag)) => *flag,
-                            ("tapUnlessReveal", FilterValue::Predicate(_)) => set.len() == 1,
+                            (super::event_clauses::LOOK_AT_HAND, FilterValue::Name(whose)) => {
+                                whose == "AN_OPPONENT" && set.len() == 1
+                            }
+                            ("tapUnlessReveal" | "tapUnlessBehold", FilterValue::Predicate(_)) => {
+                                set.len() == 1
+                            }
                             ("counterFilter", FilterValue::Predicate(_)) => filtered,
                             ("counterAggregate", FilterValue::Name(s)) => {
                                 filtered && fineprint_dsl::expr::AggregateOp::from_wire(s).is_some()

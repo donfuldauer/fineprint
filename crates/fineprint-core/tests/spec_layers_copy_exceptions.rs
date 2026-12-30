@@ -110,6 +110,8 @@ fn exception_707_9b_set_types_replace() {
     let got = copy(&[CopyException::SetCardTypes(set(&["Enchantment"]))]);
     let mut want = rich_a();
     want.card_types = set(&["Enchantment"]);
+    // CR 205.3d. The creature types belong to no card type that is left.
+    want.subtypes.clear();
     assert_eq!(got, want);
 
     let got = copy(&[CopyException::SetSubtypes(set(&["Spirit"]))]);

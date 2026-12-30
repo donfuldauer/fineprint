@@ -491,9 +491,9 @@ impl<'h> Model<'h> {
             .applying(RuleKind::Evasion, defender)
             .filter_map(|e| e.modification.params.get("ignoreLandwalk")?.as_str())
             .collect();
+        // REQ-DSL-013. `players` names the defending players that evasion binds.
         let evasions: Vec<Evasion<'h>> = rules
-            .entries(RuleKind::Evasion)
-            .iter()
+            .applying(RuleKind::Evasion, defender)
             .filter(|e| {
                 !e.modification
                     .params
@@ -1847,18 +1847,22 @@ mod unit_tests {
     #[test]
     fn req_turn_002_evasion_blocked_only_by() {
         // REQ-TURN-002; CR 509.1b, 702.9b (shape only): a pair with a selected attacker is
-        // allowed only if "blockedOnlyBy" selects it; unselected attackers are free; EVASION is
-        // read through entries(), whatever players it lists.
+        // allowed only if "blockedOnlyBy" selects it; unselected attackers are free; EVASION
+        // binds only the defending players that it lists.
         let h = H::new(&[1, 2], &[11, 12]).with_rules(&[fx(1, RuleKind::Evasion)
             .attackers(&[11])
-            .only_by(&[(2, 11)])
-            .for_players(&[1])]);
+            .only_by(&[(2, 11)])]);
         assert_eq!(listed(&h), vec![(1, vec![12], 1), (2, vec![11, 12], 1)]);
         assert_eq!(
             check(&h, &[(1, &[11])]),
             Err(BlockIllegal::RestrictionDisobeyed(e(1)))
         );
         assert_eq!(check(&h, &[(2, &[11]), (1, &[12])]), Ok(0));
+        let other = H::new(&[1, 2], &[11, 12]).with_rules(&[fx(1, RuleKind::Evasion)
+            .attackers(&[11])
+            .only_by(&[(2, 11)])
+            .for_players(&[1])]);
+        assert_eq!(check(&other, &[(1, &[11])]), Ok(0));
         // No "blockedOnlyBy": every pair is allowed.
         let h = H::new(&[1], &[11]).with_rules(&[fx(1, RuleKind::Evasion).attackers(&[11])]);
         assert_eq!(check(&h, &[(1, &[11])]), Ok(0));

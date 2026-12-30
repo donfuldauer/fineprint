@@ -74,6 +74,10 @@ func _listen(_id: int, value: Variant, error: String) -> void:
 	if value is Dictionary and value.has("view"):
 		_viewer = value.view.viewerId if value.view.viewerId else ""
 		_look(value.view)
+		# REQ-CORE-004. A search shows its library cards to the one who searches, and to nobody else.
+		if value.has("revealed"):
+			check(value.mode == "human" and value.pending.choiceType in ["SELECT_OBJECTS_FROM_ZONE", "ORDER_CARDS"], "only an open question shows cards")
+			for c: Dictionary in value.revealed.values(): _learn(_viewer, c)
 		# Choices name objects by their bare number.
 		_numbers(value.pending, named)
 		_numbers(value.advice, named)

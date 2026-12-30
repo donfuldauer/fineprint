@@ -5,6 +5,8 @@ class_name HudWriter
 extends RefCounted
 ## Writes the state of the match down for the interface.
 
+## The engine's largest number.
+const NO_LIMIT := 9223372036854775807
 const LETTERS := {"WHITE": "W", "BLUE": "U", "BLACK": "B", "RED": "R", "GREEN": "G", "COLORLESS": "C"}
 
 static func write(state: MatchState, decision: DecisionPanel, auto_pass: bool) -> UiTypes.HudState:
@@ -17,6 +19,7 @@ static func write(state: MatchState, decision: DecisionPanel, auto_pass: bool) -
 	out.turn = view.turn.turnNumber
 	out.mine = state.is_mine(TableView.text(view.turn, "activePlayerId"))
 	out.step = step_of(view)
+	out.day_night = TableView.text(view.turn, "dayNight").replace("NEITHER", "")
 	for i in (frame.stack as Array).size(): out.stack.append(_entry(state, i))
 	if chooser and frame.mode == "auto" and not state.seat(chooser).human: out.status = state.name_of(chooser) + " is thinking"
 	out.spectating = state.people() == 0 or (state.viewer == "" and frame.mode == "auto")
@@ -46,13 +49,41 @@ static func _seat(state: MatchState, p: Dictionary, chooser: String, halos: Dict
 	out.graveyard = (view.graveyards.get(p.playerId, []) as Array).size()
 	out.exile = view.exile_of(p.playerId).size()
 	out.command = view.command_of(p.playerId).size()
-	for m: Dictionary in p.manaPool: out.mana.append({"color": m.color if m.color in CardPack.COLORS else LETTERS.get(m.color.to_upper(), "C"), "amount": m.amount})
+	for m: Dictionary in p.manaPool: out.mana.append({"color": m.color if m.color in CardPack.COLORS else LETTERS.get(m.color.to_upper(), "C"), "amount": m.amount, "restricted": not m.get("restrictions", []).is_empty()})
+	out.marks = _marks(state, p)
 	if p.get("counters"): out.counters = p.counters
 	out.active = p.playerId == TableView.text(view.turn, "activePlayerId")
 	out.priority = p.playerId == (chooser if chooser else TableView.text(view.turn, "priorityPlayerId"))
 	out.lost = not p.inGame
 	out.halo = halos.get(p.playerId, "none")
 	return out
+
+## Details of a player in short words.
+static func _marks(state: MatchState, p: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
+	if p.get("landsPlayedThisTurn") != null and p.get("landPlaysAllowed") != null and p.playerId == TableView.text(state.view.turn, "activePlayerId"):
+		out.append("Lands %d/%d" % [p.landsPlayedThisTurn, p.landPlaysAllowed])
+	var most: Variant = p.get("maxHandSize")
+	if most is int and most != 7: out.append("No hand limit" if most == NO_LIMIT else "Hand limit %d" % most)
+	if p.get("leaderDamageTaken") is Dictionary:
+		for id: String in p.leaderDamageTaken: if p.leaderDamageTaken[id] > 0: out.append("Leader damage %d from %s" % [p.leaderDamageTaken[id], _leader(state, id)])
+	if TableView.text(state.view.turn, "monarch") == p.playerId: out.append("Monarch")
+	if TableView.text(state.view.turn, "initiative") == p.playerId: out.append("Initiative")
+	var held: Dictionary = p.designations if p.get("designations") is Dictionary else {}
+	if held.get("speed") != null: out.append("Speed %d" % held.speed)
+	if held.get("citysBlessing") == true: out.append("City's blessing")
+	if held.get("ringTemptCount"): out.append("Ring %d" % held.ringTemptCount)
+	var rest := held.duplicate()
+	for key: String in ["speed", "citysBlessing", "ringTemptCount", "companion", "companionOptions"]: rest.erase(key)
+	out.append_array(MatchState.designations(rest))
+	return out
+
+## Name of a leader by the id that the card keeps through every zone.
+static func _leader(state: MatchState, card_id: String) -> String:
+	var view := state.view
+	for list: Array in [view.battlefield, view.command, view.exile, view.stack] + view.graveyards.values() + view.hands.values():
+		for c: Dictionary in list: if TableView.key_of(c) == card_id and "objectId" in c: return state.label(c.objectId)
+	return CardReading.UNKNOWN
 
 static func _entry(state: MatchState, i: int) -> UiTypes.StackItem:
 	var out := UiTypes.StackItem.new()
@@ -64,10 +95,18 @@ static func _entry(state: MatchState, i: int) -> UiTypes.StackItem:
 	var card := shown if shown else state.view.card(source)
 	out.key = shown.get("objectId", source)
 	out.kind = entry.kind
-	out.title = state.label(out.key) if entry.kind == "spell" or card.get("cardDefId") else "%s %s ability" % ["An" if entry.kind == "activated" else "A", entry.kind]
+	out.title = state.label(out.key) if card.get("cardDefId") else state.label(source) if entry.kind == "spell" or state.card(source) else "%s %s ability" % ["An" if entry.kind == "activated" else "A", entry.kind]
 	out.controller = state.name_of(entry.controller)
 	out.mine = state.is_mine(entry.controller)
 	out.face = state.pack.face_of(card)
+	var announced: Dictionary = shown.announcement if shown.get("announcement") is Dictionary else {}
+	var id_of_ability := TableView.text(announced, "abilityId")
+	if id_of_ability == "": id_of_ability = state.sources.ability(out.key)
+	if entry.kind != "spell" and id_of_ability:
+		for id: String in [TableView.text(entry, "source"), out.key]: if out.text == "" and id: out.text = state.ability(id, id_of_ability)
+	if card.get("cardDefId") and not TableView.is_face_down(card):
+		var said := CardReading.chosen_modes(state.pack.description(card.cardDefId), (state.frame.get("modes", {}) as Dictionary).get(out.key, []))
+		if said: out.text = "\n".join(PackedStringArray([out.text, "Chosen: " + " / ".join(said)]) if out.text else PackedStringArray(["Chosen: " + " / ".join(said)]))
 	for target: Variant in entry.targets:
 		if target == null: continue
 		var id: String = target

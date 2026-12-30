@@ -56,6 +56,6 @@ func _submit() -> void:
 	# The engine decides. The displayed total alone never authorizes the choice.
 	_ask(ctx.legal, answer, _answered.bind(answer))
 
-func _answered(ok: bool, answer: Dictionary) -> void:
-	if ok: submit(answer)
-	else: fail("Total power must be at least %d." % _rule.minimum)
+func _answered(report: Dictionary, answer: Dictionary) -> void:
+	if report.get("legal") == true: submit(answer)
+	else: fail(refusal(report, "Total power must be at least %d." % _rule.minimum))

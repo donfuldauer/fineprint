@@ -75,6 +75,9 @@ impl World {
                             )
                         {
                             d.faces.get(1)
+                        } else if play::shows_flipped(p, d) {
+                            // CR 731.2h.
+                            d.faces.get(1)
                         } else {
                             d.faces.first()
                         }

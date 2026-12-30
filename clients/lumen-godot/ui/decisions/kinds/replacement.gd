@@ -7,6 +7,10 @@ extends ChoicePanel
 func _build() -> void:
 	title("Which applies first?")
 	origin()
-	note(payload.event, &"RichProse")
+	note(UiWords.happening(payload.event) if RegEx.create_from_string("^[A-Z_]+$").search(payload.event) else CardReading.named(payload.event, ctx.label), &"RichProse")
 	var box := list("Effects")
-	for i: int in payload.effects.size(): box.add_child(row(option(payload.effects[i], submit.bind({"selectReplacement": {"index": i}}), "", "spell")))
+	var texts: Array = payload.effects.map(func(text: String) -> PackedStringArray: return ctx.effect.call(text) if ctx.effect.is_valid() else PackedStringArray([text, ""]))
+	for i in texts.size():
+		var o := option(texts[i][0] + (" · %d" % (i + 1) if texts.count(texts[i]) > 1 else ""), submit.bind({"selectReplacement": {"index": i}}), "", "spell")
+		o.sub = texts[i][1]
+		box.add_child(row(o))

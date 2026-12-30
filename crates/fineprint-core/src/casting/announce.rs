@@ -111,6 +111,8 @@ pub struct CostChoice {
     pub harmonize: Option<ObjectId>,
 }
 
+crate::rename::rename_ids!(CostChoice { harmonize } keep { alternative, additional, x, symbol_options });
+
 /// One instance of the word "target" (CR 601.2c, 115.3): its bounds and the candidates that
 /// match its target predicate (ascending, before prohibitions).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -146,6 +148,8 @@ pub struct Proposal {
     /// The division among the targets, in recipient order, if something is divided.
     pub division: Option<Vec<(ChoiceTarget, u64)>>,
 }
+
+crate::rename::rename_ids!(Proposal { costs, targets, division } keep { modes });
 
 /// The host seam of the announce procedure (REQ-CAST-001, REQ-DSL-013): the state facts and
 /// query points only the game state knows. It is card-agnostic: the procedure never branches on
@@ -392,6 +396,7 @@ pub fn announce<S: CastState>(
         entwine: None,
         default: None,
         additional: None,
+        symbols: None,
     };
     announce_with(state, ctx, request, &hints)
 }
@@ -405,7 +410,15 @@ pub(crate) struct CostHints<S> {
     pub(crate) default: Option<DefaultCost<S>>,
     /// First branches selected by default for mandatory paired payments.
     pub(crate) additional: Option<DefaultAdditional<S>>,
+    /// The options of the cost symbols that the default answer names. Without it, and where it
+    /// returns `None`, the default is the first option of each.
+    pub(crate) symbols: Option<DefaultSymbols<S>>,
 }
+
+/// One option for each symbol slot that the chosen costs have. Gets the state with the spell on the
+/// stack, the request, the chosen modes, all the costs and the chosen ones.
+pub(crate) type DefaultSymbols<S> =
+    fn(&S, &CastRequest, &[u32], &CostSpec, &CostChoice) -> Option<Vec<u32>>;
 
 type DefaultAdditional<S> =
     fn(&S, &CastRequest, &[u32], &CostSpec, Option<(u32, Option<ObjectId>)>) -> Vec<u32>;
@@ -773,6 +786,12 @@ fn filter_admits<S: CastState>(
     }
 }
 
+/// Whether a prohibition that states `players` names the player who targets (REQ-DSL-013). One
+/// that states none is about everyone; `"sources"` and `"source_player"` narrow it.
+fn names_caster(entry: &RuleEntry, caster: PlayerId) -> bool {
+    !entry.modification.params.contains_key("players") || entry.applies_to(caster)
+}
+
 /// Whether `target` is a legal target for this cast as far as the `TARGETING_RULE` entries say
 /// (CR 101.2, 702.11e): no applicable `PROHIBIT` entry remains after `IGNORE_HEXPROOF`
 /// permissions suppress the hexproof ones. The result is independent of entry order.
@@ -786,6 +805,7 @@ pub(crate) fn targeting_allows<S: CastState>(
     let applicable: Vec<(&RuleEntry, Targeting)> = entries
         .iter()
         .filter_map(|e| parse_targeting(e).map(|t| (e, t)))
+        .filter(|(e, t)| t.effect != TargetingEffect::Prohibit || names_caster(e, req.caster))
         .filter(|(e, _)| filter_admits(state, e, req, stack_object, target))
         .collect();
     // CR 702.11e: "as though it didn't have hexproof" (only for the caster it modifies).
@@ -1040,7 +1060,7 @@ fn ask_modes<S: CastState>(
             additional_costs: vec![label.to_owned()],
             ..CostSpec::default()
         };
-        if !ask_costs(ctx, req, stack_object, &offer, None, vec![])?
+        if !ask_costs(ctx, req, stack_object, &offer, None, vec![], vec![])?
             .additional
             .is_empty()
         {
@@ -1126,9 +1146,23 @@ fn choose_costs<S: CastState>(
     spec: &CostSpec,
     hints: &CostHints<S>,
 ) -> Result<CostChoice, Interrupt> {
+    // CR 601.2b, 107.4e. An assignment that can be paid, if there is one.
+    let symbols = |slots: &[Vec<String>], costs: &CostChoice| {
+        let choice = slots.iter().any(|slot| slot.len() > 1);
+        hints
+            .symbols
+            .filter(|_| choice)
+            .and_then(|choose| choose(state, req, modes, spec, costs))
+            .unwrap_or_default()
+    };
     if spec.alternative_costs.is_empty() && spec.additional_costs.is_empty() {
         return if spec.offers_choice() {
-            ask_costs(ctx, req, stack_object, spec, None, vec![])
+            let costs = CostChoice {
+                x: spec.x_range.map(|(lo, _)| lo),
+                ..CostChoice::default()
+            };
+            let named = symbols(&spec.symbol_slots, &costs);
+            ask_costs(ctx, req, stack_object, spec, None, vec![], named)
         } else {
             Ok(CostChoice::default())
         };
@@ -1144,15 +1178,16 @@ fn choose_costs<S: CastState>(
         .additional
         .map(|choose| choose(state, req, modes, spec, default))
         .unwrap_or_default();
-    let mut costs = ask_costs(ctx, req, stack_object, &first, default, additional)?;
+    let mut costs = ask_costs(ctx, req, stack_object, &first, default, additional, vec![])?;
     let slots = state.symbol_slots(req, modes, &costs);
     if !slots.is_empty() {
-        let symbols = CostSpec {
+        let named = symbols(&slots, &costs);
+        let only = CostSpec {
             symbol_slots: slots,
             ..CostSpec::default()
         };
         costs.symbol_options =
-            ask_costs(ctx, req, stack_object, &symbols, None, vec![])?.symbol_options;
+            ask_costs(ctx, req, stack_object, &only, None, vec![], named)?.symbol_options;
     }
     Ok(costs)
 }
@@ -1208,7 +1243,8 @@ fn cost_options(spec: &CostSpec) -> ChoiceOptions {
 /// additional costs, X, the symbol options and the harmonize creature, as far as `spec` lists
 /// them) and returns the checked answer. The default answer has the alternative cost and the
 /// harmonize creature of `default` ([`CostHints::default`]), otherwise the normal cost.
-/// A paired cost defaults to a payable branch. Truly optional costs are omitted.
+/// A paired cost defaults to a payable branch. Truly optional costs are omitted. The default takes
+/// the options `symbols` if they fit the slots, otherwise the first option of each.
 fn ask_costs(
     ctx: &mut ChoiceContext<'_>,
     req: &CastRequest,
@@ -1216,6 +1252,7 @@ fn ask_costs(
     spec: &CostSpec,
     default: Option<(u32, Option<ObjectId>)>,
     additional: Vec<u32>,
+    symbols: Vec<u32>,
 ) -> Result<CostChoice, Interrupt> {
     if let Some((lo, hi)) = spec.x_range
         && lo > hi
@@ -1226,11 +1263,21 @@ fn ask_costs(
         return Err(DefinitionError::new("a cost-symbol slot has no option").into());
     }
     let (alternative, harmonize) = default.unzip();
+    let fits = symbols.len() == spec.symbol_slots.len()
+        && symbols
+            .iter()
+            .zip(&spec.symbol_slots)
+            .all(|(&option, slot)| u32_to_usize(option) < slot.len());
+    let symbol_options = if fits {
+        symbols
+    } else {
+        vec![0; spec.symbol_slots.len()]
+    };
     let default = ChoiceResponse::ConfigureCosts {
         alternative,
         additional,
         x: spec.x_range.map(|(lo, _)| lo),
-        symbol_options: vec![0; spec.symbol_slots.len()],
+        symbol_options,
         harmonize: harmonize.flatten(),
     };
     let r = request(

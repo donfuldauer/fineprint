@@ -27,6 +27,8 @@ pub(super) struct MoveEntry {
     pub(super) tapped: bool,
 }
 
+crate::rename::rename_ids!(MoveEntry { attached_to, origins } keep { counters, tapped });
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
     pub(super) storm: BTreeMap<ObjectId, super::stack::StormSnapshot>,
@@ -79,6 +81,17 @@ pub(super) struct Hooks {
     // abilities come first (CR 601.2g), so they cannot use these up. Set only while the total
     // cost of a spell is paid: never encoded or hashed.
     pub(super) tapped_for_cost: std::collections::BTreeSet<ObjectId>,
+    // Whether the payment that is being made touched a library so far (CR 734.1); `None` outside
+    // one. Like the next two never encoded or hashed: they mean nothing between two decisions.
+    pub(super) library_touched: Option<bool>,
+    // The last mana ability activated, for a reversal that leaves it in place (CR 734.1).
+    pub(super) kept_mana: Option<std::sync::Arc<super::payments::KeptMana>>,
+    // While a payment that is not reversed happens again, the card of the reversed spell is in no
+    // zone. Nothing that only it holds may be forgotten.
+    pub(super) set_aside: bool,
+    // The object of the special action that is being paid for (CR 116.2): its cost can't move it.
+    // Never encoded or hashed, as above.
+    pub(super) special_object: Option<ObjectId>,
     pub(super) token_id: Option<String>,
     pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::CopiableValues>, bool)>,
     pub(super) shields: Vec<(EffectId, ExpiryHook)>,
@@ -88,6 +101,8 @@ pub(super) struct Hooks {
     pub(super) due: Vec<(usize, ExileReturn)>,
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
+
+crate::rename::rename_ids!(Hooks { storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
 
 pub(super) use crate::interp::moved_key;
 
@@ -103,6 +118,9 @@ impl Hooks {
         out.discard_actor = None;
         out.paid_attributes = None;
         out.activation_paid = None;
+        out.library_touched = None;
+        out.kept_mana = None;
+        out.special_object = None;
         out.skipped_statics.clear();
         out.flow.work = Default::default();
         out.flow.begin_resolution(0);
@@ -338,6 +356,8 @@ impl World {
                 zones: self.zones.clone(),
                 permanents: self.permanents.clone(),
                 knowledge: self.play.knowledge.clone(),
+                defs: Arc::clone(&self.defs),
+                restarts: self.play.restarts,
             });
         }
     }
@@ -374,6 +394,7 @@ impl World {
     ) -> Result<(), Interrupt> {
         let mut local = ctx.clone();
         local.bindings.insert(interp::CARRYING_OUT.into(), vec![]);
+        self.follow_source_inside(&mut local);
         self.install_links(&mut local);
         self.determine_x(choices, &mut local, i)?;
         let old = self.play.hooks.current.replace(local.clone());
@@ -519,7 +540,6 @@ impl World {
             | PhaseOut { .. }
             | GainControl { .. }
             | ExchangeControl { .. }
-            | Meld { .. }
             | MutateMerge { .. }
             | Manifest { .. }
             | Cloak { .. }
@@ -528,6 +548,7 @@ impl World {
             | Discover { .. }
             | Blight { .. }
             | Waterbend { .. } => crate::effects::execute_state_instruction(self, choices, ctx, i)?,
+            Meld { objects } => self.meld_cards(choices, ctx, objects, false)?,
             CopySpellOrAbility { .. } | ChangeTargets { .. } | CastFrom { .. } => {
                 self.stack_instruction(choices, ctx, i)?
             }
@@ -538,7 +559,7 @@ impl World {
             NativeEffect(ast)
                 if matches!(
                     ast.id.as_str(),
-                    "native.turn.extra_turn" | "native.turn.skip"
+                    "native.turn.extra_turn" | "native.turn.skip" | "native.turn.control_player"
                 ) && ast
                     .params
                     .get("player")
@@ -1312,9 +1333,14 @@ impl World {
         let Ok(rules) = self.live_rules() else {
             return false;
         };
+        // REQ-DSL-013. `players` names the controllers whose attachments the rule restricts.
+        let holder = self
+            .live_controller(id)
+            .or_else(|| self.zones.object(id)?.rules_controller());
         rules
             .entries(fineprint_dsl::ability::RuleKind::SbaRule)
             .iter()
+            .filter(|r| holder.is_none_or(|p| r.applies_to(p)))
             .all(|r| {
                 let params = &r.modification.params;
                 match params.get("rule").and_then(serde_json::Value::as_str) {
@@ -1543,7 +1569,7 @@ impl World {
         batch: EventBatch,
         fixed: &BTreeMap<CardId, AttachTarget>,
     ) -> Result<BusReport, Interrupt> {
-        self.emit_proposal(choices, batch, fixed, false, false)
+        self.emit_proposal(choices, batch, fixed, false, &Default::default())
     }
 
     pub(super) fn emit_proposal(
@@ -1552,7 +1578,7 @@ impl World {
         batch: EventBatch,
         fixed: &BTreeMap<CardId, AttachTarget>,
         unpreventable: bool,
-        tapped_tokens: bool,
+        tokens_enter: &crate::effects::TokenEntry,
     ) -> Result<BusReport, Interrupt> {
         // The replacement pass consumes this marker before performing
         // nested actions. Keep it only for the outer batch observer.
@@ -1563,6 +1589,7 @@ impl World {
         let mut entries = Vec::new();
         let mut refused = BTreeMap::new();
         let mut shuffles = Vec::new();
+        let batch = self.without_banned_entries(batch)?;
         let batch = self.apply_live_replacements(
             choices,
             batch,
@@ -1659,6 +1686,7 @@ impl World {
                 self.madness_trigger(new, record.owner)?;
             }
         }
+        let spent = self.use_damage_rules(&mut registry, &report.applications)?;
         for id in protection {
             registry.remove(id);
         }
@@ -1676,12 +1704,17 @@ impl World {
             }
         }
         let rewards = std::mem::take(&mut registry.damage_results);
+        let consequences = std::mem::take(&mut registry.consequences);
+        let handled = std::mem::take(&mut registry.handled);
         registry.damage_targets.clear();
         registry.initial_unpreventable = false;
         registry.counter_ceiling = None;
         registry.blocked_regeneration.clear();
         registry.unpreventable.clear();
         self.replacements = registry;
+        if !spent.is_empty() {
+            self.expire_flow_with(None, spent)?;
+        }
         self.follow_chosen_sources(&before);
         self.reveal_first_draws(choices, &report)?;
         // CR 701.7b. Replacements that duplicate this Aura issue fresh
@@ -1717,6 +1750,7 @@ impl World {
         self.split_stickers(&before, choices)?;
         self.ninja_entry(&before)?;
         self.finish_token_copies()?;
+        self.hide_entrants(&report)?;
         self.apply_damage_results_with(&before, choices, rewards)?;
         // CR 603.6a, 603.6d, 614.12. Tokens are planned once they exist and complete the same
         // entry as the planned cards, before anything observes it.
@@ -1733,7 +1767,7 @@ impl World {
             self.observe_batches(&before)?;
         } else {
             self.assemble_entry(&before, |w| {
-                let tokens = w.token_entries(choices, &before, created, tapped_tokens)?;
+                let tokens = w.token_entries(choices, &before, created, tokens_enter)?;
                 for (card, plan) in entries {
                     if let Some(id) = w.zones.object_of_card(card)
                         && w.permanents.get(id).is_some()
@@ -1741,12 +1775,7 @@ impl World {
                         w.complete_entry(choices, id, plan)?;
                     }
                 }
-                for (id, plan) in tokens {
-                    if w.permanents.get(id).is_some() {
-                        w.complete_entry(choices, id, plan)?;
-                    }
-                }
-                Ok(())
+                w.complete_token_entries(choices, tokens)
             })?;
         }
         // CR 701.24c. Shuffle after all simultaneous movers arrive and
@@ -1770,6 +1799,7 @@ impl World {
             self.pop_entry(id);
         }
         self.return_exiled(choices)?;
+        self.follow_damage(&before, choices, consequences, handled)?;
         Ok(report)
     }
 }
@@ -1868,17 +1898,34 @@ impl EffectHost for World {
         choices: &mut ChoiceContext<'_>,
         batch: EventBatch,
     ) -> Result<BusReport, Interrupt> {
-        self.work_scope(|w| w.emit_batch(choices, batch, None))
+        let draws = self.play.hooks.current.is_some()
+            && batch
+                .events()
+                .iter()
+                .any(|e| matches!(e.event(), GameEvent::Draw { .. }));
+        let report = self.work_scope(|w| w.emit_batch(choices, batch, None))?;
+        // REQ-ZONE-001, CR 121.2, 401.5. An instruction to draw several cards draws them one at a
+        // time, so a player who may look at the top card, or who sees it revealed, has seen the next
+        // card before it is drawn. Nothing resolves in the middle of a cast or an activation.
+        if draws {
+            self.refresh_library_look()?;
+        }
+        Ok(report)
     }
     fn emit_unpreventable(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         batch: EventBatch,
     ) -> Result<BusReport, Interrupt> {
-        self.work_scope(|w| w.emit_proposal(choices, batch, &BTreeMap::new(), true, false))
+        self.work_scope(|w| {
+            w.emit_proposal(choices, batch, &BTreeMap::new(), true, &Default::default())
+        })
     }
     fn reserve_objects(&self, more: usize) -> Result<(), Interrupt> {
         self.check_objects(more)
+    }
+    fn cards_to_draw(&mut self, player: PlayerId, count: usize) -> usize {
+        self.whole_draw(player, count)
     }
     fn draw_could_be_replaced(&mut self, player: PlayerId) -> bool {
         World::draw_could_be_replaced(self, player)
@@ -1919,6 +1966,9 @@ impl EffectHost for World {
             .map_err(super::flow::unasked)?;
         self.library_shuffled(player).map_err(super::flow::unasked)
     }
+    fn cant_search(&self, player: PlayerId) -> bool {
+        self.search_prohibited(player)
+    }
     fn can_put_counter(&self, object: ObjectId, kind: &str) -> bool {
         self.counter_placement_allowed(crate::events::CounterTarget::Object(object), kind)
     }
@@ -1942,9 +1992,10 @@ impl EffectHost for World {
                             && self.combat_selects(entry, "objects", id)
                     })
             }),
+            // CR 702.12b, 613.1f. The ability it has now, not the printed one.
             Prohibited::Destroy(id) => self
-                .face(id)
-                .is_some_and(|f| super::play::keyword(f, "Indestructible")),
+                .combat_object(id)
+                .is_some_and(|o| super::combat::has(&o, "INDESTRUCTIBLE")),
             _ => false,
         }
     }
@@ -2085,7 +2136,12 @@ impl EffectHost for World {
         // even when it is affordable. Restore the scope on suspension too.
         let outer = std::mem::replace(&mut choices.paying_unless, true);
         let resolving = std::mem::replace(&mut self.play.paying_on_resolution, true);
+        // CR 601.2h, 118.3. The items are paid one by one, but the source's own {T} and {Q} belong
+        // to the whole cost, as in the cost of an activated ability.
+        let symbols = crate::casting::OwnSymbols::of(self.cost_source(source), cost.other());
+        let paying = self.play.own_symbols.replace(symbols);
         let result = optional_payment(self, choices, p, source, &cost);
+        self.play.own_symbols = paying;
         self.play.paying_on_resolution = resolving;
         choices.paying_unless = outer;
         result

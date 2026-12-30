@@ -1,0 +1,30 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// Library shapes. Each rule covers its complete text up to a sentence boundary.
+library_form = _{ shuffle_redraw | buried_put | top_or_bottom | untaken }
+
+// CR 701.24. The number of cards drawn may be the number that left the hand.
+shuffle_redraw = { ((shuffle_actor ~ "shuffles " ~ their_pile ~ " into their library") | ("shuffle " ~ your_pile ~ " into your library")) ~ ", then " ~ ("draws " | "draw ") ~ redraw ~ clause_end }
+shuffle_actor = { "each player " | "target player " | "target opponent " | "that player " }
+their_pile = { "their hand and graveyard" | "the cards from their hand" | "their hand" }
+your_pile = { "your hand and graveyard" | "the cards from your hand" | "your hand" }
+redraw = { "that many cards plus one" | "that many cards" | number ~ " card" ~ "s"? }
+
+// CR 401.7. A position below the top of the owner's library.
+buried_object = @{ (!(" into its owner's library " | " puts it " | "." | "," ) ~ ANY)+ }
+buried_rank = { "second" | "third" }
+buried_put = { (("put " ~ buried_object ~ " into its owner's library " ~ buried_rank ~ " from the top") | ("the owner of " ~ buried_object ~ " puts it into their library " ~ buried_rank ~ " from the top" ~ buried_bottom?)) ~ clause_end }
+buried_bottom = { " or on the bottom" }
+
+// CR 401.4. The owner decides which end.
+top_or_bottom = { !library_choice ~ "the owner of " ~ buried_object ~ " puts it on " ~ ("the top or bottom" | "their choice of the top or bottom") ~ " of their library" ~ clause_end }
+
+// Several permissions about the same zones, each a sentence of its own.
+permission_run = { permission_part ~ ((". " | ", and " ~ &"you ") ~ permission_part){1,2} }
+permission_part = { top_visibility | reveal_zone | no_maximum | land_play | zone_permit }
+
+// CR 608.2c. What happens when the look before it gave no card to the hand.
+untaken = { "if you didn't put a card into your hand this way, " ~ untaken_body ~ clause_end }
+untaken_body = @{ (!"." ~ ANY)+ }

@@ -33,7 +33,7 @@ func _count(zone: String) -> UiButton: return get_node("%" + zone.capitalize())
 
 func update(s: UiTypes.SeatState) -> void:
 	# The seat may be the same object with new numbers, so its content decides.
-	var signature := str([s.name, s.avatar, s.mine, s.human, s.life, s.hand, s.library, s.graveyard, s.exile, s.command, s.mana, s.counters, s.active, s.priority, s.lost, s.halo])
+	var signature := str([s.name, s.avatar, s.mine, s.human, s.life, s.hand, s.library, s.graveyard, s.exile, s.command, s.mana, s.counters, s.marks, s.active, s.priority, s.lost, s.halo])
 	seat = s
 	if signature == _signature: return
 	_signature = signature
@@ -54,12 +54,23 @@ func update(s: UiTypes.SeatState) -> void:
 		(gem.get_node(^"%Amount") as Label).text = str(m.amount)
 		(gem.get_node(^"%Amount") as Label).visible = m.amount > 1
 		(gem as Control).accessibility_name = "%d mana %s" % [m.amount, UiKit.symbol_name(m.color)]
+		if m.get("restricted", false):
+			gem.add_child(UiKit.label("restricted", &"TagText"))
+			(gem as Control).accessibility_name += ", restricted"
+			(gem as Control).tooltip_text = "Pays for certain things only"
+			(gem as Control).mouse_filter = MOUSE_FILTER_PASS
 		%Mana.add_child(gem)
 	UiKit.clear(%Marks)
 	for kind: String in s.counters: if s.counters[kind] > 0:
 		var tag := TAG.instantiate()
 		(tag.get_node(^"%Text") as Label).text = "%s %d" % [UiKit.words(kind), s.counters[kind]]
 		%Marks.add_child(tag)
+	for text in s.marks:
+		var tag := TAG.instantiate()
+		(tag.get_node(^"%Text") as Label).text = text
+		%Marks.add_child(tag)
+	# Several marks take more lines instead of a wide plate.
+	(%Marks as Control).custom_minimum_size.x = 210.0 if %Marks.get_child_count() > 2 else 0.0
 	(%Marks as Control).visible = %Marks.get_child_count() > 0
 	_set_life(s.life)
 	queue_sort()

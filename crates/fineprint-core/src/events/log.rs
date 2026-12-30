@@ -48,6 +48,12 @@ pub struct EventLog {
     tail: Arc<Vec<ExecutedBatch>>,
 }
 
+impl crate::rename::Rename for EventLog {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        *self = self.mapped(usize::MAX, |batch| batch.rename(to));
+    }
+}
+
 impl fmt::Debug for EventLog {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EventLog")
@@ -109,6 +115,19 @@ impl EventLog {
             full = Node::Inner(Arc::new(std::mem::take(level)));
         }
         levels.push(vec![full]);
+    }
+
+    /// The log with `change` applied to every batch before `end`. A batch keeps its index.
+    pub(super) fn mapped(&self, end: usize, mut change: impl FnMut(&mut ExecutedBatch)) -> Self {
+        let mut out = EventLog::default();
+        for (at, batch) in self.batches().iter().enumerate() {
+            let mut batch = batch.clone();
+            if at < end {
+                change(&mut batch);
+            }
+            out.push(batch);
+        }
+        out
     }
 
     /// The batch at `index`.

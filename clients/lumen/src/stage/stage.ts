@@ -7,6 +7,7 @@ import {
   Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Camera,
 } from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { FXAAPass } from "three/addons/postprocessing/FXAAPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
@@ -108,6 +109,8 @@ export class Stage implements StageContext {
     this.grade = new ShaderPass(GradeShader);
     composer.addPass(this.grade);
     composer.addPass(new OutputPass());
+    // Tiers without multisampling smooth their edges in the finished picture. The composer keeps its size.
+    if (!q.msaa) composer.addPass(new FXAAPass());
     this.composer = composer;
     if (this.mood) this.setMood(this.mood);
   }

@@ -86,6 +86,32 @@ pub enum ExpiryHook {
     Never,
 }
 
+impl crate::rename::Rename for ExpiryHook {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::SourceLeavesBattlefield(a) => {
+                a.rename(to);
+            }
+            Self::PlayerStopsControlling { player: _, object } => {
+                object.rename(to);
+            }
+            Self::EndOfTurnCleanup
+            | Self::EndOfCombatPhase
+            | Self::BeginningOfStep { step: _, player: _ }
+            | Self::BeginningOfNextTurnOf {
+                player: _,
+                after_turn: _,
+            }
+            | Self::CleanupOfNextTurnOf {
+                player: _,
+                after_turn: _,
+            }
+            | Self::WhilePredicateHolds(_)
+            | Self::Never => (),
+        }
+    }
+}
+
 /// A game moment the host reports to [`hook_expires`] (CR 514.2, 500.4, 500.5a).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurnEvent {
@@ -737,6 +763,19 @@ fn reflexive_placeholder() -> Trigger {
     })
 }
 
+/// One reflexive trigger of `source` for something that has already happened (CR 603.12), with
+/// the object it refers to as `$copied`.
+pub(crate) fn reflexive_on(
+    source: ObjectId,
+    controller: PlayerId,
+    effect: &[Instruction],
+    object: ObjectId,
+) -> Vec<PendingTrigger> {
+    let ability = delayed_ability(&reflexive_placeholder(), effect, None);
+    let captured = BTreeMap::from([("$copied".to_owned(), EventField::Object(object))]);
+    reflexive_triggers(source, controller, &ability, captured, 1, false)
+}
+
 /// REFLEXIVE_TRIGGER (CR 603.12, CR 603.12a): runs `ifActionTaken` in order through
 /// [`FlowHost::execute_nested`], counts how many times the
 /// action happened, and queues one reflexive trigger per occurrence (`repeated_payment` is
@@ -774,9 +813,35 @@ fn reflexive<H: FlowHost>(
     // A payment does not introduce a new object antecedent. Preserve
     // the outer event's identities under their lexical names, without
     // reusing target slots or leaking unrelated choices into this trigger.
+    // After a described action they are captured only if the new trigger names them, so that a
+    // trigger that doesn't keeps its recorded form.
+    let named = |key: &str| {
+        payment.is_some()
+            || serde_json::to_string(&ability)
+                .is_ok_and(|text| text.contains(&format!("\"{key}\"")))
+    };
     let mut captured = BTreeMap::new();
-    if n > 0 && payment.is_some() {
-        for key in ["$triggerSubject", "$eventPlayer", "$eventDefender"] {
+    if n > 0 {
+        // CR 603.12. The amount that the event before it was about.
+        if serde_json::to_string(&ability).is_ok_and(|text| text.contains("event.amount"))
+            && let Some(crate::interp::ChosenValue::Number(n)) =
+                ctx.chosen.get(crate::triggers::EVENT_AMOUNT)
+        {
+            captured.insert(
+                crate::triggers::EVENT_AMOUNT.to_owned(),
+                EventField::Value(fineprint_dsl::ability::FilterValue::Int(*n)),
+            );
+        }
+        for key in [
+            "$triggerSubject",
+            "$eventPlayer",
+            "$eventDefender",
+            "$damageSource",
+            "$damageRecipient",
+        ] {
+            if !named(key) {
+                continue;
+            }
             if let Some([item]) = ctx.bindings.get(key).map(Vec::as_slice) {
                 let field = match item {
                     Referent::Object(o) => EventField::Object(*o),

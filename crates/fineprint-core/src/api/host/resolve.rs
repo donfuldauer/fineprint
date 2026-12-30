@@ -12,7 +12,7 @@ use crate::interp::{self, EvalContext, InterpEnv, Referent};
 use crate::layers::{RuleEntry, RuleSet};
 use crate::resolve::*;
 use fineprint_dsl::ability::{
-    AbilityAST, ActivatedAbilityAST, KeywordInstanceAST, ModeSetAST, SpellAbilityAST, TargetSlotAST,
+    AbilityAST, KeywordInstanceAST, ModeSetAST, SpellAbilityAST, TargetSlotAST,
 };
 use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::effect::Instruction;
@@ -267,29 +267,44 @@ impl World {
     // CR 601.2b, 702.194b. A teamwork cost linked to a mandatory
     // second mode is announced together with that mode, before targets.
     pub(super) fn teamwork_modes(&self, req: &CastRequest) -> bool {
+        self.both_modes_cost(req) == Some("teamwork")
+    }
+
+    /// CR 601.2b, 700.2. The additional cost for which both of two modes must be chosen instead of
+    /// one, by its name in the history of the spell: teamwork, or the link of a printed cost.
+    pub(super) fn both_modes_cost(&self, req: &CastRequest) -> Option<&str> {
         use fineprint_dsl::expr::{Cmp, ValueExpressionAST as V};
-        self.request_face(req).is_some_and(|face| {
-            face.abilities.iter().any(|ability| {
+        self.request_face(req)?
+            .abilities
+            .iter()
+            .find_map(|ability| {
                 let AbilityAST::Spell(spell) = ability else {
-                    return false;
+                    return None;
                 };
-                let Some(set) = &spell.modes else {
-                    return false;
+                let set = spell.modes.as_ref()?;
+                let bounds = set.conditional.as_ref()?;
+                let PredicateAST::Compare {
+                    cmp: Cmp::Ge,
+                    lhs,
+                    rhs,
+                } = &bounds.when
+                else {
+                    return None;
                 };
-                let Some(bounds) = &set.conditional else {
-                    return false;
+                let V::Memory(key) = lhs.as_ref() else {
+                    return None;
                 };
-                set.min == 1
+                let paired = set.min == 1
                     && set.max == 1
                     && set.modes.len() == 2
                     && set.repeats_allowed != Some(true)
                     && bounds.min == 2
                     && bounds.max == 2
-                    && matches!(&bounds.when, PredicateAST::Compare { cmp: Cmp::Ge, lhs, rhs }
-                        if matches!(lhs.as_ref(), V::Memory(key) if key == "costPaid.teamwork")
-                        && matches!(rhs.as_ref(), V::Literal(1)))
+                    && matches!(rhs.as_ref(), V::Literal(1));
+                ["teamwork", "printed"]
+                    .into_iter()
+                    .find(|name| paired && key.strip_prefix("costPaid.") == Some(*name))
             })
-        })
     }
 
     fn request_face(&self, req: &CastRequest) -> Option<&CardFaceDSL> {
@@ -350,11 +365,29 @@ impl World {
         })
     }
 
+    /// CR 107.3i, 601.2c. The number of targets of `slot` as they are chosen, with an X that the
+    /// text defines determined at that moment.
+    pub(super) fn slot_bounds(&self, ctx: &EvalContext, slot: &TargetSlotAST) -> (u32, u32) {
+        let mut slot = slot.clone();
+        self.settle_slot(ctx, &mut slot);
+        slot.bounds(ctx.x)
+    }
+
+    /// Puts the number in the place of the value that limits `slot`, if there is one.
+    pub(super) fn settle_slot(&self, ctx: &EvalContext, slot: &mut TargetSlotAST) {
+        let Some(fineprint_dsl::ability::XBound::UpToValue(value)) = &slot.x_bound else {
+            return;
+        };
+        let n = interp::eval_value(self, ctx, value).unwrap_or_default();
+        slot.max = u32::try_from(n.max(0)).unwrap_or(u32::MAX);
+        slot.x_bound = None;
+    }
+
     pub(super) fn script(&self, req: &CastRequest) -> Script {
         self.script_with(req, self.awaken_instance(req, None).as_deref())
     }
     /// The script of `req`. Of several awaken abilities only `awaken` applies (CR 118.9a).
-    fn script_with(&self, req: &CastRequest, awaken: Option<&str>) -> Script {
+    pub(super) fn script_with(&self, req: &CastRequest, awaken: Option<&str>) -> Script {
         if face_down_cast(req).is_some() {
             return Script::default();
         }
@@ -366,7 +399,8 @@ impl World {
         let mut out = Script::default();
         let mut awakened = false;
         if let Some(face) = self.request_face(req) {
-            for a in &face.abilities {
+            let granted = self.granted_mode_abilities(req);
+            for a in face.abilities.iter().chain(&granted) {
                 match (a, &req.kind) {
                     (AbilityAST::Spell(a), CastKind::Spell { .. }) => {
                         out.slots.extend(a.targets.clone().unwrap_or_default());
@@ -630,6 +664,11 @@ impl World {
                     }
                 }
                 G::EqualManaValue | G::DifferentManaValues => add(o.mana_value.to_string()),
+                G::DifferentControllers => {
+                    if let Some(p) = self.live_controller(id) {
+                        add(p.get().to_string())
+                    }
+                }
             }
         }
         // An absent partition list denotes an unrestricted choice. An
@@ -807,22 +846,13 @@ impl World {
         ctx: &EvalContext,
         slot: &TargetSlotAST,
     ) -> Vec<ChoiceTarget> {
-        if let Some(scope) = slot.stack_kind {
+        let mixed = super::event_clauses::mixed_scope(&slot.selector);
+        if let Some(scope) = slot.stack_kind.or(mixed) {
             // CR 113.9, 115.5, 405.4. These are stack identities, not
             // the permanents that generated the abilities.
             use fineprint_dsl::ability::StackTargetKind as K;
             let ObjectSelectorAST::Filter(f) = &slot.selector else {
                 return vec![];
-            };
-            let controllers = match f.predicate.as_deref() {
-                None => None,
-                Some(PredicateAST::ControlledBy { player }) => {
-                    match interp::resolve_players(self, ctx, player) {
-                        Ok(r) => Some(r.items),
-                        Err(_) => return vec![],
-                    }
-                }
-                Some(_) => return vec![],
             };
             let mut entries: Vec<_> = self
                 .play
@@ -830,9 +860,7 @@ impl World {
                 .iter()
                 .filter(|entry| {
                     Some(entry.id) != ctx.source
-                        && controllers
-                            .as_ref()
-                            .is_none_or(|ps| ps.contains(&entry.controller))
+                        && self.stack_selector_admits(ctx, entry, f.predicate.as_deref())
                 })
                 .filter(|entry| {
                     slot.stack_targets
@@ -992,7 +1020,7 @@ impl World {
         let spell = matches!(req.kind, CastKind::Spell { .. });
         let fill = |ctx: &EvalContext, slot: &TargetSlotAST, effect: &[Instruction]| {
             let candidates = self.script_candidates(ctx, slot, effect, spell);
-            let (min, _) = slot.bounds(ctx.x);
+            let (min, _) = self.slot_bounds(ctx, slot);
             if slot.per_opponent == Some(true) && min > 0 {
                 self.controller_groups(&candidates, None).len()
                     == self.opponent_target_count(req.caster)
@@ -1331,32 +1359,12 @@ impl World {
     }
     /// CR 602.2b. Whether the activation `req` of `a` has an announcement that is legal and
     /// payable.
-    pub(super) fn activatable(&self, req: &CastRequest, a: &ActivatedAbilityAST) -> bool {
+    pub(super) fn activatable(&self, req: &CastRequest) -> bool {
         self.offered(
             req,
-            |x, modes| self.activation_items(req, a, x) && self.affordable_with(req, x, modes),
+            |x, modes| self.affordable_with(req, x, modes),
             |x| self.announce_at(req, x),
         )
-    }
-    /// Whether each item of the cost of `a` can be paid by itself.
-    fn activation_items(&self, req: &CastRequest, a: &ActivatedAbilityAST, x: u64) -> bool {
-        let mut scratch = self.clone();
-        scratch.play.own_symbols = self.request_symbols(req);
-        let Some(costs) = self.preview_amounts(req, &a.cost, x) else {
-            return false;
-        };
-        costs.iter().all(|c| {
-            // Mana costs, waterbend included, wait for the mana abilities (CR 601.2g):
-            // `affordable_with` checks them.
-            // CR 601.2b. The full-cost probe also checks each alternative
-            // together with its common costs, after locking one branch.
-            matches!(
-                c,
-                fineprint_dsl::ability::CostAST::PayMana { .. }
-                    | fineprint_dsl::ability::CostAST::PayOneOf { .. }
-            ) || super::symbols::has_waterbend(std::slice::from_ref(c))
-                || scratch.preview_activation_cost(req, c)
-        })
     }
     pub(super) fn finish_entry(
         &mut self,
@@ -1371,9 +1379,8 @@ impl World {
             .get(&id)
             .cloned()
             .or_else(|| self.awaken_instance(req, proposal.costs.alternative));
-        let mut script = self
-            .script_with(req, awaken.as_deref())
-            .select(&proposal.modes);
+        let script = self.script_with(req, awaken.as_deref());
+        let mut script = script.select(&proposal.modes);
         if let CastKind::Spell { cast_mode, .. } = &req.kind
             && matches!(cast_mode.as_str(), "OVERLOAD" | "BESTOW" | "CLEAVE")
         {
@@ -1743,6 +1750,16 @@ impl World {
         mode: EntryMode,
     ) -> Result<ObjectId, Interrupt> {
         let id = entry.id;
+        // CR 608.3f, 707.12. The spell that a copy of a card became is a copy too.
+        let markers = self.events.markers();
+        let copied = self
+            .zones
+            .object(id)
+            .is_some_and(|o| markers.is_card_copy(o.card) && !markers.is_prepare_spell(o.card));
+        let mode = EntryMode {
+            as_token: mode.as_token || copied,
+            ..mode
+        };
         let profile = self
             .play
             .cost_layers
@@ -1873,6 +1890,7 @@ impl World {
         self.play.slots.remove(&id);
         self.play.target_controllers.remove(&id);
         self.play.trigger_modes.remove(&id);
+        self.play.announced.remove(&id);
         self.play.flip_snapshot.remove(&id);
         self.play.proposals.remove(&id);
     }
@@ -2006,7 +2024,7 @@ impl CastState for World {
                     };
                 }
                 let candidates = self.script_candidates(&ctx, s, &script.effect, spell);
-                let (min, max) = s.bounds(ctx.x);
+                let (min, max) = self.slot_bounds(&ctx, s);
                 TargetSlotSpec {
                     distinct_groups: s.distinct_groups(),
                     constraint: self.slot_constraint(s, candidates.iter().copied(), ctx.x),
@@ -2756,10 +2774,7 @@ impl ResolveState for World {
             .map(|h| self.cost_entry_counters(id, controller, h))
             .transpose()?
             .unwrap_or_default();
-        let warp_grant = history
-            .as_ref()
-            .filter(|h| crate::keywords::was_cast_with(h, "warp"))
-            .and_then(|_| self.granted_warp(id));
+        let grant = history.as_ref().and_then(|h| self.kept_granted_cost(id, h));
         let new = self.resolve_permanent_entry(&entry, controller, mode)?;
         if self.zones.object(new).is_some_and(|o| o.face_down) {
             self.pop_entry(id);
@@ -2777,7 +2792,7 @@ impl ResolveState for World {
         if let Some(h) = history
             && self.permanents.get(new).is_some()
         {
-            self.spell_cost_entry(choices, new, controller, &h, counters, warp_grant)?;
+            self.spell_cost_entry(choices, new, controller, &h, counters, grant)?;
         }
         if self.play.cleanup_spells.contains(&id) && self.permanents.get(new).is_some() {
             // CR 307.5a, 603.7, 514.3a. The current controller must sacrifice

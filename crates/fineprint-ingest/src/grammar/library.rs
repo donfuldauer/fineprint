@@ -23,7 +23,12 @@ fn selected(key: &str, kind: &str, quality: &str) -> Option<Value> {
 fn visible_destination(objects: Value, dest: &str) -> Option<Value> {
     let mut op = match dest {
         " into your graveyard" => json!({"op":"MOVE","objects":objects,"toZone":"GRAVEYARD"}),
-        " into your hand" => json!({"op":"MOVE","objects":objects,"toZone":"HAND"}),
+        " into your hand" | " to your hand" => {
+            json!({"op":"MOVE","objects":objects,"toZone":"HAND"})
+        }
+        " on top of your library" => {
+            json!({"op":"MOVE","objects":objects,"toZone":"LIBRARY","position":"TOP"})
+        }
         " on the bottom of your library" => {
             json!({"op":"MOVE","objects":objects,"toZone":"LIBRARY","position":"BOTTOM"})
         }
@@ -518,7 +523,7 @@ fn inspect(
                 let constraint = parts.next().map_or("", |p| p.as_str());
                 alternative = Some((other, constraint));
             }
-            Rule::quality => quality = child.as_str(),
+            Rule::quality | Rule::chosen_quality => quality = child.as_str(),
             Rule::library_destination => dest = child.as_str(),
             Rule::leftover_cards => leftover = Some(child.as_str()),
             _ => return None,
@@ -852,13 +857,22 @@ impl Targets {
         let top = parts.next()?;
         let random = top.as_rule() == Rule::random_library_cards;
         let single = top.as_str().starts_with("the top card ");
-        let mut operands = top.into_inner();
+        let mut operands = top.into_inner().peekable();
         let mut count = if single {
             json!({"LITERAL":1})
+        } else if operands
+            .peek()
+            .is_some_and(|p| p.as_rule() == Rule::that_many_cards)
+        {
+            // CR 608.2h. "That many" is the amount of the triggering event.
+            operands.next();
+            if !self.event {
+                return None;
+            }
+            json!({"MEMORY":"event.amount"})
         } else {
             literal(operands.next()?)?
         };
-        let mut operands = operands.peekable();
         let plus = operands
             .next_if(|p| p.as_rule() == Rule::number)
             .map(literal);
@@ -1362,8 +1376,9 @@ fn prefix_moves(
     if named.is_some_and(|kind| !many || kind != source) {
         return None;
     }
-    let matched = named.is_some() || set == "that card" || (many && set == "those cards");
-    if set == "that card" && many {
+    let single_card = matches!(set, "that card" | "it");
+    let matched = named.is_some() || single_card || (many && set == "those cards");
+    if single_card && many {
         return None;
     }
     let target = if matched {
@@ -1815,7 +1830,11 @@ impl Targets {
         let mut parts = pair.into_inner();
         let primary = parts.next()?;
         let source = primary.as_str();
-        let first = self.instruction(vocab, primary)?;
+        let first = if primary.as_rule() == Rule::typed_exile {
+            self.typed_exile(vocab, primary)?
+        } else {
+            self.instruction(vocab, primary)?
+        };
         let verb = match first["op"].as_str()? {
             "MILL" => "milled",
             "DISCARD" => "discarded",
@@ -1830,6 +1849,12 @@ impl Targets {
                 return None;
             }
             return self.former_card(vocab, first, source, outcome);
+        }
+        if outcome.as_rule() == Rule::copied_batch {
+            let offer = outcome.into_inner().next()?;
+            let copies = super::copies::offer(&group("$movedCards"), offer)?;
+            return (verb == "exiled")
+                .then(|| json!({"op":"FOLLOW_MOVE","bind":"$movedCards","body":[first,copies]}));
         }
         if outcome.as_rule() == Rule::departed {
             return self.departed(vocab, first, verb, outcome);
@@ -1912,6 +1937,13 @@ impl Targets {
                 return None;
             }
             let dest = fields.next()?.as_str();
+            let returned = text.starts_with("return ") || text.starts_with("you may return ");
+            // CR 401.4. Only one card goes on top without an order to choose.
+            let several = text.contains(" any number of ") || n["LITERAL"] != 1;
+            if returned != (dest == " to your hand") || dest == " on top of your library" && several
+            {
+                return None;
+            }
             let any = text.contains(" any number of ");
             let up_to = text.contains(" up to ");
             let optional = text.starts_with("you may ");

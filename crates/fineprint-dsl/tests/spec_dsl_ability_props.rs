@@ -86,7 +86,7 @@ const EVENT_KINDS: [&str; 64] = [
     "SPECIALIZED",
 ];
 
-const RULE_KINDS: [&str; 35] = [
+const RULE_KINDS: [&str; 36] = [
     "COST_INCREASE",
     "COST_REDUCTION",
     "COST_MINIMUM",
@@ -111,6 +111,7 @@ const RULE_KINDS: [&str; 35] = [
     "HASTE_AS_THOUGH",
     "ATTACK_AS_THOUGH",
     "DAMAGE_ASSIGNMENT",
+    "DAMAGE_RULE",
     "TARGETING_RULE",
     "SKIP",
     "UNTAP_RULE",

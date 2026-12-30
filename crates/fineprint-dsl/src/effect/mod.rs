@@ -120,6 +120,18 @@ wire_enum! {
 }
 
 wire_enum! {
+    /// Which of several dice gives the result of a `RANDOM_TRIAL`.
+    TrialKeep {
+        /// `HIGHEST`: the others are ignored.
+        Highest => "HIGHEST",
+        /// `LOWEST`: the others are ignored.
+        Lowest => "LOWEST",
+        /// `CHOSEN`: the player chooses one of two results; the other one is `trial.other`.
+        Chosen => "CHOSEN",
+    }
+}
+
+wire_enum! {
     /// Which random procedure the resolving player performs.
     TrialAction {
         /// Roll a numerical die (CR 706).
@@ -1141,7 +1153,8 @@ pub enum Instruction {
         body: Vec<Instruction>,
     },
 
-    /// `RANDOM_TRIAL{player,action,sides?,modifier?,body?}` (CR 705–706).
+    /// `RANDOM_TRIAL{player,action,count?,untilLoss?,uncalled?,sides?,keep?,modifier?,body?}`
+    /// (CR 705–706).
     RandomTrial {
         /// Player performing the procedure.
         player: PlayerSelectorAST,
@@ -1149,10 +1162,20 @@ pub enum Instruction {
         action: TrialAction,
         /// Die sides, numbered from one. Defaults to six for a die.
         sides: Option<NonZeroU32>,
+        /// How many dice or coins there are, 1 if absent. The continuation runs once for all of
+        /// them and reads `trial.total`, `trial.distinct`, `trial.even`, `trial.odd`,
+        /// `trial.highest`, `trial.wins`, `trial.losses`, `trial.heads` or `trial.tails`.
+        count: Option<ValueExpressionAST>,
+        /// Flip until a flip is lost.
+        until_loss: Option<bool>,
+        /// The coins are not called, so nobody wins or loses a flip.
+        uncalled: Option<bool>,
+        /// Which one of several dice gives `trial.result`.
+        keep: Option<TrialKeep>,
         /// Add this amount to the die result.
         modifier: Option<ValueExpressionAST>,
-        /// A scoped continuation reading `trial.result` (one for a win,
-        /// zero for a lost flip). Empty means no continuation.
+        /// A scoped continuation reading `trial.result` (one for a win or for uncalled heads,
+        /// zero for a lost flip or for uncalled tails). Empty means no continuation.
         body: Vec<Instruction>,
     },
 

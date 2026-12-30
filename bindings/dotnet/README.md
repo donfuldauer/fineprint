@@ -13,7 +13,7 @@ Use `RegisterCardDatabase` with bytes from a compiled database. Choose a format 
 
 Use `DemoBotStep(session, matchSeed)` for the same seeded decisions as the demo clients. Pass the original match seed unchanged on each call. Use `BotStep` to choose random legal actions. Switching policies resets the bot stream.
 
-`ProposeShortcut`, `ExecuteSandboxCommand` and `ForkMatch` take JSON objects using the shared wire schema. Check `canProposeShortcut` before proposing a sequence. The responder receives a new request, which can be answered with `choice.Answer("accept")`. A sandbox command includes both `command` and `runSbaAndTriggersAfter`. For a closed-list determinized fork supply the opponent deck estimate in `unknownCardPrior.lists`, keyed by player ID. Determinized snapshots can only be restored in the engine that created them.
+`ProposeShortcut`, `ExecuteSandboxCommand` and `ForkMatch` take JSON objects using the shared wire schema. Check `canProposeShortcut` before proposing a sequence. To pass priority until the end of the turn, propose only passes and add `"until": "END_OF_TURN"`: play stops when the turn ends, however many passes are left. The responder receives a new request, which can be answered with `choice.Answer("accept")`. A sandbox command includes both `command` and `runSbaAndTriggersAfter`. For a closed-list determinized fork supply the opponent deck estimate in `unknownCardPrior.lists`, keyed by player ID. Determinized snapshots can only be restored in the engine that created them.
 
 ## Build and test
 
@@ -28,8 +28,11 @@ Run `cargo build --locked --release -p fineprint-ffi` at the repository root. St
 From this directory run
 
 ```sh
-dotnet test FinePrint.Tests -c Release -p:CollectCoverage=true -p:Threshold=75 -p:ThresholdType=line
+dotnet test FinePrint.Tests -c Release --collect "XPlat Code Coverage" --results-directory ../../target/dotnet-coverage
+python ../../scripts/dotnet_coverage.py ../../target/dotnet-coverage FinePrint.Core 75
 dotnet pack FinePrint.Core -c Release -o packages
 ```
+
+The script requires 75% line coverage. Empty the results directory before another run, because it accepts only one report.
 
 The release package requires all three libraries. For local testing with a single architecture use `-p:LocalNativeOnly=true` on a clean staging directory. CI installs the package into a fresh console project and calls the engine on every target.

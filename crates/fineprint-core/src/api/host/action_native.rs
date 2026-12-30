@@ -24,146 +24,30 @@ impl World {
             .is_some_and(|c| c.enabled && !c.non_cr)
     }
 
-    // CR 701.48a. Local indices distinguish duplicate copies without
-    // revealing global card handles or another player's outside pool.
+    // CR 701.48a. A Lesson card from outside the game, shown to every player.
     fn learn_lesson(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         ctx: &EvalContext,
     ) -> Result<(), Interrupt> {
-        use crate::choice::{
-            AllowedValues, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceValue,
-            PendingChoiceRequest, ValidatorContract, ValidatorRule,
-        };
-        use crate::zones::OutsidePool;
         let player = ctx.controller;
-        #[derive(Clone, Copy)]
-        enum Candidate {
-            Submitted(usize),
-            Outside(OutsidePool, CardId),
-        }
-        let mut options = vec!["Decline".to_owned()];
-        let mut cards = Vec::new();
-        for (slot, name) in self
-            .play
-            .lessons
-            .get(&player)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let def = self.catalog.get(name).ok_or_else(invalid)?;
-            let face = def.faces.first().ok_or_else(invalid)?;
-            options.push(format!("{}. {} [{}]", options.len(), face.name, name));
-            cards.push(Candidate::Submitted(slot));
-        }
-        for pool in [
-            OutsidePool::Lesson,
-            OutsidePool::Sideboard,
-            OutsidePool::Companion,
-        ] {
-            for card in self.zones.outside_cards(player, pool) {
-                let Some(def) = self.defs.get(&card) else {
-                    continue;
-                };
-                let Some(face) = def
-                    .faces
-                    .first()
-                    .filter(|f| f.subtypes.iter().any(|s| s == "Lesson"))
-                else {
-                    continue;
-                };
-                if crate::format::persona_intrigue::supplementary(def) {
-                    continue;
-                }
-                let companion = pool == OutsidePool::Companion;
-                let suffix = if companion { " (companion)" } else { "" };
-                options.push(format!(
-                    "{}. {} [{}]{}",
-                    options.len(),
-                    face.name,
-                    def.card_def_id,
-                    suffix
-                ));
-                cards.push(Candidate::Outside(pool, card));
-            }
-        }
+        let mut cards = self.outside_candidates(player);
+        cards.retain(|c| {
+            self.outside_face(c)
+                .is_some_and(|f| f.subtypes.iter().any(|s| s == "Lesson"))
+        });
         if cards.is_empty() {
             return Ok(());
         }
-        let default = ChoiceResponse::SubmitChoiceValue {
-            value: ChoiceValue::Text(options[0].clone()),
-        };
-        let reply = choices.ask(PendingChoiceRequest {
-            request_id: choices.next_request_id(),
-            chooser: player,
-            choice_type: default.choice_type(),
-            reason: ChoiceReason {
-                cr: "CR 701.48a".into(),
-                source: ctx.source,
-            },
-            min: 1,
-            max: 1,
-            hidden: true,
-            reveal_to: vec![player],
-            default_on_timeout: default,
-            options: ChoiceOptions::Validator(ValidatorContract {
-                min: 1,
-                max: 1,
-                rule: ValidatorRule::Payload,
-            }),
-            payload: ChoicePayload::ChooseOptionOrValue {
-                option_type: "Lesson".into(),
-                allowed: AllowedValues::Texts(options.clone()),
-            },
-        })?;
-        let ChoiceResponse::SubmitChoiceValue {
-            value: ChoiceValue::Text(text),
-        } = reply
-        else {
-            return Err(failure("expected a lesson choice".into()));
-        };
-        let index = options
-            .iter()
-            .position(|o| o == &text)
-            .ok_or_else(invalid)?;
-        if index == 0 {
+        let asked = ("Lesson", "CR 701.48a");
+        let Some(at) = Self::ask_outside(choices, ctx, player, &cards, asked, (true, true))? else {
             return Ok(());
-        }
-        let (pool, card) = match cards[index - 1] {
-            Candidate::Outside(pool, card) => (pool, card),
-            Candidate::Submitted(slot) => {
-                let lessons = self.play.lessons.get_mut(&player).ok_or_else(invalid)?;
-                let name = lessons.remove(slot);
-                if lessons.is_empty() {
-                    self.play.lessons.remove(&player);
-                }
-                let card = self.game.issue_card_id().map_err(|_| invalid())?;
-                Arc::make_mut(&mut self.defs)
-                    .insert(card, self.catalog.get(&name).ok_or_else(invalid)?.clone());
-                self.zones
-                    .add_outside_card(player, OutsidePool::Lesson, card)
-                    .map_err(|_| invalid())?;
-                (OutsidePool::Lesson, card)
-            }
         };
-        let id = self
-            .zones
-            .enter_from_outside(
-                &mut self.ids,
-                player,
-                card,
-                pool,
-                MoveRequest::new(ZoneKind::Hand),
-            )
-            .map_err(|_| invalid())?;
-        self.game
-            .stamp_object(id, crate::layers::StampReason::EntersZone)
-            .map_err(|_| invalid())?;
-        if pool == OutsidePool::Companion {
-            self.play.companions.remove(&player);
+        let request = MoveRequest::new(ZoneKind::Hand);
+        match self.bring_in(choices, player, &cards[at], request)? {
+            Some(id) => self.show_action_object(id),
+            None => Ok(()),
         }
-        self.show_action_object(id)
     }
 
     pub(super) fn show_action_object(&mut self, object: ObjectId) -> Result<(), Interrupt> {
@@ -172,6 +56,45 @@ impl World {
             .reveal_to_all(&self.zones, object)
             .map_err(|_| invalid())?;
         self.publish(Domain::CardRevealed { object });
+        Ok(())
+    }
+
+    // CR 607.2d. A permanent keeps the word that one of its triggered abilities chose, where
+    // its other abilities find an entry choice. CR 400.7: one that left has nothing to keep.
+    fn store_word(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        params: &std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), Interrupt> {
+        use crate::memory::ChoiceValue as Stored;
+        use fineprint_dsl::choice::ChoiceKind;
+        let spec: fineprint_dsl::choice::ChoiceSpec =
+            serde_json::from_value(params.get("choice").ok_or_else(invalid)?.clone())
+                .map_err(|_| invalid())?;
+        let key = params
+            .get("store")
+            .and_then(|v| v.as_str())
+            .ok_or_else(invalid)?;
+        let stored: fn(String) -> Stored = match (spec.kind, key) {
+            (ChoiceKind::CardName, "chosenName") => Stored::CardName,
+            (ChoiceKind::Color, "chosenColor") => Stored::Color,
+            (ChoiceKind::CreatureType, "chosenType") => Stored::CreatureType,
+            (ChoiceKind::CardType, "chosenType") => Stored::CardType,
+            _ => return Err(invalid()),
+        };
+        let word = effects::choose_word(self, choices, ctx, &spec, ctx.controller)?;
+        if let Some(source) = ctx.source.filter(|id| {
+            self.zones
+                .object(*id)
+                .is_some_and(|o| o.zone == ZoneId::Battlefield)
+        }) {
+            self.memories
+                .get_mut_or_default(source)
+                .set_choice(key, stored(word));
+            // CR 607.2d. The linked static abilities read the choice as they are compiled.
+            self.refresh_statics(&[source])?;
+        }
         Ok(())
     }
 
@@ -207,6 +130,9 @@ impl World {
         }
         match id {
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
+            "native.choice.store" if call.params.len() == 2 => {
+                self.store_word(choices, &ctx, call.params)?;
+            }
             "native.game.result" if call.params.len() == 2 => {
                 let win = match call.params.get("outcome").and_then(|v| v.as_str()) {
                     Some("WIN") => true,
@@ -277,6 +203,34 @@ impl World {
                 for id in objects(self, "objects")? {
                     self.events.markers_mut().heal(id);
                 }
+            }
+            // CR 710.2, 710.4. Only a flip card has another half to show, and a permanent never
+            // becomes unflipped again.
+            "native.permanent.flip" if call.params.len() == 1 => {
+                let mut flipped = vec![];
+                for id in objects(self, "objects")? {
+                    let flips = self.parts(id).iter().any(|card| {
+                        self.defs
+                            .get(card)
+                            .is_some_and(|d| d.layout == fineprint_dsl::card::LayoutBehavior::Flip)
+                    });
+                    let unflipped = self.permanents.get(id).is_some_and(|p| {
+                        let status = p.status();
+                        !status.flipped && !status.phased_out
+                    });
+                    if flips && unflipped {
+                        self.permanents
+                            .set_flipped(id, true)
+                            .map_err(|e| failure(e.to_string()))?;
+                        flipped.push(id);
+                    }
+                }
+                if !flipped.is_empty() {
+                    self.refresh_statics(&flipped)?;
+                }
+            }
+            "native.permanent.become_copy" if call.params.len() == 3 => {
+                self.become_copy_native(&ctx, call.params)?;
             }
             // CR 701.3. Name the old host so simultaneous reattachment cannot be undone.
             "native.permanent.unattach" if call.params.len() == 1 => {
@@ -457,6 +411,20 @@ impl World {
                     self.learn_lesson(choices, &ctx)?;
                 }
             }
+            // CR 701.42a. MELD for a permanent that enters tapped and attacking.
+            "native.action.meld" => {
+                let mut params = call.params.clone();
+                let objects = params
+                    .remove("objects")
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .filter(|_| params.is_empty())
+                    .ok_or_else(|| broken("invalid meld parameters"))?;
+                self.meld_cards(choices, &ctx, &objects, true)?;
+            }
+            // CR 400.11a. Without a sideboard there is nothing to choose outside the game.
+            "native.outside.take" => self.take_outside(choices, &ctx, call.params)?,
+            "native.outside.cast" => self.cast_outside(choices, &ctx, call.params)?,
+            "native.outside.permit" if call.params.is_empty() => self.permit_outside(&ctx)?,
             // CR 701.56a, 702.62. Only suspended cards may be chosen in exile.
             "native.action.time_travel" if call.params.is_empty() => {
                 let candidates = self

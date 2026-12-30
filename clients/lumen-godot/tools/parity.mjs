@@ -60,7 +60,7 @@ function record(request, patience, limit) {
     let value, result;
     try {
       value = host[op](...(op === "create" ? [request] : arg));
-      result = value instanceof Uint8Array ? { digest: digest([...value]) } : typeof value === "boolean" ? value
+      result = value instanceof Uint8Array ? { digest: digest([...value]) } : op === "legal" ? value
         : { digests: Object.fromEntries(Object.entries(value).map(([k, v]) => [k, digest(v)])), state: value.view.stateHash, mode: value.mode };
     } catch (e) {
       result = { error: String(e instanceof Error ? e.message : e) };
@@ -85,7 +85,7 @@ function record(request, patience, limit) {
       const answer = land ?? (sulking ? undefined : cast) ?? plain;
       sulking = false;
       const legal = call("legal", answer);
-      const next = call("answer", legal ? answer : q.defaultOnTimeout) ?? call("answer", q.defaultOnTimeout);
+      const next = call("answer", legal?.legal ? answer : q.defaultOnTimeout) ?? call("answer", q.defaultOnTimeout);
       if (!next) throw new Error("Stuck at " + digits(q));
       frame = next;
       if (answer === cast && frame.canCancel && ++casts % 3 === 0) {
@@ -115,7 +115,8 @@ for (const { id, min, max } of formats) {
       const match = record({
         format: id, seed, decks,
         seats: decks.map((_, i) => ({ human: i < people, difficulty: levels[(i + g + people) % 3] })),
-        preferences: { autoPass: true, autoTap: people < 2 },
+        // Half of the matches with people use the stops and order their graveyard.
+        preferences: { autoPass: true, autoTap: people < 2, orderGraveyard: g % 2 === 1 || people === 2, stopOwnSpell: people === 2, stopEndStep: people === 2 },
       }, 300, id === "core-duel" ? Infinity : steps);
       matches.push(match);
       const last = match.steps.at(-2);

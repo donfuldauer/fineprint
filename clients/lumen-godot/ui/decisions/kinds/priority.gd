@@ -30,6 +30,13 @@ func _build() -> void:
 	more.visible = not _actions.is_empty()
 	part("Foot").add_child(more)
 	part("Foot").move_child(more, 0)
+	if ctx.pass_turn.is_valid():
+		var rest := UiButton.make("Pass until end of turn", ctx.pass_turn, &"Button", "skip")
+		rest.add_theme_font_size_override(&"font_size", 13)
+		rest.size_flags_horizontal = SIZE_SHRINK_END
+		rest.tooltip_text = "Stops earlier when an opponent acts or you have a choice to make"
+		part("Foot").add_child(rest)
+		part("Foot").move_child(rest, 0)
 	extra("Close", _show.bind(false, ""), "ui.back")
 	_open = not payload.canPass
 	watch(func() -> void:
@@ -55,9 +62,11 @@ func _describe(a: Variant, named: String) -> PackedStringArray:
 		var c: Dictionary = a.initiateCast
 		var how := PackedStringArray()
 		if c.get("face_index", 0): how.append("Side %d" % (c.face_index + 1))
-		if c.get("cast_mode", "normal") != "normal": how.append(UiKit.words(c.cast_mode))
+		if str(c.get("cast_mode", "NORMAL")).to_upper() != "NORMAL": how.append(UiKit.words(c.cast_mode))
 		return ["Cast " + named, " · ".join(how)]
 	if "activate" in a: return [named, ctx.ability.call(object_key(a.activate.object), a.activate.ability_id)]
+	# Its object is the permission, not a card.
+	if "specialAction" in a and a.specialAction.kind == "PLAY_FROM_OUTSIDE": return ["Play a card from outside the game", ""]
 	if "specialAction" in a: return [UiKit.words(a.specialAction.kind), named]
 	return [UiKit.words(a.keys()[0]), ""]
 

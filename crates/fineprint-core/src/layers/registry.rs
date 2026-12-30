@@ -33,6 +33,17 @@ pub enum EffectOrigin {
     Resolved,
 }
 
+impl crate::rename::Rename for EffectOrigin {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Static { granted_at } => {
+                granted_at.rename(to);
+            }
+            Self::Resolved => (),
+        }
+    }
+}
+
 /// How an object's mana value is derived (CR 202.3a-c, 713.5c).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ValueSource {
@@ -153,6 +164,17 @@ pub enum Affected {
     /// [`ContinuousEffects::register_group`] accepts it; [`ContinuousEffects::register`] rejects
     /// it with [`LayerError::Unsupported`], because a link needs a group.
     SameAsLayer(Layer),
+}
+
+impl crate::rename::Rename for Affected {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Objects(a) => {
+                a.rename(to);
+            }
+            Self::Selector(_) | Self::SameAsLayer(_) => (),
+        }
+    }
 }
 
 /// What a continuous effect does to an object; each variant belongs to the layers named in its
@@ -341,6 +363,8 @@ pub struct ContinuousEffect {
     pub modification: LayerModification,
 }
 
+crate::rename::rename_ids!(ContinuousEffect { source, timestamp, origin, affected } keep { controller, layer, is_cda, modification });
+
 /// Every registered continuous effect, keyed and iterated by ascending [`EffectId`]
 /// (REQ-LAYER-001). Whether an effect is currently in force (its source on the battlefield,
 /// its duration) is the caller's job: the caller removes effects that ended.
@@ -350,6 +374,8 @@ pub struct ContinuousEffects {
     /// Each `SameAsLayer` part of a registered group to its anchor (CR 613.6).
     links: BTreeMap<EffectId, EffectId>,
 }
+
+crate::rename::rename_ids!(ContinuousEffects { effects } keep { links });
 
 impl ContinuousEffects {
     /// An empty registry.

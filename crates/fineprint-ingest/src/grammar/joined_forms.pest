@@ -1,0 +1,68 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// Parts that join a second sentence to the first one (joined_forms.rs).
+
+// CR 608.2h. What an object that an earlier part of the text names is, or last was.
+former_test = { former_control | former_stat | former_state }
+former_object = { "that creature" | "that permanent" | "that artifact" | "that land" | "that enchantment" | "it" }
+former_control = { former_owner ~ " " ~ former_object ~ &("." | ", " | EOI) }
+former_owner = { "you controlled" | "you control" | "an opponent controlled" | "an opponent controls" }
+former_stat = { (former_object ~ "'s" | "its") ~ " " ~ former_measure ~ " was " ~ named_threshold }
+former_measure = { "power" | "toughness" | "mana value" }
+former_state = { former_object ~ (" wasn't " | " was ") ~ former_quality }
+former_quality = { "dealt damage this turn" | permanent_state }
+
+// "A if C. Otherwise, B" is one choice between two instructions.
+otherwise_action = { guarded_action }
+
+// CR 608.2c, 609.3. Another player has to do something, and the next sentence says what happens if
+// that player can't or does.
+joined_effect = _{ duty_single | duty_each | optional_reflexive | chosen_return }
+// CR 608.2d. The named player chooses among that player's own permanents.
+chosen_return = { (
+      (duty_actor ~ " returns " ~ return_count ~ " " ~ qualified ~ " they control")
+    | ("return " ~ return_count ~ " " ~ !"target " ~ qualified ~ " you control")
+) ~ (" to its owner's hand" | " to their owner's hand" | " to their owners' hands") ~ clause_end }
+return_count = { "up to " ~ number | "a" ~ "n"? ~ &" " | !"x " ~ number }
+duty_actor = { "that player" | "defending player" }
+duty_verb = { "sacrifices " | "discards " }
+duty_price = @{ (!(" of their choice" | " of his or her choice" | "." | " and " | " then ") ~ ANY)+ }
+duty_tail = @{ (!("." | "\n") ~ ANY)+ }
+duty_choice = _{ " of their choice"? }
+duty_single = { duty_actor ~ " " ~ duty_verb ~ duty_price ~ duty_choice ~ ". if " ~ ("that player" | "the player" | "they") ~ duty_outcome ~ duty_tail ~ clause_end }
+duty_outcome = { " can't, " | " does, " | " do, " }
+duty_each = { ("each opponent " | "each player ") ~ duty_verb ~ duty_price ~ duty_choice ~ ". " ~ (("for each " ~ ("opponent" | "player") ~ " who can't, " ~ duty_tail) | ("each " ~ ("opponent" | "player") ~ " who can't " ~ duty_loss)) ~ clause_end }
+duty_loss = @{ (!("." | "\n") ~ ANY)+ }
+// CR 118.12, 603.12.
+optional_reflexive = { "you may " ~ !"pay " ~ resolution_payment ~ ". " ~ reflexive_outcome ~ guarded_action }
+
+// Conditions on the player of the trigger event.
+seat_test = { seat_name ~ " " ~ seat_fact }
+seat_name = { "that player" | "the player" | "they" }
+seat_fact = @{ ("control " | "controls " | "have " | "has ") ~ (!(", " | "." | " and ") ~ ANY)+ }
+
+// Conditions that read one public fact (joined_forms.rs).
+joined_condition = _{ source_state_test | few_counters_test | devotion_test | greatest_test | own_record_test | typed_death_test | cast_value_test }
+source_state_test = { ("~ doesn't have " ~ (tested_keyword | static_keyword) ~ &(", " | "." | EOI)) | "~ is " ~ ("monstrous" | "renowned" | "suspected" | "enchanted or equipped" | "equipped or enchanted") ~ &(", " | "." | EOI) }
+few_counters_test = { ("~ has fewer than " ~ number ~ " " ~ kind ~ " counters on it") | ("there are fewer than " ~ number ~ " " ~ kind ~ " counters on ~") }
+devotion_test = { devotion_value ~ " is " ~ number ~ " or greater" }
+greatest_stat = { "power" | "toughness" | "mana value" }
+greatest_test = { "you control " ~ (
+      (("a " | "an ") ~ permanent ~ " with the greatest " ~ greatest_stat ~ " among " ~ permanent ~ "s on the battlefield")
+    | ("the " ~ permanent ~ " with the greatest " ~ greatest_stat ~ " or tied for the greatest " ~ greatest_stat)
+) }
+own_record_test = { "~ " ~ ("dealt damage to an opponent" | "dealt combat damage to a player" | "dealt damage" | "was dealt damage") ~ " this turn" }
+typed_death_test = { !(("a " | number ~ " or more ") ~ ("nontoken " | "token ")? ~ "creature") ~ ("another " | "a " | "an " | number ~ " or more ") ~ qualified ~ " died" ~ " under your control"? ~ " this turn" }
+cast_value_test = { ("you've cast " | "you cast ") ~ "a spell with mana value " ~ number ~ (" or greater" | " or less") ~ " this turn" }
+
+// Groups that "for each" counts.
+joined_counted = _{ died_group | varied_group }
+died_group = { !"creature that died this turn" ~ !"creatures that died this turn" ~ qualified ~ (
+      " that died under your control this turn"
+    | " you controlled that died this turn"
+    | " that died this turn"
+    | " put into your graveyard from the battlefield this turn"
+) }
+varied_group = { "different " ~ greatest_stat ~ " among " ~ qualified ~ " you control" }

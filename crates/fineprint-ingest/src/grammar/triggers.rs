@@ -135,7 +135,7 @@ pub(super) fn condition(pair: Pair<'_, Rule>) -> Option<Value> {
     map_condition(pair, atom)
 }
 
-fn permanent_state(phrase: &str) -> Option<Value> {
+pub(super) fn permanent_state(phrase: &str) -> Option<Value> {
     Some(match phrase {
         "attacking or blocking" => {
             json!({"op":"OR","conditions":[{"pred":"ATTACKING"},{"pred":"BLOCKING"}]})
@@ -147,6 +147,9 @@ fn permanent_state(phrase: &str) -> Option<Value> {
         "equipped" | "enchanted" | "modified" => {
             json!({"pred":"HAS_DESIGNATION","kind":phrase.to_ascii_uppercase()})
         }
+        "renowned" => json!({"pred":"HAS_DESIGNATION","kind":"Renowned"}),
+        "monstrous" => json!({"pred":"HAS_DESIGNATION","kind":"Monstrous"}),
+        "suspected" => json!({"pred":"HAS_DESIGNATION","kind":"Suspected"}),
         "colorless" => json!({"pred":"IS_COLORLESS"}),
         "white" | "blue" | "black" | "red" | "green" => {
             json!({"pred":"HAS_COLOR","value":{"name":phrase}})
@@ -221,6 +224,11 @@ pub(super) fn resolution_condition_at<'i>(
             json!({"ref":"SELF"})
         };
         return spent_by(pair, source);
+    }
+    if pair.as_rule() == Rule::seat_test {
+        // "They" is the player of the event only where nothing else could be meant.
+        return (pronoun("that player")?["ref"] == "THAT_PLAYER")
+            .then(|| super::joined_forms::seat_condition(pair.as_str()))?;
     }
     if pair.as_rule() == Rule::x_threshold {
         let n = pair
@@ -471,6 +479,7 @@ fn opponent_resource(test: Pair<'_, Rule>) -> Option<Value> {
 fn atom(test: Pair<'_, Rule>) -> Option<Value> {
     let text = test.as_str();
     match test.as_rule() {
+        rule if super::clauses::is_condition(rule) => super::clauses::condition(&test),
         Rule::source_stat_test => {
             let (attr, n) = text.strip_prefix("~'s ")?.split_once(" is ")?;
             let n = n
@@ -863,6 +872,15 @@ fn atom(test: Pair<'_, Rule>) -> Option<Value> {
             "~ is prepared" => json!({"pred":"HAS_DESIGNATION","kind":"prepared"}),
             "~ isn't prepared" => {
                 json!({"op":"NOT","condition":{"pred":"HAS_DESIGNATION","kind":"prepared"}})
+            }
+            "~ is renowned" | "~ is monstrous" | "~ is suspected" => {
+                permanent_state(text.strip_prefix("~ is ")?)?
+            }
+            "~ isn't renowned" | "~ isn't monstrous" | "~ isn't suspected" => {
+                json!({"op":"NOT","condition":permanent_state(text.strip_prefix("~ isn't ")?)?})
+            }
+            "~ is not renowned" | "~ is not monstrous" | "~ is not suspected" => {
+                json!({"op":"NOT","condition":permanent_state(text.strip_prefix("~ is not ")?)?})
             }
             "~ wasn't cast" => json!({"op":"NOT","condition":{"pred":"WAS_CAST"}}),
             "~ entered this turn" => json!({"pred":"ENTERED_THIS_TURN"}),
@@ -1277,6 +1295,18 @@ fn subject(event: &mut Value, subject: Pair<'_, Rule>) -> Option<Value> {
             rest.as_object_mut()?.remove("zones");
             Some(json!({"op":"OR","conditions":[{"pred":"SAME_AS","ref":"SELF"},rest]}))
         }
+        _ if name.ends_with(" spell you control") => {
+            // Without a zone the event subject matches on the
+            // battlefield and on the stack alike.
+            let mut nouns = subject.into_inner().next()?.into_inner();
+            let (first, second) = (nouns.next()?.as_str(), nouns.next()?.as_str());
+            if first != second {
+                return None;
+            }
+            let mut filter = selection::live_filter(&format!("{first} you control"), false)?;
+            filter.as_object_mut()?.remove("zones");
+            Some(filter)
+        }
         _ => {
             let prefix = subject.into_inner().next()?;
             if prefix.as_rule() == Rule::batch {
@@ -1468,11 +1498,29 @@ fn event(pair: Pair<'_, Rule>) -> Option<Value> {
                 }
                 "you" => json!({"pred":"SAME_AS","ref":"CONTROLLER"}),
                 "an opponent" => json!({"pred":"SAME_AS","ref":"EACH_OPPONENT"}),
-                _ => return None,
+                _ => {
+                    let noun = recipient
+                        .strip_prefix("a ")
+                        .or_else(|| recipient.strip_prefix("an "))?;
+                    let mut kind = selection::filter(noun, false)?;
+                    kind.as_object_mut()?.remove("zones");
+                    if m["batch"] == "ONE_OR_MORE" || !creature_subject(&kind) {
+                        return None;
+                    }
+                    kind
+                }
             };
         }
     }
     if kind == "BECAME_TARGET" {
+        // CR 109.2. A bare type names a permanent. A spell of that
+        // type on the stack counts only when the text says so.
+        if m["subject"].get("ref").is_none()
+            && !object_text.starts_with("~ or ")
+            && !object_text.ends_with(" spell you control")
+        {
+            m["subject"] = restrict(m["subject"].take(), json!({"pred":"IS_PERMANENT"}));
+        }
         let verb = if let Some(base) = verb.strip_suffix(" for the first time each turn") {
             if !base.ends_with(" or ability you control") {
                 return None;
@@ -1624,7 +1672,7 @@ fn event(pair: Pair<'_, Rule>) -> Option<Value> {
             json!({"op":"OR","conditions":[{"pred":"SAME_AS","ref":"CONTROLLER"},walker]});
     }
     if verb.starts_with("and at least ") {
-        if m["subject"]["ref"] != "SELF" {
+        if !matches!(m["subject"]["ref"].as_str(), Some("SELF" | "EQUIPPED")) {
             return None;
         }
         let n = super::semantic::quantity(verb_pair.into_inner().next()?.as_str())?;
@@ -1861,6 +1909,29 @@ fn attached_activation(host: &str) -> Option<Value> {
     ))
 }
 
+// CR 603.2c. "One or more" players dealt damage at the same time are
+// one occurrence, however many of them are hit.
+fn grouped_damage(actor: &str, verb: &str) -> Option<Value> {
+    let combat = match verb {
+        "are dealt damage" => None,
+        "are dealt combat damage" => Some(true),
+        "are dealt noncombat damage" => Some(false),
+        _ => return None,
+    };
+    let recipient = if actor == "one or more opponents" {
+        json!({"pred":"SAME_AS","ref":"EACH_OPPONENT"})
+    } else {
+        json!({"pred":"IS_PLAYER"})
+    };
+    let mut filters = json!({"recipient":recipient});
+    if let Some(combat) = combat {
+        filters["combat"] = json!(combat);
+    }
+    Some(
+        json!({"mode":"EVENT","event":{"kind":"DAMAGE_DEALT","batch":"ONE_OR_MORE","filters":filters}}),
+    )
+}
+
 fn player_event(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<Value> {
     let mut parts = pair.into_inner();
     let actor = parts.next()?.as_str();
@@ -1870,6 +1941,9 @@ fn player_event(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<Value> {
         "an opponent" => Some("EACH_OPPONENT"),
         "a player" => None,
         "enchanted player" => Some("ENCHANTED"),
+        "one or more opponents" | "one or more players" => {
+            return grouped_damage(actor, action.as_str());
+        }
         _ => return None,
     };
     let verb = action.as_str();
@@ -3097,7 +3171,7 @@ pub(super) fn power_total(clause: Pair<'_, Rule>) -> Option<Value> {
     )
 }
 
-fn event_player_condition(clause: Pair<'_, Rule>) -> Option<Value> {
+pub(super) fn event_player_condition(clause: Pair<'_, Rule>) -> Option<Value> {
     let (player, test) = match clause.as_str().split_once(' ')? {
         ("defending", rest) => ("DEFENDING_PLAYER", rest.strip_prefix("player ")?),
         ("that", rest) => ("THAT_PLAYER", rest.split_once(' ')?.1),
@@ -3128,6 +3202,13 @@ pub(super) fn player_subject_condition(
                 "lhs":{"COUNT":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[selection::permanent(kind)?,selection::controlled(player)]}},
                 "rhs":{"COUNT":selection::filter(&format!("{kind} you control"),false)?}})
         }
+        _ if test.starts_with("didn't cast a ") => {
+            let mut spells = json!({"player":{"ref":player}});
+            if let Some(kind) = clause.into_inner().next() {
+                spells["where"] = selection::typed_card(kind.as_str())?;
+            }
+            compare(json!({"HISTORY":{"SPELLS_CAST_THIS_TURN":spells}}), "no")?
+        }
         _ if test.starts_with("has ") => {
             let attr = match test.split_whitespace().next_back()? {
                 "life" => "LIFE",
@@ -3138,7 +3219,11 @@ pub(super) fn player_subject_condition(
             };
             compare(
                 json!({"PLAYER_ATTR":{"ref":player,"attr":attr}}),
-                clause.into_inner().next().map_or("no", |p| p.as_str()),
+                if test.starts_with("has one or fewer ") {
+                    "1 or fewer"
+                } else {
+                    clause.into_inner().next().map_or("no", |p| p.as_str())
+                },
             )?
         }
         _ => {
@@ -3209,6 +3294,12 @@ pub(super) fn immediate_subject(pair: &Pair<'_, Rule>) -> bool {
         || matches!(test.as_str(), "it was bargained" | "it was cast using teamwork")
         // The phase does not introduce another permanent for "it".
         || matches!(test.as_str(), "it's the first combat phase of the turn" | "it's your main phase")
+        || pair
+            .clone()
+            .into_inner()
+            .next()
+            .is_some_and(|p| p.as_rule() != Rule::phase)
+            && super::group_forms::names_no_object(test.as_str())
 }
 
 pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
@@ -3222,6 +3313,7 @@ pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
             json!({"mode":"STATE","state":condition(pattern.into_inner().next()?)?})
         }
         Rule::variant_event => variant_event(pattern.as_str(), envelope)?,
+        Rule::form_cast_list | Rule::form_attacked => super::trigger_forms::event(pattern)?,
         Rule::event => event(pattern)?,
         Rule::zone_event => zone_event(pattern, envelope)?,
         Rule::forced_discard => {
@@ -3443,6 +3535,9 @@ pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
                     .or_else(|| text.strip_prefix("it is "))?
                 {
                     "not a token" => json!({"op":"NOT","condition":{"pred":"IS_TOKEN"}}),
+                    "not suspected" => {
+                        json!({"op":"NOT","condition":permanent_state("suspected")?})
+                    }
                     "on the battlefield" => on_battlefield()?,
                     phrase => permanent_state(phrase)?,
                 }
@@ -3456,6 +3551,9 @@ pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
         if clause.as_rule() == Rule::event_player_test {
             envelope["interveningIf"] = event_player_condition(clause)?;
             return Some(());
+        }
+        if super::compound::is_thrifty(clause.as_rule()) {
+            return super::compound::bind_thrifty(envelope);
         }
         if clause.as_rule() == Rule::power_total_test {
             envelope["interveningIf"] = power_total(clause)?;
@@ -3626,7 +3724,7 @@ pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
 // its own scope. Neither validate nor rewrite its references against the
 // enclosing event. Delayed and reflexive instructions are checked below.
 fn same_scope(child: &Value) -> bool {
-    child.get("abilityId").is_none()
+    child.get("abilityId").is_none() || super::damage_forms::is_rule(child)
 }
 
 fn bind_player(v: &mut Value, reference: &str, binding: &str) {
@@ -3672,7 +3770,10 @@ fn delayed_amount(v: &Value) -> bool {
 }
 
 fn reads(v: &Value, key: &str, word: &str) -> bool {
-    if key == "MEMORY" && word == "event.amount" && delayed_amount(v) {
+    if key == "MEMORY"
+        && word == "event.amount"
+        && (delayed_amount(v) || super::damage_forms::is_rule(v))
+    {
         return false;
     }
     match v {
@@ -3753,6 +3854,15 @@ fn creature_subject(subject: &Value) -> bool {
         })
 }
 
+/// Whether the event's subject is the permanent that the source is attached to. "That creature" is
+/// then the other participant.
+fn attached_source(event: &Value) -> bool {
+    matches!(
+        event["subject"]["ref"].as_str(),
+        Some("EQUIPPED" | "ENCHANTED")
+    )
+}
+
 /// Find the one object an event can supply. A plural batch has no
 /// singular antecedent unless grouped by that particular recipient.
 fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'static str> {
@@ -3801,6 +3911,10 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
         &event["subject"]
     };
     let creature = body.contains("that creature");
+    // The recipient is "a Bear"; the source is named by its own reference.
+    let struck_kind = kind == "DAMAGE_DEALT"
+        && event["subject"].get("ref").is_some()
+        && creature_subject(&event["filters"]["recipient"]);
     let card = body.contains("that card");
     let mut permanent = body.contains("that permanent");
     if kind == "ATTACHED" {
@@ -3821,7 +3935,18 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
         }
         return (!creature && event["subject"]["ref"] != "SELF").then_some("object");
     }
+    // CR 120.1. "That luminary" is the one that was dealt the damage, not the event's subject.
+    let struck = kind == "DAMAGE_DEALT"
+        && head.ends_with(" to a luminary")
+        && body.contains("that luminary")
+        && !body
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .any(|w| matches!(w, "it" | "its" | "creature"));
     for noun in ["land", "artifact", "enchantment", "luminary", "battle"] {
+        if struck && noun == "luminary" {
+            permanent = true;
+            continue;
+        }
         let phrase = format!("that {noun}");
         if body.match_indices(phrase.as_str()).any(|(i, _)| {
             let after = &body[i + phrase.len()..];
@@ -3884,13 +4009,19 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
             .replace("one or more ", "")
             .replace(" or greater", "")
             .replace(" or less", "")
-            .replace(" or ability", "");
+            .replace(" or ability", "")
+            .replace(" you or a luminary you control", " you")
+            .replace(
+                " one of your opponents or a luminary an opponent controls",
+                " one of your opponents",
+            );
         if self_or_another
             && !selection::entails_type(named, "creature")
             && !creature_subject(named)
             || !self_or_another
                 && (text.contains(" or ")
-                    || !(text.split_whitespace().any(|word| word == "creature")
+                    || !(struck_kind
+                        || text.split_whitespace().any(|word| word == "creature")
                         || creature_subject(named)))
         {
             return None;
@@ -3899,7 +4030,7 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
     // A lone attacker is the subject of "becomes blocked". A second
     // participant is named only by a recipient or a blocker clause.
     let two_participants = match kind {
-        "DAMAGE_DEALT" => head.ends_with(" to a creature"),
+        "DAMAGE_DEALT" => head.ends_with(" to a creature") && !(creature && attached_source(event)),
         "BECOMES_BLOCKED" => {
             head.contains(" blocked by ") || head.contains(" blocks ") || head.contains(" block ")
         }
@@ -3915,6 +4046,7 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
         | "ZONE_CHANGE" | "RETURNED_TO_HAND" => "objectAfter",
         "BECOMES_BLOCKED" if head.contains(" blocked by ") => "by",
         "ACTIVATED" if event["filters"]["tappedForMana"] == true => "object",
+        "DAMAGE_DEALT" if struck || struck_kind && creature => "recipient",
         "DAMAGE_DEALT" if event["subject"].is_null() || head.ends_with(" to a creature") => {
             "recipient"
         }
@@ -3936,6 +4068,7 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
         | "ENTERS"
         | "TAPPED"
         | "UNTAPPED"
+        | "PHASED_IN"
         | "TURNED_FACE_UP"
         | "TRANSFORMED"
         | "SPECIALIZED"
@@ -3955,6 +4088,10 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
 /// A created trigger runs later in a new event context. It cannot read an
 /// amount or actor from the enclosing trigger without an explicit capture.
 fn nested_event_reference(value: &Value) -> bool {
+    // CR 615.5. It speaks of the damage that it changes.
+    if super::damage_forms::is_rule(value) {
+        return false;
+    }
     match value {
         Value::Array(items) => items
             .iter()
@@ -3966,7 +4103,9 @@ fn nested_event_reference(value: &Value) -> bool {
                 Some("CREATE_DELAYED_TRIGGER" | "REFLEXIVE_TRIGGER")
             ) && ["effect", "targets"].iter().any(|key| {
                 let scope = &value[*key];
-                let paid = value["op"] == "REFLEXIVE_TRIGGER" && value.get("payment").is_some();
+                // CR 603.12. The host hands both kinds of reflexive trigger the event's
+                // objects and players that they name.
+                let paid = value["op"] == "REFLEXIVE_TRIGGER";
                 (!delayed_amount(value) && reads(scope, "MEMORY", "event.amount"))
                     || (!paid
                         && (reads(scope, "ref", "THAT_PLAYER")
@@ -4298,7 +4437,10 @@ pub(super) fn finish(envelope: &mut Value, text: &str) -> Option<()> {
             }
         }
         if kind != "DAMAGE_DEALT"
-            && (body.contains("that damage from your hand")
+            && (body.contains("where x is that damage")
+                || body.contains("equal to that damage")
+                || body.contains("the amount of damage ")
+                || body.contains("that damage from your hand")
                 || body.contains("mana value equal to that damage"))
         {
             return None;
@@ -5455,7 +5597,7 @@ mod tests {
         assert!(trigger.get("targets").is_none());
         let reflexive = &trigger["effect"][0];
         assert_eq!(reflexive["op"], "REFLEXIVE_TRIGGER");
-        assert_eq!(reflexive["ifActionTaken"][0]["body"][0]["op"], "DISCARD");
+        assert_eq!(reflexive["payment"][0]["cost"], "DISCARD");
         let trigger=compile("whenever ~ attacks, draw a card. at the beginning of your next upkeep, tap target creature.").unwrap();
         assert!(trigger.get("targets").is_none());
         let delayed = &trigger["effect"][1];
@@ -5469,9 +5611,12 @@ mod tests {
                 json!({"ref":"TARGET","slot":0})
             );
         }
-        assert!(
+        let two =
             compile("when ~ enters, you may discard two cards. when you do, tap target creature.")
-                .is_none()
+                .unwrap();
+        assert_eq!(
+            two["effect"][0]["payment"][0]["count"],
+            json!({"LITERAL": 2})
         );
         assert!(compile("when ~ enters, you may discard a card. when you do, unknown.").is_none());
     }

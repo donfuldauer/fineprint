@@ -60,7 +60,7 @@ pub(super) fn choice(text: &str) -> Option<Value> {
         "choose a color" => ("COLOR", "chosenColor"),
         "choose a creature type" => ("CREATURE_TYPE", "chosenType"),
         "choose a card name" | "name a card" => ("CARD_NAME", "chosenName"),
-        _ => return None,
+        _ => return super::chosen::type_choice(text),
     };
     Some(json!({"op":"CHOOSE","choice":{"chooser":{"ref":"CONTROLLER"},"kind":kind},"store":key}))
 }
@@ -371,7 +371,7 @@ fn dealer_quality(text: &str) -> Option<Value> {
     })
 }
 
-fn dealer_filters(pair: Pair<'_, Rule>) -> Option<Value> {
+pub(super) fn dealer(pair: Pair<'_, Rule>) -> Option<Value> {
     let mut filters = json!({});
     let mut predicates = Vec::new();
     let text = pair.as_str();
@@ -436,7 +436,7 @@ fn damage_change(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<(Value, V
     if let Some(condition) = fields.next_if(|p| p.as_rule() == Rule::condition) {
         envelope["condition"] = super::trigger::condition(condition)?;
     }
-    let mut filters = dealer_filters(fields.next()?)?;
+    let mut filters = dealer(fields.next()?)?;
     if let Some(below) = fields.next_if(|p| p.as_rule() == Rule::damage_below) {
         let n = quantity(below.into_inner().next()?.as_str())?;
         filters["amountBelow"] = json!(i64::from(n) + 1);
@@ -543,6 +543,11 @@ pub(super) fn apply(
     vocab: &RulesVocabulary,
 ) -> Option<()> {
     let replacement = pair.into_inner().next()?;
+    if super::clauses::is_replacement(replacement.as_rule()) {
+        return super::clauses::replacement(&replacement, envelope, vocab);
+    }
+    // What happens before the change itself.
+    let mut first = None;
     if replacement.as_rule() == Rule::opposing_discard {
         let mut set = json!({"to":"BATTLEFIELD"});
         let mut fields = replacement.into_inner();
@@ -866,7 +871,16 @@ pub(super) fn apply(
             matcher = event;
             op
         }
-        Rule::as_enters => choice(replacement.into_inner().next()?.as_str())?,
+        Rule::as_enters => {
+            let look = replacement
+                .as_str()
+                .contains(", look at an opponent's hand, then ");
+            let choice = choice(replacement.into_inner().next()?.as_str())?;
+            if look {
+                first = Some(json!({"op":"MODIFY_EVENT","set":{"lookAtHand":"AN_OPPONENT"}}));
+            }
+            choice
+        }
         Rule::copy_entry => {
             envelope["tierHint"] = json!("COPY_ETB");
             envelope["optional"] = json!(true);
@@ -1153,7 +1167,7 @@ pub(super) fn apply(
     };
     envelope["kind"] = json!("REPLACEMENT");
     envelope["match"] = matcher;
-    envelope["replaceWith"] = json!([op]);
+    envelope["replaceWith"] = first.into_iter().chain([op]).collect();
     Some(())
 }
 
@@ -1304,8 +1318,10 @@ fn source_quality(text: &str) -> Option<Value> {
                 json!({"pred":"HAS_CARD_TYPE","value":{"name":if quality=="creature" {"Creature"}else{"Artifact"}}})
             } else if quality == "colorless" {
                 json!({"pred":"IS_COLORLESS"})
-            } else {
+            } else if matches!(quality, "white" | "blue" | "black" | "red" | "green") {
                 json!({"pred":"HAS_COLOR","value":{"name":quality}})
+            } else {
+                return None;
             }
         }
     })
@@ -1429,4 +1445,9 @@ pub(super) fn shield(pair: Pair<'_, Rule>, targets: &mut Targets) -> Option<Valu
         return None;
     }
     Some(op)
+}
+
+/// "Red" of "a red source": the predicate of the quality of a source of damage.
+pub(super) fn quality_of_sources(quality: &str) -> Option<Value> {
+    source_quality(&format!("{quality} sources"))
 }

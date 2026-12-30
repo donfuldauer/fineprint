@@ -156,7 +156,7 @@ fn huge_draw(x: u64, affected: Option<Value>) -> (Live, usize, usize, StepResult
 /// player's draws only changes nothing.
 #[test]
 fn req_dsl_010_a_huge_draw_empties_the_library_and_loses() {
-    let other = json!({"ref": "EACH_OPPONENT"});
+    let other = json!({"players": "OTHER_PLAYERS"});
     // X = 2 draws 34 cards, more than the library has: the control.
     for (x, affected) in [
         (2, None),

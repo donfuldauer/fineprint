@@ -9,6 +9,7 @@ import type { CardFace, Halo } from "../contracts";
 import type { Decision, DecisionContext, Pick } from "./contract";
 import { attrs, button, byKeyboard, el, iconButton, picture, rich, sounds, type Child } from "./dom";
 import { icon } from "./icons";
+import { verdictText } from "./reasons";
 
 export type Link = { from: string; to: string; style: "target" | "attack" | "block" };
 /** `onTable` is optional: without it, lists of objects always open as a sheet of cards. */
@@ -265,7 +266,7 @@ export class Panel implements Decision {
   }
   /** Asks the engine quietly and shows a hint while the draft breaks a rule. */
   check(answer: () => Answer, text: string) {
-    const warn = el("p", "warn", icon("warning"), text);
+    const words = el("span"), warn = el("p", "warn", icon("warning"), words);
     warn.setAttribute("role", "status");
     warn.hidden = true;
     this.alert.before(warn);
@@ -273,7 +274,12 @@ export class Panel implements Decision {
       const token = ++this.legalToken;
       setTimeout(() => {
         if (token !== this.legalToken || this.gone) return;
-        this.ctx.legal(answer()).then((ok) => { if (token === this.legalToken) warn.hidden = ok; }, () => {});
+        this.ctx.legal(answer()).then((v) => {
+          if (token !== this.legalToken) return;
+          // The engine's own reasons say more than the usual hint.
+          words.textContent = v.failures.length ? verdictText(v) : text + (v.redacted ? " Something hidden also affects this." : "");
+          warn.hidden = v.legal;
+        }, () => {});
       }, 90);
     });
   }

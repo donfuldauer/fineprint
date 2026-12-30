@@ -13,8 +13,7 @@ use support::*;
 /// 4096 creature tokens of player 1 (as many as one resolution makes) and 10 creature cards. Then
 /// a sorcery with `effect` resolves.
 ///
-/// "Destroy all creatures" is not among the effects: its time grows with the square of the number
-/// of creatures. These effects submit as many events and move as many creatures.
+/// "Destroy all creatures" is in `spec_perf_tooling_mass_destruction`.
 fn crowd(effect: Value) -> Live {
     let last = spell_of(
         "test.last",

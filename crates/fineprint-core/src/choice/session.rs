@@ -115,7 +115,7 @@ pub struct ChoiceContext<'a> {
 // enclosing session consumes real answers, routes seats, or records loops.
 // Preserve each original request id because a routed prompt can consume
 // zero or multiple external replies, including during a sandbox resume.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ChoiceTrace {
     ids: Vec<RequestId>,
     digests: Vec<Digest>,

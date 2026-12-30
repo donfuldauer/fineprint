@@ -58,6 +58,8 @@ pub struct PlayerPassEffect {
     pub modification: Modification,
 }
 
+crate::rename::rename_ids!(PlayerPassEffect { source, timestamp, origin } keep { controller, affected, modification });
+
 impl CanonicalEncode for PlayerPassEffect {
     /// Source, controller, timestamp, origin, affected players, modification (DSL value).
     fn encode_canonical(&self, out: &mut Vec<u8>) {
@@ -88,6 +90,8 @@ pub struct RuleEffect {
     pub modification: RuleModification,
 }
 
+crate::rename::rename_ids!(RuleEffect { source, timestamp, origin } keep { controller, players, modification });
+
 impl CanonicalEncode for RuleEffect {
     /// Source, controller, timestamp, origin, players, modification (DSL value). Parameters
     /// that the engine added while the effect resolved (CR 611.2c) are written as they are.
@@ -109,6 +113,8 @@ pub struct PostLayerEffects {
     players: BTreeMap<EffectId, PlayerPassEffect>,
     rules: BTreeMap<EffectId, RuleEffect>,
 }
+
+crate::rename::rename_ids!(PostLayerEffects { players, rules } keep {});
 
 impl PostLayerEffects {
     /// An empty registry.

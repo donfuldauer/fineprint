@@ -16,7 +16,7 @@ test.beforeAll(async () => {
 });
 
 /** Shows the panel for a question with this default answer. */
-const ask = (page, defaultOnTimeout, slot) => page.evaluate(({ defaultOnTimeout, slot }) => {
+const ask = (page, defaultOnTimeout, slot, other) => page.evaluate(({ defaultOnTimeout, slot, other }) => {
   const payload = {
     alternativeCosts: ["First", "Second"], additionalCosts: ["Boost", "Extra"], xRange: [1, 5], symbolSlots: [["Red", "Blue"]], harmonizeCandidates: [7, 8],
   };
@@ -28,13 +28,16 @@ const ask = (page, defaultOnTimeout, slot) => page.evaluate(({ defaultOnTimeout,
     q.choiceType = "CHOOSE_TARGETS";
     q.payload = { slots: [slot], mayKeepIllegal: false };
   }
+  if (other) Object.assign(q, other.q);
   const panel = Decisions.createDecision(q, {
     label: (id) => id, face: () => null, portrait: async () => document.createElement("canvas"), manaGlyph: () => document.createElementNS("http://www.w3.org/2000/svg", "svg"),
-    sound: { sfx() {} }, ability: () => "", legal: async () => true, casting: null, send: (a) => { window.answer = a; },
+    sound: { sfx() {} }, ability: () => "", legal: async () => ({ legal: true, failures: [], redacted: false, invalidChoice: false }),
+    trigger: (label) => ({ name: "Synthetic " + label, text: "Do it.", face: null, about: label === "b" ? ["Second player"] : [] }),
+    effect: (name) => ({ name, text: "" }), cardNames: () => ["Test Alpha", "Test Beta"], casting: null, preview: other?.preview, send: (a) => { window.answer = a; },
   });
   document.body.replaceChildren(panel.element);
   window.pick = (id) => panel.pick({ object: "OBJ_" + id });
-}, { defaultOnTimeout, slot });
+}, { defaultOnTimeout, slot, other });
 const confirm = async (page) => {
   await page.locator(".lx-primary").click();
   return JSON.parse(await page.evaluate(() => JSON.stringify(window.answer, (_, v) => (typeof v === "bigint" ? Number(v) : v))));
@@ -97,4 +100,50 @@ test("REQ-CAST-001 narrows choices to a shared subtype", async ({ page }) => {
   await expect(page.getByText("Choose targets that share a creature type.")).toBeVisible();
   expect(await page.evaluate(() => [window.pick(21), window.pick(23), window.pick(22)])).toEqual([true, false, true]);
   expect(await confirm(page)).toEqual({ selectTargets: { targets: [legal.slice(0, 2)] } });
+});
+
+test("REQ-API-002: triggers stand in resolving order and the answer is in stack order", async ({ page }) => {
+  await page.goto("about:blank");
+  await page.addScriptTag({ content: script });
+  const order = { q: { choiceType: "ORDER_SIMULTANEOUS_TRIGGERS", payload: { triggers: ["a", "b", "c"] } } };
+  await ask(page, "passPriority", null, order);
+  const rows = page.locator(".lx-trigger");
+  // The last ability put on the stack resolves first.
+  await expect(rows.first()).toContainText("Synthetic c");
+  await expect(rows.first()).toContainText("Resolves first");
+  await expect(rows.nth(1)).toContainText("for Second player");
+  await expect(rows.getByText("Resolves first").filter({ visible: true })).toHaveCount(1);
+  expect(await confirm(page)).toEqual({ orderTriggers: { order: [0, 1, 2] } });
+
+  await ask(page, "passPriority", null, order);
+  await page.getByRole("button", { name: /^Move up: Synthetic a/ }).click();
+  expect(await confirm(page)).toEqual({ orderTriggers: { order: [1, 0, 2] } });
+});
+
+test("REQ-CAST-001: a payment preview is offered and only sent on its own button", async ({ page }) => {
+  await page.goto("about:blank");
+  await page.addScriptTag({ content: script });
+  const answer = { payCosts: { auto_pay: true, methods: [], mana_abilities: [[5, "a0"], [9, "a1"]] } };
+  await ask(page, "passPriority", null, {
+    q: { choiceType: "PAY_MANA_AND_COSTS", payload: { lockedTotal: "{1}{G}", methods: [], manaAbilities: [[5, "a0"], [9, "a1"]], autoPay: true, optional: false, cancellable: true } },
+    preview: { answer, sources: ["OBJ_5", "OBJ_9"] },
+  });
+  await expect(page.getByText("Taps OBJ_5, OBJ_9.")).toBeVisible();
+  expect(await page.evaluate(() => window.answer ?? null)).toBeNull();
+  await page.getByRole("button", { name: "Tap these lands and pay" }).click();
+  expect(await page.evaluate(() => window.answer)).toEqual(answer);
+});
+
+test("REQ-API-002: a card name can be picked from the loaded cards or typed freely", async ({ page }) => {
+  await page.goto("about:blank");
+  await page.addScriptTag({ content: script });
+  const name = { q: { choiceType: "CHOOSE_CARD_NAME", payload: {} } };
+  await ask(page, "passPriority", null, name);
+  await page.getByRole("textbox", { name: "Card name" }).fill("bet");
+  await expect(page.getByRole("button", { name: "Test Alpha" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Test Beta" }).click();
+  expect(await confirm(page)).toEqual({ submitCardName: { name: "Test Beta" } });
+  await ask(page, "passPriority", null, name);
+  await page.getByRole("textbox", { name: "Card name" }).fill("Test Gamma");
+  expect(await confirm(page)).toEqual({ submitCardName: { name: "Test Gamma" } });
 });

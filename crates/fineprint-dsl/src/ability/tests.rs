@@ -458,7 +458,7 @@ fn req_dsl_006_event_kind_closed_set() {
 /// REQ-DSL-008: RuleKind is closed with exactly the 35 names of SRS §14.4.3, in order.
 #[test]
 fn req_dsl_008_rule_kind_closed_set() {
-    const NAMES: [&str; 35] = [
+    const NAMES: [&str; 36] = [
         "COST_INCREASE",
         "COST_REDUCTION",
         "COST_MINIMUM",
@@ -483,6 +483,7 @@ fn req_dsl_008_rule_kind_closed_set() {
         "HASTE_AS_THOUGH",
         "ATTACK_AS_THOUGH",
         "DAMAGE_ASSIGNMENT",
+        "DAMAGE_RULE",
         "TARGETING_RULE",
         "SKIP",
         "UNTAP_RULE",
@@ -495,7 +496,7 @@ fn req_dsl_008_rule_kind_closed_set() {
         "STATION_SUBSTITUTE",
         "TRIGGER_RULE",
     ];
-    assert_eq!(RuleKind::ALL.len(), 35);
+    assert_eq!(RuleKind::ALL.len(), 36);
     let names: Vec<_> = RuleKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(RuleKind::ALL, RuleKind::as_str, RuleKind::from_wire);
@@ -2591,7 +2592,7 @@ fn req_dsl_005_target_count_tracks_x() {
 }
 
 #[test]
-fn req_dsl_005_conditional_modes_are_bounded_spell_choices() {
+fn req_dsl_005_conditional_modes_are_bounded_choices() {
     use serde_json::json;
     let modes = json!({"min":1,"max":1,
         "conditional":{"when":{"pred":"IS_PLAYER"},"min":1,"max":2},
@@ -2606,8 +2607,14 @@ fn req_dsl_005_conditional_modes_are_bounded_spell_choices() {
         assert!(serde_json::from_value::<AbilityAST>(bad).is_err());
     }
     let mut trigger: serde_json::Value = serde_json::from_str(MIN_TRIGGERED).unwrap();
-    trigger["modes"] = modes;
+    trigger["modes"] = modes.clone();
+    let ability = serde_json::from_value::<AbilityAST>(trigger.clone()).unwrap();
+    assert_eq!(serde_json::to_value(ability).unwrap()["modes"], modes);
+    trigger["modes"]["oncePer"] = json!("TURN");
     assert!(serde_json::from_value::<AbilityAST>(trigger).is_err());
+    let activated = json!({"kind":"ACTIVATED","abilityId":"a",
+        "cost":[{"cost":"TAP_SOURCE"}],"effect":[],"modes":modes});
+    assert!(serde_json::from_value::<AbilityAST>(activated).is_err());
 }
 
 #[test]
@@ -2738,10 +2745,11 @@ fn req_dsl_005_target_groups_have_an_object_domain() {
         "EQUAL_TOUGHNESS",
         "EQUAL_MANA_VALUE",
         "DIFFERENT_MANA_VALUES",
+        "DIFFERENT_CONTROLLERS",
     ] {
         slot["group"] = json!(relation);
         let ast = serde_json::from_value::<TargetSlotAST>(slot.clone()).unwrap();
-        assert_eq!(ast.distinct_groups(), relation == "DIFFERENT_MANA_VALUES");
+        assert_eq!(ast.distinct_groups(), relation.starts_with("DIFFERENT_"));
         assert_eq!(serde_json::to_value(ast).unwrap(), slot);
     }
     for (key, value) in [

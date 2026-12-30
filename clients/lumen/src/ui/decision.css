@@ -84,3 +84,11 @@
   .lx-place .tools { justify-content: center; gap: .3rem 0; } .lx-place .tools .chip { order: 3; flex: 1 0 100%; } }
 @media (max-width: 1000px) and (max-height: 480px) { .wide .body:has(.lane + .lane) { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: start; } .lane-cards { min-width: 0; width: 100%; } }
 @media (pointer: fine) and (min-width: 1001px) { .lx .lx-place .lx-round { width: 1.65rem; height: 1.65rem; } .lx .lx-place .chip { padding: .1rem 0; min-height: 1.65rem; font-size: .74rem; } .lx-place .tools { gap: .2rem; } }
+
+/* ------------------------------------------------- triggers with their card */
+.lx-trigger .text { display: grid; gap: .1rem; min-width: 0; }
+.lx-trigger .text b { font: 600 1.02rem/1.2 var(--lx-title); overflow-wrap: anywhere; }
+.lx-trigger .text em { color: var(--lx-gold-hi); font: italic 400 .98rem var(--lx-prose); }
+.lx-trigger .text small { max-height: 7.5rem; overflow-y: auto; font: 400 .98rem/1.3 var(--lx-prose); overflow-wrap: anywhere; }
+.lx-trigger .tag { flex: none; background: rgb(150 108 40 / .55); box-shadow: inset 0 0 0 1px var(--lx-gold); }
+.lx-trigger .tag[hidden] { display: none; }

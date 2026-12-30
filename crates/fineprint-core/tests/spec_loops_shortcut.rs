@@ -1013,7 +1013,7 @@ fn shortcut_payload_req_net_003() {
     assert_eq!(reference.len(), 8);
     for limit in [8usize, 9, 1000] {
         match prop.to_payload(limit).unwrap() {
-            ChoicePayload::ShortcutResponse { sequence } => {
+            ChoicePayload::ShortcutResponse { sequence, .. } => {
                 assert_eq!(sequence.len(), reference.len());
                 for (entry, s) in sequence.iter().zip(&reference) {
                     assert!(entry.contains(&s.choice), "{entry} lacks {}", s.choice);
@@ -1054,7 +1054,7 @@ fn shortcut_payload_req_net_003() {
     )
     .unwrap();
     match prop.to_payload(2).unwrap() {
-        ChoicePayload::ShortcutResponse { sequence } => {
+        ChoicePayload::ShortcutResponse { sequence, .. } => {
             assert_eq!(sequence.len(), 2);
             assert_ne!(sequence[0], sequence[1]);
         }

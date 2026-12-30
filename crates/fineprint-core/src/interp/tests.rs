@@ -2197,6 +2197,45 @@ fn attachment_references_object_or_player_host() {
     assert_eq!(r.items, vec![p(2)]);
 }
 
+/// REQ-DSL-003, CR 608.2h: a count that asks for the last known object tests its other conditions
+/// on the object that the reference names, also once it has left. Without the word a departed
+/// object isn't counted.
+#[test]
+fn count_with_last_known_reads_the_departed_object() {
+    let mut env = TestEnv::with_players(2);
+    env.add(creature(10, 1, 4, 4));
+    let c = ctx_src(1, 10);
+    let count = |last_known: bool, least: i64| {
+        let mut tests = vec![
+            PredicateAST::SameAs {
+                reference: ReferenceAST::SelfRef,
+            },
+            PredicateAST::Power {
+                cmp: Cmp::Ge,
+                value: lit(least),
+            },
+        ];
+        if last_known {
+            tests.push(PredicateAST::HasDesignation {
+                kind: "LAST_KNOWN".into(),
+            });
+        }
+        ValueExpressionAST::Count(Box::new(sel(filter(
+            Some(vec![Zone::Battlefield]),
+            Some(PredicateAST::And(tests)),
+        ))))
+    };
+    assert_eq!(val(&env, &c, &count(true, 4)), 1);
+    assert_eq!(val(&env, &c, &count(true, 5)), 0);
+    env.leave(o(10));
+    assert_eq!(val(&env, &c, &count(true, 4)), 1);
+    assert_eq!(val(&env, &c, &count(true, 5)), 0);
+    assert_eq!(val(&env, &c, &count(false, 4)), 0);
+    // An object without any information counts as none.
+    env.lki.clear();
+    assert_eq!(val(&env, &c, &count(true, 4)), 0);
+}
+
 /// REQ-DSL-003, CR 608.2h, CR 113.7a, CR 608.2b: ATTR(SOURCE_LKI) reads the captured last known
 /// information first; ATTR(SELF) reads current information first.
 #[test]
@@ -2523,6 +2562,52 @@ fn req_dsl_003_aggregate_defined_signed_values_and_lki() {
         ),
         0
     );
+}
+
+/// REQ-DSL-003. CR 115.4. A target that may be a player or a permanent stands for one player. The
+/// owner of a player is nobody.
+#[test]
+fn req_dsl_003_a_player_answers_for_its_own_controller() {
+    let env = TestEnv::with_players(2);
+    let mut c = ctx(1);
+    c.add_target(0, Referent::Player(p(2)));
+    let of = || Box::new(ReferenceAST::Target { slot: 0 });
+    let same = resolved(&env, &c, ReferenceAST::ControllerOf { of: of() });
+    assert_eq!(same.items, [Referent::Player(p(2))]);
+    assert!(
+        resolved(&env, &c, ReferenceAST::OwnerOf { of: of() })
+            .items
+            .is_empty()
+    );
+}
+
+/// REQ-DSL-003. CR 301.5, 303.4. Only what is attached to the named object right now.
+#[test]
+fn req_dsl_003_attached_to_names_the_host() {
+    let mut env = TestEnv::with_players(2);
+    let gear = card(5, Zone::Battlefield, 1, &["Artifact"]);
+    let loose = card(6, Zone::Battlefield, 1, &["Artifact"]);
+    env.add(creature(10, 1, 2, 2));
+    env.add(creature(11, 1, 2, 2));
+    env.add(gear.clone());
+    env.add(loose.clone());
+    env.attached.insert(o(5), Referent::Object(o(10)));
+    let mut c = ctx(1);
+    c.add_target(0, Referent::Object(o(10)));
+    c.add_target(1, Referent::Object(o(11)));
+    let on = |view: &ObjectView, slot| {
+        pred_obj(
+            &env,
+            &c,
+            &PredicateAST::AttachedTo {
+                to: ReferenceAST::Target { slot },
+            },
+            view,
+        )
+    };
+    assert!(on(&gear, 0));
+    assert!(!on(&gear, 1));
+    assert!(!on(&loose, 0));
 }
 
 /// REQ-DSL-003, REQ-CAST-002. CR 105.2, 201.2, 205.3, 608.2h.

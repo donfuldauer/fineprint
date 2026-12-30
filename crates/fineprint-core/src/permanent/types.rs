@@ -52,6 +52,20 @@ pub enum AttachTarget {
     Card(ObjectId),
 }
 
+impl crate::rename::Rename for AttachTarget {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Permanent(a) => {
+                a.rename(to);
+            }
+            Self::Card(a) => {
+                a.rename(to);
+            }
+            Self::Player(_) => (),
+        }
+    }
+}
+
 impl CanonicalEncode for AttachTarget {
     /// `Permanent(id)`: `0x00` then the id; `Player(id)`: `0x01` then the id.
     /// `Card(id)`: `0x02` then the id.
@@ -83,6 +97,17 @@ pub enum AttackTarget {
     Permanent(ObjectId),
 }
 
+impl crate::rename::Rename for AttackTarget {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Permanent(a) => {
+                a.rename(to);
+            }
+            Self::Player(_) => (),
+        }
+    }
+}
+
 impl CanonicalEncode for AttackTarget {
     /// `Player(id)`: `0x00` then the id; `Permanent(id)`: `0x01` then the id.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
@@ -109,6 +134,17 @@ pub enum AttackState {
     /// combat: it is still attacking, but not attacking any player, luminary or battle
     /// (CR 506.4c).
     Attacking(Option<AttackTarget>),
+}
+
+impl crate::rename::Rename for AttackState {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Attacking(a) => {
+                a.rename(to);
+            }
+            Self::NotAttacking => (),
+        }
+    }
 }
 
 impl CanonicalEncode for AttackState {
@@ -140,6 +176,8 @@ pub struct CombatState {
     pub removed_from_combat: bool,
 }
 
+crate::rename::rename_ids!(CombatState { attack, blocking } keep { blocked, removed_from_combat });
+
 impl CanonicalEncode for CombatState {
     /// The attack state, the blocking set, then the two flags.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
@@ -169,6 +207,8 @@ pub struct Permanent {
     pub(super) attached_to: Option<AttachTarget>,
     pub(super) combat: CombatState,
 }
+
+crate::rename::rename_ids!(Permanent { hidden_parts, command_returns, components, id, attached_to, combat } keep { transformed, melded, controller, status, designations, controlled_since, entered });
 
 impl Permanent {
     // CR 731.2e: topmost component determines the merged status without a turn event.

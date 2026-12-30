@@ -5,7 +5,7 @@
 //! Identity knowledge (`KnownTo`), the entitlement rule and the knowledge effects of zone
 //! changes and game events (REQ-CORE-004).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use fineprint_base::ids::{CardId, ObjectId, PlayerId};
@@ -67,6 +67,7 @@ impl Knowledge {
         let record = record_of(zones, id)?;
         require_player(zones, player)?;
         self.add_players(record.card, [player]);
+        self.note_showing(record.card, [player]);
         Ok(())
     }
 
@@ -79,6 +80,7 @@ impl Knowledge {
         // CR 701.20a: show the card to all players. CR 701.20b: it does not leave its zone.
         let record = record_of(zones, id)?;
         self.add_players(record.card, zones.players());
+        self.note_showing(record.card, zones.players());
         Ok(())
     }
 
@@ -397,6 +399,58 @@ impl Knowledge {
         if let ZoneId::Library(owner) = source {
             self.retain_positions(|v, o, _| o != owner || !blind.contains(&v));
         }
+    }
+
+    /// #389. The library card `old` is the object `new` from now on. Who knows where it is
+    /// still does.
+    pub(crate) fn renew(&mut self, old: ObjectId, new: ObjectId) {
+        for places in Arc::make_mut(&mut self.positions).values_mut() {
+            for id in places.values_mut().filter(|id| **id == old) {
+                *id = new;
+            }
+        }
+    }
+
+    /// REQ-API-004, REQ-CORE-004. Leaves only what `viewers` may know of the knowledge of all
+    /// players: who else knows a card in a hidden zone or outside the game is not told to them,
+    /// unless every player knows it.
+    /// Everybody knows a face-up card in a public zone (CR 400.2). Who may look at a face-down
+    /// card there stays.
+    pub(crate) fn seen_by(&mut self, zones: &Zones, viewers: &BTreeSet<PlayerId>) {
+        let mut known = BTreeMap::new();
+        let all: BTreeSet<PlayerId> = zones.players().into_iter().collect();
+        for (&card, players) in self.known.iter() {
+            // CR 701.20a. It was shown to everybody, and everybody saw that.
+            if *players == all {
+                known.insert(card, all.clone());
+                continue;
+            }
+            let record = zones.object_of_card(card).and_then(|id| zones.object(id));
+            let players: BTreeSet<PlayerId> = match record {
+                // CR 708.5. Whoever controls it may look at it; that they knew the card before it
+                // came there is theirs alone.
+                Some(r) if r.face_down && matches!(r.zone, ZoneId::Battlefield | ZoneId::Stack) => {
+                    players.intersection(viewers).copied().collect()
+                }
+                Some(r) if r.zone.kind().is_public() && r.face_down => players.clone(),
+                Some(r) if r.zone.kind().is_public() => continue,
+                _ => players.intersection(viewers).copied().collect(),
+            };
+            if !players.is_empty() {
+                known.insert(card, players);
+            }
+        }
+        let open = zones.all_object_ids().into_iter();
+        for r in open.filter_map(|id| zones.object(id)) {
+            if r.zone.kind().is_public() && !r.face_down {
+                known.insert(r.card, zones.players().into_iter().collect());
+            }
+        }
+        self.known = Arc::new(known);
+        self.showings = Default::default();
+        self.retain_positions(|viewer, _, id| {
+            viewers.contains(&viewer) && zones.object(id).is_some()
+        });
     }
 
     /// Exactly [`Knowledge::on_removed_from_hidden_zone_indexed`] with an empty

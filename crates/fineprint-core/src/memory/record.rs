@@ -4,7 +4,7 @@
 
 //! Per-object Memory: choices, spell history and the Linked Store (REQ-CORE-007).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use fineprint_base::encode::{CanonicalEncode, put_variant};
@@ -34,11 +34,31 @@ pub enum ChoiceValue {
     Mode(u32),
     /// A chosen anchor word (CR 614.12c).
     Anchor(String),
+    /// A chosen card type.
+    CardType(String),
+}
+
+impl ChoiceValue {
+    /// What "of the chosen type" asks of an object, for a chosen creature, land or card type
+    /// (CR 607.2d).
+    #[must_use]
+    pub fn of_chosen_type(&self) -> Option<fineprint_dsl::expr::PredicateAST> {
+        use fineprint_dsl::expr::{PredicateAST, WordRef};
+        match self {
+            ChoiceValue::CreatureType(name) => Some(PredicateAST::HasSubtype {
+                value: WordRef::Name(name.clone()),
+            }),
+            ChoiceValue::CardType(name) => Some(PredicateAST::HasCardType {
+                value: WordRef::Name(name.clone()),
+            }),
+            _ => None,
+        }
+    }
 }
 
 impl CanonicalEncode for ChoiceValue {
     /// A variant tag (`Color` 0, `CreatureType` 1, `CardName` 2, `Player` 3, `Number` 4,
-    /// `Mode` 5, `Anchor` 6) then the payload (REQ-NFR-006).
+    /// `Mode` 5, `Anchor` 6, `CardType` 7) then the payload (REQ-NFR-006).
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         match self {
             ChoiceValue::Color(s) => {
@@ -69,6 +89,10 @@ impl CanonicalEncode for ChoiceValue {
                 put_variant(out, 6);
                 s.encode_canonical(out);
             }
+            ChoiceValue::CardType(s) => {
+                put_variant(out, 7);
+                s.encode_canonical(out);
+            }
         }
     }
 }
@@ -92,6 +116,8 @@ pub struct SpellHistory {
     /// The cards exiled to pay its cost, by durable reference (CR 607.2q).
     pub exiled_to_pay: Vec<DurableRef>,
 }
+
+crate::rename::rename_ids!(SpellHistory { exiled_to_pay } keep { costs_paid, mana_spent, additional_costs, x_value, cast_face });
 
 impl CanonicalEncode for SpellHistory {
     /// Each field in declaration order (REQ-NFR-006).
@@ -118,7 +144,12 @@ pub struct Memory {
     spell_history: Option<SpellHistory>,
     linked: LinkedStore,
     link_sources: BTreeMap<LinkId, DurableRef>,
+    /// Who knows each ordinary choice that was made in secret. A choice without an entry here is
+    /// public.
+    private: BTreeMap<String, BTreeSet<PlayerId>>,
 }
+
+crate::rename::rename_ids!(Memory { spell_history, linked, link_sources } keep { choices, persistent_choices, private });
 
 impl Memory {
     /// An empty Memory: no choice, no spell history, no link (CR 400.7).
@@ -131,13 +162,51 @@ impl Memory {
     /// (CR 400.7, CR 607.2d).
     pub fn set_choice(&mut self, key: &str, value: ChoiceValue) {
         self.persistent_choices.remove(key);
+        self.private.remove(key);
         self.choices.insert(key.to_owned(), value);
+    }
+
+    /// Records an ordinary choice under `key` that was made in secret: only `known_to` know it
+    /// (REQ-CORE-004). A later [`Memory::set_choice`] under the key is public again.
+    pub fn set_private_choice(
+        &mut self,
+        key: &str,
+        value: ChoiceValue,
+        known_to: BTreeSet<PlayerId>,
+    ) {
+        self.set_choice(key, value);
+        self.private.insert(key.to_owned(), known_to);
+    }
+
+    /// The keys of the choices made in secret, ascending, with the players who know each
+    /// (REQ-CORE-004).
+    pub fn private_choices(&self) -> impl Iterator<Item = (&str, &BTreeSet<PlayerId>)> {
+        self.private.iter().map(|(k, p)| (k.as_str(), p))
+    }
+
+    /// Whether the choice under `key` is public or known to one of `players` (REQ-CORE-004).
+    #[must_use]
+    pub fn knows_choice(&self, key: &str, players: &BTreeSet<PlayerId>) -> bool {
+        self.private
+            .get(key)
+            .is_none_or(|known_to| !known_to.is_disjoint(players))
+    }
+
+    /// Replaces the value of a choice made in secret, if there is one under `key`
+    /// (REQ-API-004). Whether it did.
+    pub(crate) fn resample_private(&mut self, key: &str, value: &ChoiceValue) -> bool {
+        let known = self.private.contains_key(key);
+        if known {
+            self.choices.insert(key.to_owned(), value.clone());
+        }
+        known
     }
 
     /// Records a choice under `key` that survives zone changes: the choice for a
     /// characteristic-defining ability made before the game begins (CR 607.2p).
     pub fn set_persistent_choice(&mut self, key: &str, value: ChoiceValue) {
         self.choices.remove(key);
+        self.private.remove(key);
         self.persistent_choices.insert(key.to_owned(), value);
     }
 
@@ -150,7 +219,8 @@ impl Memory {
     }
 
     /// All ordinary and persistent choices in ascending key order, borrowing the values.
-    /// This is omniscient information: only expose it for an identifiable object.
+    /// This is omniscient information: only expose it for an identifiable object, and only a
+    /// choice that [`Memory::knows_choice`] allows.
     pub fn choices(&self) -> impl Iterator<Item = (&str, &ChoiceValue)> {
         // The setters keep the two maps disjoint. Merge their ordered iterators without
         // allocating temporary storage or visiting spell histories and durable references.
@@ -215,13 +285,17 @@ impl Memory {
 impl CanonicalEncode for Memory {
     /// The ordinary choices, the persistent choices (each a count and ascending key/value
     /// pairs), the spell history (`Option`), the Linked Store and the link sources (a count
-    /// and ascending link/reference pairs) (REQ-NFR-006).
+    /// and ascending link/reference pairs), then who knows the choices made in secret, if there
+    /// are any (REQ-NFR-006).
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         self.choices.encode_canonical(out);
         self.persistent_choices.encode_canonical(out);
         self.spell_history.encode_canonical(out);
         self.linked.encode_canonical(out);
         self.link_sources.encode_canonical(out);
+        if !self.private.is_empty() {
+            self.private.encode_canonical(out);
+        }
     }
 }
 
@@ -237,6 +311,8 @@ impl CanonicalEncode for Memory {
 pub struct MemoryTable {
     memories: Arc<BTreeMap<ObjectId, Memory>>,
 }
+
+crate::rename::rename_ids!(MemoryTable { memories } keep {});
 
 impl MemoryTable {
     /// An empty table.
@@ -261,6 +337,7 @@ impl MemoryTable {
         let table = Arc::make_mut(&mut self.memories);
         if let Some(memory) = table.get_mut(&id) {
             memory.choices.remove(key);
+            memory.private.remove(key);
             if memory.is_empty() {
                 table.remove(&id);
             }

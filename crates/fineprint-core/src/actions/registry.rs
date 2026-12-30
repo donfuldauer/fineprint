@@ -102,6 +102,21 @@ impl SpecialActionRegistry {
         }
     }
 
+    /// The kinds that a player with priority is offered: the standard ones and then
+    /// `PLAY_FROM_OUTSIDE`, which plays a card from outside the game under a permission (CR
+    /// 601.3). That is no special action of the rules, but the card has no object that a cast
+    /// could name; the host lists the kind while some card can be played.
+    #[must_use]
+    pub fn offered() -> SpecialActionRegistry {
+        let mut registry = SpecialActionRegistry::standard();
+        registry.kinds.push(kind(
+            "PLAY_FROM_OUTSIDE",
+            "CR 601.3",
+            SpecialTiming::AnyPriority,
+        ));
+        registry
+    }
+
     /// The kind `id`, if registered.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&SpecialActionKind> {

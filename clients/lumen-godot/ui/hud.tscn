@@ -115,6 +115,12 @@ theme_type_variation = &"Turn"
 size_flags_horizontal = 3
 size_flags_vertical = 8
 
+[node name="Sky" type="Label" parent="Dock/Phases/LinePad/Line"]
+unique_name_in_owner = true
+theme_type_variation = &"Turn"
+size_flags_vertical = 8
+visible = false
+
 [node name="Now" type="Label" parent="Dock/Phases/LinePad/Line"]
 unique_name_in_owner = true
 theme_type_variation = &"Now"
@@ -359,6 +365,7 @@ unique_name_in_owner = true
 
 [node name="Toasts" type="VBoxContainer" parent="."]
 unique_name_in_owner = true
+z_index = 5
 theme_override_constants/separation = 8
 mouse_filter = 2
 layout_mode = 1

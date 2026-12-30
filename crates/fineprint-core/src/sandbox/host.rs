@@ -996,6 +996,7 @@ impl SandboxHost for StateSandboxHost {
     /// Applies one command all-or-nothing: on error the host is restored to its value before the
     /// call.
     fn apply(&mut self, command: &SandboxCommand) -> Result<SandboxApplied, SandboxError> {
+        command.check_nesting()?;
         let saved = self.state.clone();
         let result = self.apply_inner(command);
         if result.is_err() {

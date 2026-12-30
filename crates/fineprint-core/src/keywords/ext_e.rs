@@ -581,9 +581,10 @@ fn expand_exhaust(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// POWER-UP — [cost] (CR 702.193), parameter `cost`: k0 ACTIVATED `{cost: [cost], limits:
 /// [{"perGame": 1}], effect: []}`; k1 STATIC [COST_REDUCTION `{ability: <k0 id>,
 /// reduceByManaCostOf: {"ref":"SELF"}}`] with condition "this permanent entered this turn"
-/// (`ENTERED_THIS_TURN` of SELF on the battlefield). CR-127: optional
-/// `ability` supplies the complete activation. Legacy cost-only instances
-/// retain an empty k0 and are rejected by the live host.
+/// (`ENTERED_THIS_TURN` of SELF on the battlefield). The optional `effect` is that of k0, as for
+/// EXHAUST (#387). CR-127: the optional `ability` supplies the complete activation instead, with
+/// targets, modes or timing. Legacy cost-only instances retain an empty k0 and are rejected by
+/// the live host.
 const POWER_UP: KeywordMacro = KeywordMacro {
     id: "POWER_UP",
     name: "Power-up",
@@ -591,6 +592,11 @@ const POWER_UP: KeywordMacro = KeywordMacro {
     cr_rules: &["702.193a", "702.193b"],
     params: &[
         COST_REQ,
+        ParamSpec {
+            name: EFFECT,
+            kind: ParamKind::Instructions,
+            required: false,
+        },
         ParamSpec {
             name: ABILITY,
             kind: ParamKind::Instructions,
@@ -606,7 +612,15 @@ const POWER_UP: KeywordMacro = KeywordMacro {
 /// the mana types (the cost calculator's job, keyed by `reduceByManaCostOf`).
 fn expand_power_up(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let cost = cost_req(a)?;
-    let k0 = if a.raw(ABILITY).is_some() {
+    let k0 = if a.raw(EFFECT).is_some() {
+        if a.raw(ABILITY).is_some() {
+            return Err(a.bad(EFFECT, "power-up takes an effect or an ability, not both"));
+        }
+        if !matches!(cost, CostAST::PayMana { .. }) {
+            return Err(a.bad(COST, "power-up needs one mana cost"));
+        }
+        activated(a, 0, vec![cost], None, once(), effect_req(a)?)
+    } else if a.raw(ABILITY).is_some() {
         let AbilityAST::Activated(mut activation) = ability_req(a)? else {
             return Err(a.bad(ABILITY, "expected an activated ability"));
         };

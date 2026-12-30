@@ -15,6 +15,8 @@ pub struct ManaPool {
     units: Vec<ManaUnit>,
 }
 
+crate::rename::rename_ids!(ManaPool { units } keep {});
+
 impl ManaPool {
     /// An empty pool.
     #[must_use]

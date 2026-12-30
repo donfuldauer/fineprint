@@ -50,6 +50,8 @@ struct Delayed {
     counts: LimitCounts,
 }
 
+crate::rename::rename_ids!(Delayed { source, captured } keep { controller, ability, one_shot, counts });
+
 /// The trigger-limit counters of one delayed triggered ability (CR 603.2h).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct LimitCounts {
@@ -98,6 +100,8 @@ pub struct DelayedTriggers {
     entries: BTreeMap<u64, Delayed>,
     next: u64,
 }
+
+crate::rename::rename_ids!(DelayedTriggers { entries } keep { next });
 
 /// A registered delayed triggered ability as stored, without its registration number
 /// (REQ-LOOP-001, REQ-EVENT-002).

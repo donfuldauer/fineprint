@@ -21,6 +21,8 @@ pub struct TargetRecord {
     pub target: ChoiceTarget,
 }
 
+crate::rename::rename_ids!(TargetRecord { target } keep { slot });
+
 /// A keyword that exiles the spell "instead of putting it anywhere else any time it would leave
 /// the stack" when its cost was paid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -103,6 +105,17 @@ pub enum EntryKind {
     Activated,
 }
 
+impl crate::rename::Rename for EntryKind {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Triggered(a) => {
+                a.rename(to);
+            }
+            Self::Spell(_) | Self::Activated => (),
+        }
+    }
+}
+
 /// A host's view of one stack object at the start of its resolution (REQ-CAST-002).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StackEntry {
@@ -123,6 +136,8 @@ pub struct StackEntry {
     /// The instructions to run, in printed order, modes already selected (CR 608.2c).
     pub instructions: Vec<Instruction>,
 }
+
+crate::rename::rename_ids!(StackEntry { id, source, kind, targets } keep { controller, owner, has_intervening_if, instructions });
 
 /// Which information of the ability's source to use (CR 608.2b, 608.2h, 113.7a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

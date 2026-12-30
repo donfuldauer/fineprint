@@ -7,7 +7,7 @@ extends Control
 func paint(face: CardFace, width: int) -> void:
 	size = Vector2(200, 280)
 	scale = Vector2.ONE * width / 200.0
-	var tint := UiKit.hue(face.colors if face.colors else PackedStringArray([face.land_color] if face.land_color else []))
+	var tint := UiKit.hue(face.colors if face.colors else face.land_colors)
 	(%Tint as CanvasItem).modulate = tint
 	(%Art as TextureRect).texture = UiKit.art.call(face.art)
 	(%Name as Label).text = face.name

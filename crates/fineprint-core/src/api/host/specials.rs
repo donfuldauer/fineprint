@@ -6,13 +6,13 @@
 use super::play::{has_type, keyword};
 use super::*;
 use crate::actions::{ActionHost, FaceDownOrigin};
-use crate::casting::{self, CostBasis, LockedCost, ManaPart, PayOutcome, PayState};
+use crate::casting::{self, CostBasis, CostHost, LockedCost, ManaPart, PayOutcome, PayState};
 use crate::choice::*;
 use crate::effects::StateHost;
-use crate::mana::{SpendPurpose, preview_auto_tap_with};
+use crate::mana::{ManaSource, SpendPurpose, preview_auto_tap_with};
 use crate::state::DesignationValue;
 use crate::txn::Transactions;
-use fineprint_dsl::ability::{AbilityAST, CostAST};
+use fineprint_dsl::ability::{AbilityAST, CostAST, KeywordInstanceAST};
 use fineprint_dsl::mana::ManaCostDSL;
 
 pub(super) struct Route {
@@ -56,6 +56,77 @@ impl Route {
             },
         }
     }
+}
+
+/// The keywords whose cost is that of a special action, or of the cast that one allows.
+const SPECIAL: [&str; 5] = ["MORPH", "DISGUISE", "SUSPEND", "PLOT", "FORETELL"];
+
+/// `costs` item by item: all parts of a COMPOSITE are paid.
+fn flat(costs: Vec<CostAST>) -> Vec<CostAST> {
+    fn add(cost: CostAST, out: &mut Vec<CostAST>) {
+        match cost {
+            CostAST::Composite { costs } => costs.into_iter().for_each(|c| add(c, out)),
+            item => out.push(item),
+        }
+    }
+    let mut out = vec![];
+    costs.into_iter().for_each(|cost| add(cost, &mut out));
+    out
+}
+
+/// `costs` with the mana parts where the total cost of a spell finds them (CR 601.2f), not inside a
+/// COMPOSITE. Other costs stay as they are.
+pub(super) fn with_listed_mana(costs: Vec<CostAST>) -> Vec<CostAST> {
+    fn has_mana(cost: &CostAST) -> bool {
+        match cost {
+            CostAST::Composite { costs } => costs.iter().any(has_mana),
+            cost => matches!(cost, CostAST::PayMana { .. }),
+        }
+    }
+    let nested = |c: &CostAST| matches!(c, CostAST::Composite { .. }) && has_mana(c);
+    if costs.iter().any(nested) {
+        flat(costs)
+    } else {
+        costs
+    }
+}
+
+/// The cost of a keyword with a special action, item by item.
+fn keyword_costs(k: &KeywordInstanceAST) -> Option<Vec<CostAST>> {
+    let k = crate::keywords::normalized(k);
+    let value = k.params.as_ref()?.get("cost")?;
+    let costs = match serde_json::from_value::<CostAST>(value.clone()) {
+        Ok(one) => vec![one],
+        Err(_) => serde_json::from_value::<Vec<CostAST>>(value.clone()).ok()?,
+    };
+    let out = flat(costs);
+    (!out.is_empty()).then_some(out)
+}
+
+/// The first of `costs` that nobody can ever pay for a special action or for a spell. `permanent`:
+/// the source is on the battlefield then, so its own symbols can be paid.
+fn fault_in(costs: &[CostAST], permanent: bool) -> Option<&'static str> {
+    costs.iter().find_map(|cost| match cost {
+        CostAST::PayOneOf { .. } => Some("PAY_ONE_OF"),
+        CostAST::Loyalty { .. } => Some("LOYALTY"),
+        CostAST::TapSource if !permanent => Some("TAP_SOURCE"),
+        CostAST::UntapSource if !permanent => Some("UNTAP_SOURCE"),
+        CostAST::ExertSource if !permanent => Some("EXERT_SOURCE"),
+        _ => None,
+    })
+}
+
+/// REQ-ING-008. Why the special action of `k`, printed or granted, could never be taken, or what it
+/// allows could never be cast: a cost that can't be paid there. The engine offers all the others.
+pub(super) fn special_fault(k: &KeywordInstanceAST) -> Option<String> {
+    if !SPECIAL.contains(&k.keyword.as_str()) {
+        return None;
+    }
+    // Its macro refuses a cost that can't be read.
+    let costs = keyword_costs(k)?;
+    let permanent = matches!(k.keyword.as_str(), "MORPH" | "DISGUISE");
+    let cost = fault_in(&costs, permanent)?;
+    Some(format!("the cost {cost} of {} can't be paid", k.keyword))
 }
 
 impl World {
@@ -113,6 +184,15 @@ impl World {
         let Some(face) = self.face(id) else {
             return vec![];
         };
+        // CR 113.1a, 116.2. Abilities that effects give count like the printed ones.
+        let wanted: &[&str] = match kind {
+            "TURN_FACE_UP" => &["MORPH", "DISGUISE"],
+            "FORETELL" => &["FORETELL"],
+            "PLOT" => &["PLOT"],
+            "SUSPEND" => &["SUSPEND"],
+            _ => &[],
+        };
+        let granted = self.granted_keywords(id, wanted);
         if let Some(half) = crate::layouts::actions::parse_unlock_kind(kind) {
             return self
                 .may_unlock(id, p, half)
@@ -148,22 +228,22 @@ impl World {
         {
             return routes;
         }
-        for a in &face.abilities {
+        for a in face.abilities.iter().chain(&granted) {
             let AbilityAST::Keyword(k) = a else {
                 continue;
             };
-            if if up {
-                !matches!(k.keyword.as_str(), "MORPH" | "DISGUISE")
-            } else {
-                k.keyword != kind
-            } {
+            if !wanted.contains(&k.keyword.as_str()) {
                 continue;
             }
             let Some(params) = &k.params else {
                 continue;
             };
+            let Some(costs) = keyword_costs(k) else {
+                continue;
+            };
             if kind == "FORETELL" {
-                if self.special_cost(id, kind).is_some()
+                // CR 702.143a. The action costs {2}; the foretell cost is paid for the cast.
+                if fault_in(&costs, false).is_none()
                     && let Ok(m) = ManaCostDSL::parse("{2}")
                 {
                     routes.push(Route::mana(kind, m));
@@ -188,24 +268,6 @@ impl World {
             } else {
                 None
             };
-            let Some(value) = params.get("cost") else {
-                continue;
-            };
-            let costs = if let Some(text) = value.as_str() {
-                let Ok(mana) = ManaCostDSL::parse(text) else {
-                    continue;
-                };
-                vec![CostAST::PayMana { mana }]
-            } else if let Ok(nodes) = serde_json::from_value::<Vec<CostAST>>(value.clone()) {
-                nodes
-            } else if let Ok(node) = serde_json::from_value::<CostAST>(value.clone()) {
-                vec![node]
-            } else {
-                continue;
-            };
-            if costs.is_empty() {
-                continue;
-            }
             let minimum_x = if kind == "SUSPEND"
                 && params.get("counterCountFromX").is_some_and(|v| v == true)
             {
@@ -256,31 +318,99 @@ impl World {
                     let ManaPart::Payable(m) = cost.mana() else {
                         return false;
                     };
-                    let mut scratch = self.clone();
-                    if (cost.life_payment() > 0
-                        && scratch.pay_life(p, cost.life_payment()).is_err())
-                        || cost
-                            .other()
-                            .iter()
-                            .any(|node| scratch.pay_cost_item(p, id, node).is_err())
-                    {
-                        return false;
-                    }
-                    !preview_auto_tap_with(
-                        scratch.mana_pool(p),
-                        &scratch.mana_sources(p),
-                        |s| scratch.mana_ability_uses_up_source(p, s.source, &s.ability_id),
-                        m,
-                        &scratch.special_purpose(p, id, kind),
-                        1,
-                    )
-                    .is_empty()
+                    let purpose = self.special_purpose(p, id, kind);
+                    self.can_pay_special(p, id, &cost, m, &purpose)
                 })
             })
             .collect()
     }
 
+    /// Whether `p` can pay `cost`, whose mana is `m`, for a special action with `id`.
+    fn can_pay_special(
+        &self,
+        p: PlayerId,
+        id: ObjectId,
+        cost: &LockedCost,
+        m: &casting::ManaComponent,
+        purpose: &SpendPurpose,
+    ) -> bool {
+        let mut board = self.clone();
+        board.play.hooks.special_object = Some(id);
+        if cost.life_payment() > 0 && board.pay_life(p, cost.life_payment()).is_err() {
+            return false;
+        }
+        let sources = board.mana_sources(p);
+        let moves = |s: &ManaSource| self.mana_ability_uses_up_source(p, s.source, &s.ability_id);
+        let pool = board.mana_pool(p).clone();
+        let plans = |mana: &casting::ManaComponent, limit| {
+            preview_auto_tap_with(&pool, &sources, moves, mana, purpose, limit)
+        };
+        let items = casting::payment_order(self, p, cost.other());
+        if items.is_empty() {
+            return !plans(m, 1).is_empty();
+        }
+        board.play.items_ahead = Some(casting::ItemsAhead::nothing());
+        // CR 116.2, 601.2g, 701.67a. As in the payment, the mana comes first, also that for
+        // waterbend, and what made it can still be picked. If the pool has it, the only
+        // plan is to make none.
+        let waterbend = casting::waterbend_mana(cost.other());
+        let mut whole = *m;
+        whole.add(&waterbend);
+        let making = || match sources.iter().any(moves) {
+            true => casting::Mana::Moves,
+            false => casting::Mana::Taps,
+        };
+        let mut budget = casting::Budget::new();
+        if casting::outlook(&board, p, id, id, &items, making, &mut budget)
+            == casting::Outlook::Hopeless
+        {
+            return false;
+        }
+        let limit = crate::mana::MAX_SOLUTIONS;
+        let tappers = u64::try_from(board.waterbend_tappers(p).len()).unwrap_or(u64::MAX);
+        let mut cut = false;
+        for taps in 0..=waterbend.generic.min(tappers) {
+            let mut mana = whole;
+            mana.generic = mana.generic.saturating_sub(taps);
+            let found = plans(&mana, limit);
+            cut |= found.len() >= limit;
+            for plan in found {
+                let mut board = board.clone();
+                let made = plan.activations.iter().all(|a| {
+                    board
+                        .activate_mana_ability_with_output(p, a.source, &a.ability_id, a.output)
+                        .is_ok()
+                });
+                let pool = board.mana_pool(p);
+                let Some(payment) = crate::mana::plan_payment(pool, m, purpose).filter(|_| made)
+                else {
+                    continue;
+                };
+                crate::mana::spend(board.mana_pool_mut(p), &payment);
+                if casting::payable(&board, p, id, id, &items, &mut budget) {
+                    return true;
+                }
+            }
+        }
+        // There may be more ways to make the mana than are looked at: the payment decides.
+        cut
+    }
+
+    /// Pays for the special action `kind` with `id`. `None` if the payment was undone.
     pub(super) fn pay_special(
+        &mut self,
+        p: PlayerId,
+        id: ObjectId,
+        kind: &str,
+        ctx: &mut ChoiceContext<'_>,
+    ) -> Result<Option<Route>, Interrupt> {
+        let outer = self.play.hooks.special_object.replace(id);
+        let result = self.pay_special_steps(p, id, kind, ctx);
+        self.play.hooks.special_object = outer;
+        result
+    }
+
+    fn pay_special_steps(
         &mut self,
         p: PlayerId,
         id: ObjectId,

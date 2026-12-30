@@ -48,6 +48,8 @@ pub enum ReplayAction {
         player: PlayerId,
         /// The ordered priority decisions.
         sequence: Vec<(PlayerId, ChoiceResponse)>,
+        /// Where the shortcut ends at the latest, if the proposal says so.
+        until: Option<crate::choice::ShortcutUntil>,
     },
     /// Execute a sandbox command at the current decision.
     Sandbox {

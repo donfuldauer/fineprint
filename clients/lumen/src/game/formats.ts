@@ -32,9 +32,9 @@ export function describe(f: { id: string; min: number; max: number }): FormatInf
 }
 
 const same = (a: DeckListing, b: DeckListing) => a.name === b.name && JSON.stringify(a.deck) === JSON.stringify(b.deck);
-/** Decks for a format without repeats, and which one each seat starts with. */
+/** Decks for a format without repeats, and which one each seat starts with. Both can be empty. */
 export function decksFor(pack: Pack, format: string) {
-  const listings = pack.byFormat?.[format] ?? pack.decks;
+  const listings = pack.fit?.get(format) ?? pack.byFormat?.[format] ?? pack.decks;
   const decks = listings.filter((d, i) => listings.findIndex((x) => same(x, d)) === i);
   decks.push(...pack.saved?.get(format) ?? []);
   return { decks, defaults: listings.map((d) => decks.findIndex((x) => same(x, d))) };
@@ -42,7 +42,7 @@ export function decksFor(pack: Pack, format: string) {
 /** Decks as the engine wants them. The first raid seat always holds the schemes. */
 export function seatDecks(pack: Pack, format: string, choices: number[]): Deck[] {
   const { decks } = decksFor(pack, format);
-  const chosen = choices.map((i) => decks[i]?.deck ?? decks[0].deck);
+  const chosen = choices.map((i) => decks[i]?.deck ?? decks[0]?.deck ?? { main: [], sideboard: [] });
   if (format !== "raid-boss") return chosen;
   const schemes = decks.find((d) => d.deck.commandZone?.length)?.deck.commandZone;
   return chosen.map((d, i) => ({ ...d, commandZone: i === 0 ? schemes : [] }));

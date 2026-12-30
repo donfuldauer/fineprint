@@ -27,12 +27,20 @@ var auto_pass := true: set = _set_auto_pass
 
 var _host: LumenHost
 var _hud: Hud
-var _sources := CardSources.new()
+## What the viewer chose while announcing a spell. It goes to the log when the spell can stay.
+var _choices := PackedStringArray()
+## The same for the answer that the engine has not accepted yet.
+var _said := ""
 ## A person may act. The next request goes to the engine through `_act`.
 var _waiting := false
 var _next: LumenReply
 signal _requested(request: Callable)
 signal _unpaused
+## The player answered whether to try again after a failed call.
+signal _resolved(again: bool)
+
+## The engine may work this long before the table says so, in seconds.
+const PATIENCE := 0.6
 
 func setup(match_state: MatchState, host: LumenHost, hud: Hud, vfx: Vfx, seat_point: Callable) -> void:
 	state = match_state
@@ -52,8 +60,8 @@ func setup(match_state: MatchState, host: LumenHost, hud: Hud, vfx: Vfx, seat_po
 func play(first: Dictionary, skip := 0) -> void:
 	var frame := first
 	while frame.mode == "auto" and frame.decisions < skip and state.people() == 0:
-		var reply: LumenReply = await _host.wait(_host.next())
-		if not reply.ok(): return _break(reply.error)
+		var reply := await _ask(_host.next)
+		if reply == null: return
 		frame = reply.value
 		frame.events = []
 	while true:
@@ -63,10 +71,12 @@ func play(first: Dictionary, skip := 0) -> void:
 			"handoff":
 				_hud.handoff(state.name_of(TableView.text(frame, "chooser")))
 				frame = await _wait_for_person()
+				if frame.is_empty(): return
 				_hud.handoff("")
 			"human":
 				_pose()
 				frame = await _wait_for_person()
+				if frame.is_empty(): return
 				_settle()
 			_:
 				if state.paused: await _unpaused
@@ -75,10 +85,44 @@ func play(first: Dictionary, skip := 0) -> void:
 				both.add(table.timeline.wait.bind(moment_seconds if frame.events else quiet_seconds))
 				both.add(_think)
 				await both.done()
-				if not _next.ok(): return _break(_next.error)
+				if _next == null: return
 				frame = _next.value
 
-func _think() -> void: _next = await _host.wait(_host.next())
+func _think() -> void: _next = await _ask(_host.next)
+
+## await. A call that must succeed for the match to go on. After a failure the player tries again or
+## leaves the match, and then this is null.
+func _ask(request: Callable) -> LumenReply:
+	while true:
+		var reply := await _patiently(request)
+		if reply.ok(): return reply
+		push_warning("The rules engine failed: " + reply.error)
+		if state.people() == 0:
+			_break(reply.error)
+			return null
+		if not await _retry(reply.error): return null
+	return null
+
+## The engine lost the match, so another try cannot help.
+static func _is_dead(problem: String) -> bool: return problem.begins_with("The rules engine stopped") or problem.begins_with("The rules engine is not running")
+
+## await. Tells about a failed call. False when the player went back to the menu.
+func _retry(problem: String) -> bool:
+	var dead := _is_dead(problem)
+	_hud.trouble(problem + (" This match can't go on." if dead else ""), func(again: bool) -> void: _resolved.emit(again), not dead)
+	var again: bool = await _resolved
+	if not again: _hud.leave_requested.emit()
+	return again
+
+## await. The same as asking the engine directly, but a long wait shows on the screen.
+func _patiently(request: Callable) -> LumenReply:
+	var waiting := [true]
+	get_tree().create_timer(PATIENCE, true, false, true).timeout.connect(func() -> void:
+		if waiting[0] and is_inside_tree(): _hud.thinking(true))
+	var reply: LumenReply = await _host.wait(request.call())
+	waiting[0] = false
+	_hud.thinking(false)
+	return reply
 
 ## One moment: the log, the interface, and the movement on the table.
 func _show(frame: Dictionary) -> void:
@@ -89,17 +133,24 @@ func _show(frame: Dictionary) -> void:
 	if viewer != state.viewer:
 		state.viewer = viewer
 		# The next person has not seen what this one saw.
-		_sources = CardSources.new()
+		state.sources = CardSources.new()
 		table.look()
 	var before := state.view
 	if before: CardSources.identify(frame.events, before, view, state.frame.stack)
-	_sources.attribute(frame, view, before, state.pack)
+	state.sources.attribute(frame, view, before, state.pack)
 	state.frame = frame
 	state.view = view
-	if before: Narrator.tell(frame.events, state, before, view)
+	if not frame.canCancel:
+		for line in _choices: state.note(line, viewer)
+		_choices.clear()
+	if before:
+		var results := Narrator.tell(frame.events, state, before, view)
+		# Nothing on the table shows these, so the player hears them at once.
+		if results: _hud.toast(" ".join(results))
 	else: _show_lives(view)
 	refresh()
 	if (before and before.turn.turnNumber != view.turn.turnNumber) or (before == null and view.turn.activePlayerId): _begin_turn(view)
+	if frame.get("notCancelled") == true: _hud.toast("This spell can't be taken back any more. The match goes on from here.")
 	await table.director.present(frame, view)
 	tension_changed.emit(_tension(view))
 
@@ -136,13 +187,20 @@ func _act(request: Callable) -> bool:
 	_requested.emit(request)
 	return true
 
-## Waits until somebody acts. A refused answer asks again.
+## Waits until somebody acts. A refused answer asks again. Empty when the match can't go on.
 func _wait_for_person() -> Dictionary:
 	while true:
 		_waiting = true
 		var request: Callable = await _requested
-		var reply: LumenReply = await _host.wait(request.call())
-		if reply.ok(): return reply.value
+		var reply := await _patiently(request)
+		if reply.ok():
+			if _said: _choices.append(_said)
+			_said = ""
+			return reply.value
+		_said = ""
+		if _is_dead(reply.error):
+			await _retry(reply.error)
+			return {}
 		UiKit.sfx("ui.error")
 		_hud.toast(reply.error, "error")
 		if state.frame.mode == "human": _pose()
@@ -167,22 +225,33 @@ func _context(q: Dictionary) -> UiTypes.DecisionContext:
 	context.face = state.face_of
 	context.on_table = state.view.on_table
 	context.ability = state.ability
-	context.legal = _is_legal
+	context.trigger = state.trigger
+	context.effect = state.effect
+	context.mode = state.mode
+	context.card_names = state.card_names
+	context.legal = _verdict
+	context.preview = state.frame.get("paymentPreview", {})
 	context.can_mulligan = q.choiceType == "MULLIGAN_DECISION"
 	if state.frame.get("casting"): context.casting = state.label(state.frame.casting)
 	if state.frame.canCancel: context.cancel = take_back
+	if state.frame.get("canPassTurn") == true: context.pass_turn = pass_turn
+	context.card = func(id: String) -> CardFace: return state.pack.printed(id) if id in state.pack.cards else null
 	context.stack = state.view.stack.size()
 	context.step = HudWriter.step_of(state.view)
 	context.mine = state.is_mine(TableView.text(state.view.turn, "activePlayerId"))
 	context.send = _send
 	return context
 
-func _is_legal(answer: Variant) -> bool:
+## What the engine thinks of an answer: { legal, failures, redacted, invalidChoice }.
+func _verdict(answer: Variant) -> Dictionary:
 	var reply: LumenReply = await _host.wait(_host.legal(answer))
-	return reply.ok() and reply.value == true
+	return reply.value if reply.ok() and reply.value is Dictionary else {"legal": false, "failures": [], "redacted": false, "invalidChoice": false}
 
 func _send(answer: Variant) -> void:
 	_act(func() -> int:
+		var q: Dictionary = state.frame.pending
+		_said = Narrator.decided(q, answer, state)
+		if answer is Dictionary and "activate" in answer: state.sources.start("OBJ_%d" % answer.activate.object, answer.activate.ability_id)
 		_settle()
 		return _host.answer(answer))
 
@@ -197,7 +266,15 @@ func _settle() -> void:
 ## Takes back a spell that is being announced. False when there is none.
 func take_back() -> bool:
 	if decision == null or not state.frame.canCancel: return false
-	return _act(func() -> int: return _host.cancel())
+	return _act(func() -> int:
+		_choices.clear()
+		return _host.cancel())
+
+## Proposes that everyone passes until the turn ends.
+func pass_turn() -> void:
+	_act(func() -> int:
+		_settle()
+		return _host.pass_turn())
 
 ## Space and Enter.
 func confirm() -> void: if decision and not decision.confirm(): UiKit.sfx("ui.error")
@@ -244,7 +321,20 @@ func finish(problem := "") -> void:
 func choose(id: String) -> void:
 	if decision and decision.pick(id): return
 	UiKit.sfx("ui.error", {"gain": 0.6})
-	if table.is_in_hand(id): _hud.toast("That card cannot be played now." if decision else "Wait for your turn to act.")
+	if not table.is_in_hand(id): return
+	if decision == null: return _hud.toast("Wait for your turn to act.")
+	if decision.kind != "PRIORITY_ACTION": return _hud.toast("That card is not part of this choice.")
+	_explain(id)
+
+## Tells why a card in the hand cannot be played.
+func _explain(id: String) -> void:
+	var asked := decision
+	var object := id.trim_prefix("OBJ_").to_int()
+	var report := await _verdict({"playLand": {"object": object, "face_index": 0}} if TableView.is_type(state.view.card(id), "LAND")
+		else {"initiateCast": {"object": object, "face_index": 0, "cast_mode": "NORMAL"}})
+	if decision != asked: return
+	var why := UiWords.verdict(report)
+	_hud.toast(why if why else "That card cannot be played now.")
 
 func click(id: String) -> void:
 	var pile := table.pile_of(id)
@@ -261,8 +351,25 @@ func _on_player_pressed(id: String) -> void: if decision == null or not decision
 
 func browse(player: String, zone: String) -> void:
 	if state.view == null: return
-	if zone == "library": return _hud.toast("Libraries stay secret.")
+	if zone == "library": return _browse_library(player)
 	var list: Array = state.view.graveyards.get(player, []) if zone == "graveyard" else state.view.exile_of(player) if zone == "exile" else state.view.command_of(player)
 	var faces: Array[CardFace] = []
 	for c: Dictionary in list: if state.pack.face_of(c): faces.append(state.pack.face_of(c))
 	_hud.zone("%s: %s" % [state.name_of(player), zone], faces)
+
+## Shows the cards of a library that this viewer knows: those with a known place from the top, then the rest.
+func _browse_library(player: String) -> void:
+	var pile: Dictionary = (state.view.data.zones.get("libraries", {}) as Dictionary).get(player, {})
+	var rest: Array = (pile.get("knownContents") if pile.get("knownContents") is Array else []).duplicate()
+	var places: Dictionary = pile.get("knownPositions") if pile.get("knownPositions") is Dictionary else {}
+	var faces: Array[CardFace] = []
+	var order := places.keys()
+	order.sort_custom(func(a: String, b: String) -> bool: return a.to_int() < b.to_int())
+	for at: String in order:
+		faces.append(state.pack.printed(places[at]))
+		rest.erase(places[at])
+	var placed := faces.size()
+	rest.sort()
+	for id: String in rest: faces.append(state.pack.printed(id))
+	if faces.is_empty(): return _hud.toast("Nothing is known of this library.")
+	_hud.zone("%s: library, %d of %d known%s" % [state.name_of(player), faces.size(), pile.get("count", faces.size()), ", the first %d with their place" % placed if placed else ""], faces)

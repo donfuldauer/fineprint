@@ -526,8 +526,51 @@ pub fn validate_deck(
             }
             SupportStatus::AutoParsed | SupportStatus::Verified => {}
         }
+        let refused = |i: &DeckIssue| {
+            i.severity == IssueSeverity::Error && i.card_def_id.as_deref() == Some(id)
+        };
+        if !all.iter().any(refused)
+            && let Some(def) = catalog.definition(id)
+        {
+            for (entries, section) in [(&deck.main, "main deck"), (&deck.sideboard, "sideboard")] {
+                let listed = |e: &DeckEntry| e.count > 0 && e.card_def_id == id;
+                if let Some(slot) = entries.iter().position(listed)
+                    && outside_deck(def, section == "sideboard", &format.format_id)
+                {
+                    all.push(issue(
+                        DeckIssueCode::NotLegal,
+                        IssueSeverity::Error,
+                        Some(id),
+                        format!(
+                            "{id} ({}) can't be in the {section} (entry {})",
+                            def.layout.as_str(),
+                            slot.saturating_add(1)
+                        ),
+                    ));
+                }
+            }
+        }
     }
     finish(all)
+}
+
+/// Whether `def` can't be a card of a main deck, or of a sideboard if `sideboard`: a token, an
+/// emblem or a dungeon (CR 111.1), another card that starts outside the deck, or one that
+/// has no characteristics in a library, so that no match could start with it (REQ-ING-008). The
+/// personas and intrigue cards of their own `format` are submitted in the sideboard, where
+/// `persona_intrigue` judges them.
+fn outside_deck(
+    def: &fineprint_dsl::card::CardDefinitionDSL,
+    sideboard: bool,
+    format: &str,
+) -> bool {
+    use fineprint_dsl::card::LayoutBehavior::{Intrigue, Persona};
+    let selected = matches!(
+        (def.layout, format),
+        (Persona, "persona") | (Intrigue, "intrigue")
+    );
+    !(sideboard && selected)
+        && crate::support::smoke::characteristics(def, crate::zones::ZoneKind::Library).is_err()
 }
 
 /// Step 5: split by severity, preserving emission order.

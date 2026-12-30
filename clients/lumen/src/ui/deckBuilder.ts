@@ -4,14 +4,23 @@
 
 import type { Deck } from "@fineprint/wasm";
 import type { CardFace, ManaColor } from "../contracts";
+import type { DeckCheck, DeckIssue } from "../host/protocol";
 import type { DeckListing, MenuState, UiDeps } from "./contract";
 import { attrs, button, colorName, el, hue, iconButton, modal, picture, plural } from "./dom";
 import { icon } from "./icons";
+import { gapLines, issueRule } from "./reasons";
 import { showDetail } from "./sheets";
 import "./deckBuilder.css";
 
-type Zone = "main" | "sideboard";
-const total = (rows: Deck[Zone]) => rows.reduce((n, row) => n + row.count, 0);
+type Pile = "main" | "sideboard";
+type Zone = Pile | "commandZone";
+const ZONES: Record<Zone, [title: string, place: string]> = {
+  main: ["Main", "main"], sideboard: ["Sideboard", "sideboard"], commandZone: ["Command zone", "the command zone"],
+};
+/** In these formats the command zone holds a deck of its own, with repeats. Elsewhere its cards belong to the main deck too. */
+const SEPARATE = ["raid-boss", "world-tour", "carnival"];
+const MOST = 1000;
+const total = (rows: Deck[Pile]) => rows.reduce((n, row) => n + row.count, 0);
 const errorText = (e: unknown) => e instanceof Error ? e.message : "Unable to read this deck.";
 const PAGE = 12;
 const COLORS: (ManaColor | "C")[] = ["W", "U", "B", "R", "G", "C"];
@@ -32,7 +41,7 @@ function confirmAction(host: HTMLElement, title: string, action: string, yes: ()
 
 /** Ids are data, never selectors. Consolidate repeated lines before changing counts. */
 function copy(deck: Deck): Deck {
-  const merge = (rows: Deck[Zone]) => {
+  const merge = (rows: Deck[Pile]) => {
     const counts = new Map<string, number>();
     for (const row of rows) counts.set(row.cardDefId, row.count + (counts.get(row.cardDefId) ?? 0));
     return Array.from(counts, ([cardDefId, count]) => ({ cardDefId, count }));
@@ -67,17 +76,22 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ini
     });
   });
   const search = attrs(el("input"), { type: "search", "aria-label": "Search collection", placeholder: "Name, type or rules text" });
-  const type = select("Filter by type", [["", "All types"], ...["CREATURE", "LAND", "ARTIFACT", "ENCHANTMENT", "INSTANT", "SORCERY", "LUMINARY", "BATTLE"]
+  const type = select("Filter by type", [["", "All types"], ...cardTypes(state.cards)
     .map((id): [string, string] => [id, id.charAt(0) + id.slice(1).toLowerCase()])]);
   const color = select("Filter by color", [["", "All colors"], ...COLORS.map((c): [string, string] => [c, colorName(c)])]);
   const grid = attrs(el("div", "db-grid"), { role: "region", "aria-label": "Collection results" });
   const summary = attrs(el("span", "lx-hint"), { role: "status" });
   const prev = iconButton("left", "Previous cards", () => { page--; browse(); }, "small");
   const next = iconButton("right", "Next cards", () => { page++; browse(); }, "small");
-  const tabs = { main: button("", () => switchZone("main")), sideboard: button("", () => switchZone("sideboard")) };
+  const tabs = { main: button("", () => switchZone("main")), sideboard: button("", () => switchZone("sideboard")), commandZone: button("", () => switchZone("commandZone")) };
   const list = attrs(el("div", "db-list"), { "aria-label": "Deck contents", role: "region" });
   const leaders = el("div", "db-leaders");
   const makeup = el("div", "db-makeup");
+  const preset = el("p", "lx-hint db-preset");
+  /** Cards with a finding, by id. */
+  const flags = new Map<string, "error" | "warning">();
+  /** The findings that the list shows now. */
+  let drawn = "[]";
   const report = attrs(el("div", "db-report"), { "aria-live": "polite", "aria-atomic": true });
   const save = button("lx-primary", () => {
     const colors = new Set(draft.main.flatMap(({ cardDefId }) => cards.get(cardDefId)?.colors ?? []));
@@ -105,6 +119,8 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ini
     name.value = source ? (source.localId ? source.name : (source.name + " copy").slice(0, 80)) : "";
     remove.hidden = !source?.localId;
     dirty = false;
+    // The host plays without an outside ban list, so nothing checks one.
+    preset.textContent = "Rules preset: " + (state.formats.find((f) => f.id === format)?.name ?? format) + " · Ban list: not checked";
     switchZone("main");
     validate();
   };
@@ -125,6 +141,7 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ini
     const current = ++generation;
     save.disabled = true;
     report.dataset.state = "";
+    flags.clear();
     report.textContent = draft.main.length ? "Checking deck…" : "Add cards from the collection or import a deck list.";
     if (!draft.main.length) return;
     timer = setTimeout(async () => {
@@ -132,42 +149,90 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ini
         const result = await editor.check(format, draft);
         if (generation !== current) return;
         const findings = [...result.errors, ...result.warnings];
-        const messages = findings.slice(0, 15).map((issue) => {
-          for (const { cardDefId } of [...draft.main, ...draft.sideboard]) {
-            if (issue.includes(cardDefId)) return issue.replace(cardDefId, () => label(cardDefId));
-          }
-          return issue;
-        });
         const validName = !!name.value.trim();
         const title = !result.valid ? plural(result.errors.length, "error") : !validName ? "Enter a deck name." :
           findings.length ? plural(findings.length, "warning") : "Ready to play";
         report.dataset.state = !result.valid ? "error" : findings.length || !validName ? "" : "valid";
-        report.replaceChildren(el("strong", "", title), ...messages.map((issue) => el("p", "", issue)));
-        if (findings.length > 15) report.append(el("p", "", "And " + (findings.length - 15) + " more."));
+        report.replaceChildren(el("strong", "", title), ...explain(result));
         save.disabled = !result.valid || !validName;
+        for (const { cardDefId } of result.warnings) if (cardDefId) flags.set(cardDefId, "warning");
+        for (const { cardDefId } of result.errors) if (cardDefId) flags.set(cardDefId, "error");
+        if (JSON.stringify([...flags]) !== drawn) redraw();
       } catch (e) { if (generation === current) report.textContent = errorText(e); }
     }, 160);
   }
 
+  /** Every finding, on its card and with the rule behind it, and what the engine cannot do yet for a card. */
+  function explain(result: DeckCheck): HTMLElement[] {
+    const ids = [...new Set([...draft.main, ...draft.sideboard].map((e) => e.cardDefId).concat(draft.commandZone ?? []))].sort((a, b) => b.length - a.length);
+    const plain = (text: string) => ids.reduce((s, id) => s.split(id).join(label(id)), text);
+    const groups = new Map<string | null, { issue: DeckIssue; bad: boolean }[]>();
+    const put = (issue: DeckIssue, bad: boolean) => {
+      const id = issue.cardDefId ?? null;
+      groups.set(id, [...groups.get(id) ?? [], { issue, bad }]);
+    };
+    for (const issue of result.errors) put(issue, true);
+    for (const issue of result.warnings) put(issue, false);
+    for (const id of Object.keys(result.gaps)) if (!groups.has(id)) groups.set(id, []);
+    return [...groups].map(([id, list]) => {
+      const box = el("section", "db-finding" + (list.some((f) => f.bad) ? " bad" : ""));
+      const face = id === null ? undefined : cards.get(id);
+      if (id !== null) box.append(face ? attrs(button("db-label", () => inspect(face), face.name), { "aria-label": "Read " + face.name }) : el("b", "", label(id)));
+      for (const { issue } of list) box.append(el("p", "", el("b", "", issueRule(issue.code) + ": "), plain(issue.message ?? "")));
+      const gap = id === null ? undefined : result.gaps[id];
+      if (gap) box.append(...gapLines(gap).map((line) => el("p", "gap", line)));
+      return box;
+    });
+  }
+
+  function command(id: string) {
+    const list = draft.commandZone ??= [];
+    if (list.length >= MOST) return void (report.textContent = "Remove a card from the command zone first.");
+    if (!SEPARATE.includes(format)) {
+      if (list.includes(id)) return void (report.textContent = "Already in the command zone.");
+      if (!draft.main.some((e) => e.cardDefId === id)) {
+        if (draft.main.length >= MOST) return void (report.textContent = "Make space in the main deck first.");
+        draft.main.push({ cardDefId: id, count: 1 });
+      }
+    }
+    list.push(id);
+    touched();
+  }
+  function touched() {
+    dirty = true;
+    redraw();
+    validate();
+  }
   function change(id: string, delta: number) {
+    if (zone === "commandZone") {
+      if (delta > 0) return command(id);
+      const at = draft.commandZone?.lastIndexOf(id) ?? -1;
+      if (at >= 0) draft.commandZone!.splice(at, 1);
+      return touched();
+    }
     const entries = draft[zone];
     const row = entries.find((e) => e.cardDefId === id);
     if (row) {
       row.count += delta;
       if (row.count <= 0) {
         entries.splice(entries.indexOf(row), 1);
-        if (zone === "main" && format.endsWith("leader")) draft.commandZone = draft.commandZone?.filter((card) => card !== id);
+        if (zone === "main" && !SEPARATE.includes(format)) draft.commandZone = draft.commandZone?.filter((card) => card !== id);
       }
     } else if (delta > 0) {
-      if (entries.length >= 1000) {
+      if (entries.length >= MOST) {
         report.textContent = "Remove a card first. Each section holds up to 1,000 distinct cards.";
         return;
       }
       entries.push({ cardDefId: id, count: 1 });
     }
-    dirty = true;
-    redraw();
-    validate();
+    touched();
+  }
+  /** The command zone lists single cards. Here repeats share a row as well. */
+  function rowsOf(which: Zone): Deck[Pile] {
+    if (which !== "commandZone") return draft[which];
+    const counts = new Map<string, number>();
+    for (const id of draft.commandZone ?? []) counts.set(id, (counts.get(id) ?? 0) + 1);
+    return Array.from(counts, ([cardDefId, count]) => ({ cardDefId, count }));
   }
   function switchZone(nextZone: Zone) {
     zone = nextZone;
@@ -179,8 +244,8 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ini
   }
   function redraw() {
     const before = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).getAttribute("aria-label") : null;
-    for (const key of ["main", "sideboard"] as const) {
-      tabs[key].textContent = (key === "main" ? "Main" : "Sideboard") + " · " + total(draft[key]);
+    for (const key of ["main", "sideboard", "commandZone"] as const) {
+      tabs[key].textContent = ZONES[key][0] + " · " + (key === "commandZone" ? (draft.commandZone ?? []).length : total(draft[key]));
       attrs(tabs[key], { "aria-pressed": zone === key });
     }
     const counts = [0, 0, 0];
@@ -189,10 +254,12 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ini
       counts[types.includes("LAND") ? 0 : types.includes("CREATURE") ? 1 : 2] += count;
     }
     makeup.replaceChildren(...["Land", "Creature", "Other"].map((text, i) => el("span", "", el("b", "", String(counts[i])), " " + text)));
-    const command = draft.commandZone ?? [];
-    leaders.replaceChildren(...command.map((id) => el("span", "", icon("command"), label(id))));
-    leaders.hidden = !command.length;
-    list.replaceChildren(...draft[zone].map(({ cardDefId: id, count }) => {
+    const crowned = draft.commandZone ?? [];
+    leaders.replaceChildren(...crowned.map((id) => el("span", "", icon("command"), label(id))));
+    leaders.hidden = !crowned.length || zone === "commandZone";
+    const rows = rowsOf(zone), scroll = list.scrollTop;
+    drawn = JSON.stringify([...flags]);
+    list.replaceChildren(...rows.map(({ cardDefId: id, count }) => {
       const face = cards.get(id);
       const item = attrs(button("db-label", () => face && inspect(face), label(id)), { "aria-label": "Inspect " + label(id) });
       item.disabled = !face;
@@ -200,23 +267,29 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ini
         el("b", "", String(count)), iconButton("plus", "Add one " + label(id), () => change(id, 1), "small"));
       if (zone === "main" && format.endsWith("leader")) {
         const toggle = iconButton("command", "Command zone · " + label(id), () => {
-          draft.commandZone = command.includes(id) ? command.filter((card) => card !== id) : [...command, id];
+          draft.commandZone = crowned.includes(id) ? crowned.filter((card) => card !== id) : [...crowned, id];
           dirty = true;
           redraw();
           validate();
         }, "small");
-        row.prepend(attrs(toggle, { "aria-pressed": command.includes(id) }));
+        row.prepend(attrs(toggle, { "aria-pressed": crowned.includes(id) }));
       }
       row.style.setProperty("--hue", hue(face?.colors ?? []));
+      const flag = flags.get(id);
+      if (flag) {
+        row.dataset.state = flag;
+        item.append(attrs(el("span", "flag", icon("warning")), { title: flag === "error" ? "Has an error" : "Has a warning" }));
+      }
       return row;
     }));
-    if (!draft[zone].length) list.append(el("p", "lx-hint", zone === "main" ? "Your main deck is empty." : "Your sideboard is empty."));
+    if (!rows.length) list.append(el("p", "lx-hint", zone === "main" ? "Your main deck is empty." : zone === "sideboard" ? "Your sideboard is empty." : "The command zone is empty."));
+    list.scrollTop = scroll;
     if (before) ([...list.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === before) ?? tabs[zone]).focus({ preventScroll: true });
     for (const b of grid.querySelectorAll<HTMLButtonElement>(".db-add")) {
       const id = b.dataset.id!;
-      const amount = draft[zone].find((e) => e.cardDefId === id)?.count ?? 0;
-      b.textContent = amount ? "+  Add   ·   " + amount + " in " + zone : "+  Add to " + zone;
-      b.setAttribute("aria-label", "Add " + label(id) + " to " + zone);
+      const amount = rows.find((e) => e.cardDefId === id)?.count ?? 0, place = ZONES[zone][1];
+      b.textContent = amount ? "+  Add   ·   " + amount + " in " + place : "+  Add to " + place;
+      b.setAttribute("aria-label", "Add " + label(id) + " to " + place);
     }
   }
 
@@ -227,7 +300,7 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ini
     const cardType = type.value, cardColor = color.value;
     results = catalog.filter((face) => {
       if (cardType && !face.types.includes(cardType)) return false;
-      const colors = face.colors.length ? face.colors : [face.landColor ?? "C"];
+      const colors: string[] = face.colors.length ? face.colors : face.landColors?.length ? face.landColors : ["C"];
       if (cardColor && !colors.some((c) => c === cardColor)) return false;
       return !query || [face.name, face.typeLine, face.text].some((s) => s.toLowerCase().includes(query));
     });
@@ -270,14 +343,20 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ini
       el("section", "db-catalog",
         el("div", "db-search", el("label", "lx-input", icon("search"), search), type, color, clear),
         el("div", "db-pages", summary, prev, next), grid),
-      el("section", "db-draft", el("label", "lx-input", name), el("div", "db-tabs", tabs.main, tabs.sideboard),
-        makeup, leaders, list, report, el("div", "actions", button("lx-button", cancel, "Cancel"), save)))));
+      el("section", "db-draft", el("label", "lx-input", name), el("div", "db-tabs", tabs.main, tabs.sideboard, tabs.commandZone),
+        preset, makeup, leaders, list, report, el("div", "actions", button("lx-button", cancel, "Cancel"), save)))));
   load(initialDeck);
   filter();
   sheet.showModal();
   search.focus();
 }
-const totals = (deck: Deck) => total(deck.main) + " main · " + total(deck.sideboard) + " sideboard";
+/** The usual types, then whatever else this collection holds. */
+function cardTypes(cards: CardFace[]) {
+  const usual = ["CREATURE", "LAND", "ARTIFACT", "ENCHANTMENT", "INSTANT", "SORCERY", "LUMINARY", "PLANESWALKER", "BATTLE"];
+  const own = new Set(cards.flatMap((c) => c.types));
+  return [...usual, ...[...own].filter((t) => !usual.includes(t) && t !== "TOKEN").sort()];
+}
+const totals = (deck: Deck) => total(deck.main) + " main · " + total(deck.sideboard) + " sideboard" + (deck.commandZone?.length ? " · " + deck.commandZone.length + " command" : "");
 
 function importSheet(host: HTMLElement, parse: NonNullable<MenuState["editor"]>["parse"], label: (id: string) => string,
   apply: (name: string, deck: Deck) => void, dirty: boolean) {

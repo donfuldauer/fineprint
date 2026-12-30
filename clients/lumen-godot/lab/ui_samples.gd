@@ -39,9 +39,9 @@ static func _faces() -> Array[CardFace]:
 		f.art = row[0]
 		f.id = "lumen." + f.art
 		f.name = row[1]
-		f.land_color = row[2]
+		f.land_colors = [row[2]]
 		f.type_line = "Land — " + row[3]
-		f.text = "{T}: Add {%s}." % f.land_color
+		f.text = "{T}: Add {%s}." % row[2]
 		f.types = ["LAND"]
 		f.style = "borderless"
 		out.append(f)
@@ -68,8 +68,8 @@ static func context(send: Callable, change := {}) -> UiTypes.DecisionContext:
 	c.face = object
 	c.ability = func(key: String, _id: String) -> String:
 		var f := object(key)
-		return "Add {%s}" % f.land_color if f and f.land_color else "Tap: add one mana"
-	c.legal = func(_answer: Variant) -> bool: return true
+		return "Add {%s}" % f.land_colors[0] if f and f.land_colors else "Tap: add one mana"
+	c.legal = func(_answer: Variant) -> Dictionary: return {"legal": true, "failures": [], "redacted": false, "invalidChoice": false}
 	c.can_mulligan = change.get("canMulligan", true)
 	c.casting = change.get("casting", "")
 	if change.get("cancel", false): c.cancel = func() -> void: print("cancel")

@@ -98,7 +98,7 @@ const EVENT_KINDS: [&str; 70] = [
     "STICKER_PLACED",
 ];
 
-const RULE_KINDS: [&str; 35] = [
+const RULE_KINDS: [&str; 36] = [
     "COST_INCREASE",
     "COST_REDUCTION",
     "COST_MINIMUM",
@@ -123,6 +123,7 @@ const RULE_KINDS: [&str; 35] = [
     "HASTE_AS_THOUGH",
     "ATTACK_AS_THOUGH",
     "DAMAGE_ASSIGNMENT",
+    "DAMAGE_RULE",
     "TARGETING_RULE",
     "SKIP",
     "UNTAP_RULE",
@@ -582,7 +583,7 @@ fn req_dsl_008_layer_closed_set() {
     reject::<Layer>("6");
 }
 
-/// REQ-DSL-008: RuleKind is exactly the 35 listed names.
+/// REQ-DSL-008: RuleKind is exactly the 36 listed names.
 #[test]
 fn req_dsl_008_rule_kind_closed_set() {
     check_closed_set(
@@ -634,7 +635,7 @@ fn req_dsl_006_every_event_kind_in_matcher_trigger_and_match() {
     }
 }
 
-/// REQ-DSL-008: each of the 35 RuleKind names works in a RULE static effect.
+/// REQ-DSL-008: each of the 36 RuleKind names works in a RULE static effect.
 #[test]
 fn req_dsl_008_every_rule_kind_in_rule_effect() {
     for k in RULE_KINDS {

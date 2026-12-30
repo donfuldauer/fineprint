@@ -862,13 +862,16 @@ pub(super) fn activation<'a>(pair: Pair<'a, Rule>, envelope: &mut Value) -> Opti
                 if !matches!(
                     previous["cost"].as_str(),
                     Some("REMOVE_COUNTERS" | "REMOVE_SELECTED_COUNTERS")
-                ) || previous["from"]["ref"] != "SELF"
+                ) || part.as_str().split(' ').nth(3) == Some("it")
+                    && previous["from"]["ref"] != "SELF"
                 {
                     return None;
                 }
-                nodes.push(
-                    json!({"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}}),
-                );
+                nodes.push(if part.as_str().starts_with(" and return ") {
+                    json!({"cost":"RETURN_TO_HAND","selector":{"ref":"SELF"}})
+                } else {
+                    json!({"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}})
+                });
                 continue;
             }
             let origin = match part.as_str() {
@@ -1706,6 +1709,14 @@ pub(super) fn spending_groups(text: &str) -> Option<Value> {
             }
             (_, "outlaw" | "outlaws") => "outlaw".into(),
             ("ability", "colorless") => "colorless".into(),
+            // Both qualities belong to the one spell or source.
+            _ if noun.starts_with("colorless ") => {
+                let kind = spending_type(noun.strip_prefix("colorless ")?)?;
+                if !kind.starts_with("subtype:") {
+                    return None;
+                }
+                format!("colorless:{kind}")
+            }
             _ => spending_type(noun)?,
         };
         let tag = format!("{purpose}:{kind}");
@@ -2147,17 +2158,23 @@ pub(super) fn mana_branches(
             return None;
         }
         let check = trigger::resolution_condition(predicate, false, |_| None)?;
-        let supported = match check["pred"].as_str() {
-            Some("CONTROLS") => {
-                check["selector"]["zones"] == json!(["BATTLEFIELD"])
-                    && check.get("player").is_none()
-            }
-            Some("COMPARE") => {
-                check["lhs"]["COUNT"]["zones"] == json!(["BATTLEFIELD"])
-                    && check["rhs"]["LITERAL"].as_u64().is_some()
-            }
-            _ => false,
+        let controls = |check: &Value| {
+            check["pred"] == "CONTROLS"
+                && check["selector"]["zones"] == json!(["BATTLEFIELD"])
+                && check.get("player").is_none()
         };
+        // CR 607.2a. The cards exiled with the source are public like the battlefield.
+        let supported = controls(&check)
+            || check["op"] == "AND"
+                && check["conditions"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().all(controls))
+            || check["pred"] == "COMPARE"
+                && check["rhs"]["LITERAL"].as_u64().is_some()
+                && (check["lhs"]["COUNT"]["zones"] == json!(["BATTLEFIELD"])
+                    || check["lhs"]["COUNT"]["conditions"][0]["ref"] == "LINKED"
+                    || check["lhs"]["ATTR"]["ref"] == "SELF"
+                        && check["lhs"]["ATTR"]["attr"]["COUNTERS"].is_string());
         if !supported {
             return None;
         }
@@ -2818,6 +2835,9 @@ impl super::semantic::Targets {
         let tail = source.strip_prefix("add ")?.strip_prefix(text)?;
         let mut parts = scale.into_inner();
         let factor = parts.next_back()?;
+        if factor.as_rule() == Rule::quantity_mana {
+            return self.counted_mana(vocab, factor, tail);
+        }
         let times = if factor.as_rule() == Rule::multiplier {
             self.recipient_scale(json!({"LITERAL":1}), Some(factor), None)?
         } else {
@@ -3067,6 +3087,36 @@ impl super::semantic::Targets {
     }
 }
 
+/// Stands for X while a macro that takes a number is expanded. No text can print it.
+const UNDEFINED: u32 = 1_000_003;
+
+/// The number of a keyword action, or the stand-in of an X that the text defines (CR 107.3i).
+fn counted_action(n: &str) -> Option<u32> {
+    if n == "x" {
+        Some(UNDEFINED)
+    } else {
+        quantity(n)
+    }
+}
+
+/// The expanded action with X in the place of its stand-in.
+fn undefined_count(n: &str, mut op: Value) -> Value {
+    fn walk(v: &mut Value) {
+        match v {
+            Value::Object(map) if map.get("LITERAL").is_some_and(|n| *n == UNDEFINED) => {
+                *v = json!("X");
+            }
+            Value::Object(map) => map.values_mut().for_each(walk),
+            Value::Array(items) => items.iter_mut().for_each(walk),
+            _ => (),
+        }
+    }
+    if n == "x" {
+        walk(&mut op);
+    }
+    op
+}
+
 /// CR 701.35a, 701.37a, 701.39a, 701.41a, 701.43a, 701.44b, 701.46a,
 /// 701.47a, 701.49a, 701.56a, 701.57b, 701.62a, 701.63a.
 pub(super) fn keyword_action(
@@ -3081,8 +3131,9 @@ pub(super) fn keyword_action(
     if let Some(n) = source.strip_prefix("earthbend ") {
         return action(
             "EARTHBEND",
-            json!({"n":quantity(n)?,"objects":targets.reference("target land you control")?}),
-        );
+            json!({"n":counted_action(n)?,"objects":targets.reference("target land you control")?}),
+        )
+        .map(|op| undefined_count(n, op));
     }
     if let Some(n) = source.strip_prefix("empower ally ") {
         return Some(json!({"op":"EMPOWER_ALLY","n":amount(n)?}));
@@ -3130,8 +3181,9 @@ pub(super) fn keyword_action(
     if let Some((actor, n)) = source.split_once(" endures ") {
         return action(
             "ENDURE",
-            json!({"n":quantity(n)?,"objects":targets.reference(actor)?}),
-        );
+            json!({"n":counted_action(n)?,"objects":targets.reference(actor)?}),
+        )
+        .map(|op| undefined_count(n, op));
     }
     let (name, tail) = source.split_once(' ')?;
     let keyword = name.to_ascii_uppercase();
@@ -3157,7 +3209,7 @@ pub(super) fn keyword_action(
         }
         "monstrosity" if tail == "x" => action("MONSTROSITY", json!({"n":"X"})),
         "monstrosity" | "bolster" | "adapt" | "endure" => {
-            action(&keyword, json!({"n":quantity(tail)?}))
+            action(&keyword, json!({"n":counted_action(tail)?})).map(|op| undefined_count(tail, op))
         }
         "manifest" | "cloak" if tail == "the top card of your library" => {
             Some(json!({"op":keyword,"objects":{
@@ -3165,6 +3217,8 @@ pub(super) fn keyword_action(
             "pred":"OWNED_BY","player":{"ref":"CONTROLLER"}}}))
         }
         "goad" => Some(json!({"op":"GOAD","objects":targets.reference(tail)?})),
+        // CR 701.64a.
+        "harness" if tail == "~" => action("HARNESS", json!({"objects":{"ref":"SELF"}})),
         "exert" | "suspect" | "detain" | "airbend" | "heal" => {
             action(&keyword, json!({"objects":targets.reference(tail)?}))
         }
@@ -3202,6 +3256,14 @@ fn at_threshold(
             }) {
                 return None;
             }
+            inner["condition"] = if inner["condition"].is_null() {
+                gate.clone()
+            } else {
+                json!({"op":"AND","conditions":[gate,inner["condition"]]})
+            };
+        }
+        // CR 604.2, 614.1a. It replaces events of other objects only while its condition holds.
+        "REPLACEMENT" if inner["match"]["affected"]["ref"] != "SELF" => {
             inner["condition"] = if inner["condition"].is_null() {
                 gate.clone()
             } else {

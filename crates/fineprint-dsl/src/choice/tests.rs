@@ -86,6 +86,7 @@ fn req_dsl_011_every_kind() {
             "NUMBER",
             "COLOR",
             "CREATURE_TYPE",
+            "CARD_TYPE",
             "CARD_NAME",
             "PLAYER",
             "YES_NO",

@@ -28,6 +28,8 @@ pub struct DurableRef {
     generation: ObjectId,
 }
 
+crate::rename::rename_ids!(DurableRef { card, generation } keep {});
+
 impl DurableRef {
     /// A durable reference to the object `id` as it is now: its card and `id` as the
     /// generation (REQ-CORE-007, CR 607.1).
@@ -101,6 +103,17 @@ pub enum LinkEntry {
     Text(String),
 }
 
+impl crate::rename::Rename for LinkEntry {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Object(a) => {
+                a.rename(to);
+            }
+            Self::Player(_) | Self::Int(_) | Self::Text(_) => (),
+        }
+    }
+}
+
 impl CanonicalEncode for LinkEntry {
     /// A variant tag (`Object` 0, `Player` 1, `Int` 2, `Text` 3) then the payload
     /// (REQ-NFR-006).
@@ -139,6 +152,26 @@ impl CanonicalEncode for LinkEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LinkedStore {
     links: Arc<BTreeMap<LinkId, Vec<LinkEntry>>>,
+}
+
+impl crate::rename::Rename for LinkedStore {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        let Self { links } = self;
+        for list in Arc::make_mut(links).values_mut() {
+            to.group();
+            let mut nth = BTreeMap::new();
+            for entry in list {
+                let LinkEntry::Object(of) = entry else {
+                    continue;
+                };
+                match to.remembered(&mut nth, of.generation, of.card) {
+                    Some((object, card)) => (of.generation, of.card) = (object, card),
+                    None => of.rename(to),
+                }
+            }
+            to.group();
+        }
+    }
 }
 
 impl LinkedStore {

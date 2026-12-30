@@ -1,0 +1,359 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Printed and granted replacement abilities that no part of play reads (REQ-ING-008,
+//! REQ-EVENT-001). Each event has its own reader, and a reader passes over a shape that it doesn't
+//! know. [`unread`] tells registration about those shapes. It follows the readers one by one, so a
+//! change of what one of them takes belongs here too.
+use super::{Field, prevention_counter, valid_extra_tokens};
+use fineprint_base::ids::PlayerId;
+use fineprint_dsl::ability::{
+    EventKind, EventSubject, ReplacementAbilityAST, ReplacementOp, StaticEffect,
+};
+use fineprint_dsl::card::AbilityAST;
+use fineprint_dsl::effect::Instruction;
+use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST, Zone};
+use std::collections::BTreeMap;
+
+/// The fields that a single MODIFY_EVENT sets.
+fn only_change(a: &ReplacementAbilityAST) -> Option<(&str, &Field)> {
+    let [ReplacementOp::ModifyEvent { set }] = a.replace_with.as_slice() else {
+        return None;
+    };
+    (set.len() == 1)
+        .then(|| set.first_key_value())
+        .flatten()
+        .map(|(key, value)| (key.as_str(), value))
+}
+
+/// The value that a MODIFY_EVENT of `a` gives the field `key`.
+fn field<'a>(a: &'a ReplacementAbilityAST, key: &str) -> Option<&'a Field> {
+    a.replace_with.iter().find_map(|op| match op {
+        ReplacementOp::ModifyEvent { set } => set.get(key),
+        _ => None,
+    })
+}
+
+/// Whether `change` is one of the changes of an amount that the replacement bus carries out.
+fn amount(change: Option<(&str, &Field)>) -> bool {
+    matches!(
+        change,
+        Some(("add", Field::Int(_)) | ("multiply" | "amount", Field::Int(0..)))
+    )
+}
+
+/// Whether the subject of `a` can be a player (`Rule::matches_player`).
+fn of_players(a: &ReplacementAbilityAST) -> bool {
+    matches!(
+        a.matcher.affected,
+        EventSubject::Players(_)
+            | EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Controller))
+    )
+}
+
+/// Whether [`super::World::destruction_effects`] can carry out all of `instructions`.
+fn saves(instructions: &[Instruction]) -> bool {
+    instructions.iter().all(|i| match i {
+        Instruction::Destroy {
+            no_regeneration, ..
+        } => *no_regeneration != Some(true),
+        Instruction::NativeEffect(n) => {
+            n.id == "native.damage.remove_all"
+                && n.params
+                    .get("objects")
+                    .is_some_and(|v| serde_json::from_value::<ObjectSelectorAST>(v.clone()).is_ok())
+        }
+        _ => false,
+    })
+}
+
+/// The first filter of `a` that the reader of its event can't use, for the events that read filters
+/// one by one (`World::zone_rule_runs`, `redirect`, `replace_draw`, `replace_counters`,
+/// `advance_entry`, `Rule::matches` and `matches_player`). Play would drop such a filter and apply
+/// the ability too often, or never apply it (REQ-ING-008).
+fn unknown_filter<'a>(
+    a: &ReplacementAbilityAST,
+    filters: &'a BTreeMap<String, Field>,
+) -> Option<&'a str> {
+    let damaged = |v: &Field| {
+        matches!(v, Field::Bool(true)) || matches!(v, Field::Name(by) if by == "ATTACHED")
+    };
+    let side = |v: &Field| {
+        matches!(v, Field::Any)
+            || matches!(v, Field::Name(p) if matches!(p.as_str(), "CONTROLLER" | "OPPONENT"))
+    };
+    let own = matches!(
+        a.matcher.affected,
+        EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+    );
+    let extra = super::super::event_clauses::draw_addition(&a.replace_with).is_some();
+    let copies = a
+        .replace_with
+        .iter()
+        .any(|op| matches!(op, ReplacementOp::CopyEntry { .. }));
+    let known = |key: &str, v: &Field| match a.matcher.event {
+        EventKind::ZoneChange => match key {
+            "from" | "castFrom" => matches!(v, Field::Zone(_) | Field::Any),
+            "to" => {
+                matches!(v, Field::Zone(_) | Field::Any)
+                    || matches!(v, Field::Name(to) if to == "HAND_OR_LIBRARY")
+            }
+            "resolving" => matches!(v, Field::Bool(_) | Field::Any),
+            "opposingDiscard" => own && matches!(v, Field::Bool(true)),
+            "damagedBySourceThisTurn" => damaged(v),
+            _ => false,
+        },
+        EventKind::Drawn => match key {
+            "player" => side(v),
+            // The addition to a whole instruction doesn't look at the single draws.
+            "exceptFirstDraw" => !extra && matches!(v, Field::Bool(_) | Field::Any),
+            _ => false,
+        },
+        EventKind::CountersPut => match key {
+            "kind" => matches!(v, Field::Name(_) | Field::Any),
+            "byPlayer" => matches!(v, Field::Predicate(_) | Field::Any),
+            "player" => of_players(a) && side(v),
+            "damagedBySourceThisTurn" => !of_players(a) && damaged(v),
+            _ => false,
+        },
+        EventKind::Enters => match key {
+            "from" => matches!(v, Field::Zone(_) | Field::Any),
+            "caster" => matches!(v, Field::Name(p) if p == "CONTROLLER"),
+            "fromCasterHand" | "asCreature" => matches!(v, Field::Bool(_) | Field::Any),
+            "controller" => side(v),
+            "ofChoice" => matches!(v, Field::Name(slot) if slot == "chosenType"),
+            "exileCopied" => copies && matches!(v, Field::Bool(_)),
+            _ => false,
+        },
+        _ => true,
+    };
+    filters
+        .iter()
+        .find(|(key, v)| !known(key, v))
+        .map(|(key, _)| key.as_str())
+}
+
+/// Why `World::printed_damage_replacements` passes over `a`.
+fn damage(a: &ReplacementAbilityAST, filters: &BTreeMap<String, Field>) -> Option<&'static str> {
+    let change = only_change(a);
+    let measured = super::super::prevention::measured_result(a, PlayerId::new(1)).is_some();
+    let prevents = match a.replace_with.as_slice() {
+        [
+            ReplacementOp::Prevent { amount },
+            ReplacementOp::Instead { .. },
+        ]
+        | [ReplacementOp::Prevent { amount }] => Some(amount.is_some()),
+        _ => None,
+    };
+    let redirects = matches!(change, Some(("recipient", Field::Name(to)))
+        if matches!(to.as_str(), "SELF" | "CONTROLLER" | "EQUIPPED" | "ENCHANTED"));
+    let redirects = redirects
+        || matches!(
+            change,
+            Some((
+                "recipient",
+                Field::Predicate(fineprint_dsl::expr::PredicateAST::SameAs { .. })
+            ))
+        );
+    let context = crate::interp::EvalContext::new(PlayerId::new(1));
+    let followed = super::super::damage_rules::consequence(a, &context).is_some();
+    let adds = matches!(
+        a.replace_with.as_slice(),
+        [ReplacementOp::ChangeAmount { .. }]
+    );
+    let changes = !measured && (amount(change) || redirects || adds);
+    if !followed && !measured && !changes && prevents.is_none() && prevention_counter(a).is_none() {
+        return Some("this change of damage");
+    }
+    if a.optional == Some(true) {
+        return Some("an optional change of damage");
+    }
+    if a.base
+        .functions_in
+        .as_ref()
+        .is_some_and(|zones| !zones.contains(&Zone::Battlefield))
+    {
+        return Some("a change of damage outside the battlefield");
+    }
+    let known = filters
+        .iter()
+        .all(|(key, value)| match (key.as_str(), value) {
+            (_, Field::Any) | ("combat", Field::Bool(_)) | ("source", Field::Predicate(_)) => true,
+            ("leaveDamage", Field::Int(1..)) => prevents != Some(true) && !changes,
+            ("leaveHalf", Field::Name(rounded)) => {
+                matches!(rounded.as_str(), "UP" | "DOWN") && prevents == Some(false)
+            }
+            ("amountBelow", Field::Int(1..)) => true,
+            ("sourceZone", Field::Zone(Zone::Stack | Zone::Battlefield)) => {
+                matches!(filters.get("source"), Some(Field::Predicate(_)))
+            }
+            ("ofChoice", Field::Name(key)) => {
+                matches!(key.as_str(), "chosenName" | "chosenColor" | "chosenType")
+            }
+            _ => false,
+        });
+    (!known).then_some("this filter of damage")
+}
+
+/// REQ-ING-008. Why play never applies the replacement ability `a` of an object, whatever happens in
+/// a match: its reader passes over an ability of this shape. `None` if there is a reader for it, even
+/// if a value or a condition can still keep it from applying.
+pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> {
+    let none = BTreeMap::new();
+    let filters = a.matcher.filters.as_ref().unwrap_or(&none);
+    let event = a.matcher.event;
+    let ops = a.replace_with.as_slice();
+    let what = match event {
+        // World::destruction_effects (CR 701.8b, 614.6).
+        EventKind::Destroyed => match ops {
+            [ReplacementOp::Instead { instructions }] if saves(instructions) => {
+                if !matches!(a.matcher.affected, EventSubject::Object(_)) {
+                    Some("a player")
+                } else if a.optional == Some(true) {
+                    Some("an optional change")
+                } else {
+                    (!filters.is_empty()).then_some("a filter")
+                }
+            }
+            _ => Some("this change"),
+        },
+        // World::zone_rule_runs. Only the sandbox can make an object skip a move.
+        EventKind::ZoneChange => {
+            if !matches!(a.matcher.affected, EventSubject::Object(_)) {
+                Some("a player")
+            } else {
+                let runs = matches!(ops, [ReplacementOp::Instead { .. }])
+                    || matches!(field(a, "to"), Some(Field::Zone(_)));
+                (!runs).then_some("this change")
+            }
+        }
+        // World::replace_draw (CR 121.6, 614.11).
+        EventKind::Drawn => {
+            // World::whole_draw applies an addition by itself, so it can't be declined.
+            let extra = a.optional != Some(true)
+                && super::super::event_clauses::draw_addition(ops).is_some();
+            let runs = extra
+                || matches!(ops, [ReplacementOp::Skip | ReplacementOp::Instead { .. }])
+                || matches!(field(a, "dredge"), Some(Field::Int(1..)))
+                || matches!(field(a, "drawSelection"), Some(Field::Name(v)) if v == "LAND_OR_NONLAND");
+            if of_players(a) {
+                (!runs).then_some("this change")
+            } else {
+                Some("this subject")
+            }
+        }
+        // World::dice_added (CR 614.1a).
+        EventKind::RolledDie => {
+            let runs = a.optional != Some(true)
+                && of_players(a)
+                && filters.is_empty()
+                && super::super::event_clauses::dice_addition(ops).is_some();
+            (!runs).then_some("this change")
+        }
+        // World::multiply_tokens (CR 111.2, 614.5). A template has its own check.
+        EventKind::TokenCreated => {
+            let template =
+                filters.contains_key("extraToken") || filters.contains_key("replaceToken");
+            let multiplies = a.optional != Some(true)
+                && matches!(only_change(a), Some(("multiply", Field::Int(1..))))
+                && filters.iter().all(|(key, v)| {
+                    matches!(
+                        (key.as_str(), v),
+                        ("creature" | "effect", Field::Bool(true))
+                    )
+                });
+            if !of_players(a) {
+                Some("this subject")
+            } else {
+                (!multiplies && !(template && valid_extra_tokens(a))).then_some("this change")
+            }
+        }
+        // World::gain_effects (CR 119.9, 616.1).
+        EventKind::LifeGained => {
+            if !of_players(a) {
+                Some("this subject")
+            } else if a.optional == Some(true) {
+                Some("an optional change")
+            } else if !filters.is_empty() {
+                Some("a filter")
+            } else {
+                (!amount(only_change(a))).then_some("this change")
+            }
+        }
+        // World::replace_counters (CR 122.6, 616.1).
+        EventKind::CountersPut => {
+            let runs = matches!(
+                (field(a, "multiply"), field(a, "add")),
+                (Some(Field::Int(0..)), None) | (None, Some(Field::Int(_)))
+            );
+            (!runs).then_some("this change")
+        }
+        // World::advance_entry (CR 614.12).
+        EventKind::Enters => {
+            if !matches!(a.matcher.affected, EventSubject::Object(_)) {
+                Some("a player")
+            } else {
+                ops.iter()
+                    .any(|op| {
+                        matches!(
+                            op,
+                            ReplacementOp::Skip
+                                | ReplacementOp::Instead { .. }
+                                | ReplacementOp::Prevent { .. }
+                        )
+                    })
+                    .then_some("this change")
+            }
+        }
+        EventKind::DamageDealt => damage(a, filters),
+        _ => Some("this event"),
+    };
+    let ops: Vec<_> = ops.iter().map(ReplacementOp::name).collect();
+    let what = match what {
+        Some(what) => what.to_owned(),
+        None => format!("the filter {}", unknown_filter(a, filters)?),
+    };
+    Some(format!(
+        "a match never replaces {} with {}: {what} isn't supported",
+        event.as_str(),
+        ops.join(", ")
+    ))
+}
+
+/// REQ-ING-008, CR 614.12. Why play never applies an entry replacement that `effects` give an object:
+/// entry reads the printed abilities of the permanents, so a `standing` static ability gives none, and
+/// of those that a resolved effect gives only one about the spell that it is given to.
+pub(in crate::api::host) fn unread_entry_grant(
+    effects: &[StaticEffect],
+    standing: bool,
+) -> Option<String> {
+    let granted = effects.iter().flat_map(|e| {
+        let params = match e {
+            StaticEffect::Char(c) => Some(&c.modification.params),
+            _ => None,
+        };
+        let one = params.and_then(|p| p.get("ability"));
+        let many = params.and_then(|p| p.get("abilities")?.as_array());
+        one.into_iter().chain(many.into_iter().flatten())
+    });
+    granted
+        .filter(|a| a.get("kind").is_some_and(|k| k == "REPLACEMENT"))
+        .filter_map(|a| serde_json::from_value(a.clone()).ok())
+        .find_map(|a| {
+            let AbilityAST::Replacement(a) = a else {
+                return None;
+            };
+            let own = matches!(
+                a.matcher.affected,
+                EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+            );
+            (a.matcher.event == EventKind::Enters && (standing || !own)).then(|| {
+                format!(
+                    "REPLACEMENT ability {}: a match doesn't apply an entry replacement that an \
+                     effect grants this way",
+                    a.base.ability_id
+                )
+            })
+        })
+}

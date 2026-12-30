@@ -18,7 +18,7 @@ use fineprint_dsl::ability::{
 };
 use fineprint_dsl::card::LayoutBehavior;
 use fineprint_dsl::effect::{DurationAST, Instruction};
-use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST, Zone};
+use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST, ReferenceAST, Zone};
 use std::sync::LazyLock;
 
 /// The designation of a creature that was declared as an attacker this turn (CR 702.142a).
@@ -26,6 +26,10 @@ pub(super) const ATTACKED_THIS_TURN: &str = "attackedThisTurn";
 
 /// Entry memory: the source of the ability that its own cost or effect moved (CR 400.7j).
 const MOVED_SOURCE: &str = "source.moved";
+
+/// Marks the context of an instruction whose body can move the source of its activated ability.
+/// Card data can't bind the name.
+pub(super) const FOLLOWS_SOURCE: &str = "$source.follows";
 
 /// Entry memory: what the source of the ability was last attached to (CR 608.2h).
 const HOST: &str = "source.host";
@@ -169,6 +173,89 @@ fn moves_source(i: &Instruction) -> bool {
             ..
         }
     )
+}
+
+/// The instructions that `i` carries out in place: the bodies of an option, a condition, a loop or
+/// a mode. What a trigger that it creates does is another ability.
+fn inner(i: &Instruction) -> Vec<&Instruction> {
+    use Instruction::*;
+    match i {
+        If {
+            then, otherwise, ..
+        } => then.iter().chain(otherwise.iter().flatten()).collect(),
+        Unless { body, if_paid, .. } => body.iter().chain(if_paid.iter().flatten()).collect(),
+        DealDamageGroup { body }
+        | LibraryUntil { body, .. }
+        | RandomTrial { body, .. }
+        | FollowDamage { body, .. }
+        | FollowMove { body, .. }
+        | ChooseFrom { body, .. }
+        | ForEach { body, .. }
+        | Repeat { body, .. }
+        | RepeatWhile { body, .. }
+        | May { body, .. } => body.iter().collect(),
+        ChooseMode { modes, .. } => modes.iter().flat_map(|m| &m.effect).collect(),
+        ReflexiveTrigger {
+            if_action_taken, ..
+        } => if_action_taken.iter().collect(),
+        _ => vec![],
+    }
+}
+
+/// Whether a MOVE in `i`, at any depth, moves objects that `test` accepts.
+fn has_move(i: &Instruction, test: fn(&ObjectSelectorAST) -> bool) -> bool {
+    match i {
+        Instruction::Move { objects, .. } => test(objects),
+        _ => inner(i).into_iter().any(|i| has_move(i, test)),
+    }
+}
+
+/// Whether `objects` is the source of the ability, by reference or by a filter for it.
+fn names_source(objects: &ObjectSelectorAST) -> bool {
+    fn same(p: &PredicateAST) -> bool {
+        match p {
+            PredicateAST::And(all) | PredicateAST::Or(all) => all.iter().any(same),
+            PredicateAST::SameAs { reference } => *reference == ReferenceAST::SelfRef,
+            _ => false,
+        }
+    }
+    match objects {
+        ObjectSelectorAST::Ref(r) => *r == ReferenceAST::SelfRef,
+        ObjectSelectorAST::Filter(f) => f.predicate.as_deref().is_some_and(same),
+    }
+}
+
+/// Whether `v` refers to `SELF`.
+fn mentions_source(v: &impl serde::Serialize) -> bool {
+    fn mentions(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Object(m) => {
+                m.get("ref").is_some_and(|r| r == "SELF") || m.values().any(mentions)
+            }
+            serde_json::Value::Array(a) => a.iter().any(mentions),
+            _ => false,
+        }
+    }
+    serde_json::to_value(v).is_ok_and(|v| mentions(&v))
+}
+
+/// CR 400.7j. Whether `i`, at any depth, can move the source of its ability again: by name, or
+/// with a filter that may select it.
+fn can_move_source(i: &Instruction) -> bool {
+    has_move(i, |o| {
+        matches!(o, ObjectSelectorAST::Filter(_)) || names_source(o)
+    })
+}
+
+/// Whether the instructions look for the source as the object that it became: a MOVE names it, or
+/// an effect asks for its later cast from exile.
+fn expects_source(instructions: &[Instruction]) -> bool {
+    instructions.iter().any(|i| {
+        has_move(i, names_source)
+            || matches!(i, Instruction::CreateContinuousEffect { effects, .. }
+                if effects.iter().any(|eff| matches!(eff, StaticEffect::Char(c)
+                    if c.modification.params.contains_key("untilSourceCastFromExile"))))
+    })
 }
 
 /// Whether `i` moves or casts the source of its ability, itself or in the body of an option or
@@ -317,13 +404,9 @@ impl World {
     pub(super) fn note_moved_source(&mut self, entry: ObjectId, source: ObjectId) {
         let returns = self.play.stack.iter().any(|e| {
             e.id == entry
-                && e.instructions.iter().any(|i| {
-                    moves_source(i)
-                        || matches!(i, Instruction::CreateContinuousEffect { effects, .. }
-                    if effects.iter().any(|eff| matches!(eff,
-                        fineprint_dsl::ability::StaticEffect::Char(c)
-                        if c.modification.params.contains_key("untilSourceCastFromExile"))))
-                })
+                && (expects_source(&e.instructions)
+                    || e.instructions.iter().any(can_move_source)
+                        && mentions_source(&e.instructions))
         });
         if returns && self.zones.object(source).is_none() {
             self.memories
@@ -378,7 +461,10 @@ impl World {
         let present = self.zones.object(source).is_some();
         match &e.kind {
             EntryKind::Activated if present => {
-                if moves_source(&e.instructions[index]) && index + 1 < e.instructions.len() {
+                let later = &e.instructions[index + 1..];
+                if has_move(&e.instructions[index], names_source) && !later.is_empty()
+                    || can_move_source(&e.instructions[index]) && mentions_source(&later)
+                {
                     self.memories
                         .get_mut_or_default(e.id)
                         .set_choice(MOVED_SOURCE, ChoiceValue::Number(1));
@@ -393,7 +479,12 @@ impl World {
                     // What the cost made of the source, else the source itself.
                     let first = self.moved_before_effect(source).unwrap_or(source);
                     note_source_objects(ctx, source, first);
-                    if let Some(new) = self.public_object(self.moves_by_effect(first).0) {
+                    let now = self.moves_by_effect(first).0;
+                    // An ability that no MOVE of which names the source still has it as it last
+                    // existed, until the effect moves the card (CR 113.7a).
+                    if (now != first || expects_source(&e.instructions))
+                        && let Some(new) = self.public_object(now)
+                    {
                         follow_to(ctx, new);
                     }
                 }
@@ -451,6 +542,37 @@ impl World {
                 }
             }
             _ => {}
+        }
+        if matches!(e.kind, EntryKind::Activated)
+            && inner(&e.instructions[index])
+                .into_iter()
+                .any(can_move_source)
+        {
+            ctx.bindings.insert(FOLLOWS_SOURCE.into(), vec![]);
+        }
+    }
+
+    /// CR 400.7j. Before an instruction in a body that [`World::follow_source`] marked, finds the
+    /// object that the source became when an earlier instruction of the body moved it.
+    pub(super) fn follow_source_inside(&self, ctx: &mut EvalContext) {
+        if !ctx.bindings.contains_key(FOLLOWS_SOURCE) {
+            return;
+        }
+        if let Some(source) = ctx.source
+            && self.zones.object(source).is_none()
+        {
+            // The cost can have moved it before the effect did.
+            let first = match ctx.bindings.get(SOURCE_OBJECTS).map(Vec::as_slice) {
+                Some([_, Referent::Object(first)]) => *first,
+                _ => source,
+            };
+            let moved = [source, first].into_iter().find_map(|id| {
+                let now = self.moves_by_effect(id).0;
+                self.public_object(now).filter(|new| *new != id)
+            });
+            if let Some(new) = moved {
+                follow_to(ctx, new);
+            }
         }
     }
 

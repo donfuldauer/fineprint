@@ -34,10 +34,11 @@ export function alpha(hex: string, a: number): string {
   return `rgba(${r},${g},${b},${a})`;
 }
 
-/** Colors that identify a card, in a fixed order. Never empty. */
+/** Colors that identify a card, in a fixed order. Never empty. A land takes the colors of its mana: up to three, then gold. */
 export function hues(face: CardFace): Hue[] {
-  const from = face.colors.length ? face.colors : face.landColor ? [face.landColor] : [];
+  const own = face.colors.length > 0, from: readonly string[] = own ? face.colors : face.landColors ?? [];
   const out = ORDER.filter((c) => from.includes(c));
+  if (!own && out.length > 3) return ["M"];
   return out.length ? out : ["C"];
 }
 

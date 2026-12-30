@@ -103,6 +103,9 @@
 //!                                        priority must make a different game choice
 //! ```
 //!
+//! A proposal can also have a latest end ([`ShortcutProposal::until`]). The host stops there, for
+//! example when the turn ends, however many steps are left.
+//!
 //! A fragmented loop (CR 733.3) is broken by [`fragmented_loop_chooser`] and
 //! [`check_different_choice`]. A known loop is fast-forwarded by [`fast_forward_linear`] (closed
 //! form over a linear per-iteration [`StateDelta`]) or [`fast_forward_iterative`] (bounded by a

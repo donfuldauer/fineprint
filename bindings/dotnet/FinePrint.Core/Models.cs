@@ -63,7 +63,20 @@ public sealed record CardStatus(bool Tapped, bool FaceDown, bool Flipped, bool P
 /// <summary>A visible object or an opaque slot. Hidden slots carry no object identity.</summary>
 public sealed record CardView(string? ObjectId, string? CardDefId, string? OwnerId, string? ControllerId,
     string? SlotId, bool Hidden, Characteristics? EvaluatedCharacteristics, CardStatus? Status,
-    ulong MarkedDamage, bool SummoningSick) : WireRecord;
+    ulong MarkedDamage, bool SummoningSick) : WireRecord
+{
+    /// <summary>What was announced for an entry of the stack, if the viewer may know its source.</summary>
+    public Announcement? Announcement { get; init; }
+}
+
+/// <summary>The ability (null for a spell), chosen mode ids and targets announced on the stack.</summary>
+public sealed record Announcement(string? AbilityId, string[] Modes, AnnouncedTarget[] Targets) : WireRecord;
+
+/// <summary>A target and its slot.</summary>
+public sealed record AnnouncedTarget(uint Slot, ObjectOrPlayer Target) : WireRecord;
+
+/// <summary>Kind is OBJECT or PLAYER. The id is null when the viewer can't see the object.</summary>
+public sealed record ObjectOrPlayer(string Kind, string? Id) : WireRecord;
 
 /// <summary>Libraries are summaries for players and arrays of cards for the trusted host.</summary>
 public sealed record Zones(CardView[] Battlefield, CardView[] Stack, Dictionary<string, CardView[]> Hands,
@@ -108,7 +121,32 @@ public sealed record GameEvent(string Type, ulong? Player, long? Amount, long? D
 
 /// <summary>A viewer-specific notification. Nullable identifiers may be withheld.</summary>
 public sealed record DomainEvent(string Type, string? PlayerId, string? ObjectId, string? SourceId,
-    string? ControllerId) : WireRecord;
+    string? ControllerId) : WireRecord
+{
+    /// <summary>For a spell or ability put on the stack: what was announced, null when withheld.</summary>
+    public Announcement? Announcement { get; init; }
+
+    /// <summary>DieRolledEvent: the number of sides.</summary>
+    public long? Sides { get; init; }
+
+    /// <summary>DieRolledEvent: the face that came up.</summary>
+    public long? Natural { get; init; }
+
+    /// <summary>DieRolledEvent: the result after modifiers.</summary>
+    public long? Result { get; init; }
+
+    /// <summary>CoinFlippedEvent: whether it came up heads.</summary>
+    public bool? Heads { get; init; }
+
+    /// <summary>CoinFlippedEvent: whether the player won the flip.</summary>
+    public bool? Won { get; init; }
+
+    /// <summary>VoteCastEvent: the player or object voted for, null for a word or a secret vote.</summary>
+    public string? TargetId { get; init; }
+
+    /// <summary>VoteCastEvent: the word voted for, null for a player, an object or a secret vote.</summary>
+    public string? Label { get; init; }
+}
 
 /// <summary>Terminal result in seat identifiers.</summary>
 public sealed record GameOver(ulong[] Winners, ulong[] Losers, string Reason);

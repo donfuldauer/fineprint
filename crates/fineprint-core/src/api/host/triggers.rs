@@ -145,8 +145,10 @@ impl TriggerScan {
         let mut out = Vec::new();
         // CR 603.6b. Layer evaluation already includes printed, copied and
         // granted abilities, with removals and multiplicity applied.
-        let live = evaluated
-            .filter(|_| world.permanents.get(id).is_some() && !world.game.effects().is_empty());
+        let live = evaluated.filter(|_| {
+            (world.permanents.get(id).is_some() || world.has_graveyard_grant(id))
+                && !world.game.effects().is_empty()
+        });
         let printed = if live.is_none() {
             world.active_faces_with(id, |player| {
                 self.graveyard_suppressed(player, || world.live_rules())
@@ -165,6 +167,14 @@ impl TriggerScan {
                 .as_ref()
         {
             granted = world.granted_cast_triggers(rules, id, spell.controller);
+        }
+        // CR 702.62b. A suspend ability that an effect gives a card in exile works there.
+        if world
+            .zones
+            .object(id)
+            .is_some_and(|object| object.zone == ZoneId::Exile)
+        {
+            granted = world.granted_keywords(id, &["SUSPEND"]);
         }
         // CR 310.12b. Without continuous effects the printed type line is the evaluated one.
         let siege = world.permanents.get(id).is_some()
@@ -376,9 +386,12 @@ fn trigger_choice(w: &World, registration: &mut TriggerRegistration) -> bool {
         ("chosenColor", Some(ChoiceValue::Color(name))) => PredicateAST::HasColor {
             value: WordRef::Name(name.clone()),
         },
-        ("chosenType", Some(ChoiceValue::CreatureType(name))) => PredicateAST::HasSubtype {
-            value: WordRef::Name(name.clone()),
-        },
+        ("chosenType", Some(choice)) => {
+            let Some(of_type) = choice.of_chosen_type() else {
+                return false;
+            };
+            of_type
+        }
         _ => return false,
     };
     selector.predicate = Some(Box::new(if let Some(old) = selector.predicate.take() {
@@ -475,7 +488,8 @@ impl Views<'_> {
                 if o.face_down {
                     continue;
                 }
-                for ability in scan.combat_triggers(w, source, None) {
+                let granted = w.graveyard_view(source);
+                for ability in scan.combat_triggers(w, source, granted.as_ref()) {
                     let active = ability.base.functions_in.as_ref().map_or_else(
                         || {
                             w.play.variants.is_active(source)
@@ -900,7 +914,13 @@ impl World {
         }
         let mut scan = TriggerScan::default();
         let ability = scan
-            .combat_triggers(self, id, self.combat_object(id).as_ref())
+            .combat_triggers(
+                self,
+                id,
+                self.combat_object(id)
+                    .or_else(|| self.graveyard_view(id))
+                    .as_ref(),
+            )
             .into_iter()
             .find(|a| a.base.ability_id == name)
             .or_else(|| {
@@ -1301,6 +1321,7 @@ impl World {
     // CR 701.24. Even an empty library can be shuffled. A randomized
     // order for some cards on top or bottom is a separate action.
     pub(super) fn library_shuffled(&mut self, player: PlayerId) -> Result<(), Interrupt> {
+        self.note_library_touched();
         self.detect_events(&[
             TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Shuffled])
                 .with_player(player),
@@ -1657,7 +1678,7 @@ impl World {
 
     /// CR 611.3a. Installs the static abilities of the current objects. One that can't be carried
     /// out is left out alone and reported.
-    pub(super) fn rebuild_statics(&mut self) -> Result<(), Interrupt> {
+    pub(in crate::api) fn rebuild_statics(&mut self) -> Result<(), Interrupt> {
         self.sync_sticker_timestamps()?;
         let (game, skipped) =
             crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
@@ -1683,6 +1704,26 @@ impl World {
                 self.play.hooks.skipped_statics.insert(key);
             }
         }
+    }
+
+    /// Whether an effect of its own gives the card `id` in a graveyard an ability there
+    /// (CR 113.6b, 702.178b).
+    fn has_graveyard_grant(&self, id: ObjectId) -> bool {
+        use crate::layers::{Affected, LayerModification};
+        let zone = self.zones.object(id).map(|o| o.zone);
+        matches!(zone, Some(ZoneId::Graveyard(_)))
+            && self.game.effects().iter().any(|(_, e)| {
+                e.source == Some(id)
+                    && matches!(&e.affected, Affected::Objects(ids) if ids.contains(&id))
+                    && matches!(e.modification, LayerModification::AddAbility(_))
+            })
+    }
+
+    /// The card `id` in a graveyard after the layers, if [`World::has_graveyard_grant`].
+    fn graveyard_view(&self, id: ObjectId) -> Option<crate::layers::Evaluated> {
+        self.has_graveyard_grant(id)
+            .then(|| Board::of(self).live_value(id))
+            .flatten()
     }
 
     /// Forgets the skipped static abilities of objects that no longer exist.
@@ -1847,6 +1888,13 @@ impl World {
                     crate::events::Outcome::Attached { .. } => {
                         if let GameEvent::Attach { attachment, .. } = *event.instance.event() {
                             attached.push(attachment);
+                        }
+                        None
+                    }
+                    // CR 611.3b, 708.8. The static abilities of the face now up start to apply.
+                    crate::events::Outcome::Applied => {
+                        if let GameEvent::TurnFaceUp { object } = *event.instance.event() {
+                            attached.push(object);
                         }
                         None
                     }
@@ -2292,7 +2340,8 @@ impl World {
         let Some(face) = self.face(id) else {
             return Ok(BTreeMap::new());
         };
-        for a in face.abilities.clone() {
+        let grant = self.kept_granted_cost(id, history);
+        for a in face.abilities.clone().into_iter().chain(grant) {
             let AbilityAST::Keyword(ref k) = a else {
                 continue;
             };
@@ -2363,26 +2412,6 @@ impl World {
     }
 
     // CR 608.3g. Create the delayed ability during permanent resolution.
-    // CR 400.7g, 608.3g. Only the granted casting ability actually
-    // used follows its spell. Use the original object's last known
-    // information, even if the provider left while the spell waited.
-    pub(super) fn granted_warp(&self, stack: ObjectId) -> Option<AbilityAST> {
-        let (ZoneId::Hand(_), old) = self.recorded_cast_move(stack)? else {
-            return None;
-        };
-        let original = self.lki.get(old)?;
-        let warp = |a: &AbilityAST| matches!(a, AbilityAST::Keyword(k) if k.keyword == "WARP");
-        if self.face(stack)?.abilities.iter().any(warp) {
-            return None;
-        }
-        original
-            .characteristics()
-            .abilities
-            .iter()
-            .find(|a| warp(a))
-            .cloned()
-    }
-
     #[cfg(test)]
     pub(super) fn cost_entry(
         &mut self,
@@ -2665,6 +2694,9 @@ impl World {
             // CR 603.3d. Until X is announced the range must stay open.
             // A pending trigger has its own slots, separate from the
             // definition, so a later trigger may choose another X.
+            for slot in &mut *slots {
+                self.settle_slot(&ctx, slot);
+            }
             if ctx.x.is_some() {
                 for slot in &mut *slots {
                     if slot.x_bound.is_some() {
@@ -2687,6 +2719,29 @@ impl World {
                     cap(slots, &mode.effect);
                 }
             }
+        }
+    }
+
+    /// CR 603.3c, 700.2b. How many modes can be chosen is settled as the ability is put onto the
+    /// stack. A copy keeps the chosen modes, so the condition isn't read again.
+    fn settle_mode_bounds(&self, trigger: &mut PendingTrigger) {
+        let Some(bounds) = trigger
+            .modes
+            .as_mut()
+            .and_then(|set| set.conditional.take())
+        else {
+            return;
+        };
+        let ctx = trigger.source.map_or_else(
+            || EvalContext::new(trigger.controller),
+            |source| self.linked_context(trigger.controller, source),
+        );
+        if crate::interp::eval_predicate_player(self, &ctx, &bounds.when, trigger.controller)
+            == Ok(true)
+            && let Some(set) = &mut trigger.modes
+        {
+            set.min = bounds.min;
+            set.max = bounds.max;
         }
     }
 
@@ -2782,6 +2837,7 @@ impl World {
         }
         let mut pending = std::mem::take(&mut self.play.waiting);
         for (trigger, ability) in &mut pending {
+            self.settle_mode_bounds(trigger);
             // CR 107.3f. An X that is chosen on placement gives the total then. A mode with a cost
             // can't be chosen, so its X never is.
             if self.trigger_needs_x(trigger, &[])
@@ -2951,12 +3007,22 @@ impl World {
             if let (Some(source), Some(ability)) = (t.source, a) {
                 self.begin_trigger_reveal(source, ability, id)?;
             }
+            // REQ-NET-004. No view and no event tells what a sandbox command injected.
+            let injected = |r: &TriggerRegistration| {
+                t.source == Some(r.source) && r.ability.base.ability_id == t.ability_id
+            };
+            if !self.play.injected.iter().any(injected) {
+                let modes = super::announced::mode_ids(t.modes.as_ref(), &s.modes);
+                self.keep_announcement(id, Some(&t.ability_id), modes, Vec::new());
+            }
+            let announcement = self.disclose(id);
             if let Some(source) = t.source {
                 self.publish(Domain::TriggerPutOnStack {
                     controller: t.controller,
                     source,
                     stack_object: id,
                     ability_id: t.ability_id.clone(),
+                    announcement,
                 });
             }
         }

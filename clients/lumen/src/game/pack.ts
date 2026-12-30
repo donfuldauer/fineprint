@@ -5,6 +5,7 @@
 import type { CardView, Deck } from "@fineprint/wasm";
 import type { BattlefieldId, CardFace, CardStyle, ManaColor, Rarity } from "../contracts";
 import type { DeckListing, Loadout } from "../ui/contract";
+import { landColors } from "./reading";
 
 /** Presentation data that comes with a card database. Everything is optional for imports. */
 export interface CardMeta {
@@ -37,11 +38,14 @@ export interface Pack {
   cards?: Record<string, CardMeta>;
   /** Device-local additions, never populated from a pack file. */
   saved?: Map<string, DeckListing[]>;
+  /** Supplied decks that the engine accepts, for formats that do not take them all. */
+  fit?: Map<string, DeckListing[]>;
 }
 export interface Collection { label: string; database: Uint8Array; pack: Pack; showcase: boolean }
 
 const COLORS: ManaColor[] = ["W", "U", "B", "R", "G"];
-const BASICS: Record<string, ManaColor> = { Plains: "W", Island: "U", Swamp: "B", Mountain: "R", Forest: "G" };
+/** Longest name and text that a card shows. Anything longer is cut. */
+const NAME = 256, TEXT = 4000;
 const short = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 
 function deck(value: unknown): value is Deck {
@@ -56,7 +60,7 @@ function metadata(source: unknown): CardMeta {
   const strings = (value: unknown) => Array.isArray(value) ? value.slice(0, 64).map((t) => short(t, 80)).filter(Boolean) : [];
   const identifier = (n?: number) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : undefined;
   return {
-    name: short(m.name, 256), description: short(m.description, 4000), flavor: short(m.flavor, 512),
+    name: short(m.name, NAME), description: short(m.description, TEXT), flavor: short(m.flavor, 512),
     cost: short(m.cost, 128), types: strings(m.types), typeLine: short(m.typeLine, 256),
     power: Number.isSafeInteger(m.power) ? m.power : null, toughness: Number.isSafeInteger(m.toughness) ? m.toughness : null,
     keywords: strings(m.keywords), colors: Array.isArray(m.colors) ? COLORS.filter((c) => m.colors!.includes(c)) : undefined,
@@ -103,16 +107,19 @@ export function printed(id: string, pack: Pack, loadout?: Loadout): CardFace {
   const m = pack.cards?.[id] ?? {};
   const types = (m.types ?? []).map((t) => String(t).toUpperCase());
   const cost = short(m.cost, 60);
-  const land = m.land ?? (types.includes("LAND") ? COLORS.find((c) => new RegExp({ W: "white", U: "blue", B: "black", R: "red", G: "green" }[c], "i").test(m.description ?? "")) ?? null : null);
+  const text = short(m.description, TEXT), typeLine = short(m.typeLine, 256);
+  const made = types.includes("LAND") || m.land ? landColors(typeLine.split(/\s+/), text) : [];
+  // A pack may name the color of a land that comes without text.
+  if (!made.length && !text && m.land) made.push(m.land);
   const colors = m.colors ?? colorsOf(cost);
   return {
-    id, name: short(m.name, 60) || words(id), cost, colors, types,
-    typeLine: short(m.typeLine, 80) || types.map((t) => t[0] + t.slice(1).toLowerCase()).join(" "),
-    text: short(m.description, 600), flavor: short(m.flavor, 300) || undefined,
+    id, name: short(m.name, NAME) || words(id), cost, colors, types,
+    typeLine: typeLine || types.map((t) => t[0] + t.slice(1).toLowerCase()).join(" "),
+    text, flavor: short(m.flavor, 300) || undefined,
     power: m.power ?? null, toughness: m.toughness ?? null, basePower: m.power ?? null, baseToughness: m.toughness ?? null,
     rarity: m.rarity ?? "common", art: short(m.art, 60).replace(/[^a-z0-9_]/g, "") || "",
     style: loadout?.styles[id] ?? defaultStyle(m), foil: loadout?.foils[id] ?? m.rarity === "mythic",
-    landColor: land, token: !!m.token,
+    landColors: made, token: !!m.token,
   };
 }
 const defaultStyle = (m: CardMeta): CardStyle => (m.rarity === "mythic" ? "borderless" : "standard");
@@ -125,16 +132,21 @@ export function faceOf(view: CardView, pack: Pack, loadout?: Loadout): CardFace 
   const extra = c as typeof c & { subtypes?: string[]; basePower?: number | null; baseToughness?: number | null };
   const types = c.cardTypes.map((t) => t.toUpperCase());
   const subtypes = extra.subtypes ?? [];
+  // A land that lost its own abilities makes only what its land types say.
+  const able = c.abilities.some((a) => a.kind !== "KEYWORD");
+  const supertypes = base.typeLine.split("—")[0].match(/\b(Token|Basic|Legendary|Snow|World|Ongoing)\b/g) ?? [];
+  const line = [[...supertypes, ...types.map((t) => t[0] + t.slice(1).toLowerCase())].join(" "), subtypes.join(" ")].filter(Boolean).join(" — ");
   return {
     ...base,
     cost: base.cost || (c.manaCost ?? ""),
     colors: COLORS.filter((k) => c.colors.includes(k)),
     types: types.length ? types : base.types,
-    typeLine: base.typeLine || [types.map((t) => t[0] + t.slice(1).toLowerCase()).join(" "), subtypes.join(" ")].filter(Boolean).join(" — "),
+    // What it is now, which may differ from what is printed.
+    typeLine: types.length ? line : base.typeLine,
     power: c.power, toughness: c.toughness,
     basePower: extra.basePower ?? base.basePower, baseToughness: extra.baseToughness ?? base.baseToughness,
     loyalty: (view.counters.loyalty as number | undefined) ?? (view.counters.LOYALTY as number | undefined) ?? null,
-    landColor: base.landColor ?? (types.includes("LAND") ? BASICS[subtypes.find((s) => s in BASICS) ?? ""] ?? null : null),
+    landColors: types.includes("LAND") ? landColors(subtypes, able ? base.text : "") : [],
   };
 }
 export const keywordsOf = (view: CardView) =>

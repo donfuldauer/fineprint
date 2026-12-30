@@ -204,15 +204,15 @@ func art(face: CardFace) -> CardArt:
 
 static func _ink_key(face: CardFace) -> Array:
 	return [face.name, face.cost, face.colors, face.types, face.text, face.flavor, face.type_line, face.has_stats, face.power, face.toughness, face.base_power, face.base_toughness,
-		face.loyalty, face.rarity, face.style, face.land_color, face.token]
+		face.loyalty, face.rarity, face.style, face.land_colors, face.token]
 
 ## Both print and look the same.
 static func same(a: CardFace, b: CardFace) -> bool:
 	return a.art == b.art and a.foil == b.foil and _ink_key(a) == _ink_key(b)
 
 static func tile_key(face: CardFace, status: CardStatus) -> Array:
-	return [face.name, face.colors, face.land_color, face.types, face.has_stats, face.power, face.toughness, face.base_power, face.base_toughness,
-		face.loyalty, face.token, status.damage, status.keywords, status.counters]
+	return [face.name, face.colors, face.land_colors, face.types, face.has_stats, face.power, face.toughness, face.base_power, face.base_toughness,
+		face.loyalty, face.token, status.damage, status.keywords, status.counters, status.flipped, status.phased_out]
 
 ## await. Frame, text and symbols of the full card.
 func ink(face: CardFace) -> Texture2D:

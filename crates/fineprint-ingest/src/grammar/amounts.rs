@@ -23,7 +23,8 @@ pub(super) fn per(value: Value, scale: Option<Pair<'_, Rule>>) -> Option<Value> 
         return Some(value);
     };
     let group = scale.into_inner().next()?;
-    if group.as_str().ends_with(" it") {
+    // "... you control with a counter on it" names each counted permanent, not an earlier object.
+    if group.as_str().ends_with(" it") && !group.as_str().contains(" you control with a ") {
         return None;
     }
     let name = if group.as_rule() == Rule::token_opponent {
@@ -126,6 +127,7 @@ impl Targets {
         source: Option<&Value>,
     ) -> Option<Value> {
         match part.as_rule() {
+            rule if super::quantity_forms::is_value(rule) => self.quantity_expression(part, source),
             Rule::relative_value => self.relative_expression(part, None),
             Rule::speed_amount => Some(json!({"PLAYER_ATTR":{"ref":"CONTROLLER","attr":"SPEED"}})),
             Rule::rounded_value => {
@@ -176,6 +178,20 @@ impl Targets {
                 };
                 Some(json!({"MATH":{"op":op,"lhs":base,"rhs":n}}))
             }
+            // CR 608.2h. The hand is counted when the instruction is followed.
+            Rule::hand_gap => {
+                use pest::Parser as _;
+                let full = literal(part.into_inner().next()?)?;
+                let hand = statics::stat_value(
+                    super::semantic::Core::parse(
+                        Rule::stat_value,
+                        "the number of cards in your hand",
+                    )
+                    .ok()?
+                    .next()?,
+                )?;
+                Some(json!({"MATH":{"op":"SUB","lhs":full,"rhs":hand}}))
+            }
             Rule::offset_value => {
                 let mut terms = part.into_inner();
                 let plus = literal(terms.next()?)?;
@@ -205,6 +221,13 @@ impl Targets {
                 statics::stat_value(part)
             }
             Rule::turn_value => {
+                if let Some(group) = part
+                    .clone()
+                    .into_inner()
+                    .find(|p| p.as_rule() == Rule::died_group)
+                {
+                    return super::joined_forms::counted(&group);
+                }
                 let t = part.as_str();
                 if t.ends_with(" sacrificed this turn") {
                     return statics::collection(t.strip_prefix("the number of ")?);
@@ -294,6 +317,10 @@ impl Targets {
                 }
                 let mut reference = if matches!(name, "that spell" | "the spell") {
                     self.spell_value_subject()?
+                } else if name == "that card"
+                    && let Some(card) = self.moved_card()
+                {
+                    card
                 } else if name == "it" {
                     if let Some(r) = source {
                         r.clone()
@@ -428,6 +455,16 @@ impl Targets {
     }
 
     fn recipient(&mut self, part: Pair<'_, Rule>) -> Option<Value> {
+        if part.as_rule() == Rule::rival_opponents {
+            // "Other" speaks of the player of the event, unless the text named another one since.
+            if !self.event || self.recent_player.is_some() || self.declared_player.is_some() {
+                return None;
+            }
+            return Some(json!({"op":"AND","conditions":[
+                {"pred":"IS_PLAYER"},{"pred":"SAME_AS","ref":"EACH_OPPONENT"},
+                {"op":"NOT","condition":{"pred":"SAME_AS","ref":"THAT_PLAYER"}}
+            ]}));
+        }
         if part.as_rule() == Rule::fixed_damage_recipient
             && part.as_str().starts_with("the player or luminary ")
         {
@@ -440,6 +477,9 @@ impl Targets {
                 {"pred":"SAME_AS","ref":"ATTACK_TARGET_OF","of":{"ref":"BOUND","var":"$triggerSubject"}},
                 {"op":"OR","conditions":[{"pred":"IS_PLAYER"},{"pred":"HAS_CARD_TYPE","value":{"name":"Luminary"}}]}
             ]}));
+        }
+        if part.as_rule() == Rule::struck_with_group {
+            return self.struck_with_group(part);
         }
         if part.as_rule() == Rule::damage_many {
             let mut fields = part.into_inner();
@@ -567,6 +607,7 @@ impl Targets {
                 | Rule::damage_union
                 | Rule::damage_related
                 | Rule::damage_with_controller
+                | Rule::struck_with_group
                 | Rule::damage_many
                 | Rule::self_damage
         ) {
@@ -669,6 +710,11 @@ impl Targets {
                                     return None;
                                 }
                                 json!({"ref":"CONTROLLER_OF","of":recipients})
+                            }
+                            _ if part.as_rule() == Rule::damage_related
+                                && part.as_str().contains(" or that ") =>
+                            {
+                                self.recipient(part)?
                             }
                             _ if part.as_rule() == Rule::damage_related => {
                                 if !matches!(to, "target player" | "target opponent")
@@ -1144,6 +1190,9 @@ pub(super) fn check_paid_references(
 /// building target slots. Keep all source token IDs and byte spans.
 fn spell_sequel(first: &str, second: &str) -> bool {
     use pest::Parser;
+    if super::clauses::is_continuation(first, second) {
+        return true;
+    }
     if !second.contains("instead") || second.contains(" would ") {
         return false;
     }
@@ -1156,10 +1205,18 @@ fn spell_sequel(first: &str, second: &str) -> bool {
     }
     let joined = format!("{first} {second}");
     let text = joined.trim_end_matches('.');
+    if super::clauses::is_sequel(text) {
+        return true;
+    }
     super::semantic::Core::parse(Rule::guarded, text)
         .ok()
         .and_then(|mut pairs| pairs.next())
         .is_some_and(|pair| pair.as_str() == text)
+}
+
+/// Whether a paragraph can refer to a creature that the one before it targeted.
+fn continues(text: &str) -> bool {
+    text.contains(", that creature ") || text.contains(", those creatures don't untap ")
 }
 
 // Only combine a complete spell action and its conditional alternative.
@@ -1171,7 +1228,7 @@ pub(super) fn group_alternatives(face: &mut super::TokenizedFace) {
     if !face
         .abilities
         .iter()
-        .any(|line| line.body.text.contains("instead"))
+        .any(|line| line.body.text.contains("instead") || continues(&line.body.text))
     {
         return;
     }
@@ -1183,7 +1240,7 @@ pub(super) fn group_alternatives(face: &mut super::TokenizedFace) {
             && matches!(sequel.kind, AbilityKind::Plain | AbilityKind::Anchored)
             && sequel.section == line.section
             && !line.body.spans.is_empty()
-            && sequel.body.text.contains("instead")
+            && (sequel.body.text.contains("instead") || continues(&sequel.body.text))
         {
             let first = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
             let other = render_tokens(&sequel.body.tokens, "~").to_ascii_lowercase();

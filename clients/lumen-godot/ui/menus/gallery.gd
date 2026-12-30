@@ -68,7 +68,7 @@ func build() -> void:
 func _matches(f: CardFace) -> bool:
 	if _filter.type and _filter.type not in f.types: return false
 	if _filter.rarity and f.rarity != _filter.rarity: return false
-	var own := f.colors if f.colors else PackedStringArray([f.land_color if f.land_color else "C"])
+	var own := f.shown_colors()
 	for c in _filter.colors: if c not in own: return false
 	var q := _filter.text.strip_edges().to_lower()
 	return q == "" or f.name.to_lower().contains(q) or f.type_line.to_lower().contains(q) or f.text.to_lower().contains(q)

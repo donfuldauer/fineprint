@@ -9,8 +9,10 @@
 use super::host::World;
 use crate::events::{CounterTarget, DamageTarget, ExecutedEvent, GameEvent, Outcome};
 use crate::permanent::AttachTarget;
+use crate::triggers::{EventField, TriggerEvent};
 use crate::view::{EventZone, Holder, OmniscientEvent as Event};
 use crate::zones::ZoneKind;
+use fineprint_dsl::ability::FilterValue;
 
 pub(super) type Marker = (usize, Event);
 
@@ -47,7 +49,48 @@ impl Reported {
 
 impl World {
     pub(super) fn publish(&mut self, event: Event) {
+        // CR 734.1. Revealing a card from a library is not reversed.
+        if let Event::CardRevealed { object } = event
+            && self
+                .zones
+                .object(object)
+                .is_some_and(|o| o.zone.kind() == crate::zones::ZoneKind::Library)
+        {
+            self.note_library_touched();
+        }
         self.play.domain.push((self.events.log().len(), event));
+    }
+
+    /// CR 705, 706. Publishes the die roll or coin flip that `occurrence` records. A die that
+    /// shows symbols has no number to publish.
+    pub(super) fn publish_chance(&mut self, occurrence: &TriggerEvent) {
+        let Some(player) = occurrence.subject_player else {
+            return;
+        };
+        let int = |key: &str| match occurrence.fields.get(key) {
+            Some(EventField::Value(FilterValue::Int(n))) => Some(*n),
+            _ => None,
+        };
+        let flag = |key: &str| match occurrence.fields.get(key) {
+            Some(EventField::Value(FilterValue::Bool(b))) => Some(*b),
+            _ => None,
+        };
+        if let (Some(sides), Some(natural), Some(result)) =
+            (int("sides"), int("natural"), int("result"))
+        {
+            self.publish(Event::DieRolled {
+                player,
+                sides,
+                natural,
+                result,
+            });
+        } else if let Some(heads) = flag("heads") {
+            self.publish(Event::CoinFlipped {
+                player,
+                heads,
+                won: flag("won"),
+            });
+        }
     }
 }
 

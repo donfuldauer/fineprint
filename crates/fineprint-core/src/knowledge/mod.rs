@@ -133,13 +133,46 @@ pub struct Knowledge {
     positions: Arc<PositionMap>,
     /// The cards in a hand that stay revealed (CR 701.20a), each with at least one reason.
     revealed: Arc<BTreeMap<CardId, windows::Revealed>>,
+    showings: Showings,
 }
+
+crate::rename::rename_ids!(Knowledge { known, positions, revealed, showings } keep {});
+
+/// How often each player was shown each card where it is. It is a note next to the knowledge, for
+/// the determinized fork (REQ-API-004): what a player knows doesn't tell that a card they knew
+/// was shown to them again. So it is never encoded, and equal knowledge can have other showings.
+#[derive(Clone, Debug, Default)]
+struct Showings(Arc<BTreeMap<(PlayerId, CardId), u64>>);
+
+crate::rename::rename_ids!(Showings(0));
+
+impl PartialEq for Showings {
+    fn eq(&self, _: &Showings) -> bool {
+        true
+    }
+}
+
+impl Eq for Showings {}
 
 impl Knowledge {
     /// The empty knowledge state: nobody knows anything beyond the implicit entitlements.
     #[must_use]
     pub fn new() -> Knowledge {
         Knowledge::default()
+    }
+
+    /// How often one of `players` was shown `card` where it was.
+    pub(crate) fn showings(&self, players: &BTreeSet<PlayerId>, card: CardId) -> u64 {
+        let of = |&p: &PlayerId| self.showings.0.get(&(p, card)).copied().unwrap_or(0);
+        players.iter().map(of).fold(0, u64::saturating_add)
+    }
+
+    fn note_showing(&mut self, card: CardId, players: impl IntoIterator<Item = PlayerId>) {
+        let showings = Arc::make_mut(&mut self.showings.0);
+        for player in players {
+            let n = showings.entry((player, card)).or_default();
+            *n = n.saturating_add(1);
+        }
     }
 }
 

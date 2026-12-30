@@ -339,7 +339,7 @@ fn req_api_002_shortcut_timeout_after_shortening_past_responders_choice() {
         let last = pending(&e, id);
         assert_eq!(last.chooser, PlayerId::new(3));
         assert!(
-            matches!(&last.payload, crate::choice::ChoicePayload::ShortcutResponse { sequence } if sequence.len()==1)
+            matches!(&last.payload, crate::choice::ChoicePayload::ShortcutResponse { sequence, .. } if sequence.len()==1)
         );
         assert_eq!(last.default_on_timeout, ChoiceResponse::Accept);
         last.validate(&last.default_on_timeout)

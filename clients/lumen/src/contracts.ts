@@ -157,8 +157,8 @@ export interface CardFace {
   art: string;
   style: CardStyle;
   foil: boolean;
-  /** Produced or represented color of a land. */
-  landColor?: ManaColor | null;
+  /** Every kind of mana a land makes, in a fixed order. Empty when it makes none. */
+  landColors?: (ManaColor | "C")[];
   token?: boolean;
 }
 
@@ -176,6 +176,9 @@ export interface CardStatus {
   /** Order badge for selections and block pairing, 0 hides it. */
   badge: number;
   faceDown: boolean;
+  /** Printed on the tile. */
+  flipped?: boolean;
+  phasedOut?: boolean;
 }
 
 export type SleeveId = "ember" | "umbral" | "prism" | "gilded" | "tidal" | "static";

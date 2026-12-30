@@ -335,25 +335,32 @@ func _fold(away: bool) -> void:
 	part("Folder").accessibility_description = "Hidden" if away else "Shown"
 	folded.emit()
 
-## Asks the engine quietly and shows a hint while the draft breaks a rule.
+## Asks the engine quietly and shows a hint while the draft breaks a rule: the engine's reason, or `text`.
 func check(answer: Callable, text: String) -> void:
-	(part("WarnText") as Label).text = text
 	watch(func() -> void:
 		_check += 1
 		var ticket := _check
-		_ask(ctx.legal, answer.call(), _warn.bind(ticket)))
+		_ask(ctx.legal, answer.call(), _warn.bind(ticket, text)))
 
-func _warn(ok: bool, ticket: int) -> void:
-	if ticket != _check or part("Warn").visible != ok: return
+func _warn(report: Dictionary, ticket: int, text: String) -> void:
+	if ticket != _check: return
+	var ok: bool = report.get("legal") == true
+	var line := "" if ok else refusal(report, text)
+	if not ok: (part("WarnText") as Label).text = line
+	if part("Warn").visible != ok: return
 	part("Warn").visible = not ok
-	say("" if ok else (part("WarnText") as Label).text)
+	say(line)
+
+## Why the engine refuses, in plain words, or `otherwise` when it gives no reason of its own.
+static func refusal(report: Dictionary, otherwise: String) -> String:
+	return UiWords.verdict(report) if report.get("failures") or report.get("redacted") == true else otherwise
 
 ## Static, and `done` is a method: a panel that is gone meanwhile does no harm, but a lambda of it would.
 static func _ask(legal: Callable, answer: Variant, done: Callable) -> void:
 	await (Engine.get_main_loop() as SceneTree).create_timer(0.09).timeout
 	if not legal.is_valid(): return
-	var ok: bool = await legal.call(whole(answer))
-	if done.is_valid(): done.call(ok)
+	var report: Dictionary = await legal.call(whole(answer))
+	if done.is_valid(): done.call(report)
 
 # --------------------------------------------------------------------- helpers
 
@@ -366,6 +373,14 @@ func keys_of(ids: Array) -> Array[String]:
 	return out
 
 func face_of(key: String) -> CardFace: return ctx.face.call(key) as CardFace if ctx.face.is_valid() else null
+
+## The engine's label of a trigger in words. Anything else stays the text that it is, without ids.
+func trigger(text: String) -> UiTypes.TriggerInfo:
+	var info: UiTypes.TriggerInfo = ctx.trigger.call(text) if ctx.trigger.is_valid() else null
+	if info: return info
+	info = UiTypes.TriggerInfo.new()
+	info.name = CardReading.named(text, ctx.label)
+	return info
 
 ## Names for a list of objects or players. Twins get a number so they stay distinct.
 func names(keys: Array) -> Dictionary:
@@ -390,10 +405,7 @@ static func span(least: int, most: int, noun := "") -> String:
 
 ## Several parts of a cost read as one line: symbols stay, engine words become plain ones.
 static func cost_text(cost: String) -> String:
-	var out := cost
-	for found in RegEx.create_from_string("\\b[A-Z]{2,}(_[A-Z]+)*\\b").search_all(cost):
-		out = out.replace(found.get_string(), UiKit.words(found.get_string()).to_lower())
-	return out
+	return UiWords.cost_text(cost)
 
 ## Plain JSON data. Parsers may deliver whole numbers as floats.
 static func whole(v: Variant) -> Variant:

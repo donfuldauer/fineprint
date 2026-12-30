@@ -3,7 +3,7 @@
  * https://mozilla.org/MPL/2.0/. */
 .lx-menus { position: fixed; inset: 0; z-index: 20; color: var(--lx-ink); }
 .lx-menus > main { position: absolute; inset: 0; }
-.lx-error { position: fixed; z-index: 9; left: 50%; top: max(1rem, env(safe-area-inset-top)); translate: -50% 0; display: flex; align-items: center; gap: .8rem; max-width: min(34rem, calc(100vw - 2rem)); padding: .7rem 1rem .7rem 1.3rem; color: #ffd5c9; animation: lx-rise .4s var(--lx-ease); }
+.lx-error, .lx-busy { position: fixed; z-index: 9; left: 50%; top: max(1rem, env(safe-area-inset-top)); translate: -50% 0; display: flex; align-items: center; gap: .8rem; max-width: min(34rem, calc(100vw - 2rem)); padding: .7rem 1rem .7rem 1.3rem; color: #ffd5c9; animation: lx-rise .4s var(--lx-ease); }
 .lx-round.small { width: max(1.9rem, var(--lx-touch)); height: max(1.9rem, var(--lx-touch)); font-size: .8rem !important; }
 
 /* ------------------------------------------------------------------ home */
@@ -168,11 +168,11 @@
 .fields .view { aspect-ratio: 16 / 9; } .fields .auto { height: 100%; }
 .wares.fields { grid-template-columns: repeat(auto-fit, minmax(min(11rem, 29vw), 1fr)); }
 .companions .view, .avatars .view { width: 5rem; border-radius: 50%; } .companions .lx-medallion { width: 100%; font-size: 2rem; }
-.companions, .avatars { max-width: 62rem; margin-inline: auto; width: 100%; }
-.sleeves .view { width: min(8rem, 100%); overflow: visible; } .sleeves { max-width: 62rem; margin-inline: auto; width: 100%; }
+.cosmetics .ware-group { max-width: var(--column); margin-inline: auto; width: 100%; }
+.sleeves .view { width: min(8rem, 100%); overflow: visible; }
 
 /* ----------------------------------------------------- settings and help */
-.columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; max-width: 68rem; margin: 0 auto; }
+.columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; max-width: var(--column); margin: 0 auto; }
 .columns .card { padding: 1.4rem 1.6rem; display: grid; gap: .55rem; align-content: start; }
 .columns .card.wide { grid-column: 1 / -1; }
 .columns h2 { font-size: 1.18rem; color: var(--lx-gold-hi); padding-bottom: .45rem; margin-bottom: .1rem; border-bottom: 1px solid; border-image: linear-gradient(90deg, var(--lx-gold), transparent) 1; }
@@ -223,3 +223,15 @@
   .lx-detail .layout { align-items: start; } .lx-detail .stage { width: min(56vh, 34vw); position: sticky; top: 1rem; }
   .filters { position: static; }
 }
+
+/* ------------------------------------------------------- centred screens */
+/* The header starts and ends with the column under it. */
+.screen:is(.settings, .help) { --column: 68rem; } .screen.cosmetics { --column: 62rem; }
+.screen:is(.settings, .help, .cosmetics) .bar { padding-inline: max(clamp(.9rem, 3vw, 3rem), calc((100% - var(--column)) / 2)); }
+.screen:is(.settings, .help, .cosmetics) .scroll { scrollbar-gutter: stable both-edges; }
+.lx-busy { color: var(--lx-ink); }
+.shelf .bare { grid-column: 1 / -1; display: grid; justify-items: center; gap: .8rem; padding: 1.6rem; text-align: center; }
+/* Long names and rules stay inside the sheet. */
+.lx-detail .info, .lx-detail .names h2 { min-width: 0; overflow-wrap: anywhere; }
+.lx-detail .rules { max-height: min(46vh, 26rem); overflow-y: auto; overscroll-behavior: contain; }
+.lx-pickcard .caption { display: block; margin-top: .3rem; text-align: center; color: var(--lx-dim); font-size: .8rem; }

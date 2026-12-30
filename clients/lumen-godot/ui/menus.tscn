@@ -64,3 +64,31 @@ accessibility_name = "Dismiss"
 tooltip_text = "Dismiss"
 size_flags_vertical = 4
 size_flags_horizontal = 4
+
+[node name="Busy" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+script = ExtResource("4_glass_panel")
+theme_type_variation = &"GlassNote"
+material = ExtResource("5_glass")
+visible = false
+layout_mode = 1
+anchor_left = 0.5
+anchor_right = 0.5
+offset_top = 16
+grow_horizontal = 2
+z_index = 2
+mouse_filter = 2
+accessibility_live = 1
+
+[node name="Row" type="HBoxContainer" parent="Busy"]
+theme_override_constants/separation = 13
+
+[node name="Icon" type="TextureRect" parent="Busy/Row"]
+script = ExtResource("6_ui_icon")
+symbol = "hourglass"
+pixels = 18
+size_flags_vertical = 4
+
+[node name="Text" type="Label" parent="Busy/Row"]
+theme_type_variation = &"Strong"
+text = "Thinking…"

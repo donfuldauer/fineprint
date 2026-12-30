@@ -132,7 +132,7 @@ const TABLE: [Row; 17] = [
     Row {
         id: "POWER_UP",
         cr_ref: "702.193",
-        params: &[("cost", true), ("ability", false)],
+        params: &[("cost", true), ("effect", false), ("ability", false)],
         kinds: &[A],
         redundant: false,
     },

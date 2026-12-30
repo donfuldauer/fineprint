@@ -131,6 +131,17 @@ pub enum DamageTarget {
     Object(ObjectId),
 }
 
+impl crate::rename::Rename for DamageTarget {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Object(a) => {
+                a.rename(to);
+            }
+            Self::Player(_) => (),
+        }
+    }
+}
+
 impl CanonicalEncode for DamageTarget {
     /// The tag listed on the type, then the id.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
@@ -156,6 +167,17 @@ pub enum CounterTarget {
     Player(PlayerId),
     /// An object in any zone.
     Object(ObjectId),
+}
+
+impl crate::rename::Rename for CounterTarget {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Object(a) => {
+                a.rename(to);
+            }
+            Self::Player(_) => (),
+        }
+    }
 }
 
 impl CanonicalEncode for CounterTarget {
@@ -435,6 +457,86 @@ pub enum GameEvent {
     },
 }
 
+impl crate::rename::Rename for GameEvent {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::ZoneChange {
+                object,
+                request: _,
+                cause: _,
+            } => {
+                object.rename(to);
+            }
+            Self::Damage {
+                source,
+                source_controller: _,
+                target,
+                amount: _,
+                combat: _,
+            } => {
+                source.rename(to);
+                target.rename(to);
+            }
+            Self::AddCounters {
+                target,
+                kind: _,
+                amount: _,
+            } => {
+                target.rename(to);
+            }
+            Self::RemoveCounters {
+                target,
+                kind: _,
+                amount: _,
+            } => {
+                target.rename(to);
+            }
+            Self::Tap { object } => {
+                object.rename(to);
+            }
+            Self::Untap { object } => {
+                object.rename(to);
+            }
+            Self::CreateToken {
+                owner: _,
+                card,
+                controller: _,
+            } => {
+                card.rename(to);
+            }
+            Self::Attach { attachment, target } => {
+                attachment.rename(to);
+                target.rename(to);
+            }
+            Self::Unattach { attachment } => {
+                attachment.rename(to);
+            }
+            Self::BecomeCopy { object, copied } => {
+                object.rename(to);
+                copied.rename(to);
+            }
+            Self::TurnFaceUp { object } => {
+                object.rename(to);
+            }
+            Self::TurnFaceDown { object } => {
+                object.rename(to);
+            }
+            Self::UnattachFrom { attachment, host } => {
+                attachment.rename(to);
+                host.rename(to);
+            }
+            Self::Draw { player: _ }
+            | Self::LifeChange {
+                player: _,
+                delta: _,
+            }
+            | Self::TurnBegins { player: _ }
+            | Self::PhaseBegins { phase: _ }
+            | Self::StepBegins { step: _ } => (),
+        }
+    }
+}
+
 /// Appends a move request: zone-kind tag, position, face-down flag, `Option` controller.
 pub(super) fn encode_request(req: &MoveRequest, out: &mut Vec<u8>) {
     put_variant(out, req.to.tag());
@@ -583,6 +685,8 @@ pub struct EventInstance {
     applied: AppliedEffects,
 }
 
+crate::rename::rename_ids!(EventInstance { event } keep { applied });
+
 impl EventInstance {
     /// `event` with an empty applied-effects set.
     #[must_use]
@@ -603,6 +707,13 @@ impl EventInstance {
     #[must_use]
     pub fn event(&self) -> &GameEvent {
         &self.event
+    }
+
+    /// Names the object of a zone change `to`; any other event stays as it is.
+    pub(super) fn rename_moved(&mut self, to: ObjectId) {
+        if let GameEvent::ZoneChange { object, .. } = &mut self.event {
+            *object = to;
+        }
     }
 
     /// The effects that already modified the event (CR 614.5).
@@ -709,6 +820,20 @@ pub enum Outcome {
     DamageWithoutLifeLoss,
 }
 
+impl crate::rename::Rename for Outcome {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::ZoneChange(moved) => moved.rename(to),
+            Self::TokenCreated { object } => object.rename(to),
+            Self::Attached { timestamp } => timestamp.rename(to),
+            Self::CountersRemoved { removed: _ }
+            | Self::TurnBegan { turn: _ }
+            | Self::Applied
+            | Self::DamageWithoutLifeLoss => (),
+        }
+    }
+}
+
 impl CanonicalEncode for Outcome {
     /// The tag listed on the type, then its fields (REQ-NFR-006).
     fn encode_canonical(&self, out: &mut Vec<u8>) {
@@ -754,6 +879,8 @@ pub struct UnattachRecord {
     pub host: AttachTarget,
 }
 
+crate::rename::rename_ids!(UnattachRecord { attachment, host } keep {});
+
 fineprint_base::impl_canonical_struct!(UnattachRecord { attachment, host });
 
 /// One event that actually occurred (REQ-EVENT-001): what trigger detection reads (CR 603.2,
@@ -779,6 +906,8 @@ pub struct ExecutedEvent {
     pub unattached: Vec<UnattachRecord>,
 }
 
+crate::rename::rename_ids!(ExecutedEvent { instance, outcome, unattached } keep { lki_captured });
+
 fineprint_base::impl_canonical_struct!(ExecutedEvent {
     instance,
     outcome,
@@ -796,6 +925,8 @@ pub struct ExecutedBatch {
     /// The events that actually occurred, in submission order.
     pub events: Vec<ExecutedEvent>,
 }
+
+crate::rename::rename_ids!(ExecutedBatch { events } keep { index, turn });
 
 fineprint_base::impl_canonical_struct!(ExecutedBatch {
     index,

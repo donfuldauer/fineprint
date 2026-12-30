@@ -295,6 +295,15 @@ unique_name_in_owner = true
 [node name="AutoTap" parent="Frame/Scroll/Pad/Columns/Play/Column" instance=ExtResource("9_toggle_row")]
 unique_name_in_owner = true
 
+[node name="OrderGraveyard" parent="Frame/Scroll/Pad/Columns/Play/Column" instance=ExtResource("9_toggle_row")]
+unique_name_in_owner = true
+
+[node name="StopOwnSpell" parent="Frame/Scroll/Pad/Columns/Play/Column" instance=ExtResource("9_toggle_row")]
+unique_name_in_owner = true
+
+[node name="StopEndStep" parent="Frame/Scroll/Pad/Columns/Play/Column" instance=ExtResource("9_toggle_row")]
+unique_name_in_owner = true
+
 [node name="Collection" type="PanelContainer" parent="Frame/Scroll/Pad/Columns"]
 script = ExtResource("5_glass_panel")
 theme_type_variation = &"GlassWide"

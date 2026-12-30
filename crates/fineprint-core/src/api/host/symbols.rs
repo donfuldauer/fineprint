@@ -466,6 +466,12 @@ impl World {
                 "Teamwork (both modes) — tap creatures with total power {power} or more"
             ));
         }
+        if rule.params.contains_key("costInstance") {
+            return Some(format!(
+                "Additional cost (both modes) {}",
+                mode_label(rule.cost.as_deref().unwrap_or_default())
+            ));
+        }
         Some(format!(
             "Entwine (all modes) {}",
             mode_label(rule.cost.as_deref().unwrap_or_default())
@@ -540,22 +546,6 @@ impl World {
             }
         }
         extra
-    }
-
-    // CR 601.2b, 602.2b. Preview the announced quantities just as
-    // in payment. Crew and saddle derive X from the contributors.
-    pub(super) fn preview_amounts<'a>(
-        &self,
-        req: &CastRequest,
-        costs: &'a [CostAST],
-        x: u64,
-    ) -> Option<std::borrow::Cow<'a, [CostAST]>> {
-        if !costs.iter().any(counted_x) || self.counts_contributors(req) {
-            return Some(std::borrow::Cow::Borrowed(costs));
-        }
-        let mut locked = costs.to_vec();
-        lock_amounts(&mut locked, Some(x))?;
-        Some(std::borrow::Cow::Owned(locked))
     }
 
     // CR 702.122a, 702.171a. Crew and saddle use a count placeholder:
@@ -777,7 +767,7 @@ impl World {
         if symbols(&nodes).any(is_x) {
             let mana = self.x_capacity(req.caster, &nodes);
             let discounts = self
-                .spell_stages(req, req.object)
+                .proposed_stages(req)
                 .reductions
                 .iter()
                 .flat_map(|r| symbols(r.modification.cost.as_deref().unwrap_or_default()))

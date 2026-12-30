@@ -72,6 +72,8 @@ pub(super) struct Combat {
     pub(super) paying: Option<(String, ObjectId)>,
 }
 
+crate::rename::rename_ids!(Combat { seen_blocked, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
+
 fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
     card.characteristics
         .abilities
@@ -605,10 +607,11 @@ impl World {
                         }
                         let chosen = match (key, self.memories.get(id).and_then(|m| m.choice(key)))
                         {
-                            ("chosenType", Some(ChoiceValue::CreatureType(subtype))) => {
-                                PredicateAST::HasSubtype {
-                                    value: WordRef::Name(subtype.clone()),
-                                }
+                            ("chosenType", Some(choice)) => {
+                                let Some(of_type) = choice.of_chosen_type() else {
+                                    continue;
+                                };
+                                of_type
                             }
                             ("chosenName", Some(ChoiceValue::CardName(name))) => {
                                 PredicateAST::HasName {
@@ -826,6 +829,7 @@ impl World {
             && rules.entries(RuleKind::UntapRule).iter().any(|entry| {
                 let params = &entry.modification.params;
                 entry.controller == controller
+                    && entry.applies_to(active)
                     && params.get("untaps").and_then(|v| v.as_bool()) == Some(true)
                     && params.get("during").and_then(|v| v.as_str()) == Some("OTHER")
                     && self.combat_selects(entry, "objects", id)
@@ -835,13 +839,15 @@ impl World {
     /// CR 502.3. This restriction is on the turn-based action only. The
     /// selector is live, so it follows the attachment and current controller.
     pub(super) fn can_untap_in_step(&self, rules: &RuleSet, id: ObjectId) -> bool {
+        let player = self.live_controller(id);
         !rules.entries(RuleKind::UntapRule).iter().any(|entry| {
-            entry
-                .modification
-                .params
-                .get("untaps")
-                .and_then(|v| v.as_bool())
-                == Some(false)
+            player.is_none_or(|p| entry.applies_to(p))
+                && entry
+                    .modification
+                    .params
+                    .get("untaps")
+                    .and_then(|v| v.as_bool())
+                    == Some(false)
                 && self.combat_selects(entry, "objects", id)
         })
     }
@@ -948,12 +954,14 @@ impl World {
 
     // CR 502.3. Determine optional untaps only after removing prohibitions.
     pub(super) fn may_skip_untap(&self, rules: &RuleSet, id: ObjectId) -> bool {
+        let player = self.live_controller(id);
         rules.entries(RuleKind::UntapRule).iter().any(|entry| {
-            entry
-                .modification
-                .params
-                .get("optional")
-                .is_some_and(|value| value == true)
+            player.is_none_or(|p| entry.applies_to(p))
+                && entry
+                    .modification
+                    .params
+                    .get("optional")
+                    .is_some_and(|value| value == true)
                 && self.combat_selects(entry, "objects", id)
         })
     }
@@ -1029,7 +1037,7 @@ impl World {
     /// CR 615.1a, 615.2, 615.10. Recompute printed prevention against
     /// this batch. Its per-event amount is independent of any shield
     /// already created by resolving another spell or ability.
-    fn printed_damage_replacements(
+    pub(super) fn printed_damage_replacements(
         &mut self,
         ctx: &EvalContext,
         abilities: &[AbilityAST],
@@ -1050,7 +1058,48 @@ impl World {
             let mut change = None;
             let mut instead = false;
             let mut measured = None;
-            let (amount, then) = if let Some((replace, result)) =
+            let consequence = super::damage_rules::consequence(rule, ctx);
+            let (amount, then) = if let Some(consequence) = &consequence {
+                use crate::replacement::Consequence;
+                let mut amount = None;
+                match consequence {
+                    Consequence::HealEarlier => {
+                        change = Some(Modification::Amount(AmountOp::Add(0)));
+                    }
+                    Consequence::Perform {
+                        ability,
+                        instead: takes_place,
+                        ..
+                    } => {
+                        // CR 614.5. What it does itself doesn't meet it again.
+                        if self
+                            .play
+                            .hooks
+                            .replacing
+                            .iter()
+                            .any(|(source, name)| *source == id && name == ability)
+                        {
+                            continue;
+                        }
+                        instead = *takes_place;
+                        if let Some(ReplacementOp::Prevent { amount: n }) =
+                            rule.replace_with.first()
+                        {
+                            amount = n.as_ref();
+                        }
+                    }
+                }
+                (amount, Vec::new())
+            } else if let [ReplacementOp::ChangeAmount { add }] = rule.replace_with.as_slice() {
+                match crate::interp::eval_value(self, ctx, add) {
+                    Ok(n) => change = Some(Modification::Amount(AmountOp::Add(n))),
+                    Err(e) => {
+                        self.damage_fault(id, &rule.base.ability_id, &format!("amount: {e:?}"));
+                        continue;
+                    }
+                }
+                (None, Vec::new())
+            } else if let Some((replace, result)) =
                 super::prevention::measured_result(rule, ctx.controller)
             {
                 instead = replace;
@@ -1066,6 +1115,12 @@ impl World {
                     }
                     Some(("amount", FilterValue::Int(n))) if *n >= 0 => {
                         Modification::Amount(AmountOp::Set(*n))
+                    }
+                    Some(("recipient", FilterValue::Predicate(named))) => {
+                        let Some(target) = self.redirected_to(ctx, named) else {
+                            continue;
+                        };
+                        Modification::SetDamageTarget(target)
                     }
                     Some(("recipient", FilterValue::Name(recipient))) => {
                         // CR 614.9. Freeze this batch's destination before
@@ -1135,6 +1190,7 @@ impl World {
             let mut matcher = EventMatcher::new(BusEventKind::Damage);
             let mut sources = None;
             let mut leave = None;
+            let mut half = None;
             let source_zone = rule
                 .matcher
                 .filters
@@ -1149,6 +1205,11 @@ impl World {
                         if *n > 0 && amount.is_none() && change.is_none() =>
                     {
                         leave = Some(*n);
+                    }
+                    ("leaveHalf", FilterValue::Name(rounded))
+                        if amount.is_none() && change.is_none() =>
+                    {
+                        half = Some(rounded == "UP");
                     }
                     ("amountBelow", FilterValue::Int(n)) if *n > 0 => {
                         matcher.amount_below = Some(*n)
@@ -1172,6 +1233,12 @@ impl World {
                                         PredicateAST::HasName {
                                             value: WordRef::Name(name.clone()),
                                         }
+                                    }
+                                    ("chosenType", Some(choice)) => {
+                                        let Some(of_type) = choice.of_chosen_type() else {
+                                            continue 'ability;
+                                        };
+                                        of_type
                                     }
                                     ("chosenColor", Some(ChoiceValue::Color(color))) => {
                                         PredicateAST::HasColor {
@@ -1282,6 +1349,13 @@ impl World {
                 registry
                     .per_event
                     .insert(key, crate::replacement::DamageAllowance::Leave(n));
+            } else if let Some(up) = half {
+                registry
+                    .per_event
+                    .insert(key, crate::replacement::DamageAllowance::LeaveHalf { up });
+            }
+            if let Some(consequence) = consequence {
+                registry.consequences.insert(key, consequence);
             }
             if let Some(result) = measured {
                 registry.printed_results.insert(key, result);
@@ -1353,6 +1427,7 @@ impl World {
         // submitted batch can receive redirected damage. Prepare its
         // applicable source-specific protection too.
         let mut next = u64::MAX;
+        self.register_damage_rules(&batch_sources, registry, &mut next, &mut ids)?;
         for id in self.permanents.ids() {
             let Some(card) = self.combat_object(id) else {
                 continue;
@@ -1373,10 +1448,32 @@ impl World {
                 let Ok(exp) = ALL_KEYWORDS.expand(keyword) else {
                     continue;
                 };
+                // CR 702.169b. SOLVED hands on the ability that it was given, with its condition.
+                // Like a printed one it names the recipients of the damage; the macros of the
+                // other keywords name its sources.
+                if keyword.keyword == "SOLVED" {
+                    self.printed_damage_replacements(
+                        &self.linked_context(controller, id),
+                        &exp.abilities,
+                        &batch_sources,
+                        registry,
+                        &mut next,
+                        &mut ids,
+                    )?;
+                    continue;
+                }
                 for r in exp.replacements() {
-                    // SOLVED hands on the replacement that it was given (CR 702.169b).
                     if r.matcher.event != EventKind::DamageDealt
                         || super::replacement::has_limited_uses(r)
+                    {
+                        continue;
+                    }
+                    // CR 604.2. The ability functions only while its condition holds.
+                    if let Some(condition) = &r.base.condition
+                        && !crate::interp::InterpEnv::object(self, id).is_some_and(|view| {
+                            crate::interp::eval_predicate_object(self, &ctx, condition, &view)
+                                == Ok(true)
+                        })
                     {
                         continue;
                     }
@@ -1689,13 +1786,15 @@ impl World {
                 continue;
             };
             // CR 510.1a. An instruction to assign no damage applies
-            // even if another rule substitutes toughness for power.
+            // even if another rule substitutes toughness for power. The controller of the
+            // creature assigns its damage, so `players` names that player (REQ-DSL-013).
             if entries.iter().any(|entry| {
-                entry
-                    .modification
-                    .params
-                    .get("assignment")
-                    .is_some_and(|s| s == "NONE")
+                entry.applies_to(f.controller)
+                    && entry
+                        .modification
+                        .params
+                        .get("assignment")
+                        .is_some_and(|s| s == "NONE")
                     && self.combat_selects(entry, "objects", id)
             }) {
                 self.play.combat.assign_none.insert(id);
@@ -1703,7 +1802,8 @@ impl World {
             }
             if entries.iter().any(|entry| {
                 let params = &entry.modification.params;
-                params.get("assignment").is_some_and(|s| s == "TOUGHNESS")
+                entry.applies_to(f.controller)
+                    && params.get("assignment").is_some_and(|s| s == "TOUGHNESS")
                     && params
                         .get("ifGreater")
                         .is_none_or(|v| v == true && f.toughness > f.power)
@@ -1716,12 +1816,16 @@ impl World {
             if !participants.contains(&id) || !self.is_blocked(id) {
                 continue;
             }
+            let Some(f) = DamageHost::facts(self, id) else {
+                continue;
+            };
             let applies = |assignment: &str| {
                 entries.iter().any(|e| {
-                    e.modification
-                        .params
-                        .get("assignment")
-                        .is_some_and(|s| s == assignment)
+                    e.applies_to(f.controller)
+                        && e.modification
+                            .params
+                            .get("assignment")
+                            .is_some_and(|s| s == assignment)
                         && self.combat_selects(e, "objects", id)
                 })
             };
@@ -1729,9 +1833,6 @@ impl World {
             if !mandatory && !applies("MAY_AS_UNBLOCKED") {
                 continue;
             }
-            let Some(f) = DamageHost::facts(self, id) else {
-                continue;
-            };
             if f.power <= 0 || matches!(self.attacked(id), Attacked::Nothing) {
                 continue;
             }
@@ -1776,16 +1877,24 @@ impl World {
         self.detect_events(&[event])
     }
 
+    /// CR 508.1, 734.1. Asks for attackers until a declaration is made. A player who cancels the
+    /// payment of its cost takes the whole declaration back and declares again.
     fn attack_step(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        while !self.attack_declared(choices)? {}
+        Ok(())
+    }
+
+    /// Asks for attackers once. False if the declaration was taken back while its cost was paid.
+    fn attack_declared(&mut self, choices: &mut ChoiceContext<'_>) -> Result<bool, Interrupt> {
         self.play.combat.rules = self.live_rules()?;
         let options = combat::attack_options(self);
         if options.attackers.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         let id = choices.next_request_id();
         self.restore_edit(id.get());
         if self.has_lost(self.attacking_player()) {
-            return Ok(());
+            return Ok(true);
         }
         let options = combat::attack_options(self);
         let answer = ask_declaration(
@@ -1822,7 +1931,17 @@ impl World {
                 *self = txn
                     .into_state()
                     .map_err(|e| failure(format!("attack: {e:?}")))?;
-                Ok(())
+                Ok(true)
+            }
+            // CR 734.1. The mana abilities that can't be reversed stay; the bands announced for
+            // this declaration (CR 508.1e) go with it.
+            AttackOutcome::Cancelled(_) => {
+                let bands = std::mem::take(&mut self.play.combat.bands);
+                *self = txn
+                    .into_state()
+                    .map_err(|e| failure(format!("attack: {e:?}")))?;
+                self.play.combat.bands = bands;
+                Ok(false)
             }
             other => Err(ChoiceError::Invalid {
                 request_id: id,
@@ -1985,7 +2104,10 @@ impl World {
         for entry in rules.entries(RuleKind::DamageAssignment) {
             let params = &entry.modification.params;
             for &id in group {
-                if !self.combat_selects(entry, "objects", id) {
+                // REQ-DSL-013. `players` names the controller of the creature with the ability.
+                if !self.live_controller(id).is_none_or(|p| entry.applies_to(p))
+                    || !self.combat_selects(entry, "objects", id)
+                {
                     continue;
                 }
                 match params.get("assignment").and_then(serde_json::Value::as_str) {
@@ -2045,9 +2167,10 @@ impl World {
                             .get("assignment")
                             .and_then(serde_json::Value::as_str),
                         Some("BANDING" | "BANDS_WITH_OTHER")
-                    ) && remaining
-                        .iter()
-                        .any(|&id| self.combat_selects(e, "objects", id))
+                    ) && e.applies_to(self.attacking_player())
+                        && remaining
+                            .iter()
+                            .any(|&id| self.combat_selects(e, "objects", id))
                 })
         {
             let candidates: Vec<_> = remaining.iter().copied().collect();
@@ -2098,7 +2221,14 @@ impl World {
         Ok(())
     }
 
+    /// CR 509.1, 734.1. Asks for blockers until a declaration is made, as [`World::attack_step`].
     fn block_step(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        while !self.block_declared(choices)? {}
+        Ok(())
+    }
+
+    /// Asks for blockers once. False if the declaration was taken back while its cost was paid.
+    fn block_declared(&mut self, choices: &mut ChoiceContext<'_>) -> Result<bool, Interrupt> {
         let options = combat::block_options(self);
         let id = choices.next_request_id();
         let blocks = if options.blockers.is_empty() {
@@ -2106,7 +2236,7 @@ impl World {
         } else {
             self.restore_edit(id.get());
             if self.has_lost(self.defending_player()) {
-                return Ok(());
+                return Ok(true);
             }
             let options = combat::block_options(self);
             let answer = ask_declaration(
@@ -2139,7 +2269,14 @@ impl World {
                         .into_iter()
                         .map(|id| combat_event(EventKind::AttackerUnblocked, id)),
                 );
-                Ok(())
+                Ok(true)
+            }
+            // CR 734.1. The mana abilities that can't be reversed stay.
+            BlockOutcome::Cancelled(_) => {
+                *self = txn
+                    .into_state()
+                    .map_err(|e| failure(format!("block: {e:?}")))?;
+                Ok(false)
             }
             other => Err(ChoiceError::Invalid {
                 request_id: id,
@@ -6243,7 +6380,7 @@ mod tests {
         fn req_layer_005_designation_is_independent_of_counter_count() {
             use crate::designations::DesignationHost;
             use crate::state::DesignationValue;
-            for mark in ["Monstrous", "Renowned", "Suspected"] {
+            for mark in ["Monstrous", "Renowned", "Suspected", "Harnessed"] {
                 let (mut w, id, _) = board(&[], &[]);
                 let mut cache = LayerCache::new();
                 define(

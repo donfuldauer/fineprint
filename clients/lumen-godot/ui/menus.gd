@@ -73,6 +73,7 @@ func update_state(new_state: UiTypes.MenuState) -> void:
 
 func hide_menus() -> void:
 	hide()
+	busy(false)
 	(%Error as Control).hide()
 	for c in get_children(): if c is UiSheet: (c as UiSheet).dismiss()
 	if _page: _page.queue_free()
@@ -83,6 +84,9 @@ func error(message: String) -> void:
 	(%Error as Control).show()
 	UiKit.enter(%Error, 0.0, Vector2(0, -14), 0.4)
 	UiKit.sfx("ui.error")
+
+## Says that the engine is still at work on a new match.
+func busy(on: bool) -> void: (%Busy as Control).visible = on
 
 ## "" when the import went well.
 func import_finished(problem := "") -> void: if _page and _page.has_method(&"import_finished"): _page.call(&"import_finished", problem)

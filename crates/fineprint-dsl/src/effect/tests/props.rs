@@ -705,6 +705,8 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
         },
         76 => {
             let roll = pick(rng, 2) == 0;
+            // Which of the other members go together depends on the procedure.
+            let shape = pick(rng, 4);
             I::RandomTrial {
                 player: gen_player(rng),
                 action: if roll {
@@ -717,7 +719,15 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
                 } else {
                     None
                 },
-                modifier: if roll { maybe(rng, val) } else { None },
+                modifier: if roll && shape != 1 {
+                    maybe(rng, val)
+                } else {
+                    None
+                },
+                count: (shape == 1 || shape == 2).then(|| val(rng)),
+                keep: (roll && shape == 2).then_some(crate::effect::TrialKeep::Lowest),
+                uncalled: (!roll && shape == 2).then_some(true),
+                until_loss: (!roll && shape == 3).then_some(true),
                 body: if pick(rng, 2) == 0 {
                     gen_instrs(rng, d)
                 } else {
@@ -1037,7 +1047,15 @@ const SHAPES: [Shape; 87] = [
     (
         "RANDOM_TRIAL",
         &["player", "action"],
-        &["sides", "modifier", "body"],
+        &[
+            "sides",
+            "modifier",
+            "body",
+            "count",
+            "untilLoss",
+            "uncalled",
+            "keep",
+        ],
         &[],
     ),
     ("CHAOS_ENSUES", &[], &[], &[]),

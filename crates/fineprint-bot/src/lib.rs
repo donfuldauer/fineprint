@@ -336,7 +336,7 @@ impl RandomLegal {
             // CR 733.2b. Walk the sequence once so duplicate or reordered
             // menu entries cannot bias the draw. Accept is the final slot,
             // matching the legacy draw for a fully offered sequence.
-            P::ShortcutResponse { sequence }
+            P::ShortcutResponse { sequence, .. }
                 if matches!(q.options, ChoiceOptions::Enumerated(_)) =>
             {
                 let legal: Vec<_> = (0..sequence.len() as u64)
@@ -346,7 +346,7 @@ impl RandomLegal {
                     .collect();
                 rng.choose(&legal)?.clone()
             }
-            P::ShortcutResponse { sequence } => {
+            P::ShortcutResponse { sequence, .. } => {
                 let at_index = range(rng, 0, sequence.len() as u64)?;
                 if at_index == sequence.len() as u64 {
                     R::Accept

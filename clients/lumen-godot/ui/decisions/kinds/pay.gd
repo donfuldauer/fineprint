@@ -36,6 +36,13 @@ func _build() -> void:
 	if payload.autoPay:
 		var other := extra("", func() -> void: submit(_manual() if _uses_auto() else _auto()))
 		watch(func() -> void: other.text = "Use mana pool only" if _uses_auto() else "Pay for me")
+	if ctx.preview:
+		var taps := names(ctx.preview.sources)
+		var words := note("Taps " + ", ".join(ctx.preview.sources.map(func(k: String) -> String: return taps[k])) + ".")
+		var go := extra("Tap these lands and pay", submit.bind(ctx.preview.answer), "card.tap")
+		watch(func() -> void:
+			words.visible = _picked() == 0
+			go.visible = _picked() == 0)
 	if payload.get("optional", false): extra("Decline", submit.bind("declineOptionalPayment"), "ui.back")
 	if payload.get("cancellable", false) and not ctx.cancel.is_valid(): extra("Cancel", submit.bind("cancelAndRollback"), "ui.back")
 	foldable(all.size())
@@ -79,6 +86,7 @@ func _on_pick(key: String) -> bool:
 
 func _halos() -> Dictionary:
 	var out := {}
+	if ctx.preview and _picked() == 0: for key: String in ctx.preview.sources: out[key] = "target"
 	for sel: Selection in [_mana] + _methods:
 		var keys := _mana_keys if sel == _mana else keys_of(sel.items)
 		for i in keys.size():

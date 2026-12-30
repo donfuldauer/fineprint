@@ -631,6 +631,12 @@ impl EventContext<'_> {
         mode: &LkiMode<'_>,
         unattached: &mut Vec<UnattachRecord>,
     ) -> Result<(Moved, bool), EventError> {
+        // CR 404.2. A graveyard is a face-up pile, whatever the instruction or a replacement of
+        // the destination says.
+        let request = MoveRequest {
+            face_down: request.face_down && request.to != ZoneKind::Graveyard,
+            ..request
+        };
         let lki_captured = match mode {
             LkiMode::Off => false,
             LkiMode::On(pre) if pre.contains(&object) => true,

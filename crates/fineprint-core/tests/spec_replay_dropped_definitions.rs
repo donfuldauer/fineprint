@@ -468,12 +468,16 @@ fn req_api_005_random_play_keeps_every_pin() {
         json!([token(5), life("LOSE_LIFE", 1000)]),
     ));
     let mut dropped = 0;
-    for seed in 1..=5 {
+    for seed in 1..=8 {
         let undo = seed % 2 == 0;
         let mut g = Game::nested_with(&defs, undo);
         // The main game must not end at once.
         g.enter(CHILD);
         wander(&mut g, seed, 30, undo, &[CHILD, "test.both"]);
+        // A walk seldom ends a subgame by itself while a token is there.
+        if g.depth() > 0 && !g.on_battlefield().is_empty() {
+            g.end_child();
+        }
         dropped += (1..g.depths.len())
             .filter(|&k| g.depths[k] < g.depths[k - 1] && !g.boards[k - 1].is_empty())
             .count();

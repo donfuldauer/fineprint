@@ -873,8 +873,13 @@ fn combat_and_stack_restrictions() {
         snapshot("This creature can't block alone.")["effects"][0]["blockers"],
         json!({"ref":"SELF"})
     );
+    // REQ-ING-005. The condition of a prohibition can follow it.
+    assert_eq!(
+        snapshot("This spell can't be countered if you control a land.")["condition"]["pred"],
+        "CONTROLS"
+    );
     reject(&[
-        "This spell can't be countered if you control a land.",
+        "This spell can't be countered if you once controlled a land.",
         "This creature can't be blocked by creatures with flying unless they are blue.",
     ]);
 }
@@ -1161,10 +1166,7 @@ fn payment_effect_and_created_trigger_scopes() {
         reflexive["effect"][0]["targets"].as_array().unwrap().len(),
         1
     );
-    assert_eq!(
-        reflexive["effect"][0]["ifActionTaken"][0]["body"][0]["op"],
-        "DISCARD"
-    );
+    assert_eq!(reflexive["effect"][0]["payment"][0]["cost"], "DISCARD");
 }
 
 /// REQ-ING-006. A singular event, a previously selected target and the
@@ -1430,10 +1432,13 @@ fn entry_turn_and_combat_actions() {
     let up = snapshot("Put a +1/+1 counter on each of up to three target creatures.");
     assert_eq!(up["targets"][0]["max"], 3);
     assert_eq!(up["targets"][0]["min"], 0);
-    reject(&[
-        "Defending player loses 1 life.",
-        "Prevent the next 3 damage that would be dealt this turn.",
-    ]);
+    // CR 615.7: the shield covers every recipient, and its amount is shared.
+    let shield = snapshot("Prevent the next 3 damage that would be dealt this turn.");
+    assert_eq!(
+        shield["effect"][0]["effects"][0]["pool"],
+        json!({"LITERAL":3})
+    );
+    reject(&["Defending player loses 1 life."]);
 }
 
 /// REQ-ING-006. A life choice and a board condition are both made as
@@ -2219,8 +2224,18 @@ fn req_ing_006_chosen_source_and_fixed_turn_shields() {
     assert_eq!(variable["effect"][0]["amount"], "X");
     reject(&[
         "The next time a teal source of your choice would deal damage this turn, prevent that damage.",
-        "The next time a source of your choice would deal damage to you this turn, prevent that damage and draw a card.",
     ]);
+    // CR 615.5: the additional effect belongs to the same single use.
+    let drawing = snapshot(
+        "The next time a source of your choice would deal damage to you this turn, prevent that damage and draw a card.",
+    );
+    let rule = &drawing["effect"][0]["body"][0]["effects"][0];
+    assert_eq!(rule["uses"], 1);
+    assert_eq!(rule["ability"]["replaceWith"][0]["op"], "PREVENT");
+    assert_eq!(
+        rule["ability"]["replaceWith"][1]["instructions"][0]["op"],
+        "DRAW"
+    );
 }
 
 #[test]
@@ -3485,8 +3500,11 @@ fn req_ing_006_live_prevention_scopes() {
     reject(&[
         "Prevent all damage that would be dealt to you and target creature this turn.",
         "Prevent all damage that would be dealt by creatures this turn except for green creatures.",
-        "Prevent the next 2 damage that would be dealt to creatures this turn.",
     ]);
+    let shared = snapshot("Prevent the next 2 damage that would be dealt to creatures this turn.");
+    let rule = &shared["effect"][0]["effects"][0];
+    assert_eq!(rule["pool"], json!({"LITERAL":2}));
+    assert_eq!(rule["ability"]["match"]["affected"]["pred"], "IS_CREATURE");
 }
 
 /// REQ-ING-006. CR 614.1a, 616.1. Modify the damage event itself.
@@ -3531,9 +3549,18 @@ fn req_ing_006_printed_damage_adjustments() {
     }
     reject(&[
         "If a red source would deal damage to a player, it deals double that damage to that creature instead.",
-        "If a source would deal damage to a player this turn, it deals double that damage instead.",
         "If a source you control would deal damage to an opponent, it deals double that damage to another opponent instead.",
     ]);
+    let doubled = snapshot(
+        "If a source would deal damage to a player this turn, it deals double that damage instead.",
+    );
+    assert_eq!(
+        doubled["effect"][0]["duration"]["kind"],
+        "UNTIL_END_OF_TURN"
+    );
+    let rule = &doubled["effect"][0]["effects"][0]["ability"];
+    assert_eq!(rule["match"]["affected"]["players"], "ALL_PLAYERS");
+    assert_eq!(rule["replaceWith"][0]["set"]["multiply"], 2);
 }
 
 /// REQ-ING-006. CR 707.9b. Scope the choice before applying copy exceptions.

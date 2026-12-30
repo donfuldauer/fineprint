@@ -63,7 +63,8 @@ impl World {
             for rule in rules.entries(fineprint_dsl::ability::RuleKind::SbaRule) {
                 let player = rule.controller;
                 let params = &rule.modification.params;
-                if params.get("keyword").is_some_and(|k| k == "STORIED")
+                if rule.applies_to(player)
+                    && params.get("keyword").is_some_and(|k| k == "STORIED")
                     && params.get("setsDesignation").is_some_and(|v| v == key)
                     && self
                         .game

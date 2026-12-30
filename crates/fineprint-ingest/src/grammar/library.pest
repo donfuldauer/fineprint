@@ -23,7 +23,8 @@ private_exile = { " face down" ~ (library_join ~ (
     | ("you may look at " | "look at ") ~ exiled_cards ~ (" for as long as " ~ remains_exiled)? ~ play_exiled?
 ))? }
 remains_exiled = _{ "it remains exiled" | "that card remains exiled" | "the card remains exiled" | "they remain exiled" | "those cards remain exiled" }
-top_cards = { "the top " ~ (number ~ (" plus " ~ number)? ~ " ")? ~ "card" ~ "s"? ~ " of " ~ library_owner }
+top_cards = { (that_many_cards | "the top " ~ (number ~ (" plus " ~ number)? ~ " ")? ~ "card" ~ "s"? ~ " of ") ~ library_owner }
+that_many_cards = { "that many cards from the top of " }
 top_value = { ", where x is " ~ value_of }
 library_owner = { "your library" | "each player's library" | "each opponent's library" | "that player's library" | "that opponent's library" | "defending player's library" | "target player's library" | "target opponent's library" }
 library_join = _{ ". " | ", then " | ", " | " and " }
@@ -42,7 +43,7 @@ inspect_end = _{ library_join ~ (divide_cards | opponent_pick | reorder_cards | 
 reorder_cards = { "put " ~ ("them" | "those cards") ~ " back in any order" ~ (". you may shuffle" | ". " ~ offer_shuffle)? }
 offer_shuffle = { "you may " ~ "then "? ~ "have " ~ ("that player" | "that opponent") ~ " shuffle" ~ (" that library" | " their library")? }
 keep_cards = { "you may "? ~ "put " ~ "up to "? ~ number ~ (" of them" | " of those cards")? ~ " back" ~ (" on top of your library" | " on top of that player's library")? ~ " in any order"? ~ (". put " | " and " | ", then put ") ~ "the rest into " ~ top_yard }
-keep_selected = { "you may "? ~ (("reveal " ~ ("a " | "an ") ~ library_filter ~ " card" ~ quality? ~ " from among them and put " ~ seen_card) | "put one of " ~ ("them" | "those cards")) ~ " on top of your library" ~ leftover_cards }
+keep_selected = { "you may "? ~ (("reveal " ~ ("a " | "an ") ~ library_filter ~ " card" ~ quality? ~ " from among them and put " ~ seen_card) | "put one of " ~ ("them" | "those cards")) ~ " back"? ~ " on top of your library" ~ leftover_cards }
 cast_selected = { "you may cast " ~ ("a " | "an ") ~ (library_filter ~ " ")? ~ "card" ~ quality? ~ " from among " ~ ("them" | "those cards") ~ " without paying its mana cost" ~ leftover_cards? }
 // CR 601.3, 608.2g. A spell's type is checked on the prospective face.
 ordered_cast = { "you may cast " ~ (one_cast | many_casts) ~ spend_clause? ~ (other_cast_rest | leftover_cards | cast_remainder)? }
@@ -75,7 +76,7 @@ take_count = { "you may "? ~ "put " ~ "up to "? ~ number ~ ((" of " ~ ("them" | 
 // alternative still denotes an intersection of properties.
 library_filter = @{ (spell_kind ~ "/or " ~ spell_kind) | (spell_kind ~ (", " ~ !("or " | "and ") ~ spell_kind){1,6} ~ (", or " | ", and " | " or " | " and ") ~ spell_kind) | hand_filter }
 take_pair = { "you may " ~ ("put " | "reveal ") ~ ("a " | "an ") ~ library_filter ~ " card and/or " ~ ("a " | "an ") ~ library_filter ~ " card from among them" ~ (" and put " ~ ("the revealed cards" | "those cards" | "them"))? ~ " into your hand" ~ leftover_cards? }
-take_all = { "put all " ~ library_filter ~ " cards " ~ ("revealed this way" | "from among them") ~ library_destination ~ leftover_cards? }
+take_all = { "put all " ~ (library_filter ~ " ")? ~ "cards" ~ chosen_quality? ~ " " ~ ("revealed this way" | "from among them") ~ library_destination ~ leftover_cards? }
 library_alternative = { " or " ~ ("a " | "an ")? ~ (library_filter ~ " ")? ~ "card" ~ quality? }
 take_typed = { "you may "? ~ ("reveal " | "put ") ~ ("any number of" | "up to "? ~ quantity) ~ " " ~ (library_filter ~ " ")? ~ "card" ~ "s"? ~ quality? ~ library_alternative? ~ (" from among them" | " from among those cards" | " revealed this way") ~ ((" and put " ~ ("it" | "them" | "that card" | "those cards" | "the revealed cards"))? ~ library_destination) ~ leftover_cards? }
 library_destination = { " into your graveyard" | " into your hand" | " onto the battlefield" ~ (" tapped" ~ " and attacking"?)? }
@@ -93,7 +94,7 @@ cast_remainder = { (". then " | ". " | ", then " | " and ") ~ until_subject? ~ (
 cast_rest_set = { "the rest" | "all revealed cards not cast this way" | "the exiled cards that weren't cast this way" | "all cards exiled this way that weren't cast" | "all cards revealed this way that weren't cast" | "the exiled cards" }
 prefix_move = { until_subject? ~ ("put " | "puts ") ~ prefix_set ~ prefix_dest ~ prefix_remaining? }
 until_subject = _{ "the player " | "that player " | "that opponent " | "they " }
-prefix_set = { "that card" | "those cards" | "those " ~ library_filter ~ " cards" | "all cards revealed this way" | "all cards exiled this way" }
+prefix_set = { "that card" | "those cards" | "those " ~ library_filter ~ " cards" | "all cards revealed this way" | "all cards exiled this way" | "it" ~ &" " }
 prefix_dest = { " into " ~ ("your" | "their") ~ (" graveyard" | " hand") | " onto the battlefield" ~ (" tapped and attacking" | " tapped" ~ (" under your control" | " under their control")? | " under your control" | " under their control" | " or into your hand")? }
 prefix_rest = _{ "the rest" ~ (" of the revealed cards" | " of the exiled cards")? | "all other cards revealed this way" | "all other cards exiled this way" | "the remaining cards" }
 prefix_remaining = { ((" and " | ", " | ", then " | ". " | ". then ") ~ until_subject? ~ (("shuffle " | "shuffles ") ~ prefix_rest ~ " into " ~ ("your" | "their") ~ " library" | ("put " | "puts ")? ~ prefix_rest ~ (" into " ~ ("your" | "their") ~ (" graveyard" | " hand") | " on the bottom of " ~ ("your" | "their" | "that") ~ " library" ~ (" in any order" | " in a random order" | " in random order")?))) | " and exile all other cards revealed this way" }
@@ -111,12 +112,14 @@ cast_event_yard = { (" from " | " in ") ~ ("that player's graveyard" | "that opp
 
 // CR 400.7j, 701.17c. Refer to the cards an immediately preceding
 // instruction actually moved. Distinguish singular and grouped choices.
-movement_sequence = { (mill | discard_cards | yard_exile | exile | destroy | sacrifice_effect) ~ (((". then " | ". " | ", then " | " and ") ~ (moved_pick | moved_check | moved_copy | departed | former_card)) | play_exiled) }
+movement_sequence = { (mill | discard_cards | typed_exile | yard_exile | exile | destroy | sacrifice_effect) ~ (((". then " | ". " | ", then " | " and ") ~ (moved_pick | moved_check | moved_copy | copied_batch | departed | former_card)) | play_exiled) }
 former_card = { "if " ~ ("it" | "that card") ~ (" was " | " wasn't ") ~ ("a " | "an ") ~ library_filter ~ " card" ~ quality? ~ ", " ~ consequence ~ (". otherwise, " ~ consequence)? }
 moved_copy = { "copy " ~ ("that card" | "the exiled card" | "it") ~ (". " | ", then " | " and ") ~ "you may cast " ~ ("the copy" | "that copy") ~ cast_free? }
 departed = { ("if " ~ ("a " | "an ") ~ departure_kind ~ (" was " | " is ") ~ moved_verb ~ " this way, " ~ (former_action | consequence)) | ("for each " ~ departure_kind ~ " " ~ moved_verb ~ " this way, " ~ former_action) }
 departure_kind = { ("nontoken " | "nonland ")? ~ permanent ~ (" you controlled" | " an opponent controlled")? }
 former_action = { &"its controller " ~ (search | token | draw | life) }
 moved_verb = { "milled" | "discarded" | "exiled" | "destroyed" | "sacrificed" }
-moved_pick = { "you may "? ~ "put " ~ ("any number of" | "up to "? ~ quantity) ~ " " ~ (library_filter ~ " ")? ~ "card" ~ "s"? ~ quality? ~ library_alternative? ~ (" from among them" | " from among those cards" | " from among the " ~ (moved_verb ~ " cards" | "cards " ~ moved_verb ~ " this way") | " " ~ moved_verb ~ " this way") ~ library_destination ~ (". if you don't, " ~ consequence)? }
+moved_pick = { "you may "? ~ ("put " | "return ") ~ ("any number of" | "up to "? ~ quantity) ~ " " ~ (library_filter ~ " ")? ~ "card" ~ "s"? ~ quality? ~ library_alternative? ~ (" from among them" | " from among those cards" | " from among the " ~ (moved_verb ~ " cards" | "cards " ~ moved_verb ~ " this way") | " " ~ moved_verb ~ " this way") ~ (library_destination | moved_return | moved_top) ~ (". if you don't, " ~ consequence)? }
+moved_return = { " to your hand" }
+moved_top = { " on top of your library" }
 moved_check = { "if " ~ ("a " | "an " | number ~ " or more ") ~ (library_filter ~ " ")? ~ "card" ~ (" was " | "s were " | " is " | "s are ") ~ moved_verb ~ " this way, " ~ consequence ~ (". otherwise, " ~ consequence)? }

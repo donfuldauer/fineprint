@@ -152,10 +152,13 @@ pub(super) fn synthetic_log() -> ReplayLog {
             response,
         })
         .collect();
-    actions.push(ReplayAction::ProposeShortcut {
-        player: P1,
-        sequence: vec![(P1, ChoiceResponse::PassPriority)],
-    });
+    for until in [None, Some(crate::choice::ShortcutUntil::EndOfTurn)] {
+        actions.push(ReplayAction::ProposeShortcut {
+            player: P1,
+            sequence: vec![(P1, ChoiceResponse::PassPriority)],
+            until,
+        });
+    }
     actions.push(ReplayAction::Sandbox {
         request: serde_json::to_string(&crate::sandbox::SandboxRequest {
             command: crate::sandbox::SandboxCommand::MutatePlayer {
@@ -281,8 +284,13 @@ fn req_api_005_wire_layout() {
     );
     let n = t["actions"].as_array().expect("array").len();
     assert_eq!(
-        t["actions"][n - 4],
+        t["actions"][n - 5],
         json!({"proposeShortcut":{"player":1,"sequence":[[1,"passPriority"]]}})
+    );
+    assert_eq!(
+        t["actions"][n - 4],
+        json!({"proposeShortcut":{"player":1,"sequence":[[1,"passPriority"]],
+            "until":"END_OF_TURN"}})
     );
     assert!(t["actions"][n - 3]["sandbox"]["request"].is_string());
     assert_eq!(t["actions"][n - 2], json!({"timeout": {"player": 2}}));

@@ -42,7 +42,9 @@ impl World {
         if cast_mode != AWAKEN {
             return None;
         }
-        let face = self.spell_face(req.object, *face_index, cast_mode)?;
+        let mut face = self.spell_face(req.object, *face_index, cast_mode)?.clone();
+        face.abilities.extend(self.granted_mode_abilities(req));
+        let face = &face;
         let first = instances(face).next()?;
         instances(face).nth(1)?;
         // The same rules in the same order as the costs offered by `keyword_cost_spec`.

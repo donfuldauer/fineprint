@@ -8,7 +8,6 @@ const PAGE := 12
 const ROWS := 40
 const ZONES := ["main", "sideboard", "commandZone"]
 const COLORS := ["", "W", "U", "B", "R", "G", "C"]
-const TYPES := ["", "CREATURE", "INSTANT", "SORCERY", "ARTIFACT", "ENCHANTMENT", "PLANESWALKER", "BATTLE", "LAND"]
 const LIMIT := 2 * 1024 * 1024
 
 var _format := 0
@@ -21,6 +20,10 @@ var _edited := false
 var _revision := 0
 var _valid := false
 var _report := ""
+## Card id to "error" or "warning", for cards with a finding.
+var _flags := {}
+## The usual types, then whatever else this collection holds. "" is all of them.
+var _types: Array[String] = ["", "CREATURE", "INSTANT", "SORCERY", "ARTIFACT", "ENCHANTMENT", "LUMINARY", "PLANESWALKER", "BATTLE", "LAND"]
 var _show_draft := false
 var _action: Callable
 var _parsed := {}
@@ -61,7 +64,12 @@ func build() -> void:
 		var button := %Zones.get_child(i) as Button
 		button.pressed.connect(_select_zone.bind(i))
 	for color: String in ["Any color", "White", "Blue", "Black", "Red", "Green", "Colorless"]: %Color.add_item(color)
-	for type: String in TYPES: %Type.add_item(type.capitalize() if type else "All types")
+	var more := {}
+	for face in state.cards: for type in face.types: if type not in _types and type != "TOKEN": more[type] = true
+	var own := more.keys()
+	own.sort()
+	_types.append_array(own)
+	for type: String in _types: %Type.add_item(type.capitalize() if type else "All types")
 	%Search.text_changed.connect(_filter.unbind(1))
 	%Type.item_selected.connect(_filter.unbind(1))
 	%Color.item_selected.connect(_filter.unbind(1))
@@ -120,6 +128,8 @@ func _choose(format: int, index: int) -> void:
 	%Starting.clear()
 	for d in _sources: %Starting.add_item(("Saved · " if d.local else "Copy · ") + d.name)
 	%Starting.add_item("New deck")
+	# The host plays without an outside ban list, so nothing checks one.
+	%Preset.text = "Rules preset: %s · Ban list: not checked" % state.formats[_format].name
 	_load_deck(index if index >= 0 and index < _sources.size() else 0)
 
 func _load_deck(index: int) -> void:
@@ -179,6 +189,7 @@ func _check() -> void:
 	_revision += 1
 	_valid = false
 	_report = "Checking deck…"
+	%Findings.hide()
 	_save_state()
 	%Debounce.start()
 
@@ -191,23 +202,59 @@ func _validate() -> void:
 	var lines := PackedStringArray()
 	if report.has("error"): lines.append("Cannot validate deck. " + str(report.error).left(300))
 	elif _valid: lines.append("Ready to play · " + state.formats[_format].name)
-	for key: String in ["errors", "warnings"]:
-		for issue: Dictionary in report.get(key, []):
-			var message: String = issue.message.left(400)
-			if issue.cardDefId is String and not issue.cardDefId.is_empty() and issue.cardDefId in _faces: message = message.replace(issue.cardDefId, _faces[issue.cardDefId].name)
-			lines.append(("Warning · " if key == "warnings" else "") + message)
+	else: lines.append(UiKit.plural(report.get("errors", []).size(), "error"))
 	_report = "\n".join(lines)
 	%Validation.scroll_vertical = 0
+	_explain(report)
 	_save_state()
+
+## Every finding, on its card and with the rule behind it, and what the engine cannot do yet for a card.
+func _explain(report: Dictionary) -> void:
+	UiKit.clear(%Findings)
+	var groups := {}
+	var flags := {}
+	for key: String in ["warnings", "errors"]:
+		for issue: Dictionary in report.get(key, []):
+			if issue.get("cardDefId"): flags[issue.cardDefId] = key.trim_suffix("s")
+	for key: String in ["errors", "warnings"]:
+		for issue: Dictionary in report.get(key, []):
+			var id: String = issue.cardDefId if issue.get("cardDefId") is String else ""
+			groups.get_or_add(id, []).append(("Warning · " if key == "warnings" else "") + "%s: %s" % [UiWords.issue_rule(str(issue.get("code"))), _plain(str(issue.get("message", "")).left(400), id)])
+	var gaps: Dictionary = report.get("gaps", {})
+	for id: String in gaps: groups.get_or_add(id, []).append_array(UiWords.gap_lines(gaps[id]))
+	for id: String in groups:
+		if id: %Findings.add_child(_title_of(id))
+		for line: String in groups[id]:
+			var text := UiKit.label(line.left(600), &"Hint", true)
+			%Findings.add_child(text)
+	%Findings.visible = not groups.is_empty()
+	%Validation.custom_minimum_size.y = clampf(size.y * 0.2, 58.0, 190.0) if groups else 58.0
+	if flags == _flags: return
+	_flags = flags
+	_refresh()
+
+## The name of the card with a finding. It opens the card.
+func _title_of(id: String) -> UiButton:
+	var face := _faces.get(id) as CardFace
+	var out := UiButton.new().named("Read " + _name_of(id))
+	out.text = _name_of(id)
+	out.clip_text = true
+	out.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	out.disabled = face == null
+	if face: out.pressed.connect(_inspect.bind(face))
+	return out
+
+func _name_of(id: String) -> String: return _faces[id].name if id in _faces else id.left(80)
+func _plain(message: String, id: String) -> String: return message.replace(id, _name_of(id)) if id else message
 
 func _filter() -> void:
 	_matches.clear()
 	var query: String = %Search.text.strip_edges()
 	var color: String = COLORS[%Color.selected]
-	var type: String = TYPES[%Type.selected]
+	var type: String = _types[%Type.selected]
 	for f in state.cards:
 		if f.token or "TOKEN" in f.types or f.type_line.begins_with("Token ") or (type and type not in f.types): continue
-		if color and (color not in f.colors if f.colors else color != (f.land_color if f.land_color else "C")): continue
+		if color and color not in f.shown_colors(): continue
 		if query and not (f.name.containsn(query) or f.type_line.containsn(query) or f.text.containsn(query)): continue
 		_matches.append(f)
 	_page = 0
@@ -309,6 +356,11 @@ func _refresh() -> void:
 		button.theme_type_variation = &"PrimaryButton" if i == _zone and size.x >= 480 else &"Button"
 		button.modulate.a = 1.0 if i == _zone else 0.75
 		button.tooltip_text = ["Main deck", "Sideboard", "Command zone"][i]
+	var kinds := [0, 0, 0]
+	for entry: Dictionary in _deck.main:
+		var types: PackedStringArray = _faces[entry.cardDefId].types if entry.cardDefId in _faces else PackedStringArray()
+		kinds[0 if "LAND" in types else 1 if "CREATURE" in types else 2] += int(entry.count)
+	%Makeup.text = "%d Land · %d Creature · %d Other" % kinds
 	var focus := get_viewport().gui_get_focus_owner()
 	var resume := focus != null and %Rows.is_ancestor_of(focus)
 	var row_index := focus.get_parent().get_index() if resume else 0
@@ -329,9 +381,14 @@ func _refresh() -> void:
 		var id: String = list[i] if _zone == 2 else list[i].cardDefId
 		var face := _faces.get(id) as CardFace
 		var title := face.name if face else id.left(80)
+		if _zone == 0 and _id().ends_with("leader"): row.add_child(_crown(id, title))
 		var inspect := UiButton.new().named("Inspect " + title, true)
 		inspect.text = title
 		inspect.clip_text = true
+		if id in _flags:
+			inspect.symbol = "warning"
+			inspect.tooltip_text = "Has an error" if _flags[id] == "error" else "Has a warning"
+			inspect.modulate = Color("#ffb3a1") if _flags[id] == "error" else Color("#ffe0a8")
 		inspect.disabled = not face
 		inspect.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		inspect.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -355,6 +412,17 @@ func _refresh() -> void:
 		var row := %Rows.get_child(mini(row_index, %Rows.get_child_count() - 1))
 		if row.get_child_count() > action_index: row.get_child(action_index).grab_focus()
 		else: %Zones.get_child(_zone).grab_focus()
+
+## Puts a card of the main deck in the command zone as well, or takes it out.
+func _crown(id: String, title: String) -> UiButton:
+	var out := UiButton.new().named("Command zone · " + title, true)
+	out.symbol = "command"
+	out.modulate.a = 1.0 if id in _deck.commandZone else 0.45
+	out.pressed.connect(func() -> void:
+		if id in _deck.commandZone: _deck.commandZone.erase(id)
+		else: _deck.commandZone.append(id)
+		_changed())
+	return out
 
 func _more(title: String, step: int) -> void:
 	var button := UiButton.new().named(title)

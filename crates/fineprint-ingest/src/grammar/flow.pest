@@ -5,8 +5,8 @@
 instructions = { announced_action ~ ((". then, " | ". then " | ". " | ", then " | ", and " | " and ") ~ announced_action)* }
 // CR 601.2d. Targeted distributions must be visible at announcement,
 // including on the chosen mode. Do not bury them in runtime branches.
-announced_action = _{ distribution | clause }
-clause = _{ sacrifice_link | chain_copy | first_offer | player_offer | blink_optional | hand_outcome | hand_pair | optional_redraw | alternative_resolution | event_life_payment | mandatory_payment | mandatory_reflexive | optional_payment | optional_pair | optional | unless_payment | guarded | step_effect | declared_action }
+announced_action = _{ quantity_reveal | quantity_effect | quantity_energy | quantity_repeat | quantity_price | distribution | clause }
+clause = _{ extra_effect | sacrifice_link | chain_copy | first_offer | player_offer | bid | bid_unless | tally | blink_optional | hand_outcome | hand_pair | optional_redraw | alternative_resolution | event_life_payment | mandatory_payment | mandatory_reflexive | optional_payment | optional_pair | optional | unless_payment | guarded | step_effect | declared_action }
 // CR 608.2h, 701.21. A sacrifice effect is not a payment. Use its
 // own journaled departure even when another player chooses the object.
 // Sacrificing the source introduces no selected object. A later
@@ -24,10 +24,10 @@ departure_value = { ("that " | "the sacrificed ") ~ ("creature" | "artifact" | "
 // CR 115.1a, 608.2d. The word target changes the timing of the choice.
 declared_action = { (choose_word ~ (". " | ", then ") ~ consequence) | ("choose " ~ declared_subject ~ (". " | ", then " | ", and ") ~ declared_body) }
 declared_subject = { "target player" | "target opponent" | ("a player" | "an opponent") ~ " at random"? | ("target " | "a " | "an " | "another ") ~ filtered_group }
-declared_body = { basic_effect ~ ((", then " | " and ") ~ basic_effect)* }
+declared_body = { (damage_passage | basic_effect) ~ ((", then " | " and ") ~ basic_effect)* }
 // CR 701.30. "If you win" reads this encounter, not any earlier clash.
 // CR 701.38a–b. Both branches must refer to the options printed on this ballot.
-ballot_name = @{ ASCII_ALPHA{1,40} }
+ballot_name = @{ ASCII_ALPHA{1,40} ~ (" " ~ !(("or" | "gets" | "vote" | "votes") ~ !ASCII_ALPHA) ~ ASCII_ALPHA{1,20}){0,3} }
 vote_majority = { "if " ~ ballot_name ~ " gets more votes, " ~ consequence ~ ". if " ~ ballot_name ~ " gets more votes or the vote is tied, " ~ consequence }
 vote_per_label = { "for each " ~ ballot_name ~ " vote, " ~ consequence }
 vote_scaled = { basic_effect ~ " for each " ~ ballot_name ~ " vote" }
@@ -56,7 +56,7 @@ opponent_action = { "for each opponent, " ~
     (exile_duration | " to its owner's hand" | (" until end of turn" ~ (take_group ~ grants ~ " until end of turn")?))? }
 // CR 506.4. Both parts are one optional action when introduced by "you may".
 tap_withdraw = { ("untap " | "tap ") ~ subject ~ " and remove it from combat" }
-step_effect = _{ shared_x | tap_withdraw | movement_sequence | resolution_cast | opponent_action | trial_action | death_schedule | turn_schedule | vote_action | clash_action | control_series | &("scry x" | "surveil x") ~ computed | player_option | actor_steps | scheduled_action | blink | postponed_action | library_until | library_sequence | delayed_draw | delayed | hand_action | select_action | choose_counters | effect | library_action | search }
+step_effect = _{ damage_passage | copied_archive | extra_effect | shared_x | tap_withdraw | movement_sequence | typed_exile | resolution_cast | opponent_action | chance_action | trial_action | death_schedule | turn_schedule | vote_action | clash_action | control_series | &("scry x" | "surveil x") ~ computed | player_option | actor_steps | scheduled_action | blink | postponed_action | library_until | library_sequence | delayed_draw | delayed | hand_action | select_action | choose_counters | effect | library_action | search }
 // Postposed timing schedules only this action. A token pronoun must
 // directly follow its producer and names the tokens that were created.
 scheduled_action = { postponed_return
@@ -132,7 +132,7 @@ unless_payment = { single_action ~ " unless " ~ ("you " ~ resolution_payment | e
 external_payment = { (("its controller pays " | "that creature's controller pays " | "that permanent's controller pays " | "that player pays " | "they pay ") ~ (extra_life | !"{e}" ~ mana)) | "they " ~ (&("discard " ~ !("your hand" | "~")) ~ discard | &"sacrifice " ~ !("sacrifice ~") ~ sacrifice ~ " of their choice"?) }
 // The second branch replaces the first action. Keep it in the same
 // clause so that its antecedent and the announcement-time targets agree.
-runtime_test = _{ resolution_ordinal | x_threshold | spent_runtime | condition | named_condition }
+runtime_test = _{ resolution_ordinal | former_test | seat_test | x_threshold | spent_runtime | condition | past_condition | scaled_condition | named_condition }
 x_threshold = { "x is " ~ ("at least " ~ number | "less than " ~ number | "greater than " ~ number | number ~ (" or greater" | " or less" | " or more")?) }
 resolution_ordinal = {
       "this is the " ~ ordinal_position ~ " time this ability has resolved this turn"
@@ -158,7 +158,7 @@ replacement_damage = { ("~ deals " | "it deals " | "deal ") ~ (adjusted_amount |
 post_alternative = { ". " ~ &((!(" instead if " | ". ") ~ ANY)+ ~ " instead if ") ~ (replacement_reference | guarded_action) ~ " instead if " ~ runtime_test }
 post_damage = { ". " ~ replacement_damage ~ " if " ~ runtime_test }
 guarded = { "if " ~ runtime_test ~ ", " ~ "also "? ~ guarded_action ~ (". otherwise, " ~ guarded_action)?
-    | single_action ~ (post_damage | post_alternative | " unless " ~ (spent_test | inverted_condition) | (". " | ", then " | ". then " | " and ") ~ measured_follow | ". " ~ death_redirect | ". if " ~ runtime_test ~ ", " ~ (replacement_damage | "instead " ~ (replacement_reference | guarded_action) | (replacement_reference | guarded_action) ~ " instead") | " if " ~ runtime_test) }
+    | single_action ~ (post_damage | post_alternative | " unless " ~ (spent_test | inverted_condition) | (". " | ", then " | ". then " | " and ") ~ measured_follow | ". " ~ death_redirect | ". if " ~ runtime_test ~ ", " ~ (replacement_damage | "instead " ~ (replacement_reference | guarded_action) | (replacement_reference | guarded_action) ~ " instead") | " if " ~ runtime_test ~ (". otherwise, " ~ otherwise_action)?) }
 death_redirect = { "if " ~ ("that " ~ ("creature or luminary" | "creature" | "permanent") | "a " ~ ("creature" | "permanent") ~ " dealt damage this way") ~ " would die this turn, exile it instead" }
 // The consumer is scoped to the immediately preceding instruction.
 measured_redraw = { "draw that many cards" ~ (" plus " ~ number)? }

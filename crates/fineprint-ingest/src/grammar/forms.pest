@@ -20,7 +20,7 @@ declared_type_change = { ("becomes " | "become ") ~ "that type" ~ (" in addition
 temporary_form = { (spell_permanent | spell_target) ~ " " ~ (fixed_color | color_setting) ~ (" " ~ duration)? | type_declaration ~ (subject | target_controlled_change | creature_group) ~ " " ~ declared_type_change ~ (" " ~ duration)? | color_declaration? ~ ((duration ~ ", " ~ temporary_body) | (temporary_body ~ " " ~ duration)) ~ still_type? | ((subject | target_controlled_change | creature_group) ~ " " ~ (fixed_color | color_setting | type_setting | land_setting | become_form ~ still_type?)) }
 temporary_body = _{ (subject | target_controlled_change | creature_group) ~ other_than_source? ~ " " ~ form_clause ~ ((", and " | ", " | " and ") ~ form_clause)* }
 other_than_source = { " other than ~" }
-form_clause = _{ strip_abilities | forbid_keyword | strip_keyword | set_stats | single_stat | grants | temp_has | form_boost | fixed_color | color_setting | type_setting | land_setting | become_form | form_appearance }
+form_clause = _{ strip_abilities | forbid_keyword | strip_keyword | quantity_base | set_stats | single_stat | grants | temp_has | form_boost | fixed_color | color_setting | type_setting | land_setting | become_form | form_appearance }
 form_boost = { boost_clause }
 temp_has = { ("has " | "have ") ~ temp_granted ~ ((", and " | " and " | ", ") ~ temp_granted)* }
 still_type = { ". " ~ ("it's still " | "it is still " | "they're still ") ~ ("a land" | "an artifact" | "lands" | "artifacts" | "an enchantment") }
@@ -37,7 +37,7 @@ form_pt = { (integer | "x") ~ "/" ~ (integer | "x") }
 form_types = @{ form_word ~ (" " ~ form_word){0,5} }
 form_word = _{ !("with " | "until " | "in addition" | "for as long" | "and " | "that " | "that's " | "without " | "this ") ~ ("time keeper" | word) }
 form_grants = { temp_granted ~ ((", and " | " and " | ", ") ~ temp_granted)* }
-preserve_form = { " that's still a land" | " that is still a land" | " that are still lands" | " in addition to " ~ ("its" | "their") ~ " other " ~ ("colors and types" | "types and colors" | "types" | "colors") }
+preserve_form = { " that's still a land" | " that is still a land" | " that are still lands" | " that's still a luminary" | " in addition to " ~ ("its" | "their") ~ " other " ~ ("colors and types" | "types and colors" | "types" | "colors") }
 
 // CR 608.2d, 700.2. Shared targets belong to the surrounding ability.
 // Only the indicated characteristic, counter, or token varies.

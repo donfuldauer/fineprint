@@ -349,7 +349,7 @@ pub fn oracle_valid(kind: ChoiceKind, r: &ResolvedChoice, resp: &ChoiceResponse)
             ChoiceValue::Text(_) => false,
         },
         (
-            ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::Pile,
+            ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::CardType | ChoiceKind::Pile,
             R::SubmitChoiceValue { value },
         ) => match value {
             ChoiceValue::Text(s) => str_cands(r).contains(s),
@@ -436,7 +436,7 @@ pub fn oracle_count(kind: ChoiceKind, r: &ResolvedChoice) -> u64 {
                 (hi - r.min).saturating_add(1)
             }
         }
-        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::Pile => {
+        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::CardType | ChoiceKind::Pile => {
             str_cands(r).len() as u64
         }
         ChoiceKind::CardName => u64::MAX,
@@ -471,7 +471,7 @@ pub fn oracle_items(kind: ChoiceKind, r: &ResolvedChoice) -> Vec<ChoiceOption> {
         ChoiceKind::Number => (r.min..=r.max.min(i64::MAX as u64))
             .map(|v| ChoiceOption::Number(i64::try_from(v).expect("clamped to i64::MAX")))
             .collect(),
-        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::Pile => {
+        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::CardType | ChoiceKind::Pile => {
             str_cands(r).into_iter().map(ChoiceOption::Text).collect()
         }
         ChoiceKind::Player => player_cands(r)
@@ -499,9 +499,11 @@ pub fn expected_type(kind: ChoiceKind) -> ChoiceType {
     match kind {
         ChoiceKind::Objects => ChoiceType::SelectObjectsFromZone,
         ChoiceKind::Mode => ChoiceType::ChooseModes,
-        ChoiceKind::Number | ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::Pile => {
-            ChoiceType::ChooseOptionOrValue
-        }
+        ChoiceKind::Number
+        | ChoiceKind::Color
+        | ChoiceKind::CreatureType
+        | ChoiceKind::CardType
+        | ChoiceKind::Pile => ChoiceType::ChooseOptionOrValue,
         ChoiceKind::CardName => ChoiceType::ChooseCardName,
         ChoiceKind::Player => ChoiceType::ChoosePlayer,
         ChoiceKind::YesNo => ChoiceType::ChooseOptionalTrigger,
@@ -555,7 +557,7 @@ pub fn random_small(rng: &mut Pcg64Dxsm, kind: ChoiceKind) -> ResolvedChoice {
             let max = between(rng, min, min + 40);
             resolved(ResolvedCandidates::None, min, max)
         }
-        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::Pile => {
+        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::CardType | ChoiceKind::Pile => {
             let n = between(rng, 1, 10);
             let mut l = labels("value", n as usize);
             rng.shuffle(&mut l);
@@ -649,10 +651,12 @@ pub fn answer_from_items(
             ChoiceOption::Number(v) => num(v),
             other => panic!("NUMBER item {other:?}"),
         },
-        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::Pile => match pick(rng, &its) {
-            ChoiceOption::Text(s) => text(&s),
-            other => panic!("string item {other:?}"),
-        },
+        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::CardType | ChoiceKind::Pile => {
+            match pick(rng, &its) {
+                ChoiceOption::Text(s) => text(&s),
+                other => panic!("string item {other:?}"),
+            }
+        }
         ChoiceKind::Player => match pick(rng, &its) {
             ChoiceOption::Player(p) => ChoiceResponse::SubmitPlayer { player: p },
             other => panic!("PLAYER item {other:?}"),

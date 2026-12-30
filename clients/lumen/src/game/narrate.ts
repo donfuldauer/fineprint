@@ -4,8 +4,14 @@
 
 import type { CardView, DemoStackEntry, View } from "@fineprint/wasm";
 import type { DomainEvent } from "../host/protocol";
+import { UNKNOWN } from "./reading";
 
-export interface Line { text: string; seat: string | null }
+export interface Line {
+  text: string;
+  seat: string | null;
+  /** The result of chance or a vote, which the table itself does not show. */
+  loud?: true;
+}
 type Name = (id: string) => string;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -42,12 +48,31 @@ export function identify(events: DomainEvent[], before: View, after: View, stack
  */
 export class Sources {
   private readonly seen = new Map<string, CardView>();
+  /** Which ability a stack entry is, by the entry's id. */
+  private readonly abilities = new Map<string, string>();
+  /** The last ability this viewer started, until it shows up on the stack. */
+  private started: { source: string; ability: string } | null = null;
+
+  /** A card that was seen face up, also after it left. */
+  card(id: string) { return this.seen.get(id); }
+  /** Stable id of the ability behind a stack entry, when the viewer was told. */
+  ability(entry: string) { return this.abilities.get(entry); }
+  start(what: { source: string; ability: string } | null) { this.started = what; }
+  /** A card by its match id, such as a leader that dealt damage earlier. */
+  byCard(card: string) { return [...this.seen.values()].reverse().find((c) => c.cardId === card); }
 
   /** Shows abilities on the stack as the card they come from. Never guesses between two cards. */
   attribute(frame: { view: View; stack: DemoStackEntry[]; events: DomainEvent[] }, before: View | null, text: (c: CardView) => string) {
     const z = frame.view.zones;
     const note = (list: CardView[]) => { for (const c of list) if (c.cardDefId && !c.status?.faceDown) this.seen.set(c.objectId, c); };
     note([...z.battlefield, ...z.command, ...z.exile, ...z.stack, ...Object.values(z.graveyards).flat()]);
+    for (const e of frame.events)
+      if (e.type === "TriggerPutOnStackEvent" && e.stackObjectId && e.abilityId) this.abilities.set(String(e.stackObjectId), String(e.abilityId));
+    const top = frame.stack[0], { started } = this;
+    if (started && top?.kind === "activated" && top.source === started.source && z.stack[0]) {
+      this.abilities.set(z.stack[0].objectId, started.ability);
+      this.started = null;
+    }
     frame.stack.forEach((entry, i) => {
       const own = z.stack[i];
       if (entry.kind === "spell" || !own || own.cardDefId) return;
@@ -66,10 +91,25 @@ export class Sources {
   }
 }
 
+const ZONE: Record<string, string> = { GRAVEYARD: "graveyard", EXILE: "exile", HAND: "hand", LIBRARY: "library", BATTLEFIELD: "battlefield", COMMAND: "command zone" };
+const DESIGNATION: Record<string, string> = { monarch: "the crown of the monarch", initiative: "the initiative", citysBlessing: "the city's blessing" };
+/** Bookkeeping of the engine that tells a player nothing. */
+export const SILENT = ["skipUntap", "indirectPhasing"];
+const plain = (id: string) => id.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/_/g, " ");
+
 /** Turns the visible events of one frame into log lines. Hidden cards stay unnamed. */
 export function narrate(events: DomainEvent[], before: View, after: View, name: Name): Line[] {
   const lines: Line[] = [];
-  const say = (text: string, seat: string | null = null) => lines.push({ text, seat });
+  const say = (text: string, seat: string | null = null) =>
+    lines.push({ text: text.startsWith(UNKNOWN) ? text[0].toUpperCase() + text.slice(1) : text, seat });
+  const announce = (text: string, seat: string) => {
+    say(text, seat);
+    lines.at(-1)!.loud = true;
+  };
+  const holder = (h: unknown) => String((h as { id?: string | null } | null)?.id ?? "");
+  /** Nothing is told of an event whose card this viewer cannot name. */
+  const known = (id: unknown) => typeof id === "string" && id !== "" && name(id) !== UNKNOWN;
+  const hurt = new Set(events.filter((e) => e.type === "DamageDealtEvent").map((e) => holder(e.target) + "-" + Number(e.amount)));
   const owner = (id: string) =>
     [...before.zones.battlefield, ...before.zones.stack, ...after.zones.battlefield, ...after.zones.stack].find((c) => c.objectId === id)?.controllerId ?? null;
   for (const e of events) {
@@ -81,6 +121,8 @@ export function narrate(events: DomainEvent[], before: View, after: View, name: 
       case "ZoneChangedEvent": {
         const land = e.to === "BATTLEFIELD" && e.from !== "STACK" ? after.zones.battlefield.find((c) => c.objectId === id) : undefined;
         if (land?.evaluatedCharacteristics?.cardTypes.includes("LAND")) say(`${name(land.controllerId)} plays ${name(id)}.`, land.controllerId);
+        else if (known(id) && e.from !== "STACK" && ["GRAVEYARD", "EXILE"].includes(String(e.to)) || (known(id) && e.from === "BATTLEFIELD" && e.to === "HAND"))
+          say(`${name(id)} goes from the ${ZONE[String(e.from)] ?? plain(String(e.from))} to ${e.to === "EXILE" ? "exile" : "the " + ZONE[String(e.to)]}.`);
         break;
       }
       case "AttackDeclaredEvent": {
@@ -98,6 +140,86 @@ export function narrate(events: DomainEvent[], before: View, after: View, name: 
       case "TriggerPutOnStackEvent":
         if (e.sourceId) say(`${name(String(e.sourceId))} triggers.`, owner(String(e.sourceId)));
         break;
+      case "TriggerRemovedEvent":
+        if (known(e.sourceId)) say(`The ability of ${name(String(e.sourceId))} does nothing: ${
+          e.reason === "NO_LEGAL_TARGETS" ? "it has no legal target" : "its condition is no longer met"}.`, owner(String(e.sourceId)));
+        break;
+      case "AbilityActivatedEvent":
+        // Tapping for mana is not worth a line.
+        if (known(e.sourceId) && (after.zones.stack.length > before.zones.stack.length || events.some((x) => x.type === "StackResolvedEvent")))
+          say(`${name(String(e.playerId))} uses ${name(String(e.sourceId))}.`, String(e.playerId));
+        break;
+      case "StackResolvedEvent":
+        if (known(e.objectId)) say(`${name(id)} resolves.`, e.controllerId ? String(e.controllerId) : null);
+        break;
+      case "CostPaidEvent": {
+        const used = ((e.objectIds as string[] | undefined) ?? []).filter((x) => known(x) && x !== e.sourceId), hidden = Number(e.withheldObjectCount ?? 0);
+        const what = [...used.map(name), ...(hidden ? [hidden === 1 ? UNKNOWN : hidden + " cards you can't see"] : [])];
+        // Lands and creatures that only tapped for mana are left out.
+        if (what.length && (e.costKinds as string[] | undefined)?.some((k) => !/MANA|^TAP/.test(k))) say(`${name(String(e.playerId))} pays with ${what.join(", ")}.`, String(e.playerId));
+        break;
+      }
+      case "CountersChangedEvent": {
+        const to = holder(e.target), n = Number(e.delta);
+        if (n && known(to)) say(`${name(to)} ${n > 0 ? "gets" : "loses"} ${plural(Math.abs(n), "counter")}.`);
+        break;
+      }
+      case "LifeChangedEvent": {
+        const n = Number(e.delta), who = String(e.playerId);
+        if (n && !(n < 0 && hurt.has(who + "-" + -n))) say(`${name(who)} ${n > 0 ? "gains" : "loses"} ${Math.abs(n)} life.`, who);
+        break;
+      }
+      case "FaceDownRevealedEvent":
+      case "CardRevealedEvent":
+        if (known(e.objectId)) say(`${name(id)} is revealed.`);
+        break;
+      case "TransformEvent":
+        if (known(e.objectId)) say(`${name(id)} transforms.`, owner(id));
+        break;
+      case "MergeEvent":
+      case "MeldEvent":
+        if (known(e.resultId)) say(`Cards join into ${name(String(e.resultId))}.`, owner(String(e.resultId)));
+        break;
+      case "ControlChangedEvent":
+        if (known(e.objectId)) say(`${name(String(e.toPlayerId))} takes control of ${name(id)}.`, String(e.toPlayerId));
+        break;
+      case "AttachmentChangedEvent": {
+        const what = String(e.attachmentId ?? ""), to = holder(e.to);
+        if (known(what)) say(to ? `${name(what)} is attached to ${name(to)}.` : `${name(what)} is no longer attached.`, owner(what));
+        break;
+      }
+      case "DesignationChangedEvent": {
+        const who = holder(e.holder), key = String(e.designation ?? "");
+        if (!key || SILENT.includes(key) || !known(who)) break;
+        const what = DESIGNATION[key] ?? plain(key), off = e.value === null || e.value === false;
+        const n = typeof e.value === "boolean" || e.value === undefined || e.value === null ? "" : ` (${String(e.value)})`;
+        say(off ? `${name(who)} no longer has ${what}.` : `${name(who)} now has ${what}${n}.`);
+        break;
+      }
+      case "ShortcutAppliedEvent":
+        say(`The sequence that ${name(String(e.playerId))} proposed is played for ${plural(Number(e.iterations ?? 1), "step")}.`, String(e.playerId));
+        break;
+      case "DieRolledEvent": {
+        const natural = Number(e.natural ?? e.result), result = Number(e.result ?? natural);
+        announce(`${name(String(e.playerId))} rolls ${natural}${e.sides ? ` on a ${Number(e.sides)}-sided die` : ""}${result === natural ? "" : `, which counts as ${result}`}.`, String(e.playerId));
+        break;
+      }
+      case "CoinFlippedEvent":
+        announce(`${name(String(e.playerId))} flips a coin: ${e.heads ? "heads" : "tails"}${typeof e.won === "boolean" ? (e.won ? ", and wins the flip" : ", and loses the flip") : ""}.`, String(e.playerId));
+        break;
+      case "VoteCastEvent": {
+        const what = e.targetId ? name(String(e.targetId)) : e.label ? plain(String(e.label)) : "";
+        if (what) announce(`${name(String(e.playerId))} votes for ${what}.`, String(e.playerId));
+        break;
+      }
+      case "LookedAtCardsEvent": {
+        const zone = ZONE[String(e.zone)];
+        say(`${name(String(e.playerId))} looks at ${plural(Number(e.count ?? 1), "card")}${zone ? " in " + (zone === "exile" ? "exile" : "a " + zone) : ""}.`, String(e.playerId));
+        break;
+      }
+      case "EngineFaultEvent":
+        say(`The rules engine could not carry something out and went on (${plain(String(e.kind))}).`);
+        break;
       case "TokenCreatedEvent":
         say(`${name(id)} appears.`, owner(id));
         break;
@@ -105,7 +227,7 @@ export function narrate(events: DomainEvent[], before: View, after: View, name: 
         say(`${name(String(e.playerId))} draws ${plural(Number(e.count ?? 1), "card")}.`, String(e.playerId));
         break;
       case "PlayerLeftGameEvent":
-        say(`${name(String(e.playerId))} leaves the game.`);
+        say(`${name(String(e.playerId))} ${e.reason === "CONCEDED" ? "concedes and leaves" : e.reason === "TIMED_OUT" ? "ran out of time and leaves" : "leaves"} the game.`);
         break;
     }
   }

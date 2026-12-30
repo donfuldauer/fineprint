@@ -481,6 +481,35 @@ fn luminary_modifier(after: &str) -> bool {
     )
 }
 
+// A card or a beheld object is described by its subtype alone. The label is capitalized, so an
+// ordinary word never matches.
+fn luminary_noun(output: &str, after: &str) -> bool {
+    let card = after.strip_prefix(" card").is_some_and(|rest| {
+        !rest
+            .trim_start_matches('s')
+            .starts_with(char::is_alphanumeric)
+    });
+    let before = output
+        .strip_suffix(" a ")
+        .or_else(|| output.strip_suffix(" an "));
+    card || before.is_some_and(|text| text.ends_with("ehold"))
+}
+
+// CR 205.3i. These land subtypes are printed with a possessive one, as on the type line.
+fn land_possessive<'t>(term: &str, after: &'t str) -> Option<(&'static str, &'t str)> {
+    let rest = after
+        .strip_prefix("'s ")
+        .or_else(|| after.strip_prefix("’s "))
+        .filter(|_| term == "Urza")?;
+    ["Mine", "Power-Plant", "Tower"]
+        .iter()
+        .any(|kind| {
+            rest.strip_prefix(kind)
+                .is_some_and(|tail| !tail.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+        })
+        .then_some(("Inventor’s ", rest))
+}
+
 /// Normalize complete source terms without touching card names or words that
 /// merely contain the same letters. Punctuation and whitespace stay intact.
 pub(super) fn rules_text(text: &str, name: &str) -> String {
@@ -541,7 +570,14 @@ pub(super) fn rules_text(text: &str, name: &str) -> String {
             .strip_suffix("'s")
             .or_else(|| phrase.strip_suffix("’s"))
             .unwrap_or(phrase);
-        if luminary_modifier(&rest[base.len()..]) && beacon(base) != base {
+        if let Some((label, after)) = land_possessive(term, after) {
+            output.push_str(label);
+            rest = after;
+            continue;
+        }
+        let noun =
+            luminary_modifier(&rest[base.len()..]) || luminary_noun(&output, &rest[base.len()..]);
+        if noun && beacon(base) != base {
             output.push_str(beacon(base));
             rest = &rest[base.len()..];
             continue;
@@ -655,6 +691,27 @@ mod tests {
             let node = serde_json::to_value(&parsed.abilities[0][0].ast[0]).unwrap();
             assert_eq!(node["trigger"]["event"]["subject"]["ref"], "SELF");
             assert_eq!(node["effect"][0]["op"], "DRAW");
+        }
+    }
+
+    // REQ-ING-002: a subtype that stands for a card, a beheld object or a land kind is translated.
+    #[test]
+    fn req_ing_002_nouns_and_possessives_use_the_shared_labels() {
+        for (source, target) in [
+            ("Reveal an Ajani card.", "Reveal an Beacon001 card."),
+            ("You may behold an Ajani.", "You may behold an Beacon001."),
+            ("Urza's Minefield", "Urza's Minefield"),
+            ("Ajani cardinal", "Ajani cardinal"),
+            ("You see an Ajani.", "You see an Ajani."),
+        ] {
+            assert_eq!(super::rules_text(source, "Quartz"), target);
+        }
+        // The three land subtypes that follow the possessive one (CR 205.3i).
+        for kind in ["Mine", "Power-Plant", "Tower"] {
+            assert_eq!(
+                super::rules_text(&format!("If you control an Urza's {kind}"), "Quartz"),
+                format!("If you control an Inventor’s {kind}")
+            );
         }
     }
 

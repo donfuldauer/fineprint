@@ -86,6 +86,7 @@ impl<H: Host> Ahead<H> {
                 | Request::Preferences(_)
                 | Request::Valid { .. }
                 | Request::InspectDeck { .. }
+                | Request::Replay
         ) {
             // This request moves the match itself. A moment planned before it would repeat an old one.
             self.planned = false;

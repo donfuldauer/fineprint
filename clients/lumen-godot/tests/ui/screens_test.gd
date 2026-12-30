@@ -117,6 +117,12 @@ func _menus() -> void:
 	await settle()
 	check("windowed", not _got.is_empty() and (_got[-1] as UiTypes.Settings).display == "window", _got)
 	check("sizes of a window", "Native" not in resolution.texts, resolution.texts)
+	# The stops that are off at first.
+	for pair: Array in [["OrderGraveyard", "order_graveyard"], ["StopOwnSpell", "stop_own_spell"], ["StopEndStep", "stop_end_step"]]:
+		check("off at first " + pair[1], menus.state.settings.get(pair[1]) == false)
+		_got.clear()
+		(menus.find_child(pair[0], true, false) as BaseButton).button_pressed = true
+		check("toggle " + pair[1], not _got.is_empty() and (_got[-1] as UiTypes.Settings).get(pair[1]) == true, _got)
 	await key(KEY_ESCAPE)
 	check("escape", menus.screen == "home")
 	menus.exit_requested.connect(func() -> void: _got.append("exit"))
@@ -259,6 +265,21 @@ func _hud() -> void:
 	state.seats[1].life -= 5
 	hud.update_state(state)
 	check("life in place", (foe.get_node(^"%LifeText") as Label).text == str(state.seats[1].life))
+	# REQ-CORE-004. The replay holds every hidden card, so only the end of the match offers it.
+	hud.replay_requested.connect(func() -> void: _got.append("replay"))
+	hud.open_menu()
+	await settle()
+	check("no replay during a match", not UiKit.buttons(hud).any(func(b: BaseButton) -> bool: return b is Button and (b as Button).text == "Save replay"))
+	await key(KEY_ESCAPE)
+	var result := UiTypes.GameOver.new()
+	result.title = "Victory"
+	hud.game_over(result)
+	await settle()
+	_got.clear()
+	for b in UiKit.buttons(hud): if b is Button and (b as Button).text == "Save replay": b.pressed.emit()
+	check("replay after a match", _got == ["replay"], _got)
+	hud.game_over(null)
+	await settle()
 	# The match menu, and the question before conceding.
 	_got.clear()
 	hud.open_menu()

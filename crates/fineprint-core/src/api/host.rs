@@ -30,9 +30,12 @@ use fineprint_dsl::vocab::RulesVocabulary;
 mod ability_copies;
 mod action_native;
 mod activated_keywords;
+mod announced;
 pub(crate) use activated_keywords::names_activated_keyword;
 pub(crate) use inline_tokens::check_inline_tokens;
-pub(crate) use keyword_grants::unplayable_keyword;
+pub(crate) use keyword_grants::{conditional_ability, unplayable_keyword};
+pub(crate) use payments::check_cost_sizes;
+pub(crate) use silent_shapes::check_mode_counts;
 mod awaken;
 mod carnival;
 mod casual;
@@ -41,22 +44,31 @@ mod checkpoint_tests;
 mod combat;
 mod companion;
 mod cycling;
+mod damage_rules;
 mod digital;
 mod leader;
 mod subgame;
 mod variants;
 pub(super) use leader::Command;
+mod become_copy;
+mod entry_ban;
+mod extra_turns;
 mod layouts;
 mod loop_growth;
 mod loop_reads;
 mod loop_state;
+mod loyalty_window;
+mod melding;
 mod multiplayer;
+mod opening;
+mod outside;
 pub(crate) use layouts::room_base;
 pub(crate) use undefined_x_limits::check_chosen_x;
 #[path = "../turn/control_host.rs"]
 mod control_host;
 mod designation;
 mod environment;
+mod event_clauses;
 mod fixed_refs;
 mod flow;
 #[cfg(test)]
@@ -82,6 +94,7 @@ mod rules_tests;
 mod sagas;
 mod sandbox;
 mod sba_facts;
+mod silent_shapes;
 pub(crate) mod smoke;
 mod specials;
 mod spell_keywords;
@@ -90,11 +103,14 @@ mod state;
 mod stickers;
 mod symbols;
 mod tokens;
+mod top_reveals;
 mod trigger_keywords;
 mod triggers;
 mod undefined_x;
 mod undefined_x_limits;
+pub(in crate::api) mod veil;
 mod work_limits;
+
 use super::types::{GameOver, GameOverReason};
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};
 use crate::events::{
@@ -122,6 +138,7 @@ use crate::turn::{
 use crate::txn::Transactional;
 use crate::view::OmniscientEvent as Domain;
 use crate::zones::{MoveRequest, Position, ZoneId, ZoneKind, Zones};
+pub(in crate::api) use play::Deals;
 use play::Play;
 use work_limits::fault_in;
 pub(in crate::api) use work_limits::goes_on;
@@ -905,56 +922,9 @@ impl Transactional for World {
     }
 
     fn carry_durable(mut restored: Self, before: &Self, after: &Self) -> Self {
-        // CR 734.1. Carry only the committed activation into the restored
+        // CR 734.1. Carry only the committed payment into the restored
         // world, independent of reversible payments made before it.
-        use crate::casting::PayState;
-        // The spell was on the stack meanwhile, not on top of the library it was cast from:
-        // nothing the activation does may find it there.
-        let cast = restored.zones.players().into_iter().find_map(|p| {
-            let top = *restored.library(p).first()?;
-            let card = restored.zones.object(top)?.card;
-            let now = before.zones.object(before.zones.object_of_card(card)?)?;
-            if now.zone != ZoneId::Stack {
-                return None;
-            }
-            let record = restored.zones.set_aside(top)?;
-            Some((record, p, restored.library_state(p)))
-        });
-        for ((id, name), uses) in &after.play.used_game {
-            if before
-                .play
-                .used_game
-                .get(&(*id, name.clone()))
-                .copied()
-                .unwrap_or_default()
-                < *uses
-                && let Some(perm) = before.permanents.get(*id)
-                && restored
-                    .activate_mana_ability(
-                        perm.controller(),
-                        *id,
-                        &restored.ability_with_uses(*id, name).0,
-                    )
-                    .is_err()
-            {
-                restored.play.error = Some(failure(
-                    "durable mana activation could not be restored".into(),
-                ));
-            }
-        }
-        if let Some((record, p, unchanged)) = cast {
-            let changed = restored.library_state(p) != unchanged;
-            restored.zones.put_back(record);
-            // The card shifted every position that was learned without it.
-            if changed
-                && let Err(e) = restored
-                    .play
-                    .knowledge
-                    .on_library_changed(&restored.zones, p)
-            {
-                restored.play.error = Some(failure(format!("reversed cast: {e:?}")));
-            }
-        }
+        restored.carry_payment(before, after);
         restored
     }
 }
@@ -1004,7 +974,7 @@ impl GameStartHost for World {
                 "the new library order is not a permutation".to_owned(),
             ));
         }
-        for object in order {
+        for object in self.deal_again(player, order) {
             let request = MoveRequest {
                 position: Position::Bottom,
                 ..MoveRequest::new(ZoneKind::Library)
@@ -1577,6 +1547,7 @@ impl TurnHost for World {
         self.play.attacked.clear();
         self.play.combat_declarations.clear();
         self.play.loyalty.clear();
+        self.play.loyalty_again.clear();
         // CR 302.6, 500.1. Advance the shared turn clock once before
         // recording each member's control cutoff and expiring effects.
         self.execute_one(GameEvent::TurnBegins { player: active })?;
@@ -1781,12 +1752,14 @@ impl TurnHost for World {
         if self.game_over.is_some() || self.has_lost(player) {
             return Ok(());
         }
-        crate::effects::EffectHost::emit(
-            self,
-            choices,
-            EventBatch::from_events(vec![GameEvent::Draw { player }]),
-        )
-        .map(|_| ())
+        for _ in 0..self.whole_draw(player, 1) {
+            crate::effects::EffectHost::emit(
+                self,
+                choices,
+                EventBatch::from_events(vec![GameEvent::Draw { player }]),
+            )?;
+        }
+        Ok(())
     }
 
     fn hand(&self, player: PlayerId) -> Vec<ObjectId> {
@@ -1999,6 +1972,7 @@ fn take_turn(
             false,
             choices,
             &mut dropped,
+            &|p| view.skips_extra_turns(p),
         )?
     };
     for player in dropped {
@@ -2013,6 +1987,7 @@ fn take_turn(
         w.check_game_over();
         return Ok(());
     };
+    w.note_extra_turn(&planned);
     let mut turn_state = std::mem::take(&mut w.turn_state);
     let result = run_planned_turn(
         w,
@@ -2134,6 +2109,9 @@ mod lead_tests;
 mod symbols_tests;
 
 #[cfg(test)]
+mod event_clauses_tests;
+
+#[cfg(test)]
 mod interaction_tests;
 
 #[cfg(test)]
@@ -2156,6 +2134,8 @@ mod casting_leads_tests;
 #[cfg(test)]
 mod cost_default_tests;
 #[cfg(test)]
+mod cost_work_tests;
+#[cfg(test)]
 mod definition_tests;
 #[cfg(test)]
 mod growing_loops_tests;
@@ -2165,6 +2145,8 @@ mod injected_rules_tests;
 mod inline_tokens_tests;
 #[cfg(test)]
 mod limited_uses_tests;
+#[cfg(test)]
+mod rules_turn_tests;
 #[cfg(test)]
 mod short_forms_tests;
 #[cfg(test)]

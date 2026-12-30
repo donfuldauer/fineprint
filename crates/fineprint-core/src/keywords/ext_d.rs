@@ -1906,9 +1906,12 @@ const LIVING_METAL: KeywordMacro = KeywordMacro {
 /// CR 702.161a: "During your turn, this permanent is an artifact creature in addition to its
 /// other types" (layer 4, CR 613.1d).
 fn expand_living_metal(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
-    let your_turn = self_has(PredicateAST::ControlledBy {
-        player: PlayerSelectorAST::Ref(ReferenceAST::ActivePlayer),
-    });
+    // A fact about the turn is settled before layer 4, whatever the effect changes.
+    let your_turn = compare(
+        Cmp::Eq,
+        ValueExpressionAST::Memory("turn.controllerActive".into()),
+        literal(1),
+    );
     Ok(expansion(vec![static_one(
         with_condition(a.base(0), your_turn),
         char_effect(

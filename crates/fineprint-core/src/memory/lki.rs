@@ -77,6 +77,8 @@ pub struct LkiRecord {
     memory: Memory,
 }
 
+crate::rename::rename_ids!(LkiRecord { object, card, attached_here, permanent, memory } keep { owner, controller, zone, face_down, characteristics, counters });
+
 impl LkiRecord {
     /// The id the object had in the zone it left (CR 400.7).
     #[must_use]
@@ -231,6 +233,8 @@ pub struct LkiStore {
     records: Arc<BTreeMap<ObjectId, Arc<LkiRecord>>>,
 }
 
+crate::rename::rename_ids!(LkiStore { records } keep {});
+
 impl LkiStore {
     /// An empty store.
     #[must_use]
@@ -260,6 +264,14 @@ impl LkiStore {
     #[must_use]
     pub fn ids(&self) -> Vec<ObjectId> {
         self.records.keys().copied().collect()
+    }
+
+    /// Replaces the value of a choice that `id` had made in secret, for a determinized fork
+    /// (REQ-API-004). Copy-on-write, as [`LkiStore::retain`].
+    pub(crate) fn resample_private(&mut self, id: ObjectId, key: &str, value: &super::ChoiceValue) {
+        if let Some(record) = Arc::make_mut(&mut self.records).get_mut(&id) {
+            Arc::make_mut(record).memory.resample_private(key, value);
+        }
     }
 
     /// Keeps only the records for which `keep` returns true; copy-on-write (clones of the store are

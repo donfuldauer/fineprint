@@ -9,6 +9,11 @@ use fineprint_bindings::Engine;
 use serde_json::{Value, json};
 use std::io::Write;
 
+/// The stack of the C caller on Windows too (`/STACK` in the `c-abi` job). An unoptimised build
+/// moves whole matches through its frames: `forkMatch` needs over 1 MiB, which is all that the
+/// main thread has on Windows. Nothing recurses there: a few large frames are the whole need.
+const STACK: usize = 16 << 20;
+
 struct Transcript {
     file: std::fs::File,
     engine: Engine,
@@ -29,6 +34,17 @@ impl Transcript {
 
 fn main() {
     let path = std::env::args_os().nth(1).expect("transcript output path");
+    let run = std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || generate(path))
+        .expect("transcript thread");
+    // The thread has already reported its panic.
+    if run.join().is_err() {
+        std::process::exit(1);
+    }
+}
+
+fn generate(path: std::ffi::OsString) {
     let mut t = Transcript {
         file: std::fs::File::create(path).unwrap(),
         engine: Engine::new(),

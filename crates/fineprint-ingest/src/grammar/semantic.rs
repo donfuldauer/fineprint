@@ -25,6 +25,17 @@ use serde_json::{Value, json};
 #[grammar = "grammar/static.pest"]
 #[grammar = "grammar/replacement.pest"]
 #[grammar = "grammar/modal.pest"]
+#[grammar = "grammar/clauses.pest"]
+#[grammar = "grammar/compound.pest"]
+#[grammar = "grammar/extras.pest"]
+#[grammar = "grammar/wider.pest"]
+#[grammar = "grammar/chance.pest"]
+#[grammar = "grammar/copies.pest"]
+#[grammar = "grammar/library_forms.pest"]
+#[grammar = "grammar/quantity_forms.pest"]
+#[grammar = "grammar/trigger_forms.pest"]
+#[grammar = "grammar/group_forms.pest"]
+#[grammar = "grammar/joined_forms.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -99,6 +110,8 @@ pub(super) struct Targets {
     pub(super) spell: bool,
     pub(super) event: bool,
     pub(super) event_self: bool,
+    /// The trigger event is the casting of the source itself.
+    pub(super) source_cast: bool,
     pub(super) trial_value: bool,
     pub(super) departure: bool,
     pub(super) event_dies: bool,
@@ -117,6 +130,47 @@ pub(super) struct Targets {
     pub(super) recent_player: Option<usize>,
     pub(super) recent_moved: bool,
     pub(super) observed_card: Option<Value>,
+    /// Facts that a later condition reads and that have to be taken before an instruction.
+    pub(super) earlier: Vec<super::group_forms::Earlier>,
+}
+
+/// CR 608.2c. "[A], then [B]. If [condition], instead [A'], then [B']": the alternative that repeats
+/// an earlier action of the sentence stands for the sentence from that action on, not for its last
+/// action alone. The last step of `effect` is the branch, and the sentence begins at `from`. An
+/// alternative that repeats only some of the actions replaces all of them if the word stands before
+/// it ("instead draw three cards"). At its end the word could mean either, so it isn't read.
+fn replace_sentence(effect: &mut Vec<Value>, from: usize, leading: bool) -> Option<()> {
+    let ops = |steps: &[Value]| -> Vec<String> {
+        steps.iter().map(|step| step["op"].to_string()).collect()
+    };
+    let last = effect.len().checked_sub(1)?;
+    let branch = &effect[last];
+    let (Some(then), Some(otherwise)) = (branch["then"].as_array(), branch["else"].as_array())
+    else {
+        return Some(());
+    };
+    let first = then.first()?["op"].to_string();
+    let Some(at) = ops(effect.get(from..last)?)
+        .iter()
+        .position(|op| *op == first)
+    else {
+        return Some(());
+    };
+    let mut repeated = ops(then);
+    let at = from + at;
+    for op in ops(&effect[at..last]).into_iter().chain(ops(otherwise)) {
+        match repeated.iter().position(|other| *other == op) {
+            Some(found) => drop(repeated.remove(found)),
+            None if leading => {}
+            None => return None,
+        }
+    }
+    let mut branch = effect.pop()?;
+    let mut replaced = effect.split_off(at);
+    replaced.append(branch["else"].as_array_mut()?);
+    branch["else"] = json!(replaced);
+    effect.push(branch);
+    Some(())
 }
 
 impl Targets {
@@ -239,6 +293,10 @@ impl Targets {
         pair: Pair<'_, Rule>,
     ) -> Option<Value> {
         let rule = pair.as_rule();
+        if super::clauses::is_effect(rule) {
+            let body = self.extra_effect(vocab, pair)?;
+            return Some(json!({"op":"REPEAT","times":{"LITERAL":1},"body":body}));
+        }
         if rule == Rule::group_selection {
             return super::selection::gather(pair);
         }
@@ -417,7 +475,11 @@ impl Targets {
                             AbilityAST::Static(s)
                                 if s.base.condition.is_none()
                                     && s.effects.iter().all(|e| {
+                                        // CR 114.4, 402.2. The hand size rule reads statics of
+                                        // every zone in which they function.
                                         matches!(e, fineprint_dsl::ability::StaticEffect::Char(_))
+                                            || matches!(e, fineprint_dsl::ability::StaticEffect::Rule(r)
+                                                if r.kind == fineprint_dsl::ability::RuleKind::MaxHandSize)
                                     }) =>
                             {
                                 &mut s.base
@@ -861,7 +923,9 @@ impl Targets {
                     Some(amount) => {
                         let selection = super::selection::live_filter(
                             parts.next()?.as_str(),
-                            amount.as_str() == "another " || amount.as_str().ends_with("other "),
+                            amount.as_str() == "another "
+                                || amount.as_str().ends_with("other ")
+                                || source.contains(" other than ~"),
                         )?;
                         count = match amount.as_rule() {
                             Rule::sacrifice_subset if !by_player => {
@@ -1056,6 +1120,29 @@ pub(super) fn compile(
     text: &str,
     printed: (Option<&str>, Option<&str>),
 ) -> Option<AbilityAST> {
+    let read = |text: &str| {
+        compile_once(vocab, id, span, anchor, text, printed)
+            .and_then(|ability| super::quantity_forms::settle_later(text, ability))
+            .filter(|ability| super::group_forms::tallies_settled(text, ability))
+    };
+    read(text)
+        .or_else(|| super::reword::second_reading(text, read))
+        .or_else(|| super::damage_forms::mark(text).and_then(|text| read(&text)))
+        .or_else(|| super::damage_forms::printed(vocab, id, span, anchor, text))
+        .or_else(|| super::quantity_forms::other_reading(text, read))
+}
+
+fn compile_once(
+    vocab: &RulesVocabulary,
+    id: &str,
+    span: (u32, u32),
+    anchor: Option<&str>,
+    text: &str,
+    printed: (Option<&str>, Option<&str>),
+) -> Option<AbilityAST> {
+    if !super::trigger_forms::permits(text) || !super::quantity_forms::permits(text) {
+        return None;
+    }
     if anchor.is_none() && matches!(text, "double team" | "double team.") {
         return super::digital::double_team(id, span);
     }
@@ -1181,6 +1268,8 @@ pub(super) fn compile(
             targets.event = true;
             targets.event_self = targets.immediate_subject
                 && (prepared_check || envelope["trigger"]["event"]["subject"]["ref"] == "SELF");
+            targets.source_cast = envelope["trigger"]["event"]["kind"] == "CAST"
+                && envelope["trigger"]["event"]["subject"]["ref"] == "SELF";
             targets.event_dies = envelope["trigger"]["event"]["kind"] == "DIES"
                 && envelope["trigger"]["event"]["batch"] != "ONE_OR_MORE";
             targets.departure = matches!(
@@ -1219,6 +1308,10 @@ pub(super) fn compile(
                         || item["cost"] == "EXILE_FROM_ZONE" && item["zone"] == "BATTLEFIELD")
             })
         });
+    let whole = body
+        .as_str()
+        .contains(", then meld them into ")
+        .then(|| body.clone());
     let effect = if body.as_rule() == Rule::cast_entry {
         vec![super::trigger::cast_entry(body, &mut envelope)?]
     } else if body.as_rule() == Rule::reversible_form {
@@ -1242,6 +1335,19 @@ pub(super) fn compile(
         envelope["targets"] = Value::Array(targets.slots);
     }
     envelope["effect"] = Value::Array(effect);
+    if let Some(whole) = whole {
+        super::wider::lift_meld_test(&whole, &mut envelope)?;
+    }
+    // CR 605.1a. A loyalty ability or one with a target that adds mana uses the stack.
+    if envelope["kind"] == "ACTIVATED"
+        && envelope["isManaAbility"].is_null()
+        && (envelope["isLoyalty"] == true || envelope.get("targets").is_some())
+        && envelope["effect"]
+            .to_string()
+            .contains("\"native.mana.add\"")
+    {
+        envelope["isManaAbility"] = json!(false);
+    }
     super::trigger::bind_resolution_ordinal(&mut envelope, text, id)?;
     super::trigger::finish(&mut envelope, text)?;
     let result = serde_json::from_value(envelope).ok()?;
@@ -1262,11 +1368,21 @@ impl Targets {
         body: Pair<'_, Rule>,
     ) -> Option<Vec<Value>> {
         let mut effect = Vec::new();
+        let written = (body.as_str(), body.as_span().start());
+        // The first step of the current sentence, and where the last clause ended.
+        let mut sentence = (0, written.1);
         let mut clauses = body.into_inner().peekable();
         while let Some(pair) = clauses.next() {
             let start = self.slots.len();
             let before = effect.len();
             let offset = pair.as_span().start();
+            let between = sentence.1.checked_sub(written.1)..offset.checked_sub(written.1);
+            if let (Some(from), Some(to)) = (between.start, between.end)
+                && written.0.get(from..to).is_some_and(|gap| gap.contains('.'))
+            {
+                sentence.0 = before;
+            }
+            sentence.1 = pair.as_span().end();
             let clause_kind = if pair.as_rule() == Rule::computed {
                 pair.clone().into_inner().next()?.as_rule()
             } else {
@@ -1277,8 +1393,20 @@ impl Targets {
                 return None;
             }
             match pair.as_rule() {
+                Rule::quantity_reveal => effect.push(self.counted_reveal(vocab, pair)?),
+                Rule::quantity_energy | Rule::quantity_repeat | Rule::quantity_price => {
+                    effect.extend(self.scaled_action(vocab, pair)?);
+                }
+                Rule::quantity_effect => effect.extend(self.defined_quantity(vocab, pair)?),
+                Rule::untaken => self.untaken(vocab, &pair, &mut effect)?,
+                rule if super::clauses::is_effect(rule) => {
+                    effect.extend(self.extra_effect(vocab, pair)?);
+                }
                 Rule::sacrifice_link => effect.push(self.sacrifice_link(vocab, pair)?),
                 Rule::chain_copy => effect.extend(self.chain_copy(vocab, pair)?),
+                Rule::tally => effect.extend(self.tally(vocab, pair)?),
+                Rule::bid => effect.extend(self.bid(vocab, pair)?),
+                Rule::bid_unless => effect.extend(self.bid_unless(vocab, pair)?),
                 Rule::first_offer => effect.push(self.first_offer(vocab, pair)?),
                 Rule::player_offer => effect.push(self.player_offer(vocab, pair)?),
                 Rule::optional
@@ -1291,7 +1419,18 @@ impl Targets {
                 | Rule::mandatory_reflexive
                 | Rule::unless_payment
                 | Rule::guarded => {
-                    effect.push(self.branch(vocab, pair)?);
+                    let replaces = pair.as_rule() == Rule::guarded && text.contains("instead");
+                    let leading = text.contains(", instead ");
+                    let step = self.branch(vocab, pair)?;
+                    if replaces && !self.earlier.is_empty() {
+                        return None;
+                    }
+                    let end = effect.len();
+                    effect.push(step);
+                    self.settle_earlier(&mut effect, end)?;
+                    if replaces {
+                        replace_sentence(&mut effect, sentence.0, leading)?;
+                    }
                 }
                 Rule::pump_deals => {
                     // CR 608.2c. Use the original subject even if the
@@ -1339,6 +1478,10 @@ impl Targets {
                 Rule::declared_action => effect.extend(self.declared_action(vocab, pair)?),
                 Rule::opponent_action => effect.extend(self.opponent_action(vocab, pair)?),
                 Rule::trial_action => effect.push(self.trial(vocab, pair)?),
+                Rule::damage_passage => effect.extend(self.damage_rule(vocab, pair.as_str())?),
+                Rule::copied_archive => effect.extend(self.copied_archive(pair)?),
+                Rule::typed_exile => effect.push(self.typed_exile(vocab, pair)?),
+                Rule::chance_action => effect.extend(self.chance(vocab, pair.as_str())?),
                 Rule::scheduled_action => effect.extend(self.scheduled(vocab, pair)?),
                 Rule::postponed_action => effect.push(self.postponed(vocab, pair)?),
                 Rule::actor_steps => effect.extend(self.actor_steps(pair)?),

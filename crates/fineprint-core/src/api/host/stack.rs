@@ -20,8 +20,12 @@ pub(super) struct StormSnapshot {
     back: bool,
     mode: Option<String>,
     memory: Option<crate::memory::Memory>,
+    announced: Option<crate::view::Announcement>,
     awaken: Option<String>,
+    sneak: Option<Option<crate::permanent::AttackTarget>>,
 }
+
+crate::rename::rename_ids!(StormSnapshot { entry, target_controllers, proposal, card, memory, announced, sneak } keep { slots, back, mode, awaken });
 
 impl World {
     pub(super) fn has_storm_trigger(&self, source: ObjectId) -> bool {
@@ -56,8 +60,10 @@ impl World {
             card: record.card,
             back: self.play.back_faces.contains(&id),
             mode: self.play.cost_layers.get(&id).map(|(mode, _)| mode.clone()),
+            announced: self.play.announced.get(&id).cloned(),
             memory: self.memories.get(id).cloned(),
             awaken: self.play.awaken.get(&id).cloned(),
+            sneak: self.play.sneak.get(&id).copied(),
         })
     }
 
@@ -168,7 +174,15 @@ impl CopyState for World {
                 } else {
                     vec![]
                 };
-                let (min, max) = s.bounds(ctx.x);
+                let (min, mut max) = self.slot_bounds(&ctx, s);
+                if matches!(
+                    &s.x_bound,
+                    Some(fineprint_dsl::ability::XBound::UpToValue(_))
+                ) {
+                    // CR 707.2. The number of targets was settled with the original.
+                    let chosen = entry.targets.iter().filter(|t| t.slot == s.slot).count();
+                    max = max.max(u32::try_from(chosen).unwrap_or(u32::MAX));
+                }
                 TargetSlotSpec {
                     distinct_groups: s.distinct_groups(),
                     constraint: self.slot_constraint(
@@ -356,6 +370,21 @@ impl World {
             self.play.awaken.insert(id, chosen);
         }
         self.play.links.entry_copied(original, id);
+        // CR 707.10. What the creature returned to pay the original's cost was attacking.
+        let sneak = self.play.sneak.get(&original).copied();
+        if let Some(target) = sneak.or_else(|| self.storm_snapshot(original).and_then(|s| s.sneak))
+        {
+            self.play.sneak.insert(id, target);
+        }
+        // CR 707.10. The copy has the modes of the original. Who may know them stays the same:
+        // its new controller may not know the source.
+        let announced = self.play.announced.get(&original).cloned();
+        if let Some(announced) = announced.or_else(|| {
+            self.storm_snapshot(original)
+                .and_then(|s| s.announced.clone())
+        }) {
+            self.play.announced.insert(id, announced);
+        }
         entry.targets.clear();
         entry.id = id;
         entry.controller = p;
@@ -1111,6 +1140,23 @@ impl World {
                 .as_bool()
                 .ok_or_else(|| broken("expected optional boolean"))?,
         };
+        // CR 608.2h. "Any number of the copies" is one offer over all of them.
+        let offer: Option<fineprint_dsl::effect::CastOffer> = call
+            .params
+            .get("offer")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()
+            .map_err(broken)?;
+        let max_mana_value: Option<fineprint_dsl::expr::ValueExpressionAST> = call
+            .params
+            .get("maxManaValue")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()
+            .map_err(broken)?;
+        if max_mana_value.is_some() && offer.is_none() {
+            return Err(broken("a total mana value without an offer"));
+        }
+        let mut copies = Vec::new();
         let originals = match self.encoded_card(call) {
             Some(card) => vec![card],
             None => {
@@ -1140,6 +1186,10 @@ impl World {
                 .with_context(|ec| ec.create_card_copy(card, call.controller, zone, None))
                 .map_err(|e| failure(e.to_string()))?;
             self.note_double_faced_copy(card);
+            if offer.is_some() {
+                copies.push(copy);
+                continue;
+            }
             if optional {
                 // CR 707.12, 608.2d, 704.5e. The copy exists before the
                 // decision. If not cast, it lasts until the next SBA.
@@ -1163,6 +1213,23 @@ impl World {
                 }
             }
             self.cast_nested(choices, call.controller, copy, free.then(Vec::new))?;
+        }
+        if offer.is_some() {
+            // CR 707.12, 704.5e. Every copy exists before the first cast. One that is not cast
+            // lasts until the next SBA.
+            let cast = Instruction::CastFrom {
+                max_spells: None,
+                max_mana_value,
+                offer,
+                spell_filter: None,
+                objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
+                without_paying: Some(free),
+                alt_cost: None,
+                transformed: None,
+                exile_on_graveyard: None,
+                spend_as: None,
+            };
+            self.offer_casts(choices, &ctx, &cast, copies)?;
         }
         Ok(crate::native::NativeOutput::default())
     }

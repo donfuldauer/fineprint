@@ -8,6 +8,7 @@ mod land_mana;
 use crate::choice::Decided;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::payments::CostFault;
 use super::*;
 use crate::actions::{
     AbilityCandidate, ActionHost, CastCandidate, LandCandidate, SpecialCandidate, TimingContext,
@@ -70,6 +71,8 @@ pub(in crate::api) enum NoMana<'a> {
     Cost(Option<&'a CostAST>),
     Target,
     Mode,
+    /// It functions where no mana ability is offered.
+    Zone,
     /// The instruction that is the problem, if there is one, and what is wrong.
     Output(Option<&'a fineprint_dsl::effect::Instruction>, &'static str),
 }
@@ -85,6 +88,7 @@ impl NoMana<'_> {
             NoMana::Cost(None) => "can't have this combination of costs".into(),
             NoMana::Target => "can't have a target".into(),
             NoMana::Mode => "can't have a mode".into(),
+            NoMana::Zone => "can't function in this zone".into(),
             NoMana::Output(None, why) => format!("can't run: its output {why}"),
             NoMana::Output(Some(Instruction::NativeEffect(n)), why) => {
                 let key = n.registry_key();
@@ -214,10 +218,27 @@ pub(in crate::api) struct Unfinished {
     pub(in crate::api) zones: Zones,
     pub(in crate::api) permanents: Permanents,
     pub(in crate::api) knowledge: crate::knowledge::Knowledge,
+    pub(in crate::api) defs: Arc<BTreeMap<CardId, CardDefinitionDSL>>,
+    pub(in crate::api) restarts: u64,
+}
+
+/// The opening hands that a player of a determinized fork has seen since the game was restarted
+/// in the open action, for the fork to deal them again (REQ-API-004, CR 728.2): per player the
+/// definitions of each hand, oldest first, in the order the cards were drawn.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::api) struct Deals {
+    pub(in crate::api) hands: BTreeMap<PlayerId, std::collections::VecDeque<Vec<String>>>,
+    /// Whether the restart has happened, so that the next shuffles are those of the new game.
+    pub(in crate::api) restarted: bool,
 }
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    /// How often this game was restarted (CR 728.1). Every card has a new id since the last one.
+    /// Never encoded or hashed.
+    pub(in crate::api) restarts: u64,
+    /// Set only where a determinized fork begins. In its key, never in the state hash.
+    pub(in crate::api) deals: Deals,
     pub(super) child_checkpoint: Option<Tap>,
     /// The world of a suspended resolution, recorded as the run unwinds: the resolution itself
     /// runs on a clone it then drops. Each run has its own cell. Read by sandbox edits and
@@ -245,6 +266,9 @@ pub(crate) struct Play {
     /// (CR 603.3c). A determinized fork has only those of which its checkpoint may tell. Never in
     /// the state hash, which has the chosen instructions.
     pub(super) trigger_modes: BTreeMap<ObjectId, (PlayerId, Vec<u32>)>,
+    /// What was announced for the spells and abilities on the stack, for views and events; the
+    /// stack has the targets. Never in a hash.
+    pub(in crate::api) announced: BTreeMap<ObjectId, crate::view::Announcement>,
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: std::collections::VecDeque<BTreeSet<CardId>>,
     /// How much of the log and of `domain` precedes the last child that returned in this
@@ -259,7 +283,19 @@ pub(crate) struct Play {
     pub(crate) ante: crate::format::ante::Ante,
     pub(crate) command: Command,
     pub(super) digital: super::digital::Digital,
+    pub(super) top_reveals: super::top_reveals::TopReveals,
+    /// While a melded permanent enters: the object that is moved and the other card of the pair.
+    /// Empty outside `meld_cards`.
+    pub(super) melding: Option<(ObjectId, CardId)>,
+    /// Whether the current turn is an extra turn, and who began one (CR 500.7).
+    pub(super) extra_turns: super::extra_turns::ExtraTurns,
+    /// The sideboard cards that no effect brought into the game yet, by definition id (CR
+    /// 400.11a). Supplementary cards are not among them, see `outside`.
     pub(in crate::api) lessons: BTreeMap<PlayerId, Vec<String>>,
+    /// The cards that were brought into the game without being shown, their owner, and the
+    /// definitions that the owner could have chosen instead: what a player who knows the deck
+    /// lists can tell about them (REQ-API-004).
+    pub(in crate::api) brought: BTreeMap<CardId, (PlayerId, BTreeSet<String>)>,
     pub(crate) sticker_sheets: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) chosen_sheets: BTreeMap<PlayerId, Vec<String>>,
     pub(super) stickers: BTreeMap<(PlayerId, u32), super::stickers::Placement>,
@@ -278,6 +314,11 @@ pub(crate) struct Play {
     /// While one cost item is paid with choices: the actions it performs, which are proposed to
     /// the replacement effects afterwards (CR 118.11). Never encoded or hashed.
     pub(super) cost_actions: Option<Vec<(casting::CostAction, Vec<ObjectId>)>>,
+    /// What is still to be paid of the cost being paid. Never encoded or hashed.
+    pub(super) items_ahead: Option<casting::ItemsAhead>,
+    /// On the scratch board of an offer: the cast or activation that is looked at. What announcing
+    /// it would store about its costs is read from it. Never encoded or hashed.
+    pub(super) previewed: Option<Arc<CastRequest>>,
     /// The ability being activated, as it was announced: paying its costs can remove it from its
     /// source. Set only during the activation: never encoded or hashed.
     /// With its [`World::uses_key`].
@@ -352,7 +393,7 @@ pub(crate) struct Play {
     pub(crate) told_injections: Option<Digest>,
     pub(crate) interventions: Vec<Intervention>,
     pub(crate) checkpoints: BTreeMap<u64, Arc<World>>,
-    pub(crate) resume: Option<Arc<(World, Vec<ChoiceResponse>)>>,
+    pub(crate) resume: Option<Arc<crate::api::engine::Resume>>,
     // Ephemeral markers within one resumable chunk. Never included in canonical state.
     pub(crate) domain: Vec<crate::api::domain::Marker>,
     pub(crate) back_faces: BTreeSet<ObjectId>,
@@ -371,6 +412,8 @@ pub(crate) struct Play {
     pub(super) used_turn: BTreeMap<(ObjectId, String), u32>,
     pub(super) used_game: BTreeMap<(ObjectId, String), u32>,
     pub(super) loyalty: BTreeSet<ObjectId>,
+    /// The permanents of `loyalty` that activated a loyalty ability twice this turn or more.
+    pub(super) loyalty_again: BTreeSet<ObjectId>,
     /// CR 702.142a. The creatures declared as attackers this turn, kept only in a match with a
     /// card that asks for it.
     pub(super) attacked: BTreeSet<ObjectId>,
@@ -409,6 +452,8 @@ pub(crate) struct Play {
     /// CR 702.55b, 702.167c. What CRAFT and HAUNT linked to cards and permanents.
     pub(super) links: super::keyword_links::KeywordLinks,
 }
+
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, attack_history, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, paying_on_resolution, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -420,6 +465,11 @@ impl Play {
     /// The answers since the last ordinary decision.
     pub(in crate::api) fn open_answers(&self) -> &[ChoiceResponse] {
         &self.open.answers
+    }
+
+    /// Whether nothing is there that is kept only while a cost is paid or looked at.
+    pub(in crate::api) fn no_cost_is_being_paid(&self) -> bool {
+        self.items_ahead.is_none() && self.previewed.is_none()
     }
 }
 
@@ -435,12 +485,15 @@ impl Play {
     }
 
     /// REQ-API-004. This is the world of a determinized fork for `viewer` now. No view and no event
-    /// tells of the sandbox commands of the match, or of the mode that somebody else chose for a
-    /// trigger, so its checkpoint doesn't either.
+    /// tells of the sandbox commands of the match, so its checkpoint doesn't either. It leaves out
+    /// the mode that somebody else chose for a trigger, too, though the views tell it if the source
+    /// is known. What `viewer` may not know of an announcement isn't in the fork at all.
     pub(in crate::api) fn begin_sample(&mut self, viewer: PlayerId) {
         self.viewers.get_or_insert_default().insert(viewer);
         self.trigger_modes
             .retain(|_, (decider, _)| *decider == viewer);
+        let subjects = BTreeSet::from([viewer]);
+        self.announced.retain(|_, a| a.known_by(&subjects));
         self.told_injections = None;
         for edit in &mut self.interventions {
             edit.of_match = true;
@@ -465,6 +518,13 @@ impl Play {
         if answers.iter().any(|a| !a.is_empty()) {
             out.extend_from_slice(b"sampled-answers");
             answers.encode_canonical(out);
+        }
+        if !self.deals.hands.is_empty() {
+            out.extend_from_slice(b"sampled-deals");
+            for (player, hands) in &self.deals.hands {
+                player.encode_canonical(out);
+                Vec::from_iter(hands.iter().cloned()).encode_canonical(out);
+            }
         }
         if !self.nested_departures.is_empty() {
             out.extend_from_slice(b"sampled-departures");
@@ -505,6 +565,7 @@ impl Play {
         self.command.encode(out);
         self.variants.encode(out);
         self.digital.encode(out);
+        self.top_reveals.encode(out);
         self.combat.encode(permanents, out);
         self.knowledge.encode_canonical(out);
         self.back_faces.encode_canonical(out);
@@ -618,9 +679,14 @@ impl Play {
             self.upkeep_control.encode_canonical(out);
             self.suspend_haste.encode_canonical(out);
         }
+        self.extra_turns.encode_pending(out);
         if !self.lessons.is_empty() {
             out.extend_from_slice(b"outside-lessons");
             self.lessons.encode_canonical(out);
+        }
+        if !self.brought.is_empty() {
+            out.extend_from_slice(b"outside-brought");
+            self.brought.encode_canonical(out);
         }
         if !self.stickers.is_empty() {
             out.extend_from_slice(b"sticker-placements");
@@ -659,6 +725,10 @@ impl Play {
         self.used_turn.encode_canonical(out);
         self.used_game.encode_canonical(out);
         self.loyalty.encode_canonical(out);
+        if !self.loyalty_again.is_empty() {
+            out.extend_from_slice(b"loyalty-twice");
+            self.loyalty_again.encode_canonical(out);
+        }
         if !self.delayed_costs.is_empty() {
             out.extend_from_slice(b"delayed-costs");
             for (&id, (p, trigger)) in &self.delayed_costs {
@@ -746,6 +816,12 @@ impl Play {
         }
         self.links.encode(out);
         self.encode_live(out);
+        // REQ-NFR-006, CR 103.5. Who kept or takes another hand is public, but until the cards move
+        // only this cursor has it.
+        if let Some(opening) = &self.opening {
+            out.extend_from_slice(b"opening-round");
+            opening.encode_canonical(out);
+        }
     }
 
     /// CR-098, REQ-NFR-006, REQ-CORE-006. The parts of the live state that change how the match
@@ -911,7 +987,7 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
 /// The cast mode of a `CAST_FROM` that casts a card "transformed" or "converted" (CR 712.8a).
 pub(super) const TRANSFORMED: &str = "TRANSFORMED";
 
-const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+pub(super) const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
 
 /// The zone whose alternative costs a permission to cast from `zone` allows besides the unbound
 /// ones. Those bound to the graveyard or to exile are permissions of their own.
@@ -927,6 +1003,13 @@ pub(super) fn intrinsic_type(ability_id: &str) -> Option<&'static str> {
 
 pub(super) fn has_type(face: &CardFaceDSL, kind: &str) -> bool {
     face.card_types.iter().any(|t| t == kind)
+}
+
+/// CR 710.1b, 710.2. Whether `p`, or its component with the card `def`, has the text of the
+/// flipped half.
+pub(super) fn shows_flipped(p: &crate::permanent::Permanent, def: &CardDefinitionDSL) -> bool {
+    let status = p.status();
+    status.flipped && !status.face_down && def.layout == fineprint_dsl::card::LayoutBehavior::Flip
 }
 
 pub(super) fn keyword(face: &CardFaceDSL, k: &str) -> bool {
@@ -985,6 +1068,9 @@ impl World {
         if index == 0 && p.is_some_and(|p| p.transformed || p.melded) {
             return def.faces.get(1).or_else(|| def.faces.first());
         }
+        if index == 0 && p.is_some_and(|p| shows_flipped(p, def)) {
+            return def.faces.get(1);
+        }
         if index > 0
             && (index != 1
                 || !matches!(
@@ -1010,7 +1096,7 @@ impl World {
             .get(1)
     }
 
-    fn own_definition(&self, id: ObjectId) -> Option<&CardDefinitionDSL> {
+    pub(super) fn own_definition(&self, id: ObjectId) -> Option<&CardDefinitionDSL> {
         let card = self
             .zones
             .object(id)
@@ -1034,8 +1120,13 @@ impl World {
                     .get("castMode")
                     .is_some_and(|m| m == TRANSFORMED || m == "CONVERTED")
         };
-        mode != "NORMAL"
-            && self
+        if mode == "NORMAL" {
+            return false;
+        }
+        // CR 118.9. The alternative cost can come from another object.
+        let front = self.face_at(id, 0);
+        front.is_some_and(|f| self.granted_cost_rules(id, 0, f).iter().any(marks))
+            || self
                 .own_definition(id)
                 .and_then(|d| d.faces.first())
                 .is_some_and(|f| {
@@ -1144,7 +1235,11 @@ impl World {
         live: Option<&crate::layers::Evaluated>,
     ) -> Vec<ActivatedAbilityAST> {
         let marked = self.marked_abilities(id, live);
-        marked.into_iter().map(|(a, _)| a).collect()
+        let listed = |(mut a, _)| {
+            Self::list_mana_cost(&mut a);
+            a
+        };
+        marked.into_iter().map(listed).collect()
     }
 
     /// Whether the activated ability offered as `name`, printed or granted, is an "equip
@@ -1416,13 +1511,38 @@ impl World {
     pub(super) fn mana_guard(test: &fineprint_dsl::expr::PredicateAST) -> bool {
         use fineprint_dsl::expr::{PredicateAST as P, ValueExpressionAST as V};
         let public = |s: &ObjectSelectorAST| matches!(s,ObjectSelectorAST::Filter(filter) if filter.zones.as_deref()==Some(&[Zone::Battlefield]));
+        // CR 607.2a. The cards that the source itself has exiled.
+        let exiled = |s: &ObjectSelectorAST| {
+            use fineprint_dsl::expr::ReferenceAST::Linked;
+            let linked = |p: &P| {
+                matches!(
+                    p,
+                    P::SameAs {
+                        reference: Linked { .. }
+                    }
+                )
+            };
+            matches!(s, ObjectSelectorAST::Filter(filter)
+                if filter.zones.as_deref() == Some(&[Zone::Exile])
+                    && filter.predicate.as_deref().is_some_and(|p| linked(p)
+                        || matches!(p, P::And(terms) if terms.iter().any(linked))))
+        };
+        let counters = |v: &V| {
+            matches!(
+                v,
+                V::Attr {
+                    reference: fineprint_dsl::expr::ReferenceAST::SelfRef,
+                    attr: fineprint_dsl::expr::ObjectAttr::Counters(_),
+                }
+            )
+        };
         let atom = |test: &P| match test {
             P::Controls {
                 selector,
                 player: None,
             } => public(selector),
             P::Compare { lhs, rhs, .. } => {
-                matches!(lhs.as_ref(),V::Count(s) if public(s))
+                (counters(lhs) || matches!(lhs.as_ref(),V::Count(s) if public(s) || exiled(s)))
                     && matches!(rhs.as_ref(), V::Literal(0..))
             }
             _ => false,
@@ -1507,8 +1627,8 @@ impl World {
         if !matches!(field, "power" | "toughness" | "manaValue") {
             return None;
         }
-        let mut paid = a
-            .cost
+        let items = Self::mana_cost_items(a);
+        let mut paid = items
             .iter()
             .filter(|c| !matches!(c, CostAST::TapSource | CostAST::PayMana { .. }));
         match (verb, paid.next()?, paid.next()) {
@@ -1590,145 +1710,27 @@ impl World {
         if a.is_loyalty == Some(true) {
             return Err(NoMana::Loyalty);
         }
+        use fineprint_dsl::expr::{ReferenceAST::SelfRef, ValueExpressionAST::Literal};
+        let items = Self::mana_cost_items(a);
+        let costs: &[CostAST] = &items;
         let itself = |cost: &CostAST| {
             matches!(
                 cost,
                 CostAST::Sacrifice {
-                    selector: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
-                    count: fineprint_dsl::expr::ValueExpressionAST::Literal(1)
-                }
-            )
-        };
-        // A fixed positive number of selected objects is paid through
-        // the ordinary cost picker. Check their availability before offering.
-        use fineprint_dsl::expr::{ReferenceAST::SelfRef, ValueExpressionAST::Literal};
-        let selected = |cost: &CostAST| {
-            matches!(cost,
-            CostAST::Sacrifice { selector:ObjectSelectorAST::Filter(filter), count:Literal(1..) }
-                if filter.predicate.is_some() && filter.zones.as_deref() == Some(&[Zone::Battlefield]))
-                || matches!(cost, CostAST::Discard {selector:ObjectSelectorAST::Filter(filter), count:Literal(1..),random:None|Some(false)}
-                if filter.zones.as_deref()==Some(&[Zone::Hand]))
-                || matches!(cost,CostAST::ExileFromZone{
-                    selector:ObjectSelectorAST::Filter(filter),zone:zone @ (Zone::Hand | Zone::Graveyard),count:Some(Literal(1..)),min_total_mv:None
-                } if filter.zones.as_deref()==Some(&[*zone]))
-                // CR 701.9. Discarding the hand can include zero cards.
-                // A count over any other player's hand is not equivalent.
-                || matches!(cost, CostAST::Discard {
-                    selector: hand @ ObjectSelectorAST::Filter(filter),
-                    count: fineprint_dsl::expr::ValueExpressionAST::Count(counted),
-                    random: None | Some(false),
-                } if counted.as_ref() == hand
-                    && filter.zones.as_deref() == Some(&[Zone::Hand])
-                    && filter.count.is_none() && filter.ordering.is_none()
-                    && matches!(filter.predicate.as_deref(), Some(fineprint_dsl::expr::PredicateAST::OwnedBy {
-                        player: PlayerSelectorAST::Ref(ReferenceAST::Controller)
-                    })))
-        };
-        let spends = |cost: &CostAST| {
-            itself(cost)
-                || matches!(
-                    cost,
-                    CostAST::ReturnToHand {
-                        selector: ObjectSelectorAST::Ref(SelfRef)
-                    }
-                )
-                || matches!(cost,CostAST::Sacrifice {..} if selected(cost))
-        };
-        // CR 122.1, 701.26a. A counted resource or creature payment must be
-        // checked against the live board before offering the mana ability.
-        let resource = |cost: &CostAST| {
-            matches!(
-                cost,
-                CostAST::RemoveSelectedCounters {
-                    amount: Literal(1..),
-                    ..
-                } | CostAST::PutCounters {
-                    on: ObjectSelectorAST::Ref(SelfRef),
-                    amount: Literal(1..),
-                    ..
-                } | CostAST::RemoveCounters {
-                    from: ObjectSelectorAST::Ref(SelfRef),
-                    amount: Literal(1..),
-                    ..
-                } | CostAST::PayEnergy {
-                    amount: Literal(1..)
-                }
-            ) || matches!(cost, CostAST::ExileFromZone {
-                 zone: Zone::Battlefield, selector:ObjectSelectorAST::Ref(SelfRef),
-                 count:Some(Literal(1)), min_total_mv:None,
-             } if a.base.functions_in.as_deref().is_none_or(|zs|zs==[Zone::Battlefield]))
-                || matches!(cost, CostAST::TapObjects{selector:ObjectSelectorAST::Filter(f),count:Literal(1..)} if f.predicate.is_some() && f.zones.as_deref()==Some(&[Zone::Battlefield]))
-        };
-        let exile_self = |cost: &CostAST| {
-            matches!(cost,CostAST::ExileFromZone{
-            zone:zone @ (Zone::Hand|Zone::Graveyard),selector:ObjectSelectorAST::Ref(SelfRef),
-            count:Some(Literal(1)),min_total_mv:None,
-        } if a.base.functions_in.as_deref()==Some(&[*zone]))
-        };
-        let life = |cost: &CostAST| {
-            matches!(
-                cost,
-                CostAST::PayLife {
-                    amount: Literal(1..)
+                    selector: ObjectSelectorAST::Ref(SelfRef),
+                    count: Literal(1)
                 }
             )
         };
         let chosen_counters = matches!(
-            a.cost.as_slice(),
+            costs,
             [first,CostAST::RemoveCounters{from:ObjectSelectorAST::Ref(SelfRef),amount:fineprint_dsl::expr::ValueExpressionAST::X,..}]
             if *first==CostAST::TapSource || matches!(first,CostAST::PayMana{mana} if Self::fixed_input(mana).is_some())
         ) && Self::counter_mana_bonus(a).is_some();
-        match a.cost.as_slice() {
-            _ if chosen_counters => {}
-            [cost] if spends(cost) || selected(cost) || resource(cost) => {}
-            [CostAST::TapSource, cost] if resource(cost) => {}
-            [CostAST::Forage] | [CostAST::TapSource, CostAST::Forage | CostAST::ExertSource] => {}
-            [
-                CostAST::PayMana { mana },
-                CostAST::TapSource,
-                CostAST::ExertSource,
-            ] if Self::fixed_input(mana).is_some() => {}
-            [cost] if exile_self(cost) => {}
-            [
-                CostAST::TapSource,
-                CostAST::CollectEvidence { n: Literal(1..) },
-            ] => {}
-            [CostAST::PayMana { mana }, cost]
-                if Self::fixed_input(mana).is_some()
-                    && (life(cost)
-                        || exile_self(cost)
-                        || resource(cost)
-                        || matches!(cost, CostAST::UntapSource)) => {}
-            [CostAST::PayMana { mana }, CostAST::TapSource, cost]
-                if Self::fixed_input(mana).is_some() && life(cost) => {}
-            [CostAST::PayMana { mana }] if Self::fixed_input(mana).is_some() => {}
-            [
-                CostAST::PayLife {
-                    amount: fineprint_dsl::expr::ValueExpressionAST::Literal(n),
-                },
-            ] if *n > 0 => {}
-            [CostAST::TapSource, cost] if selected(cost) => {}
-            [cost, last] | [CostAST::TapSource, cost, last]
-                if matches!(cost, CostAST::Discard { .. }) && selected(cost) && itself(last) => {}
-            [CostAST::PayMana { mana }, cost]
-                if Self::fixed_input(mana).is_some() && spends(cost) => {}
-            [CostAST::PayMana { mana }, CostAST::TapSource, cost]
-                if Self::fixed_input(mana).is_some()
-                    && (itself(cost) || selected(cost) || resource(cost)) => {}
-            [CostAST::TapSource] => {}
-            [CostAST::PayMana { mana }, CostAST::TapSource]
-                if Self::fixed_input(mana).is_some() => {}
-            [
-                CostAST::TapSource,
-                CostAST::PayLife {
-                    amount: fineprint_dsl::expr::ValueExpressionAST::Literal(n),
-                },
-            ] if *n > 0 => {}
-            [CostAST::TapSource, cost] | [cost, CostAST::TapSource] if itself(cost) => {}
-            costs => {
-                let payable = |cost: &CostAST| *cost == CostAST::TapSource || itself(cost);
-                return Err(NoMana::Cost(costs.iter().find(|cost| !payable(cost))));
-            }
+        match Self::mana_cost_fault(a, chosen_counters) {
+            None => {}
+            Some(CostFault::Item(item)) => return Err(NoMana::Cost(item)),
+            Some(CostFault::Zone) => return Err(NoMana::Zone),
         }
         if a.targets.is_some() {
             return Err(NoMana::Target);
@@ -1748,7 +1750,7 @@ impl World {
             },
         ] = a.effect.as_slice()
         {
-            if a.cost != [CostAST::TapSource] || !Self::mana_guard(cond) {
+            if *costs != [CostAST::TapSource] || !Self::mana_guard(cond) {
                 return Err(NoMana::Mode);
             }
             let first = Self::guarded_units(a, then).ok_or(NoMana::Mode)?;
@@ -1811,13 +1813,13 @@ impl World {
                 _ => false,
             };
             let tapping = matches!(
-                a.cost.as_slice(),
+                costs,
                 [CostAST::TapSource] | [CostAST::PayMana { .. }, CostAST::TapSource]
             );
             // CR 608.2h. Sacrificing the source locks exactly its own
             // pre-departure attributes, not a count over a changed board.
             let sacrificed_source = matches!(
-                a.cost.as_slice(), [cost] | [CostAST::TapSource, cost] if itself(cost)
+                costs, [cost] | [CostAST::TapSource, cost] if itself(cost)
             ) && matches!(
                 times,
                 ValueExpressionAST::Attr {
@@ -2065,7 +2067,10 @@ impl World {
             }
             for a in self.activated_abilities(id, live.as_ref()) {
                 let name = &a.base.ability_id;
-                if (!perm.status().tapped || !a.cost.contains(&CostAST::TapSource))
+                // CR 107.6. A {Q} can untap the source for its {T}.
+                if (!perm.status().tapped
+                    || !a.cost.contains(&CostAST::TapSource)
+                    || a.cost.contains(&CostAST::UntapSource))
                     && Self::fixed_production(&a).is_ok()
                     && self.matches_stored_color(id, &a)
                     && self.mana_input_available(p, id, &a.base.ability_id, Some(&a))
@@ -2098,9 +2103,7 @@ impl World {
                 }
                 for a in self.activated_abilities(id, None) {
                     if a.base.functions_in.as_deref() == Some(&[kind])
-                        && matches!(a.cost.last(),Some(CostAST::ExileFromZone {
-                            zone,selector:ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),..
-                        }) if *zone==kind)
+                        && Self::leaves_by_cost(&a.cost, kind)
                         && Self::fixed_production(&a).is_ok()
                         && self.matches_stored_color(id, &a)
                         && self.mana_input_available(p, id, &a.base.ability_id, Some(&a))
@@ -2133,11 +2136,13 @@ impl World {
         // by another ability, unless one ability does both.
         let mut largest = BTreeMap::new();
         for (id, a) in self.available_mana_abilities(p) {
+            let ability = self.activation(id, &a);
             if Some(id) != exclude
+                && self.pays_automatically(p, id, &a, ability.as_ref())
                 && let Some(units) = self.production(id, &a)
             {
-                let taps = self
-                    .activation(id, &a)
+                let taps = ability
+                    .as_ref()
                     .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
                 let [tap, sacrifice, both]: &mut [Vec<_>; 3] = largest.entry(id).or_default();
                 let best = match (taps, self.mana_ability_uses_up_source(p, id, &a)) {
@@ -2145,6 +2150,7 @@ impl World {
                     (false, true) => sacrifice,
                     (_, false) => tap,
                 };
+                let units = self.output_law(id, taps).apply(units);
                 let extra =
                     Self::triggered_preview(&listeners, id, taps, &units).unwrap_or_default();
                 if units.len() + extra.len() > best.len() {
@@ -2325,8 +2331,13 @@ impl World {
                     // CR 608.2h. The cost can remove what the source is attached to.
                     let host = crate::interp::InterpEnv::attached_to(self, *object);
                     let saved_paid = self.play.hooks.activation_paid.replace((0, false));
-                    let outcome =
-                        casting::activate_with(self, choices, &req, Some(World::default_cost));
+                    let outcome = casting::activate_with(
+                        self,
+                        choices,
+                        &req,
+                        Some(World::default_cost),
+                        Some(World::default_symbols),
+                    );
                     self.play.hooks.activation_paid = saved_paid;
                     self.play.own_symbols = None;
                     match outcome? {
@@ -2512,6 +2523,7 @@ impl World {
                 }
             }
             let public = reveal("REVEAL_TOP");
+            self.reveal_top(p, public)?;
             if !public
                 && (!Self::looks_at_library_top(&self.play.rules, p)
                     || self.library_top_seen(p).is_some())
@@ -2938,6 +2950,7 @@ impl World {
             entwine: self.entwine_cost(req),
             default: Some(World::default_cost),
             additional: Some(World::default_additional),
+            symbols: Some(World::default_symbols),
         };
         let AnnounceOutcome::Announced {
             stack_object,
@@ -2951,6 +2964,11 @@ impl World {
         };
         txn.state_mut().check_action()?;
         let price_use = self.alternative_usage(req, proposal.costs.alternative);
+        let granted = self.granted_cost_ability(req, proposal.costs.alternative);
+        if let Some(ability) = granted {
+            txn.state_mut()
+                .keep_granted_cost(req, stack_object, ability)?;
+        }
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="SNEAK") {
             txn.state_mut().play.sneak.insert(stack_object, None);
         }
@@ -3064,9 +3082,13 @@ impl World {
                 .get_mut_or_default(stack_object)
                 .set_choice("gift", crate::memory::ChoiceValue::Player(player));
         }
+        // CR 601.2a, 601.2f. The rules as they are with the spell on the stack.
+        let live = txn.state().live_rules()?;
+        let before = std::mem::replace(&mut txn.state_mut().play.rules, live);
         let mut stages = txn
             .state()
             .targeted_spell_stages(req, stack_object, &proposal);
+        txn.state_mut().play.rules = before;
         txn.state()
             .apply_harmonize_reduction(&mut stages, req.caster, &proposal.costs);
         txn.state_mut().play.costs = stages;
@@ -3140,6 +3162,8 @@ impl World {
                 .targets
                 .clone_from(&proposal.targets);
         }
+        txn.state_mut()
+            .note_announcement(req, stack_object, &proposal);
         // Only the announced spell on the stack may use this permission.
         // Restore the previous scope before committing or reversing.
         txn.state_mut().play.spending = Some((stack_object, spend_as));
@@ -3609,6 +3633,10 @@ impl ActionHost for World {
         {
             return false;
         }
+        // CR 118.9. A permission with a price covers only the cast for that price.
+        if super::payments::library_price(entry).is_some() && cast_mode != Some("ALTERNATIVE") {
+            return false;
+        }
         if !entry.modification.params.contains_key("objects") {
             return true;
         }
@@ -3633,6 +3661,13 @@ impl ActionHost for World {
         spell: Option<(u32, &str)>,
     ) -> bool {
         use crate::interp::InterpEnv;
+        // CR 307.5, 601.3. "Only any time they could cast a sorcery" prohibits casting at every
+        // other time. A malformed value prohibits nothing (R12).
+        if let Some(window) = entry.modification.params.get("exceptTiming")
+            && (window != "SORCERY" || self.timing(player).sorcery_timing())
+        {
+            return false;
+        }
         if !crate::actions::describes_objects(entry) {
             return true;
         }
@@ -3858,6 +3893,18 @@ impl ActionHost for World {
             {
                 self_cast.push((object, Zone::Exile, "NORMAL", Some("OWN_EXILE".into())));
             }
+            // CR 118.9, 601.3. The rule of another object names the zone and the cost.
+            if self
+                .zones
+                .object(object)
+                .is_some_and(|o| o.owner == p && !o.face_down)
+            {
+                for name in self.stated_exile_costs(object) {
+                    if let Some(mode) = registry.get(&name).map(|m| m.id) {
+                        origins.push((object, Zone::Exile, mode, Some(mode.into())));
+                    }
+                }
+            }
             if self.prepared_cast_source(object, p).is_some() {
                 origins.push((object, Zone::Exile, "NORMAL", Some("PREPARED".into())));
             }
@@ -3874,6 +3921,11 @@ impl ActionHost for World {
                 {
                     general.push((object, Zone::Exile, "NORMAL", Some(kind.clone())));
                 }
+                continue;
+            }
+            // CR 702.143a. A foretold card is cast for a foretell cost that it has now. A granted
+            // one may not have followed it to exile (CR 400.7).
+            if kind == "FORETELL" && !self.has_cost_for(object, kind) {
                 continue;
             }
             if *player == p
@@ -4162,20 +4214,13 @@ impl ActionHost for World {
                 {
                     continue;
                 }
-                // CR 107.5, 107.6. The first symbol decides: {T} makes a later {Q} payable. In a
-                // cost with too many symbols each has to be payable now.
+                // CR 107.5, 107.6, 118.3. Only a {Q} of the cost can untap a source for its {T}, and
+                // only a permanent can pay either. Everything else the search for a payment decides.
                 let own = casting::OwnSymbols::of(object, &a.cost);
-                let mut symbols = a
-                    .cost
-                    .iter()
-                    .filter(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource))
-                    .take(if own.over_limit() { usize::MAX } else { 1 });
-                if symbols.any(|symbol| {
-                    perm.is_none_or(|p| p.status().tapped == (*symbol == CostAST::TapSource))
-                }) {
+                if own.is_due() && perm.is_none_or(|p| p.status().tapped && !own.untaps()) {
                     continue;
                 }
-                if !self.activatable(&req, &a) {
+                if !self.activatable(&req) {
                     continue;
                 }
                 out.push(AbilityCandidate {
@@ -4279,6 +4324,16 @@ impl World {
                 available: true,
             });
         }
+        out.extend(
+            self.outside_offers(p)
+                .into_iter()
+                .map(|object| SpecialCandidate {
+                    kind: super::outside::PLAY_KIND.into(),
+                    object,
+                    could_begin_to_cast: false,
+                    available: true,
+                }),
+        );
         if let Some(object) = self.play.variants.plane
             && !self.payable_routes(p, object, "ROLL_PLANAR_DIE").is_empty()
         {
@@ -4338,6 +4393,9 @@ impl World {
     ) -> Result<(), Interrupt> {
         if action_kind == "TURN_INTRIGUE_FACE_UP" {
             return self.turn_agenda(id, p);
+        }
+        if action_kind == super::outside::PLAY_KIND {
+            return self.play_outside(p, id, choices);
         }
         let Some(route) = self.pay_special(p, id, action_kind, choices)? else {
             return Ok(());
@@ -4433,11 +4491,7 @@ impl World {
         self.zones
             .contents(ZoneId::Hand(p))
             .into_iter()
-            .filter(|id| {
-                self.face(*id).is_some_and(|f| {
-                    keyword(f, "BEGIN_ON_BATTLEFIELD") || keyword(f, "REVEAL_FROM_OPENING_HAND")
-                })
-            })
+            .filter(|&id| self.opening_eligible(p, id))
             .collect()
     }
     pub(super) fn pregame_action(
@@ -4448,9 +4502,10 @@ impl World {
     ) -> Result<(), Interrupt> {
         let first = choices.next_request_id();
         let mut revealed = std::collections::BTreeSet::new();
+        let mut exiled = false;
         for &object in cards {
             if !self.pregame(p).contains(&object) {
-                if choices.next_request_id() == first {
+                if !exiled && choices.next_request_id() == first {
                     return Err(refused(
                         choices,
                         &format!("{UNSUPPORTED}ineligible pregame action"),
@@ -4463,7 +4518,7 @@ impl World {
                 .face(object)
                 .is_some_and(|f| keyword(f, "BEGIN_ON_BATTLEFIELD"))
             {
-                self.put_onto_battlefield(choices, p, object)?;
+                exiled |= self.begin_on_battlefield(choices, p, object)?;
             } else {
                 // CR 103.6b. The card stays in the hand and may be
                 // selected only once. The delayed trigger keeps the
@@ -4474,30 +4529,12 @@ impl World {
                         "an opening card can be revealed only once",
                     ));
                 }
-                let pending = self
-                    .face(object)
-                    .into_iter()
-                    .flat_map(|f| &f.abilities)
-                    .filter_map(|a| match a {
-                        AbilityAST::Keyword(k) if k.keyword == "REVEAL_FROM_OPENING_HAND" => {
-                            Some(crate::support::opening_reveal(k))
-                        }
-                        _ => None,
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(failure)?;
                 self.play
                     .knowledge
                     .reveal_to_all(&self.zones, object)
                     .map_err(|e| failure(format!("{e:?}")))?;
                 self.publish(Domain::CardRevealed { object });
-                for action in pending.into_iter().flatten() {
-                    self.play
-                        .hooks
-                        .flow
-                        .delayed
-                        .register(object, p, action, BTreeMap::new(), true);
-                }
+                self.opening_triggers(p, object).map_err(failure)?;
             }
         }
         Ok(())

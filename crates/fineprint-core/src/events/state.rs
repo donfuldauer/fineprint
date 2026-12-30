@@ -21,6 +21,18 @@ enum CopyStatus {
     Prepared { exile: ObjectId, source: ObjectId },
 }
 
+impl crate::rename::Rename for CopyStatus {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Prepared { exile, source } => {
+                exile.rename(to);
+                source.rename(to);
+            }
+            Self::Spell | Self::Card => (),
+        }
+    }
+}
+
 impl CanonicalEncode for CopyStatus {
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         match self {
@@ -57,6 +69,8 @@ pub struct ObjectMarkers {
     copies: Arc<BTreeMap<ObjectId, ObjectId>>,
     double_faced_copies: Arc<BTreeSet<CardId>>,
 }
+
+crate::rename::rename_ids!(ObjectMarkers { counters, damage, tokens, status, copies, double_faced_copies } keep { layer_change });
 
 impl ObjectMarkers {
     /// CR 707.10: called on creation of a spell copy, using its own stand-in.
@@ -307,6 +321,8 @@ pub struct EventState {
     saturated: bool,
 }
 
+crate::rename::rename_ids!(EventState { markers, log } keep { history, phase, step, empty_library_draws, damage_counters_deferred, saturates, saturated });
+
 impl EventState {
     /// Leaves the counters of CR 120.3b, 120.3d and 120.3g to the caller, which proposes them
     /// to the replacement effects that modify the results of damage (CR 120.4c).
@@ -401,6 +417,30 @@ impl EventState {
             self.empty_library_draws = Arc::new(BTreeSet::new());
         }
         players
+    }
+
+    /// REQ-API-004. Replaces the object ids on both sides of every zone change in the first `end`
+    /// batches: `id` gets the id of one side with its zone.
+    pub(crate) fn relabel_moves(
+        &mut self,
+        end: usize,
+        mut id: impl FnMut(crate::zones::ZoneId, ObjectId) -> ObjectId,
+    ) {
+        self.log = self.log.mapped(end, |batch| {
+            for event in &mut batch.events {
+                let super::Outcome::ZoneChange(moved) = &mut event.outcome else {
+                    continue;
+                };
+                let same = moved.old == moved.new;
+                moved.old = id(moved.from, moved.old);
+                moved.new = if same {
+                    moved.old
+                } else {
+                    id(moved.to, moved.new)
+                };
+                event.instance.rename_moved(moved.old);
+            }
+        });
     }
 
     pub(super) fn log_mut(&mut self) -> &mut EventLog {
