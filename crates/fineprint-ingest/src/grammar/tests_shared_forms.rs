@@ -54,7 +54,7 @@ fn req_ing_005_a_player_and_another_each_do_the_same() {
     );
     let lines = read(
         "Creature",
-        "Whenever this creature deals combat damage to a player, you and that player each gain that much life.",
+        "Whenever this creature deals combat damage to a player, you and that player each lose that much life.",
     );
     let effect = &lines[0][0]["effect"];
     assert_eq!(effect[0]["player"], me());
@@ -94,7 +94,7 @@ fn req_ing_005_a_player_gains_protection_and_a_fixed_life_total() {
     );
     let lines = read(
         "Sorcery",
-        "Until end of turn, your life total can't change, and permanents you control gain hexproof and indestructible.",
+        "Until end of turn, your life total can't change, and artifacts you control gain hexproof and vigilance.",
     );
     let effect = lines[0][0]["effect"].as_array().unwrap();
     assert_eq!(effect.len(), 2);
@@ -178,7 +178,7 @@ fn req_ing_005_the_next_main_phase_is_not_only_the_first_one() {
 fn req_ing_005_library_or_graveyard_or_both() {
     let lines = read(
         "Sorcery",
-        "Search your library and/or graveyard for a creature card with mana value X or less and put it onto the battlefield. If you search your library this way, shuffle.",
+        "Search your library and/or graveyard for an artifact card with mana value X or less and put it onto the battlefield. If you search your library this way, shuffle.",
     );
     let text = lines[0].to_string();
     for zone in ["library", "graveyard", "both"] {
@@ -195,7 +195,7 @@ fn req_ing_005_library_or_graveyard_or_both() {
 fn req_ing_005_a_later_line_goes_on_from_the_line_before() {
     let lines = read(
         "Instant",
-        "Target creature gets +2/+2 until end of turn.\nFerocious — That creature also gains trample until end of turn if you control a creature with power 4 or greater.",
+        "Target creature gets +2/+2 until end of turn.\nFerocious — That creature also gains flying until end of turn if you control a creature with power 5 or greater.",
     );
     assert_eq!(lines[0][0]["targets"].as_array().unwrap().len(), 1);
     let more = &lines[1][0];
