@@ -2197,6 +2197,45 @@ fn attachment_references_object_or_player_host() {
     assert_eq!(r.items, vec![p(2)]);
 }
 
+/// REQ-DSL-003, CR 608.2h: a count that asks for the last known object tests its other conditions
+/// on the object that the reference names, also once it has left. Without the word a departed
+/// object isn't counted.
+#[test]
+fn count_with_last_known_reads_the_departed_object() {
+    let mut env = TestEnv::with_players(2);
+    env.add(creature(10, 1, 4, 4));
+    let c = ctx_src(1, 10);
+    let count = |last_known: bool, least: i64| {
+        let mut tests = vec![
+            PredicateAST::SameAs {
+                reference: ReferenceAST::SelfRef,
+            },
+            PredicateAST::Power {
+                cmp: Cmp::Ge,
+                value: lit(least),
+            },
+        ];
+        if last_known {
+            tests.push(PredicateAST::HasDesignation {
+                kind: "LAST_KNOWN".into(),
+            });
+        }
+        ValueExpressionAST::Count(Box::new(sel(filter(
+            Some(vec![Zone::Battlefield]),
+            Some(PredicateAST::And(tests)),
+        ))))
+    };
+    assert_eq!(val(&env, &c, &count(true, 4)), 1);
+    assert_eq!(val(&env, &c, &count(true, 5)), 0);
+    env.leave(o(10));
+    assert_eq!(val(&env, &c, &count(true, 4)), 1);
+    assert_eq!(val(&env, &c, &count(true, 5)), 0);
+    assert_eq!(val(&env, &c, &count(false, 4)), 0);
+    // An object without any information counts as none.
+    env.lki.clear();
+    assert_eq!(val(&env, &c, &count(true, 4)), 0);
+}
+
 /// REQ-DSL-003, CR 608.2h, CR 113.7a, CR 608.2b: ATTR(SOURCE_LKI) reads the captured last known
 /// information first; ATTR(SELF) reads current information first.
 #[test]

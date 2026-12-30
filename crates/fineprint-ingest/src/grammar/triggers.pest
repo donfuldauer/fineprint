@@ -2,6 +2,8 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
+// CR 109.2, 120.1. "Deals damage to a Bear".
+struck_kind = _{ ("a " | "an ") ~ ASCII_ALPHA_LOWER+ ~ &(", " | " while " | EOI) }
 source_damage = { when_word ~ "a source" ~ (" you control" | " an opponent controls")? ~ " other than ~"? ~ " deals " ~ (number ~ " or more ")? ~ ("combat " | "noncombat ")? ~ "damage" ~ (" to " ~ ("a player" | "an opponent" | "you" | "~" | "a creature"))? }
 trigger = { (form_head | state_trigger | source_damage | variant_event | zone_event | forced_discard | passive_activation | player_event | event | phase | counter_event) ~ trigger_timing? ~ trigger_source_check? ~ trigger_zone? ~ ", " ~ intervening? }
 // CR 603.2, 614.12. These refer to the spell on the stack. Do
@@ -33,7 +35,7 @@ event_verb = {
     | ("and at least " ~ number ~ " other creatures attack")
     | ("attack" ~ "s"? ~ (" alone" | " and isn't blocked" | " for the first time each turn" | " a player alone" | " an opponent alone" | " a battle" | " a luminary" | " a player" | " an opponent" | " one of your opponents" ~ " or a luminary an opponent controls"? | " you or a luminary you control" | " you" | " while saddled" | " while " ~ controls_test)?)
     | ("block" ~ "s"? ~ (" " ~ combatant)?) | ("leave" ~ "s"? ~ " the battlefield" ~ " without dying"?)
-    | ("deal" ~ "s"? ~ (" combat" | " noncombat")? ~ " damage" ~ ( " to one or more players" | " to one or more opponents" | " to one of your opponents" | " to a player" ~ (" or luminary" | " or battle")? | " to an opponent" | " to you" | " to a creature" | " to a luminary" | " to a battle")?)
+    | ("deal" ~ "s"? ~ (" combat" | " noncombat")? ~ " damage" ~ ( " to one or more players" | " to one or more opponents" | " to one of your opponents" | " to a player" ~ (" or luminary" | " or battle")? | " to an opponent" | " to you" | " to a creature" | " to a luminary" | " to a battle" | " to " ~ struck_kind)?)
     | ("become" ~ "s"? ~ (" tapped" | " untapped" | " blocked" ~ (" by " ~ combatant)? | " the target of a spell" ~ " or ability"? ~ (" you control" ~ " for the first time each turn"? | " an opponent controls")? | " unattached"
         | (" attached to " ~ ("~" | "you" | "a player" | "an opponent" | ("a creature" | "a permanent" | "a land" | "an artifact") ~ (" you control" | " you don't control" | " an opponent controls")?))))
     | (("is " | "are ") ~ ("turned face up" | "dealt " ~ ("combat " | "noncombat ")? ~ "damage" | "sacrificed" | "destroyed"))

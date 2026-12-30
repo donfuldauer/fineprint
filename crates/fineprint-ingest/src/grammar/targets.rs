@@ -702,8 +702,16 @@ fn filter_of(text: &str, another: bool, live: bool) -> Option<Value> {
     let (text, other) = text
         .strip_prefix("other ")
         .map_or((text, another), |n| (n, true));
-    let text = if let Some(noun) = text.strip_prefix("stickered ") {
-        restrictions.push(json!({"pred":"HAS_DESIGNATION","kind":"STICKERED"}));
+    let text = if let Some((noun, kind)) = [
+        ("stickered ", "STICKERED"),
+        ("renowned ", "Renowned"),
+        ("monstrous ", "Monstrous"),
+        ("suspected ", "Suspected"),
+    ]
+    .iter()
+    .find_map(|(word, kind)| Some((text.strip_prefix(word)?, kind)))
+    {
+        restrictions.push(json!({"pred":"HAS_DESIGNATION","kind":kind}));
         noun
     } else {
         text

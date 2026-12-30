@@ -42,4 +42,4 @@ token_subtype = @{ !(token_card_types ~ " token") ~ ("time keeper" | word) ~ &" 
 token_abilities = { (" with " | ". it has " | ". they have ") ~ token_ability ~ ((", and " | " and " | ", ") ~ token_ability)* }
 token_ability = _{ quoted_token | token_keyword }
 quoted_token = @{ "\"" ~ (!("\"" | NEWLINE) ~ ANY)+ ~ "\"" }
-token_keyword = @{ walk_grant | static_keyword | "decayed" | "changeling" | "horsemanship" | "myriad" | "vigilance" | ("annihilator " | "toxic " | "firebending " | "frenzy ") ~ ASCII_DIGIT+ }
+token_keyword = @{ walk_grant | ("equip " ~ mana) | static_keyword | "decayed" | "changeling" | "horsemanship" | "myriad" | "vigilance" | ("annihilator " | "toxic " | "firebending " | "frenzy ") ~ ASCII_DIGIT+ }

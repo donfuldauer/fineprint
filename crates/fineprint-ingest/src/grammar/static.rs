@@ -1779,7 +1779,7 @@ pub(super) fn remove_keyword_id(pair: Pair<'_, Rule>) -> String {
     }
 }
 
-fn keyword(text: &str) -> String {
+pub(super) fn keyword(text: &str) -> String {
     text.replace(' ', "_").to_ascii_uppercase()
 }
 

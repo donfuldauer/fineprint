@@ -126,6 +126,8 @@ pub(super) struct NamePattern {
     pub(super) other: Option<String>,
     /// Inferred aliases require a recognized self-reference context.
     pub(super) inferred: bool,
+    /// The alias is also a word of the rules, such as a creature type.
+    pub(super) term: bool,
 }
 
 /// The character before byte `i`, if any.
@@ -152,7 +154,16 @@ fn joint_reference(name: &str, before: &str, after: &str) -> bool {
     let Some((verb, rest)) = after.strip_prefix(' ').and_then(|s| s.split_once(' ')) else {
         return false;
     };
-    name.contains(" & ") && short_reference(before, &format!(" {verb}s {rest}"))
+    let (verb, stop) = verb.strip_suffix(',').map_or((verb, ""), |v| (v, ","));
+    name.contains(" & ") && short_reference(before, &format!(" {verb}s{stop} {rest}"))
+}
+
+/// CR 201.5c. A short name that is also a word of the rules is the name only where that word could
+/// not stand: without an article, and not as a further item of a list ("a Wolf or Bear enters").
+fn term_reference(before: &str) -> bool {
+    ![" or ", " and ", "and/or ", "non-"]
+        .iter()
+        .any(|joined| before.ends_with(joined))
 }
 
 /// An inferred prefix cannot substitute for part of a longer card name,
@@ -186,6 +197,7 @@ fn short_reference(before: &str, after: &str) -> bool {
             " during ",
             " would ",
             " other than ",
+            " is exiled ",
         ]
         .iter()
         .any(|tail| after.starts_with(tail));
@@ -223,6 +235,7 @@ fn short_reference(before: &str, after: &str) -> bool {
         "blocking ",
         "damage to ",
         "dealt by ",
+        "dealt damage by ",
         "attacking with ",
     ]
     .into_iter()
@@ -392,6 +405,7 @@ fn name_marks(text: &str, names: &[NamePattern]) -> Vec<(usize, usize, Mark)> {
                 }
             }
             if whole_word(text, i, end)
+                && (!p.term || term_reference(&text[..i]))
                 && (!p.inferred
                     || short_reference(&text[..i], &text[end..])
                     || joint_reference(&p.text, &text[..i], &text[end..]))

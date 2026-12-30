@@ -98,7 +98,7 @@ pub(super) fn counted(text: &str) -> Option<Value> {
             let zones = base.as_object_mut()?.remove("zones")?;
             json!({"zones":zones,"op":"AND","conditions":[base,{"pred":"HAS_COUNTER","kind":mark}]})
         }
-        _ => return None,
+        _ => return super::joined_forms::counted(&group),
     };
     Some(json!({"COUNT":selector}))
 }

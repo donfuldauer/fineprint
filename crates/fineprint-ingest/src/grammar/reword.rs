@@ -65,6 +65,8 @@ pub(super) fn second_reading(
     line = super::group_forms::plain_conditions(&line);
     line = super::group_forms::reorder(&line);
     line = damage_rider(&line, &mut checks).unwrap_or(line);
+    line = super::joined_forms::same_words(&line);
+    line = super::joined_forms::event_pronouns(&line).unwrap_or(line);
     if line == text {
         return None;
     }

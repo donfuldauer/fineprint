@@ -1364,14 +1364,32 @@ fn inferred_short_subjects() {
     }
     r.faces[0].supertypes.clear();
     assert_eq!(count(&r), 0);
-    for alias in [
-        "Elf",
-        "Artifact",
-        "Treasure",
-        "Flying",
-        "Token",
-        "Construct",
-    ] {
+    // A creature type before the comma is the short name where no article stands before it.
+    for alias in ["Elf", "Construct"] {
+        let name = format!("{alias}, the Sample");
+        for (line, uses) in [
+            (format!("When {alias} enters, draw a card."), 1),
+            (
+                format!("When a creature named {alias} enters, draw a card."),
+                0,
+            ),
+            (
+                format!("Whenever a Bear or {alias} attacks, draw a card."),
+                0,
+            ),
+        ] {
+            assert_eq!(count(&record(&name, &line)), uses, "{line}");
+        }
+        assert_eq!(
+            count(&record(
+                &format!("{alias} Sample"),
+                &format!("When {alias} enters, draw a card.")
+            )),
+            0,
+            "{alias}"
+        );
+    }
+    for alias in ["Artifact", "Treasure", "Flying", "Token"] {
         assert_eq!(
             count(&record(
                 &format!("{alias}, the Sample"),

@@ -1438,10 +1438,14 @@ impl Targets {
                         | Rule::spent_runtime
                         | Rule::past_condition
                         | Rule::scaled_condition
+                        | Rule::former_test
+                        | Rule::seat_test
                 ) {
                     let price = announced_branch(first.as_str()).filter(|_| self.spell);
                     let spell_antecedent = self.spell && first.as_str().starts_with("~ was ");
-                    let cond = if first.as_rule() == Rule::past_condition {
+                    let cond = if first.as_rule() == Rule::former_test {
+                        self.former_condition(first)?
+                    } else if first.as_rule() == Rule::past_condition {
                         self.past_condition(&first)?
                     } else if first.as_rule() == Rule::scaled_condition {
                         self.scaled_condition(first)?
@@ -1591,6 +1595,8 @@ impl Targets {
                         json!({"op":"NOT","condition":check})
                     } else if guard.as_rule() == Rule::scaled_condition {
                         self.scaled_condition(guard)?
+                    } else if guard.as_rule() == Rule::former_test {
+                        self.former_condition(guard)?
                     } else {
                         trigger::resolution_condition_at(
                             guard,
@@ -1605,6 +1611,15 @@ impl Targets {
                         self.recent_moved = moved;
                     }
                     if let Some(alternative) = alternative {
+                        if alternative.as_rule() == Rule::otherwise_action {
+                            // CR 608.2c. Only one of the two is carried out, and neither names a
+                            // target that the other one would have to announce.
+                            let slots = self.slots.len();
+                            let other = self.sequence(vocab, alternative.into_inner().next()?)?;
+                            return (price.is_none() && self.slots.len() == slots).then(
+                                || json!({"op":"IF","cond":cond,"then":primary,"else":other}),
+                            );
+                        }
                         if alternative.as_rule() == Rule::replacement_damage {
                             let [damage] = primary.as_slice() else {
                                 return None;

@@ -135,7 +135,7 @@ pub(super) fn condition(pair: Pair<'_, Rule>) -> Option<Value> {
     map_condition(pair, atom)
 }
 
-fn permanent_state(phrase: &str) -> Option<Value> {
+pub(super) fn permanent_state(phrase: &str) -> Option<Value> {
     Some(match phrase {
         "attacking or blocking" => {
             json!({"op":"OR","conditions":[{"pred":"ATTACKING"},{"pred":"BLOCKING"}]})
@@ -224,6 +224,11 @@ pub(super) fn resolution_condition_at<'i>(
             json!({"ref":"SELF"})
         };
         return spent_by(pair, source);
+    }
+    if pair.as_rule() == Rule::seat_test {
+        // "They" is the player of the event only where nothing else could be meant.
+        return (pronoun("that player")?["ref"] == "THAT_PLAYER")
+            .then(|| super::joined_forms::seat_condition(pair.as_str()))?;
     }
     if pair.as_rule() == Rule::x_threshold {
         let n = pair
@@ -1493,7 +1498,17 @@ fn event(pair: Pair<'_, Rule>) -> Option<Value> {
                 }
                 "you" => json!({"pred":"SAME_AS","ref":"CONTROLLER"}),
                 "an opponent" => json!({"pred":"SAME_AS","ref":"EACH_OPPONENT"}),
-                _ => return None,
+                _ => {
+                    let noun = recipient
+                        .strip_prefix("a ")
+                        .or_else(|| recipient.strip_prefix("an "))?;
+                    let mut kind = selection::filter(noun, false)?;
+                    kind.as_object_mut()?.remove("zones");
+                    if m["batch"] == "ONE_OR_MORE" || !creature_subject(&kind) {
+                        return None;
+                    }
+                    kind
+                }
             };
         }
     }
@@ -1657,7 +1672,7 @@ fn event(pair: Pair<'_, Rule>) -> Option<Value> {
             json!({"op":"OR","conditions":[{"pred":"SAME_AS","ref":"CONTROLLER"},walker]});
     }
     if verb.starts_with("and at least ") {
-        if m["subject"]["ref"] != "SELF" {
+        if !matches!(m["subject"]["ref"].as_str(), Some("SELF" | "EQUIPPED")) {
             return None;
         }
         let n = super::semantic::quantity(verb_pair.into_inner().next()?.as_str())?;
@@ -3156,7 +3171,7 @@ pub(super) fn power_total(clause: Pair<'_, Rule>) -> Option<Value> {
     )
 }
 
-fn event_player_condition(clause: Pair<'_, Rule>) -> Option<Value> {
+pub(super) fn event_player_condition(clause: Pair<'_, Rule>) -> Option<Value> {
     let (player, test) = match clause.as_str().split_once(' ')? {
         ("defending", rest) => ("DEFENDING_PLAYER", rest.strip_prefix("player ")?),
         ("that", rest) => ("THAT_PLAYER", rest.split_once(' ')?.1),
@@ -3839,6 +3854,15 @@ fn creature_subject(subject: &Value) -> bool {
         })
 }
 
+/// Whether the event's subject is the permanent that the source is attached to. "That creature" is
+/// then the other participant.
+fn attached_source(event: &Value) -> bool {
+    matches!(
+        event["subject"]["ref"].as_str(),
+        Some("EQUIPPED" | "ENCHANTED")
+    )
+}
+
 /// Find the one object an event can supply. A plural batch has no
 /// singular antecedent unless grouped by that particular recipient.
 fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'static str> {
@@ -3887,6 +3911,10 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
         &event["subject"]
     };
     let creature = body.contains("that creature");
+    // The recipient is "a Bear"; the source is named by its own reference.
+    let struck_kind = kind == "DAMAGE_DEALT"
+        && event["subject"].get("ref").is_some()
+        && creature_subject(&event["filters"]["recipient"]);
     let card = body.contains("that card");
     let mut permanent = body.contains("that permanent");
     if kind == "ATTACHED" {
@@ -3981,13 +4009,19 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
             .replace("one or more ", "")
             .replace(" or greater", "")
             .replace(" or less", "")
-            .replace(" or ability", "");
+            .replace(" or ability", "")
+            .replace(" you or a luminary you control", " you")
+            .replace(
+                " one of your opponents or a luminary an opponent controls",
+                " one of your opponents",
+            );
         if self_or_another
             && !selection::entails_type(named, "creature")
             && !creature_subject(named)
             || !self_or_another
                 && (text.contains(" or ")
-                    || !(text.split_whitespace().any(|word| word == "creature")
+                    || !(struck_kind
+                        || text.split_whitespace().any(|word| word == "creature")
                         || creature_subject(named)))
         {
             return None;
@@ -3996,7 +4030,7 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
     // A lone attacker is the subject of "becomes blocked". A second
     // participant is named only by a recipient or a blocker clause.
     let two_participants = match kind {
-        "DAMAGE_DEALT" => head.ends_with(" to a creature"),
+        "DAMAGE_DEALT" => head.ends_with(" to a creature") && !(creature && attached_source(event)),
         "BECOMES_BLOCKED" => {
             head.contains(" blocked by ") || head.contains(" blocks ") || head.contains(" block ")
         }
@@ -4012,7 +4046,7 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
         | "ZONE_CHANGE" | "RETURNED_TO_HAND" => "objectAfter",
         "BECOMES_BLOCKED" if head.contains(" blocked by ") => "by",
         "ACTIVATED" if event["filters"]["tappedForMana"] == true => "object",
-        "DAMAGE_DEALT" if struck => "recipient",
+        "DAMAGE_DEALT" if struck || struck_kind && creature => "recipient",
         "DAMAGE_DEALT" if event["subject"].is_null() || head.ends_with(" to a creature") => {
             "recipient"
         }

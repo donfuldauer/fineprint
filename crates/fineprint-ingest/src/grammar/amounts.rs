@@ -177,6 +177,20 @@ impl Targets {
                 };
                 Some(json!({"MATH":{"op":op,"lhs":base,"rhs":n}}))
             }
+            // CR 608.2h. The hand is counted when the instruction is followed.
+            Rule::hand_gap => {
+                use pest::Parser as _;
+                let full = literal(part.into_inner().next()?)?;
+                let hand = statics::stat_value(
+                    super::semantic::Core::parse(
+                        Rule::stat_value,
+                        "the number of cards in your hand",
+                    )
+                    .ok()?
+                    .next()?,
+                )?;
+                Some(json!({"MATH":{"op":"SUB","lhs":full,"rhs":hand}}))
+            }
             Rule::offset_value => {
                 let mut terms = part.into_inner();
                 let plus = literal(terms.next()?)?;
@@ -206,6 +220,13 @@ impl Targets {
                 statics::stat_value(part)
             }
             Rule::turn_value => {
+                if let Some(group) = part
+                    .clone()
+                    .into_inner()
+                    .find(|p| p.as_rule() == Rule::died_group)
+                {
+                    return super::joined_forms::counted(&group);
+                }
                 let t = part.as_str();
                 if t.ends_with(" sacrificed this turn") {
                     return statics::collection(t.strip_prefix("the number of ")?);
@@ -429,6 +450,16 @@ impl Targets {
     }
 
     fn recipient(&mut self, part: Pair<'_, Rule>) -> Option<Value> {
+        if part.as_rule() == Rule::rival_opponents {
+            // "Other" speaks of the player of the event, unless the text named another one since.
+            if !self.event || self.recent_player.is_some() || self.declared_player.is_some() {
+                return None;
+            }
+            return Some(json!({"op":"AND","conditions":[
+                {"pred":"IS_PLAYER"},{"pred":"SAME_AS","ref":"EACH_OPPONENT"},
+                {"op":"NOT","condition":{"pred":"SAME_AS","ref":"THAT_PLAYER"}}
+            ]}));
+        }
         if part.as_rule() == Rule::fixed_damage_recipient
             && part.as_str().starts_with("the player or luminary ")
         {

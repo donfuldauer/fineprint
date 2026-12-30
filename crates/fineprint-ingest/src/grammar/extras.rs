@@ -91,7 +91,7 @@ impl Targets {
 
 /// Whether `rule` is one of the condition atoms of extras.pest.
 pub(super) fn is_condition(rule: Rule) -> bool {
-    matches!(rule, Rule::linked_types_test)
+    matches!(rule, Rule::linked_types_test) || super::joined_forms::is_condition(rule)
 }
 
 /// A condition atom of extras.pest.
@@ -105,6 +105,7 @@ pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
                 texts(test, Rule::guard_amount).first()?,
             )
         }
+        rule if super::joined_forms::is_condition(rule) => super::joined_forms::condition(test),
         _ => None,
     }
 }

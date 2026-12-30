@@ -1872,10 +1872,22 @@ fn link_one(
     }
     let sequence = match effect.as_mut_slice() {
         [Instruction::May { body, .. }] => body,
+        // CR 607.2a. The selection is what the action exiles.
+        [
+            Instruction::ChooseFrom {
+                each_chooser: None,
+                also_choose: None,
+                pile_chooser: None,
+                body,
+                ..
+            },
+        ] if chosen => body,
         _ => effect,
     };
+    // A hand that is revealed first adds nothing to what is exiled.
+    let start = usize::from(chosen && matches!(sequence.first(), Some(Instruction::Reveal { .. })));
     let decided = matches!(
-        sequence.first(),
+        sequence.get(start),
         Some(Instruction::Move {
             choice: Some(_),
             ..
@@ -1896,7 +1908,7 @@ fn link_one(
             ..
         },
         rest @ ..,
-    ] = sequence.as_mut_slice()
+    ] = &mut sequence.as_mut_slice()[start..]
     else {
         return None;
     };
@@ -1917,7 +1929,7 @@ fn link_one(
     let saved = ObjectSelectorAST::Ref(ReferenceAST::Remembered { key: key.clone() });
     let source = RememberSource::Objects(std::mem::replace(objects, saved));
     sequence.insert(
-        0,
+        start,
         Instruction::Remember {
             key,
             into: MemoryStore::Memory,
@@ -1960,7 +1972,7 @@ pub(super) fn bind_linked_returns(
         .collect();
     if let ([(reader, link)], [provider]) = (returns.as_slice(), producers.as_slice())
         && reader != provider
-        && link_producer(&mut lines[*provider], link, false).is_some()
+        && link_producer(&mut lines[*provider], link, true).is_some()
     {
         return;
     }
