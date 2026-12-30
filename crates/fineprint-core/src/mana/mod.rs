@@ -304,6 +304,8 @@ pub struct ManaUnit {
     pub riders: Vec<ManaRider>,
 }
 
+crate::rename::rename_ids!(ManaUnit { source } keep { mana_type, source_is_snow, restrictions, riders });
+
 impl ManaUnit {
     /// An unrestricted, rider-free, non-snow unit of `mana_type` from `source`.
     #[must_use]

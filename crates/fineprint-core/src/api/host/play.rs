@@ -283,6 +283,7 @@ pub(crate) struct Play {
     pub(crate) ante: crate::format::ante::Ante,
     pub(crate) command: Command,
     pub(super) digital: super::digital::Digital,
+    pub(super) top_reveals: super::top_reveals::TopReveals,
     pub(in crate::api) lessons: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) sticker_sheets: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) chosen_sheets: BTreeMap<PlayerId, Vec<String>>,
@@ -438,6 +439,8 @@ pub(crate) struct Play {
     /// CR 702.55b, 702.167c. What CRAFT and HAUNT linked to cards and permanents.
     pub(super) links: super::keyword_links::KeywordLinks,
 }
+
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, attack_history, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links } keep { restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, paying_on_resolution, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -549,6 +552,7 @@ impl Play {
         self.command.encode(out);
         self.variants.encode(out);
         self.digital.encode(out);
+        self.top_reveals.encode(out);
         self.combat.encode(permanents, out);
         self.knowledge.encode_canonical(out);
         self.back_faces.encode_canonical(out);
@@ -2497,6 +2501,7 @@ impl World {
                 }
             }
             let public = reveal("REVEAL_TOP");
+            self.reveal_top(p, public)?;
             if !public
                 && (!Self::looks_at_library_top(&self.play.rules, p)
                     || self.library_top_seen(p).is_some())

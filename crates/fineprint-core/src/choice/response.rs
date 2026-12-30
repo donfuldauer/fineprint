@@ -200,6 +200,99 @@ pub enum ChoiceResponse {
     },
 }
 
+impl crate::rename::Rename for ChoiceResponse {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::PlayLand {
+                object,
+                face_index: _,
+            } => {
+                object.rename(to);
+            }
+            Self::InitiateCast {
+                object,
+                face_index: _,
+                cast_mode: _,
+            } => {
+                object.rename(to);
+            }
+            Self::Activate {
+                object,
+                ability_id: _,
+            } => {
+                object.rename(to);
+            }
+            Self::SpecialAction { kind: _, object } => {
+                object.rename(to);
+            }
+            Self::ConfigureCosts {
+                alternative: _,
+                additional: _,
+                x: _,
+                symbol_options: _,
+                harmonize,
+            } => {
+                harmonize.rename(to);
+            }
+            Self::SelectTargets { targets } => {
+                targets.rename(to);
+            }
+            Self::SubmitDivision { assignments } => {
+                assignments.rename(to);
+            }
+            Self::PayCosts {
+                auto_pay: _,
+                methods,
+                mana_abilities,
+            } => {
+                methods.rename(to);
+                mana_abilities.rename(to);
+            }
+            Self::SubmitAttackers { attacks } => {
+                attacks.rename(to);
+            }
+            Self::SubmitBlockers { blocks } => {
+                blocks.rename(to);
+            }
+            Self::SubmitObjectSelection { objects } => {
+                objects.rename(to);
+            }
+            Self::SubmitOrdering {
+                top,
+                bottom,
+                graveyard,
+            } => {
+                top.rename(to);
+                bottom.rename(to);
+                graveyard.rename(to);
+            }
+            Self::SubmitSet { objects } => {
+                objects.rename(to);
+            }
+            Self::KeepHand { bottom } => {
+                bottom.rename(to);
+            }
+            Self::SubmitPregame { objects } => {
+                objects.rename(to);
+            }
+            Self::PassPriority
+            | Self::SelectModes { modes: _ }
+            | Self::DeclineOptionalPayment
+            | Self::CancelAndRollback
+            | Self::OrderTriggers { order: _ }
+            | Self::Yes
+            | Self::No
+            | Self::SelectReplacement { index: _ }
+            | Self::SubmitPlayer { player: _ }
+            | Self::SubmitChoiceValue { value: _ }
+            | Self::SubmitCardName { name: _ }
+            | Self::Accept
+            | Self::Shorten { at_index: _ }
+            | Self::TakeMulligan => (),
+        }
+    }
+}
+
 impl ChoiceResponse {
     /// The one-byte canonical tag of this variant (see the variant docs).
     #[must_use]

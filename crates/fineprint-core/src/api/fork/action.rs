@@ -10,7 +10,9 @@
 
 use super::*;
 use crate::api::host::Deals;
+use crate::api::host::veil::Veil;
 use crate::choice::ChoicePayload;
+use crate::rename::Rename;
 use crate::zones::{ObjectRecord, ZoneId, ZoneKind};
 use fineprint_base::prng::Pcg64Dxsm;
 
@@ -26,7 +28,7 @@ pub(super) struct Action {
     pub(super) shown: Shown,
     /// Per answer of the action, what the player knows of it if it was a secret pick or order.
     pub(super) picks: Vec<Option<Pick>>,
-    /// The objects that an answer names which the sample gives unchanged.
+    /// The objects that the player named or was offered.
     pub(super) named: BTreeSet<ObjectId>,
     pub(super) deals: Deals,
     /// Everything that the viewer identified in the game before the action or since.
@@ -49,6 +51,8 @@ pub(super) struct Pick {
     places: BTreeMap<ObjectId, usize>,
 }
 
+crate::rename::rename_ids!(Pick { seen, stayed, passed, places } keep { moved });
+
 /// The cards that go to the bottom of a library are chosen first, then each group is ordered.
 const ARRANGES: &str = "CR 401.4";
 
@@ -58,6 +62,8 @@ struct Moment {
     cards: Seen,
     /// Those that the viewer identifies.
     seen: Seen,
+    /// Those that a search offers to the viewer. A search doesn't tell their order.
+    searched: BTreeSet<CardId>,
     /// The index of every library card.
     places: BTreeMap<ObjectId, usize>,
     /// How often the viewer was shown each card.
@@ -88,6 +94,8 @@ impl Moment {
             .map(|(&card, &record)| (card, record))
             .collect();
         let libraries = zones.players().into_iter().map(ZoneId::Library);
+        let searched = cards.iter().filter(|(_, r)| offered.contains(&r.id));
+        let searched = searched.map(|(&card, _)| card).collect();
         let places = libraries
             .flat_map(|zone| zones.contents(zone).into_iter().enumerate())
             .map(|(at, id)| (id, at))
@@ -99,6 +107,7 @@ impl Moment {
         Moment {
             cards,
             seen,
+            searched,
             places,
             shown,
         }
@@ -122,7 +131,7 @@ impl Action {
         let Some(chunk) = chunk.filter(|_| !resumes(live, chunk)) else {
             return Ok(None);
         };
-        if unfinished_deal(live) || !chunk.base().play.interventions.is_empty() {
+        if unfinished_deal(live) {
             return Ok(None);
         }
         let (start, index) = before_action(chunk)?;
@@ -156,18 +165,25 @@ impl Action {
         moments.push(same.then(|| Moment::of(live, pending, viewer)));
 
         let mut picks = Vec::new();
-        let mut named = BTreeSet::new();
+        let (mut named, mut placed) = (BTreeSet::new(), BTreeSet::new());
         for (at, (request, answer)) in asked.iter().zip(answers).enumerate() {
             let pick = Pick::of(at, request, answer, &moments, &subjects);
-            if pick.is_none() {
+            if subjects.contains(&request.chooser) {
+                if !SEARCHES.contains(&request.reason.cr.as_str()) {
+                    placed.extend(offered(request));
+                }
                 named.extend(mentioned(answer));
             }
             picks.push(pick);
         }
         if let Some(request) = pending.filter(|r| subjects.contains(&r.chooser)) {
             named.extend(offered(request));
+            if !SEARCHES.contains(&request.reason.cr.as_str()) {
+                placed.extend(offered(request));
+            }
         }
         let mut shown = Shown::between(&start, live, pending, &moments, viewer);
+        shown.placed = placed;
         let places = shown.settle(&start, &moments, &asked, answers, &picks);
         for pick in picks.iter_mut().flatten() {
             pick.places.clone_from(&places);
@@ -198,6 +214,7 @@ impl Action {
         mut sampled: World,
         viewer: PlayerId,
         inside: &Assignments,
+        (shown, mut veil): (&Shown, Veil),
     ) -> Result<(World, Vec<ChoiceResponse>), ApiError> {
         let inside: Vec<ObjectId> = inside
             .keys()
@@ -206,17 +223,21 @@ impl Action {
         let mut picks = self.picks.clone();
         for pick in picks.iter_mut().flatten() {
             pick.stayed.extend(&inside);
+            pick.rename(&mut veil);
         }
         sampled.play.deals = self.deals.clone();
         let asked = chunk
             .pending()
             .map(|r| (r.chooser, r.choice_type, ordinary(live, r)));
         let answers = chunk.answers().get(self.index..).unwrap_or_default();
+        let mut renamed = answers.to_vec();
+        renamed.rename(&mut veil);
         let run = Rerun {
             source: &self.start,
             viewer,
             answers,
-            shown: &self.shown,
+            renamed: &renamed,
+            shown,
             picks: &picks,
         };
         run.until(sampled, chunk.pending(), asked)
@@ -515,6 +536,12 @@ impl Shown {
         let mut places = BTreeMap::new();
         let mut ordered = None;
         let mut only_top = true;
+        let mut seen = BTreeSet::new();
+        for moment in moments.iter().flatten() {
+            let new = moment.searched.iter().filter(|card| !seen.contains(*card));
+            self.anywhere.extend(new);
+            seen.extend(moment.seen.keys().copied());
+        }
         for (at, ((request, answer), pick)) in asked.iter().zip(answers).zip(picks).enumerate() {
             if pick.is_none() {
                 continue;
@@ -573,6 +600,8 @@ pub(super) struct Rerun<'a> {
     pub(super) source: &'a World,
     pub(super) viewer: PlayerId,
     pub(super) answers: &'a [ChoiceResponse],
+    /// The same with the names of the sample.
+    pub(super) renamed: &'a [ChoiceResponse],
     pub(super) shown: &'a Shown,
     pub(super) picks: &'a [Option<Pick>],
 }
@@ -629,7 +658,7 @@ impl Rerun<'_> {
         prng: &mut Pcg64Dxsm,
     ) -> Option<ChoiceResponse> {
         let pick = self.picks.get(at)?.as_ref()?;
-        Some(pick.again(r, self.answers.get(at)?, prng))
+        Some(pick.again(r, self.renamed.get(at)?, prng))
     }
 }
 

@@ -27,6 +27,8 @@ pub(super) struct MoveEntry {
     pub(super) tapped: bool,
 }
 
+crate::rename::rename_ids!(MoveEntry { attached_to, origins } keep { counters, tapped });
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
     pub(super) storm: BTreeMap<ObjectId, super::stack::StormSnapshot>,
@@ -99,6 +101,8 @@ pub(super) struct Hooks {
     pub(super) due: Vec<(usize, ExileReturn)>,
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
+
+crate::rename::rename_ids!(Hooks { storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
 
 pub(super) use crate::interp::moved_key;
 

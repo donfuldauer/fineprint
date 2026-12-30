@@ -29,6 +29,8 @@ struct PlayerZones {
     outside: Arc<BTreeMap<OutsidePool, BTreeSet<CardId>>>,
 }
 
+crate::rename::rename_ids!(PlayerZones { library, hand, graveyard, outside } keep {});
+
 /// The zone containers of a game (REQ-ZONE-001, REQ-CORE-002).
 ///
 /// Per player: a library, a hand and a graveyard (CR 400.1); shared: the battlefield, the
@@ -81,6 +83,8 @@ pub struct Zones {
     /// of equality and of the canonical encoding.
     max_issued: u64,
 }
+
+crate::rename::rename_ids!(Zones { special_backs, players, battlefield, stack, exile, command, objects, cards, outside_index, retired } keep { layer_change, config, max_issued });
 
 /// Inserts `id` into the top-first sequence `seq` at `position`; an index past the bottom means
 /// the bottom (CR 401.7).
@@ -667,24 +671,59 @@ impl Zones {
         Ok(())
     }
 
-    /// REQ-API-004, REQ-CORE-004. Gives library and hand objects other ids, each with the card it
-    /// represents from now on: `new` has the new object and card per old object. No object moves,
-    /// and no id is issued. The caller passes unused object ids and only cards of these objects.
-    pub(crate) fn relabel(&mut self, new: &BTreeMap<ObjectId, (ObjectId, CardId)>) {
-        let of = |id: ObjectId| new.get(&id).map_or(id, |n| n.0);
+    /// CR 401.6. The library card `id` becomes a new object where it is, with a fresh id. Returns
+    /// that id.
+    ///
+    /// # Errors
+    /// [`ZoneError::UnknownObject`] if `id` is no library object, or an error of the generator;
+    /// nothing changes then.
+    pub(crate) fn renew(
+        &mut self,
+        ids: &mut IdGenerator<ObjectId>,
+        id: ObjectId,
+    ) -> Result<ObjectId, ZoneError> {
+        let record = self.objects.get(&id).copied();
+        let record = record.filter(|o| matches!(o.zone, ZoneId::Library(_)));
+        let record = record.ok_or(ZoneError::UnknownObject(id))?;
+        let (probe, new) = self.issue_fresh(ids)?;
         for pz in Arc::make_mut(&mut self.players).values_mut() {
-            pz.library = Arc::new(pz.library.iter().copied().map(of).collect());
-            pz.hand = Arc::new(pz.hand.iter().copied().map(of).collect());
+            if pz.library.contains(&id) {
+                let library = Arc::make_mut(&mut pz.library).iter_mut();
+                library.filter(|o| **o == id).for_each(|o| *o = new);
+            }
         }
         let objects = Arc::make_mut(&mut self.objects);
-        let cards = Arc::make_mut(&mut self.cards);
-        let old: Vec<_> = new
-            .iter()
-            .filter_map(|(id, n)| Some((n, objects.remove(id)?)))
-            .collect();
-        for (&(id, card), record) in old {
-            objects.insert(id, ObjectRecord { id, card, ..record });
-            cards.insert(card, id);
+        objects.remove(&id);
+        objects.insert(new, ObjectRecord { id: new, ..record });
+        Arc::make_mut(&mut self.cards).insert(record.card, new);
+        self.commit_issued(ids, probe, new);
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
+        Ok(new)
+    }
+
+    /// REQ-API-004. Lets each object of `cards`, which are in libraries and hands, stand for the
+    /// card next to it. In each library they come in the given order, in the places that they had
+    /// among themselves; everything else stays where it is.
+    pub(crate) fn arrange(&mut self, cards: &[(ObjectId, CardId)]) {
+        let objects = Arc::make_mut(&mut self.objects);
+        let by_card = Arc::make_mut(&mut self.cards);
+        for &(id, card) in cards {
+            if let Some(record) = objects.get_mut(&id) {
+                record.card = card;
+                by_card.insert(card, id);
+            }
+        }
+        for pz in Arc::make_mut(&mut self.players).values_mut() {
+            let library = Arc::make_mut(&mut pz.library);
+            let inside: BTreeSet<ObjectId> = library.iter().copied().collect();
+            let mut order = cards.iter().filter(|(id, _)| inside.contains(id));
+            let moved: BTreeSet<ObjectId> = cards.iter().map(|&(id, _)| id).collect();
+            for id in library.iter_mut().filter(|id| moved.contains(*id)) {
+                if let Some(&(next, _)) = order.next() {
+                    *id = next;
+                }
+            }
         }
         self.layer_change
             .mark(crate::layers::Invalidation::ZoneChange);

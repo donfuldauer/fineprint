@@ -29,6 +29,8 @@ pub struct Announcement {
     pub known_to: BTreeSet<PlayerId>,
 }
 
+crate::rename::rename_ids!(Announcement { targets } keep { ability_id, modes, public, known_to });
+
 impl Announcement {
     /// Whether somebody who sees what `subjects` see may know this.
     pub(crate) fn known_by(&self, subjects: &BTreeSet<PlayerId>) -> bool {

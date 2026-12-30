@@ -48,6 +48,12 @@ pub struct EventLog {
     tail: Arc<Vec<ExecutedBatch>>,
 }
 
+impl crate::rename::Rename for EventLog {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        *self = self.mapped(usize::MAX, |batch| batch.rename(to));
+    }
+}
+
 impl fmt::Debug for EventLog {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EventLog")

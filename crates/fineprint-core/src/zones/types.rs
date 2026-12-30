@@ -222,6 +222,8 @@ pub struct ObjectRecord {
     pub zone: ZoneId,
 }
 
+crate::rename::rename_ids!(ObjectRecord { id, card } keep { owner, controller, face_down, zone });
+
 impl ObjectRecord {
     /// The rules-level controller (CR 109.4): `Some(controller)` on the battlefield and the
     /// stack, `None` in every other zone, where objects aren't controlled by any player.
@@ -260,6 +262,8 @@ pub struct Moved {
     /// The zone the object is in after the move.
     pub to: ZoneId,
 }
+
+crate::rename::rename_ids!(Moved { old, new } keep { from, to });
 
 /// Configuration of the zone container (REQ-ZONE-001). Sourced from the match format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

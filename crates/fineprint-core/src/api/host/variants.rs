@@ -23,6 +23,8 @@ pub(crate) struct Supplements {
     pub(super) cranks: BTreeMap<PlayerId, i64>,
     pub(super) upkeep: Option<PlayerId>,
 }
+
+crate::rename::rename_ids!(Supplements { decks, seen, plane, schemes, abandoned } keep { controller, rolls, cranks, upkeep });
 impl Supplements {
     pub(in crate::api) fn planar(&self) -> Option<(ObjectId, PlayerId)> {
         self.plane.zip(self.controller)

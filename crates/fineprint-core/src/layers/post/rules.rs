@@ -52,6 +52,8 @@ pub struct RuleEntry {
     pub modification: RuleModification,
 }
 
+crate::rename::rename_ids!(RuleEntry { source, timestamp } keep { id, players, controller, modification });
+
 impl RuleEntry {
     /// Whether the entry modifies the rules for `player`.
     #[must_use]
@@ -158,6 +160,12 @@ pub struct RuleSet {
     /// The application position of each entry, across all kinds.
     position: BTreeMap<EffectId, usize>,
 }
+
+impl crate::rename::Rename for Procedure {
+    fn rename(&mut self, _: &mut dyn crate::rename::Names) {}
+}
+
+crate::rename::rename_ids!(RuleSet { groups } keep { position });
 
 impl RuleSet {
     /// CR-052. The pass-B action and its static layer-6 projection share a payload.

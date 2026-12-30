@@ -77,6 +77,8 @@ pub struct LkiRecord {
     memory: Memory,
 }
 
+crate::rename::rename_ids!(LkiRecord { object, card, attached_here, permanent, memory } keep { owner, controller, zone, face_down, characteristics, counters });
+
 impl LkiRecord {
     /// The id the object had in the zone it left (CR 400.7).
     #[must_use]
@@ -230,6 +232,8 @@ impl CanonicalEncode for LkiRecord {
 pub struct LkiStore {
     records: Arc<BTreeMap<ObjectId, Arc<LkiRecord>>>,
 }
+
+crate::rename::rename_ids!(LkiStore { records } keep {});
 
 impl LkiStore {
     /// An empty store.

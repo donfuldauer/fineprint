@@ -58,6 +58,8 @@ pub struct GeneratingAbility {
     pub ability: AbilityAST,
 }
 
+crate::rename::rename_ids!(GeneratingAbility { source } keep { ability });
+
 impl GeneratingAbility {
     /// The ability `ability` on `source`.
     #[must_use]
@@ -168,6 +170,11 @@ impl GameState {
     /// stamping wrappers ([`GameState::stamp_object`] and the others).
     pub fn timestamps_mut(&mut self) -> &mut TimestampLedger {
         Arc::make_mut(&mut self.timestamps)
+    }
+
+    /// REQ-API-004. The next timestamp follows `last`, after the ones in use got new values.
+    pub(crate) fn reset_timestamps(&mut self, last: u64) {
+        self.ids.timestamp = fineprint_base::ids::IdGenerator::from_last_issued(last);
     }
 
     /// The links from effect ids to their generating abilities, ascending [`EffectId`].

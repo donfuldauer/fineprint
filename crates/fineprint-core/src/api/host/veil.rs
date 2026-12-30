@@ -2,92 +2,533 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! Ids for the cards that the player of a determinized fork can't identify (REQ-API-004,
+//! New names for what the player of a determinized fork can't identify (REQ-API-004,
 //! REQ-CORE-004).
 //!
-//! The match gives out card and object ids in the order of the submitted deck lists. So the id of
-//! a card in a library or a hand tells which card it is, and the ids that are left in a library
-//! tell which cards were drawn. A sample starts from a copy of the match in which these cards have
-//! ids that follow from the public sizes of the zones alone.
+//! The match gives out ids in the order of the submitted deck lists. So the id of a card in a
+//! library, in a hand or face down tells which card it is, and the ids of the objects that it was
+//! before tell where it came from. A sample starts from a copy of the match in which all of these
+//! have ids that follow from the public state alone. Every part of the state is renamed at once
+//! (see [`crate::rename`]), so whatever refers to such a card still does.
 
 use super::*;
-use crate::interp::Referent;
-use crate::resolve::EntryKind;
-use crate::triggers::EventField;
+use crate::rename::{Names, Rename};
+use crate::zones::ObjectRecord;
 use fineprint_base::ids::Timestamp;
+use fineprint_base::prng::Pcg64Dxsm;
 use std::collections::BTreeSet;
 
 /// The object ids given out here start above those that a match can issue: hidden objects get ids
-/// from an even multiple of this number on, and the ends of moves from the next odd one on.
-const RANGE: u64 = 1 << 48;
+/// from an even multiple of this number on, and those that are gone from the next odd one on.
+const RANGE: u64 = crate::rename::HIDDEN;
+
+/// What the player of a fork knows besides what the world itself tells.
+#[derive(Default)]
+pub(in crate::api) struct Told<'a> {
+    /// Cards that the player learns in the open action. They keep their ids.
+    pub(in crate::api) cards: BTreeSet<CardId>,
+    /// Objects that the player was offered or named. They keep their ids.
+    pub(in crate::api) objects: BTreeSet<ObjectId>,
+    /// The answers of the open action.
+    pub(in crate::api) answers: &'a [ChoiceResponse],
+}
+
+/// Reads which lists of a state name each id, and when it was first met, and changes none. Two
+/// hidden cards are told apart by nothing but that.
+#[derive(Default)]
+struct Order {
+    objects: BTreeMap<ObjectId, Met>,
+    cards: BTreeMap<CardId, Met>,
+    stamps: BTreeSet<Timestamp>,
+    group: usize,
+    next: usize,
+    /// The zone of each object that the player can't identify, and of each that left such a zone.
+    zones: BTreeMap<ObjectId, ZoneId>,
+}
+
+/// The lists that name an id, ascending, and when it was first met.
+type Met = (Vec<usize>, usize);
+
+impl Order {
+    fn meet<K: Ord>((group, next): (usize, &mut usize), met: &mut BTreeMap<K, Met>, id: K) {
+        *next = next.saturating_add(1);
+        let first = *next;
+        met.entry(id).or_insert((vec![], first)).0.push(group);
+    }
+
+    /// What tells the object or its card from others. One that nothing names comes last.
+    fn of(&self, o: &ObjectRecord) -> (bool, Vec<usize>, usize) {
+        let object = self.objects.get(&o.id).cloned().unwrap_or_default();
+        let card = self.cards.get(&o.card).cloned().unwrap_or_default();
+        let first = match (object.1, card.1) {
+            (0, at) | (at, 0) => at,
+            (a, b) => a.min(b),
+        };
+        let mut groups = object.0;
+        groups.extend(card.0);
+        groups.sort_unstable();
+        (groups.is_empty(), groups, first)
+    }
+}
+
+impl Names for Order {
+    fn object(&mut self, id: ObjectId) -> ObjectId {
+        Order::meet((self.group, &mut self.next), &mut self.objects, id);
+        id
+    }
+    fn card(&mut self, id: CardId) -> CardId {
+        Order::meet((self.group, &mut self.next), &mut self.cards, id);
+        id
+    }
+    fn timestamp(&mut self, stamp: Timestamp) -> Timestamp {
+        self.stamps.insert(stamp);
+        stamp
+    }
+    fn group(&mut self) {
+        self.group = self.group.saturating_add(1);
+    }
+    fn remembered(
+        &mut self,
+        _: &mut BTreeMap<ZoneId, usize>,
+        object: ObjectId,
+        card: CardId,
+    ) -> Option<(ObjectId, CardId)> {
+        self.zones.contains_key(&object).then_some((object, card))
+    }
+}
+
+/// The new names of a sample.
+#[derive(Clone)]
+pub(in crate::api) struct Veil {
+    objects: BTreeMap<ObjectId, ObjectId>,
+    cards: BTreeMap<CardId, CardId>,
+    stamps: BTreeMap<Timestamp, Timestamp>,
+    unknown: BTreeSet<CardId>,
+    zones: BTreeMap<ObjectId, ZoneId>,
+    /// Stands for an object that is gone, no matter which.
+    gone: ObjectId,
+    /// The new unknown objects of each zone, with their cards.
+    places: BTreeMap<ZoneId, Vec<(ObjectId, CardId)>>,
+}
+
+impl Names for Veil {
+    fn object(&mut self, id: ObjectId) -> ObjectId {
+        self.objects.get(&id).copied().unwrap_or(id)
+    }
+    fn card(&mut self, id: CardId) -> CardId {
+        self.cards.get(&id).copied().unwrap_or(id)
+    }
+    fn timestamp(&mut self, stamp: Timestamp) -> Timestamp {
+        self.stamps.get(&stamp).copied().unwrap_or(stamp)
+    }
+    fn remembered(
+        &mut self,
+        nth: &mut BTreeMap<ZoneId, usize>,
+        object: ObjectId,
+        card: CardId,
+    ) -> Option<(ObjectId, CardId)> {
+        let zone = *self.zones.get(&object)?;
+        if !self.unknown.contains(&card) {
+            // It left the zone, once or more often: only that the object is gone matters.
+            return Some((self.gone, self.card(card)));
+        }
+        let places = self.places.get(&zone).map_or(&[][..], Vec::as_slice);
+        let at = nth.entry(zone).or_default();
+        *at = at.saturating_add(1);
+        // More than are left there: the first ones again.
+        let place = places.iter().cycle().nth(at.saturating_sub(1)).copied();
+        // An empty zone has none, so a name that nothing else has.
+        Some(place.unwrap_or((self.gone, CardId::new(u64::MAX))))
+    }
+}
+
+/// What the player of a fork can't identify among the cards of one owner.
+#[derive(Default)]
+struct Hidden {
+    /// Library cards, then hand cards, that the player can't identify at all.
+    unknown: Vec<ObjectRecord>,
+    /// Library and hand cards whose identity but not whose object the player knows.
+    told: Vec<ObjectRecord>,
+    /// Cards that are face down in a public zone, by object.
+    face_down: Vec<CardId>,
+    /// The same in the command zone. They belong to no deck (CR 702.106a).
+    agendas: Vec<CardId>,
+}
+
+impl Hidden {
+    /// Deals the ids of the unknown cards out again in ascending order, but each leader to a random
+    /// place. Returns the card for each object of `unknown`.
+    fn deal(
+        &self,
+        leaders: &BTreeSet<CardId>,
+        prng: &mut Pcg64Dxsm,
+        veil: &mut Veil,
+    ) -> Vec<(ObjectId, CardId)> {
+        let deck = self.unknown.iter().map(|o| o.card);
+        let (mut leading, deck): (Vec<_>, Vec<_>) = deck.partition(|card| leaders.contains(card));
+        leading.sort_unstable();
+        let mut old = deck;
+        old.extend(&self.face_down);
+        let mut sorted = old.clone();
+        sorted.sort_unstable();
+        veil.cards
+            .extend(old.into_iter().zip(sorted.iter().copied()));
+        let mut agendas = self.agendas.clone();
+        agendas.sort_unstable();
+        let agendas = self.agendas.iter().copied().zip(agendas);
+        veil.cards.extend(agendas);
+
+        let mut free: Vec<usize> = (0..self.unknown.len()).collect();
+        prng.shuffle(&mut free);
+        let leading: BTreeMap<usize, CardId> = free.into_iter().zip(leading).collect();
+        let mut rest = sorted.into_iter();
+        let objects = self.unknown.iter().enumerate();
+        objects
+            .filter_map(|(at, o)| {
+                let card = leading.get(&at).copied().or_else(|| rest.next());
+                Some((o.id, card?))
+            })
+            .collect()
+    }
+}
+
+/// Whether a player who sees what `viewers` see can't see into `zone`.
+fn conceals(zone: ZoneId, viewers: &BTreeSet<PlayerId>, partner: Option<PlayerId>) -> bool {
+    match zone {
+        ZoneId::Library(_) => true,
+        ZoneId::Hand(p) => !viewers.contains(&p) && partner != Some(p),
+        _ => false,
+    }
+}
+
+/// Collects the timestamps of a part of the state.
+struct Stamps<'a>(&'a mut BTreeSet<Timestamp>);
+
+impl Names for Stamps<'_> {
+    fn object(&mut self, id: ObjectId) -> ObjectId {
+        id
+    }
+    fn card(&mut self, id: CardId) -> CardId {
+        id
+    }
+    fn timestamp(&mut self, stamp: Timestamp) -> Timestamp {
+        self.0.insert(stamp);
+        stamp
+    }
+}
 
 impl World {
-    /// Gives every library and hand card that `viewer` can't identify an id which doesn't depend
-    /// on which card it is, and drops what else tells it: who else knows it, when it got its
-    /// timestamp, and between which objects it moved. Definitions stay with their card, so the
-    /// copy is the same game under other names.
+    /// Gives every id that would tell `viewer` more than they know a new one, and drops what else
+    /// tells it: who else knows a hidden card, when it got its timestamp, and between which
+    /// objects it moved. Returns the new names, for the answers of the open action.
     ///
-    /// `known` are cards that the viewer learns in the open action. They keep their ids. The
-    /// objects `named` keep their object id only, because an answer of the action names them.
+    /// `prng` decides where a hidden leader is: everybody knows which card is one, so it keeps its
+    /// id. A card with a special back keeps its id and its place, which its back tells
+    /// (CR 718.6).
     pub(in crate::api) fn veil(
         &mut self,
         viewer: PlayerId,
-        known: &BTreeSet<CardId>,
-        named: &BTreeSet<ObjectId>,
-    ) {
+        told: &Told<'_>,
+        prng: &mut Pcg64Dxsm,
+    ) -> Veil {
         let viewers = self.play.control.viewing_players(viewer);
         let partner = crate::format::paired::partner(&self.game, viewer);
-        let named = &(named | &self.referenced());
+        // Of the match, not of its state: the next run sets them.
+        self.play.unfinished = None;
+        self.play.decision = None;
+        self.play.last_decision = None;
+        self.play.open = Default::default();
+
+        let mut hidden = self.hidden_cards(&viewers, partner, told);
+        let unknown: BTreeSet<CardId> = hidden
+            .values()
+            .flat_map(|h| {
+                let cards = h.unknown.iter().map(|o| o.card);
+                cards.chain(h.face_down.iter().chain(&h.agendas).copied())
+            })
+            .collect();
+        self.lki.retain(|r| !unknown.contains(&r.card()));
+        let concealed = |h: &Hidden| -> Vec<ObjectId> {
+            let objects = h.unknown.iter().chain(&h.told).map(|o| o.id);
+            objects.filter(|id| !told.objects.contains(id)).collect()
+        };
+        let objects: BTreeSet<ObjectId> = hidden.values().flat_map(concealed).collect();
+        let everything = hidden
+            .values()
+            .flat_map(|h| h.unknown.iter().chain(&h.told));
+        let untimed: BTreeSet<ObjectId> = everything.map(|o| o.id).collect();
+        self.drop_timestamps(&untimed);
+
+        let mut zones = self.departed(&viewers, partner);
+        // A move between two hidden zones tells nobody else which card it was.
+        self.lki.retain(|r| {
+            let left = zones.get(&r.object());
+            !left.is_some_and(|&(_, _, to)| conceals(to, &viewers, partner))
+        });
+        let slots = hidden.values().flat_map(|h| &h.unknown);
+        zones.extend(slots.map(|o| (o.id, (0, o.zone, o.zone))));
+        let gone = zones.clone();
+        let zones: BTreeMap<_, _> = zones.into_iter().map(|(id, (_, z, _))| (id, z)).collect();
+        let mut order = Order {
+            zones: zones.clone(),
+            ..Order::default()
+        };
+        order.stamps.insert(Timestamp::new(1));
+        for answer in told.answers {
+            answer.clone().rename(&mut order);
+        }
+        self.rename_references(&mut order);
+        self.events.clone().rename(&mut Stamps(&mut order.stamps));
+
         let ids = self.zones.all_object_ids().into_iter();
         let highest = ids.map(ObjectId::get).max().unwrap_or(0);
         // A fork of a fork takes the next two ranges.
         let base = (highest / (2 * RANGE) + 1).saturating_mul(2 * RANGE);
+        let mut veil = Veil {
+            objects: BTreeMap::new(),
+            cards: BTreeMap::new(),
+            stamps: BTreeMap::new(),
+            unknown,
+            zones,
+            gone: ObjectId::new(base.saturating_add(RANGE)),
+            places: BTreeMap::new(),
+        };
         let mut next = base;
-        let tracked = self.tracked_cards();
-        let mut objects = BTreeMap::new();
-        let mut cards = BTreeMap::new();
-        for player in self.zones.players() {
-            let mut slots = Vec::new();
-            for zone in [ZoneId::Library(player), ZoneId::Hand(player)] {
-                let seen = zone == ZoneId::Hand(viewer)
-                    || partner.is_some_and(|p| zone == ZoneId::Hand(p));
-                let ids = self.zones.contents(zone).into_iter();
-                slots.extend(
-                    ids.filter_map(|id| self.zones.object(id).copied())
-                        .filter(|o| {
-                            !seen
-                                && !known.contains(&o.card)
-                                && !tracked.contains(&o.card)
-                                && !self.events.markers().is_token(o.card)
-                                && !crate::fork::identifies_card(
-                                    &self.play.knowledge,
-                                    &self.permanents,
-                                    *o,
-                                    o.card,
-                                    &viewers,
-                                )
-                        }),
-                );
+        let mut places = Vec::new();
+        let leaders = self.leading_cards();
+        for h in hidden.values_mut() {
+            h.unknown
+                .sort_by_key(|o| (o.zone.kind() == ZoneKind::Hand, order.of(o)));
+            h.told.sort_by_key(|o| (order.of(o), o.card));
+            for id in concealed(h) {
+                next = next.saturating_add(1);
+                veil.objects.insert(id, ObjectId::new(next));
             }
-            let mut sorted: Vec<CardId> = slots.iter().map(|o| o.card).collect();
-            sorted.sort_unstable();
-            for (o, card) in slots.into_iter().zip(sorted) {
-                let id = if named.contains(&o.id) {
-                    o.id
-                } else {
-                    next = next.saturating_add(1);
-                    ObjectId::new(next)
-                };
-                objects.insert(o.id, (id, card));
-                cards.insert(o.card, card);
+            places.extend(h.deal(&leaders, prng, &mut veil));
+        }
+        let mut gone: Vec<_> = gone
+            .into_iter()
+            .filter(|(id, _)| self.zones.object(*id).is_none())
+            .map(|(id, (at, _, _))| {
+                let met = order.objects.get(&id).cloned();
+                ((at, met.unwrap_or_default()), id)
+            })
+            .collect();
+        gone.sort();
+        let gone = gone.into_iter().map(|(_, id)| id);
+        let mut aliases = (base.saturating_add(RANGE)..).skip(1);
+        veil.objects
+            .extend(gone.zip((&mut aliases).map(ObjectId::new)));
+        self.veil_moves(&viewers, partner, &objects, &mut aliases);
+        for (stamp, rank) in order.stamps.into_iter().zip(1..) {
+            veil.stamps.insert(stamp, Timestamp::new(rank));
+        }
+        self.game.reset_timestamps(veil.stamps.len() as u64);
+
+        for (id, card) in &mut places {
+            if let Some(o) = self.zones.object(*id) {
+                let new = veil.object(*id);
+                veil.places.entry(o.zone).or_default().push((new, *card));
+                *id = new;
             }
         }
-        self.zones.relabel(&objects);
-        self.rename_cards(&cards);
-        let card = |c: CardId| cards.get(&c).copied().unwrap_or(c);
-        self.play.knowledge.seen_by(&self.zones, &viewers, card);
-        self.veil_timestamps(&objects);
-        self.veil_moves(viewer, partner, base.saturating_add(RANGE));
+        self.rename_references(&mut veil);
+        self.rename_places(&mut veil);
+        self.zones.arrange(&places);
+        self.untimed(untimed.into_iter().map(|id| veil.object(id)).collect());
+        self.play.knowledge.seen_by(&self.zones, &viewers);
+        veil
+    }
+
+    /// The cards that a player who sees what `viewers` see can't identify, by owner.
+    fn hidden_cards(
+        &self,
+        viewers: &BTreeSet<PlayerId>,
+        partner: Option<PlayerId>,
+        told: &Told<'_>,
+    ) -> BTreeMap<PlayerId, Hidden> {
+        let mut out = BTreeMap::<PlayerId, Hidden>::new();
+        let identified = |o: ObjectRecord, card| {
+            partner.is_some_and(|p| o.zone == ZoneId::Hand(p))
+                || crate::fork::identifies_card(
+                    &self.play.knowledge,
+                    &self.permanents,
+                    o,
+                    card,
+                    viewers,
+                )
+        };
+        let fixed = |card: CardId| {
+            self.zones.special_backs.contains_key(&card) || self.events.markers().is_token(card)
+        };
+        let known = |card: CardId| told.cards.contains(&card) || fixed(card);
+        let mut ids = Vec::new();
+        for player in self.zones.players() {
+            ids.extend(self.zones.contents(ZoneId::Library(player)));
+            ids.extend(self.zones.contents(ZoneId::Hand(player)));
+        }
+        for o in ids.into_iter().filter_map(|id| self.zones.object(id)) {
+            if identified(*o, o.card) {
+                continue;
+            }
+            let of = out.entry(o.owner).or_default();
+            if known(o.card) {
+                of.told.push(*o);
+            } else {
+                of.unknown.push(*o);
+            }
+        }
+        let leaders = self.leading_cards();
+        let mut open = self.zones.all_object_ids();
+        open.sort_unstable();
+        for o in open.into_iter().filter_map(|id| self.zones.object(id)) {
+            if !o.zone.kind().is_public() {
+                continue;
+            }
+            for card in crate::fork::physical_cards(o, &self.permanents) {
+                if identified(*o, card) || known(card) || leaders.contains(&card) {
+                    continue;
+                }
+                let of = out.entry(o.owner).or_default();
+                if o.zone == ZoneId::Command {
+                    of.agendas.push(card);
+                } else {
+                    of.face_down.push(card);
+                }
+            }
+        }
+        out
+    }
+
+    /// The cards of which everybody knows that they lead a deck, wherever they are (CR 903.3).
+    pub(in crate::api) fn leading_cards(&self) -> BTreeSet<CardId> {
+        let command = &self.play.command;
+        let leaders = command.leaders.keys().chain(command.signatures.keys());
+        let mut out: BTreeSet<CardId> = leaders.chain(command.casts.keys()).copied().collect();
+        out.extend(self.play.companions.values().map(|&(_, card)| card));
+        out
+    }
+
+    /// Everything that refers to objects and cards, apart from the zones themselves, the log, and
+    /// what is kept for each card of a deck.
+    fn rename_references(&mut self, to: &mut dyn Names) {
+        let World {
+            play,
+            game,
+            zones: _,
+            ids: _,
+            permanents,
+            memories,
+            lki,
+            events: _,
+            replacements,
+            sba_env,
+            defs: _,
+            scheduler,
+            catalog: _,
+            vocabulary: _,
+            format: _,
+            start: _,
+            starting_player: _,
+            turn_state: _,
+            game_over: _,
+        } = self;
+        play.rename(to);
+        game.rename(to);
+        permanents.rename(to);
+        memories.rename(to);
+        lki.rename(to);
+        replacements.rename(to);
+        sba_env.rename(to);
+        scheduler.rename(to);
+    }
+
+    /// What [`World::rename_references`] leaves out.
+    fn rename_places(&mut self, to: &mut dyn Names) {
+        self.zones.rename(to);
+        self.events.rename(to);
+        self.defs.rename(to);
+        self.play.knowledge.rename(to);
+        self.play.digital.rename(to);
+        self.play.returned_children.rename(to);
+        // The other side is a card of the enclosing game.
+        let pairs = std::mem::take(&mut self.play.parent_cards);
+        let pairs = pairs
+            .into_iter()
+            .map(|(card, parent)| (to.card(card), parent));
+        self.play.parent_cards = pairs.collect();
+    }
+
+    /// Takes the timestamps of `hidden` away, and those of objects that are gone from everywhere:
+    /// library cards got theirs in the order of the deck lists.
+    fn drop_timestamps(&mut self, hidden: &BTreeSet<ObjectId>) {
+        let entries = self.game.timestamps().entries();
+        let here = |id: &ObjectId| {
+            self.zones.object(*id).is_some() || self.play.stack.iter().any(|e| e.id == *id)
+        };
+        let objects = entries.objects.iter();
+        let ledger = crate::layers::TimestampLedger::from_entries(
+            objects
+                .filter(|(id, _)| here(id) && !hidden.contains(id))
+                .map(|(&id, &stamp)| (id, stamp))
+                .collect(),
+            entries.counters.clone(),
+            entries.stickers.clone(),
+        );
+        *self.game.timestamps_mut() = ledger;
+    }
+
+    /// Gives the hidden cards one timestamp. Nothing in a library or a hand is ordered by it.
+    fn untimed(&mut self, hidden: Vec<ObjectId>) {
+        let entries = self.game.timestamps().entries();
+        let mut objects = entries.objects.clone();
+        objects.extend(hidden.into_iter().map(|id| (id, Timestamp::new(1))));
+        let ledger = crate::layers::TimestampLedger::from_entries(
+            objects,
+            entries.counters.clone(),
+            entries.stickers.clone(),
+        );
+        *self.game.timestamps_mut() = ledger;
+    }
+
+    /// The objects that left a zone hidden from the viewer, each with the batch in which it did, that
+    /// zone and the one it went to.
+    fn departed(
+        &self,
+        viewers: &BTreeSet<PlayerId>,
+        partner: Option<PlayerId>,
+    ) -> BTreeMap<ObjectId, (usize, ZoneId, ZoneId)> {
+        let mut gone = BTreeMap::new();
+        for (at, batch) in self.events.log().batches().iter().enumerate() {
+            for event in &batch.events {
+                if let crate::events::Outcome::ZoneChange(moved) = &event.outcome
+                    && conceals(moved.from, viewers, partner)
+                    && self.zones.object(moved.old).is_none()
+                {
+                    gone.entry(moved.old).or_insert((at, moved.from, moved.to));
+                }
+            }
+        }
+        gone
+    }
+
+    /// The event log tells which library card became which hand card, and so on. Neither end of a
+    /// move in a hidden zone stays, except in a hand that the viewer sees. The events that are
+    /// still to be looked at keep both ends together.
+    fn veil_moves(
+        &mut self,
+        viewers: &BTreeSet<PlayerId>,
+        partner: Option<PlayerId>,
+        concealed: &BTreeSet<ObjectId>,
+        aliases: &mut impl Iterator<Item = u64>,
+    ) {
+        let zones = &self.zones;
+        self.events.relabel_moves(self.play.cursor, |zone, id| {
+            let new = concealed.contains(&id) || zones.object(id).is_none();
+            let cut = new && conceals(zone, viewers, partner);
+            let alias = cut.then(|| aliases.next()).flatten();
+            alias.map_or(id, ObjectId::new)
+        });
     }
 
     /// The shuffled library `order` of `player`. In a determinized fork that begins before a
@@ -115,117 +556,6 @@ impl World {
         }
         order
     }
-
-    /// The cards that the rules follow by their own id wherever they go: leaders and what comes with
-    /// them (CR 903.3), companions, and cards with a special back (CR 718.6).
-    fn tracked_cards(&self) -> BTreeSet<CardId> {
-        let command = &self.play.command;
-        let mut out: BTreeSet<CardId> = self.zones.special_backs.keys().copied().collect();
-        out.extend(command.leaders.keys());
-        out.extend(command.signatures.keys());
-        out.extend(command.casts.keys());
-        out.extend(self.play.companions.values().map(|&(_, card)| card));
-        out
-    }
-
-    /// The objects that something other than the zones refers to, so that they need their ids: a
-    /// memory, a permission to play them, or an ability on the stack or about to go there.
-    fn referenced(&self) -> BTreeSet<ObjectId> {
-        let mut out: BTreeSet<ObjectId> = self.memories.ids().into_iter().collect();
-        out.extend(self.play.hooks.grants.iter().map(|(grant, _)| grant.object));
-        let mut bound = |bindings: &BTreeMap<String, EventField>| {
-            for field in bindings.values() {
-                match field {
-                    EventField::Object(id) => {
-                        out.insert(*id);
-                    }
-                    EventField::Objects(ids) => out.extend(ids),
-                    EventField::Player(_) | EventField::Value(_) => (),
-                }
-            }
-        };
-        for entry in &self.play.stack {
-            if let EntryKind::Triggered(trigger) = &entry.kind {
-                bound(&trigger.bindings);
-                trigger.occurrences.iter().for_each(&mut bound);
-            }
-        }
-        let waiting = self.play.waiting.iter().map(|(trigger, _)| trigger);
-        for trigger in waiting.chain(&self.play.inherent) {
-            bound(&trigger.bindings);
-            trigger.occurrences.iter().for_each(&mut bound);
-        }
-        for entry in &self.play.stack {
-            out.extend(entry.source);
-        }
-        if let Some(ctx) = &self.play.hooks.current {
-            let bound = ctx.bindings.values().chain(ctx.linked.values()).flatten();
-            out.extend(bound.filter_map(|r| match r {
-                Referent::Object(id) => Some(*id),
-                Referent::Player(_) => None,
-            }));
-        }
-        out
-    }
-
-    /// Everything but the zones and the knowledge that names a library or hand card by its id.
-    fn rename_cards(&mut self, new: &BTreeMap<CardId, CardId>) {
-        let of = |card: CardId| new.get(&card).copied().unwrap_or(card);
-        let defs = self.defs.iter().map(|(&card, def)| (of(card), def.clone()));
-        self.defs = Arc::new(defs.collect());
-        let pairs = std::mem::take(&mut self.play.parent_cards);
-        self.play.parent_cards = pairs.into_iter().map(|(c, p)| (of(c), p)).collect();
-        for excluded in &mut self.play.returned_children {
-            *excluded = excluded.iter().map(|&card| of(card)).collect();
-        }
-        self.lki.retain(|r| !new.contains_key(&r.card()));
-        self.play.digital.rename(of);
-    }
-
-    /// The timestamps of library cards ascend in the order of the deck lists. A hidden card needs
-    /// none that differs from the others: nothing in a library or a hand is ordered by it. An
-    /// object that is gone from everywhere needs none at all.
-    fn veil_timestamps(&mut self, new: &BTreeMap<ObjectId, (ObjectId, CardId)>) {
-        let entries = self.game.timestamps().entries();
-        let here = |id: &ObjectId| {
-            self.zones.object(*id).is_some() || self.play.stack.iter().any(|e| e.id == *id)
-        };
-        let mut objects: BTreeMap<ObjectId, Timestamp> = entries
-            .objects
-            .iter()
-            .filter(|(id, _)| here(id) && !new.contains_key(id))
-            .map(|(&id, &stamp)| (id, stamp))
-            .collect();
-        let first = Timestamp::new(1);
-        objects.extend(new.values().map(|&(id, _)| (id, first)));
-        let ledger = crate::layers::TimestampLedger::from_entries(
-            objects,
-            entries.counters.clone(),
-            entries.stickers.clone(),
-        );
-        *self.game.timestamps_mut() = ledger;
-    }
-
-    /// The event log tells which library card became which hand card, and so on. Neither end of a
-    /// move in a hidden zone stays, except in a hand that the viewer sees. The events that are
-    /// still to be looked at keep theirs.
-    fn veil_moves(&mut self, viewer: PlayerId, partner: Option<PlayerId>, base: u64) {
-        let subjects = self.play.control.viewing_players(viewer);
-        let mut next = base;
-        let zones = &self.zones;
-        self.events.relabel_moves(self.play.cursor, |zone, id| {
-            let hidden = match zone {
-                ZoneId::Library(_) => true,
-                ZoneId::Hand(p) => !subjects.contains(&p) && partner != Some(p),
-                _ => false,
-            };
-            if !hidden || zones.object(id).is_some() {
-                return id;
-            }
-            next = next.saturating_add(1);
-            ObjectId::new(next)
-        });
-    }
 }
 
 /// REQ-API-004, REQ-CORE-004 (#454). The order of a hidden library shows in nothing that names or
@@ -250,7 +580,8 @@ fn req_api_004_ids_do_not_tell_the_order_of_a_hidden_library() {
         });
         assert_ne!(all[0].zones, all[1].zones);
         for w in &mut all {
-            w.veil(P1, &BTreeSet::new(), &BTreeSet::new());
+            let mut prng = Pcg64Dxsm::from_u64_seed(1);
+            w.veil(P1, &Told::default(), &mut prng);
         }
         let [a, b] = all;
         assert_eq!(a.zones, b.zones, "{drawn}");

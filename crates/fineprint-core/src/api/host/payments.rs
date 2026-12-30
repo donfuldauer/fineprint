@@ -467,6 +467,8 @@ pub(super) struct Sacrifice {
     reduction: Option<fineprint_dsl::mana::ManaCostDSL>,
 }
 
+crate::rename::rename_ids!(Sacrifice { object } keep { selector, reduction });
+
 /// The most ways to announce the sacrifices of a spell that an offer looks at.
 const MAX_ANNOUNCEMENTS: u32 = 512;
 

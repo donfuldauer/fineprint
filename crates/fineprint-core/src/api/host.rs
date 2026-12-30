@@ -98,11 +98,12 @@ mod state;
 mod stickers;
 mod symbols;
 mod tokens;
+mod top_reveals;
 mod trigger_keywords;
 mod triggers;
 mod undefined_x;
 mod undefined_x_limits;
-mod veil;
+pub(in crate::api) mod veil;
 mod work_limits;
 
 use super::types::{GameOver, GameOverReason};

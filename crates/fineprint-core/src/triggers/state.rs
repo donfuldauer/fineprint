@@ -36,6 +36,8 @@ pub struct StateTriggers {
     outstanding: BTreeSet<(ObjectId, String)>,
 }
 
+crate::rename::rename_ids!(StateTriggers { ledger, outstanding } keep {});
+
 impl StateTriggers {
     /// No outstanding instance.
     #[must_use]

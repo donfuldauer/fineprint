@@ -600,6 +600,8 @@ pub(super) struct Entry {
     token: bool,
 }
 
+crate::rename::rename_ids!(Entry { copy } keep { unpaid, controller, loyalty_reduction, transformed, values, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token });
+
 impl Entry {
     /// Whether no replacement changed how the object enters.
     fn is_unchanged(&self) -> bool {

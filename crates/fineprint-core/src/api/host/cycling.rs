@@ -22,6 +22,8 @@ pub(super) struct Cycling {
     cycled: Option<ObjectId>,
 }
 
+crate::rename::rename_ids!(Cycling { ability, discarding, cycled } keep {});
+
 /// Whether `a` is a "when you cycle this card" ability.
 pub(super) fn on_cycling_self(a: &TriggeredAbilityAST) -> bool {
     matches!(&a.trigger, Trigger::Event(m) if m.kind == EventKind::Cycled

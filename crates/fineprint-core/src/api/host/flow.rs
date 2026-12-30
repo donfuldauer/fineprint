@@ -45,6 +45,8 @@ pub(super) struct Flow {
     pub(super) links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
 }
 
+crate::rename::rename_ids!(Flow { post, delayed, base_controllers, control_effects, unlocked, expiry, cast_expiry, links } keep { work, life_lost, effect_start });
+
 impl Flow {
     // A pending choice restarts the resolution from its original snapshot.
     // Changes of request ID within that replay do not open fresh budgets: `World::work_scope`

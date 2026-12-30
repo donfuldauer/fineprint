@@ -17,6 +17,8 @@ mod action;
 #[path = "fork/supplements.rs"]
 mod supplements;
 
+use crate::api::host::veil::Told;
+use crate::rename::Rename;
 use action::{Action, Rerun};
 
 /// How many samples are drawn to find one that shows the viewer the same cards as the match. Only
@@ -248,14 +250,32 @@ impl RulesEngine {
         };
         let mut known: BTreeSet<CardId> = shown.definitions().into_keys().collect();
         known.extend(game.linked.keys());
-        world.veil(viewer, &known, &named);
-        // Nor does it depend on the state of the generator, which no player knows.
+        // A secret pick isn't among them: the sample makes another one.
+        let answers: Vec<ChoiceResponse> = match (game.action, chunk) {
+            (Some(action), Some(chunk)) => {
+                let all = chunk.answers().iter().skip(action.index);
+                let open = all.zip(&action.picks).filter(|(_, pick)| pick.is_none());
+                open.map(|(answer, _)| answer.clone()).collect()
+            }
+            _ => vec![],
+        };
+        // Nothing depends on the state of the generator, which no player knows.
         let mut seed = b"fineprint-sample".to_vec();
         viewer.encode_canonical(&mut seed);
         game.seed.0.encode_canonical(&mut seed);
         (game.seed.1 as u64).encode_canonical(&mut seed);
         *world.game.prng_mut() = sample_prng(&seed);
+        opts.fork_salt
+            .unwrap_or_default()
+            .encode_canonical(&mut seed);
+        let told = Told {
+            cards: known.clone(),
+            objects: named,
+            answers: &answers,
+        };
+        let veil = world.veil(viewer, &told, &mut sample_prng(&seed));
         let mut links = game.linked.clone();
+        links.extend(hidden_leaders(&world));
         if let Some((real, sampled)) = game.parent {
             pair_again(&mut world, real, sampled, viewer, &known);
             links.extend(inherited_links(&world, sampled)?);
@@ -264,11 +284,21 @@ impl RulesEngine {
             Some(_) => None,
             None => chunk.and_then(Chunk::pending),
         };
-        let drawn = self.draw(&world, shown, waiting, viewer, opts, &links)?;
+        let mut shown = shown.clone();
+        shown
+            .objects
+            .values_mut()
+            .for_each(|id| id.rename(&mut veil.clone()));
+        let drawn = self.draw(&world, &shown, waiting, viewer, opts, &links)?;
         match (game.action, chunk) {
-            (Some(action), Some(chunk)) => {
-                action.carry_out(chunk, live, drawn.world, viewer, game.linked)
-            }
+            (Some(action), Some(chunk)) => action.carry_out(
+                chunk,
+                live,
+                drawn.world,
+                viewer,
+                game.linked,
+                (&shown, veil),
+            ),
             _ => Ok((drawn.world, vec![])),
         }
     }
@@ -451,6 +481,19 @@ struct Drawn {
     hidden: BTreeSet<CardId>,
     decks: supplements::Decks,
     names: SecretNames,
+}
+
+/// The leaders in a library or a hand. Everybody knows which card is one and what it is
+/// (CR 903.3), but not where it is.
+fn hidden_leaders(world: &World) -> Assignments {
+    let cards = world.leading_cards().into_iter();
+    cards
+        .filter_map(|card| {
+            let id = world.zones.object_of_card(card)?;
+            let hidden = !world.zones.object(id)?.zone.kind().is_public();
+            Some((card, world.printed_card(card).filter(|_| hidden)?.clone()))
+        })
+        .collect()
 }
 
 /// A generator that depends on `seed` only.
@@ -677,7 +720,7 @@ const SEARCHES: [&str; 2] = ["CR 701.23a", "CR 734.1"];
 /// What an unfinished resolution showed the viewer that the recorded world, which is the one
 /// before the resolution, still hides (REQ-API-004). A sample keeps these cards as they are, so
 /// that the replay shows them again.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Shown {
     /// Cards that were in a zone, with their definition and the zone they are in now.
     cards: BTreeMap<CardId, (CardDefinitionDSL, crate::zones::ZoneId)>,
@@ -691,6 +734,9 @@ struct Shown {
     anywhere: BTreeSet<CardId>,
     /// Library cards that are dealt to another index than the one they had.
     indices: BTreeMap<CardId, usize>,
+    /// Library cards that the viewer was offered without seeing what they are. They were chosen by
+    /// their place, so they stay in it.
+    placed: BTreeSet<ObjectId>,
     /// Whether `cards` are those of the recorded world, not of an unfinished resolution.
     recorded: bool,
 }
@@ -774,8 +820,7 @@ impl Shown {
                     continue;
                 };
                 let index = self.indices.get(&card).copied().unwrap_or(index);
-                if self.holds(card)
-                    && !self.anywhere.contains(&card)
+                if (self.holds(card) && !self.anywhere.contains(&card) || self.placed.contains(&id))
                     && index < order.len()
                     && let Some(at) = order.iter().position(|&o| o == id)
                 {
@@ -845,6 +890,7 @@ fn offered(request: &PendingChoiceRequest) -> BTreeSet<ObjectId> {
             })
             .collect(),
         ChoicePayload::SelectObjectsFromZone { candidates } => candidates.iter().copied().collect(),
+        ChoicePayload::OrderCards { cards, .. } => cards.iter().copied().collect(),
         _ => BTreeSet::new(),
     }
 }
@@ -1174,6 +1220,7 @@ fn continuation(
                     source: &source,
                     viewer,
                     answers: &edit.answers,
+                    renamed: &edit.answers,
                     shown,
                     picks: &[],
                 };
@@ -1194,6 +1241,7 @@ fn continuation(
         source: &source,
         viewer,
         answers: chunk.answers().get(index..).unwrap_or_default(),
+        renamed: chunk.answers().get(index..).unwrap_or_default(),
         shown,
         picks: &[],
     };
@@ -1305,6 +1353,7 @@ fn sampled_prefix(anchor: &mut World, run: &Rerun<'_>) -> Result<Prefix, ApiErro
         source,
         viewer,
         answers,
+        renamed,
         shown,
         ..
     } = run;
@@ -1355,7 +1404,10 @@ fn sampled_prefix(anchor: &mut World, run: &Rerun<'_>) -> Result<Prefix, ApiErro
                 .submit(id, ChoiceResponse::PassPriority)
                 .map_err(|_| invalid())?;
         }
-        let Some(input) = input else { break };
+        // From here on, only under the names of the sample.
+        let Some(input) = input.and(renamed.get(at)) else {
+            break;
+        };
         let r = probe.pending().ok_or_else(invalid)?;
         if window(&asked) && !(window(r) && r.chooser == asked.chooser) {
             if !pass {
@@ -1520,6 +1572,10 @@ pub(super) fn root_key(
 #[cfg(test)]
 #[path = "fork_resolution_tests.rs"]
 mod resolution_tests;
+
+#[cfg(test)]
+#[path = "fork/twin_tests.rs"]
+mod twin_tests;
 
 #[cfg(test)]
 mod tests {

@@ -53,6 +53,8 @@ pub(super) struct ResolvingX {
     value: Option<i64>,
 }
 
+crate::rename::rename_ids!(ResolvingX { entry, source } keep { chooser, value });
+
 /// Whether evaluating `node` reads the X of the object it belongs to. An ability inside it has
 /// its own X (CR 107.3j), and so does another spell's alternative cost.
 pub(super) fn uses_x(node: &impl serde::Serialize) -> bool {

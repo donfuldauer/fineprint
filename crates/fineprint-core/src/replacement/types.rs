@@ -199,6 +199,8 @@ pub struct EventMatcher {
     pub requires_counter: Option<(ObjectId, String)>,
 }
 
+crate::rename::rename_ids!(EventMatcher { affected_object, requires_counter } keep { kind, affected_player, from, to, cause, combat, counter_kind, amount_below });
+
 impl EventMatcher {
     /// A matcher for every event of `kind`.
     #[must_use]
@@ -302,6 +304,23 @@ pub enum Modification {
     SetDamageTarget(DamageTarget),
 }
 
+impl crate::rename::Rename for Modification {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::EntersAsCopyOf(a) => {
+                a.rename(to);
+            }
+            Self::SetDamageTarget(a) => {
+                a.rename(to);
+            }
+            Self::SetDestination(_)
+            | Self::SetController(_)
+            | Self::SetFaceDown(_)
+            | Self::Amount(_) => (),
+        }
+    }
+}
+
 impl CanonicalEncode for Modification {
     /// The tag listed on the type, then the operand.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
@@ -354,6 +373,23 @@ pub enum Action {
         /// Child events submitted after the batch executes.
         then: Vec<GameEvent>,
     },
+}
+
+impl crate::rename::Rename for Action {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Modify(a) => {
+                a.rename(to);
+            }
+            Self::Instead(a) => {
+                a.rename(to);
+            }
+            Self::Prevent { then } => {
+                then.rename(to);
+            }
+            Self::Skip => (),
+        }
+    }
 }
 
 impl CanonicalEncode for Action {
@@ -428,6 +464,8 @@ pub struct ReplacementEffect {
     /// Its remaining use limit, if any.
     pub shield: Option<Shield>,
 }
+
+crate::rename::rename_ids!(ReplacementEffect { source, matcher, action } keep { id, description, tier, contained, overrides_614_5, shield });
 
 fineprint_base::impl_canonical_struct!(ReplacementEffect {
     id,
@@ -767,6 +805,8 @@ pub struct ReplacementRegistry {
     effects: BTreeMap<EffectId, ReplacementEffect>,
 }
 
+crate::rename::rename_ids!(ReplacementRegistry { declined_returns, command_choices, damage_sources, unpreventable, counter_ceiling, damage_targets, chosen_sources, redirects, component_choices, effects } keep { gain_only, blocked_regeneration, per_event, live_prevention, gain_prevented_life, printed_results, damage_results, initial_unpreventable });
+
 /// What the bus needs to know of a live zone-change ability besides its effect.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Redirect {
@@ -777,6 +817,8 @@ pub(crate) struct Redirect {
     /// CR 903.9b: a declined offer is made again once the destination has changed.
     pub(crate) reoffer: bool,
 }
+
+crate::rename::rename_ids!(Redirect { source } keep { optional, reoffer });
 
 impl ReplacementRegistry {
     /// An empty registry.

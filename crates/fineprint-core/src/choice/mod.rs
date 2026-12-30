@@ -226,6 +226,17 @@ pub enum ChoiceTarget {
     Object(ObjectId),
 }
 
+impl crate::rename::Rename for ChoiceTarget {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Object(a) => {
+                a.rename(to);
+            }
+            Self::Player(_) => (),
+        }
+    }
+}
+
 impl CanonicalEncode for ChoiceTarget {
     /// Tag `0` + player id, or tag `1` + object id.
     fn encode_canonical(&self, out: &mut Vec<u8>) {

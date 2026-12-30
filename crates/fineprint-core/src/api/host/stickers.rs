@@ -24,6 +24,8 @@ pub(super) struct Placement {
     pub(super) effects: Vec<EffectId>,
 }
 
+crate::rename::rename_ids!(Placement { object } keep { after, effects });
+
 #[derive(Debug, Clone)]
 struct Sticker {
     slot: u32,

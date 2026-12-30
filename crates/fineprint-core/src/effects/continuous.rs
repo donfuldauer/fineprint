@@ -86,6 +86,32 @@ pub enum ExpiryHook {
     Never,
 }
 
+impl crate::rename::Rename for ExpiryHook {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::SourceLeavesBattlefield(a) => {
+                a.rename(to);
+            }
+            Self::PlayerStopsControlling { player: _, object } => {
+                object.rename(to);
+            }
+            Self::EndOfTurnCleanup
+            | Self::EndOfCombatPhase
+            | Self::BeginningOfStep { step: _, player: _ }
+            | Self::BeginningOfNextTurnOf {
+                player: _,
+                after_turn: _,
+            }
+            | Self::CleanupOfNextTurnOf {
+                player: _,
+                after_turn: _,
+            }
+            | Self::WhilePredicateHolds(_)
+            | Self::Never => (),
+        }
+    }
+}
+
 /// A game moment the host reports to [`hook_expires`] (CR 514.2, 500.4, 500.5a).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurnEvent {

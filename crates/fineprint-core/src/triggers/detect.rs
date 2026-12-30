@@ -49,6 +49,8 @@ pub struct TriggerRegistration {
     pub ability: TriggeredAbilityAST,
 }
 
+crate::rename::rename_ids!(TriggerRegistration { source } keep { controller, ability });
+
 impl TriggerRegistration {
     /// Apply the shared post-event limit after an intervening condition succeeds.
     /// Event listeners with pre-event memory also account for departed sources.

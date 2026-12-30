@@ -15,6 +15,8 @@ pub(crate) struct Command {
     checked: BTreeMap<CardId, ObjectId>,
     pub(crate) damage: BTreeMap<PlayerId, BTreeMap<CardId, i64>>,
 }
+
+crate::rename::rename_ids!(Command { leaders, signatures, casts, announcing, on_stack, checked, damage } keep {});
 impl Command {
     pub(in crate::api) fn select(
         &mut self,

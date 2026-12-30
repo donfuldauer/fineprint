@@ -219,6 +219,8 @@ pub struct CombatDamage {
     pub amount: u64,
 }
 
+crate::rename::rename_ids!(CombatDamage { source, target } keep { amount });
+
 /// The state the combat damage step runs on: the [`DamageHost`] reads plus the one mutation.
 ///
 /// `Transactional` is a supertrait so the step can run inside [`Transactions`] (the same shape
@@ -250,6 +252,8 @@ pub struct DamageStart {
     /// Every attacker and blocker with first strike or double strike at that moment, ascending.
     pub first_or_double_at_start: BTreeSet<ObjectId>,
 }
+
+crate::rename::rename_ids!(DamageStart { first_or_double_at_start } keep { two_steps });
 
 /// Why a whole assignment is illegal (CR 510.1e).
 #[derive(Clone, Debug, PartialEq, Eq)]

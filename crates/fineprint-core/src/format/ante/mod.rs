@@ -34,6 +34,8 @@ pub(crate) fn allowed(d: &CardDefinitionDSL, f: &FormatConfig) -> bool {
 // player's contribution does not cease to exist.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ante(BTreeMap<ObjectId, (CardId, PlayerId)>);
+
+crate::rename::rename_ids!(Ante(0));
 impl Ante {
     pub(crate) fn insert(&mut self, id: ObjectId, card: CardId, owner: PlayerId) {
         self.0.insert(id, (card, owner));

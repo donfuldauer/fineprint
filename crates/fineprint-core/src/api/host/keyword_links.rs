@@ -21,6 +21,8 @@ struct Crafting {
     cards: Vec<ObjectId>,
 }
 
+crate::rename::rename_ids!(Crafting { cards } keep { names });
+
 /// The links of keyword abilities. Objects are named by their generation (CR 400.7), so a link
 /// never reaches what an object becomes in another zone.
 #[derive(Clone, Debug, Default)]
@@ -35,6 +37,8 @@ pub(super) struct KeywordLinks {
     /// CR 702.55b. By haunting card in exile and link name, the object it haunts.
     haunting: BTreeMap<ObjectId, BTreeMap<String, ObjectId>>,
 }
+
+crate::rename::rename_ids!(KeywordLinks { crafting, entering, crafted, haunting } keep {});
 
 impl KeywordLinks {
     fn is_empty(&self) -> bool {

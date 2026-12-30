@@ -401,27 +401,31 @@ impl Knowledge {
         }
     }
 
+    /// CR 401.6. The library card `old` is the object `new` from now on. Who knows where it is
+    /// still does.
+    pub(crate) fn renew(&mut self, old: ObjectId, new: ObjectId) {
+        for places in Arc::make_mut(&mut self.positions).values_mut() {
+            for id in places.values_mut().filter(|id| **id == old) {
+                *id = new;
+            }
+        }
+    }
+
     /// REQ-API-004, REQ-CORE-004. Leaves only what `viewers` may know of the knowledge of all
     /// players: who else knows a card in a hidden zone or outside the game is not told to them.
     /// Everybody knows a face-up card in a public zone (CR 400.2). Who may look at a face-down
-    /// card there stays. `card` maps each card to the one that stands for it from now on.
-    pub(crate) fn seen_by(
-        &mut self,
-        zones: &Zones,
-        viewers: &BTreeSet<PlayerId>,
-        card: impl Fn(CardId) -> CardId,
-    ) {
+    /// card there stays.
+    pub(crate) fn seen_by(&mut self, zones: &Zones, viewers: &BTreeSet<PlayerId>) {
         let mut known = BTreeMap::new();
-        for (&old, players) in self.known.iter() {
-            let new = card(old);
-            let record = zones.object_of_card(new).and_then(|id| zones.object(id));
+        for (&card, players) in self.known.iter() {
+            let record = zones.object_of_card(card).and_then(|id| zones.object(id));
             let players: BTreeSet<PlayerId> = match record {
                 Some(r) if r.zone.kind().is_public() && r.face_down => players.clone(),
                 Some(r) if r.zone.kind().is_public() => continue,
                 _ => players.intersection(viewers).copied().collect(),
             };
             if !players.is_empty() {
-                known.insert(new, players);
+                known.insert(card, players);
             }
         }
         let open = zones.all_object_ids().into_iter();

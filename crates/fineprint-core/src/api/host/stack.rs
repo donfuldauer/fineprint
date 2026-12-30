@@ -25,6 +25,8 @@ pub(super) struct StormSnapshot {
     sneak: Option<Option<crate::permanent::AttackTarget>>,
 }
 
+crate::rename::rename_ids!(StormSnapshot { entry, target_controllers, proposal, card, memory, announced, sneak } keep { slots, back, mode, awaken });
+
 impl World {
     pub(super) fn has_storm_trigger(&self, source: ObjectId) -> bool {
         let refers = |t: &crate::triggers::PendingTrigger| {

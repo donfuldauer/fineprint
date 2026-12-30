@@ -111,6 +111,8 @@ pub struct CostChoice {
     pub harmonize: Option<ObjectId>,
 }
 
+crate::rename::rename_ids!(CostChoice { harmonize } keep { alternative, additional, x, symbol_options });
+
 /// One instance of the word "target" (CR 601.2c, 115.3): its bounds and the candidates that
 /// match its target predicate (ascending, before prohibitions).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -146,6 +148,8 @@ pub struct Proposal {
     /// The division among the targets, in recipient order, if something is divided.
     pub division: Option<Vec<(ChoiceTarget, u64)>>,
 }
+
+crate::rename::rename_ids!(Proposal { costs, targets, division } keep { modes });
 
 /// The host seam of the announce procedure (REQ-CAST-001, REQ-DSL-013): the state facts and
 /// query points only the game state knows. It is card-agnostic: the procedure never branches on

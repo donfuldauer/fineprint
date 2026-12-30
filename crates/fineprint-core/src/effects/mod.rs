@@ -146,6 +146,8 @@ pub struct PlayPermission {
     pub granted_by: PlayerId,
 }
 
+crate::rename::rename_ids!(PlayPermission { object, source } keep { who, also_as, exile_on_graveyard, granted_by });
+
 /// A return an `EXILE_UNTIL` instruction scheduled (REQ-DSL-010; CR 610.3, CR 610.3c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExileReturn {
@@ -160,6 +162,8 @@ pub struct ExileReturn {
     /// Whether it was exiled face down.
     pub face_down: bool,
 }
+
+crate::rename::rename_ids!(ExileReturn { object, source } keep { owner, return_to, face_down });
 
 /// A static "can't" effect the host knows about (CR 101.2: the "can't" effect takes
 /// precedence).

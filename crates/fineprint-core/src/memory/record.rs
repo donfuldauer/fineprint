@@ -93,6 +93,8 @@ pub struct SpellHistory {
     pub exiled_to_pay: Vec<DurableRef>,
 }
 
+crate::rename::rename_ids!(SpellHistory { exiled_to_pay } keep { costs_paid, mana_spent, additional_costs, x_value, cast_face });
+
 impl CanonicalEncode for SpellHistory {
     /// Each field in declaration order (REQ-NFR-006).
     fn encode_canonical(&self, out: &mut Vec<u8>) {
@@ -122,6 +124,8 @@ pub struct Memory {
     /// public.
     private: BTreeMap<String, BTreeSet<PlayerId>>,
 }
+
+crate::rename::rename_ids!(Memory { spell_history, linked, link_sources } keep { choices, persistent_choices, private });
 
 impl Memory {
     /// An empty Memory: no choice, no spell history, no link (CR 400.7).
@@ -283,6 +287,8 @@ impl CanonicalEncode for Memory {
 pub struct MemoryTable {
     memories: Arc<BTreeMap<ObjectId, Memory>>,
 }
+
+crate::rename::rename_ids!(MemoryTable { memories } keep {});
 
 impl MemoryTable {
     /// An empty table.

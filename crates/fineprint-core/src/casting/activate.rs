@@ -290,6 +290,8 @@ pub struct OwnSymbols {
     over_limit: bool,
 }
 
+crate::rename::rename_ids!(OwnSymbols { source } keep { due, early, first, last_paid, over_limit });
+
 impl OwnSymbols {
     /// The {T} and {Q} items of `costs`, also inside COMPOSITE, none of them paid.
     #[must_use]

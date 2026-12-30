@@ -24,6 +24,17 @@ pub enum Referent {
     Player(PlayerId),
 }
 
+impl crate::rename::Rename for Referent {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Object(a) => {
+                a.rename(to);
+            }
+            Self::Player(_) => (),
+        }
+    }
+}
+
 impl CanonicalEncode for Referent {
     /// `Object` 0 or `Player` 1, then the id.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
@@ -51,6 +62,17 @@ pub enum ChosenValue {
     Number(i64),
     /// The selected word, available only to scoped word expressions.
     Word(String),
+}
+
+impl crate::rename::Rename for ChosenValue {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Object(a) => {
+                a.rename(to);
+            }
+            Self::Player(_) | Self::Number(_) | Self::Word(_) => (),
+        }
+    }
 }
 
 impl CanonicalEncode for ChosenValue {
@@ -131,6 +153,8 @@ pub struct ObjectView {
     /// Counters on the object by kind.
     pub counters: BTreeMap<String, i64>,
 }
+
+crate::rename::rename_ids!(ObjectView { id, timestamp } keep { zone, owner, controller, characteristics, mana_value, power, toughness, loyalty, defense, zone_position, is_token, face_down, tapped, attacking, blocking, entered_this_turn, was_cast, keywords, designations, counters });
 
 impl ObjectView {
     /// A view with the given identity and characteristics (REQ-DSL-003): controller `None`;
@@ -362,6 +386,8 @@ pub struct EvalContext {
     /// Linked objects by link id.
     pub linked: BTreeMap<String, Vec<Referent>>,
 }
+
+crate::rename::rename_ids!(EvalContext { source, targets, chosen, bindings, linked } keep { controller, x, that_player });
 
 fineprint_base::impl_canonical_struct!(EvalContext {
     source,

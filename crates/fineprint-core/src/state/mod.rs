@@ -84,6 +84,8 @@ pub struct GameState {
     history: HistoryLedger,
 }
 
+crate::rename::rename_ids!(GameState { effects, timestamps, generators } keep { prng, ids, turn, turn_order, players, native_records, history });
+
 impl GameState {
     /// Successful native calls in resolution order (REQ-DSL-015).
     #[must_use]

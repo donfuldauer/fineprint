@@ -72,6 +72,8 @@ pub(super) struct Combat {
     pub(super) paying: Option<(String, ObjectId)>,
 }
 
+crate::rename::rename_ids!(Combat { seen_blocked, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
+
 fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
     card.characteristics
         .abilities

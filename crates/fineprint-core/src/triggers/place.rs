@@ -65,6 +65,8 @@ pub struct PendingTrigger {
     pub modes: Option<ModeSetAST>,
 }
 
+crate::rename::rename_ids!(PendingTrigger { occurrences, source, bindings } keep { snapshot, origin, controller, ability_id, optional, responds_to_trigger, targets, modes });
+
 /// Whether `ability`'s trigger condition is another ability triggering (CR 603.3b).
 fn responds_to_trigger(ability: &TriggeredAbilityAST) -> bool {
     matches!(&ability.trigger, Trigger::Event(m) if m.kind == EventKind::Triggered)

@@ -42,6 +42,17 @@ pub enum CounterHolder {
     Player(PlayerId),
 }
 
+impl crate::rename::Rename for CounterHolder {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Object(a) => {
+                a.rename(to);
+            }
+            Self::Player(_) => (),
+        }
+    }
+}
+
 /// One object of a batch receiving timestamps simultaneously (CR 613.7m).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimultaneousStamp {
@@ -71,6 +82,8 @@ pub struct TimestampLedger {
     counters: BTreeMap<(CounterHolder, String), Timestamp>,
     stickers: BTreeMap<(ObjectId, u32), Timestamp>,
 }
+
+crate::rename::rename_ids!(TimestampLedger { objects, counters, stickers } keep {});
 
 impl TimestampLedger {
     /// An empty ledger.

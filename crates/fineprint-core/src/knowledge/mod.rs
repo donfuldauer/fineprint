@@ -136,11 +136,15 @@ pub struct Knowledge {
     showings: Showings,
 }
 
+crate::rename::rename_ids!(Knowledge { known, positions, revealed, showings } keep {});
+
 /// How often each player was shown each card where it is. It is a note next to the knowledge, for
 /// the determinized fork (REQ-API-004): what a player knows doesn't tell that a card they knew
 /// was shown to them again. So it is never encoded, and equal knowledge can have other showings.
 #[derive(Clone, Debug, Default)]
 struct Showings(Arc<BTreeMap<(PlayerId, CardId), u64>>);
+
+crate::rename::rename_ids!(Showings(0));
 
 impl PartialEq for Showings {
     fn eq(&self, _: &Showings) -> bool {

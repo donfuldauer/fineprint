@@ -530,6 +530,8 @@ pub struct StoredSbaEnvironment {
     pub attachment_since: BTreeMap<ObjectId, u64>,
 }
 
+crate::rename::rename_ids!(StoredSbaEnvironment { spell_copies, card_copies, exempt, deathtouch, world_since, illegal_aura_targets, illegal_equipment_targets, counter_limits, saga_final_chapter, chapter_pending, bottommost_dungeons, room_pending, battle_protectors, illegal_protectors, battle_pending, attachment_since } keep { cannot_lose, variant });
+
 impl Default for StoredSbaEnvironment {
     fn default() -> StoredSbaEnvironment {
         StoredSbaEnvironment {
