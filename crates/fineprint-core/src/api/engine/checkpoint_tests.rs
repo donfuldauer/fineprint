@@ -3150,7 +3150,7 @@ fn req_api_004_sandbox_commands_of_the_match_stay_out_of_a_fork() {
         ("amount, open action", &|n| amount(true, n)),
         ("edit that asks", &asking),
     ];
-    for (name, build) in cases {
+    for (case, build) in cases {
         let (mut real, mut forks, mut own) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         let mut keys = BTreeSet::new();
         for n in [0, 1] {
@@ -3172,14 +3172,14 @@ fn req_api_004_sandbox_commands_of_the_match_stay_out_of_a_fork() {
                 t.id = fork;
             }
         }
-        assert_eq!(real.len(), 2, "{name}");
-        assert_eq!(forks.len(), 1, "{name}");
+        assert_eq!(real.len(), 2, "{case}");
+        assert_eq!(forks.len(), 1, "{case}");
         // The key has the commands, but not what the references named. An edit that asks is made
         // again in the sample, so it names the card there.
-        let same = name == FIXED || name == "edit that asks";
-        assert_eq!(keys.len(), if same { 1 } else { 2 }, "{name}");
+        let same = case == FIXED || case == "edit that asks";
+        assert_eq!(keys.len(), if same { 1 } else { 2 }, "{case}");
         // Two with the fork's own command, and one of the forks of both.
-        assert_eq!(own.len(), 3, "{name}");
+        assert_eq!(own.len(), 3, "{case}");
     }
 }
 

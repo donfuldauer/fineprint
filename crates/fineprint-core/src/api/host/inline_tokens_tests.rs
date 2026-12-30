@@ -1479,13 +1479,11 @@ fn req_api_005_logs_with_a_card_that_is_refused_now_do_not_load() {
         // The engine keeps the definition as unsupported now, so it is another one.
         let refused = load(&log).expect("a report");
         assert!(refused.session.is_none());
-        assert!(
-            matches!(
-                refused.drift.entries.as_slice(),
-                [DriftEntry::DefinitionChanged { card_def_id, .. }] if card_def_id == "test.maker"
-            ),
-            "{refused:?}"
-        );
+        let [DriftEntry::DefinitionChanged { card_def_id, .. }] = refused.drift.entries.as_slice()
+        else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(card_def_id, "test.maker");
         // A log that names the kept definition plays, but not under a policy that refuses it.
         log.header.definition_hashes = kept;
         assert!(load(&log).expect("loads").session.is_some());
