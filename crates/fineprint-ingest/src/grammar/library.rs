@@ -852,13 +852,22 @@ impl Targets {
         let top = parts.next()?;
         let random = top.as_rule() == Rule::random_library_cards;
         let single = top.as_str().starts_with("the top card ");
-        let mut operands = top.into_inner();
+        let mut operands = top.into_inner().peekable();
         let mut count = if single {
             json!({"LITERAL":1})
+        } else if operands
+            .peek()
+            .is_some_and(|p| p.as_rule() == Rule::that_many_cards)
+        {
+            // CR 608.2h. "That many" is the amount of the triggering event.
+            operands.next();
+            if !self.event {
+                return None;
+            }
+            json!({"MEMORY":"event.amount"})
         } else {
             literal(operands.next()?)?
         };
-        let mut operands = operands.peekable();
         let plus = operands
             .next_if(|p| p.as_rule() == Rule::number)
             .map(literal);
@@ -1362,8 +1371,9 @@ fn prefix_moves(
     if named.is_some_and(|kind| !many || kind != source) {
         return None;
     }
-    let matched = named.is_some() || set == "that card" || (many && set == "those cards");
-    if set == "that card" && many {
+    let single_card = matches!(set, "that card" | "it");
+    let matched = named.is_some() || single_card || (many && set == "those cards");
+    if single_card && many {
         return None;
     }
     let target = if matched {

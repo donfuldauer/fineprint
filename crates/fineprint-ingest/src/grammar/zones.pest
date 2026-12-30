@@ -68,8 +68,9 @@ control_change = { ("gain control of " | control_recipient ~ " gains control of 
 exchange_control = { "exchange control of " ~ subject ~ (" and " ~ subject)? }
 
 search_other = { "search " ~ ("target player's" | "target opponent's" | "that player's" | "that opponent's" | "its controller's" | "its owner's") ~ (" graveyard, hand, and library" | " library") }
-search = { (search_other | "search your library" ~ search_yard? | player ~ (" may search their library" | " searches their library")) ~ " for " ~ (search_all | "up to "? ~ (event_quantity | quantity) ~ " ") ~ search_term ~ ((" or " | " and/or ") ~ ("an " | "a ")? ~ search_term)? ~ search_distinct? ~ (", " | ". " | " and ") ~ search_reveal? ~ (search_top | "and "? ~ (search_split | search_move) ~ search_shuffle) }
+search = { (search_other | "search your library" ~ search_yard? | player ~ (" may search their library" | " searches their library")) ~ " for " ~ (search_all | "up to "? ~ (event_quantity | quantity) ~ " ") ~ search_term ~ ((" or " | " and/or ") ~ ("an " | "a ")? ~ search_term)? ~ search_distinct? ~ search_where? ~ (", " | ". " | " and ") ~ search_reveal? ~ (search_top | "and "? ~ (search_split | search_move) ~ search_shuffle) }
 search_distinct = { " with different names" }
+search_where = { ", where x is " ~ value_of }
 search_split = { ("target opponent chooses one. put that card " | "put one " | "put one of them ") ~ search_destination ~ (", and " | " and " | ". ") ~ "put "? ~ ("the other" | "the rest") ~ " " ~ search_remainder }
 search_destination = { "onto the battlefield" ~ " tapped"? | "into your " ~ ("hand" | "graveyard") }
 search_remainder = { "into your " ~ ("hand" | "graveyard") }
@@ -82,7 +83,7 @@ search_name = { " named " ~ ("~" | (!(", reveal " | ", put " | ", exile " | " an
 search_top = { ("then shuffle" ~ " your library"? ~ (" and put " | ", then put ") | "then shuffles and puts ") ~ found_cards ~ " on top" ~ " of it"? ~ " in any order"? }
 search_reveal = { "reveal " ~ found_cards ~ (", then " ~ &"put " | ", " | ". " | " and ") }
 found_cards = _{ "that card" | "those cards" | "the cards" | "the card" | "it" | "them" }
-search_move = { ("put " ~ found_cards ~ " " ~ ("onto the battlefield" ~ " tapped"? ~ (" under " ~ ("your" | "target player's" | "target opponent's") ~ " control")? | "into " ~ ("your " | "their " | "that player's ") ~ ("hand" | "graveyard"))) | ("exile " ~ found_cards) }
+search_move = { (("put " | "puts ") ~ found_cards ~ " " ~ ("onto the battlefield" ~ " tapped"? ~ (" under " ~ ("your" | "target player's" | "target opponent's") ~ " control")? | "into " ~ ("your " | "their " | "that player's ") ~ ("hand" | "graveyard"))) | ("exile " ~ found_cards) }
 search_shuffle = { ((". then " | ", then " | ". " | ", ") ~ ("that player shuffles" | "the player shuffles") ~ " their library"?) | (", then " | ". then " | ". " | ", ") ~ "shuffle" ~ "s"? ~ (" your library" | " their library")? | ". if you search your library this way, shuffle" }
 
 // Read the return clause as part of the same exile instruction. A new

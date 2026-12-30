@@ -194,6 +194,7 @@ fn copy_token(
     } else {
         targets.reference(source.as_str())?
     };
+    let source_noun = source.as_str();
     let mut op = json!({"op":"CREATE_COPY_TOKEN","of":of});
     let mut seen = std::collections::HashSet::new();
     for change in fields {
@@ -249,6 +250,28 @@ fn copy_token(
                             if !subtypes.is_empty() {
                                 op["except"]["addSubtypes"] = json!(subtypes);
                             }
+                        }
+                        Rule::token_copy_become => {
+                            // CR 707.9b. The colour and the creature type replace the copied
+                            // ones; only a creature has a creature type to replace.
+                            let target = targets.slots.first().map(Value::to_string);
+                            if !source_noun.contains("creature")
+                                && (targets.slots.len() != 1
+                                    || !target.is_some_and(|slot| slot.contains("IS_CREATURE")))
+                            {
+                                return None;
+                            }
+                            let kept = part.as_str().ends_with(" other types");
+                            let mut words = part.as_str().split_whitespace();
+                            let color = words.next()?;
+                            let kind = super::selection::subtype(words.next()?)?;
+                            op["except"]["colors"] = if color == "colorless" {
+                                json!([])
+                            } else {
+                                json!([color])
+                            };
+                            op["except"][if kept { "addSubtypes" } else { "subtypes" }] =
+                                json!([kind]);
                         }
                         _ => return None,
                     }

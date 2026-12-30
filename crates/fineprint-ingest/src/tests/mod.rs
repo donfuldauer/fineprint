@@ -394,11 +394,15 @@ fn generate(
     let exiled = plan.destination == ZoneKind::Graveyard
         && plan.result.abilities.iter().any(|a| match a {
             AbilityAST::Keyword(k) => matches!(k.keyword.as_str(), "REBOUND" | "PARADIGM"),
-            AbilityAST::Spell(s) => coin_destination(a,Zone::Exile) || s.effect.iter().any(|op| {
-                // CR 725.1b, 725.2b. Ending the turn or combat exiles
-                // everything on the stack, including this resolving spell.
-                matches!(op, Instruction::NativeEffect(native)
-                    if matches!(native.id.as_str(), "native.turn.end_turn" | "native.turn.end_combat"))
+            AbilityAST::Spell(s) => {
+                coin_destination(a, Zone::Exile)
+                    || s.effect.iter().any(|op| {
+                        // CR 725.1b, 725.2b. Ending the turn or combat exiles
+                        // everything on the stack, including this resolving spell.
+                        ends_turn(op)
+                // The trial casts on the caster's own turn.
+                || matches!(op, Instruction::If { cond, then, .. }
+                    if caster_turn(cond) && then.iter().any(ends_turn))
                 || matches!(
                     op,
                     Instruction::Move {
@@ -407,7 +411,8 @@ fn generate(
                         ..
                     }
                 )
-            }),
+                    })
+            }
             _ => false,
         });
     use fineprint_dsl::{
@@ -720,4 +725,18 @@ pub fn triage(rulings: &BTreeMap<String, Vec<Ruling>>) -> Value {
         }
     }
     Value::Array(rows)
+}
+
+/// CR 725.1b, 725.2b. Whether `op` ends the turn or the combat phase.
+fn ends_turn(op: &fineprint_dsl::effect::Instruction) -> bool {
+    matches!(op, fineprint_dsl::effect::Instruction::NativeEffect(native)
+        if matches!(native.id.as_str(), "native.turn.end_turn" | "native.turn.end_combat"))
+}
+
+/// Whether `cond` is the parser's "it's your turn".
+fn caster_turn(cond: &fineprint_dsl::expr::PredicateAST) -> bool {
+    serde_json::to_value(cond).is_ok_and(|cond| {
+        cond == serde_json::json!({"pred":"COMPARE","cmp":"EQ",
+            "lhs":{"MEMORY":"turn.controllerActive"},"rhs":{"LITERAL":1}})
+    })
 }

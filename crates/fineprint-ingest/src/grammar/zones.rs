@@ -162,6 +162,15 @@ impl Targets {
         let different = parts
             .next_if(|p| p.as_rule() == Rule::search_distinct)
             .is_some();
+        // CR 107.3. The text defines its own X, which only the quantity may use.
+        let count = if let Some(part) = parts.next_if(|p| p.as_rule() == Rule::search_where) {
+            if count != json!("X") || selector.to_string().contains("\"X\"") {
+                return None;
+            }
+            self.expression(part.into_inner().next()?, None)?
+        } else {
+            count
+        };
         let reveal = parts
             .next_if(|p| p.as_rule() == Rule::search_reveal)
             .is_some();
