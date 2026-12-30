@@ -9,3 +9,7 @@ chance_head = _{
     | "roll " ~ number ~ (" d" ~ integer | " " ~ number ~ "-sided dice")
 }
 chance_action = @{ &chance_head ~ ANY+ }
+
+// CR 614.1a, 615.5. A passage about damage that is changed before it is dealt. damage_forms.rs marks
+// it in a line that has no other reading, and reads it.
+damage_passage = @{ "\u{01}" ~ (!"\u{02}" ~ ANY)+ ~ "\u{02}" }

@@ -224,3 +224,34 @@ fn req_ing_008_damage_rules_that_nothing_reads_are_refused() {
     );
     refused(&thing(json!([printed])), &["DAMAGE_RULE"]);
 }
+
+/// REQ-EVENT-001, CR 609.7a, 614.9: the source is picked as the effect starts, and the damage that
+/// it would deal goes to its controller, once.
+#[test]
+fn req_event_001_a_picked_source_hits_its_own_controller() {
+    let picked = json!({"ref": "BOUND", "var": "$picked"});
+    let mut same = picked.clone();
+    same["pred"] = json!("SAME_AS");
+    let mut ability = replacing(
+        "change",
+        "DAMAGE_DEALT",
+        json!({"op": "OR", "conditions": [{"pred": "IS_PLAYER"}, {"pred": "IS_PERMANENT"}]}),
+        json!([{"op": "MODIFY_EVENT", "set": {"recipient":
+            {"pred": "SAME_AS", "ref": "CONTROLLER_OF", "of": picked}}}]),
+    );
+    ability["match"]["filters"] = json!({"source": same});
+    let start = json!([{"op": "CHOOSE_FROM", "bind": "$picked",
+        "choice": {"kind": "OBJECTS", "chooser": you(), "min": lit(1), "max": lit(1),
+            "candidates": {"SELECTOR": {"zones": ["BATTLEFIELD", "STACK", "COMMAND"],
+                "pred": "HAS_CARD_TYPE", "value": {"name": "Artifact"}}}},
+        "body": [{"op": "CREATE_CONTINUOUS_EFFECT", "duration": {"kind": "UNTIL_END_OF_TURN"},
+            "effects": [{"type": "RULE", "kind": "DAMAGE_RULE", "ability": ability, "uses": 1}]}]}]);
+    let mut t = game(vec![console(&[("start", start), ("two", hit(foes(), 2))])]);
+    let c = field(&mut t, CONSOLE);
+    change_of(&mut t, c, "start");
+    let foe = t.life(2);
+    assert_eq!(change_of(&mut t, c, "two"), -2);
+    assert_eq!(t.life(2), foe);
+    assert_eq!(change_of(&mut t, c, "two"), 0);
+    assert_eq!(t.life(2), foe - 2);
+}

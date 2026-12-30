@@ -457,16 +457,20 @@ pub(super) fn chapters(
         return None;
     }
     let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
-    let body = Core::parse(Rule::mode_body, &text)
-        .ok()?
-        .next()?
-        .into_inner()
-        .next()?;
-    if body.as_rule() != Rule::instructions {
-        return None;
-    }
-    let mut targets = Targets::default();
-    let effect = targets.sequence(vocab, body)?;
+    let read = |text: &str| {
+        let body = Core::parse(Rule::mode_body, text)
+            .ok()?
+            .next()?
+            .into_inner()
+            .next()?;
+        if body.as_rule() != Rule::instructions {
+            return None;
+        }
+        let mut targets = Targets::default();
+        let effect = targets.sequence(vocab, body)?;
+        Some((effect, targets))
+    };
+    let (effect, targets) = read(&text).or_else(|| read(&super::damage_forms::mark(&text)?))?;
     let mut seen = std::collections::BTreeSet::new();
     chapters
         .iter()

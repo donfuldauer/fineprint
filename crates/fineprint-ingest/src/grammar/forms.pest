@@ -37,7 +37,7 @@ form_pt = { (integer | "x") ~ "/" ~ (integer | "x") }
 form_types = @{ form_word ~ (" " ~ form_word){0,5} }
 form_word = _{ !("with " | "until " | "in addition" | "for as long" | "and " | "that " | "that's " | "without " | "this ") ~ ("time keeper" | word) }
 form_grants = { temp_granted ~ ((", and " | " and " | ", ") ~ temp_granted)* }
-preserve_form = { " that's still a land" | " that is still a land" | " that are still lands" | " in addition to " ~ ("its" | "their") ~ " other " ~ ("colors and types" | "types and colors" | "types" | "colors") }
+preserve_form = { " that's still a land" | " that is still a land" | " that are still lands" | " that's still a luminary" | " in addition to " ~ ("its" | "their") ~ " other " ~ ("colors and types" | "types and colors" | "types" | "colors") }
 
 // CR 608.2d, 700.2. Shared targets belong to the surrounding ability.
 // Only the indicated characteristic, counter, or token varies.

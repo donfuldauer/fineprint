@@ -371,7 +371,7 @@ fn dealer_quality(text: &str) -> Option<Value> {
     })
 }
 
-fn dealer_filters(pair: Pair<'_, Rule>) -> Option<Value> {
+pub(super) fn dealer(pair: Pair<'_, Rule>) -> Option<Value> {
     let mut filters = json!({});
     let mut predicates = Vec::new();
     let text = pair.as_str();
@@ -436,7 +436,7 @@ fn damage_change(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<(Value, V
     if let Some(condition) = fields.next_if(|p| p.as_rule() == Rule::condition) {
         envelope["condition"] = super::trigger::condition(condition)?;
     }
-    let mut filters = dealer_filters(fields.next()?)?;
+    let mut filters = dealer(fields.next()?)?;
     if let Some(below) = fields.next_if(|p| p.as_rule() == Rule::damage_below) {
         let n = quantity(below.into_inner().next()?.as_str())?;
         filters["amountBelow"] = json!(i64::from(n) + 1);
@@ -1443,4 +1443,9 @@ pub(super) fn shield(pair: Pair<'_, Rule>, targets: &mut Targets) -> Option<Valu
         return None;
     }
     Some(op)
+}
+
+/// "Red" of "a red source": the predicate of the quality of a source of damage.
+pub(super) fn quality_of_sources(quality: &str) -> Option<Value> {
+    source_quality(&format!("{quality} sources"))
 }

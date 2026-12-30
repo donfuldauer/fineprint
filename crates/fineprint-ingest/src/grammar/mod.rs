@@ -32,6 +32,7 @@ mod chosen;
 mod clauses;
 mod compound;
 mod counters;
+mod damage_forms;
 mod digital;
 mod extras;
 mod flow;

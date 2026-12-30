@@ -880,6 +880,10 @@ impl Targets {
     /// Never carry a singular antecedent out of an optional, conditional or multi-target
     /// clause. A transfer leaves only last-known characteristics, not a live target.
     pub(super) fn track_subject(&mut self, start: usize, clause_kind: Rule, text: &str) {
+        // damage_forms.rs has already noted what its passage names.
+        if clause_kind == Rule::damage_passage {
+            return;
+        }
         self.recent_group = (matches!(
             clause_kind,
             Rule::tap_object | Rule::distribution | Rule::put | Rule::remove | Rule::pump

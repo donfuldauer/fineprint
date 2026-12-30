@@ -165,7 +165,7 @@ impl Targets {
     }
 
     /// The value of "where X is ...", through an instruction that takes any value.
-    fn stated_value(&mut self, vocab: &RulesVocabulary, value: &str) -> Option<Value> {
+    pub(super) fn stated_value(&mut self, vocab: &RulesVocabulary, value: &str) -> Option<Value> {
         let step = self.single(vocab, &format!("you gain x life, where x is {value}"))?;
         (step["op"] == "GAIN_LIFE").then(|| step["amount"].clone())
     }
