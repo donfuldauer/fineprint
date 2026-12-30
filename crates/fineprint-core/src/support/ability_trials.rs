@@ -295,14 +295,18 @@ impl Judge {
     /// Whether the definition error `why` would also stop the ability in play.
     fn blames(&self, why: &str) -> bool {
         /// Errors about the form of the definition, which no state changes.
-        const FORM: [&str; 6] = [
+        const FORM: [&str; 5] = [
             "unknown text token",
             "UnknownTextToken(",
             "` must be ",
-            "unknown token definition",
             "unknown predefined token",
             "invalid token: ",
         ];
+        // What else is registered decides, before this card or after it, so it is no fault of the
+        // definition. Play leaves the instruction out and says so.
+        if why.contains("unknown token definition") {
+            return false;
+        }
         if !self.lenient {
             return true;
         }
