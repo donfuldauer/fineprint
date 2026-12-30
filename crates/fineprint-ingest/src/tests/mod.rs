@@ -37,6 +37,46 @@ fn seat(player: PlayerId) -> String {
     format!("p{}", player.get())
 }
 
+/// The instructions directly inside `op`.
+fn nested(op: &fineprint_dsl::effect::Instruction) -> Vec<&fineprint_dsl::effect::Instruction> {
+    use fineprint_dsl::effect::Instruction;
+    match op {
+        Instruction::Unless { body, if_paid, .. } => {
+            body.iter().chain(if_paid.iter().flatten()).collect()
+        }
+        Instruction::May { body, .. }
+        | Instruction::LibraryUntil { body, .. }
+        | Instruction::RandomTrial { body, .. }
+        | Instruction::FollowDamage { body, .. }
+        | Instruction::FollowMove { body, .. }
+        | Instruction::ChooseFrom { body, .. }
+        | Instruction::ForEach { body, .. }
+        | Instruction::Repeat { body, .. }
+        | Instruction::RepeatWhile { body, .. } => body.iter().collect(),
+        Instruction::ChooseMode { modes, .. } => modes.iter().flat_map(|m| &m.effect).collect(),
+        Instruction::If {
+            then, otherwise, ..
+        } => then.iter().chain(otherwise.iter().flatten()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether `op` exiles something other than the spell itself.
+fn exiles_others(op: &fineprint_dsl::effect::Instruction) -> bool {
+    use fineprint_dsl::{
+        effect::Instruction,
+        expr::{ObjectSelectorAST, ReferenceAST, Zone},
+    };
+    match op {
+        Instruction::Move {
+            objects,
+            to_zone: Zone::Exile,
+            ..
+        } => !matches!(objects, ObjectSelectorAST::Ref(ReferenceAST::SelfRef)),
+        other => nested(other).into_iter().any(exiles_others),
+    }
+}
+
 // A spell can put other cards in the same graveyard before it finishes resolving.
 // In that case check both the move and the final presence of the subject.
 fn may_fill_graveyard(ability: &AbilityAST) -> bool {
@@ -68,25 +108,7 @@ fn may_fill_graveyard(ability: &AbilityAST) -> bool {
             } => counters
                 .keys()
                 .any(|k| fineprint_core::layers::pt_counter_delta(k).is_some_and(|(_, t)| t < 0)),
-            Instruction::Unless { body, if_paid, .. } => {
-                body.iter().chain(if_paid.iter().flatten()).any(moves)
-            }
-            Instruction::May { body, .. }
-            | Instruction::LibraryUntil { body, .. }
-            | Instruction::RandomTrial { body, .. }
-            | Instruction::FollowDamage { body, .. }
-            | Instruction::FollowMove { body, .. }
-            | Instruction::ChooseFrom { body, .. }
-            | Instruction::ForEach { body, .. }
-            | Instruction::Repeat { body, .. }
-            | Instruction::RepeatWhile { body, .. } => body.iter().any(moves),
-            Instruction::ChooseMode { modes, .. } => {
-                modes.iter().flat_map(|m| &m.effect).any(moves)
-            }
-            Instruction::If {
-                then, otherwise, ..
-            } => then.iter().chain(otherwise.iter().flatten()).any(moves),
-            _ => false,
+            other => nested(other).into_iter().any(moves),
         }
     }
     let AbilityAST::Spell(spell) = ability else {
@@ -94,11 +116,14 @@ fn may_fill_graveyard(ability: &AbilityAST) -> bool {
     };
     // Choosing a mode or an alternative cost may leave an unused
     // graveyard fixture. A continuous effect granting the target an
-    // ability can also leave that card in the graveyard on resolution.
-    let grants = spell
-        .effect
-        .iter()
-        .any(|op| matches!(op, Instruction::CreateContinuousEffect { .. }));
+    // ability can also leave that card in the graveyard on resolution, and
+    // so can a price in the effect that the trial player can't pay.
+    let stays = spell.effect.iter().any(|op| {
+        matches!(
+            op,
+            Instruction::CreateContinuousEffect { .. } | Instruction::Unless { .. }
+        )
+    });
     use fineprint_dsl::expr::{ObjectSelectorAST, Zone};
     if spell
         .modes
@@ -110,7 +135,7 @@ fn may_fill_graveyard(ability: &AbilityAST) -> bool {
                 .targets
                 .iter()
                 .flatten()
-                .filter(|slot| grants || slot.if_cost.is_some()),
+                .filter(|slot| stays || slot.if_cost.is_some()),
         )
         .any(|slot| {
             matches!(&slot.selector, ObjectSelectorAST::Filter(filter)
@@ -588,6 +613,13 @@ fn generate(
     if shuffled || (shares_graveyard && !exiled && !returned) {
         let zone = if shuffled { "library" } else { "graveyard" };
         doc["assertions"][0] = json!({"kind":"zone","zone":zone,"owner":"p1","order":"includes","contents":["subject"]});
+    }
+    if exiled
+        && plan.result.abilities.iter().any(
+            |a| matches!(a, AbilityAST::Spell(spell) if spell.effect.iter().any(exiles_others)),
+        )
+    {
+        doc["assertions"][0]["order"] = json!("includes");
     }
     let bytes = to_canonical_vec(&doc).map_err(|e| e.to_string())?;
     parse_scenario(&bytes).map_err(|e| e.to_string())?;
