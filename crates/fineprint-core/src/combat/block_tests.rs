@@ -2159,10 +2159,13 @@ fn gen_instance(rng: &mut Rng) -> Instance {
         if let Some(n) = max {
             f = f.with("maxBlockers", json!(n));
         }
-        // EVASION is read through entries(): the affected players do not matter.
-        let (_, players) = applies_players(rng);
+        // The affected players of an EVASION are the defending players that it binds.
+        let (applies, players) = applies_players(rng);
         fxs.push(f.for_players(&players));
         next += 1;
+        if !applies {
+            continue;
+        }
         evs.push(EvSpec {
             attackers: attackers_sel,
             only,

@@ -158,12 +158,8 @@ fn req_api_004_a_fork_across_a_fault() {
 /// drift, whole, and up to every single answer.
 #[test]
 fn req_api_005_a_replay_across_a_fault() {
-    // The log records the hash of a definition as registered, support status included. For a refused
-    // one that is not the hash of the definition handed to the load, fault or no fault.
-    let mut all = cases();
-    all.retain(|(_, c)| register(&c.cards).1.is_empty());
-    assert_eq!(all.len(), 3);
-    each_case(all, |c| {
+    // The engine compares a definition as it keeps it, so a refused one is no drift.
+    each_case(cases(), |c| {
         let mut l = asked(&c);
         accept(&mut l, &c, (0, 0));
         let log = l.t.engine.export_replay_log(l.t.session).unwrap();

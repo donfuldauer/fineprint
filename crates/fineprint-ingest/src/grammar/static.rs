@@ -5244,7 +5244,12 @@ mod tests {
         assert_eq!(gain["replaceWith"][1]["set"]["gainPreventedLife"], true);
         let shield = parse("{T}: Prevent all combat damage target creature would deal this turn. You gain life equal to the damage prevented this way.","1","2").unwrap();
         assert!(shield.to_string().contains("gainPreventedLife"));
-        assert!(parse("If damage would be dealt to Synthetic Prism, prevent that damage and remove that many eccentricity counters from it.","1","2").is_none());
+        // CR 122.1: a counter can have any name.
+        let named = parse("If damage would be dealt to Synthetic Prism, prevent that damage and remove that many eccentricity counters from it.","1","2").unwrap();
+        let removal = &named["replaceWith"][1]["instructions"][0];
+        assert_eq!(removal["op"], "REMOVE_COUNTERS");
+        assert_eq!(removal["kind"], "eccentricity");
+        assert_eq!(removal["count"]["MEMORY"], "event.amount");
     }
 
     // REQ-ING-006. CR 614.1d, 502.2. Never drop an unparsed untap condition.
@@ -5266,7 +5271,6 @@ mod tests {
         }
         for tail in [
             " and remove that many +1/+1 counters from another creature.",
-            " and remove a fancydust counter from it.",
             " and remove a +1/+1 counter from it. Then draw a card.",
         ] {
             assert!(
@@ -6161,7 +6165,7 @@ mod tests {
             ast("Synthetic Prism costs {3} less to cast for each creature that died this turn.");
         assert_eq!(
             died["effects"][0]["genericAmount"]["MATH"]["rhs"]["HISTORY"]["CREATURES_DIED_THIS_TURN"],
-            json!({})
+            json!({"where":{"pred":"IS_CREATURE"}})
         );
         let prior =
             ast("Synthetic Prism costs {1} less to cast if you've cast another spell this turn.");

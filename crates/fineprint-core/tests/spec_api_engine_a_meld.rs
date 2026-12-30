@@ -126,7 +126,9 @@ fn req_obj_002_a_melded_permanent_can_enter_attacking() {
     let mut t = table(pair(|_| {}));
     t.act(ONE, None);
     t.act(TWO, None);
-    t.advance_to(1, "COMBAT");
+    while !(has_priority(&t) && t.view()["turnInfo"]["phase"] == "COMBAT") {
+        t.step();
+    }
     let (_, seen) = outcome(&mut t, &|t: &mut Table| {
         open_action(t, "wave");
         settle(t);

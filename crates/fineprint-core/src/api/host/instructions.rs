@@ -1992,9 +1992,10 @@ impl EffectHost for World {
                             && self.combat_selects(entry, "objects", id)
                     })
             }),
+            // CR 702.12b, 613.1f. The ability it has now, not the printed one.
             Prohibited::Destroy(id) => self
-                .face(id)
-                .is_some_and(|f| super::play::keyword(f, "Indestructible")),
+                .combat_object(id)
+                .is_some_and(|o| super::combat::has(&o, "INDESTRUCTIBLE")),
             _ => false,
         }
     }

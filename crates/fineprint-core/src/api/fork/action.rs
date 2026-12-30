@@ -247,10 +247,11 @@ impl Action {
         renamed.rename(&mut veil);
         // The edits that interrupted the action were made at the same questions of the sample.
         let mut source = self.start.clone();
-        source.play.interventions.clear();
+        // The match has its own names in them, and the sample the new ones.
+        let originals = std::mem::take(&mut source.play.interventions);
+        let edits = std::mem::take(&mut sampled.play.interventions);
         let mut from = 0;
-        for mut edit in std::mem::take(&mut sampled.play.interventions) {
-            let original = edit.clone();
+        for (original, mut edit) in originals.into_iter().zip(edits) {
             let to = from + edit.answers.len();
             if !edit.answers.is_empty() {
                 let part = |all: &[ChoiceResponse]| all.get(from..to).unwrap_or_default().to_vec();

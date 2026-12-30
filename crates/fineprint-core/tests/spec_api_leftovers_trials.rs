@@ -31,8 +31,11 @@ fn on_stack(mut ability: Value) -> Value {
     ability["functionsIn"] = json!(["STACK"]);
     ability
 }
+/// A name, what makes an ability of instructions, and a sound instruction.
+type Judged<'a> = (&'a str, fn(Value) -> Value, Value);
+
 /// Each case with a sound first instruction, and with a broken one after it.
-fn judged_with(cases: Vec<(&str, fn(Value) -> Value, Value)>) {
+fn judged_with(cases: Vec<Judged<'_>>) {
     let all = cases
         .into_iter()
         .map(|(name, ability, sound)| (name.to_owned(), (ability, sound)));

@@ -15746,7 +15746,7 @@ Every RULE effect also carries `keyword` and `objects S`.
 | RAVENOUS | k0 REPLACEMENT ENTERS of S, MODIFY_EVENT {counterKind "+1/+1", counterCountFrom "X"}; k1 TRIGGERED ENTERS S, interveningIf `COMPARE GE "X" 5`, DRAW{CONTROLLER, 1} |
 | SPACE_SCULPTOR | k0 STATIC SBA_RULE {designation "sector", values [alpha, beta, gamma], creatures BATTLEFIELD AND[IS_CREATURE, NOT HAS_DESIGNATION sector], chooserOrder NON_SCULPTOR_CONTROLLERS_FIRST, keepWhileSculptorControlled true, copiable false} |
 | PROTOTYPE | k0 STATIC RULE CAST_PERMISSION {cost, castMode PROTOTYPED, power, toughness} |
-| LIVING_METAL | k0 STATIC condition SELFHAS(CONTROLLED_BY ACTIVE_PLAYER), CHAR 4 on S {op ADD_TYPES, cardTypes [Artifact, Creature]} |
+| LIVING_METAL | k0 STATIC condition COMPARE EQ MEMORY "turn.controllerActive" 1, CHAR 4 on S {op ADD_TYPES, cardTypes [Artifact, Creature]} |
 | MORE_THAN_MEETS_THE_EYE | k0 STATIC ALT_COST_GRANT {cost, castMode CONVERTED} (no functionsIn) |
 | FOR_MIRRODIN | k0 TRIGGERED ENTERS S; CREATE_TOKEN{inline {Creature, Rebel, red, 2/2}, 1, modifiers {rememberAs "forMirrodin.token"}}, then ATTACH{S, REMEMBERED forMirrodin.token} |
 | BACKUP | k0 TRIGGERED ENTERS S, target 0 BATTLEFIELD IS_CREATURE (1..1); PUT_COUNTERS{TARGET 0, "+1/+1", N}; with `ability`, also IF{COUNT(BATTLEFIELD AND[SAME_AS TARGET 0, SAME_AS SELF]) = 0, [CREATE_CONTINUOUS_EFFECT{CHAR 6 {op ADD_ABILITIES, abilities [ability]} on TARGET 0, UNTIL_END_OF_TURN}]} |
@@ -15821,7 +15821,7 @@ Every RULE effect also carries `keyword` and `objects S`.
 - **PROTOTYPE:**
 1. The CAST_PERMISSION castMode PROTOTYPED needs a casting consumer.
 2. The layer-1 alternative characteristics and copiable values (719.2a, 719.3b, colour from 105.2) need the layer pipeline.
-- **LIVING_METAL:** "During your turn" is approximated by "SELF is controlled by the active player" (SELFHAS(CONTROLLED_BY ACTIVE_PLAYER)).
+- **LIVING_METAL:** "During your turn" is `turn.controllerActive`, as for a printed "during your turn" ability, so the layer code can settle it before layer 4.
 - **MORE_THAN_MEETS_THE_EYE:** Casting converted needs the 701.28 convert cast consumer.
 - **FOR_MIRRODIN:** CREATE_TOKEN has no "remember the created token" member; `modifiers.rememberAs` is opaque and the token resolver must write REMEMBERED "forMirrodin.token".
 - **BACKUP:**
@@ -19389,7 +19389,7 @@ not a kind of keyword counter.
 **Alternatives.** Changing `keyword_id`: the layers need one identity per counter kind to remove it.
 
 ## #459 — Static abilities granted by granted static abilities
-**Decision:** the grant passes repeat until no new grant appears, so a grant can grant. At most 256 nested ones are installed; the rest are left out with a public fault. The timestamp follows CR 613.7a as for a first-level grant.
+**Decision:** the grant passes repeat until no new grant appears, so a grant can grant. At most 64 nested ones are installed; the rest are left out with a public fault. The timestamp follows CR 613.7a as for a first-level grant.
 **Rationale:** the DSL can express the shape, and refusing it made valid definitions UNSUPPORTED. n objects that grant each other through d levels make n^d abilities, and definitions are untrusted (R12).
 **Alternatives:** keep refusing nested grants; no limit.
 
@@ -19730,7 +19730,7 @@ sequence to stop there).
 
 ## #454 — Hidden cards of a sample get ids of their own
 
-**Decision:** Card and object ids follow the order of the deck list, so the id of a hidden library or hand card tells which card it is. Before the sample is drawn, these cards get ids that follow from the sizes of the zones: object ids from a range that no match issues, and the same set of card ids dealt out in ascending order. Their timestamps become equal, both ends of past moves in hidden zones are unlinked in the event log, and the sample's generator is seeded from viewer, state version and depth. A card keeps its card id if the viewer has seen it in the action. An object keeps its object id if an answer that can't be sampled, a play permission, a memory or a waiting trigger names it. Leaders, companions and cards with a special back keep theirs.
+**Decision:** Card and object ids follow the order of the deck list, so the id of a hidden library or hand card tells which card it is. Before the sample is drawn, these cards get ids that follow from the sizes of the zones: object ids from a range that no match issues, and the same set of card ids dealt out in ascending order. Their timestamps become equal, both ends of past moves in hidden zones are unlinked in the event log, and the sample's generator is seeded from the viewer, the turn number and the depth (the state version would tell how many secret questions were answered). A card keeps its card id if the viewer has seen it in the action. An object keeps its object id if an answer that can't be sampled, a play permission, a memory or a waiting trigger names it. Leaders, companions and cards with a special back keep theirs.
 
 **Rationale:** REQ-API-004, REQ-CORE-004. The pair of matches in #454 then gives equal saves.
 
@@ -19803,7 +19803,7 @@ sequence to stop there).
 **Alternatives:** every definition error is a fault (wrong faults for natives that read their own history); one hand-written event per trigger kind.
 
 ## #389 — The top card between the draws of one instruction
-**Decision:** after each draw of an effect the rules about the top card are read again, so a card that comes to the top is seen by the players who see the top card before it is drawn. During a cast or an activation nothing changes (CR 401.5). What happens to the identity of a card that stops being revealed and is revealed again (CR 401.6) stays open: the zone decisions name that rule as later work, and another sentence there lists all rules that make a new object without a change of zone and leaves it out.
+**Decision:** after each draw of an effect the rules about the top card are read again, so a card that comes to the top is seen by the players who see the top card before it is drawn. During a cast or an activation nothing changes (CR 401.5). What happens to the identity of a card that stops being revealed and is revealed again (CR 401.6) stays open: the zone decisions name that rule as later work, and another sentence there lists all rules that make a new object without a change of zone and leaves it out. The later entry "#389 — A top card that is revealed again is a new object" settles that. If a question comes up between two draws, the match still shows the state before the resolution, as for every other question of a resolution; the cards seen in between are told when it is finished.
 **Rationale:** SRS REQ-ZONE-001 item 1 asks for it "each time the top card changes, including partway through … resolution", and cards are drawn one at a time (CR 121.2).
 **Alternatives:** wait until the instruction is finished (the drawn cards were never shown); a fresh object id on each new reveal (a rules question without a text in the repository).
 
@@ -19994,6 +19994,7 @@ sequence to stop there).
 - objects that left such a zone, and both ends of past moves there;
 - timestamps, by rank, with their generator reset.
 Every reference (memories, permissions, delayed and waiting triggers, stickers, per-turn records, last-known information, the answers of the action) gets the same new name. Hidden cards are told apart only by which lists name them, never by their old ids. A remembered set of hidden cards is dealt again among the cards that are in that zone now. An object id stays only if the player was offered or named it.
+So a pick of another player is compared by its card and not by its object, also when the player knew the card. The key of a fork says for whom it was made, so forks for two players differ even where their samples agree.
 A library card of an enclosing game that a child game showed keeps its definition but gets a new card id as well, in the order of the child cards that showed it: the child game doesn't tell which copy it was.
 A hidden leader keeps its card id and its definition, because everybody knows which card it is; whether it is in the library or in the hand is drawn. A card with a special back keeps its card id.
 An action interrupted by a sandbox edit is carried out again from its start, edit included. Only the deal before the opening hands is sampled from the recorded world, with a generator that the match doesn't determine.
@@ -20010,6 +20011,22 @@ Library cards that a search showed are dealt anywhere, since a search doesn't te
 **Rationale:** REQ-CORE-004. Whether somebody saw the card before it was put there face down is known to them alone.
 
 **Alternatives:** Dropping it for exile too: a player could then not play their own foretold card in the fork.
+
+## #494 — Sideboard cards that were brought into the game unrevealed
+
+**Decision:** The match records which sideboard entry a card came from if it was brought in without being revealed, and that is part of the state. A fork for another player counts such a card as an unknown card of that sideboard, so with open deck lists the lists don't tell which one was taken. The player who took it keeps the record.
+
+**Rationale:** REQ-API-004, REQ-CORE-004, CR 400.11. What was left in the sideboard is hidden, but the difference between the open list and the known cards told it.
+
+**Alternatives:** Leaving the taken card out of the count (the count of unknown cards then tells that one is missing).
+
+## #494 — What the key of a fork still tells about sandbox edits
+
+**Decision:** The key of a fork covers the digest of the sandbox commands of the match, with the object ids that they name. This is a known exception to the rule of #494 and holds only for matches with sandbox edits, which are marked as such.
+
+**Rationale:** REQ-API-004. The host itself issues sandbox commands, so nobody plays such a match against hidden information. Leaving the digest out would give forks after different edits the same key.
+
+**Alternatives:** A digest over the commands as the viewer was told them (possible later).
 
 ## #389 — A top card that is revealed again is a new object
 
@@ -20167,7 +20184,7 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Alternatives:** Optional numbers in the token schema (a contract change).
 
 ## Card wording — A state of the source in an intervening condition is tested as it last was
-**Decision:** "If it's renowned" or "if it doesn't have flying" count the source with `LAST_KNOWN`.
+**Decision:** "If it doesn't have flying" counts the source with `LAST_KNOWN`. "If it's renowned" tests the source directly (`HAS_DESIGNATION`), which the engine also judges from its last known state once it has left.
 **Rationale:** CR 603.4, 608.2h: the condition is checked again on resolution, when the source may have left.
 **Alternatives:** Counting only the battlefield, which would counter the ability when the source has left.
 
@@ -20180,3 +20197,38 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Decision:** The importer numbers the targets of all spell abilities of a face consecutively, and a trial of an ability takes the qualities of a paid object from its costs.
 **Rationale:** The targets are announced together (CR 601.2c); the payment stores those qualities (CR 608.2h), and a trial pays nothing.
 **Alternatives:** Separate numbers per ability in the announcement (a wider contract change).
+
+## #494 — What a determinized fork keeps of public reveals and shown cards
+**Decision:** a card that every player has identified stays known in a determinized fork, wherever it is hidden now. A player who was shown a single card as it went into a library also knows its place there until the library is shuffled.
+**Rationale:** REQ-API-004: a fork is built from what the player knows. Without this, a card revealed to all was sampled again, so the fork contradicted the match.
+**Alternatives:** keep only what the viewer alone knows (loses public reveals).
+
+## #511 — When an announcement becomes known
+**Decision:** the ability, modes and targets of a spell or activated ability are kept before its costs are paid and told once they are paid, together with the cast or activation event.
+**Rationale:** CR 601.2i, 602.2b. The event is published as the payment ends, before the script is bound to the stack object.
+**Alternatives:** tell it when the script is bound (the event would lack it).
+
+## #379, #478 — Replays of a match into which a dungeon was spawned later
+**Decision:** a log is opened with every dungeon that the engine has. If the opening checkpoint differs, it is opened again without the dungeons that its own sandbox commands name, up to six of them.
+**Rationale:** definitions are compared as the engine keeps them, so a definition registered after the start of the match is no drift any more, but the opening state lists the dungeons known at the start.
+**Alternatives:** record the list in the log header (a contract change); report drift (the log is sound).
+
+## #428 — Trials of abilities outside the battlefield
+**Decision:** the trial of an ability that functions in another zone has a permanent on the battlefield too, so that a selector that can't be evaluated shows its error.
+**Rationale:** over an empty battlefield no predicate is evaluated, and the fault appeared only in play.
+**Alternatives:** check each predicate without an object (the evaluator needs one).
+
+## CR 712.4 — Counters that a melded permanent enters with
+**Decision:** the two cards are united before the entry is completed, so loyalty and other printed entry counters come from the combined face.
+**Rationale:** the permanent that enters is the melded one.
+**Alternatives:** none.
+
+## Sandbox edits — When the rules of a new permanent apply
+**Decision:** the rules in force are read again after every sandbox command, also when the caller asks for no checks and triggers.
+**Rationale:** a prohibition or permission of a permanent that was just placed was unknown until the next step, so the offers were wrong.
+**Alternatives:** leave it to the caller's next check (the offers of the current priority stay wrong).
+
+## Card wording — "Instead" with an action of another kind after a destroyed or moved object
+**Decision:** "Destroy that. If it was a …, … instead" is read only if the alternative can stand for the earlier action. Otherwise the text stays unread.
+**Rationale:** the test looks back at an object that the first action already moved, so doing both, or the wrong one, would be a silent error.
+**Alternatives:** test before the first action (right for some texts only).

@@ -1047,7 +1047,15 @@ const SHAPES: [Shape; 87] = [
     (
         "RANDOM_TRIAL",
         &["player", "action"],
-        &["sides", "modifier", "body"],
+        &[
+            "sides",
+            "modifier",
+            "body",
+            "count",
+            "untilLoss",
+            "uncalled",
+            "keep",
+        ],
         &[],
     ),
     ("CHAOS_ENSUES", &[], &[], &[]),

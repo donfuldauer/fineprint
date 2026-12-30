@@ -238,13 +238,13 @@ fn req_dsl_014_granted_conditional_keywords_follow_their_object() {
         let gear = card(
             GEAR,
             "Artifact",
-            &["Gear"],
+            &["Clue"],
             "{0}",
             json!([{"kind": "STATIC", "abilityId": "s", "effects": [grant]}]),
         );
         let console = vec![
             deploy("hero", "Hero"),
-            deploy("gear", "Gear"),
+            deploy("gear", "Clue"),
             button("harness", &[], json!([designate("Harnessed", true)])),
             button(
                 "speed",
@@ -255,7 +255,7 @@ fn req_dsl_014_granted_conditional_keywords_follow_their_object() {
             button(
                 "drop",
                 &[],
-                json!([{"op": "DESTROY", "objects": kin("Gear")}]),
+                json!([{"op": "DESTROY", "objects": kin("Clue")}]),
             ),
         ];
         let mut g = Game::new(2, vec![hero(json!([])), gear], console);

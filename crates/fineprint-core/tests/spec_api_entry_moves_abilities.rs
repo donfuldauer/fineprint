@@ -111,6 +111,8 @@ fn burned(creature: CardDefinitionDSL, solved: bool) -> bool {
             }],
         });
     }
+    // A save keeps only the definitions that the match uses.
+    in_hand(&mut l.t, BURN);
     let mut l = l.restored();
     l.play(BURN);
     assert_eq!(l.counted(), (0, 0));

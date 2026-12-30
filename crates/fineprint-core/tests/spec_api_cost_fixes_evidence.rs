@@ -80,7 +80,7 @@ fn req_cast_001_evidence_and_forage_are_paid_from_the_own_graveyard() {
 }
 
 /// REQ-CAST-001, CR 701.59a: the player picks the cards for evidence; more than necessary is
-/// allowed, too little is not.
+/// allowed, and with too little the payment asks again.
 #[test]
 fn req_cast_001_the_player_picks_the_evidence() {
     let (mut g, id) = table(&evidence(3), 4);
@@ -88,12 +88,15 @@ fn req_cast_001_the_player_picks_the_evidence() {
     let r = g.next_pick().expect("a pick");
     let listed = candidates(&r);
     assert_eq!(listed.len(), 4);
-    let answer = respond(&mut g.e, g.s, r.chooser, r.request_id, pick(&listed[..1]));
-    assert!(answer.is_err(), "mana value 2 is too little");
-    g.answer(pick(&listed[1..]));
+    g.answer(pick(&listed[..1]));
+    // Mana value 2 is too little, so the question is asked again for the rest.
+    let r = g.next_pick().expect("another pick");
+    assert_eq!(candidates(&r), listed[1..]);
+    assert_eq!(g.exiled(SMALL), 0);
+    g.answer(pick(&listed[2..]));
     g.settle();
     assert_eq!((g.exiled(SMALL), g.count("graveyards", SMALL)), (3, 1));
-    assert_eq!(g.newest("graveyards", SMALL), listed[0]);
+    assert_eq!(g.newest("graveyards", SMALL), listed[1]);
 }
 
 /// REQ-CORE-001, REQ-CORE-006, CR 701.59a, 701.61a: a payment that was saved while it asks goes on

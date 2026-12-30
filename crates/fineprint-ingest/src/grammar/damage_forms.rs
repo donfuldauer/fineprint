@@ -749,6 +749,14 @@ impl Targets {
             },
         };
         let recipient = match to["ref"].as_str()? {
+            // It is dealt there anyway.
+            name if scope
+                .to
+                .as_ref()
+                .is_some_and(|t| t["ref"] == name && *t == to) =>
+            {
+                return None;
+            }
             name @ ("SELF" | "CONTROLLER" | "EQUIPPED" | "ENCHANTED") => json!(name),
             "EACH_OPPONENT" => return None,
             _ => {
@@ -877,6 +885,17 @@ impl Targets {
                     )
                 }) =>
             {
+                // A player isn't "that creature", and an object isn't "that player".
+                let player = who.contains("player") || who.contains("opponent");
+                let object = who
+                    .split(' ')
+                    .any(|w| matches!(w, "permanent" | "creature" | "luminary"));
+                let to = scope.to.as_ref().unwrap_or(&Value::Null);
+                if to.get("players").is_some() && object
+                    || to.get("zones").is_some() && player && !to.to_string().contains("IS_PLAYER")
+                {
+                    return None;
+                }
                 amount
             }
             Some(_) => return None,

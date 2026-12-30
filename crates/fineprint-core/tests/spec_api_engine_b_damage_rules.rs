@@ -96,7 +96,11 @@ fn req_event_001_the_next_time_applies_once() {
 fn req_event_001_a_pool_redirects_a_part_of_the_damage() {
     let to_foe = json!([{"op": "MODIFY_EVENT",
         "set": {"recipient": {"pred": "SAME_AS", "ref": "TARGET", "slot": 0}}}]);
-    let mut turn_aside = activated("aside", json!([]), rule(you(), to_foe, ("pool", lit(2))));
+    let mut turn_aside = activated(
+        "aside",
+        json!([{"cost": "PAY_MANA", "mana": "{0}"}]),
+        rule(you(), to_foe, ("pool", lit(2))),
+    );
     let foe = both(&[
         json!({"pred": "IS_PLAYER"}),
         json!({"pred": "SAME_AS", "ref": "EACH_OPPONENT"}),

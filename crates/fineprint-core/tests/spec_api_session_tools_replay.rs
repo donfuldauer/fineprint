@@ -36,6 +36,7 @@ fn played() -> Game {
     format.banlist_ref = None;
     format.deck.min_main = 1;
     format.deck.max_copies = 200;
+    format.deck.max_main = Some(200);
     format.card_policy.on_unsupported = PolicyAction::Warn;
     let mut g = Game::on(Box::new(RulesEngine::new()), format, &defs(), 2, 20);
     let mut probe = RulesEngine::new();

@@ -129,13 +129,14 @@ fn req_ing_005_the_offer_requires_every_counter() {
         ));
         let ability = serde_json::to_value(&d.faces[0].abilities[0]).unwrap();
         let offer = &ability["effect"][0];
+        // A payment is offered only to a player who can make it in full (CR 118.3).
+        assert_eq!(offer["op"], "UNLESS");
         assert_eq!(
-            offer["cond"],
-            json!({"pred":"COMPARE","cmp":"GE","rhs":count,
-                "lhs":{"ATTR":{"ref":"SELF","attr":{"COUNTERS":"charge"}}}})
+            offer["cost"],
+            json!([{"cost":"REMOVE_COUNTERS","from":{"ref":"SELF"},"kind":"charge","amount":count}])
         );
-        assert_eq!(offer["then"][0]["op"], "MAY");
-        assert_eq!(offer.get("else"), None);
+        assert_eq!(offer["ifPaid"][0]["op"], "DRAW");
+        assert_eq!(offer["body"], json!([]));
     }
 }
 

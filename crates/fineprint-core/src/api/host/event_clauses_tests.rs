@@ -291,6 +291,7 @@ fn req_cast_001_sorcery_timing_prohibition() {
             let mut state = state.clone();
             main_phase(&mut state, active);
             state.rebuild_statics().expect("statics");
+            state.play.rules = state.live_rules().expect("rules");
             let offered = state.priority_actions(P1).iter().any(
                 |a| matches!(a, ChoiceResponse::InitiateCast { object, .. } if *object == card),
             );

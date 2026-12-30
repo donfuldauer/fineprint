@@ -142,9 +142,7 @@ fn req_sba_001_only_a_chapter_trigger_keeps_the_saga() {
         json!([chapter, other]),
     );
     for (ability, keeps) in [(&chapter, true), (&other, false)] {
-        let mut ability = ability.clone();
-        ability.as_object_mut().expect("object").remove("kind");
-        let ability: TriggeredAbilityAST = decode(ability);
+        let ability: TriggeredAbilityAST = decode(ability.clone());
         let waiting = WaitingTrigger {
             source: saga,
             controller: P1,

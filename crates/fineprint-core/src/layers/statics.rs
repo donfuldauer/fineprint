@@ -1091,6 +1091,10 @@ pub(crate) fn check_printed_size(
     value: &ValueExpressionAST,
     text: &TextTokenStream,
 ) -> Result<(), String> {
+    // CR 107.2. Nobody chooses this X, so it is 0.
+    if matches!(value, ValueExpressionAST::X) {
+        return Ok(());
+    }
     if let ValueExpressionAST::Count(s) = value
         && let ObjectSelectorAST::Filter(f) = s.as_ref()
         && matches!(
@@ -2171,12 +2175,15 @@ fn gate(a: &StaticAbilityAST) -> Option<&PredicateAST> {
 
 /// The static ability that `ability` is. MAX_SPEED and INFINITY are written as keywords whose
 /// expansion is one conditional static ability that grants another ability to its own object
-/// (CR 702.178a, 702.186b), and SOLVED can hold a static ability (CR 702.169b). The keyword stays
-/// the ability that generates the effect.
+/// (CR 702.178a, 702.186b), SOLVED can hold a static ability (CR 702.169b), and LIVING_METAL is one
+/// (CR 702.161a). The keyword stays the ability that generates the effect.
 fn static_of(ability: &AbilityAST) -> Option<Cow<'_, StaticAbilityAST>> {
     match ability {
         AbilityAST::Static(a) => Some(Cow::Borrowed(a)),
-        AbilityAST::Keyword(k) if is_conditional_grant(&k.keyword) || k.keyword == "SOLVED" => {
+        AbilityAST::Keyword(k)
+            if is_conditional_grant(&k.keyword)
+                || matches!(k.keyword.as_str(), "SOLVED" | "LIVING_METAL") =>
+        {
             let expansion = crate::keywords::ALL_KEYWORDS.expand(k).ok()?;
             expansion.abilities.into_iter().find_map(|a| match a {
                 AbilityAST::Static(a) => Some(Cow::Owned(a)),
@@ -2277,7 +2284,10 @@ fn installed_by_host(game: &GameState, id: EffectId, effect: &ContinuousEffect) 
 /// The most static abilities installed that effects of other granted static abilities add. Abilities
 /// that n objects give each other through d grants number n to the power of d, and a definition is
 /// untrusted, so the rest is left out with a fault.
-const MAX_NESTED_GRANTS: usize = 256;
+const MAX_NESTED_GRANTS: usize = 64;
+
+/// An ability, and the effect that adds it with its timestamp.
+type Granted<'a> = (&'a AbilityAST, Option<(EffectId, Timestamp)>);
 
 /// The static abilities that effects in layer 6 add to each object, with the effect that adds each
 /// one and its timestamp (CR 613.1f, 613.7a). An ability of `known` isn't listed again.
@@ -2285,7 +2295,7 @@ fn granted_characteristics<'a>(
     game: &'a GameState,
     env: &GameEnvironment<'_>,
     known: &BTreeSet<(ObjectId, EffectId)>,
-) -> BTreeMap<ObjectId, Vec<(&'a AbilityAST, Option<(EffectId, Timestamp)>)>> {
+) -> BTreeMap<ObjectId, Vec<Granted<'a>>> {
     let mut grants = BTreeMap::<ObjectId, Vec<_>>::new();
     let Some(end) = Layer::ALL.iter().position(|l| *l == Layer::L6) else {
         return grants;

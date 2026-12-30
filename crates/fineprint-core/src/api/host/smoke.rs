@@ -421,6 +421,10 @@ impl World {
         setup: &crate::support::smoke::Setup,
     ) -> Option<ObjectId> {
         let player = self.zones.object(source)?.owner;
+        let other = match &setup.host {
+            Some(other) => Some(self.trial_permanent(other, player)?),
+            None => None,
+        };
         if zone == ZoneKind::Stack {
             let request = MoveRequest {
                 controller: Some(player),
@@ -436,8 +440,7 @@ impl World {
                 .ok()?;
             return Some(id);
         }
-        if let Some(host) = &setup.host {
-            let host = self.trial_permanent(host, player)?;
+        if let Some(host) = other.filter(|_| zone == ZoneKind::Battlefield) {
             let target = crate::permanent::AttachTarget::Permanent(host);
             self.permanents.attach(source, target).ok()?;
         }

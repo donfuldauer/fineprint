@@ -412,12 +412,19 @@ impl Knowledge {
     }
 
     /// REQ-API-004, REQ-CORE-004. Leaves only what `viewers` may know of the knowledge of all
-    /// players: who else knows a card in a hidden zone or outside the game is not told to them.
+    /// players: who else knows a card in a hidden zone or outside the game is not told to them,
+    /// unless every player knows it.
     /// Everybody knows a face-up card in a public zone (CR 400.2). Who may look at a face-down
     /// card there stays.
     pub(crate) fn seen_by(&mut self, zones: &Zones, viewers: &BTreeSet<PlayerId>) {
         let mut known = BTreeMap::new();
+        let all: BTreeSet<PlayerId> = zones.players().into_iter().collect();
         for (&card, players) in self.known.iter() {
+            // CR 701.20a. It was shown to everybody, and everybody saw that.
+            if *players == all {
+                known.insert(card, all.clone());
+                continue;
+            }
             let record = zones.object_of_card(card).and_then(|id| zones.object(id));
             let players: BTreeSet<PlayerId> = match record {
                 // CR 708.5. Whoever controls it may look at it; that they knew the card before it

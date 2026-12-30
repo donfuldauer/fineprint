@@ -72,6 +72,8 @@ fn req_core_004_a_card_moved_face_down_shows_only_its_profile() {
     let mut l = open(&[secret(), watcher(), ritual(HIDE, hide), ritual(SHOW, show)]);
     field(&mut l.t, WATCHER);
     in_hand(&mut l.t, SECRET);
+    // A save keeps only the definitions that the match uses.
+    in_hand(&mut l.t, SHOW);
     l.play(HIDE);
     assert_eq!(l.life().0, 21, "it entered as a 2/2 without its trigger");
     for mut l in [l.restored(), l] {

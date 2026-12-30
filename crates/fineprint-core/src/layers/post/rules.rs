@@ -395,7 +395,7 @@ fn req_dsl_013_unique_procedure_for_every_rule_kind() {
             Block,
             "BLOCK_RESTRICTION BLOCK_REQUIREMENT BLOCK_COST BLOCK_CAPACITY EVASION",
         ),
-        (Damage, "DAMAGE_ASSIGNMENT"),
+        (Damage, "DAMAGE_ASSIGNMENT DAMAGE_RULE"),
         (Targeting, "TARGETING_RULE"),
         (Sequencing, "SKIP"),
         (Untap, "UNTAP_RULE"),

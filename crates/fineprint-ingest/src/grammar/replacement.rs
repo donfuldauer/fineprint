@@ -1318,8 +1318,10 @@ fn source_quality(text: &str) -> Option<Value> {
                 json!({"pred":"HAS_CARD_TYPE","value":{"name":if quality=="creature" {"Creature"}else{"Artifact"}}})
             } else if quality == "colorless" {
                 json!({"pred":"IS_COLORLESS"})
-            } else {
+            } else if matches!(quality, "white" | "blue" | "black" | "red" | "green") {
                 json!({"pred":"HAS_COLOR","value":{"name":quality}})
+            } else {
+                return None;
             }
         }
     })

@@ -85,12 +85,12 @@ fn req_dsl_015_a_permanent_becomes_a_copy_until_end_of_turn() {
         let original = put(&mut t, DONOR, place, owner);
         field(&mut t, OTHER);
         let before = shown(&t, CARD);
-        assert_eq!(before.1, json!(["Land"]), "{zone}");
+        assert_eq!(before.1, json!(["LAND"]), "{zone}");
         assert_eq!(shown(&t, OTHER).2, json!(2), "{zone}");
         activate(&mut t, id, "copy");
         aim(&mut t, original);
         complete(&mut t);
-        let copy = (json!(DONOR), json!(["Creature"]), json!(3));
+        let copy = (json!(DONOR), json!(["CREATURE"]), json!(3));
         assert_eq!(shown(&t, CARD), copy, "{zone}");
         assert_eq!(
             shown(&t, OTHER).2,
@@ -130,7 +130,7 @@ fn req_dsl_015_a_copy_without_a_duration_stays() {
     until(&mut t, 2, "PRECOMBAT_MAIN", None, P1);
     assert_eq!(
         shown(&t, CARD),
-        (json!(DONOR), json!(["Creature"]), json!(3))
+        (json!(DONOR), json!(["CREATURE"]), json!(3))
     );
 }
 

@@ -1273,7 +1273,7 @@ fn req_dsl_010_measured_redraw_is_scoped_and_replayable() {
         };
         session.submit(request.request_id, selected).unwrap();
         let Status::Done { state, .. } = session.status() else {
-            panic!("unexpected choice")
+            panic!("unexpected choice: {:?}", session.pending())
         };
         assert_eq!(state.zones.contents(ZoneId::Graveyard(P1)).len(), n);
         assert_eq!(state.zones.contents(ZoneId::Library(P1)).len(), 4 - n);
@@ -1312,8 +1312,15 @@ fn req_dsl_010_a_measured_result_can_be_kept() {
             objects: hand[..n].to_vec(),
         };
         session.submit(request.request_id, selected).unwrap();
+        // CR 404.3. The owner orders cards that go to a graveyard at the same time.
+        if let Some(order) = session.pending().cloned() {
+            assert_eq!((n, order.reason.cr.as_str()), (2, "CR 404.3"));
+            session
+                .submit(order.request_id, order.default_on_timeout)
+                .unwrap();
+        }
         let Status::Done { state, .. } = session.status() else {
-            panic!("unexpected choice")
+            panic!("unexpected choice: {:?}", session.pending())
         };
         assert_eq!(state.zones.contents(ZoneId::Graveyard(P1)).len(), n);
         assert_eq!(state.zones.contents(ZoneId::Library(P1)).len(), 5 - n);

@@ -734,6 +734,11 @@ pub trait ActivateState: CastState + PayState + CostHost {
     /// whose stages are independent of the proposal need no update.
     fn refresh_activation_costs(&mut self, _req: &CastRequest, _proposal: &Proposal) {}
 
+    /// CR 602.2b. The announcement of the ability `stack_object` is complete; its costs are paid
+    /// next.
+    fn note_proposal(&mut self, _req: &CastRequest, _stack_object: ObjectId, _proposal: &Proposal) {
+    }
+
     /// The cost-effect stages of the rule set (`COST_INCREASE` / `COST_REDUCTION` /
     /// `COST_MINIMUM` / `COST_SET`).
     fn cost_stages(&self) -> &CostStages;
@@ -933,6 +938,9 @@ pub(crate) fn activate_with<S: ActivateState>(
     txn.state_mut()
         .inner
         .refresh_activation_costs(request, &proposal);
+    txn.state_mut()
+        .inner
+        .note_proposal(request, stack_object, &proposal);
     let live = &txn.state().inner;
     let basis = live.cost_basis(request, stack_object, &proposal);
     let additional = live.additional_cost_bases(request, stack_object, &proposal);

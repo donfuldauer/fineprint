@@ -1055,7 +1055,10 @@ fn req_dsl_014_living_metal_expansion() {
     let e = ex("LIVING_METAL", Value::Null);
     assert_eq!(kinds(&e), ["STATIC"]);
     let w = wire(&e, 0);
-    assert!(w["condition"].to_string().contains("ACTIVE_PLAYER"));
+    assert_eq!(
+        w["condition"]["lhs"],
+        json!({"MEMORY": "turn.controllerActive"})
+    );
     assert_eq!(w["effects"][0]["layer"], "4");
     assert_eq!(
         w["effects"][0]["modification"],

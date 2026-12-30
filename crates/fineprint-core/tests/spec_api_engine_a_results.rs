@@ -64,7 +64,7 @@ fn results(effect: Value) -> [Vec<Value>; 3] {
 fn req_net_004_a_die_roll_tells_the_face_and_the_result() {
     let seen = results(
         json!([{"op": "RANDOM_TRIAL", "player": you(), "action": "ROLL_DIE",
-        "sides": 20, "modifier": lit(3), "body": []}]),
+        "sides": 20, "modifier": lit(3), "body": [gain(1)]}]),
     );
     assert_eq!(seen[0], seen[1]);
     assert_eq!(seen[0], seen[2]);
@@ -84,7 +84,7 @@ fn req_net_004_a_die_roll_tells_the_face_and_the_result() {
 #[test]
 fn req_net_004_a_coin_flip_tells_the_side_and_who_won() {
     let seen = results(json!([{"op": "RANDOM_TRIAL", "player": everyone(),
-        "action": "FLIP_COIN", "body": []}]));
+        "action": "FLIP_COIN", "body": [gain(1)]}]));
     assert_eq!(seen[0], seen[1]);
     assert_eq!(seen[0], seen[2]);
     assert_eq!(seen[0].len(), 2, "one flip each: {seen:?}");

@@ -3013,7 +3013,7 @@ impl World {
             };
             if !self.play.injected.iter().any(injected) {
                 let modes = super::announced::mode_ids(t.modes.as_ref(), &s.modes);
-                self.note_announcement(id, Some(&t.ability_id), modes);
+                self.keep_announcement(id, Some(&t.ability_id), modes, Vec::new());
             }
             let announcement = self.disclose(id);
             if let Some(source) = t.source {

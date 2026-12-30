@@ -198,6 +198,11 @@ impl Table {
                     },
                 }
             }
+            ChoicePayload::PayManaAndCosts { .. } if self.accept => ChoiceResponse::PayCosts {
+                auto_pay: true,
+                methods: vec![],
+                mana_abilities: vec![],
+            },
             _ => [ChoiceResponse::Yes, ChoiceResponse::No]
                 .into_iter()
                 .find(|a| (*a == ChoiceResponse::Yes) == self.accept && req.validate(a).is_ok())

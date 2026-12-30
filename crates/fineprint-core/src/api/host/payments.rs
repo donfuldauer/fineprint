@@ -3347,10 +3347,9 @@ impl World {
         if self
             .activation(id, name)
             .is_some_and(|a| a.is_loyalty == Some(true))
+            && !self.play.loyalty.insert(id)
         {
-            if !self.play.loyalty.insert(id) {
-                self.play.loyalty_again.insert(id);
-            }
+            self.play.loyalty_again.insert(id);
         }
     }
     pub(super) fn cost_nodes(
@@ -3500,6 +3499,9 @@ impl ActivateState for World {
         prop: &Proposal,
     ) -> Vec<CostBasis> {
         self.announced_bases(req, prop).1
+    }
+    fn note_proposal(&mut self, req: &CastRequest, stack_object: ObjectId, proposal: &Proposal) {
+        self.note_announcement(req, stack_object, proposal);
     }
     fn refresh_activation_costs(&mut self, req: &CastRequest, proposal: &Proposal) {
         let price = self.activation_target_price(req);

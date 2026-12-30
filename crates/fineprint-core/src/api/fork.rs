@@ -21,12 +21,17 @@ use crate::api::host::veil::{Link, Told};
 use crate::rename::Rename;
 use action::{Action, Rerun};
 
+/// A sampled game, the answers that lead to its question, and the new ids of its cards.
+type SampledGame = (World, Vec<ChoiceResponse>, BTreeMap<CardId, CardId>);
+
 /// How many samples are drawn to find one that shows the viewer the same cards as the match. Only
 /// a random result of the unfinished resolution can take more than one.
 const SHOWN_ATTEMPTS: u32 = 16;
 
 /// Sets the generator of the secret picks of a sample apart from the one of its game.
 const PICKS: u64 = 0x7069_636b;
+/// The stream that decides which sideboard cards were brought into the game unseen.
+const BROUGHT: u64 = 0x6272_6f75;
 
 /// Options of `forkMatch`. Default is a plain copy, with no resampling.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -181,7 +186,7 @@ impl RulesEngine {
                         names,
                     })
                 }),
-                seed: (version, at),
+                seed: (live.game.turn().turn_number(), at),
             };
             let (mut base, answers, names) = self.sample_game(&game, viewer, &opts)?;
             base.play.begin_sample(viewer);
@@ -235,7 +240,7 @@ impl RulesEngine {
         game: &Game<'_>,
         viewer: PlayerId,
         opts: &ForkOptions,
-    ) -> Result<(World, Vec<ChoiceResponse>, BTreeMap<CardId, CardId>), ApiError> {
+    ) -> Result<SampledGame, ApiError> {
         let Game { live, chunk, .. } = *game;
         // Nothing depends on the state of the generator, which no player knows.
         let mut seed = b"fineprint-sample".to_vec();
@@ -374,6 +379,7 @@ impl RulesEngine {
             prior: opts.unknown_card_prior.clone(),
             ..ForkContext::default()
         };
+        let brought = brought_cards(live, viewer, opts.fork_salt.unwrap_or_default());
         // Count physical main-deck cards, never sideboards or tokens. This also
         // works for a search of a search whose origin has no submitted decks.
         for id in live.zones.all_object_ids() {
@@ -387,7 +393,8 @@ impl RulesEngine {
                 if live.events.markers().is_token(card) {
                     continue;
                 }
-                if let Some(def) = live.printed_card(card) {
+                let printed = live.printed_card(card);
+                if let Some(def) = brought.get(&card).or(printed) {
                     *context
                         .deck_lists
                         .entry(o.owner)
@@ -463,6 +470,7 @@ impl RulesEngine {
             .collect();
         // Hand visibility does not confer access to another player's sideboard.
         world.play.lessons.retain(|&owner, _| owner == viewer);
+        world.play.brought.retain(|_, (owner, _)| *owner == viewer);
         for name in world.play.lessons.values().flatten() {
             let def = live
                 .catalog
@@ -497,7 +505,8 @@ struct Game<'a> {
     /// What orders them.
     order: &'a BTreeMap<CardId, Link>,
     parent: Option<Enclosing<'a>>,
-    /// The state version and the depth of the game.
+    /// The turn number and the depth of the game. The state version would tell how many secret
+    /// questions were answered.
     seed: (u64, usize),
 }
 
@@ -529,6 +538,60 @@ fn hidden_leaders(world: &World) -> Assignments {
             Some((card, world.printed_card(card).filter(|_| hidden)?.clone()))
         })
         .collect()
+}
+
+/// Another choice for each card that was brought into the game from a sideboard and that `viewer`
+/// can't identify, out of what its owner could have taken. With open deck lists the names in the
+/// hidden zones would otherwise tell which card it was.
+fn brought_cards(
+    live: &World,
+    viewer: PlayerId,
+    salt: u64,
+) -> BTreeMap<CardId, fineprint_dsl::card::CardDefinitionDSL> {
+    let viewers = live.play.control.viewing_players(viewer);
+    let partner = crate::format::paired::partner(&live.game, viewer);
+    let secret = |card: &CardId| {
+        let object = live.zones.object_of_card(*card);
+        let Some(o) = object.and_then(|id| live.zones.object(id)) else {
+            return false;
+        };
+        let (knowledge, permanents) = (&live.play.knowledge, &live.permanents);
+        partner.is_none_or(|p| o.zone != crate::zones::ZoneId::Hand(p))
+            && !crate::fork::identifies_card(knowledge, permanents, *o, *card, &viewers)
+    };
+    let cards: Vec<_> = live
+        .play
+        .brought
+        .iter()
+        .filter(|(c, _)| secret(c))
+        .collect();
+    // What the owner has left and what they took secretly: together these are public.
+    let mut pools = live.play.lessons.clone();
+    for (card, (owner, _)) in &cards {
+        if let Some(def) = live.printed_card(**card) {
+            pools
+                .entry(*owner)
+                .or_default()
+                .push(def.card_def_id.clone());
+        }
+    }
+    pools.values_mut().for_each(|names| names.sort_unstable());
+    let mut prng = live.game.prng().fork(BROUGHT ^ salt);
+    let mut out = BTreeMap::new();
+    for (card, (owner, choosable)) in cards {
+        let Some(pool) = pools.get_mut(owner) else {
+            continue;
+        };
+        let mut open: Vec<usize> = (0..pool.len()).collect();
+        open.retain(|&at| pool.get(at).is_some_and(|name| choosable.contains(name)));
+        prng.shuffle(&mut open);
+        if let Some(&at) = open.first()
+            && let Some(def) = live.catalog.get(&pool.remove(at))
+        {
+            out.insert(*card, def.clone());
+        }
+    }
+    out
 }
 
 /// A generator that depends on `seed` only.

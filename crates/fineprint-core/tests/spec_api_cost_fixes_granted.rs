@@ -159,8 +159,10 @@ fn req_cast_001_a_rule_of_a_permanent_gives_an_alternative_cost() {
             json!([fixed("law", json!([rule]))]),
         )
     };
-    let gains = json!({"kind": "SPELL", "abilityId": "s", "script": [gain(1)]});
-    let mut t = game(vec![elf("Sorcery", json!([gains])), law("GRAVEYARD")]);
+    let gains = json!({"kind": "SPELL", "abilityId": "s", "effect": [gain(1)]});
+    let mut subject = elf("Sorcery", json!([gains]));
+    subject.faces[0].card_types.insert(0, "Kindred".into());
+    let mut t = game(vec![subject.seal().unwrap(), law("GRAVEYARD")]);
     let id = put(&mut t, CARD, ZoneId::Graveyard(P1), P1);
     let filler = put(&mut t, FILLER, ZoneId::Graveyard(P1), P1);
     pool(&mut t, units(1, &[]));

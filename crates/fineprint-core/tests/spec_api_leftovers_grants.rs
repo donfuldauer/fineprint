@@ -179,10 +179,12 @@ fn req_cast_001_a_rule_of_a_permanent_offers_an_exiled_card() {
         "cost": [price("{2}")], "from": ["EXILE"], "objects": elves("EXILE")});
     let law = law(rule);
     accepted(&law);
-    let gains = json!({"kind": "SPELL", "abilityId": "s", "script": [gain(1)]});
+    let gains = json!({"kind": "SPELL", "abilityId": "s", "effect": [gain(1)]});
     let own = keyword("own", "FLASHBACK", json!({"cost": [price("{1}")]}));
     for abilities in [json!([gains]), json!([gains, own])] {
-        let mut t = game(vec![elf("Sorcery", abilities), law.clone()]);
+        let mut subject = elf("Sorcery", abilities);
+        subject.faces[0].card_types.insert(0, "Kindred".into());
+        let mut t = game(vec![subject.seal().unwrap(), law.clone()]);
         let id = put(&mut t, CARD, ZoneId::Exile, P1);
         let foreign = put(&mut t, CARD, ZoneId::Exile, P2);
         let other = put(&mut t, FILLER, ZoneId::Exile, P1);

@@ -44,7 +44,7 @@ fn with_cost(keyword: &str, cost: Value) -> Value {
 }
 /// A sorcery "you gain 1 life" for {1}, with the keyword.
 fn sorcerous(id: &str, name: &str, cost: Value) -> CardDefinitionDSL {
-    let gains = json!({"kind": "SPELL", "abilityId": "s", "script": [gain(1)]});
+    let gains = json!({"kind": "SPELL", "abilityId": "s", "effect": [gain(1)]});
     let own = keyword("own", name, with_cost(name, cost));
     card(id, "Sorcery", &[], "{1}", json!([gains, own]))
 }

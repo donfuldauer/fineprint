@@ -458,18 +458,25 @@ fn events_decoders_refuse_deep_nesting() {
 #[test]
 fn events_decoders_random_bytes_never_panic() {
     let fx = Fixture::new();
-    let o = ev_oracle(&fx.w, Viewer::Spectator);
-    let mut forbidden: Vec<String> = vec![MARKER.to_string()];
-    forbidden.extend(o.all.difference(&o.visible).map(|id| ostr(*id)));
-    let mut samples: Vec<Vec<u8>> = Vec::new();
+    let forbidden = |viewer| -> Vec<String> {
+        let o = ev_oracle(&fx.w, viewer);
+        let hidden = o.all.difference(&o.visible).map(|id| ostr(*id));
+        std::iter::once(MARKER.to_string()).chain(hidden).collect()
+    };
+    // An error may quote its input, so the text of a viewer is held against what that viewer may
+    // not see.
+    let mut samples: Vec<(Vec<u8>, Vec<String>)> = Vec::new();
     for v in Fixture::viewers() {
         let out = redacted(&fx, v);
-        samples.push(events_to_json(&out).expect("json").into_bytes());
-        samples.push(events_to_msgpack(&out).expect("msgpack"));
+        let json = events_to_json(&out).expect("json").into_bytes();
+        samples.push((json, forbidden(v)));
+        samples.push((events_to_msgpack(&out).expect("msgpack"), forbidden(v)));
     }
     let mut g = Gen::new(0x00FB_0790);
     let mut n = 0usize;
+    let spectator = forbidden(Viewer::Spectator);
     for i in 0..3_000usize {
+        let mut hidden = &spectator;
         let bytes = match i % 6 {
             0 => {
                 let len = g.range(0, 96);
@@ -477,7 +484,9 @@ fn events_decoders_random_bytes_never_panic() {
             }
             1 | 2 => {
                 // Byte mutations of a valid encoding.
-                let mut b = samples[g.below(samples.len())].clone();
+                let (sample, own) = &samples[g.below(samples.len())];
+                hidden = own;
+                let mut b = sample.clone();
                 for _ in 0..g.range(1, 4) {
                     let k = g.below(b.len());
                     b[k] = (g.next_u64() >> 24) as u8;
@@ -486,12 +495,15 @@ fn events_decoders_random_bytes_never_panic() {
             }
             3 => {
                 // Truncation.
-                let b = &samples[g.below(samples.len())];
+                let (b, own) = &samples[g.below(samples.len())];
+                hidden = own;
                 b[..g.below(b.len())].to_vec()
             }
             4 => {
                 // Insertion / deletion.
-                let mut b = samples[g.below(samples.len())].clone();
+                let (sample, own) = &samples[g.below(samples.len())];
+                hidden = own;
+                let mut b = sample.clone();
                 let k = g.below(b.len());
                 if g.flip() {
                     b.remove(k);
@@ -507,7 +519,7 @@ fn events_decoders_random_bytes_never_panic() {
                 (0..len).map(|_| ALPHA[g.below(ALPHA.len())]).collect()
             }
         };
-        decode_both(&format!("random input {i}"), &bytes, &forbidden);
+        decode_both(&format!("random input {i}"), &bytes, hidden);
         n += 1;
     }
     assert!(n >= 2_000);

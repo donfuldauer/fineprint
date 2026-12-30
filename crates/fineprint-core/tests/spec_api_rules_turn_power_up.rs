@@ -44,7 +44,7 @@ fn game(hero: CardDefinitionDSL, gear: Option<CardDefinitionDSL>) -> Game {
     let mut g = Game::new(
         2,
         cards,
-        vec![deploy("hero", "Hero"), deploy("gear", "Gear")],
+        vec![deploy("hero", "Hero"), deploy("gear", "Clue")],
     );
     g.press("hero", &["PLAYER_1", "PLAYER_1"]);
     if geared {
@@ -157,7 +157,7 @@ fn req_dsl_014_granted_power_up_reads_its_permanent() {
     let gear = card(
         GEAR,
         "Artifact",
-        &["Gear"],
+        &["Clue"],
         "{7}",
         json!([{"kind": "STATIC", "abilityId": "s", "effects": [grant]}]),
     );

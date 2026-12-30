@@ -221,7 +221,7 @@ impl World {
                 arrivals.extend(self.zones.object(object).map(|o| (m.new, o.card)));
                 moves.push(GameEvent::ZoneChange {
                     object,
-                    request: request.clone(),
+                    request: *request,
                     cause: *cause,
                 });
             }

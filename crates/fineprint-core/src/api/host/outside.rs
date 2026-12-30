@@ -20,6 +20,7 @@ use fineprint_dsl::effect::{DurationAST, Instruction};
 use fineprint_dsl::expr::{ValueExpressionAST, Zone};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
 /// The `alsoAs` of a permission that is about a card outside the game. Its object is a handle
 /// that names no card.
@@ -263,6 +264,37 @@ impl World {
         }
     }
 
+    /// The sideboard cards that match `filter`, counting those that were brought in unseen: which
+    /// of them are gone is secret.
+    fn choosable(
+        &self,
+        ctx: &EvalContext,
+        filter: Option<&Map<String, Value>>,
+    ) -> Result<BTreeSet<String>, Interrupt> {
+        let player = ctx.controller;
+        let brought = self.play.brought.iter();
+        let brought = brought
+            .filter(|(_, (owner, _))| *owner == player)
+            .filter_map(|(card, _)| Some(self.printed_card(*card)?.card_def_id.clone()));
+        let all: BTreeSet<String> = self
+            .play
+            .lessons
+            .get(&player)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .chain(brought)
+            .collect();
+        let all = all.into_iter().map(|def| Candidate {
+            place: Place::Submitted,
+            name: String::new(),
+            def,
+            note: "",
+        });
+        let matching = self.matching(ctx, filter, all.collect())?;
+        Ok(matching.into_iter().map(|c| c.def).collect())
+    }
+
     /// The candidates that match `filter`. Each is judged as a card of the player's hand in a copy
     /// of the game, with the characteristics that it would have there.
     fn matching(
@@ -399,6 +431,11 @@ impl World {
             }
             pool.extend(self.owned_candidates(player, zone));
         }
+        let choosable = if take.reveal || take.opponent_chooses.is_some() {
+            BTreeSet::new()
+        } else {
+            self.choosable(ctx, take.filter.as_ref())?
+        };
         let mut pool = self.matching(ctx, take.filter.as_ref(), pool)?;
         if take.exactly {
             let mut names: Vec<_> = pool.iter().map(|c| c.name.as_str()).collect();
@@ -471,6 +508,11 @@ impl World {
             }
             if take.reveal || take.opponent_chooses.is_some() {
                 self.show_action_object(id)?;
+            } else if chosen.place == Place::Submitted
+                && let Some(o) = self.zones.object(id)
+            {
+                let card = o.card;
+                self.play.brought.insert(card, (player, choosable.clone()));
             }
         }
         for other in &rest {

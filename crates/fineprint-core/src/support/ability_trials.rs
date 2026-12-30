@@ -40,7 +40,8 @@ pub(super) struct Source {
 /// What the match gives to an ability apart from its script.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Setup {
-    /// What the object is attached to, if the ability names that.
+    /// What the object is attached to, if the ability names that. For an ability that functions
+    /// in another zone, a permanent.
     pub(crate) host: Option<CardDefinitionDSL>,
     /// The ability and its event, if it is triggered.
     pub(crate) event: Option<TrialEvent>,
@@ -273,7 +274,7 @@ impl Judge {
     }
 
     /// Whether `why` is about a quality of an object that the costs of the ability take.
-    fn from_payment(&self, why: &str) -> bool {
+    fn paid_with(&self, why: &str) -> bool {
         why.split_once("cost.object.")
             .and_then(|(_, key)| key.split_once('.'))
             .is_some_and(|(verb, _)| self.paid.contains(verb))
@@ -307,11 +308,18 @@ impl Judge {
         if why.contains("unknown token definition") {
             return false;
         }
+        // CR 205.3d, 707.9. The copied object decides whether an added subtype fits, and the
+        // trial copies only one.
+        if why.contains("corresponds to none of the card types")
+            && why.contains("instruction=CREATE_COPY_TOKEN")
+        {
+            return false;
+        }
         if !self.lenient {
             return true;
         }
         match Self::unbound(why) {
-            Some("cost") => !self.from_payment(why),
+            Some("cost") => !self.paid_with(why),
             Some(name) => !self.bound.contains(name) && !GIVEN.contains(&name),
             None => FORM.iter().any(|form| why.contains(form)),
         }
@@ -360,7 +368,9 @@ fn trial_of(
     let card = card.seal().ok()?;
     let plan = plan_face(&card, 0).ok()?;
     let definition = bare.seal().ok()?;
-    let host = (zone == ZoneKind::Battlefield && names_host(&written))
+    // An empty battlefield would hide the errors of a selector of permanents. The object that has
+    // the ability is a permanent only if the ability functions there.
+    let host = (zone != ZoneKind::Battlefield || names_host(&written))
         .then(|| target(&definition, "Creature").ok())
         .flatten();
     let event = match a {

@@ -20,6 +20,9 @@ const FIELD: &str = "test.side_field";
 /// two relics (free artifacts), a folio (a free sorcery: gain 3 life) and a field (a land).
 /// Player 2 has a relic there.
 fn table(abilities: Vec<Value>) -> Table {
+    table_with(abilities, false)
+}
+fn table_with(abilities: Vec<Value>, open: bool) -> Table {
     let cards = vec![
         console(abilities),
         card(RELIC, "Artifact", &[], "{0}", json!([])),
@@ -36,6 +39,7 @@ fn table(abilities: Vec<Value>) -> Table {
     config.format.deck.max_main = Some(100);
     config.format.deck.max_sideboard = 10;
     config.format.starting_hand_size = 3;
+    config.format.deck_lists_open |= open;
     config.starting_player = Some(P1);
     config.decks = [&[(RELIC, 2), (FOLIO, 1), (FIELD, 1)][..], &[(RELIC, 1)][..]]
         .map(|side| {
@@ -153,13 +157,59 @@ fn req_core_004_an_unrevealed_card_stays_secret() {
     assert_eq!(t.count("hands", FOLIO), 1);
     silent(&t);
     // A determinized fork of the opponent has no idea of these cards either.
-    let fork = t.fork(Some(P2), &[(CONSOLE, 14)]);
+    let fork = t.fork(Some(P2), &[(CONSOLE, 15)]);
     within(&mut t, fork, |t| {
         assert_eq!(t.count("hands", FOLIO), 0);
         open_action(t, "go");
         settle(t);
         assert!(texts(t).is_none());
     });
+}
+
+/// REQ-CORE-004, REQ-API-004: a player who knows the deck lists knows what the sideboard had, but
+/// not what was taken from it. The forks for that player don't tell, and have a card that could
+/// have been taken.
+#[test]
+fn req_api_004_forks_do_not_tell_an_unrevealed_sideboard_card() {
+    let pool = [RELIC, FOLIO, FIELD];
+    for to in ["HAND", "LIBRARY_TOP", "LIBRARY_SHUFFLED"] {
+        let forks = |names: &[&str]| {
+            let go = take(json!({"mandatory": true, "to": to}));
+            let mut t = table_with(vec![button("go", go)], true);
+            for name in names {
+                open_action(&mut t, "go");
+                choose(&mut t, name);
+                settle(&mut t);
+            }
+            let counts =
+                |t: &Table| pool.map(|name| t.count("hands", name) + t.count("libraries", name));
+            assert_eq!(counts(&t).iter().sum::<usize>(), names.len());
+            let mut all = Vec::new();
+            for salt in 0..12 {
+                let options = fineprint_core::api::ForkOptions {
+                    determinize_for: Some(P2),
+                    fork_salt: Some(salt),
+                    ..Default::default()
+                };
+                let fork = t.engine.fork_match(t.session, options).unwrap();
+                all.push(within(&mut t, fork, |t| counts(t)));
+            }
+            all
+        };
+        let one = forks(&[FOLIO]);
+        assert_eq!(one, forks(&[FIELD]), "{to}");
+        assert_eq!(one, forks(&[RELIC]), "{to}");
+        assert!(one.iter().all(|n| n.iter().sum::<usize>() == 1), "{one:?}");
+        let kinds: std::collections::BTreeSet<_> = one.iter().collect();
+        assert!(kinds.len() > 1, "{one:?}");
+        let two = forks(&[FOLIO, RELIC]);
+        assert_eq!(two, forks(&[RELIC, FIELD]), "{to}");
+        // There is one folio and one field.
+        assert!(
+            two.iter()
+                .all(|n| n.iter().sum::<usize>() == 2 && n[1] < 2 && n[2] < 2)
+        );
+    }
 }
 
 /// REQ-ZONE-001, CR 401.4: onto the library, where only its owner knows it; and shuffled in.

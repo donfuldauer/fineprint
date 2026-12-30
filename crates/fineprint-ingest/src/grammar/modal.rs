@@ -17,6 +17,9 @@ use pest::{Parser, iterators::Pair};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+/// Another wording of one mode, if there is one.
+type Reading<'a> = &'a dyn Fn(&String) -> Option<String>;
+
 // The tokenizer groups choose headers. Spree has no "choose" word after
 // reminder removal, so join its following bullet lines before keyword binding.
 pub(super) fn group_spree(face: &mut TokenizedFace) {
@@ -129,9 +132,8 @@ pub(super) fn compile(
             .collect();
         let damage = |text: &String| super::damage_forms::mark(text);
         let amount = |text: &String| super::quantity_forms::mode_text(text);
-        let readings: [&dyn Fn(&String) -> Option<String>; 3] = [&damage, &amount, &|text| {
-            amount(text).or_else(|| damage(text))
-        }];
+        let either = |text: &String| amount(text).or_else(|| damage(text));
+        let readings: [Reading<'_>; 3] = [&damage, &amount, &either];
         let mut tried: Vec<Vec<Option<String>>> = Vec::new();
         for reading in readings {
             let marked: Vec<_> = texts.iter().map(reading).collect();

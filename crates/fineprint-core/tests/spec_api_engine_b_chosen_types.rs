@@ -95,11 +95,15 @@ fn req_dsl_011_spells_of_the_chosen_card_type_cost_more() {
 #[test]
 fn req_dsl_003_abilities_read_the_word_of_their_source() {
     let of_type = |kind: &str| json!({"pred": kind, "value": {"textToken": "chosenType"}, "zones": ["BATTLEFIELD"]});
-    let mut kill = activated("kill", json!([]), json!([destroy_target()]));
+    let mut kill = activated(
+        "kill",
+        json!([{"cost": "PAY_MANA", "mana": "{0}"}]),
+        json!([destroy_target()]),
+    );
     kill["targets"] = json!([target(0, of_type("HAS_SUBTYPE"))]);
     let count = activated(
         "count",
-        json!([]),
+        json!([{"cost": "PAY_MANA", "mana": "{0}"}]),
         json!([gains(json!({"COUNT": of_type("HAS_SUBTYPE")}))]),
     );
     let law = law(json!([

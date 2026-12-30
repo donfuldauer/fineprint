@@ -239,7 +239,7 @@ pub(super) fn names_no_object(test: &str) -> bool {
 impl Targets {
     /// CR 608.2h. A condition in the past tense about an object that this ability named before.
     /// The count is taken before the instruction that acts on it (see [`Targets::settle_earlier`]).
-    pub(super) fn past_condition(&mut self, pair: &Pair<'_, Rule>) -> Option<Value> {
+    pub(super) fn past_condition(&mut self, pair: &Pair<'_, Rule>, at: usize) -> Option<Value> {
         let text = pair.as_str();
         let subject = texts(pair, Rule::past_subject)
             .first()
@@ -309,7 +309,7 @@ impl Targets {
         if text.contains(" wasn't ") || text.contains(" didn't have ") {
             condition = not(&condition);
         }
-        let key = format!("clause.was.{}", pair.as_span().start());
+        let key = format!("clause.was.{at}");
         let mut same = object.clone();
         same["pred"] = json!("SAME_AS");
         self.earlier.push(Earlier {
@@ -847,6 +847,10 @@ pub(super) fn tallied(text: &str) -> Option<Value> {
     let mut parts = item.into_inner();
     let noun = one(parts.next()?.as_str()).replace(' ', "_");
     let verb = parts.next()?.as_str();
+    // The cards themselves stay known after a reveal, so quantity_reveal counts them.
+    if (verb, noun.as_str()) == ("revealed", "card") {
+        return None;
+    }
     Some(json!({"MEMORY":format!("tally.{verb}.{noun}")}))
 }
 

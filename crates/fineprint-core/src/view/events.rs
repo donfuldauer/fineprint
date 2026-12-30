@@ -2232,6 +2232,7 @@ mod tests {
                     "sourceId",
                     "stackObjectId",
                     "abilityId",
+                    "announcement",
                 ]),
             ),
             (
