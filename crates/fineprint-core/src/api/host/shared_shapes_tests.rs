@@ -490,10 +490,17 @@ fn req_cast_004_mana_for_nothing() {
 fn req_event_002_delayed_ability_reads_what_its_spell_noted() {
     use crate::resolve::{EntryKind, StackEntry};
     let (mut w, _) = main_phase();
-    let card = w.zones.contents(ZoneId::Hand(P1))[0];
+    let held = w.zones.contents(ZoneId::Hand(P1))[0];
+    let card = w.zones.object(held).unwrap().card;
+    let mut def = defs().remove(0);
+    def.card_def_id = "test.instant".into();
+    def.faces[0].card_types = vec!["Instant".into()];
+    (def.faces[0].power, def.faces[0].toughness) = (None, None);
+    def.faces[0].abilities = vec![];
+    Arc::make_mut(&mut w.defs).insert(card, def);
     let id = w
         .zones
-        .move_object(&mut w.ids, card, MoveRequest::new(ZoneKind::Stack))
+        .move_object(&mut w.ids, held, MoveRequest::new(ZoneKind::Stack))
         .unwrap()
         .new;
     let steps = [

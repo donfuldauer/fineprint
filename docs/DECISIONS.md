@@ -20261,7 +20261,7 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 
 ## Card database import — Threads
 
-**Decision:** definitions are read, validated and tried on several threads. Digital-only cards, whose trial can need other cards, and every registration stay in their order on the calling thread. The core uses one thread unless its caller asks for more; the native binding leaves one core free.
+**Decision:** definitions are read, validated and tried on several threads. Digital-only cards, whose trial can need other cards, and every registration stay in their order on the calling thread. The core starts no threads itself (REQ-API-001): its caller passes a function that runs the same work on several threads, and without one everything happens on the calling thread. The native binding passes one and leaves one core free.
 
 **Rationale:** the work on one definition depends on that definition alone, so the result is the same for any number of threads.
 

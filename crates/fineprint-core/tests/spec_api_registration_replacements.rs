@@ -34,7 +34,10 @@ fn req_ing_007_008_010a_unread_replacements_are_refused() {
     let mut filtered = doubled("LIFE_GAINED", you());
     filtered["match"]["filters"] = json!({"unheardOf": true});
     let rows = [
-        ("LIFE_LOST", doubled("LIFE_LOST", you())),
+        (
+            "LIFE_LOST",
+            replacing("r", "LIFE_LOST", you(), instead(json!([gain(1)]))),
+        ),
         ("ZONE_CHANGE", to_graveyard(json!([{"op": "SKIP"}]))),
         (
             "LIFE_GAINED",
@@ -59,6 +62,7 @@ fn req_ing_007_008_010a_unread_replacements_are_refused() {
 fn req_ing_008_control_read_replacements_are_accepted() {
     let rows = [
         doubled("LIFE_GAINED", you()),
+        doubled("LIFE_LOST", you()),
         replacing("r", "DRAWN", you(), instead(json!([gain(1)]))),
         replacing("r", "DRAWN", you(), json!([{"op": "SKIP"}])),
         to_graveyard(instead(json!([gain(1)]))),

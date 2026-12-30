@@ -521,7 +521,6 @@ fn req_cast_001_a_card_discards_itself_for_mana() {
 fn req_ing_008_mana_ability_costs_that_play_refuses_are_faults() {
     let library = json!({"zones":["LIBRARY"]});
     for (cost, item) in [
-        (json!([tap(), mana("{0}")]), "PAY_MANA"),
         (json!([mana("{X}"), tap()]), "PAY_MANA"),
         (json!([tap(), waterbend()]), "WATERBEND"),
         (json!([{"cost":"MILL","amount":lit(1)}]), "MILL"),
@@ -546,6 +545,9 @@ fn req_ing_008_mana_ability_costs_that_play_refuses_are_faults() {
             assert!(faults.iter().any(named), "{item}: {faults:?}");
         }
     }
+    // CR 118.5: {0} is a cost that can be paid.
+    let (status, found) = faults(device(&json!([tap(), mana("{0}")])));
+    assert_eq!(status, SupportStatus::AutoParsed, "{found:?}");
     for (name, case) in cases() {
         let (status, faults) = faults(device(&case.cost));
         assert_eq!(status, SupportStatus::AutoParsed, "{name}: {faults:?}");
