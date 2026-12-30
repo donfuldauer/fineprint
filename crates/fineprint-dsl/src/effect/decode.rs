@@ -171,6 +171,10 @@ fn take_random_trial(o: &mut Obj<'_>) -> JResult<Instruction> {
                     .ok_or_else(|| "sides must be positive".to_owned())
             })
             .transpose()?,
+        count: opt(o, "count")?,
+        until_loss: opt_bool(o, "untilLoss")?,
+        uncalled: opt_bool(o, "uncalled")?,
+        keep: opt(o, "keep")?,
         modifier: opt(o, "modifier")?,
         body: o
             .opt("body")?

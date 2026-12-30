@@ -75,7 +75,7 @@ take_count = { "you may "? ~ "put " ~ "up to "? ~ number ~ ((" of " ~ ("them" | 
 // alternative still denotes an intersection of properties.
 library_filter = @{ (spell_kind ~ "/or " ~ spell_kind) | (spell_kind ~ (", " ~ !("or " | "and ") ~ spell_kind){1,6} ~ (", or " | ", and " | " or " | " and ") ~ spell_kind) | hand_filter }
 take_pair = { "you may " ~ ("put " | "reveal ") ~ ("a " | "an ") ~ library_filter ~ " card and/or " ~ ("a " | "an ") ~ library_filter ~ " card from among them" ~ (" and put " ~ ("the revealed cards" | "those cards" | "them"))? ~ " into your hand" ~ leftover_cards? }
-take_all = { "put all " ~ library_filter ~ " cards " ~ ("revealed this way" | "from among them") ~ library_destination ~ leftover_cards? }
+take_all = { "put all " ~ (library_filter ~ " ")? ~ "cards" ~ chosen_quality? ~ " " ~ ("revealed this way" | "from among them") ~ library_destination ~ leftover_cards? }
 library_alternative = { " or " ~ ("a " | "an ")? ~ (library_filter ~ " ")? ~ "card" ~ quality? }
 take_typed = { "you may "? ~ ("reveal " | "put ") ~ ("any number of" | "up to "? ~ quantity) ~ " " ~ (library_filter ~ " ")? ~ "card" ~ "s"? ~ quality? ~ library_alternative? ~ (" from among them" | " from among those cards" | " revealed this way") ~ ((" and put " ~ ("it" | "them" | "that card" | "those cards" | "the revealed cards"))? ~ library_destination) ~ leftover_cards? }
 library_destination = { " into your graveyard" | " into your hand" | " onto the battlefield" ~ (" tapped" ~ " and attacking"?)? }
@@ -111,7 +111,7 @@ cast_event_yard = { (" from " | " in ") ~ ("that player's graveyard" | "that opp
 
 // CR 400.7j, 701.17c. Refer to the cards an immediately preceding
 // instruction actually moved. Distinguish singular and grouped choices.
-movement_sequence = { (mill | discard_cards | yard_exile | exile | destroy | sacrifice_effect) ~ (((". then " | ". " | ", then " | " and ") ~ (moved_pick | moved_check | moved_copy | departed | former_card)) | play_exiled) }
+movement_sequence = { (mill | discard_cards | typed_exile | yard_exile | exile | destroy | sacrifice_effect) ~ (((". then " | ". " | ", then " | " and ") ~ (moved_pick | moved_check | moved_copy | copied_batch | departed | former_card)) | play_exiled) }
 former_card = { "if " ~ ("it" | "that card") ~ (" was " | " wasn't ") ~ ("a " | "an ") ~ library_filter ~ " card" ~ quality? ~ ", " ~ consequence ~ (". otherwise, " ~ consequence)? }
 moved_copy = { "copy " ~ ("that card" | "the exiled card" | "it") ~ (". " | ", then " | " and ") ~ "you may cast " ~ ("the copy" | "that copy") ~ cast_free? }
 departed = { ("if " ~ ("a " | "an ") ~ departure_kind ~ (" was " | " is ") ~ moved_verb ~ " this way, " ~ (former_action | consequence)) | ("for each " ~ departure_kind ~ " " ~ moved_verb ~ " this way, " ~ former_action) }

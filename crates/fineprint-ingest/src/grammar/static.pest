@@ -245,11 +245,12 @@ control_attachment = { "you control enchanted " ~ permanent }
 may_assign = { ("you may have " ~ "~" | "enchanted creature's controller may have it") ~ " assign its combat damage as though it weren't blocked" }
 toughness_damage = { ("assigns combat damage equal to its toughness rather than its power" | "assign combat damage equal to their toughness rather than their power") }
 extra_target_cost = { "~ costs " ~ mana ~ " more to cast for each target beyond the first" }
-cast_limit = { ("players" | "each player" | "your opponents" | "each opponent" | "you") ~ " can't cast " ~ (("spells or activate abilities" ~ (" of " ~ (types | qualified))?) | ("more than " ~ number ~ " spell" ~ "s"? ~ " each turn") | ("spells from " ~ ("anywhere other than their hands" | "anywhere other than your hand" | "graveyards or libraries" | "graveyards" | "libraries")) | (!"~" ~ spells ~ (" during your turn" | " during combat")?)) }
+cast_limit = { ("players" | "each player" | "your opponents" | "each opponent" | "you") ~ " can't cast " ~ (("spells or activate abilities" ~ (" of " ~ (types | qualified))?) | ("more than " ~ number ~ " spell" ~ "s"? ~ " each turn") | ("spells from " ~ ("anywhere other than their hands" | "anywhere other than your hand" | "graveyards or libraries" | "graveyards" | "libraries")) | (!"~" ~ spells ~ (" during your turn" | " during combat" | " of the chosen type")?)) }
 
 self_definition = { "~ is " ~ ("all colors" | "colorless" ~ &("."? ~ EOI) | all_creature_types | ("also " ~ ("an " | "a ")? ~ word ~ (", " ~ !"and " ~ word)* ~ ((", and " | " and ") ~ word)?)) }
 add_creature = { ("a " ~ integer ~ "/" ~ integer ~ " creature in addition to its other types") | ("a creature with base power and toughness " ~ integer ~ "/" ~ integer ~ " in addition to its other types") | (integer ~ "/" ~ integer ~ " creatures that are still lands") }
-chosen_type = { "~ is the chosen type in addition to its other types" }
+chosen_type = { (chosen_owner ~ " the chosen " ~ "creature "? ~ "type in addition to " ~ ("its" | "their") ~ " other " ~ "creature "? ~ "types") | (chosen_owner ~ " the chosen type") }
+chosen_owner = { ("~" | "enchanted land" | "lands you control" | "all lands" | "enchanted creature" | "equipped creature" | "creatures you control" | "each creature you control" | "vehicle creatures you control") ~ (" is" | " are") }
 chosen_group = { affected ~ " of the chosen " ~ ("type" | "color") ~ " " ~ ((bonus ~ (" and " ~ grant)?) | grant) }
 player_loss = { "you can't lose the game and your opponents can't win the game" | "you " ~ "have no maximum hand size and "? ~ "don't lose the game for having 0 or less life" }
 reveal_zone = { ("you "? ~ "play with " ~ ("your hand" | "the top card of your library") | ("players" | "your opponents") ~ " play with " ~ ("their hands" | "the top card of their libraries")) ~ " revealed" }

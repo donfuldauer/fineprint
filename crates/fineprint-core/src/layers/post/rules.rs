@@ -138,7 +138,7 @@ fn procedure(kind: RuleKind) -> Procedure {
         | RuleKind::BlockCost
         | RuleKind::BlockCapacity
         | RuleKind::Evasion => Procedure::Block,
-        RuleKind::DamageAssignment => Procedure::Damage,
+        RuleKind::DamageAssignment | RuleKind::DamageRule => Procedure::Damage,
         RuleKind::TargetingRule => Procedure::Targeting,
         RuleKind::Skip => Procedure::Sequencing,
         RuleKind::UntapRule => Procedure::Untap,

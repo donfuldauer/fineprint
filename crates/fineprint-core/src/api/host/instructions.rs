@@ -1686,6 +1686,7 @@ impl World {
                 self.madness_trigger(new, record.owner)?;
             }
         }
+        let spent = self.use_damage_rules(&mut registry, &report.applications)?;
         for id in protection {
             registry.remove(id);
         }
@@ -1703,12 +1704,17 @@ impl World {
             }
         }
         let rewards = std::mem::take(&mut registry.damage_results);
+        let consequences = std::mem::take(&mut registry.consequences);
+        let handled = std::mem::take(&mut registry.handled);
         registry.damage_targets.clear();
         registry.initial_unpreventable = false;
         registry.counter_ceiling = None;
         registry.blocked_regeneration.clear();
         registry.unpreventable.clear();
         self.replacements = registry;
+        if !spent.is_empty() {
+            self.expire_flow_with(None, spent)?;
+        }
         self.follow_chosen_sources(&before);
         self.reveal_first_draws(choices, &report)?;
         // CR 701.7b. Replacements that duplicate this Aura issue fresh
@@ -1793,6 +1799,7 @@ impl World {
             self.pop_entry(id);
         }
         self.return_exiled(choices)?;
+        self.follow_damage(&before, choices, consequences, handled)?;
         Ok(report)
     }
 }

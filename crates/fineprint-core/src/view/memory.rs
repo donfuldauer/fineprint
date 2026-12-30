@@ -29,6 +29,7 @@ pub(super) fn choices_of(
             let (kind, value) = match choice {
                 ChoiceValue::Color(s) => ("COLOR", s.clone()),
                 ChoiceValue::CreatureType(s) => ("CREATURE_TYPE", s.clone()),
+                ChoiceValue::CardType(s) => ("CARD_TYPE", s.clone()),
                 ChoiceValue::CardName(s) => ("CARD_NAME", s.clone()),
                 ChoiceValue::Player(p) => ("PLAYER", player_wire(*p)),
                 ChoiceValue::Number(n) => ("NUMBER", n.to_string()),

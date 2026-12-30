@@ -956,6 +956,7 @@ pub(super) fn is_replacement(rule: Rule) -> bool {
         || matches!(
             rule,
             Rule::whole_draw
+                | Rule::whole_roll
                 | Rule::land_type_entry
                 | Rule::early_entry
                 | Rule::named_copy
@@ -982,6 +983,16 @@ pub(super) fn replacement(
             )?;
             let extra = quantity(texts(pair, Rule::number).first()?).filter(|n| *n > 0)?;
             vec![json!({"op":"MODIFY_EVENT","set":{"drawExtra":extra}})]
+        }
+        // CR 614.1a. As many rolls are ignored as were added.
+        Rule::whole_roll => {
+            matcher = json!({"event":"ROLLED_DIE","affected":me()});
+            let numbers = texts(pair, Rule::number);
+            let extra = quantity(numbers.first()?).filter(|n| *n > 0)?;
+            if numbers.get(1).map_or(Some(1), |n| quantity(n)) != Some(extra) {
+                return None;
+            }
+            vec![json!({"op":"MODIFY_EVENT","set":{"extraDice":extra}})]
         }
         // CR 305.6, 614.12.
         Rule::land_type_entry => {

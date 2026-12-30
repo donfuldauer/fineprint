@@ -710,12 +710,20 @@ impl ReplacementEffect {
 pub(crate) enum DamageAllowance {
     Prevent(i64),
     Leave(i64),
+    /// Half of the damage is dealt, rounded up or down.
+    LeaveHalf {
+        up: bool,
+    },
 }
 impl DamageAllowance {
     pub(crate) fn prevented(self, amount: i64) -> i64 {
         match self {
             Self::Prevent(n) => amount.min(n.max(0)),
             Self::Leave(n) => amount.saturating_sub(n).max(0),
+            Self::LeaveHalf { up } => {
+                let half = amount.max(0) / 2;
+                if up { half } else { amount.max(0) - half }
+            }
         }
     }
 }
@@ -756,6 +764,24 @@ pub(crate) enum DamageResult {
     },
 }
 
+/// CR 614.6, 615.5. What a replacement or prevention effect does with the damage that it handled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Consequence {
+    /// The instructions of the ability `ability`, in the context `ctx`.
+    Perform {
+        ctx: Box<crate::interp::EvalContext>,
+        ability: String,
+        instructions: Vec<fineprint_dsl::effect::Instruction>,
+        /// CR 614.6. The instructions take the place of the damage.
+        instead: bool,
+    },
+    /// CR 701.69a. The damage marked before this batch is removed from the recipient.
+    HealEarlier,
+}
+
+/// The damage one effect handled in a batch, by source and recipient.
+pub(crate) type Handled = BTreeMap<(Option<ObjectId>, DamageTarget), i64>;
+
 /// The replacement and prevention effects in force, by ascending [`EffectId`] (REQ-EVENT-001).
 ///
 /// The caller keeps it equal to the effects in force; the bus consumes shields and removes
@@ -793,6 +819,11 @@ pub struct ReplacementRegistry {
     /// Transient room per recipient for a capped PUT_COUNTERS proposal.
     pub(crate) counter_ceiling: Option<(String, BTreeMap<CounterTarget, i64>)>,
     pub(crate) damage_targets: BTreeMap<EffectId, std::collections::BTreeSet<DamageTarget>>,
+    // Transient, for one damage batch: what the effects do with the damage that they handled, how
+    // much that was, and the rule effect behind each effect with a limit.
+    pub(crate) consequences: BTreeMap<EffectId, Consequence>,
+    pub(crate) handled: BTreeMap<EffectId, Handled>,
+    pub(crate) damage_rules: BTreeMap<EffectId, EffectId>,
     // Chosen sources retain their identity and a quality rechecked
     // before each damage batch. See CR 609.7.
     pub(crate) chosen_sources:
@@ -859,6 +890,13 @@ impl ReplacementRegistry {
         self.effects.remove(&id)
     }
 
+    /// Limits the registered effect `id` to `shield`.
+    pub(crate) fn limit(&mut self, id: EffectId, shield: Shield) {
+        if let Some(effect) = self.effects.get_mut(&id) {
+            effect.shield = Some(shield);
+        }
+    }
+
     /// The effect `id`, if registered.
     #[must_use]
     pub fn get(&self, id: EffectId) -> Option<&ReplacementEffect> {
@@ -904,7 +942,22 @@ impl ReplacementRegistry {
 impl ReplacementRegistry {
     // Record only the amount handled by this effect after earlier reductions
     // and pool allocation. Consumption may immediately retire the effect.
-    pub(super) fn record_damage(&mut self, id: EffectId, target: DamageTarget, n: i64) {
+    pub(super) fn record_damage(
+        &mut self,
+        id: EffectId,
+        source: Option<ObjectId>,
+        target: DamageTarget,
+        n: i64,
+    ) {
+        if self.consequences.contains_key(&id) || self.damage_rules.contains_key(&id) {
+            let sum = self
+                .handled
+                .entry(id)
+                .or_default()
+                .entry((source, target))
+                .or_default();
+            *sum = sum.saturating_add(n);
+        }
         let Some(result) = self.printed_results.get(&id).cloned().or_else(|| {
             self.gain_prevented_life
                 .get(&id)

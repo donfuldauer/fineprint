@@ -139,13 +139,31 @@ fn damage(a: &ReplacementAbilityAST, filters: &BTreeMap<String, Field>) -> Optio
     let change = only_change(a);
     let measured = super::super::prevention::measured_result(a, PlayerId::new(1)).is_some();
     let prevents = match a.replace_with.as_slice() {
-        [ReplacementOp::Prevent { amount }] => Some(amount.is_some()),
+        [
+            ReplacementOp::Prevent { amount },
+            ReplacementOp::Instead { .. },
+        ]
+        | [ReplacementOp::Prevent { amount }] => Some(amount.is_some()),
         _ => None,
     };
     let redirects = matches!(change, Some(("recipient", Field::Name(to)))
         if matches!(to.as_str(), "SELF" | "CONTROLLER" | "EQUIPPED" | "ENCHANTED"));
-    let changes = !measured && (amount(change) || redirects);
-    if !measured && !changes && prevents.is_none() && prevention_counter(a).is_none() {
+    let redirects = redirects
+        || matches!(
+            change,
+            Some((
+                "recipient",
+                Field::Predicate(fineprint_dsl::expr::PredicateAST::SameAs { .. })
+            ))
+        );
+    let context = crate::interp::EvalContext::new(PlayerId::new(1));
+    let followed = super::super::damage_rules::consequence(a, &context).is_some();
+    let adds = matches!(
+        a.replace_with.as_slice(),
+        [ReplacementOp::ChangeAmount { .. }]
+    );
+    let changes = !measured && (amount(change) || redirects || adds);
+    if !followed && !measured && !changes && prevents.is_none() && prevention_counter(a).is_none() {
         return Some("this change of damage");
     }
     if a.optional == Some(true) {
@@ -163,11 +181,16 @@ fn damage(a: &ReplacementAbilityAST, filters: &BTreeMap<String, Field>) -> Optio
         .all(|(key, value)| match (key.as_str(), value) {
             (_, Field::Any) | ("combat", Field::Bool(_)) | ("source", Field::Predicate(_)) => true,
             ("leaveDamage", Field::Int(1..)) => prevents != Some(true) && !changes,
+            ("leaveHalf", Field::Name(rounded)) => {
+                matches!(rounded.as_str(), "UP" | "DOWN") && prevents == Some(false)
+            }
             ("amountBelow", Field::Int(1..)) => true,
             ("sourceZone", Field::Zone(Zone::Stack | Zone::Battlefield)) => {
                 matches!(filters.get("source"), Some(Field::Predicate(_)))
             }
-            ("ofChoice", Field::Name(key)) => matches!(key.as_str(), "chosenName" | "chosenColor"),
+            ("ofChoice", Field::Name(key)) => {
+                matches!(key.as_str(), "chosenName" | "chosenColor" | "chosenType")
+            }
             _ => false,
         });
     (!known).then_some("this filter of damage")
@@ -219,6 +242,14 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             } else {
                 Some("this subject")
             }
+        }
+        // World::dice_added (CR 614.1a).
+        EventKind::RolledDie => {
+            let runs = a.optional != Some(true)
+                && of_players(a)
+                && filters.is_empty()
+                && super::super::event_clauses::dice_addition(ops).is_some();
+            (!runs).then_some("this change")
         }
         // World::multiply_tokens (CR 111.2, 614.5). A template has its own check.
         EventKind::TokenCreated => {

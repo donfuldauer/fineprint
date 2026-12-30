@@ -3676,7 +3676,7 @@ pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
 // its own scope. Neither validate nor rewrite its references against the
 // enclosing event. Delayed and reflexive instructions are checked below.
 fn same_scope(child: &Value) -> bool {
-    child.get("abilityId").is_none()
+    child.get("abilityId").is_none() || super::damage_forms::is_rule(child)
 }
 
 fn bind_player(v: &mut Value, reference: &str, binding: &str) {
@@ -3722,7 +3722,10 @@ fn delayed_amount(v: &Value) -> bool {
 }
 
 fn reads(v: &Value, key: &str, word: &str) -> bool {
-    if key == "MEMORY" && word == "event.amount" && delayed_amount(v) {
+    if key == "MEMORY"
+        && word == "event.amount"
+        && (delayed_amount(v) || super::damage_forms::is_rule(v))
+    {
         return false;
     }
     match v {
@@ -3986,6 +3989,7 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
         | "ENTERS"
         | "TAPPED"
         | "UNTAPPED"
+        | "PHASED_IN"
         | "TURNED_FACE_UP"
         | "TRANSFORMED"
         | "SPECIALIZED"
@@ -4005,6 +4009,10 @@ fn object_field(event: &Value, kind: &str, head: &str, body: &str) -> Option<&'s
 /// A created trigger runs later in a new event context. It cannot read an
 /// amount or actor from the enclosing trigger without an explicit capture.
 fn nested_event_reference(value: &Value) -> bool {
+    // CR 615.5. It speaks of the damage that it changes.
+    if super::damage_forms::is_rule(value) {
+        return false;
+    }
     match value {
         Value::Array(items) => items
             .iter()

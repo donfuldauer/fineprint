@@ -3989,10 +3989,15 @@ impl World {
             .filter_map(|v| {
                 let tag = v.as_str()?;
                 if tag == "spell:of-chosen-type" {
-                    let crate::memory::ChoiceValue::CreatureType(ty) = choice? else {
-                        return None;
+                    return match choice? {
+                        crate::memory::ChoiceValue::CreatureType(ty) => {
+                            Some(format!("spell:subtype:{}", ty.to_ascii_lowercase()))
+                        }
+                        crate::memory::ChoiceValue::CardType(ty) => {
+                            Some(format!("spell:{}", ty.to_ascii_lowercase()))
+                        }
+                        _ => None,
                     };
-                    return Some(format!("spell:subtype:{}", ty.to_ascii_lowercase()));
                 }
                 if let Some(prefix) = tag.strip_suffix(":creature-of-chosen-type") {
                     if let Some(crate::memory::ChoiceValue::CreatureType(ty)) = choice {

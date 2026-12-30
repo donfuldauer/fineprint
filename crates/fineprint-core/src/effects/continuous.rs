@@ -822,7 +822,23 @@ fn reflexive<H: FlowHost>(
     };
     let mut captured = BTreeMap::new();
     if n > 0 {
-        for key in ["$triggerSubject", "$eventPlayer", "$eventDefender"] {
+        // CR 603.12. The amount that the event before it was about.
+        if serde_json::to_string(&ability).is_ok_and(|text| text.contains("event.amount"))
+            && let Some(crate::interp::ChosenValue::Number(n)) =
+                ctx.chosen.get(crate::triggers::EVENT_AMOUNT)
+        {
+            captured.insert(
+                crate::triggers::EVENT_AMOUNT.to_owned(),
+                EventField::Value(fineprint_dsl::ability::FilterValue::Int(*n)),
+            );
+        }
+        for key in [
+            "$triggerSubject",
+            "$eventPlayer",
+            "$eventDefender",
+            "$damageSource",
+            "$damageRecipient",
+        ] {
             if !named(key) {
                 continue;
             }

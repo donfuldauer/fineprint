@@ -646,6 +646,11 @@ impl World {
                     }
                 }
                 G::EqualManaValue | G::DifferentManaValues => add(o.mana_value.to_string()),
+                G::DifferentControllers => {
+                    if let Some(p) = self.live_controller(id) {
+                        add(p.get().to_string())
+                    }
+                }
             }
         }
         // An absent partition list denotes an unrestricted choice. An
@@ -1733,6 +1738,16 @@ impl World {
         mode: EntryMode,
     ) -> Result<ObjectId, Interrupt> {
         let id = entry.id;
+        // CR 608.3f, 707.12. The spell that a copy of a card became is a copy too.
+        let markers = self.events.markers();
+        let copied = self
+            .zones
+            .object(id)
+            .is_some_and(|o| markers.is_card_copy(o.card) && !markers.is_prepare_spell(o.card));
+        let mode = EntryMode {
+            as_token: mode.as_token || copied,
+            ..mode
+        };
         let profile = self
             .play
             .cost_layers

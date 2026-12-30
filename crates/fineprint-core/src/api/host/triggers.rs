@@ -386,9 +386,12 @@ fn trigger_choice(w: &World, registration: &mut TriggerRegistration) -> bool {
         ("chosenColor", Some(ChoiceValue::Color(name))) => PredicateAST::HasColor {
             value: WordRef::Name(name.clone()),
         },
-        ("chosenType", Some(ChoiceValue::CreatureType(name))) => PredicateAST::HasSubtype {
-            value: WordRef::Name(name.clone()),
-        },
+        ("chosenType", Some(choice)) => {
+            let Some(of_type) = choice.of_chosen_type() else {
+                return false;
+            };
+            of_type
+        }
         _ => return false,
     };
     selector.predicate = Some(Box::new(if let Some(old) = selector.predicate.take() {

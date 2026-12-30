@@ -1173,6 +1173,18 @@ pub(super) fn bind_shared_exile(
         return vec![];
     };
     let link = format!("{SHARED}.{id}");
+    if let Some(&own) = readers
+        .iter()
+        .find(|&&at| super::copies::exiles(&lines[at]))
+    {
+        // CR 607.2a. This line exiles too, so it has to be the only one that does or reads.
+        let alone = face.abilities.iter().enumerate().all(|(at, line)| {
+            let text = crate::tokenize::render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+            at == own || !text.contains("exile")
+        });
+        let bound = alone && super::copies::bind_own_exile(&mut lines[own], &link).is_some();
+        return if bound { vec![] } else { readers };
+    }
     let producers: Vec<_> = face
         .abilities
         .iter()

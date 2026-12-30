@@ -80,6 +80,7 @@ impl World {
             (ChoiceKind::CardName, "chosenName") => Stored::CardName,
             (ChoiceKind::Color, "chosenColor") => Stored::Color,
             (ChoiceKind::CreatureType, "chosenType") => Stored::CreatureType,
+            (ChoiceKind::CardType, "chosenType") => Stored::CardType,
             _ => return Err(invalid()),
         };
         let word = effects::choose_word(self, choices, ctx, &spec, ctx.controller)?;

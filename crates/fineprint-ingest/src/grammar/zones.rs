@@ -1388,6 +1388,8 @@ impl Targets {
             self.spell_or_permanent(object)?
         } else if first.as_rule() == Rule::joined_targets {
             self.joined_targets(first)?
+        } else if first.as_rule() == Rule::self_and_other {
+            self.self_and_other(first)?
         } else if (grave_subject
             && matches!(
                 rule,

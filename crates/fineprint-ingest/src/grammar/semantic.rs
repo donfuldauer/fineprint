@@ -29,6 +29,8 @@ use serde_json::{Value, json};
 #[grammar = "grammar/compound.pest"]
 #[grammar = "grammar/extras.pest"]
 #[grammar = "grammar/wider.pest"]
+#[grammar = "grammar/chance.pest"]
+#[grammar = "grammar/copies.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -1070,6 +1072,21 @@ pub(super) fn compile(
     text: &str,
     printed: (Option<&str>, Option<&str>),
 ) -> Option<AbilityAST> {
+    let read = |text: &str| compile_once(vocab, id, span, anchor, text, printed);
+    read(text)
+        .or_else(|| super::reword::second_reading(text, read))
+        .or_else(|| super::damage_forms::mark(text).and_then(|text| read(&text)))
+        .or_else(|| super::damage_forms::printed(vocab, id, span, anchor, text))
+}
+
+fn compile_once(
+    vocab: &RulesVocabulary,
+    id: &str,
+    span: (u32, u32),
+    anchor: Option<&str>,
+    text: &str,
+    printed: (Option<&str>, Option<&str>),
+) -> Option<AbilityAST> {
     if anchor.is_none() && matches!(text, "double team" | "double team.") {
         return super::digital::double_team(id, span);
     }
@@ -1375,6 +1392,10 @@ impl Targets {
                 Rule::declared_action => effect.extend(self.declared_action(vocab, pair)?),
                 Rule::opponent_action => effect.extend(self.opponent_action(vocab, pair)?),
                 Rule::trial_action => effect.push(self.trial(vocab, pair)?),
+                Rule::damage_passage => effect.extend(self.damage_rule(vocab, pair.as_str())?),
+                Rule::copied_archive => effect.extend(self.copied_archive(pair)?),
+                Rule::typed_exile => effect.push(self.typed_exile(vocab, pair)?),
+                Rule::chance_action => effect.extend(self.chance(vocab, pair.as_str())?),
                 Rule::scheduled_action => effect.extend(self.scheduled(vocab, pair)?),
                 Rule::postponed_action => effect.push(self.postponed(vocab, pair)?),
                 Rule::actor_steps => effect.extend(self.actor_steps(pair)?),

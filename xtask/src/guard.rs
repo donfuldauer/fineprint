@@ -882,6 +882,14 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("layers/statics.rs", "group_parts") => {
             matches!(kind, "PaymentMethod" | "StationSubstitute")
         }
+        // Refuses the kind on a printed static ability, and recognises the choice of a
+        // damage source; neither reads an effect.
+        ("api/host/silent_shapes.rs", "in_ability")
+        | ("effects/flow.rs", "chooses_damage_source") => kind == "DamageRule",
+        (
+            "api/host/damage_rules.rs",
+            "damage_rule_fault" | "fix_damage_rule" | "register_damage_rules",
+        ) => kind == "DamageRule",
         ("api/host/entry_ban.rs", "entry_ban_fault" | "without_banned_entries") => {
             kind == "Prohibition"
         }

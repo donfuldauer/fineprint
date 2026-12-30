@@ -22,7 +22,9 @@
 //! looks at one node at a time.
 use super::replacement::{unread, unread_entry_grant};
 use crate::layers::statics::{check_printed_size, grant_too_late};
-use fineprint_dsl::ability::{KeywordInstanceAST, ModeSetAST, StaticEffect, TargetSlotAST};
+use fineprint_dsl::ability::{
+    KeywordInstanceAST, ModeSetAST, RuleKind, StaticEffect, TargetSlotAST,
+};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL, CardFaceDSL};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -56,7 +58,11 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
         "CREATE_CONTINUOUS_EFFECT" => {
             let effects = map.get("effects")?.clone();
             let effects: Vec<StaticEffect> = serde_json::from_value(effects).ok()?;
-            unread_entry_grant(&effects, false)
+            let rule = effects.iter().find_map(|e| match e {
+                StaticEffect::Rule(rule) => super::damage_rules::damage_rule_fault(rule),
+                StaticEffect::Char(_) | StaticEffect::Player(_) => None,
+            });
+            rule.or_else(|| unread_entry_grant(&effects, false))
         }
         _ => None,
     }
@@ -102,6 +108,10 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
         AbilityAST::Replacement(a) if installed => unread(a),
         AbilityAST::Static(a) if installed => unread_entry_grant(&a.effects, true).or_else(|| {
             a.effects.iter().find_map(|e| match e {
+                // A printed ability that changes damage is a REPLACEMENT ability.
+                StaticEffect::Rule(rule) if rule.kind == RuleKind::DamageRule => {
+                    Some("a static ability has no DAMAGE_RULE".into())
+                }
                 StaticEffect::Rule(rule) => super::payments::library_price_fault(rule)
                     .or_else(|| super::payments::land_output::output_law_fault(rule))
                     .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))

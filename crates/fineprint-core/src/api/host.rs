@@ -44,6 +44,7 @@ mod checkpoint_tests;
 mod combat;
 mod companion;
 mod cycling;
+mod damage_rules;
 mod digital;
 mod leader;
 mod subgame;

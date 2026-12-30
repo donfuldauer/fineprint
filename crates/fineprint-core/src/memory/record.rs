@@ -34,11 +34,31 @@ pub enum ChoiceValue {
     Mode(u32),
     /// A chosen anchor word (CR 614.12c).
     Anchor(String),
+    /// A chosen card type.
+    CardType(String),
+}
+
+impl ChoiceValue {
+    /// What "of the chosen type" asks of an object, for a chosen creature, land or card type
+    /// (CR 607.2d).
+    #[must_use]
+    pub fn of_chosen_type(&self) -> Option<fineprint_dsl::expr::PredicateAST> {
+        use fineprint_dsl::expr::{PredicateAST, WordRef};
+        match self {
+            ChoiceValue::CreatureType(name) => Some(PredicateAST::HasSubtype {
+                value: WordRef::Name(name.clone()),
+            }),
+            ChoiceValue::CardType(name) => Some(PredicateAST::HasCardType {
+                value: WordRef::Name(name.clone()),
+            }),
+            _ => None,
+        }
+    }
 }
 
 impl CanonicalEncode for ChoiceValue {
     /// A variant tag (`Color` 0, `CreatureType` 1, `CardName` 2, `Player` 3, `Number` 4,
-    /// `Mode` 5, `Anchor` 6) then the payload (REQ-NFR-006).
+    /// `Mode` 5, `Anchor` 6, `CardType` 7) then the payload (REQ-NFR-006).
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         match self {
             ChoiceValue::Color(s) => {
@@ -67,6 +87,10 @@ impl CanonicalEncode for ChoiceValue {
             }
             ChoiceValue::Anchor(s) => {
                 put_variant(out, 6);
+                s.encode_canonical(out);
+            }
+            ChoiceValue::CardType(s) => {
+                put_variant(out, 7);
                 s.encode_canonical(out);
             }
         }

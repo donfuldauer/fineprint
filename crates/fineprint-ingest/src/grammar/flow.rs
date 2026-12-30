@@ -1018,8 +1018,9 @@ impl Targets {
             let selected = super::replacement::choice(noun)?;
             let bind = format!("${}", selected["store"].as_str()?);
             let old = std::mem::replace(&mut self.declared_card_name, bind == "$chosenName");
-            let action = self.sequence(vocab, body)?;
+            let mut action = self.sequence(vocab, body)?;
             self.declared_card_name = old;
+            super::chosen::card_types(&selected["choice"], &mut action);
             let word = json!({"chosen":bind});
             if !action.iter().any(|node| uses(node, &word)) {
                 return None;
