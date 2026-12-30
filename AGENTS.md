@@ -17,7 +17,9 @@ in Claude Code, a GitHub-triggered scheduled task can start a fresh session when
 merges (`work-issue` §8), whereas in Gemini / Antigravity the next session is started manually or
 by a polling `/automation` job. The `run-plan` skill loops over every ready issue in plan order
 (`FP-NNN`). The `plan-from-srs` skill turns SRS requirements into issues. The `pzl-test` skill
-documents `.pzl` scenario conventions.
+documents `.pzl` scenario conventions. The `define-cards` skill writes definitions for cards that the
+parser can't fully read, with many `card-writer` and `card-checker` agents in parallel, and rebuilds
+the user's own database; all of its data stays outside the repository (R5).
 
 - **Model routing (P4).** Every unit of work goes through the `work-classifier` agent first,
   except items that pass the `triage` skill's fast-path checks; each review round or push is one
@@ -33,7 +35,7 @@ documents `.pzl` scenario conventions.
     quota allow (otherwise run at T2 and log `[T3 wanted]` in `docs/RUN_LOG.md`). Keep `inherit`
     on Antigravity subagent calls unless a tier override is requested or needed by the harness
     policy.
-- **Agents (P5).** Six subagent roles: `work-classifier`, `task-executor`, `fixture-author`,
+- **Agents (P5).** Six subagent roles for code: `work-classifier`, `task-executor`, `fixture-author`,
   `work-verifier`, `issue-investigator`, `rules-researcher`. Canonical role prompts live in
   `.claude/agents/` (loaded directly by Claude Code); Antigravity custom subagent definitions live
   in `.agents/agents/` and forward to them. In Antigravity environments that do not auto-load
