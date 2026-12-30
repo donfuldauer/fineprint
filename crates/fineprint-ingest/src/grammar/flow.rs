@@ -1436,20 +1436,25 @@ impl Targets {
                         | Rule::resolution_ordinal
                         | Rule::x_threshold
                         | Rule::spent_runtime
+                        | Rule::former_test
                 ) {
                     let price = announced_branch(first.as_str()).filter(|_| self.spell);
                     let spell_antecedent = self.spell && first.as_str().starts_with("~ was ");
-                    let cond = trigger::resolution_condition(
-                        first,
-                        self.departed_as_cost && self.slots.is_empty(),
-                        |name| {
-                            if name == "that spell" && self.recent_object.is_some() {
-                                self.prior_relation("spell")
-                            } else {
-                                self.reference(name)
-                            }
-                        },
-                    )?;
+                    let cond = if first.as_rule() == Rule::former_test {
+                        self.former_condition(first)?
+                    } else {
+                        trigger::resolution_condition(
+                            first,
+                            self.departed_as_cost && self.slots.is_empty(),
+                            |name| {
+                                if name == "that spell" && self.recent_object.is_some() {
+                                    self.prior_relation("spell")
+                                } else {
+                                    self.reference(name)
+                                }
+                            },
+                        )?
+                    };
                     let consequence = parts.next()?;
                     // The named spell is the antecedent of "it deals" here.
                     // "That player" still refers to the previously named player.
@@ -1581,6 +1586,8 @@ impl Targets {
                             |name| self.reference(name),
                         )?;
                         json!({"op":"NOT","condition":check})
+                    } else if guard.as_rule() == Rule::former_test {
+                        self.former_condition(guard)?
                     } else {
                         trigger::resolution_condition_at(
                             guard,
@@ -1595,6 +1602,15 @@ impl Targets {
                         self.recent_moved = moved;
                     }
                     if let Some(alternative) = alternative {
+                        if alternative.as_rule() == Rule::otherwise_action {
+                            // CR 608.2c. Only one of the two is carried out, and neither names a
+                            // target that the other one would have to announce.
+                            let slots = self.slots.len();
+                            let other = self.sequence(vocab, alternative.into_inner().next()?)?;
+                            return (price.is_none() && self.slots.len() == slots).then(
+                                || json!({"op":"IF","cond":cond,"then":primary,"else":other}),
+                            );
+                        }
                         if alternative.as_rule() == Rule::replacement_damage {
                             let [damage] = primary.as_slice() else {
                                 return None;

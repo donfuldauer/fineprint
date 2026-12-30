@@ -38,6 +38,7 @@ mod digital;
 mod extras;
 mod flow;
 mod forms;
+mod joined_forms;
 mod library;
 mod library_forms;
 mod modal;
@@ -64,6 +65,8 @@ mod tests_event_a;
 mod tests_event_b;
 #[cfg(test)]
 mod tests_event_c;
+#[cfg(test)]
+mod tests_joined_forms;
 #[cfg(test)]
 mod tests_library_forms;
 #[cfg(test)]
@@ -964,8 +967,9 @@ impl<'a> Grammar<'a> {
         {
             return None;
         }
-        let text =
-            trigger::source_pronouns(render_tokens(&line.body.tokens, "~").to_ascii_lowercase());
+        let text = trigger::source_pronouns(joined_forms::one_source(
+            render_tokens(&line.body.tokens, "~").to_ascii_lowercase(),
+        ));
         if line.anchor.is_none()
             && (text.starts_with("equipped creature gets ")
                 || text.starts_with("enchanted creature gets "))

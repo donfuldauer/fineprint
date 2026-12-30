@@ -33,6 +33,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/copies.pest"]
 #[grammar = "grammar/library_forms.pest"]
 #[grammar = "grammar/trigger_forms.pest"]
+#[grammar = "grammar/joined_forms.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {

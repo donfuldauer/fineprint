@@ -380,7 +380,13 @@ fn inferred_names(
     };
     let rules = normalize::normalize(truncate(rules).0);
     let mut out = Vec::new();
-    for delimiter in [", ", " "] {
+    // "[Alias]'s ..." names something that belongs to the object, and doesn't use the alias itself.
+    let possessive = |other: &str, alias: &str| {
+        other
+            .strip_prefix(alias)
+            .is_some_and(|rest| rest.starts_with("'s "))
+    };
+    for delimiter in [", ", " of ", " the ", " "] {
         let Some((alias, _)) = name.split_once(delimiter) else {
             continue;
         };
@@ -394,11 +400,29 @@ fn inferred_names(
                     .split_once(delimiter)
                     .is_some_and(|(short, _)| short == alias)
         };
+        // CR 201.5c. A luminary's type can equal its short name. Abilities belong to an object.
+        let term = !rules.contains(&format!("the loyalty abilities of {alias} "))
+            && vocab
+                .card_types
+                .iter()
+                .chain(&vocab.supertypes)
+                .chain(vocab.subtype_groups.iter().flat_map(|g| &g.subtypes))
+                .chain(&face.subtypes)
+                .any(|word| word.eq_ignore_ascii_case(alias))
+            || vocab
+                .keyword_actions
+                .iter()
+                .chain(&vocab.keyword_abilities)
+                .any(|k| k.name.eq_ignore_ascii_case(alias))
+            || vocab
+                .predefined_tokens
+                .iter()
+                .any(|tok| tok.name.eq_ignore_ascii_case(alias));
         if !alias.starts_with(char::is_uppercase)
             || alias.chars().count() < 2
             || !alias
                 .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '&'))
+                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '&' | '.' | '/'))
             || !rules.contains(alias)
             || matches!(
                 alias,
@@ -432,19 +456,22 @@ fn inferred_names(
                     | "Put"
                     | "Add"
             )
-            || rules.contains(&format!("named {alias}"))
+            || rules
+                .match_indices(&format!("named {alias}"))
+                .any(|(at, found)| !rules[at + found.len()..].starts_with("'s "))
             || rules.contains(&format!("create {alias},"))
             || rules.contains(&format!("Create {alias},"))
             || record.faces.iter().any(|other| {
                 other.name != face.name
                     && !family(&normalize::normalize(&other.name))
+                    && !possessive(&normalize::normalize(&other.name), alias)
                     && normalize::normalize(&other.name).starts_with(alias)
             })
             || record.all_parts.iter().any(|part| {
                 let Some(other) = part.name.as_deref() else {
                     return false;
                 };
-                if other == face.name || two_faced && other == record.name {
+                if other == face.name || other == record.name {
                     return false;
                 }
                 let other = normalize::normalize(other);
@@ -464,7 +491,7 @@ fn inferred_names(
                 {
                     return false;
                 }
-                if !other.starts_with(alias) {
+                if !other.starts_with(alias) || possessive(&other, alias) {
                     return false;
                 }
                 // CR 201.5c. The linked emblem and digital versions of
@@ -492,23 +519,7 @@ fn inferred_names(
                 }
                 true
             })
-            // CR 201.5c. A luminary's type can equal its short name. Abilities belong to an object.
-            || !rules.contains(&format!("the loyalty abilities of {alias} ")) && vocab
-                .card_types
-                .iter()
-                .chain(&vocab.supertypes)
-                .chain(vocab.subtype_groups.iter().flat_map(|g| &g.subtypes))
-                .chain(&face.subtypes)
-                .any(|word| word.eq_ignore_ascii_case(alias))
-            || vocab
-                .keyword_actions
-                .iter()
-                .chain(&vocab.keyword_abilities)
-                .any(|k| k.name.eq_ignore_ascii_case(alias))
-            || vocab
-                .predefined_tokens
-                .iter()
-                .any(|tok| tok.name.eq_ignore_ascii_case(alias))
+            || term && delimiter != ", "
         {
             continue;
         }
@@ -516,6 +527,7 @@ fn inferred_names(
             text: alias.into(),
             other: None,
             inferred: true,
+            term,
         });
     }
     out
@@ -535,6 +547,7 @@ fn name_patterns(face_name: &str, card: &CardTextConfig) -> Vec<NamePattern> {
                 text: n.to_string(),
                 other: None,
                 inferred: false,
+                term: false,
             });
         }
     }
@@ -544,6 +557,7 @@ fn name_patterns(face_name: &str, card: &CardTextConfig) -> Vec<NamePattern> {
                 text: n.clone(),
                 other: Some(n.clone()),
                 inferred: false,
+                term: false,
             });
         }
     }

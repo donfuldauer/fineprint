@@ -132,7 +132,7 @@ unless_payment = { single_action ~ " unless " ~ ("you " ~ resolution_payment | e
 external_payment = { (("its controller pays " | "that creature's controller pays " | "that permanent's controller pays " | "that player pays " | "they pay ") ~ (extra_life | !"{e}" ~ mana)) | "they " ~ (&("discard " ~ !("your hand" | "~")) ~ discard | &"sacrifice " ~ !("sacrifice ~") ~ sacrifice ~ " of their choice"?) }
 // The second branch replaces the first action. Keep it in the same
 // clause so that its antecedent and the announcement-time targets agree.
-runtime_test = _{ resolution_ordinal | x_threshold | spent_runtime | condition | named_condition }
+runtime_test = _{ resolution_ordinal | former_test | x_threshold | spent_runtime | condition | named_condition }
 x_threshold = { "x is " ~ ("at least " ~ number | "less than " ~ number | "greater than " ~ number | number ~ (" or greater" | " or less" | " or more")?) }
 resolution_ordinal = {
       "this is the " ~ ordinal_position ~ " time this ability has resolved this turn"
@@ -158,7 +158,7 @@ replacement_damage = { ("~ deals " | "it deals " | "deal ") ~ (adjusted_amount |
 post_alternative = { ". " ~ &((!(" instead if " | ". ") ~ ANY)+ ~ " instead if ") ~ (replacement_reference | guarded_action) ~ " instead if " ~ runtime_test }
 post_damage = { ". " ~ replacement_damage ~ " if " ~ runtime_test }
 guarded = { "if " ~ runtime_test ~ ", " ~ "also "? ~ guarded_action ~ (". otherwise, " ~ guarded_action)?
-    | single_action ~ (post_damage | post_alternative | " unless " ~ (spent_test | inverted_condition) | (". " | ", then " | ". then " | " and ") ~ measured_follow | ". " ~ death_redirect | ". if " ~ runtime_test ~ ", " ~ (replacement_damage | "instead " ~ (replacement_reference | guarded_action) | (replacement_reference | guarded_action) ~ " instead") | " if " ~ runtime_test) }
+    | single_action ~ (post_damage | post_alternative | " unless " ~ (spent_test | inverted_condition) | (". " | ", then " | ". then " | " and ") ~ measured_follow | ". " ~ death_redirect | ". if " ~ runtime_test ~ ", " ~ (replacement_damage | "instead " ~ (replacement_reference | guarded_action) | (replacement_reference | guarded_action) ~ " instead") | " if " ~ runtime_test ~ (". otherwise, " ~ otherwise_action)?) }
 death_redirect = { "if " ~ ("that " ~ ("creature or luminary" | "creature" | "permanent") | "a " ~ ("creature" | "permanent") ~ " dealt damage this way") ~ " would die this turn, exile it instead" }
 // The consumer is scoped to the immediately preceding instruction.
 measured_redraw = { "draw that many cards" ~ (" plus " ~ number)? }

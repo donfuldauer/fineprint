@@ -541,7 +541,10 @@ pub fn eval_value(
             .x
             .or_else(|| env.undetermined())
             .ok_or(InterpError::MissingX),
-        ValueExpressionAST::Count(sel) => Ok(len_i64(select_objects(env, ctx, sel)?.items.len())),
+        ValueExpressionAST::Count(sel) => match last_known_count(env, ctx, sel)? {
+            Some(n) => Ok(n),
+            None => Ok(len_i64(select_objects(env, ctx, sel)?.items.len())),
+        },
         ValueExpressionAST::Attr { reference, attr } => {
             let items = information_sources(env, ctx, reference)?;
             // CR 608.2h, CR 113.7a, CR 608.2b: SOURCE_LKI reads the source's captured last
@@ -1268,6 +1271,54 @@ fn information_sources(
         }
     }
     Ok(items)
+}
+
+/// The designation in a counted conjunction that asks for the object which a `SAME_AS` beside it
+/// names, as it is or as it last existed.
+const LAST_KNOWN: &str = "LAST_KNOWN";
+
+/// CR 608.2h: "if that creature was a [type]" about an object that may have changed zones. The
+/// count of `{"op":"AND","conditions":[SAME_AS reference, HAS_DESIGNATION LAST_KNOWN, ...]}` tests
+/// the other conditions on the view that `ATTR` reads through the same reference. `None` for every
+/// other selector.
+fn last_known_count(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    selector: &ObjectSelectorAST,
+) -> Result<Option<i64>, InterpError> {
+    let ObjectSelectorAST::Filter(filter) = selector else {
+        return Ok(None);
+    };
+    let Some(PredicateAST::And(tests)) = filter.predicate.as_deref() else {
+        return Ok(None);
+    };
+    let marker =
+        |p: &PredicateAST| matches!(p, PredicateAST::HasDesignation { kind } if kind == LAST_KNOWN);
+    let named = tests.iter().find_map(|p| match p {
+        PredicateAST::SameAs { reference } => Some(reference),
+        _ => None,
+    });
+    let Some(reference) = named.filter(|_| tests.iter().any(marker)) else {
+        return Ok(None);
+    };
+    let own = matches!(reference, ReferenceAST::SourceLki);
+    let mut count = 0;
+    for item in information_sources(env, ctx, reference)? {
+        let Referent::Object(id) = item else {
+            continue;
+        };
+        let Some(view) = reference_view(env, ctx, own, id) else {
+            continue;
+        };
+        let mut holds = true;
+        for test in tests {
+            if !marker(test) && !matches!(test, PredicateAST::SameAs { .. }) {
+                holds &= eval_predicate_object(env, ctx, test, &view)?;
+            }
+        }
+        count += i64::from(holds);
+    }
+    Ok(Some(count))
 }
 
 /// Read exactly one set of counters from the same current or last-known

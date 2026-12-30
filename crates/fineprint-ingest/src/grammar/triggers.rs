@@ -135,7 +135,7 @@ pub(super) fn condition(pair: Pair<'_, Rule>) -> Option<Value> {
     map_condition(pair, atom)
 }
 
-fn permanent_state(phrase: &str) -> Option<Value> {
+pub(super) fn permanent_state(phrase: &str) -> Option<Value> {
     Some(match phrase {
         "attacking or blocking" => {
             json!({"op":"OR","conditions":[{"pred":"ATTACKING"},{"pred":"BLOCKING"}]})

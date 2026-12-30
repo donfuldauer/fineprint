@@ -1,0 +1,18 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// Parts that join a second sentence to the first one (joined_forms.rs).
+
+// CR 608.2h. What an object that an earlier part of the text names is, or last was.
+former_test = { former_control | former_stat | former_state }
+former_object = { "that creature" | "that permanent" | "that artifact" | "that land" | "that enchantment" | "it" }
+former_control = { former_owner ~ " " ~ former_object ~ &("." | ", " | EOI) }
+former_owner = { "you controlled" | "you control" | "an opponent controlled" | "an opponent controls" }
+former_stat = { (former_object ~ "'s" | "its") ~ " " ~ former_measure ~ " was " ~ named_threshold }
+former_measure = { "power" | "toughness" | "mana value" }
+former_state = { former_object ~ (" wasn't " | " was ") ~ former_quality }
+former_quality = { "dealt damage this turn" | permanent_state }
+
+// "A if C. Otherwise, B" is one choice between two instructions.
+otherwise_action = { guarded_action }
