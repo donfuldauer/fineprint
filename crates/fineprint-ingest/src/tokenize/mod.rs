@@ -360,8 +360,34 @@ impl Marker<'_> {
     }
 }
 
+/// The shortened forms that a name with this spelling can have, each with the delimiter that ends
+/// it: the portion before a comma, the first word, the first two words, and the first word (often
+/// a rank) with the last one.
+fn short_forms(name: &str) -> Vec<(String, &'static str)> {
+    let head = name.split_once(", ").map(|(head, _)| head);
+    let mut out: Vec<_> = head
+        .map(|head| (head.to_owned(), ", "))
+        .into_iter()
+        .collect();
+    let words: Vec<_> = head.unwrap_or(name).split(' ').collect();
+    if let [first, .., last] = words.as_slice() {
+        out.push(((*first).to_owned(), " "));
+        if words.len() > 2 {
+            out.push((format!("{first} {}", words[1]), " "));
+            out.push((format!("{first} {last}"), " "));
+        }
+    } else if head.is_some() {
+        // A first word that a comma follows was never a form of its own.
+        out.extend(
+            name.split_once(' ')
+                .map(|(first, _)| (first.to_owned(), " ")),
+        );
+    }
+    out
+}
+
 /// CR 201.5c. A legendary face may use its shortened name. Infer
-/// only an initial name or the portion before a comma. Explicit overrides,
+/// only the forms of `short_forms`. Explicit overrides,
 /// other faces, related tokens and rules terms take precedence.
 fn inferred_names(
     record: &NormalizedCardRecord,
@@ -380,10 +406,8 @@ fn inferred_names(
     };
     let rules = normalize::normalize(truncate(rules).0);
     let mut out = Vec::new();
-    for delimiter in [", ", " "] {
-        let Some((alias, _)) = name.split_once(delimiter) else {
-            continue;
-        };
+    for (alias, delimiter) in &short_forms(&name) {
+        let (alias, delimiter) = (alias.as_str(), *delimiter);
         // CR 201.5c, 712.8a. Both faces of one legend can print the same short name. In the
         // text of either face it is the object itself.
         let two_faced = matches!(record.layout.as_str(), "transform" | "modal_dfc");
@@ -398,7 +422,8 @@ fn inferred_names(
             || alias.chars().count() < 2
             || !alias
                 .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '&'))
+                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '&' | '.'))
+            || alias.ends_with('.')
             || !rules.contains(alias)
             || matches!(
                 alias,

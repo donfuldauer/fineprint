@@ -147,12 +147,16 @@ fn whole_word(text: &str, start: usize, end: usize) -> bool {
     first_ok && last_ok
 }
 
-/// CR 201.5c. The short name of a pair ("A & B") takes a plural verb: "A & B deal damage".
+/// CR 201.5c. The short name of a pair ("A & B", "A and B") takes a plural verb: "A & B deal damage".
 fn joint_reference(name: &str, before: &str, after: &str) -> bool {
     let Some((verb, rest)) = after.strip_prefix(' ').and_then(|s| s.split_once(' ')) else {
         return false;
     };
-    name.contains(" & ") && short_reference(before, &format!(" {verb}s {rest}"))
+    let (verb, comma) = verb
+        .strip_suffix(',')
+        .map_or((verb, ""), |verb| (verb, ","));
+    (name.contains(" & ") || name.contains(" and "))
+        && short_reference(before, &format!(" {verb}s{comma} {rest}"))
 }
 
 /// An inferred prefix cannot substitute for part of a longer card name,

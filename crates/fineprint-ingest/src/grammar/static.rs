@@ -1366,6 +1366,9 @@ fn collection_for(text: &str, reference: Option<&str>) -> Option<Value> {
     if let Some(count) = super::trigger_forms::counted(text) {
         return Some(count);
     }
+    if let Some(count) = super::quantity_forms::counted(text) {
+        return Some(count);
+    }
     if let Some((prefix, rest)) = text.split_once("cards you own in exile") {
         let both = match rest {
             "" => false,

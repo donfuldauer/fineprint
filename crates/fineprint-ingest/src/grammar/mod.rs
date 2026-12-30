@@ -42,6 +42,7 @@ mod library;
 mod library_forms;
 mod modal;
 mod postponed;
+mod quantity_forms;
 mod relative;
 mod replacement;
 mod reword;
@@ -66,6 +67,8 @@ mod tests_event_b;
 mod tests_event_c;
 #[cfg(test)]
 mod tests_library_forms;
+#[cfg(test)]
+mod tests_quantity_forms;
 #[cfg(test)]
 mod tests_regained;
 #[cfg(test)]

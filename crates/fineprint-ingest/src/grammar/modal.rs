@@ -116,22 +116,36 @@ pub(super) fn compile(
         }
         return Some(nodes);
     }
+    let header = super::quantity_forms::singular(&header).unwrap_or(header);
     let again = header.clone();
     compile_header(vocab, line, id, span, costs, header).or_else(|| {
-        // What a mode says about damage can have its own reading.
+        // What a mode says about damage or about its amounts can have its own reading.
         let AbilityKind::Modal { modes } = &line.kind else {
             return None;
         };
-        let marked: Vec<_> = modes
+        let texts: Vec<_> = modes
             .iter()
-            .map(|mode| {
-                let text = render_tokens(&mode.tokens, "~").to_ascii_lowercase();
-                super::damage_forms::mark(&text)
-            })
+            .map(|mode| render_tokens(&mode.tokens, "~").to_ascii_lowercase())
             .collect();
-        marked.iter().any(Option::is_some).then_some(())?;
-        costs.clear();
-        compile_modes(vocab, line, id, span, costs, again, &marked)
+        let damage = |text: &String| super::damage_forms::mark(text);
+        let amount = |text: &String| super::quantity_forms::mode_text(text);
+        let readings: [&dyn Fn(&String) -> Option<String>; 3] = [&damage, &amount, &|text| {
+            amount(text).or_else(|| damage(text))
+        }];
+        let mut tried: Vec<Vec<Option<String>>> = Vec::new();
+        for reading in readings {
+            let marked: Vec<_> = texts.iter().map(reading).collect();
+            if marked.iter().all(Option::is_none) || tried.contains(&marked) {
+                continue;
+            }
+            costs.clear();
+            let read = compile_modes(vocab, line, id, span, costs, again.clone(), &marked);
+            if read.is_some() {
+                return read;
+            }
+            tried.push(marked);
+        }
+        None
     })
 }
 
@@ -514,7 +528,9 @@ pub(super) fn chapters(
         let effect = targets.sequence(vocab, body)?;
         Some((effect, targets))
     };
-    let (effect, targets) = read(&text).or_else(|| read(&super::damage_forms::mark(&text)?))?;
+    let (effect, targets) = read(&text)
+        .or_else(|| read(&super::damage_forms::mark(&text)?))
+        .or_else(|| read(&super::quantity_forms::mode_text(&text)?))?;
     let mut seen = std::collections::BTreeSet::new();
     chapters
         .iter()

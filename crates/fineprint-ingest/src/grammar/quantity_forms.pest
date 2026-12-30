@@ -1,0 +1,45 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// Quantities that every clause with an amount can use (quantity_forms.rs).
+
+// CR 107.3i. A clause whose X is defined at its end, for actions that don't read the definition
+// themselves. quantity_forms.rs writes the mark; printed text never contains it.
+quantity_effect = { quantity_body ~ " § " ~ value_of ~ clause_end }
+quantity_body = @{ (!" § " ~ ANY)+ }
+
+// CR 608.2h. Values computed from other values.
+quantity_value = _{ quantity_minus | quantity_plus | quantity_times | quantity_target | quantity_lost | quantity_spent }
+quantity_number = { !"x" ~ number }
+quantity_minus = { quantity_number ~ " minus " ~ base_value | base_value ~ " minus " ~ (quantity_number | base_value) }
+quantity_plus = { base_value ~ " plus " ~ (quantity_number | base_value) }
+quantity_factor = { "twice " | "three times " | "four times " }
+quantity_times = { quantity_factor ~ !"the number of " ~ base_value }
+// CR 115.1. The object whose characteristic is read is a target.
+quantity_target = { "target " ~ (types | qualified) ~ controller? ~ "'s " ~ ("power" | "toughness" | "mana value") }
+quantity_lost = { "the " ~ "total "? ~ ("amount of " ~ "life " ~ quantity_who | "life " ~ quantity_who) ~ ("lost" | "gained") ~ " this turn" }
+quantity_who = { "you've " | "you " | "your opponents have " | "your opponents " }
+quantity_spent = { ("the amount of mana" | "the number of colors of mana") ~ " spent to cast it" }
+
+// CR 608.2h. Players' own history, read for the player that an action names.
+quantity_history = { "the " ~ ("amount of life " | "life " | "number of cards ") ~ ("that player has " | "that player " | "they've " | "they ") ~ ("lost" | "gained" | "drawn") ~ " this turn" }
+
+// Sets that "for each" and "the number of" count.
+quantity_set = { quantity_died | quantity_cast | quantity_named | quantity_event_life
+    | ("cards" | "card") ~ (" you've discarded" | " you discarded" | " you have discarded") ~ " this turn"
+    | ("tokens" | "token") ~ (" you created" | " you've created") ~ " this turn"
+    | "1 life your opponents have lost this turn"
+    | "opponents you attacked this turn"
+    | "attacking creatures" ~ !(controller | " ")
+    | "counters on ~"
+    | "cards in your library" | "card in your library"
+    | ("times" | "time") ~ (" ~ was kicked" | " it was kicked") }
+quantity_event_life = { "1 life " ~ ("you lost" | "you gained" | "they gained") ~ !" this turn" }
+quantity_died = { qualified ~ (" that died under your control" | " that died" | " you controlled that died"
+    | (" that were" | " that was")? ~ " put into your graveyard from the battlefield") ~ " this turn" }
+quantity_cast = { ("instant and sorcery" | "instant or sorcery" | spell_kind) ~ " spell" ~ "s"? ~ (" you've cast" | " you cast" | " your opponents have cast" | " your opponents cast") ~ " this turn" }
+quantity_named = { ("different power" ~ "s"? | "different toughness" ~ "es"? | "different mana value" ~ "s"? | "different name" ~ "s"?) ~ " among " ~ quantity_among
+    | "differently named " ~ quantity_among
+    | ("card type" | "color") ~ "s"? ~ " among " ~ quantity_among }
+quantity_among = { "other "? ~ (types | qualified) ~ controller | yard_collection }

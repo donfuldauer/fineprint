@@ -5,7 +5,7 @@
 instructions = { announced_action ~ ((". then, " | ". then " | ". " | ", then " | ", and " | " and ") ~ announced_action)* }
 // CR 601.2d. Targeted distributions must be visible at announcement,
 // including on the chosen mode. Do not bury them in runtime branches.
-announced_action = _{ distribution | clause }
+announced_action = _{ quantity_effect | distribution | clause }
 clause = _{ extra_effect | sacrifice_link | chain_copy | first_offer | player_offer | blink_optional | hand_outcome | hand_pair | optional_redraw | alternative_resolution | event_life_payment | mandatory_payment | mandatory_reflexive | optional_payment | optional_pair | optional | unless_payment | guarded | step_effect | declared_action }
 // CR 608.2h, 701.21. A sacrifice effect is not a payment. Use its
 // own journaled departure even when another player chooses the object.

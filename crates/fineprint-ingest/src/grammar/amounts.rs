@@ -127,6 +127,7 @@ impl Targets {
         source: Option<&Value>,
     ) -> Option<Value> {
         match part.as_rule() {
+            rule if super::quantity_forms::is_value(rule) => self.quantity_expression(part, source),
             Rule::relative_value => self.relative_expression(part, None),
             Rule::speed_amount => Some(json!({"PLAYER_ATTR":{"ref":"CONTROLLER","attr":"SPEED"}})),
             Rule::rounded_value => {
