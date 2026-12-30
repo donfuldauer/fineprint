@@ -175,6 +175,17 @@ pub(super) fn land_type_domain(choice: &ChoiceSpec) -> Option<&[String]> {
     }
 }
 
+/// The dice a rule adds to a roll. As many of the lowest rolls are ignored.
+pub(super) fn dice_addition(ops: &[ReplacementOp]) -> Option<usize> {
+    let [ReplacementOp::ModifyEvent { set }] = ops else {
+        return None;
+    };
+    match set.get("extraDice") {
+        Some(Field::Int(n)) if set.len() == 1 && (1..=16).contains(n) => usize::try_from(*n).ok(),
+        _ => None,
+    }
+}
+
 /// The cards a rule adds to a whole draw instruction.
 pub(super) fn draw_addition(ops: &[ReplacementOp]) -> Option<usize> {
     let [ReplacementOp::ModifyEvent { set }] = ops else {

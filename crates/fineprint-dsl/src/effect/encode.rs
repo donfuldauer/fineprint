@@ -358,12 +358,26 @@ impl Instruction {
                 action,
                 sides,
                 modifier,
+                count,
+                until_loss,
+                uncalled,
+                keep,
                 ..
             } => {
-                if *action == super::TrialAction::FlipCoin
-                    && (sides.is_some() || modifier.is_some())
-                {
+                let coin = *action == super::TrialAction::FlipCoin;
+                if coin && (sides.is_some() || modifier.is_some() || keep.is_some()) {
                     return Err("a coin has neither die sides nor modifiers".into());
+                }
+                if !coin && (until_loss.is_some() || uncalled.is_some()) {
+                    return Err("nobody calls a die".into());
+                }
+                if until_loss.is_some() && (count.is_some() || uncalled.is_some()) {
+                    return Err("untilLoss counts the flips itself".into());
+                }
+                if (keep.is_some() && count.is_none())
+                    || (modifier.is_some() && count.is_some() && keep.is_none())
+                {
+                    return Err("keep picks one of a count of dice".into());
                 }
                 Ok(())
             }
@@ -719,12 +733,20 @@ impl Instruction {
                 player,
                 action,
                 sides,
+                count,
+                until_loss,
+                uncalled,
+                keep,
                 modifier,
                 body,
             } => {
                 m.serialize_entry("player", player)?;
                 m.serialize_entry("action", action)?;
+                put_opt(m, "count", count.as_ref())?;
+                put_opt(m, "untilLoss", until_loss.as_ref())?;
+                put_opt(m, "uncalled", uncalled.as_ref())?;
                 put_opt(m, "sides", sides.as_ref())?;
+                put_opt(m, "keep", keep.as_ref())?;
                 put_opt(m, "modifier", modifier.as_ref())?;
                 put_opt(m, "body", (!body.is_empty()).then_some(body))
             }

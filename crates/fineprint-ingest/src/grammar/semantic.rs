@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/clauses.pest"]
 #[grammar = "grammar/compound.pest"]
 #[grammar = "grammar/extras.pest"]
+#[grammar = "grammar/chance.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -1379,6 +1380,7 @@ impl Targets {
                 Rule::declared_action => effect.extend(self.declared_action(vocab, pair)?),
                 Rule::opponent_action => effect.extend(self.opponent_action(vocab, pair)?),
                 Rule::trial_action => effect.push(self.trial(vocab, pair)?),
+                Rule::chance_action => effect.extend(self.chance(vocab, pair.as_str())?),
                 Rule::scheduled_action => effect.extend(self.scheduled(vocab, pair)?),
                 Rule::postponed_action => effect.push(self.postponed(vocab, pair)?),
                 Rule::actor_steps => effect.extend(self.actor_steps(pair)?),

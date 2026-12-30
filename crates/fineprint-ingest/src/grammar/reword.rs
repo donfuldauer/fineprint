@@ -47,6 +47,7 @@ pub(super) fn second_reading(
     line = destroy_rider(&line, &mut checks).unwrap_or(line);
     line = named_target(&line, &mut checks).unwrap_or(line);
     line = chosen_last(&line);
+    line = others(&line);
     if line == text {
         return None;
     }
@@ -150,6 +151,23 @@ fn chosen_last(text: &str) -> String {
         " that player controls",
     ] {
         line = line.replace(&format!("{TYPE}{whose}"), &format!("{whose}{TYPE}"));
+    }
+    line
+}
+
+/// "All other creatures" for "all creatures other than ~".
+fn others(text: &str) -> String {
+    let mut line = text.to_owned();
+    for noun in NOUNS {
+        line = line
+            .replace(
+                &format!("all {noun}s other than ~"),
+                &format!("all other {noun}s"),
+            )
+            .replace(
+                &format!("each {noun} other than ~"),
+                &format!("each other {noun}"),
+            );
     }
     line
 }

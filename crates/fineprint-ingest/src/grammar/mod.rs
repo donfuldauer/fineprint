@@ -27,6 +27,7 @@ mod activated;
 pub(crate) use activated::{equipment_terms, keyword_payments};
 mod actors;
 mod amounts;
+mod chance;
 mod chosen;
 mod clauses;
 mod compound;

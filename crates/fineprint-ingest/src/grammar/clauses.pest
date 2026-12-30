@@ -87,8 +87,10 @@ group_ward = { "as long as ~ has " ~ ("a " | "an ") ~ kind ~ " counter on " ~ ("
 yard_type_discount = { "~ costs {" ~ integer ~ "} less to cast for each card type among cards in your graveyard" }
 
 // Replacement effects.
-extra_replacement = _{ whole_draw | land_type_entry | early_entry | named_copy | cast_loyalty | color_exile | further_replacement }
+extra_replacement = _{ whole_draw | whole_roll | land_type_entry | early_entry | named_copy | cast_loyalty | color_exile | further_replacement }
 whole_draw = { "as long as you have " ~ guard_amount ~ " card" ~ "s"? ~ " in hand, if you would draw one or more cards, you draw that many cards plus " ~ number ~ " instead" }
+// CR 614.1a. One change of the whole roll.
+whole_roll = { "if you would roll one or more dice, instead roll that many dice plus " ~ number ~ " and ignore the " ~ ("lowest roll" | number ~ " lowest rolls") }
 land_type_entry = { "as ~ enters, choose a basic land type" ~ (". then you may pay " ~ number ~ " life. if you don't, it enters tapped")? }
 early_entry = { "~ enters tapped unless it's your first, second, or third turn of the game" }
 named_copy = { "you may have ~ enter as a copy of any " ~ spell_kind ~ " card in a graveyard, except " ~ ("his" | "her" | "its") ~ " name is ~ and " ~ ("he's" | "she's" | "it's") ~ " a " ~ token_copy_stats ~ " " ~ copy_types ~ " in addition to " ~ ("his" | "her" | "its") ~ " other types. when you do, exile that card" }

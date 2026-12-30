@@ -1464,6 +1464,15 @@ impl World {
             .fold(count, usize::saturating_add)
     }
 
+    /// CR 614.1a. "Roll that many dice plus one and ignore the lowest roll", from every source.
+    pub(super) fn dice_added(&self, player: PlayerId) -> usize {
+        self.rules_for(EventKind::RolledDie)
+            .iter()
+            .filter(|rule| rule.matches_player(self, player) && self.rule_condition_holds(rule))
+            .filter_map(|rule| super::event_clauses::dice_addition(&rule.ability.replace_with))
+            .fold(0, usize::saturating_add)
+    }
+
     // CR 121.2, 121.6, 504.1. A skipped draw is not a drawn card.
     // A second draw step resets the exception, as does a shared team's
     // other member drawing their own first card.

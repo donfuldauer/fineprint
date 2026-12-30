@@ -115,8 +115,11 @@ fn needs_x(i: &Instruction) -> bool {
             ..
         } => uses_x(player) || uses_x(filter) || uses_x(count),
         RandomTrial {
-            player, modifier, ..
-        } => uses_x(player) || uses_x(modifier),
+            player,
+            modifier,
+            count,
+            ..
+        } => uses_x(player) || uses_x(modifier) || uses_x(count),
         ChooseFrom { choice, .. } => uses_x(choice),
         ForEach { iterator, .. } => uses_x(iterator),
         Repeat { times, with_x, .. } => uses_x(times) || with_x.as_ref().is_some_and(uses_x),

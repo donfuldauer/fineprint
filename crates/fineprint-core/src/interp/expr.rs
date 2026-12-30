@@ -667,7 +667,7 @@ pub fn eval_value(
             }
         }
         ValueExpressionAST::Memory(key)
-            if key == "trial.result"
+            if key.starts_with("trial.")
                 || key.starts_with("ability.resolutionThisTurn.")
                 || key.starts_with("cost.object.")
                 || key == "resolution.movedCount"

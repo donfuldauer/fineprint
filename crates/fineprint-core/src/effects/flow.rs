@@ -108,6 +108,11 @@ pub trait FlowHost: ContinuousHost {
     ) -> Result<(), Interrupt> {
         Ok(())
     }
+    /// CR 614.1a. How many more dice `_player` rolls with each roll, of which as many of the lowest
+    /// rolls are ignored.
+    fn extra_dice(&self, _player: PlayerId) -> usize {
+        0
+    }
     /// CR 120.8. Distinct permanent recipients of positive damage
     /// actually dealt since this action began, after replacements.
     fn damage_recipients(&self, _mark: u64) -> Option<Vec<ObjectId>> {
@@ -914,6 +919,143 @@ fn coin_call(
     }
     Err(failure("choose heads or tails"))
 }
+/// The most dice or coins of one instruction.
+const MOST_THROWS: usize = 4096;
+
+/// One die or coin of a trial: the natural number of a die, or 1 for a won flip and for uncalled
+/// heads.
+struct Throw {
+    result: i64,
+    heads: bool,
+}
+
+/// CR 705.1. One flip. The player calls it unless only heads and tails matter.
+fn flip<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    who: PlayerId,
+    called: bool,
+) -> Result<Throw, Interrupt> {
+    use crate::triggers::{EventField, TriggerEvent};
+    use fineprint_dsl::ability::{EventKind, FilterValue};
+    let call = called.then(|| coin_call(choices, ctx, who)).transpose()?;
+    let heads = host.random_below(2) == 0;
+    let good = call.is_none_or(|call| call == heads) && (called || heads);
+    let mut event = TriggerEvent::new(vec![EventKind::FlippedCoin])
+        .with_field("heads", EventField::Value(FilterValue::Bool(heads)));
+    if called {
+        event = event.with_field("won", EventField::Value(FilterValue::Bool(good)));
+    }
+    let result = i64::from(good);
+    record(host, ctx, who, event, result)?;
+    Ok(Throw { result, heads })
+}
+
+fn record<H: FlowHost>(
+    host: &mut H,
+    ctx: &EvalContext,
+    who: PlayerId,
+    event: crate::triggers::TriggerEvent,
+    result: i64,
+) -> Result<(), Interrupt> {
+    use crate::triggers::EventField;
+    use fineprint_dsl::ability::FilterValue;
+    host.record_trial(
+        event
+            .with_player(who)
+            .with_field("player", EventField::Player(who))
+            .with_field("result", EventField::Value(FilterValue::Int(result)))
+            .with_object(ctx.source, ctx.source),
+    )
+}
+
+/// CR 706.3. Rolls `count` dice at once. A die that is ignored was never rolled: only the others
+/// make events and results. `keep` picks one result, and `add` changes it.
+fn roll<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    who: PlayerId,
+    faces: u32,
+    (count, keep, add): (usize, Option<fineprint_dsl::effect::TrialKeep>, i64),
+) -> Result<(Vec<Throw>, Option<i64>), Interrupt> {
+    use crate::triggers::{EventField, TriggerEvent};
+    use fineprint_dsl::ability::{EventKind, FilterValue};
+    use fineprint_dsl::effect::TrialKeep;
+    if count == 0 {
+        return Ok((vec![], None));
+    }
+    // "Instead roll that many dice plus one and ignore the lowest roll", once for each source.
+    let extra = host.extra_dice(who);
+    let mut naturals = Vec::new();
+    for _ in 0..count.saturating_add(extra) {
+        let raw = i64::try_from(host.random_below(u64::from(faces)))
+            .map_err(|_| broken("invalid die face"))?;
+        naturals.push(raw + 1);
+    }
+    for _ in 0..extra {
+        let lowest = (0..naturals.len()).min_by_key(|&i| naturals[i]);
+        naturals.remove(lowest.unwrap_or_default());
+    }
+    let mut other = None;
+    match keep {
+        Some(TrialKeep::Highest) => naturals = naturals.iter().copied().max().into_iter().collect(),
+        Some(TrialKeep::Lowest) => naturals = naturals.iter().copied().min().into_iter().collect(),
+        Some(TrialKeep::Chosen) => {
+            let [first, second] = naturals[..] else {
+                return Err(unsupported("a chosen result needs two dice"));
+            };
+            let picked = first == second || {
+                let spec = default_spec(ChoiceKind::Mode);
+                let offered = vec![first.to_string(), second.to_string()];
+                let request = resolved(
+                    ctx,
+                    who,
+                    ResolvedCandidates::Strings(offered),
+                    1,
+                    1,
+                    Vec::new(),
+                    "CR 608.2d",
+                );
+                let Generated::Ask(prompt) =
+                    generate_request(choices.next_request_id(), &spec, request)?
+                else {
+                    return Err(failure("the player must choose a result"));
+                };
+                match choices.ask(prompt)? {
+                    ChoiceResponse::SelectModes { modes } => modes.as_slice() == [0],
+                    _ => return Err(failure("expected a result")),
+                }
+            };
+            if !picked {
+                naturals.swap(0, 1);
+            }
+            other = naturals.get(1).copied();
+        }
+        None => {}
+    }
+    let mut throws = Vec::new();
+    for raw in naturals {
+        let result = raw.saturating_add(add);
+        let event = TriggerEvent::new(vec![EventKind::RolledDie])
+            .with_field("natural", EventField::Value(FilterValue::Int(raw)))
+            .with_field(
+                "highestNatural",
+                EventField::Value(FilterValue::Bool(raw == i64::from(faces))),
+            )
+            .with_field(
+                "sides",
+                EventField::Value(FilterValue::Int(i64::from(faces))),
+            );
+        record(host, ctx, who, event, result)?;
+        throws.push(Throw {
+            result,
+            heads: false,
+        });
+    }
+    Ok((throws, other))
+}
 
 // CR 705–706. Evaluate a modifier once and distinguish the natural
 // die face from the final result. Each result belongs to this body.
@@ -923,13 +1065,16 @@ fn random_trial<H: FlowHost>(
     ctx: &EvalContext,
     step: &Instruction,
 ) -> Result<(), Interrupt> {
-    use crate::triggers::{EventField, TriggerEvent};
-    use fineprint_dsl::ability::{EventKind, FilterValue};
+    use crate::interp::ChosenValue;
     use fineprint_dsl::effect::TrialAction;
     let Instruction::RandomTrial {
         player,
         action,
         sides,
+        count,
+        until_loss,
+        uncalled,
+        keep,
         modifier,
         body,
     } = step
@@ -941,55 +1086,79 @@ fn random_trial<H: FlowHost>(
         .map(|m| value_of(host, ctx, m))
         .transpose()?
         .unwrap_or(0);
+    let many = count
+        .as_ref()
+        .map(|n| value_of(host, ctx, n))
+        .transpose()?
+        .map(|n| usize::try_from(super::count_of(n)).unwrap_or(usize::MAX));
+    if many.is_some_and(|n| n > MOST_THROWS) {
+        return Err(unsupported("too many dice or coins"));
+    }
     for who in players_of(host, ctx, player)? {
         if host.work_exhausted() {
             break;
         }
-        let (event, result) = match action {
+        let mut other = None;
+        let mut throws = Vec::new();
+        match action {
             TrialAction::RollDie => {
                 let faces = sides.map_or(6, std::num::NonZeroU32::get);
-                let raw = i64::try_from(host.random_below(u64::from(faces)))
-                    .map_err(|_| broken("invalid die face"))?
-                    + 1;
-                let result = raw.saturating_add(add);
-                (
-                    TriggerEvent::new(vec![EventKind::RolledDie])
-                        .with_field("natural", EventField::Value(FilterValue::Int(raw)))
-                        .with_field(
-                            "highestNatural",
-                            EventField::Value(FilterValue::Bool(raw == i64::from(faces))),
-                        )
-                        .with_field(
-                            "sides",
-                            EventField::Value(FilterValue::Int(i64::from(faces))),
-                        ),
-                    result,
-                )
+                let how = (many.unwrap_or(1), *keep, add);
+                (throws, other) = roll(host, choices, ctx, who, faces, how)?;
+            }
+            TrialAction::FlipCoin if *until_loss == Some(true) => loop {
+                let one = flip(host, choices, ctx, who, true)?;
+                let lost = one.result == 0;
+                throws.push(one);
+                if lost || throws.len() >= MOST_THROWS || host.work_exhausted() {
+                    break;
+                }
+            },
+            TrialAction::FlipCoin => {
+                for _ in 0..many.unwrap_or(1) {
+                    throws.push(flip(host, choices, ctx, who, *uncalled != Some(true))?);
+                }
+            }
+        }
+        let mut nested = ctx.clone();
+        let mut tell = |key: &str, n: i64| {
+            let key = format!("trial.{key}");
+            nested.chosen.insert(key, ChosenValue::Number(n));
+        };
+        let results: Vec<i64> = throws.iter().map(|t| t.result).collect();
+        let number = |of: &dyn Fn(&Throw) -> bool| {
+            i64::try_from(throws.iter().filter(|t| of(t)).count()).unwrap_or(i64::MAX)
+        };
+        if (many.is_none() || keep.is_some())
+            && *until_loss != Some(true)
+            && let Some(&result) = results.first()
+        {
+            tell("result", result);
+        }
+        if let Some(n) = other {
+            tell("other", n.saturating_add(add));
+        }
+        match action {
+            TrialAction::RollDie => {
+                let distinct: std::collections::BTreeSet<_> = results.iter().collect();
+                tell("total", results.iter().fold(0, |a, n| a.saturating_add(*n)));
+                tell(
+                    "distinct",
+                    i64::try_from(distinct.len()).unwrap_or(i64::MAX),
+                );
+                tell("highest", results.iter().copied().max().unwrap_or(0));
+                tell("even", number(&|t| t.result % 2 == 0));
+                tell("odd", number(&|t| t.result % 2 != 0));
             }
             TrialAction::FlipCoin => {
-                let call = coin_call(choices, ctx, who)?;
-                let heads = host.random_below(2) == 0;
-                let won = call == heads;
-                (
-                    TriggerEvent::new(vec![EventKind::FlippedCoin])
-                        .with_field("heads", EventField::Value(FilterValue::Bool(heads)))
-                        .with_field("won", EventField::Value(FilterValue::Bool(won))),
-                    i64::from(won),
-                )
+                if *uncalled != Some(true) {
+                    tell("wins", number(&|t| t.result == 1));
+                    tell("losses", number(&|t| t.result == 0));
+                }
+                tell("heads", number(&|t| t.heads));
+                tell("tails", number(&|t| !t.heads));
             }
-        };
-        host.record_trial(
-            event
-                .with_player(who)
-                .with_field("player", EventField::Player(who))
-                .with_field("result", EventField::Value(FilterValue::Int(result)))
-                .with_object(ctx.source, ctx.source),
-        )?;
-        let mut nested = ctx.clone();
-        nested.chosen.insert(
-            "trial.result".into(),
-            crate::interp::ChosenValue::Number(result),
-        );
+        }
         run_body(host, choices, &nested, body)?;
     }
     Ok(())

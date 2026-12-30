@@ -643,6 +643,10 @@ impl FlowHost for World {
         self.detect_events(&[occurrence])
     }
 
+    fn extra_dice(&self, player: PlayerId) -> usize {
+        self.dice_added(player)
+    }
+
     fn departures(
         &self,
         mark: u64,
