@@ -3322,7 +3322,7 @@ impl World {
             uses_this_game: self.play.used_game.get(&key).copied().unwrap_or_default(),
             only_if_met,
             is_loyalty: a.is_loyalty == Some(true),
-            loyalty_activated_this_turn: self.play.loyalty.contains(&id),
+            loyalty_activated_this_turn: self.loyalty_spent(p, id),
             requires_tap_symbol: OwnSymbols::of(id, &a.cost).is_due(),
             is_creature: self
                 .combat_object(id)
@@ -3346,7 +3346,9 @@ impl World {
             .activation(id, name)
             .is_some_and(|a| a.is_loyalty == Some(true))
         {
-            self.play.loyalty.insert(id);
+            if !self.play.loyalty.insert(id) {
+                self.play.loyalty_again.insert(id);
+            }
         }
     }
     pub(super) fn cost_nodes(

@@ -93,6 +93,7 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
             NativeKey::new("native.action.clash", 1),
             NativeKey::new("native.action.heal", 1),
             NativeKey::new("native.action.learn", 1),
+            NativeKey::new("native.action.meld", 1),
             NativeKey::new("native.action.open_a_venue", 1),
             NativeKey::new("native.action.roll_to_visit_your_venues", 1),
             NativeKey::new("native.action.set_in_motion", 1),

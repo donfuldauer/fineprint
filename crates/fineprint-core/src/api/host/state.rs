@@ -435,7 +435,11 @@ impl StateHost for World {
         let Some((x, y)) = self.zones.object(a).zip(self.zones.object(b)) else {
             return false;
         };
+        // CR 701.42b. Tokens can't be melded.
+        let token = |card| self.events.markers().is_token(card);
         x.owner == y.owner
+            && !token(x.card)
+            && !token(y.card)
             && self
                 .defs
                 .get(&x.card)

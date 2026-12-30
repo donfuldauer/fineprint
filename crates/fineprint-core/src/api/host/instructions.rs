@@ -536,7 +536,6 @@ impl World {
             | PhaseOut { .. }
             | GainControl { .. }
             | ExchangeControl { .. }
-            | Meld { .. }
             | MutateMerge { .. }
             | Manifest { .. }
             | Cloak { .. }
@@ -545,6 +544,7 @@ impl World {
             | Discover { .. }
             | Blight { .. }
             | Waterbend { .. } => crate::effects::execute_state_instruction(self, choices, ctx, i)?,
+            Meld { objects } => self.meld_cards(choices, ctx, objects, false)?,
             CopySpellOrAbility { .. } | ChangeTargets { .. } | CastFrom { .. } => {
                 self.stack_instruction(choices, ctx, i)?
             }

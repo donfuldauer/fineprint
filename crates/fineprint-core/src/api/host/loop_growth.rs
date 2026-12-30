@@ -263,6 +263,7 @@ impl World {
             domain: _,
             cursor: _,
             reversed: _,
+            melding: _,
             rules: _,
             costs: _,
             empty: _,
@@ -344,6 +345,7 @@ impl World {
             lands,
             pools,
             used_turn,
+            loyalty_again,
             used_game,
             loyalty,
             attacked,
@@ -385,6 +387,9 @@ impl World {
             "uses",
             &(used_turn, used_game, loyalty, state_triggers, state_keys),
         );
+        if !loyalty_again.is_empty() {
+            put("loyaltyAgain", loyalty_again);
+        }
         put(
             "formats",
             &(

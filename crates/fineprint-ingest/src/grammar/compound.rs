@@ -685,7 +685,15 @@ impl Targets {
                 let kinds = [a, b]
                     .into_iter()
                     .map(|name| {
-                        Some(json!({"pred":"HAS_SUBTYPE","value":{"name":selection::subtype(name)?}}))
+                        Some(match *name {
+                            "artifacts" => card_type("Artifact"),
+                            "creatures" => card_type("Creature"),
+                            "enchantments" => card_type("Enchantment"),
+                            "lands" => card_type("Land"),
+                            "luminaries" => card_type("Luminary"),
+                            _ => json!({"pred":"HAS_SUBTYPE",
+                                "value":{"name":selection::subtype(name)?}}),
+                        })
                     })
                     .collect::<Option<Vec<_>>>()?;
                 *step.pointer_mut("/effects/0/affected/conditions/0")? = either(kinds)?;

@@ -47,6 +47,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.action.clash",
             "native.action.heal",
             "native.action.learn",
+            "native.action.meld",
             "native.action.open_a_venue",
             "native.action.roll_to_visit_your_venues",
             "native.action.set_in_motion",

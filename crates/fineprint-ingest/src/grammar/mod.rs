@@ -221,6 +221,7 @@ impl ParsedAbility {
                     | "native.outside.cast"
                     | "native.outside.permit"
                     | "native.outside.take"
+                    | "native.action.meld"
                     | "native.digital"
             )
         }) || (self

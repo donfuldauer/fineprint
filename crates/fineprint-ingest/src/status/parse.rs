@@ -63,6 +63,104 @@ fn meld_partner(
     }
 }
 
+/// The faces with the ability ids that they have as the second face of a definition: ids are
+/// unique within a definition, and some instructions refer to them.
+fn moved_faces(faces: &[CardFaceDSL]) -> Result<Vec<CardFaceDSL>, String> {
+    let mut nodes = serde_json::to_value(faces).map_err(|e| e.to_string())?;
+    let mut work = vec![&mut nodes];
+    while let Some(node) = work.pop() {
+        match node {
+            serde_json::Value::String(text) => {
+                let numbered = |rest: &str| rest.starts_with(|c: char| c.is_ascii_digit());
+                if text.strip_prefix("kw").is_some_and(numbered) {
+                    text.insert_str(0, "f1");
+                }
+                // An id also occurs inside of a link such as "action.linked.exiled.f0a1".
+                let at: Vec<_> = text
+                    .match_indices("f0a")
+                    .map(|(i, found)| (i, i + found.len()))
+                    .filter(|&(i, end)| {
+                        (i == 0 || text[..i].ends_with('.')) && numbered(&text[end..])
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                for i in at {
+                    text.replace_range(i..i + 2, "f1");
+                }
+            }
+            serde_json::Value::Array(items) => work.extend(items),
+            serde_json::Value::Object(fields) => work.extend(fields.values_mut()),
+            _ => {}
+        }
+    }
+    serde_json::from_value(nodes).map_err(|e| e.to_string())
+}
+
+/// CR 713.5c. The back faces of a pair form one combined face. The card whose text melds the
+/// pair carries it, so exactly one of the two definitions does. Its gaps are gaps of that card.
+pub(super) fn attach_meld_result(
+    parsed: &mut Parsed,
+    record: &NormalizedCardRecord,
+    records: &[NormalizedCardRecord],
+    ids: &MeldIds<'_>,
+    grammar: &Grammar<'_>,
+) {
+    let melds = |face: &crate::import::normalize::NormalizedFace| {
+        face.rules_text
+            .as_deref()
+            .is_some_and(|text| text.contains("meld them into "))
+    };
+    if record.layout != "meld" || !record.faces.iter().any(melds) {
+        return;
+    }
+    let names = record
+        .all_parts
+        .iter()
+        .filter(|p| p.component.as_deref() == Some("meld_result"))
+        .filter_map(|p| p.name.as_deref())
+        .collect::<BTreeSet<_>>();
+    let mut found = records
+        .iter()
+        .filter(|r| r.layout == "meld" && names.contains(r.name.as_str()));
+    let mut gaps = Vec::new();
+    match (found.next(), found.next()) {
+        (Some(result), None) => match candidate(result, ids, grammar)
+            .and_then(|other| Ok((moved_faces(&other.definition.faces)?, other)))
+        {
+            Ok((mut faces, other)) => {
+                let index = parsed.definition.faces.len();
+                if let [face] = faces.as_mut_slice() {
+                    face.face_kind = fineprint_dsl::card::FaceKind::MeldResult;
+                    for (_, bounds, gap) in other.missing {
+                        parsed
+                            .missing
+                            .push((index, bounds, format!("meld result {gap}")));
+                    }
+                    let known = other.definition.known_gaps.unwrap_or_default();
+                    gaps.extend(known.into_iter().map(|gap| format!("meld result {gap}")));
+                    parsed.unknown_keyword |= other.unknown_keyword;
+                    parsed.definition.faces.append(&mut faces);
+                } else {
+                    gaps.push("meld result: expected one face".into());
+                }
+            }
+            Err(reason) => gaps.push(format!("meld result: {reason}")),
+        },
+        (None, _) => gaps.push(format!("meld result not in the import: {names:?}")),
+        _ => gaps.push(format!("ambiguous meld result: {names:?}")),
+    }
+    if gaps.is_empty() {
+        return;
+    }
+    let d = &mut parsed.definition;
+    d.known_gaps.get_or_insert_default().append(&mut gaps);
+    d.support_status = if parsed.unknown_keyword {
+        SupportStatus::Unsupported
+    } else {
+        SupportStatus::Partial
+    };
+}
+
 pub(super) fn candidate(
     record: &NormalizedCardRecord,
     meld_ids: &MeldIds<'_>,

@@ -3,7 +3,8 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! `TIMING_PERMISSION` `LOYALTY`: loyalty abilities at any time their controller has priority
-//! (CR 606.3; REQ-CAST-001, REQ-DSL-014). That each permanent does so once a turn still holds.
+//! (CR 606.3; REQ-CAST-001, REQ-DSL-014). That each permanent does so once a turn still holds,
+//! unless `TIMING_PERMISSION` `LOYALTY_TWICE` lets the controller of `objects` do it twice.
 
 use super::World;
 use crate::actions::{ActionHost, TimingContext};
@@ -13,9 +14,24 @@ use fineprint_dsl::ability::{ActivatedAbilityAST, RuleKind, RuleModification};
 use fineprint_dsl::expr::ObjectSelectorAST;
 
 const LOYALTY: &str = "LOYALTY";
+const TWICE: &str = "LOYALTY_TWICE";
 
 /// REQ-ING-008. What keeps a `LOYALTY` permission from being carried out.
 pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
+    let twice = rule.kind == RuleKind::TimingPermission
+        && rule.params.get("action").is_some_and(|v| v == TWICE);
+    if twice {
+        let sound = rule.cost.is_none()
+            && rule
+                .params
+                .keys()
+                .all(|k| matches!(k.as_str(), "action" | "objects" | "players"))
+            && rule.params.get("objects").is_some_and(|raw| {
+                serde_json::from_value::<ObjectSelectorAST>(raw.clone()).is_ok()
+            });
+        return (!sound)
+            .then(|| "TIMING_PERMISSION LOYALTY_TWICE: it needs objects, and nothing else".into());
+    }
     let ours = rule.kind == RuleKind::TimingPermission
         && rule.params.get("action").is_some_and(|v| v == LOYALTY);
     let sound = || {
@@ -36,6 +52,17 @@ pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
 }
 
 impl World {
+    /// CR 606.3. Whether `id` may not activate another loyalty ability this turn.
+    pub(super) fn loyalty_spent(&self, p: PlayerId, id: ObjectId) -> bool {
+        self.play.loyalty.contains(&id)
+            && (self.play.loyalty_again.contains(&id)
+                || !self
+                    .play
+                    .rules
+                    .applying(RuleKind::TimingPermission, p)
+                    .any(|r| r.action() == Some(TWICE) && self.combat_selects(r, "objects", id)))
+    }
+
     /// The time as the ability `a` of `id` sees it. With the permission, a loyalty ability without
     /// a restriction of its own finds the main phase and the empty stack that CR 606.3 asks for.
     pub(super) fn activation_timing(

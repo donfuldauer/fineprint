@@ -216,6 +216,7 @@ fn short_reference(before: &str, after: &str) -> bool {
         "control of ",
         "other than ",
         "you control ",
+        "both own and control ",
         "targets ",
         "put on ",
         "blocked by ",
@@ -257,6 +258,9 @@ fn short_reference(before: &str, after: &str) -> bool {
     .any(ends)
     {
         return complete;
+    }
+    if ends("the loyalty abilities of ") {
+        return after.starts_with(" twice each turn");
     }
     if ends("transform ") || ends("Transform ") {
         return complete;

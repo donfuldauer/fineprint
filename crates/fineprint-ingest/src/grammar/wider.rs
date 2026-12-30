@@ -28,6 +28,7 @@ pub(super) fn is_effect(rule: Rule) -> bool {
             | Rule::special_turn
             | Rule::turn_takeover
             | Rule::lasting_grant
+            | Rule::meld_pair
     )
 }
 
@@ -76,6 +77,9 @@ impl Targets {
         };
         if pair.as_rule() == Rule::special_turn {
             return self.special_turn(vocab, pair);
+        }
+        if pair.as_rule() == Rule::meld_pair {
+            return self.meld_pair(pair);
         }
         if pair.as_rule() == Rule::lasting_grant {
             let mut step = self.single(vocab, &format!("{} until end of turn", pair.as_str()))?;
@@ -204,13 +208,102 @@ impl Targets {
         }
         Some(vec![native("native.turn.extra_turn", &params)])
     }
+
+    /// CR 701.42a. The partner is chosen when several permanents fit, both are exiled together,
+    /// and the exiled cards meld.
+    fn meld_pair(&mut self, pair: &Pair<'_, Rule>) -> Option<Vec<Value>> {
+        let you = json!({"ref":"CONTROLLER"});
+        let attacks = child(pair, Rule::meld_attack).is_some();
+        if attacks != pair.as_str().contains(" are attacking, ") {
+            return None;
+        }
+        let other = child(pair, Rule::meld_other)?;
+        let kind = child(&other, Rule::meld_kind)?;
+        let name = child(&other, Rule::meld_name)?;
+        let both = |what: Vec<Value>| {
+            let mut conditions = what;
+            conditions.push(json!({"pred":"OWNED_BY","player":you}));
+            conditions.push(json!({"pred":"CONTROLLED_BY","player":you}));
+            if attacks {
+                conditions.push(json!({"pred":"ATTACKING"}));
+            }
+            json!({"zones":["BATTLEFIELD"],"op":"AND","conditions":conditions})
+        };
+        let this = json!({"pred":"SAME_AS","ref":"SELF"});
+        let partner = both(vec![
+            super::zones::inspected_card(kind.as_str(), "").map(|mut kind| {
+                if let Some(fields) = kind.as_object_mut() {
+                    fields.remove("zones");
+                }
+                kind
+            })?,
+            json!({"pred":"HAS_NAME","value":{"name":format!("~named {}", name.as_str())}}),
+            json!({"op":"NOT","condition":this}),
+        ]);
+        let mut tests = Vec::new();
+        if let Some(test) = child(pair, Rule::condition) {
+            tests.push(self.checked(test)?);
+        }
+        tests.push(trigger::compare(
+            json!({"COUNT":both(vec![this.clone()])}),
+            "1",
+        )?);
+        tests.push(trigger::compare(json!({"COUNT":partner}), "at least 1")?);
+        let melding = json!({"ref":"BOUND","var":MELDING});
+        let meld = if attacks {
+            native("native.action.meld", &json!({"objects":melding}))
+        } else {
+            json!({"op":"MELD","objects":melding})
+        };
+        let mut step = json!({"op":"CHOOSE_FROM","bind":"$partner",
+            "choice":{"kind":"OBJECTS","chooser":you,"candidates":{"SELECTOR":partner},
+                "min":{"LITERAL":1},"max":{"LITERAL":1}},
+            "body":[{"op":"FOLLOW_MOVE","bind":MELDING,"body":[
+                {"op":"MOVE","toZone":"EXILE","objects":{"zones":["BATTLEFIELD"],"op":"OR",
+                    "conditions":[this,{"pred":"SAME_AS","ref":"BOUND","var":"$partner"}]}},
+                meld]}]});
+        if let Some(price) = child(pair, Rule::meld_price) {
+            let mana = price.into_inner().next()?.as_str().to_ascii_uppercase();
+            step = json!({"op":"UNLESS","payer":you,"cost":[{"cost":"PAY_MANA","mana":mana}],
+                "ifPaid":[step],"body":[]});
+        }
+        Some(vec![
+            json!({"op":"IF","cond":{"op":"AND","conditions":tests},"then":[step]}),
+        ])
+    }
+}
+
+const MELDING: &str = "$melding";
+
+/// CR 603.4. The condition right after the event of a triggered ability is checked when the event
+/// happens and again when the ability resolves. `body` is the ability's whole instruction text.
+pub(super) fn lift_meld_test(body: &Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
+    let mut clauses = body.clone().into_inner();
+    if envelope["kind"] != "TRIGGERED"
+        || clauses
+            .next()
+            .is_none_or(|p| p.as_rule() != Rule::meld_pair)
+        || clauses.next().is_some()
+        || envelope.get("interveningIf").is_some()
+    {
+        return Some(());
+    }
+    let step = envelope["effect"].get_mut(0)?;
+    let (cond, then) = (step["cond"].take(), step["then"].take());
+    envelope["interveningIf"] = cond;
+    envelope["effect"] = then;
+    Some(())
 }
 
 /// Whether `rule` is one of the static abilities of wider.pest.
 pub(super) fn is_static(rule: Rule) -> bool {
     matches!(
         rule,
-        Rule::turn_refusal | Rule::extra_turn_rest | Rule::search_ban
+        Rule::turn_refusal
+            | Rule::extra_turn_rest
+            | Rule::search_ban
+            | Rule::value_ban
+            | Rule::loyalty_twice
     )
 }
 
@@ -220,6 +313,8 @@ pub(super) fn static_effects(pair: &Pair<'_, Rule>, envelope: &mut Value) -> Opt
     let everyone = text.starts_with("if a player ") || text.starts_with("players ");
     let players = if everyone {
         json!({"players":"ALL_PLAYERS"})
+    } else if text.starts_with("you ") {
+        json!({"ref":"CONTROLLER"})
     } else {
         json!({"ref":"EACH_OPPONENT"})
     };
@@ -231,6 +326,22 @@ pub(super) fn static_effects(pair: &Pair<'_, Rule>, envelope: &mut Value) -> Opt
             envelope["condition"] = trigger::compare(json!({"MEMORY":"turn.extra"}), "1")?;
             json!({"type":"RULE","kind":"ATTACK_RESTRICTION","attackers":{"ref":"SELF"},
                 "rule":"CANT_ATTACK"})
+        }
+        Rule::value_ban => {
+            let limit = quantity(texts(pair, Rule::number).first()?)?;
+            let cmp = if text.ends_with(" less") { "LE" } else { "GE" };
+            let mut tests = vec![json!({"pred":"MANA_VALUE","cmp":cmp,"value":{"LITERAL":limit}})];
+            if let Some(kind) = texts(pair, Rule::hand_filter).first() {
+                let mut kind = super::zones::inspected_card(kind, "")?;
+                kind.as_object_mut()?.remove("zones");
+                tests.push(kind);
+            }
+            json!({"type":"RULE","kind":"PROHIBITION","action":"CAST","players":players,
+                "objects":{"zones":["STACK"],"op":"AND","conditions":tests}})
+        }
+        Rule::loyalty_twice => {
+            json!({"type":"RULE","kind":"TIMING_PERMISSION","action":"LOYALTY_TWICE",
+                "objects":{"ref":"SELF"},"players":players})
         }
         Rule::search_ban => {
             json!({"type":"RULE","kind":"PROHIBITION","action":"SEARCH_LIBRARY","players":players})

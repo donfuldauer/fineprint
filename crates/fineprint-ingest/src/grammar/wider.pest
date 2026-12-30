@@ -4,7 +4,7 @@
 
 // Shapes about the outside of the game, extra turns, melding and opening hands. Like the rules of
 // extras.pest, each one covers its complete text up to a sentence boundary.
-wider_effect = _{ outside_offer | outside_put | outside_split | outside_search | outside_play | outside_cast | special_turn | turn_takeover | lasting_grant }
+wider_effect = _{ outside_offer | outside_put | outside_split | outside_search | outside_play | outside_cast | special_turn | turn_takeover | lasting_grant | meld_pair }
 
 // CR 400.11a, 608.2d. Cards that a player owns outside the game.
 outside_self = { " named ~" }
@@ -39,8 +39,21 @@ takeover_turn = { ". after that turn, that player takes an extra turn" }
 // CR 611.2a, 611.2c. Without a stated duration the abilities stay for the rest of the game.
 lasting_grant = { ("creatures" | "permanents") ~ " you control gain " ~ static_keyword ~ clause_end }
 
+// CR 701.42a. The two cards of a pair, each found on the battlefield by what the text says.
+meld_pair = { "if " ~ (
+      ("~ and " ~ meld_other ~ " are attacking, and you both own and control them, ")
+    | ((condition ~ " and ")? ~ "you both own and control ~ and " ~ meld_other ~ ", ")
+) ~ meld_price? ~ "exile them, then meld them into " ~ meld_name ~ meld_attack? ~ clause_end }
+meld_other = { ("a " | "an ") ~ meld_kind ~ " named " ~ meld_name }
+meld_kind = { "creature" | "artifact" | "land" | "enchantment" }
+meld_name = @{ (!("." | ", exile them" | ", you may pay " | " are attacking") ~ ANY)+ }
+meld_price = { "you may pay " ~ mana ~ ". if you do, " }
+meld_attack = { ". it enters tapped and attacking" }
+
 // Static abilities.
-wider_static = _{ turn_refusal | extra_turn_rest | search_ban }
+wider_static = _{ turn_refusal | extra_turn_rest | search_ban | value_ban | loyalty_twice }
 turn_refusal = { "if " ~ ("a player" | "an opponent") ~ " would begin an extra turn, that player skips that turn instead" }
 extra_turn_rest = { "~ can't attack during extra turns" }
 search_ban = { ("your opponents" | "players") ~ " can't search libraries" }
+value_ban = { ("your opponents" | "players" | "you") ~ " can't cast " ~ (hand_filter ~ " ")? ~ "spells with mana value " ~ number ~ " or " ~ ("less" | "greater") }
+loyalty_twice = { "you may activate the loyalty abilities of ~ twice each turn rather than only once" }

@@ -408,6 +408,16 @@ impl World {
                     self.learn_lesson(choices, &ctx)?;
                 }
             }
+            // CR 701.42a. MELD for a permanent that enters tapped and attacking.
+            "native.action.meld" => {
+                let mut params = call.params.clone();
+                let objects = params
+                    .remove("objects")
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .filter(|_| params.is_empty())
+                    .ok_or_else(|| broken("invalid meld parameters"))?;
+                self.meld_cards(choices, &ctx, &objects, true)?;
+            }
             // CR 400.11a. Without a sideboard there is nothing to choose outside the game.
             "native.outside.take" => self.take_outside(choices, &ctx, call.params)?,
             "native.outside.cast" => self.cast_outside(choices, &ctx, call.params)?,

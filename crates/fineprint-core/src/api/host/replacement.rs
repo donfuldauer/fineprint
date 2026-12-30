@@ -954,7 +954,10 @@ impl World {
     /// The face that the entrant `id` will have up on the battlefield (CR 614.12, 712.9). Until
     /// it moves, [`World::face`] gives the front face of a played card (CR 712.6a).
     fn entering_face(&self, id: ObjectId) -> Option<&fineprint_dsl::card::CardFaceDSL> {
-        if self.plays_back(id) {
+        if self.melds(id) {
+            // CR 614.12, 701.42a. The entry reads the combined back face.
+            self.own_definition(id)?.faces.get(1)
+        } else if self.plays_back(id) {
             self.face_at(id, 1)
         } else {
             self.face(id)
@@ -2571,6 +2574,11 @@ impl World {
         } else if self.play.back_faces.contains(&object) || self.play.play_back == Some(object) {
             projected.play.back_faces.insert(entrant);
             projected.show_back(entrant)?;
+        }
+        if let Some((melds, partner)) = self.play.melding
+            && melds == object
+        {
+            projected.unite(entrant, partner)?;
         }
         if plan.transformed {
             projected

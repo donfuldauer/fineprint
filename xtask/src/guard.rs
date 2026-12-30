@@ -889,9 +889,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/fixed_refs.rs", "fix_generic_amount") => {
             matches!(kind, "AttackCost" | "BlockCost")
         }
-        ("api/host/loyalty_window.rs", "loyalty_timing_fault" | "activation_timing") => {
-            kind == "TimingPermission"
-        }
+        (
+            "api/host/loyalty_window.rs",
+            "loyalty_timing_fault" | "activation_timing" | "loyalty_spent",
+        ) => kind == "TimingPermission",
         (
             "api/host/payments.rs",
             "library_price" | "library_price_fault" | "casts_from_library",

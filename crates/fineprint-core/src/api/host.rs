@@ -57,6 +57,7 @@ mod loop_growth;
 mod loop_reads;
 mod loop_state;
 mod loyalty_window;
+mod melding;
 mod multiplayer;
 mod outside;
 pub(crate) use layouts::room_base;
@@ -1543,6 +1544,7 @@ impl TurnHost for World {
         self.play.attacked.clear();
         self.play.combat_declarations.clear();
         self.play.loyalty.clear();
+        self.play.loyalty_again.clear();
         // CR 302.6, 500.1. Advance the shared turn clock once before
         // recording each member's control cutoff and expiring effects.
         self.execute_one(GameEvent::TurnBegins { player: active })?;

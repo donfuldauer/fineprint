@@ -283,6 +283,9 @@ pub(crate) struct Play {
     pub(crate) ante: crate::format::ante::Ante,
     pub(crate) command: Command,
     pub(super) digital: super::digital::Digital,
+    /// While a melded permanent enters: the object that is moved and the other card of the pair.
+    /// Empty outside `meld_cards`.
+    pub(super) melding: Option<(ObjectId, CardId)>,
     /// Whether the current turn is an extra turn, and who began one (CR 500.7).
     pub(super) extra_turns: super::extra_turns::ExtraTurns,
     /// The sideboard cards that no effect brought into the game yet, by definition id (CR
@@ -404,6 +407,8 @@ pub(crate) struct Play {
     pub(super) used_turn: BTreeMap<(ObjectId, String), u32>,
     pub(super) used_game: BTreeMap<(ObjectId, String), u32>,
     pub(super) loyalty: BTreeSet<ObjectId>,
+    /// The permanents of `loyalty` that activated a loyalty ability twice this turn or more.
+    pub(super) loyalty_again: BTreeSet<ObjectId>,
     /// CR 702.142a. The creatures declared as attackers this turn, kept only in a match with a
     /// card that asks for it.
     pub(super) attacked: BTreeSet<ObjectId>,
@@ -708,6 +713,10 @@ impl Play {
         self.used_turn.encode_canonical(out);
         self.used_game.encode_canonical(out);
         self.loyalty.encode_canonical(out);
+        if !self.loyalty_again.is_empty() {
+            out.extend_from_slice(b"loyalty-twice");
+            self.loyalty_again.encode_canonical(out);
+        }
         if !self.delayed_costs.is_empty() {
             out.extend_from_slice(b"delayed-costs");
             for (&id, (p, trigger)) in &self.delayed_costs {
