@@ -1198,8 +1198,10 @@ impl Instruction {
                 without_paying,
                 alt_cost,
                 transformed,
+                lands,
             } => {
                 m.serialize_entry("objects", objects)?;
+                put_opt(m, "lands", lands.as_ref())?;
                 put_opt(m, "exileOnGraveyard", exile_on_graveyard.as_ref())?;
                 put_opt(m, "maxSpells", max_spells.as_ref())?;
                 put_opt(m, "maxManaValue", max_mana_value.as_ref())?;

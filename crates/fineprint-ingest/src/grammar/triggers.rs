@@ -2539,6 +2539,7 @@ fn step(name: &str, whose: Value) -> Option<Value> {
         "end step" => "END",
         "end of combat step" => "END_OF_COMBAT",
         "first main phase" | "precombat main phase" => "PRECOMBAT_MAIN",
+        "main phase" => "MAIN",
         "second main phase" | "postcombat main phase" => "POSTCOMBAT_MAIN",
         _ => return None,
     };

@@ -91,6 +91,29 @@ impl Readings {
         self.0.len()
     }
 
+    /// The lines whose ability nodes aren't in the definition language, with the reason. Their
+    /// lines stay unread.
+    #[must_use]
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for ((card, face, ability, _), reading) in &self.0 {
+            let Reading::Abilities(nodes) = reading else {
+                continue;
+            };
+            for node in nodes {
+                let mut node = node.clone();
+                name_ids(&mut node, "f0a0");
+                if let Some(fields) = node.as_object_mut() {
+                    fields.insert("textSpan".into(), json!([0, 0]));
+                }
+                if let Err(why) = serde_json::from_value::<AbilityAST>(node) {
+                    out.push(format!("{card} face {face} line {ability}: {why}"));
+                }
+            }
+        }
+        out
+    }
+
     /// Whether there are no readings.
     #[must_use]
     pub fn is_empty(&self) -> bool {

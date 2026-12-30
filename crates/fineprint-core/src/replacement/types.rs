@@ -810,6 +810,8 @@ pub struct ReplacementRegistry {
     // Life gain is a positive LifeChange. This transient set belongs
     // to one proposed batch, not to persistent rules or shields.
     pub(crate) gain_only: std::collections::BTreeSet<EffectId>,
+    // The same for a loss of life, a negative LifeChange (CR 119.3, 120.3a).
+    pub(crate) loss_only: std::collections::BTreeSet<EffectId>,
     // CR 701.19c. A transient filter on the proposed destruction batch.
     // The shield itself remains until it is actually applied or expires.
     pub(crate) blocked_regeneration: std::collections::BTreeSet<EffectId>,
@@ -850,7 +852,7 @@ pub struct ReplacementRegistry {
     effects: BTreeMap<EffectId, ReplacementEffect>,
 }
 
-crate::rename::rename_ids!(ReplacementRegistry { declined_returns, command_choices, damage_sources, unpreventable, counter_ceiling, damage_targets, chosen_sources, redirects, component_choices, effects, consequences, handled } keep { damage_rules, gain_only, blocked_regeneration, per_event, live_prevention, gain_prevented_life, printed_results, damage_results, initial_unpreventable });
+crate::rename::rename_ids!(ReplacementRegistry { declined_returns, command_choices, damage_sources, unpreventable, counter_ceiling, damage_targets, chosen_sources, redirects, component_choices, effects, consequences, handled } keep { damage_rules, gain_only, loss_only, blocked_regeneration, per_event, live_prevention, gain_prevented_life, printed_results, damage_results, initial_unpreventable });
 
 /// What the bus needs to know of a live zone-change ability besides its effect.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -900,6 +902,7 @@ impl ReplacementRegistry {
         self.damage_targets.remove(&id);
         self.per_event.remove(&id);
         self.gain_only.remove(&id);
+        self.loss_only.remove(&id);
         self.redirects.remove(&id);
         self.effects.remove(&id)
     }

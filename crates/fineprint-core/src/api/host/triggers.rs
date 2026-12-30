@@ -2598,7 +2598,9 @@ impl World {
         let mut counted = None;
         for r in view.registrations(StateView::PostEvent) {
             if let Trigger::PhaseStep { step, whose } = &r.ability.trigger
-                && *step == at
+                && (*step == at
+                    || *step == StepId::Main
+                        && matches!(at, StepId::PrecombatMain | StepId::PostcombatMain))
                 && let Ok(whose) =
                     interp::resolve_players(self, &context(r.controller, r.source), whose)
             {

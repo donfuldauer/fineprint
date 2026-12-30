@@ -44,6 +44,8 @@ pub(super) struct Hooks {
     // The actor currently putting or removing counters. A recipient
     // can belong to anyone. Never retained across choices.
     pub(super) counter_actor: Option<PlayerId>,
+    /// The counters being put now pay a cost, so no effect puts them (CR 614.16).
+    pub(super) counter_cost: bool,
     // CR 701.9. Only a DISCARD instruction supplies a causal actor.
     // Neither cleanup nor a payment for an opposing effect qualifies.
     pub(super) discard_actor: Option<PlayerId>,
@@ -102,7 +104,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
+crate::rename::rename_ids!(Hooks { storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
 
 pub(super) use crate::interp::moved_key;
 
@@ -115,6 +117,7 @@ impl Hooks {
         out.current = None;
         out.entering = None;
         out.counter_actor = None;
+        out.counter_cost = false;
         out.discard_actor = None;
         out.paid_attributes = None;
         out.activation_paid = None;
@@ -1337,6 +1340,20 @@ impl World {
         let holder = self
             .live_controller(id)
             .or_else(|| self.zones.object(id)?.rules_controller());
+        let named = |r: &crate::layers::RuleEntry, player| {
+            r.modification.params.get("player").is_some_and(|v| {
+                v.as_bool() == Some(true)
+                    || serde_json::from_value(v.clone()).is_ok_and(|s| {
+                        crate::layers::PostLayerEnvironment::matches_player(
+                            self,
+                            &s,
+                            r.controller,
+                            r.source,
+                            player,
+                        )
+                    })
+            })
+        };
         rules
             .entries(fineprint_dsl::ability::RuleKind::SbaRule)
             .iter()
@@ -1345,8 +1362,11 @@ impl World {
                 let params = &r.modification.params;
                 match params.get("rule").and_then(serde_json::Value::as_str) {
                     Some("PROTECTION") => {
-                        let AttachTarget::Permanent(target) = host else {
-                            return true;
+                        let target = match host {
+                            AttachTarget::Permanent(target) => target,
+                            // CR 702.16c. A player's protection from everything.
+                            AttachTarget::Player(player) => return !named(r, player),
+                            AttachTarget::Card(_) => return true,
                         };
                         !self.combat_selects(r, "host", target)
                             || params.contains_key("attachments")
@@ -1356,18 +1376,7 @@ impl World {
                         AttachTarget::Permanent(target) | AttachTarget::Card(target) => {
                             self.combat_selects(r, "object", target)
                         }
-                        AttachTarget::Player(player) => params.get("player").is_some_and(|v| {
-                            v.as_bool() == Some(true)
-                                || serde_json::from_value(v.clone()).is_ok_and(|s| {
-                                    crate::layers::PostLayerEnvironment::matches_player(
-                                        self,
-                                        &s,
-                                        r.controller,
-                                        r.source,
-                                        player,
-                                    )
-                                })
-                        }),
+                        AttachTarget::Player(player) => named(r, player),
                     },
                     _ => true,
                 }
@@ -1616,7 +1625,7 @@ impl World {
         self.recheck_chosen_sources(&mut registry);
         self.prepare_live_prevention(&batch, &mut registry)?;
         let mut protection = self.protection_effects(&batch, &mut registry)?;
-        protection.extend(self.gain_effects(&batch, &mut registry)?);
+        protection.extend(self.life_effects(&batch, &mut registry)?);
         let destroys = batch.events().iter().any(|e| {
             matches!(
                 e.event(),

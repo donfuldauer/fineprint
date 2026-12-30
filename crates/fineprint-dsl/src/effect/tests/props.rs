@@ -494,6 +494,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             choice: opt_choice(rng),
         },
         34 => I::CastFrom {
+            lands: flag(rng),
             max_spells: maybe(rng, val),
             max_mana_value: maybe(rng, val),
             offer: (pick(rng, 2) == 0).then(|| CastOffer::ALL[pick(rng, 2)]),

@@ -2128,6 +2128,8 @@ mod transformed_tests;
 
 #[cfg(test)]
 mod back_face_entry_tests;
+#[cfg(test)]
+mod shared_shapes_tests;
 
 #[cfg(test)]
 mod casting_leads_tests;

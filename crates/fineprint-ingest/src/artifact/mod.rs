@@ -285,6 +285,7 @@ fn run(args: &[OsString]) -> Result<String, String> {
         }
         None => Readings::default(),
     };
+    let problems = readings.problems();
     grammar.set_readings(readings);
     let built = status::build(&records, &grammar, &overrides, &previous)
         .map_err(|_| "invalid build inputs")?;
@@ -309,6 +310,9 @@ fn run(args: &[OsString]) -> Result<String, String> {
             "smokeTestsPassed":smoke_count,
             "rulingCandidates":crate::tests::triage(&imported.rulings)
         });
+        if !problems.is_empty() {
+            summary["readingProblems"] = serde_json::json!(problems);
+        }
         if let Some(details) = spellbooks {
             summary["sources"]["spellbooks"] = details;
         }

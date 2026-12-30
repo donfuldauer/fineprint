@@ -4929,7 +4929,10 @@ impl CostHost for World {
             return Ok(Err(PayError::Unpayable));
         }
         // CR 606.4, 118.11. Counters put as a cost go through replacements like any others.
-        self.place_counters_as(ctx, p, source, "loyalty".into(), delta)?;
+        let cost = std::mem::replace(&mut self.play.hooks.counter_cost, true);
+        let result = self.place_counters_as(ctx, p, source, "loyalty".into(), delta);
+        self.play.hooks.counter_cost = cost;
+        result?;
         Ok(Ok(()))
     }
 }
@@ -6653,8 +6656,10 @@ impl World {
                 )
                 .then_some(payer);
                 let previous = std::mem::replace(&mut self.play.hooks.counter_actor, actor);
+                let cost = std::mem::replace(&mut self.play.hooks.counter_cost, true);
                 let result =
                     crate::effects::EffectHost::emit(self, ctx, EventBatch::from_events(batch));
+                self.play.hooks.counter_cost = cost;
                 self.play.hooks.counter_actor = previous;
                 result?;
                 if let Some(card) = cycled {

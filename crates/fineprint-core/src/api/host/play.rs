@@ -2261,6 +2261,32 @@ impl World {
         self.reversing(|w| w.perform_action(p, action, choices))
     }
 
+    /// CR 116.2a, 305.2a, 614.6, 712.9. Plays a land with the chosen face up. A skipped or
+    /// redirected movement never puts this land onto the battlefield.
+    pub(super) fn play_land(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        object: ObjectId,
+        face_index: u32,
+    ) -> Result<(), Interrupt> {
+        if face_index == 1 {
+            self.play.play_back = Some(object);
+        }
+        let origin = self.zones.object(object).map(|o| (o.card, o.zone));
+        let entered = self.put_onto_battlefield(choices, p, object);
+        self.play.play_back = None;
+        if entered? {
+            *self.play.lands.entry(p).or_default() += 1;
+            if let Some((card, from)) = origin
+                && let Some(land) = self.zones.object_of_card(card)
+            {
+                self.land_played(p, object, land, from)?;
+            }
+        }
+        Ok(())
+    }
+
     fn perform_action(
         &mut self,
         p: PlayerId,
@@ -2270,22 +2296,7 @@ impl World {
         self.play.costs = self.play.rules.cost_stages(p);
         match action {
             ChoiceResponse::PlayLand { object, face_index } => {
-                if *face_index == 1 {
-                    self.play.play_back = Some(*object);
-                }
-                // CR 116.2a, 305.2a, 614.6, 712.9. A skipped or redirected
-                // movement never puts this land onto the battlefield.
-                let origin = self.zones.object(*object).map(|o| (o.card, o.zone));
-                let entered = self.put_onto_battlefield(choices, p, *object);
-                self.play.play_back = None;
-                if entered? {
-                    *self.play.lands.entry(p).or_default() += 1;
-                    if let Some((card, from)) = origin
-                        && let Some(land) = self.zones.object_of_card(card)
-                    {
-                        self.land_played(p, *object, land, from)?;
-                    }
-                }
+                self.play_land(choices, p, *object, *face_index)?;
             }
             ChoiceResponse::InitiateCast {
                 object,

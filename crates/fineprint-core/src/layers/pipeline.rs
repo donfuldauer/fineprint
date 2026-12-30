@@ -927,6 +927,7 @@ pub(crate) static SIEGE_DEFEAT: LazyLock<TriggeredAbilityAST> = LazyLock::new(||
                     spell_filter: None,
                     exile_on_graveyard: None,
                     spend_as: None,
+                    lands: None,
                     objects: this(),
                     without_paying: Some(true),
                     alt_cost: None,

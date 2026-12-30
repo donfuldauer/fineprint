@@ -1018,6 +1018,7 @@ impl World {
             event,
             EventKind::CountersPut
                 | EventKind::LifeGained
+                | EventKind::LifeLost
                 | EventKind::ZoneChange
                 | EventKind::TokenCreated
                 | EventKind::Drawn
@@ -1745,10 +1746,10 @@ impl World {
         Ok(EventBatch::new(expanded))
     }
 
-    // CR 119.9, 120.3f, 614.5, 616.1. Compile only while a gain is
-    // pending. The same bus orders replacement choices for direct gains
-    // and the one gain per lifelink source in a simultaneous damage batch.
-    pub(super) fn gain_effects(
+    // CR 119.9, 120.3a, 120.3f, 614.5, 616.1. Compile only while a change of life is
+    // pending. The same bus orders replacement choices for direct changes, for those of damage
+    // and for the one gain per lifelink source in a simultaneous damage batch.
+    pub(super) fn life_effects(
         &self,
         batch: &EventBatch,
         registry: &mut crate::replacement::ReplacementRegistry,
@@ -1757,70 +1758,82 @@ impl World {
             Action, AmountOp, BusEventKind, EventMatcher, Modification, ReplacementEffect,
         };
         use fineprint_base::ids::EffectId;
-        let players = batch
-            .events()
-            .iter()
-            .filter_map(|e| match e.event() {
-                GameEvent::LifeChange { player, delta } if *delta > 0 => Some(*player),
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>();
         let mut ids = Vec::new();
-        if players.is_empty() {
-            return Ok(ids);
-        }
         let mut next = u64::MAX;
-        for rule in self.rules_for(EventKind::LifeGained) {
-            if rule.ability.optional == Some(true)
-                || !self.rule_condition_holds(&rule)
-                || rule
-                    .ability
-                    .matcher
-                    .filters
-                    .as_ref()
-                    .is_some_and(|m| !m.is_empty())
-            {
+        for kind in [EventKind::LifeGained, EventKind::LifeLost] {
+            let gained = kind == EventKind::LifeGained;
+            let players = batch
+                .events()
+                .iter()
+                .filter_map(|e| match e.event() {
+                    GameEvent::LifeChange { player, delta }
+                        if *delta != 0 && (*delta > 0) == gained =>
+                    {
+                        Some(*player)
+                    }
+                    _ => None,
+                })
+                .collect::<BTreeSet<_>>();
+            if players.is_empty() {
                 continue;
             }
-            let [ReplacementOp::ModifyEvent { set }] = rule.ability.replace_with.as_slice() else {
-                continue;
-            };
-            if set.len() != 1 {
-                continue;
-            }
-            let change = match set
-                .first_key_value()
-                .map(|(key, value)| (key.as_str(), value))
-            {
-                Some(("add", Field::Int(n))) => AmountOp::Add(*n),
-                Some(("multiply", Field::Int(n))) if *n >= 0 => AmountOp::Mul(*n),
-                Some(("amount", Field::Int(n))) if *n >= 0 => AmountOp::Set(*n),
-                _ => continue,
-            };
-            for &player in &players {
-                if !rule.matches_player(self, player) {
+            for rule in self.rules_for(kind) {
+                if rule.ability.optional == Some(true)
+                    || !self.rule_condition_holds(&rule)
+                    || rule
+                        .ability
+                        .matcher
+                        .filters
+                        .as_ref()
+                        .is_some_and(|m| !m.is_empty())
+                {
                     continue;
                 }
-                while registry.get(EffectId::new(next)).is_some() {
-                    next = next
-                        .checked_sub(1)
-                        .ok_or_else(|| failure("life adjustment ids exhausted".into()))?;
-                }
-                let id = EffectId::new(next);
-                let matcher = EventMatcher {
-                    affected_player: Some(player),
-                    ..EventMatcher::new(BusEventKind::LifeChange)
+                let [ReplacementOp::ModifyEvent { set }] = rule.ability.replace_with.as_slice()
+                else {
+                    continue;
                 };
-                let effect = ReplacementEffect::new(
-                    id,
-                    matcher,
-                    Action::Modify(Modification::Amount(change)),
-                )
-                .with_source(rule.source)
-                .with_description(rule.ability.base.ability_id.clone());
-                registry.add(effect).map_err(|e| failure(e.to_string()))?;
-                registry.gain_only.insert(id);
-                ids.push(id);
+                if set.len() != 1 {
+                    continue;
+                }
+                let change = match set
+                    .first_key_value()
+                    .map(|(key, value)| (key.as_str(), value))
+                {
+                    Some(("add", Field::Int(n))) => AmountOp::Add(*n),
+                    Some(("multiply", Field::Int(n))) if *n >= 0 => AmountOp::Mul(*n),
+                    Some(("amount", Field::Int(n))) if *n >= 0 => AmountOp::Set(*n),
+                    _ => continue,
+                };
+                for &player in &players {
+                    if !rule.matches_player(self, player) {
+                        continue;
+                    }
+                    while registry.get(EffectId::new(next)).is_some() {
+                        next = next
+                            .checked_sub(1)
+                            .ok_or_else(|| failure("life adjustment ids exhausted".into()))?;
+                    }
+                    let id = EffectId::new(next);
+                    let matcher = EventMatcher {
+                        affected_player: Some(player),
+                        ..EventMatcher::new(BusEventKind::LifeChange)
+                    };
+                    let effect = ReplacementEffect::new(
+                        id,
+                        matcher,
+                        Action::Modify(Modification::Amount(change)),
+                    )
+                    .with_source(rule.source)
+                    .with_description(rule.ability.base.ability_id.clone());
+                    registry.add(effect).map_err(|e| failure(e.to_string()))?;
+                    if gained {
+                        registry.gain_only.insert(id);
+                    } else {
+                        registry.loss_only.insert(id);
+                    }
+                    ids.push(id);
+                }
             }
         }
         Ok(ids)
@@ -1842,6 +1855,12 @@ impl World {
                 (matches!(r.field("multiply"),Some(Field::Int(n)) if *n>=0)
                     || matches!(r.field("add"), Some(Field::Int(_))))
                     && self.rule_condition_holds(r)
+                    // CR 614.16. Entry counters come from a replacement effect. Costs, combat
+                    // damage and turn-based actions aren't effects.
+                    && (r.filter("effect").is_none()
+                        || !self.play.hooks.counter_cost
+                            && (self.play.hooks.counter_actor.is_some()
+                                || self.play.hooks.current.is_some()))
                     && r.filter("byPlayer").is_none_or(|field| match field {
                         Field::Any => true,
                         Field::Predicate(test) => self.play.hooks.counter_actor.is_some_and(|p| {
@@ -4546,6 +4565,51 @@ mod entry_tests {
         w.place_counters_as(&mut choices, P1, recipient, "charge".into(), 2)
             .unwrap();
         assert_eq!(w.events.markers().counter(recipient, "charge"), 14);
+    }
+
+    /// REQ-EVENT-001. CR 614.16. Counters put as a cost, by combat damage or by a turn-based
+    /// action aren't put by an effect; those of an instruction and of an entry are.
+    #[test]
+    fn req_event_001_only_effects_put_more_counters() {
+        let (mut w, source) = world(1, 0);
+        let object = w.library(P1)[0];
+        let card = w.zones.object(object).unwrap().card;
+        face(&mut w, source).abilities = serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.effect",
+            "match":{"event":"COUNTERS_PUT","filters":{"effect":true},
+                "affected":{"zones":["BATTLEFIELD"],"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"multiply":2}}]
+        }]))
+        .unwrap();
+        face(&mut w, object).abilities = serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"test.entry",
+            "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge","counterCount":3}}]
+        }]))
+        .unwrap();
+        let mut choices = ChoiceContext::auto_default();
+        w.put_onto_battlefield(&mut choices, P1, object).unwrap();
+        let id = w.zones.object_of_card(card).unwrap();
+        let count = |w: &World| w.events.markers().counter(id, "charge");
+        assert_eq!(count(&w), 6);
+        let put = serde_json::from_value(json!({"op":"PUT_COUNTERS","objects":{"ref":"SELF"},
+            "kind":"charge","count":{"LITERAL":1}}))
+        .unwrap();
+        let ctx = w.linked_context(P2, id);
+        w.instruction(&mut choices, &ctx, &put).unwrap();
+        assert_eq!(count(&w), 8);
+        w.play.hooks.counter_cost = true;
+        w.place_counters_as(&mut choices, P1, id, "charge".into(), 1)
+            .unwrap();
+        assert_eq!(count(&w), 9);
+        w.play.hooks.counter_cost = false;
+        let turn = EventBatch::from_events(vec![GameEvent::AddCounters {
+            target: CounterTarget::Object(id),
+            kind: "charge".into(),
+            amount: 1,
+        }]);
+        w.emit(&mut choices, turn).unwrap();
+        assert_eq!(count(&w), 10);
     }
 
     /// REQ-EVENT-001, REQ-DSL-010. CR 101.2, 608.2d, 614.6, 616.1f.

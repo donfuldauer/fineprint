@@ -233,7 +233,7 @@ owned_exile = { ("an opponent owns " ~ article ~ (yard_family ~ " ")? ~ "card in
 attack_size = { ("you attacked with " | "you've attacked with ") ~ guard_amount ~ " creature" ~ "s"? ~ " this turn" }
 player_test = { "you have " ~ guard_amount ~ (" life" | " card" ~ "s"? ~ (" in hand" | " in your hand" | " in your graveyard" | " in your library")) }
 source_test = { "it " ~ source_counter | "~ " ~ ("is on the battlefield" | ("is " | "isn't " | "is not ") ~ ("renowned" | "monstrous" | "suspected") | "is prepared" | "isn't prepared" | ("was cast" ~ !" using teamwork") | "wasn't cast" | "is tapped" | "is untapped" | "is attacking or blocking" | "is blocked" | "is attacking" | "is blocking" | "entered this turn" | source_counter | (("is " | "isn't ") ~ ("a " | "an ") ~ trigger_kind)) }
-delayed = { ("at the beginning of " ~ ("the next " | "your next ") ~ ("upkeep" | "end step" | "draw step" | "combat" | "first main phase" | "second main phase")) ~ ", " ~ (mandatory_payment | optional_payment | unless_payment | effect) }
+delayed = { ("at the beginning of " ~ ("the next " | "your next ") ~ ("upkeep" | "end step" | "draw step" | "combat" | "main phase" | "first main phase" | "second main phase")) ~ ", " ~ (mandatory_payment | optional_payment | unless_payment | effect) }
 
 played_land = { ("legendary" | "basic" | "nonbasic" | "snow" | "artifact") ~ " land" | "island" | "swamp" | "mountain" | "plains" | "forest" | "desert" | "gate" }
 created_token = { "artifact creature" | "creature" | "artifact" | "treasure" | "food" | "clue" | "blood" | "map" }
