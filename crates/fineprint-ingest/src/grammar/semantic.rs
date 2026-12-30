@@ -1114,7 +1114,10 @@ pub(super) fn compile(
     text: &str,
     printed: (Option<&str>, Option<&str>),
 ) -> Option<AbilityAST> {
-    let read = |text: &str| compile_once(vocab, id, span, anchor, text, printed);
+    let read = |text: &str| {
+        compile_once(vocab, id, span, anchor, text, printed)
+            .filter(|ability| super::group_forms::tallies_settled(text, ability))
+    };
     read(text)
         .or_else(|| super::reword::second_reading(text, read))
         .or_else(|| super::damage_forms::mark(text).and_then(|text| read(&text)))
@@ -1388,6 +1391,7 @@ impl Targets {
                 }
                 Rule::sacrifice_link => effect.push(self.sacrifice_link(vocab, pair)?),
                 Rule::chain_copy => effect.extend(self.chain_copy(vocab, pair)?),
+                Rule::tally => effect.extend(self.tally(vocab, pair)?),
                 Rule::bid => effect.extend(self.bid(vocab, pair)?),
                 Rule::bid_unless => effect.extend(self.bid_unless(vocab, pair)?),
                 Rule::first_offer => effect.push(self.first_offer(vocab, pair)?),

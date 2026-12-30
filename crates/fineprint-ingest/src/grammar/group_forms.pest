@@ -68,3 +68,11 @@ scaled_quality = { "power" | "toughness" | "mana value" }
 scaled_word = { "less than or equal to " | "greater than or equal to " | "equal to " | "less than " | "greater than " }
 scaled_own = { "~'s" ~ !" " }
 scaled_x = { "x" ~ (" or less" | " or greater")? ~ !ASCII_ALPHA }
+
+// CR 608.2h. "This way" counts what the instruction before it really did.
+tally = { &((!("\"" | " this way") ~ ANY)* ~ " this way") ~ !guarded ~ tally_offer? ~ (tally_sweep | select_action | single_action) ~ (". then " | ". " | ", then ") ~ &((!(". " | " this way") ~ ANY)* ~ " this way") ~ consequence }
+tally_offer = { "you may " }
+tally_sweep = { "return any number of " ~ filtered_group ~ " to " ~ ("their owner's hand" | "their owners' hands") }
+tally_item = { tally_noun ~ " " ~ tally_verb ~ " this way" }
+tally_noun = @{ ("nonland " | "creature " | "land ")? ~ "card" ~ "s"? | !(("damage" | "life" | "token" ~ "s"? | "counter" ~ "s"?) ~ " ") ~ word }
+tally_verb = { "tapped" | "discarded" | "sacrificed" | "destroyed" | "milled" | "exiled" | "returned" | "revealed" }

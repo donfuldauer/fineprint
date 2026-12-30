@@ -12,7 +12,7 @@ use super::{
     semantic::{Core, Rule, Targets, quantity},
     trigger,
 };
-use fineprint_dsl::vocab::RulesVocabulary;
+use fineprint_dsl::{ability::AbilityAST, vocab::RulesVocabulary};
 use pest::{Parser, iterators::Pair};
 use serde_json::{Value, json};
 
@@ -793,5 +793,202 @@ impl Targets {
         // Nothing in a condition is a target.
         (self.slots.len() == slots).then_some(())?;
         Some(json!({"pred":"COMPARE","cmp":cmp,"lhs":{"ATTR":subject},"rhs":value}))
+    }
+}
+
+/// "Creatures" and "creature" name the same thing. "Plains" is one word.
+fn one(noun: &str) -> &str {
+    if noun == "plains" {
+        return noun;
+    }
+    noun.strip_suffix('s').unwrap_or(noun)
+}
+
+/// The number of "[things] [verb] this way".
+pub(super) fn tallied(text: &str) -> Option<Value> {
+    let mut items = Core::parse(Rule::tally_item, text).ok()?;
+    let item = items.next().filter(|item| item.as_str() == text)?;
+    let mut parts = item.into_inner();
+    let noun = one(parts.next()?.as_str()).replace(' ', "_");
+    let verb = parts.next()?.as_str();
+    Some(json!({"MEMORY":format!("tally.{verb}.{noun}")}))
+}
+
+/// Whether every "this way" number that `ability` reads is written by one of its instructions.
+pub(super) fn tallies_settled(text: &str, ability: &AbilityAST) -> bool {
+    if !text.contains(" this way") {
+        return true;
+    }
+    let Ok(value) = serde_json::to_value(ability) else {
+        return false;
+    };
+    let whole = value.to_string();
+    tally_keys(&value)
+        .iter()
+        .all(|key| whole.contains(&format!("\"key\":\"{key}\"")))
+}
+
+/// The "this way" numbers that `value` reads.
+fn tally_keys(value: &Value) -> Vec<String> {
+    let mut keys = match value {
+        Value::Array(items) => items.iter().flat_map(tally_keys).collect(),
+        Value::Object(map) => map
+            .iter()
+            .flat_map(|(name, item)| match item.as_str() {
+                Some(key) if name == "MEMORY" && key.starts_with("tally.") => vec![key.to_owned()],
+                _ => tally_keys(item),
+            })
+            .collect(),
+        _ => vec![],
+    };
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+/// Whether `verb` is what `action` does, to cards or to permanents.
+fn result_of(action: &Value, verb: &str, card: bool) -> bool {
+    match action["op"].as_str() {
+        Some("DISCARD") => verb == "discarded" && card,
+        Some("MILL") => verb == "milled" && card,
+        Some("SACRIFICE") => verb == "sacrificed" && !card,
+        Some("DESTROY") => verb == "destroyed" && !card,
+        Some("MOVE") => verb == "exiled" && action["toZone"] == "EXILE",
+        Some("TAP_OR_UNTAP") => verb == "tapped" && action["action"] == "TAP" && !card,
+        _ => false,
+    }
+}
+
+/// `step` with the counted number read directly, if it is the only number of the step.
+fn measured(step: &Value, key: &str, direct: &str) -> Option<Value> {
+    let field = match step["op"].as_str()? {
+        "CREATE_TOKEN" | "CREATE_PREDEFINED_TOKEN" | "PUT_COUNTERS" | "DRAW" => "count",
+        "DEAL_DAMAGE" | "GAIN_LIFE" | "LOSE_LIFE" => "amount",
+        _ => return None,
+    };
+    let read = json!({"MEMORY":key});
+    let mut step = step.clone();
+    if step[field] == read {
+        step[field] = json!({"MEMORY":direct});
+    } else if step[field]["MATH"]["op"] == "MUL" && step[field]["MATH"]["rhs"] == read {
+        step[field]["MATH"]["rhs"] = json!({"MEMORY":direct});
+    } else {
+        return None;
+    }
+    tally_keys(&step).is_empty().then_some(step)
+}
+
+/// CR 608.2h. Instructions whose results are counted.
+impl Targets {
+    /// "[Do something to any number of things]. [Effect] for each [thing] [done] this way".
+    pub(super) fn tally(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
+        let mut parts = pair.into_inner().peekable();
+        let offer = parts
+            .next_if(|p| p.as_rule() == Rule::tally_offer)
+            .is_some();
+        let act = parts.next()?;
+        let words = act.as_str().to_owned();
+        let mut action = if act.as_rule() == Rule::tally_sweep {
+            let selector = super::selection::live_filter(act.into_inner().next()?.as_str(), false)?;
+            json!({"op":"CHOOSE_FROM","bind":"$selection",
+                "choice":{"kind":"OBJECTS","chooser":me(),"candidates":{"SELECTOR":selector},
+                    "max":{"COUNT":selector},"upTo":true},
+                "body":[{"op":"MOVE","toZone":"HAND",
+                    "objects":{"ref":"BOUND","var":"$selection"}}]})
+        } else if act.as_rule() == Rule::select_action {
+            self.select_action(act)?
+        } else {
+            let mut steps = self.sequence(vocab, act)?;
+            (steps.len() == 1).then(|| steps.pop())??
+        };
+        let effect = self.sequence(vocab, parts.next()?)?;
+        let keys = tally_keys(&json!(effect));
+        let [key] = keys.as_slice() else {
+            return None;
+        };
+        let (verb, noun) = key.strip_prefix("tally.")?.split_once('.')?;
+        let card = noun.ends_with("card");
+        // A narrower noun, such as a subtype, has to be the noun of the instruction itself.
+        let known = matches!(noun, "creature" | "land" | "artifact" | "permanent");
+        let named = words
+            .split([' ', ','])
+            .any(|word| one(word) == noun || one(word).replace("ies", "y") == noun);
+        if !card && !known && !named {
+            return None;
+        }
+        // One plain number right after one instruction needs no memory of its own.
+        if !offer
+            && (card || known)
+            && !matches!(verb, "returned" | "revealed")
+            && let [step] = effect.as_slice()
+            && let Some(step) = measured(step, key, &format!("resolution.action.{verb}.{noun}"))
+        {
+            let done = if action["op"] == "CHOOSE_FROM" {
+                &action["body"][0]
+            } else {
+                &action
+            };
+            return result_of(done, verb, card)
+                .then(|| vec![json!({"op":"REPEAT","times":{"LITERAL":1},"body":[action,step]})]);
+        }
+        let count = |value: Value| json!({"op":"REMEMBER","key":key,"into":"MEMORY","value":value});
+        let chosen = json!({"ref":"BOUND","var":"$selection"});
+        let steps = if action["op"] == "CHOOSE_FROM" {
+            // Everything that was chosen has the noun of the instruction.
+            let [step] = action["body"].as_array()?.as_slice() else {
+                return None;
+            };
+            let same = match verb {
+                "tapped" => step["op"] == "TAP_OR_UNTAP" && step["action"] == "TAP",
+                "returned" => step["op"] == "MOVE" && step["toZone"] == "HAND",
+                "exiled" => step["op"] == "MOVE" && step["toZone"] == "EXILE",
+                _ => false,
+            };
+            if !same
+                || card
+                || !(named || noun == "permanent")
+                || !words.contains(" any number of ")
+                || verb == "tapped" && !words.contains(" untapped ")
+            {
+                return None;
+            }
+            action["body"]
+                .as_array_mut()?
+                .insert(0, count(json!({"COUNT":chosen})));
+            vec![action]
+        } else if verb == "revealed" {
+            // Cards from a hand are chosen first and shown together.
+            if action["op"] != "REVEAL"
+                || noun != "card"
+                || action["choice"]["upTo"] != true
+                || action["objects"]["zones"] != json!(["HAND"])
+            {
+                return None;
+            }
+            let mut choice = action["choice"].clone();
+            choice["candidates"] = json!({"SELECTOR":action["objects"]});
+            choice["max"] = json!({"COUNT":action["objects"]});
+            vec![
+                json!({"op":"CHOOSE_FROM","bind":"$selection","choice":choice,"body":[
+                    count(json!({"COUNT":chosen})),{"op":"REVEAL","objects":chosen}]}),
+            ]
+        } else {
+            result_of(&action, verb, card).then_some(())?;
+            let noun = if card || known { noun } else { "permanent" };
+            vec![json!({"op":"REPEAT","times":{"LITERAL":1},"body":[action,
+                    count(json!({"MEMORY":format!("resolution.action.{verb}.{noun}")}))]})]
+        };
+        let mut all = vec![count(json!({"LITERAL":0}))];
+        if offer {
+            all.push(json!({"op":"MAY","player":me(),"body":steps}));
+        } else {
+            all.extend(steps);
+        }
+        all.extend(effect);
+        Some(all)
     }
 }
