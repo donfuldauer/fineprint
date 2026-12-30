@@ -23,7 +23,12 @@ fn selected(key: &str, kind: &str, quality: &str) -> Option<Value> {
 fn visible_destination(objects: Value, dest: &str) -> Option<Value> {
     let mut op = match dest {
         " into your graveyard" => json!({"op":"MOVE","objects":objects,"toZone":"GRAVEYARD"}),
-        " into your hand" => json!({"op":"MOVE","objects":objects,"toZone":"HAND"}),
+        " into your hand" | " to your hand" => {
+            json!({"op":"MOVE","objects":objects,"toZone":"HAND"})
+        }
+        " on top of your library" => {
+            json!({"op":"MOVE","objects":objects,"toZone":"LIBRARY","position":"TOP"})
+        }
         " on the bottom of your library" => {
             json!({"op":"MOVE","objects":objects,"toZone":"LIBRARY","position":"BOTTOM"})
         }
@@ -1922,6 +1927,13 @@ impl Targets {
                 return None;
             }
             let dest = fields.next()?.as_str();
+            let returned = text.starts_with("return ") || text.starts_with("you may return ");
+            // CR 401.4. Only one card goes on top without an order to choose.
+            let several = text.contains(" any number of ") || n["LITERAL"] != 1;
+            if returned != (dest == " to your hand") || dest == " on top of your library" && several
+            {
+                return None;
+            }
             let any = text.contains(" any number of ");
             let up_to = text.contains(" up to ");
             let optional = text.starts_with("you may ");
