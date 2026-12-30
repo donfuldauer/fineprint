@@ -33,6 +33,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/copies.pest"]
 #[grammar = "grammar/library_forms.pest"]
 #[grammar = "grammar/trigger_forms.pest"]
+#[grammar = "grammar/group_forms.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -127,6 +128,8 @@ pub(super) struct Targets {
     pub(super) recent_player: Option<usize>,
     pub(super) recent_moved: bool,
     pub(super) observed_card: Option<Value>,
+    /// Facts that a later condition reads and that have to be taken before an instruction.
+    pub(super) earlier: Vec<super::group_forms::Earlier>,
 }
 
 /// CR 608.2c. "[A], then [B]. If [condition], instead [A'], then [B']": the alternative that repeats
@@ -1399,7 +1402,12 @@ impl Targets {
                 | Rule::guarded => {
                     let replaces = pair.as_rule() == Rule::guarded && text.contains("instead");
                     let step = self.branch(vocab, pair)?;
+                    if replaces && !self.earlier.is_empty() {
+                        return None;
+                    }
+                    let end = effect.len();
                     effect.push(step);
+                    self.settle_earlier(&mut effect, end)?;
                     if replaces {
                         replace_sentence(&mut effect, sentence.0)?;
                     }

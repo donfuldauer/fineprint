@@ -545,12 +545,20 @@ fn combat_relation(text: &str) -> Option<(&str, Value)> {
 
 // Strip postfixes independently. Both "creature you control with flying" and
 // "creature with flying you control" have the same intersection of predicates.
-fn postfix(mut text: &str) -> Option<(&str, Vec<Value>)> {
+fn postfix(text: &str) -> Option<(&str, Vec<Value>)> {
+    postfix_of(text, false)
+}
+
+/// `live` says whether the group is of permanents as they are now, with their attachments.
+fn postfix_of(mut text: &str, live: bool) -> Option<(&str, Vec<Value>)> {
     let mut restrictions = Vec::new();
     for _ in 0..2 {
         // A trailing controller in the count belongs to that count, not
         // to the candidate being compared with it.
-        if let Some((head, quality)) = text.split_once(" with ")
+        if let Some((head, condition)) = super::group_forms::quality(text, live) {
+            restrictions.push(condition);
+            text = head;
+        } else if let Some((head, quality)) = text.split_once(" with ")
             && quality.contains(" the number of ")
         {
             restrictions.push(value_constraint(quality)?);
@@ -686,7 +694,11 @@ fn postfix(mut text: &str) -> Option<(&str, Vec<Value>)> {
 }
 
 pub(crate) fn filter(text: &str, another: bool) -> Option<Value> {
-    let (text, mut restrictions) = postfix(text)?;
+    filter_of(text, another, false)
+}
+
+fn filter_of(text: &str, another: bool, live: bool) -> Option<Value> {
+    let (text, mut restrictions) = postfix_of(text, live)?;
     let (text, other) = text
         .strip_prefix("other ")
         .map_or((text, another), |n| (n, true));
@@ -710,13 +722,13 @@ pub(crate) fn filter(text: &str, another: bool) -> Option<Value> {
 // available to look-back triggers, card filters or printed characteristics.
 pub(crate) fn live_filter(text: &str, another: bool) -> Option<Value> {
     let Some((prefix, rest)) = text.split_once(' ') else {
-        return filter(text, another);
+        return filter_of(text, another, true);
     };
     let state = prefix.strip_prefix("un").unwrap_or(prefix);
     if !matches!(state, "equipped" | "enchanted" | "modified") {
-        return filter(text, another);
+        return filter_of(text, another, true);
     }
-    let mut target = filter(rest, another)?;
+    let mut target = filter_of(rest, another, true)?;
     target.as_object_mut()?.remove("zones");
     let modifier = json!({"pred":"HAS_DESIGNATION","kind":state.to_ascii_uppercase()});
     let modifier = if prefix == state {

@@ -38,6 +38,7 @@ mod digital;
 mod extras;
 mod flow;
 mod forms;
+mod group_forms;
 mod library;
 mod library_forms;
 mod modal;
@@ -64,6 +65,8 @@ mod tests_event_a;
 mod tests_event_b;
 #[cfg(test)]
 mod tests_event_c;
+#[cfg(test)]
+mod tests_group_forms;
 #[cfg(test)]
 mod tests_library_forms;
 #[cfg(test)]

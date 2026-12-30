@@ -147,6 +147,9 @@ fn permanent_state(phrase: &str) -> Option<Value> {
         "equipped" | "enchanted" | "modified" => {
             json!({"pred":"HAS_DESIGNATION","kind":phrase.to_ascii_uppercase()})
         }
+        "renowned" => json!({"pred":"HAS_DESIGNATION","kind":"Renowned"}),
+        "monstrous" => json!({"pred":"HAS_DESIGNATION","kind":"Monstrous"}),
+        "suspected" => json!({"pred":"HAS_DESIGNATION","kind":"Suspected"}),
         "colorless" => json!({"pred":"IS_COLORLESS"}),
         "white" | "blue" | "black" | "red" | "green" => {
             json!({"pred":"HAS_COLOR","value":{"name":phrase}})
@@ -864,6 +867,15 @@ fn atom(test: Pair<'_, Rule>) -> Option<Value> {
             "~ is prepared" => json!({"pred":"HAS_DESIGNATION","kind":"prepared"}),
             "~ isn't prepared" => {
                 json!({"op":"NOT","condition":{"pred":"HAS_DESIGNATION","kind":"prepared"}})
+            }
+            "~ is renowned" | "~ is monstrous" | "~ is suspected" => {
+                permanent_state(text.strip_prefix("~ is ")?)?
+            }
+            "~ isn't renowned" | "~ isn't monstrous" | "~ isn't suspected" => {
+                json!({"op":"NOT","condition":permanent_state(text.strip_prefix("~ isn't ")?)?})
+            }
+            "~ is not renowned" | "~ is not monstrous" | "~ is not suspected" => {
+                json!({"op":"NOT","condition":permanent_state(text.strip_prefix("~ is not ")?)?})
             }
             "~ wasn't cast" => json!({"op":"NOT","condition":{"pred":"WAS_CAST"}}),
             "~ entered this turn" => json!({"pred":"ENTERED_THIS_TURN"}),
@@ -3256,6 +3268,12 @@ pub(super) fn immediate_subject(pair: &Pair<'_, Rule>) -> bool {
         || matches!(test.as_str(), "it was bargained" | "it was cast using teamwork")
         // The phase does not introduce another permanent for "it".
         || matches!(test.as_str(), "it's the first combat phase of the turn" | "it's your main phase")
+        || pair
+            .clone()
+            .into_inner()
+            .next()
+            .is_some_and(|p| p.as_rule() != Rule::phase)
+            && super::group_forms::names_no_object(test.as_str())
 }
 
 pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
@@ -3491,6 +3509,9 @@ pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
                     .or_else(|| text.strip_prefix("it is "))?
                 {
                     "not a token" => json!({"op":"NOT","condition":{"pred":"IS_TOKEN"}}),
+                    "not suspected" => {
+                        json!({"op":"NOT","condition":permanent_state("suspected")?})
+                    }
                     "on the battlefield" => on_battlefield()?,
                     phrase => permanent_state(phrase)?,
                 }

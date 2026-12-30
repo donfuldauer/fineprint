@@ -62,6 +62,8 @@ pub(super) fn second_reading(
     line = others(&line);
     line = unenchanted(&line);
     line = either_card(&line);
+    line = super::group_forms::plain_conditions(&line);
+    line = super::group_forms::reorder(&line);
     line = damage_rider(&line, &mut checks).unwrap_or(line);
     if line == text {
         return None;

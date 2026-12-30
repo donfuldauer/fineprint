@@ -3298,7 +3298,7 @@ pub(super) fn apply(
         } else {
             false
         };
-        if cond.as_str().contains(" had ") {
+        if cond.as_str().contains(" had ") && !cond.as_str().starts_with("you had ") {
             return None;
         }
         let implicit = cond.as_rule() == Rule::recent_guard && cond.as_str().starts_with("it ")
