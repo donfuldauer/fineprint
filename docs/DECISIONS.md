@@ -20232,3 +20232,21 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Decision:** "Destroy that. If it was a …, … instead" is read only if the alternative can stand for the earlier action. Otherwise the text stays unread.
 **Rationale:** the test looks back at an object that the first action already moved, so doing both, or the wrong one, would be a silent error.
 **Alternatives:** test before the first action (right for some texts only).
+
+## PR 526 — CI job limits
+
+**Decision:** the limits of five CI jobs grow: `test` from 90 to 150 minutes, `differential` from 75 to 120, `golden-native` and `c-demo` from 45 to 75, `cli-demo` from 35 to 60. What runs, the job names and the coverage floors stay as they are.
+
+**Rationale:** the engine has grown, so its optimised build takes about twice as long: in run 52746262420 `cli-demo (windows-latest)` took 21 minutes instead of 8 and `c-demo (windows-latest)` 23 instead of 11. `test (windows-latest)` took 69 of its 90 minutes before the new tests were added.
+
+**What depends on the value:** `scripts/pr-wait.sh ci` waits 110 minutes by default, and its caller re-arms it.
+
+**Alternatives:** splitting the engine crate or the test job (possible later; it changes more than a limit).
+
+## PR 526 — Dependency tests copy no ability bodies
+
+**Decision:** when a static ability asks whether its selector matches an object, the copy of the object holds only its keyword abilities (`without_bodies` in `layers/statics.rs`). No predicate reads any other ability of its subject.
+
+**Rationale:** nested grants give every object many large abilities, and each dependency test copied them all. The bounded worst case of #459 took 199 s in CI and now takes 6 s, with the same results.
+
+**Alternatives:** sharing the ability list by reference count (changes the type everywhere).

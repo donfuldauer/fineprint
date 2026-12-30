@@ -328,7 +328,7 @@ pub(crate) fn matches(
                 id,
                 offboard.map_or(Zone::Battlefield, |(zone, _)| zone),
                 record.owner,
-                ctx.candidate_view.characteristics.clone(),
+                without_bodies(&ctx.candidate_view.characteristics),
             );
             subject.controller = ctx.candidate_view.controller;
             subject.mana_value = ctx
@@ -349,6 +349,47 @@ pub(crate) fn matches(
             };
             eval_predicate_object(&env, &eval, p, &subject) == Ok(true)
         }
+    }
+}
+
+// Predicates read no ability of their subject but its keywords. Copying the others, which nested
+// grants make large, was most of the work of the dependency tests.
+fn without_bodies(from: &crate::objects::Characteristics) -> crate::objects::Characteristics {
+    use crate::objects::Characteristics;
+    let Characteristics {
+        names,
+        mana_cost,
+        color_indicator,
+        colors,
+        supertypes,
+        card_types,
+        subtypes,
+        rules_text,
+        abilities,
+        power,
+        toughness,
+        loyalty,
+        defense,
+        hand_modifier,
+        life_modifier,
+    } = from;
+    let keyword = |a: &&AbilityAST| matches!(a, AbilityAST::Keyword(_));
+    Characteristics {
+        names: names.clone(),
+        mana_cost: mana_cost.clone(),
+        color_indicator: *color_indicator,
+        colors: *colors,
+        supertypes: supertypes.clone(),
+        card_types: card_types.clone(),
+        subtypes: subtypes.clone(),
+        rules_text: rules_text.clone(),
+        abilities: abilities.iter().filter(keyword).cloned().collect(),
+        power: power.clone(),
+        toughness: toughness.clone(),
+        loyalty: *loyalty,
+        defense: *defense,
+        hand_modifier: *hand_modifier,
+        life_modifier: *life_modifier,
     }
 }
 

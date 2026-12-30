@@ -273,7 +273,7 @@ jobs:
     # Unoptimised suite runs took up to 56 minutes under coverage and 61 on Windows
     # (docs/DECISIONS.md "#414 — CI job limits"). target/ is not cached, so every run compiles
     # the dependencies and the workspace.
-    timeout-minutes: 90
+    timeout-minutes: 150
     # Overrides the workflow's line-tables-only for this job only (jobs that cache target/ would
     # rebuild it on every run: a cache saved under an existing key is not replaced). Debug info
     # was about 85 of the 115 MB of each of some 510 test binaries. Panic messages keep file and
@@ -470,7 +470,7 @@ jobs:
     name: differential (ubuntu-latest)
     needs: changes
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     # Test time is mostly engine CPU time, so build with opt-level 1 and no debug info; debug
     # assertions and overflow checks stay on. Set for the whole job so that the suite and both
     # scenario steps share one build (docs/DECISIONS.md "#430 — A faster differential job").
@@ -710,7 +710,7 @@ jobs:
     name: golden-native (${{ matrix.os }})
     needs: golden-corpus
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -959,7 +959,7 @@ jobs:
     name: cli-demo (${{ matrix.os }})
     needs: changes
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -979,7 +979,7 @@ jobs:
     name: c-demo (${{ matrix.os }})
     needs: changes
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
