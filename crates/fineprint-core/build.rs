@@ -25,9 +25,13 @@ fn main() -> io::Result<()> {
     let crates = Path::new("..");
     let mut all = Vec::new();
     for name in ["fineprint-base", "fineprint-dsl", "fineprint-core"] {
-        let sources = crates.join(name).join("src");
-        println!("cargo::rerun-if-changed={}", sources.display());
-        files(&sources, &mut all)?;
+        for part in ["src", "data"] {
+            let sources = crates.join(name).join(part);
+            if sources.is_dir() {
+                println!("cargo::rerun-if-changed={}", sources.display());
+                files(&sources, &mut all)?;
+            }
+        }
     }
     all.sort();
     // FNV-1a, 128 bits: it has to tell versions apart, not to resist an attacker.

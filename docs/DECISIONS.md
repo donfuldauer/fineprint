@@ -20274,3 +20274,33 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** the tokenizer splits a line into tokens without losing its spaces, so this tells the lines without a new field in every definition and a new hash for every card.
 
 **Alternatives:** store the line starts in the definition (changes every definition hash).
+
+## Readings — Definitions of single lines beside the parser
+
+**Decision:** a client can keep a file of readings, one per unread line, which the database build uses after the grammar. The key holds the hash of the printed line. A card whose last unread line has a reading counts as `AUTO_PARSED`; it never becomes `VERIFIED` that way.
+
+**Rationale:** nearly every line that the grammar doesn't read is printed on one card only, so a grammar rule for it would help nobody else. Reading at build time keeps matches deterministic (R3), and the file stays with the client because it is card data (R5). The hash makes an erratum turn the line unread again instead of wrong.
+
+**What it can't do:** the smoke test shows that a reading resolves, not that it means what the card says. Whoever writes one has to compare the two.
+
+**Alternatives:** full overrides (they replace what the parser reads well and go stale with any change of the card); more grammar rules (kept for sentences that several cards share).
+
+## Life lost through damage — The order of several changes
+
+**Decision:** damage to a player asks for the changed loss of life when it is dealt, without a question: the multiplications first, then the additions, then a fixed amount.
+
+**Rationale:** CR 616.1 lets the affected player choose the order. Multiplying before adding gives the smallest loss, and there is no reason to choose another order. A direct loss of life still asks through the replacement bus.
+
+**Alternatives:** a separate event of lost life after each damage event (it would be simultaneous with the other results of the damage only with further bookkeeping, and every trigger on lost life would see two events).
+
+## Multiplied mana — The order beside other changes
+
+**Decision:** `MULTIPLY_OUTPUT` applies after every other change of what a permanent produces, and one production never exceeds a fixed number of mana.
+
+**Rationale:** the player who taps the permanent chooses the order and prefers this one (CR 616.1). The cap bounds what an untrusted definition can allocate (R12).
+
+## Spell lines — "That creature" in a later line
+
+**Decision:** the parser reads such a line together with the line before it and keeps what the later line adds. The first line keeps its own reading, both share the target numbers, and nothing is kept if the first line would read differently.
+
+**Rationale:** CR 608.2c. The lines of a spell are one set of instructions, followed in order.

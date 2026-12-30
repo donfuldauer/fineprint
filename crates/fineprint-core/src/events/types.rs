@@ -785,8 +785,8 @@ impl EventBatch {
 /// Canonical tags: `ZoneChange` 0 then old id, new id, from zone, to zone (each zone a
 /// zone-kind tag and `Option` owner); `TokenCreated` 1 then the object id; `CountersRemoved` 2
 /// then the amount; `Attached` 3 then the timestamp; `TurnBegan` 4 then the turn number;
-/// `Applied` 5. `DamageWithoutLifeLoss` is encoded as `Applied`: the encoded history and life
-/// totals already hold the difference.
+/// `Applied` 5. `DamageWithoutLifeLoss` and `DamageWithLifeLoss` are encoded as `Applied`: the
+/// encoded history and life totals already hold the difference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// A zone change or draw: the old and new ids and both zones (CR 400.7). `old == new` for a
@@ -818,6 +818,11 @@ pub enum Outcome {
     /// Damage was dealt to a player who lost no life: the source has infect (CR 120.3b) or the
     /// player can't lose life (CR 101.2).
     DamageWithoutLifeLoss,
+    /// Damage was dealt to a player who lost another amount of life than that (CR 614.1a).
+    DamageWithLifeLoss {
+        /// The life that the player lost.
+        lost: i64,
+    },
 }
 
 impl crate::rename::Rename for Outcome {
@@ -829,6 +834,7 @@ impl crate::rename::Rename for Outcome {
             Self::CountersRemoved { removed: _ }
             | Self::TurnBegan { turn: _ }
             | Self::Applied
+            | Self::DamageWithLifeLoss { lost: _ }
             | Self::DamageWithoutLifeLoss => (),
         }
     }
@@ -861,7 +867,9 @@ impl CanonicalEncode for Outcome {
                 put_variant(out, 4);
                 turn.encode_canonical(out);
             }
-            Outcome::Applied | Outcome::DamageWithoutLifeLoss => put_variant(out, 5),
+            Outcome::Applied
+            | Outcome::DamageWithoutLifeLoss
+            | Outcome::DamageWithLifeLoss { .. } => put_variant(out, 5),
         }
     }
 }

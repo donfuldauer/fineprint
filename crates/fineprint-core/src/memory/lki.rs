@@ -30,6 +30,11 @@ pub trait CharacteristicsProvider {
     fn prohibits_life_change(&self, _player: PlayerId, _delta: i64) -> bool {
         false
     }
+    /// The life that `amount` damage costs `player` (CR 120.3a, 614.1a). Default: `amount`.
+    fn loss_from_damage(&self, player: PlayerId, amount: i64) -> i64 {
+        let _ = player;
+        amount
+    }
     /// The fully evaluated characteristics of `id` as of now (CR 608.2h); `None` means unknown.
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics>;
 

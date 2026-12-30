@@ -82,6 +82,8 @@ mod tests_readings;
 #[cfg(test)]
 mod tests_regained;
 #[cfg(test)]
+mod tests_shared_forms;
+#[cfg(test)]
 mod tests_trigger_forms;
 mod tokens;
 #[path = "triggers.rs"]

@@ -184,17 +184,17 @@ fn req_act_001_land_played_while_an_ability_resolves() {
 #[test]
 fn req_layer_003_player_with_protection_from_everything() {
     let (mut w, source) = main_phase();
-    set(
+    run(
         &mut w,
         source,
-        json!([{"kind":"STATIC","abilityId":"test.ward","effects":[
+        json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_YOUR_NEXT_TURN"},"effects":[
             {"type":"RULE","kind":"TARGETING_RULE","keyword":"PROTECTION","sources":"ANY",
                 "target_player":{"ref":"CONTROLLER"}},
             {"type":"RULE","kind":"SBA_RULE","rule":"PROTECTION","player":{"ref":"CONTROLLER"}},
             {"type":"RULE","kind":"DAMAGE_RULE","ability":{"kind":"REPLACEMENT",
                 "abilityId":"test.shield",
                 "match":{"affected":{"ref":"CONTROLLER"},"event":"DAMAGE_DEALT"},
-                "replaceWith":[{"op":"PREVENT"}]}}]}]),
+                "replaceWith":[{"op":"PREVENT"}]}}]}),
     );
     w.rebuild_statics().unwrap();
     w.refresh_rules().unwrap();
@@ -482,4 +482,56 @@ fn req_cast_004_mana_for_nothing() {
     w.activate_mana_ability(P1, source, "test.free").unwrap();
     assert_eq!(w.mana_pool(P1).len(), before + 1);
     assert!(w.activate_mana_ability(P1, source, "test.free").is_err());
+}
+
+/// REQ-EVENT-002. CR 603.7c, 608.2h. A delayed ability of a spell knows what the spell noted, although
+/// the spell has left the stack since.
+#[test]
+fn req_event_002_delayed_ability_reads_what_its_spell_noted() {
+    use crate::resolve::{EntryKind, StackEntry};
+    let (mut w, _) = main_phase();
+    let card = w.zones.contents(ZoneId::Hand(P1))[0];
+    let id = w
+        .zones
+        .move_object(&mut w.ids, card, MoveRequest::new(ZoneKind::Stack))
+        .unwrap()
+        .new;
+    let steps = [
+        json!({"op":"REMEMBER","key":"amount","into":"MEMORY","value":{"LITERAL":3}}),
+        json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":true,
+            "trigger":{"mode":"PHASE_STEP","step":"MAIN","whose":{"ref":"CONTROLLER"}},
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},
+                "amount":{"MEMORY":"amount"}}]}),
+    ];
+    w.play.stack.push(StackEntry {
+        id,
+        source: Some(id),
+        owner: P1,
+        controller: P1,
+        kind: EntryKind::Spell(super::resolve::spell_facts(w.face(id).unwrap())),
+        targets: vec![],
+        instructions: vec![],
+        has_intervening_if: false,
+    });
+    let script = super::resolve::Script {
+        effect: steps.map(op).to_vec(),
+        ..Default::default()
+    };
+    w.bind(id, script, &[]).unwrap();
+    let mut session = ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| {
+        w.resolve_host_top(c)?;
+        w.phase_triggers(StepId::PostcombatMain);
+        assert_eq!(w.place_triggers(&[P1, P2], c)?.stacked.len(), 1);
+        w.resolve_host_top(c)
+    })
+    .unwrap();
+    while let Some(request) = session.pending().cloned() {
+        session
+            .submit(request.request_id, request.default_on_timeout)
+            .unwrap();
+    }
+    let Status::Done { state, .. } = session.status() else {
+        panic!("resolved");
+    };
+    assert_eq!(state.game.player(P1).unwrap().life(), 23);
 }

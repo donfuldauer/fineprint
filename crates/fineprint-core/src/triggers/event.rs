@@ -473,9 +473,13 @@ fn own_trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Tr
                 DamageTarget::Player(p)
                     if *amount > 0 && executed.outcome != Outcome::DamageWithoutLifeLoss =>
                 {
+                    let lost = match executed.outcome {
+                        Outcome::DamageWithLifeLoss { lost } => lost,
+                        _ => *amount,
+                    };
                     TriggerEvent::new(vec![EventKind::LifeLost])
                         .with_player(*p)
-                        .with_int("amount", *amount)
+                        .with_int("amount", lost)
                         .with_object(*source, *source)
                         .with_field("recipient", recipient)
                 }
