@@ -3269,6 +3269,7 @@ pub(super) fn apply(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<()> {
             json!({"mode":"STATE","state":condition(pattern.into_inner().next()?)?})
         }
         Rule::variant_event => variant_event(pattern.as_str(), envelope)?,
+        Rule::form_cast_list | Rule::form_attacked => super::trigger_forms::event(pattern)?,
         Rule::event => event(pattern)?,
         Rule::zone_event => zone_event(pattern, envelope)?,
         Rule::forced_discard => {
@@ -4350,7 +4351,10 @@ pub(super) fn finish(envelope: &mut Value, text: &str) -> Option<()> {
             }
         }
         if kind != "DAMAGE_DEALT"
-            && (body.contains("that damage from your hand")
+            && (body.contains("where x is that damage")
+                || body.contains("equal to that damage")
+                || body.contains("the amount of damage ")
+                || body.contains("that damage from your hand")
                 || body.contains("mana value equal to that damage"))
         {
             return None;

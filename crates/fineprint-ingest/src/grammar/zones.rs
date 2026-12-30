@@ -1376,6 +1376,9 @@ impl Targets {
         if !grave_subject
             && !own_target
             && (rule == Rule::bounce && text.ends_with(" to your hand")
+                    // CR 400.3. A card that just left the battlefield goes to its owner's
+                    // hand whoever the sentence calls "your".
+                    && !((self.departure || self.event_dies) && matches!(object, "it" | "~"))
                 || rule == Rule::move_library
                     && first.as_rule() != Rule::yard_target
                     && text.ends_with(" of your library"))

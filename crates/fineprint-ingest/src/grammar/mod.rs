@@ -58,9 +58,12 @@ mod tests_event_b;
 mod tests_event_c;
 #[cfg(test)]
 mod tests_regained;
+#[cfg(test)]
+mod tests_trigger_forms;
 mod tokens;
 #[path = "triggers.rs"]
 mod trigger;
+mod trigger_forms;
 mod zones;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.

@@ -35,7 +35,7 @@ value_of = _{ offset_value | base_value | rounded_value }
 offset_value = { number ~ " plus " ~ base_value }
 spell_payment = { ("the amount of mana spent to cast " | "the number of colors of mana spent to cast ") ~ "that spell" | "the number of colors that spell is" | "the number of that spell's colors" }
 trial_result = { ("the result" | "that result") ~ ((" minus " | " plus ") ~ number)? }
-event_life_amount = { "the amount of life you " ~ ("gained" | "lost") ~ !" this turn" }
+event_life_amount = { "that damage" | "the amount of damage " ~ ("it" | "~") ~ " dealt to that player" | "the amount of life you " ~ ("gained" | "lost") ~ !" this turn" }
 base_value = _{ speed_amount | trial_result | event_life_amount | spell_payment | relative_value | intensity_value | paid_object_value | object_value | power_aggregate | turn_value | stat_value }
 // CR 608.2h. The player whose characteristics are counted can be
 // different from the one performing the action.

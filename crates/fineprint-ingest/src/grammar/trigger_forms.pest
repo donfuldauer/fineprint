@@ -1,0 +1,18 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// Further trigger events and counted groups (trigger_forms.rs).
+
+// CR 603.2. Events whose wording the general trigger shapes don't cover.
+form_head = _{ form_cast_list | form_attacked }
+form_caster = { "you" | "an opponent" | "a player" }
+form_kind = @{ !("or " | "spell") ~ ASCII_ALPHA+ }
+// A list of alternatives of one quality: any one of them is enough.
+form_cast_list = { when_word ~ form_caster ~ " cast" ~ "s"? ~ (" a " | " an ") ~ form_kind ~ ", " ~ (form_kind ~ ", ")* ~ "or " ~ form_kind ~ " spell" }
+form_attacked = { "whenever enchanted player is attacked" }
+
+// Groups that "for each" counts.
+form_counted = _{ form_other_attackers | form_marked }
+form_other_attackers = { "other attacking " ~ (types | qualified) ~ controller? }
+form_marked = { qualified ~ " you control with a " ~ kind ~ " counter on it" }

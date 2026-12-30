@@ -23,7 +23,8 @@ pub(super) fn per(value: Value, scale: Option<Pair<'_, Rule>>) -> Option<Value> 
         return Some(value);
     };
     let group = scale.into_inner().next()?;
-    if group.as_str().ends_with(" it") {
+    // "... you control with a counter on it" names each counted permanent, not an earlier object.
+    if group.as_str().ends_with(" it") && !group.as_str().contains(" you control with a ") {
         return None;
     }
     let name = if group.as_rule() == Rule::token_opponent {

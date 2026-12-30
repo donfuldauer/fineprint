@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 source_damage = { when_word ~ "a source" ~ (" you control" | " an opponent controls")? ~ " other than ~"? ~ " deals " ~ (number ~ " or more ")? ~ ("combat " | "noncombat ")? ~ "damage" ~ (" to " ~ ("a player" | "an opponent" | "you" | "~" | "a creature"))? }
-trigger = { (state_trigger | source_damage | variant_event | zone_event | forced_discard | passive_activation | player_event | event | phase | counter_event) ~ trigger_timing? ~ trigger_source_check? ~ trigger_zone? ~ ", " ~ intervening? }
+trigger = { (form_head | state_trigger | source_damage | variant_event | zone_event | forced_discard | passive_activation | player_event | event | phase | counter_event) ~ trigger_timing? ~ trigger_source_check? ~ trigger_zone? ~ ", " ~ intervening? }
 // CR 603.2, 614.12. These refer to the spell on the stack. Do
 // not put counters on the spell or wait for a permanent to enter.
 cast_entry = { ("that creature" | "it") ~ " enters" ~ " the battlefield"? ~ (" tapped" ~ (" and"? ~ cast_marks)? | cast_marks) }

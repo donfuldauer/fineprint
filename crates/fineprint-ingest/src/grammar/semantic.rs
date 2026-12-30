@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/clauses.pest"]
 #[grammar = "grammar/compound.pest"]
 #[grammar = "grammar/extras.pest"]
+#[grammar = "grammar/trigger_forms.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -1069,6 +1070,9 @@ pub(super) fn compile(
     text: &str,
     printed: (Option<&str>, Option<&str>),
 ) -> Option<AbilityAST> {
+    if !super::trigger_forms::permits(text) {
+        return None;
+    }
     if anchor.is_none() && matches!(text, "double team" | "double team.") {
         return super::digital::double_team(id, span);
     }
