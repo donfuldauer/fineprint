@@ -510,7 +510,10 @@ impl InterpEnv for World {
         self.interp_env().defending_player(id)
     }
     fn memory(&self, id: ObjectId) -> Option<&Memory> {
-        self.memories.get(id)
+        // CR 608.2h. What an object noted before it left is last known information.
+        self.memories
+            .get(id)
+            .or_else(|| self.lki.get(id).map(crate::memory::LkiRecord::memory))
     }
     fn spells_cast_this_turn(&self) -> Vec<(PlayerId, ObjectView)> {
         self.interp_env().spells_cast_this_turn()
