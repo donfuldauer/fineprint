@@ -12,6 +12,7 @@ use super::{
     semantic::{Core, Rule, Targets, quantity},
     trigger,
 };
+use fineprint_dsl::vocab::RulesVocabulary;
 use pest::{Parser, iterators::Pair};
 use serde_json::{Value, json};
 
@@ -426,5 +427,325 @@ pub(super) fn plain_conditions(text: &str) -> String {
     for (printed, read) in WORDS {
         line = line.replace(printed, read);
     }
-    line
+    named_actor(&line).unwrap_or(line)
+}
+
+/// "If that player [test], they lose 2 life": the test names the one player that "they" is.
+fn named_actor(line: &str) -> Option<String> {
+    let line = &line
+        .split_once(". if they don't, they ")
+        .filter(|(offer, _)| {
+            offer.contains("that player may ") || offer.contains("target opponent may ")
+        })
+        .map_or_else(
+            || line.to_owned(),
+            |(offer, rest)| format!("{offer}. if that player doesn't, they {rest}"),
+        );
+    let (before, rest) = line.split_once("if that player ")?;
+    let (test, action) = rest.split_once(", they ")?;
+    let (verb, tail) = action.split_once(' ')?;
+    let other = ["player", "opponent", "creature", "they", "."];
+    if other
+        .iter()
+        .any(|word| test.replace("each other player", "").contains(word))
+        || tail.contains(", they ")
+        || !matches!(
+            verb,
+            "lose"
+                | "gain"
+                | "draw"
+                | "discard"
+                | "sacrifice"
+                | "mill"
+                | "create"
+                | "exile"
+                | "return"
+                | "get"
+        )
+    {
+        return None;
+    }
+    Some(format!(
+        "{before}if that player {test}, that player {verb}s {tail}"
+    ))
+}
+
+/// CR 115.4, 109.5. The player that a target which may be a player or a permanent stands for.
+impl Targets {
+    /// "That player or that luminary's controller", or `None` unless the one target before it can
+    /// be either of them.
+    pub(super) fn either_holder(&self, text: &str) -> Option<Value> {
+        self.require_anchor(false)?;
+        let slot = self.slots.last()?;
+        let class = if text.contains("luminary") {
+            "\"Luminary\""
+        } else {
+            "IS_PERMANENT"
+        };
+        let any = slot["selector"].to_string();
+        // Any target can be a creature as well. Its wording says "that permanent".
+        if slot["selector"]["op"] != "OR"
+            || !any.contains("IS_PLAYER")
+            || !any.contains(class)
+            || class != "IS_PERMANENT" && any.contains("IS_CREATURE")
+        {
+            return None;
+        }
+        Some(json!({"ref":"CONTROLLER_OF","of":{"ref":"TARGET","slot":slot["slot"]}}))
+    }
+
+    /// CR 120.2b. "Target player or luminary and each creature [of the same player]".
+    pub(super) fn struck_with_group(&mut self, part: Pair<'_, Rule>) -> Option<Value> {
+        let text = part.as_str();
+        let main = part.into_inner().next()?.as_str();
+        let group = text.strip_prefix(main)?.strip_prefix(" and each ")?;
+        let first = self.reference(main)?;
+        let group = if group.contains(" or that ") {
+            self.controlled_group(group, None)?
+        } else {
+            let (holder, player) = match main {
+                "target player" => (" that player controls", first.clone()),
+                "target opponent" if group.contains(" that opponent ") => {
+                    (" that opponent controls", first.clone())
+                }
+                "target opponent" => (" that player controls", first.clone()),
+                "target creature" => (
+                    " its controller controls",
+                    json!({"ref":"CONTROLLER_OF","of":first}),
+                ),
+                _ => return None,
+            };
+            let (kind, quality) = group.split_once(holder)?;
+            let mut held = super::selection::live_filter(&format!("{kind}{quality}"), false)?;
+            held.as_object_mut()?.remove("zones");
+            json!({"op":"AND","conditions":[held,{"pred":"CONTROLLED_BY","player":player}]})
+        };
+        let mut group = group;
+        group.as_object_mut()?.remove("zones");
+        let mut same = first;
+        same["pred"] = json!("SAME_AS");
+        Some(json!({"op":"OR","conditions":[same,group]}))
+    }
+}
+
+/// CR 608.2d. Offers to other players.
+impl Targets {
+    /// The number of a "deal N damage" or "draw N cards" offer.
+    fn bid_amount(part: &Pair<'_, Rule>) -> Option<Value> {
+        match part
+            .clone()
+            .into_inner()
+            .find(|p| p.as_rule() == Rule::number)
+        {
+            Some(n) => {
+                let n = super::semantic::quantity(n.as_str())?;
+                Some(json!({"LITERAL":n}))
+            }
+            None => part
+                .as_str()
+                .ends_with("a card")
+                .then(|| json!({"LITERAL":1})),
+        }
+    }
+
+    /// The offer itself: `player` may let `action` happen. MEMORY `key` counts the acceptances.
+    fn bid_steps(key: &str, player: &Value, group: bool, action: Value) -> Vec<Value> {
+        let remember =
+            |n: u64| json!({"op":"REMEMBER","key":key,"into":"MEMORY","value":{"LITERAL":n}});
+        let mut offer = json!({"op":"MAY","player":player,"body":[action,remember(1)]});
+        // CR 101.4. Every player answers in turn order before anything happens.
+        if group {
+            offer["bind"] = json!("$bidders");
+        }
+        vec![remember(0), offer]
+    }
+
+    /// "[A player] may have ~ deal N damage to them. If they don't, [effect]".
+    pub(super) fn bid(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
+        let key = format!("clause.bid.{}", pair.as_span().start());
+        let mut parts = pair.into_inner();
+        let who = parts.next()?.as_str();
+        let offer = parts.next()?;
+        let outcome = parts.next()?;
+        let then = parts.next()?;
+        let answer = outcome.as_str();
+        let group = matches!(who, "any player" | "any opponent");
+        let nobody = answer.starts_with("if no ");
+        // "If no one does" and "if a player does" belong to an offer to several players.
+        if group != (nobody || answer.starts_with("if a player "))
+            || (nobody || answer.starts_with("if a player ")) && !answer.ends_with(" does, ")
+        {
+            return None;
+        }
+        let taken = !nobody && (answer.ends_with(" does, ") || answer.ends_with(" do, "));
+        let player = match who {
+            "any player" => json!({"players":"ALL_PLAYERS"}),
+            "any opponent" => json!({"ref":"EACH_OPPONENT"}),
+            _ => self.reference(who)?,
+        };
+        if group && offer.as_rule() != Rule::bid_burn {
+            return None;
+        }
+        // The rest of the sentence speaks of the player who was asked.
+        if who.starts_with("target ") {
+            self.recent_player = usize::try_from(player["slot"].as_u64()?).ok();
+        }
+        if offer.as_rule() == Rule::player_fee {
+            // CR 118.12a. An action that the player takes themselves is paid like a cost.
+            let cost = self.resolution_costs(offer)?;
+            let body = self.sequence(vocab, then)?;
+            let mut step = json!({"op":"UNLESS","payer":player,"cost":cost,"body":[]});
+            step[if taken { "ifPaid" } else { "body" }] = Value::Array(body);
+            return Some(vec![step]);
+        }
+        let amount = Self::bid_amount(&offer)?;
+        let action = if offer.as_rule() == Rule::bid_burn {
+            let source = if offer.as_str().starts_with("have it ") {
+                self.singular_source("it")?
+            } else {
+                json!({"ref":"SELF"})
+            };
+            let struck = if group {
+                json!({"ref":"BOUND","var":"$bidders"})
+            } else {
+                player.clone()
+            };
+            json!({"op":"DEAL_DAMAGE","source":source,"recipients":struck,"amount":amount})
+        } else {
+            json!({"op":"DRAW","player":me(),"count":amount})
+        };
+        let mut steps = Self::bid_steps(&key, &player, group, action);
+        let body = self.sequence(vocab, then)?;
+        steps.push(json!({"op":"IF","then":body,"cond":
+            trigger::compare(json!({"MEMORY":key}), if taken { "one or more" } else { "no" })?}));
+        Some(steps)
+    }
+
+    /// "[Effect] unless [a player] has ~ deal N damage to them".
+    pub(super) fn bid_unless(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
+        let key = format!("clause.bid.{}", pair.as_span().start());
+        let first = self.slots.len();
+        let mut parts = pair.clone().into_inner();
+        let body = self.sequence(vocab, parts.next()?)?;
+        let [step] = body.as_slice() else {
+            return None;
+        };
+        let who = parts.next()?.as_str();
+        let single = |object: &Value| {
+            object["ref"] == "TARGET"
+                && self.slots.len() == first + 1
+                && self.slots[first]["max"] == 1
+                && self.slots[first]["min"] == 1
+        };
+        let player = match who {
+            // CR 608.2h. The controller of the one object that the effect would act on.
+            "its controller" | "that creature's controller" => {
+                let object = if step["op"] == "DEAL_DAMAGE" {
+                    &step["recipients"]
+                } else {
+                    &step["objects"]
+                };
+                if !single(object)
+                    || self.slots[first]["selector"]
+                        .to_string()
+                        .contains("IS_PLAYER")
+                    || who.starts_with("that ")
+                        && !self.slots[first]["selector"]
+                            .to_string()
+                            .contains("IS_CREATURE")
+                {
+                    return None;
+                }
+                json!({"ref":"CONTROLLER_OF","of":object})
+            }
+            "that player" => {
+                let player = &step["player"];
+                if !(single(player) || player["ref"] == "THAT_PLAYER") {
+                    return None;
+                }
+                player.clone()
+            }
+            _ => self.reference(who)?,
+        };
+        let strike = parts.next();
+        let amount = Self::bid_amount(
+            strike
+                .as_ref()
+                .filter(|p| p.as_rule() == Rule::bid_strike)
+                .unwrap_or(&pair),
+        )?;
+        let action = match strike {
+            Some(blow) if blow.as_rule() == Rule::bid_strike => {
+                let source = if blow.as_str().starts_with("it ") {
+                    self.singular_source("it")?
+                } else {
+                    json!({"ref":"SELF"})
+                };
+                json!({"op":"DEAL_DAMAGE","source":source,"recipients":player,"amount":amount})
+            }
+            _ => json!({"op":"DRAW","player":me(),"count":amount}),
+        };
+        let mut steps = Self::bid_steps(&key, &player, false, action);
+        steps.push(json!({"op":"IF","then":body,"cond":
+            trigger::compare(json!({"MEMORY":key}), "no")?}));
+        Some(steps)
+    }
+}
+
+/// CR 301.5, 303.4. Attachments.
+impl Targets {
+    /// "All Equipment attached to that creature", and "target creature and all Auras attached to
+    /// it", which are one group that is moved or destroyed at the same time.
+    pub(super) fn attached(&mut self, target: &str) -> Option<Value> {
+        let main = target
+            .starts_with("target ")
+            .then(|| {
+                target
+                    .split_once(" and all ")
+                    .or_else(|| target.split_once(" and each "))
+            })
+            .flatten();
+        let rest = match main {
+            Some((_, rest)) => rest,
+            None => target
+                .strip_prefix("all ")
+                .or_else(|| target.strip_prefix("each "))?,
+        };
+        let (kinds, host) = rest.rsplit_once(" attached to ")?;
+        let mut group = super::selection::live_filter(
+            &kinds.replace(" and/or ", " or ").replace(" and ", " or "),
+            false,
+        )?;
+        if group["zones"] != json!(["BATTLEFIELD"]) {
+            return None;
+        }
+        group.as_object_mut()?.remove("zones");
+        let on =
+            |to: &Value| json!({"op":"AND","conditions":[group,{"pred":"ATTACHED_TO","to":to}]});
+        let Some((main, _)) = main else {
+            let host = self.singular_source(host)?;
+            let mut all = on(&host);
+            all["zones"] = json!(["BATTLEFIELD"]);
+            return Some(all);
+        };
+        let creature = main.contains("creature");
+        if !(host == "it" || host == "that permanent" || host == "that creature" && creature) {
+            return None;
+        }
+        let first = self.singular_source(main)?;
+        if first["ref"] != "TARGET" {
+            return None;
+        }
+        let mut same = first.clone();
+        same["pred"] = json!("SAME_AS");
+        Some(json!({"zones":["BATTLEFIELD"],"op":"OR","conditions":[same,on(&first)]}))
+    }
 }

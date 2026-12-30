@@ -1178,7 +1178,7 @@ impl Targets {
         Some(op)
     }
 
-    fn resolution_costs(&self, payment: Pair<'_, Rule>) -> Option<Vec<Value>> {
+    pub(super) fn resolution_costs(&self, payment: Pair<'_, Rule>) -> Option<Vec<Value>> {
         payment
             .into_inner()
             .map(|p| {

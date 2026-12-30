@@ -499,6 +499,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
             fixed(value).then_some(Layer::L7d)
         }
         PredicateAST::SameAs { .. }
+        | PredicateAST::AttachedTo { .. }
         | PredicateAST::Blocks { .. }
         | PredicateAST::BlockedBy { .. }
         | PredicateAST::AttackingPlayer { .. }

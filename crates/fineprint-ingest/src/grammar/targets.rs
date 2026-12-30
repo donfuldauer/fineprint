@@ -1227,6 +1227,14 @@ impl Targets {
             return Some(json!({"zones":["BATTLEFIELD"],"op":"OR","conditions":[same,
                 {"op":"AND","conditions":requirements}]}));
         }
+        if target.contains(" attached to ")
+            && let Some(group) = self.attached(target)
+        {
+            return Some(group);
+        }
+        if target.starts_with("that player or ") {
+            return self.either_holder(target);
+        }
         let (mut min, mut max) = (1, 1);
         // One declared target plus a resolution-time group. Keep the
         // named object even when it has no colors, types or names.
@@ -1441,6 +1449,7 @@ impl Targets {
                         || group.contains(" target opponent controls")
                         || group.contains(" that player controls")
                         || group.contains(" that opponent controls")
+                        || group.contains(" that player or that ")
                     {
                         return self.controlled_group(group, None);
                     }

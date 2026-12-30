@@ -109,8 +109,9 @@ event_object_test = { (("it's " | "it is ") ~ ("not a token" | "on the battlefie
 event_turn_test = { "it's not their turn" | "it isn't their turn" | "it's their turn" }
 event_player_test = { ("defending player " | "that player " | "that opponent ") ~ (
     ("controls " ~ ("no " | "a " | "an ") ~ trigger_kind ~ quality?)
+    | "didn't cast a " ~ (spell_kind ~ " ")? ~ "spell this turn"
     | "controls more lands than you" | "controls more creatures than you" | "has more cards in hand than you"
-    | ("has " ~ (comparison | "no") ~ (" life" | " card" ~ "s"? ~ (" in hand" | " in their hand" | " in their graveyard" | " in their library"))) | "is poisoned"
+    | ("has " ~ ("one or fewer" | comparison | "no") ~ (" life" | " card" ~ "s"? ~ (" in hand" | " in their hand" | " in their graveyard" | " in their library"))) | "is poisoned"
 ) }
 tribute_test = { "tribute was paid" | "tribute wasn't paid" }
 spent_symbols = @{ ("{" ~ ("w" | "u" | "b" | "r" | "g" | "c") ~ "}"){1,32} }

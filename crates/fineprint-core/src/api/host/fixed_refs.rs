@@ -132,6 +132,7 @@ impl Fixing<'_> {
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player } => self.players(player),
             PredicateAST::SameAs { reference }
+            | PredicateAST::AttachedTo { to: reference }
             | PredicateAST::Shares {
                 with: reference, ..
             } => self.reference(reference),

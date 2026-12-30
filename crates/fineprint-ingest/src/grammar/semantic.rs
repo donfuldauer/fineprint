@@ -1388,6 +1388,8 @@ impl Targets {
                 }
                 Rule::sacrifice_link => effect.push(self.sacrifice_link(vocab, pair)?),
                 Rule::chain_copy => effect.extend(self.chain_copy(vocab, pair)?),
+                Rule::bid => effect.extend(self.bid(vocab, pair)?),
+                Rule::bid_unless => effect.extend(self.bid_unless(vocab, pair)?),
                 Rule::first_offer => effect.push(self.first_offer(vocab, pair)?),
                 Rule::player_offer => effect.push(self.player_offer(vocab, pair)?),
                 Rule::optional

@@ -3187,6 +3187,13 @@ pub(super) fn player_subject_condition(
                 "lhs":{"COUNT":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[selection::permanent(kind)?,selection::controlled(player)]}},
                 "rhs":{"COUNT":selection::filter(&format!("{kind} you control"),false)?}})
         }
+        _ if test.starts_with("didn't cast a ") => {
+            let mut spells = json!({"player":{"ref":player}});
+            if let Some(kind) = clause.into_inner().next() {
+                spells["where"] = selection::typed_card(kind.as_str())?;
+            }
+            compare(json!({"HISTORY":{"SPELLS_CAST_THIS_TURN":spells}}), "no")?
+        }
         _ if test.starts_with("has ") => {
             let attr = match test.split_whitespace().next_back()? {
                 "life" => "LIFE",
@@ -3197,7 +3204,11 @@ pub(super) fn player_subject_condition(
             };
             compare(
                 json!({"PLAYER_ATTR":{"ref":player,"attr":attr}}),
-                clause.into_inner().next().map_or("no", |p| p.as_str()),
+                if test.starts_with("has one or fewer ") {
+                    "1 or fewer"
+                } else {
+                    clause.into_inner().next().map_or("no", |p| p.as_str())
+                },
             )?
         }
         _ => {

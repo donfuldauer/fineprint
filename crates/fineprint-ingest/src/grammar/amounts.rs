@@ -442,6 +442,9 @@ impl Targets {
                 {"op":"OR","conditions":[{"pred":"IS_PLAYER"},{"pred":"HAS_CARD_TYPE","value":{"name":"Luminary"}}]}
             ]}));
         }
+        if part.as_rule() == Rule::struck_with_group {
+            return self.struck_with_group(part);
+        }
         if part.as_rule() == Rule::damage_many {
             let mut fields = part.into_inner();
             return self.counted_targets(fields.next()?, fields.next(), None);
@@ -568,6 +571,7 @@ impl Targets {
                 | Rule::damage_union
                 | Rule::damage_related
                 | Rule::damage_with_controller
+                | Rule::struck_with_group
                 | Rule::damage_many
                 | Rule::self_damage
         ) {
@@ -670,6 +674,11 @@ impl Targets {
                                     return None;
                                 }
                                 json!({"ref":"CONTROLLER_OF","of":recipients})
+                            }
+                            _ if part.as_rule() == Rule::damage_related
+                                && part.as_str().contains(" or that ") =>
+                            {
+                                self.recipient(part)?
                             }
                             _ if part.as_rule() == Rule::damage_related => {
                                 if !matches!(to, "target player" | "target opponent")

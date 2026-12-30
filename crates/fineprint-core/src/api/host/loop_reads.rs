@@ -674,6 +674,7 @@ impl Reads<'_> {
             PredicateAST::Blocks { reference }
             | PredicateAST::BlockedBy { reference }
             | PredicateAST::SameAs { reference }
+            | PredicateAST::AttachedTo { to: reference }
             | PredicateAST::Shares {
                 with: reference, ..
             } => self.reference(reference),

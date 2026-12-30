@@ -36,3 +36,28 @@ wide_relative = { (" that's " | " that are " | " that is ") ~ wide_property ~ ((
 wide_property = { "one or more colors" | "attacking" | "blocking" | "tapped" | "untapped" | "enchanted" | "equipped" | "modified" | "legendary" | "multicolored" | color | ("a " | "an ")? ~ !(("attacking" | "blocking" | "blocked" | "the" | "both") ~ !ASCII_ALPHA) ~ qualified }
 wide_either = { " with power or toughness " ~ number ~ (" or less" | " or greater") }
 wide_peak = { " with the " ~ ("greatest " | "least ") ~ quality_term ~ " among " ~ ("other "? ~ qualified) ~ (" on the battlefield" | " you control" | " your opponents control") }
+
+// CR 115.4. One target that is a player or a permanent names one player in both cases.
+either_holder = { "that player or that luminary's controller" | "that player or that permanent's controller" }
+// The target and every permanent of the same player are dealt damage at the same time.
+struck_with_group = { struck_first ~ " and each " ~ (types | qualified) ~ (" " ~ either_holder ~ " controls" | " that player controls" | " that opponent controls" | " its controller controls") ~ quality? }
+struck_first = { "target player or luminary" | "target opponent or luminary" | "any target" | "target player" | "target opponent" | "target creature" }
+
+// CR 608.2d, 101.4. A player is offered an action, and the rest depends on the answer.
+bid = { bidder ~ " may " ~ (bid_burn | bid_draw | bid_fee) ~ ". " ~ bid_outcome ~ consequence }
+bidder = { "any player" | "any opponent" | "target opponent" | "target player" | "defending player" | "that player" }
+bid_burn = { "have " ~ bid_blow }
+bid_blow = _{ ("~" | "it") ~ " deal " ~ number ~ " damage to them" }
+bid_draw = { "have you draw " ~ bid_cards }
+bid_cards = _{ "a card" | number ~ " cards" }
+bid_fee = _{ player_fee }
+bid_outcome = { "if " ~ ("that player" | "the player" | "a player" | "they" | "no one" | "no player") ~ (" doesn't" | " don't" | " does" | " do") ~ ", " }
+bid_unless = { single_action ~ " unless " ~ bid_payer ~ " has " ~ (bid_strike | "you draw " ~ bid_cards) ~ &(EOI | "." | ",") }
+bid_payer = { "its controller" | "that creature's controller" | "that player" | "target opponent" }
+bid_strike = { bid_blow }
+
+// CR 301.5, 303.4. The Auras and Equipment on an object, alone or together with that object.
+attached_pair = { "target " ~ (types | qualified) ~ effect_controller? ~ quality? ~ " and " ~ attached_set }
+attached_set = { ("all " | "each ") ~ attached_kinds ~ (" you control" | " you own")? ~ " attached to " ~ attached_host ~ &(EOI | "." | "," | " and " | " to ") }
+attached_kinds = { qualified ~ ((" and " | " and/or " | " or ") ~ qualified)? }
+attached_host = { "that creature" | "that permanent" | "it" | "~" | "enchanted creature" | "equipped creature" | "target " ~ permanent ~ controller? }
