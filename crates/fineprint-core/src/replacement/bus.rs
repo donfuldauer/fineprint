@@ -1857,6 +1857,17 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                     member.declined_return = None;
                     member.refused.retain(|_, reoffer| !*reoffer);
                 }
+                if children
+                    && let GameEvent::Damage {
+                        source,
+                        target,
+                        amount,
+                        ..
+                    } = event
+                {
+                    self.registry
+                        .record_damage(effect.id, *source, *target, *amount);
+                }
                 if !modify(event, *m) {
                     member.event = None;
                 } else if self.registry.redirects.contains_key(&effect.id)
@@ -1867,11 +1878,19 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 }
             }
             Action::Skip => {
-                if children && let GameEvent::Damage { target, amount, .. } = event {
+                if children
+                    && let GameEvent::Damage {
+                        source,
+                        target,
+                        amount,
+                        ..
+                    } = event
+                {
                     // CR 614.6. A replacement is not prevention. It also
                     // handles unpreventable damage without increasing the
                     // batch's prevented total.
-                    self.registry.record_damage(effect.id, *target, *amount);
+                    self.registry
+                        .record_damage(effect.id, *source, *target, *amount);
                 }
                 member.event = None;
             }
@@ -1900,9 +1919,9 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 // what is left of it (and of the chooser's allotment for the source).
                 if children
                     && self.unpreventable(event)
-                    && let GameEvent::Damage { target, .. } = event
+                    && let GameEvent::Damage { source, target, .. } = event
                 {
-                    self.registry.record_damage(effect.id, *target, 0);
+                    self.registry.record_damage(effect.id, *source, *target, 0);
                 }
                 if !self.unpreventable(event)
                     && let GameEvent::Damage {
@@ -1937,7 +1956,8 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                             .map_or(available, |allowance| allowance.prevented(available)),
                     };
                     if children {
-                        self.registry.record_damage(effect.id, *target, prevented);
+                        self.registry
+                            .record_damage(effect.id, *source, *target, prevented);
                     }
                     *amount -= prevented;
                     self.report.prevented = self.report.prevented.saturating_add(prevented);

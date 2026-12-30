@@ -95,4 +95,6 @@ pub use types::{
     Action, AmountOp, BusError, BusEventKind, BusInterrupt, EventMatcher, Modification,
     ReplacementEffect, ReplacementRegistry, Shield, Tier, tier_from_ability,
 };
-pub(crate) use types::{DamageAllowance, DamageResult, DamageResults, LivePrevention, Redirect};
+pub(crate) use types::{
+    Consequence, DamageAllowance, DamageResult, DamageResults, Handled, LivePrevention, Redirect,
+};

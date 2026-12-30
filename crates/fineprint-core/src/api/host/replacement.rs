@@ -764,7 +764,35 @@ impl World {
             .hooks
             .replacing
             .push((rule.source, rule.ability.base.ability_id.clone()));
-        let mut ctx = environment::context(rule.controller, rule.source);
+        let ctx = environment::context(rule.controller, rule.source);
+        let outcome = self.perform_body(choices, ctx, instructions);
+        self.play.hooks.replacing.pop();
+        outcome
+    }
+
+    /// CR 614.6, 615.5. As [`World::run_instead`], for the ability `ability` of the source of `ctx`.
+    pub(super) fn perform_replacement(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: crate::interp::EvalContext,
+        ability: &str,
+        instructions: &[fineprint_dsl::effect::Instruction],
+    ) -> Result<(), Interrupt> {
+        let Some(source) = ctx.source else {
+            return Ok(());
+        };
+        self.play.hooks.replacing.push((source, ability.to_owned()));
+        let outcome = self.perform_body(choices, ctx, instructions);
+        self.play.hooks.replacing.pop();
+        outcome
+    }
+
+    fn perform_body(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        mut ctx: crate::interp::EvalContext,
+        instructions: &[fineprint_dsl::effect::Instruction],
+    ) -> Result<(), Interrupt> {
         let log = self.events.log().len();
         let outer = self.play.hooks.flow.effect_start.replace(log);
         let outcome = instructions.iter().try_for_each(|i| {
@@ -781,7 +809,6 @@ impl World {
             Ok(())
         });
         self.play.hooks.flow.effect_start = outer;
-        self.play.hooks.replacing.pop();
         outcome
     }
 

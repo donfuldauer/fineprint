@@ -1034,7 +1034,7 @@ impl World {
     /// CR 615.1a, 615.2, 615.10. Recompute printed prevention against
     /// this batch. Its per-event amount is independent of any shield
     /// already created by resolving another spell or ability.
-    fn printed_damage_replacements(
+    pub(super) fn printed_damage_replacements(
         &mut self,
         ctx: &EvalContext,
         abilities: &[AbilityAST],
@@ -1055,7 +1055,48 @@ impl World {
             let mut change = None;
             let mut instead = false;
             let mut measured = None;
-            let (amount, then) = if let Some((replace, result)) =
+            let consequence = super::damage_rules::consequence(rule, ctx);
+            let (amount, then) = if let Some(consequence) = &consequence {
+                use crate::replacement::Consequence;
+                let mut amount = None;
+                match consequence {
+                    Consequence::HealEarlier => {
+                        change = Some(Modification::Amount(AmountOp::Add(0)));
+                    }
+                    Consequence::Perform {
+                        ability,
+                        instead: takes_place,
+                        ..
+                    } => {
+                        // CR 614.5. What it does itself doesn't meet it again.
+                        if self
+                            .play
+                            .hooks
+                            .replacing
+                            .iter()
+                            .any(|(source, name)| *source == id && name == ability)
+                        {
+                            continue;
+                        }
+                        instead = *takes_place;
+                        if let Some(ReplacementOp::Prevent { amount: n }) =
+                            rule.replace_with.first()
+                        {
+                            amount = n.as_ref();
+                        }
+                    }
+                }
+                (amount, Vec::new())
+            } else if let [ReplacementOp::ChangeAmount { add }] = rule.replace_with.as_slice() {
+                match crate::interp::eval_value(self, ctx, add) {
+                    Ok(n) => change = Some(Modification::Amount(AmountOp::Add(n))),
+                    Err(e) => {
+                        self.damage_fault(id, &rule.base.ability_id, &format!("amount: {e:?}"));
+                        continue;
+                    }
+                }
+                (None, Vec::new())
+            } else if let Some((replace, result)) =
                 super::prevention::measured_result(rule, ctx.controller)
             {
                 instead = replace;
@@ -1071,6 +1112,12 @@ impl World {
                     }
                     Some(("amount", FilterValue::Int(n))) if *n >= 0 => {
                         Modification::Amount(AmountOp::Set(*n))
+                    }
+                    Some(("recipient", FilterValue::Predicate(named))) => {
+                        let Some(target) = self.redirected_to(ctx, named) else {
+                            continue;
+                        };
+                        Modification::SetDamageTarget(target)
                     }
                     Some(("recipient", FilterValue::Name(recipient))) => {
                         // CR 614.9. Freeze this batch's destination before
@@ -1140,6 +1187,7 @@ impl World {
             let mut matcher = EventMatcher::new(BusEventKind::Damage);
             let mut sources = None;
             let mut leave = None;
+            let mut half = None;
             let source_zone = rule
                 .matcher
                 .filters
@@ -1154,6 +1202,11 @@ impl World {
                         if *n > 0 && amount.is_none() && change.is_none() =>
                     {
                         leave = Some(*n);
+                    }
+                    ("leaveHalf", FilterValue::Name(rounded))
+                        if amount.is_none() && change.is_none() =>
+                    {
+                        half = Some(rounded == "UP");
                     }
                     ("amountBelow", FilterValue::Int(n)) if *n > 0 => {
                         matcher.amount_below = Some(*n)
@@ -1175,6 +1228,11 @@ impl World {
                                 ) {
                                     ("chosenName", Some(ChoiceValue::CardName(name))) => {
                                         PredicateAST::HasName {
+                                            value: WordRef::Name(name.clone()),
+                                        }
+                                    }
+                                    ("chosenType", Some(ChoiceValue::CreatureType(name))) => {
+                                        PredicateAST::HasSubtype {
                                             value: WordRef::Name(name.clone()),
                                         }
                                     }
@@ -1287,6 +1345,13 @@ impl World {
                 registry
                     .per_event
                     .insert(key, crate::replacement::DamageAllowance::Leave(n));
+            } else if let Some(up) = half {
+                registry
+                    .per_event
+                    .insert(key, crate::replacement::DamageAllowance::LeaveHalf { up });
+            }
+            if let Some(consequence) = consequence {
+                registry.consequences.insert(key, consequence);
             }
             if let Some(result) = measured {
                 registry.printed_results.insert(key, result);
@@ -1358,6 +1423,7 @@ impl World {
         // submitted batch can receive redirected damage. Prepare its
         // applicable source-specific protection too.
         let mut next = u64::MAX;
+        self.register_damage_rules(&batch_sources, registry, &mut next, &mut ids)?;
         for id in self.permanents.ids() {
             let Some(card) = self.combat_object(id) else {
                 continue;

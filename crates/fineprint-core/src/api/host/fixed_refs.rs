@@ -271,6 +271,9 @@ impl World {
     /// `ctx` is applied: those inside filters ([`World::fix_references`]), and each parameter
     /// that is itself a reference, as `bound:<key>` and `boundPlayers:<key>`.
     pub(super) fn bind_rule_references(&self, ctx: &EvalContext, rule: &mut RuleModification) {
+        if self.fix_damage_rule(ctx, rule) {
+            return;
+        }
         self.fix_references(ctx, rule);
         for (key, value) in rule.params.clone() {
             let Ok(ObjectSelectorAST::Ref(reference)) = serde_json::from_value(value) else {
@@ -358,13 +361,17 @@ impl World {
                 *value = json;
             }
         }
-        if !fixing.lists.is_empty() {
+        self.store_references(rule, &fixing.lists);
+    }
+
+    /// Stores what the links `fixed:<index>` of `rule` name.
+    pub(super) fn store_references(&self, rule: &mut RuleModification, lists: &[Vec<Referent>]) {
+        if !lists.is_empty() {
             let item = |r: &Referent| match r {
                 Referent::Object(id) => json!({"object": id.get()}),
                 Referent::Player(p) => json!({"player": p.get()}),
             };
-            let lists: Vec<Vec<Value>> = fixing
-                .lists
+            let lists: Vec<Vec<Value>> = lists
                 .iter()
                 .map(|list| list.iter().map(item).collect())
                 .collect();

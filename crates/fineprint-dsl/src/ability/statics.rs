@@ -104,6 +104,9 @@ wire_enum! {
         AttackAsThough => "ATTACK_AS_THOUGH",
         /// `DAMAGE_ASSIGNMENT` (510.1 assigner).
         DamageAssignment => "DAMAGE_ASSIGNMENT",
+        /// `DAMAGE_RULE` (614.1, 615.1): the replacement or prevention ability `ability` applies
+        /// to damage for as long as the effect lasts.
+        DamageRule => "DAMAGE_RULE",
         /// `TARGETING_RULE` (601.2c / 115).
         TargetingRule => "TARGETING_RULE",
         /// `SKIP` (turn sequencer).

@@ -431,6 +431,7 @@ fn unrunnable(v: &Value) -> Option<String> {
                 | ReplacementOp::ModifyEvent { .. }
                 | ReplacementOp::Skip
                 | ReplacementOp::Prevent { .. }
+                | ReplacementOp::ChangeAmount { .. }
                 | ReplacementOp::Choose { .. } => &[],
             }))
         }

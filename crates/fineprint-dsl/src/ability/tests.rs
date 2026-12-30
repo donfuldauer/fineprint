@@ -458,7 +458,7 @@ fn req_dsl_006_event_kind_closed_set() {
 /// REQ-DSL-008: RuleKind is closed with exactly the 35 names of SRS §14.4.3, in order.
 #[test]
 fn req_dsl_008_rule_kind_closed_set() {
-    const NAMES: [&str; 35] = [
+    const NAMES: [&str; 36] = [
         "COST_INCREASE",
         "COST_REDUCTION",
         "COST_MINIMUM",
@@ -483,6 +483,7 @@ fn req_dsl_008_rule_kind_closed_set() {
         "HASTE_AS_THOUGH",
         "ATTACK_AS_THOUGH",
         "DAMAGE_ASSIGNMENT",
+        "DAMAGE_RULE",
         "TARGETING_RULE",
         "SKIP",
         "UNTAP_RULE",
@@ -495,7 +496,7 @@ fn req_dsl_008_rule_kind_closed_set() {
         "STATION_SUBSTITUTE",
         "TRIGGER_RULE",
     ];
-    assert_eq!(RuleKind::ALL.len(), 35);
+    assert_eq!(RuleKind::ALL.len(), 36);
     let names: Vec<_> = RuleKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(RuleKind::ALL, RuleKind::as_str, RuleKind::from_wire);

@@ -432,6 +432,7 @@ impl Reads<'_> {
                 ReplacementOp::Skip => false,
                 // Of damage, which is no growth.
                 ReplacementOp::Prevent { amount } => amount.as_ref().is_some_and(|v| self.value(v)),
+                ReplacementOp::ChangeAmount { add } => self.value(add),
                 // It asks a player or draws a random number, and either ends the run.
                 ReplacementOp::Choose { .. } | ReplacementOp::CopyEntry { .. } => true,
             })

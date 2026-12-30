@@ -394,7 +394,7 @@ impl World {
     pub(super) fn expire_flow(&mut self, event: Option<&TurnEvent>) -> Result<(), Interrupt> {
         self.expire_flow_with(event, vec![])
     }
-    fn expire_flow_with(
+    pub(super) fn expire_flow_with(
         &mut self,
         event: Option<&TurnEvent>,
         mut forced: Vec<EffectId>,

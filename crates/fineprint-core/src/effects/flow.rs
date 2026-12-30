@@ -665,6 +665,23 @@ fn choose_from<H: FlowHost>(
         return Err(unsupported("CHOOSE_FROM needs object candidates"));
     };
     let mut candidates = objects_of(host, ctx, selector)?;
+    if chooses_damage_source(spec, body) {
+        // CR 609.7a. A source can also be what an object on the stack or a waiting trigger
+        // refers to, wherever it is now.
+        let ObjectSelectorAST::Filter(filter) = selector else {
+            return Err(unsupported("a damage source is chosen with a filter"));
+        };
+        for id in host.referenced_damage_sources() {
+            let fits = host.object(id).or_else(|| host.lki(id)).is_some_and(|o| {
+                filter.predicate.as_deref().is_none_or(|p| {
+                    crate::interp::eval_predicate_object(env(host), ctx, p, &o).unwrap_or(false)
+                })
+            });
+            if fits && !candidates.contains(&id) {
+                candidates.push(id);
+            }
+        }
+    }
     if let Some(picker) = pile_chooser {
         let Some(who) = first_player(host, ctx, picker)? else {
             return Ok(());
@@ -721,6 +738,26 @@ fn choose_from<H: FlowHost>(
         selected.into_iter().map(Referent::Object).collect(),
     );
     run_body(host, choices, &inner, body)
+}
+
+/// Whether `spec` picks "a source of your choice" for a change to damage that `body` starts.
+fn chooses_damage_source(spec: &ChoiceSpec, body: &[Instruction]) -> bool {
+    use fineprint_dsl::ability::{RuleKind, StaticEffect};
+    use fineprint_dsl::expr::Zone;
+    let Some(ChoiceCandidates::Selector(ObjectSelectorAST::Filter(filter))) = &spec.candidates
+    else {
+        return false;
+    };
+    filter
+        .zones
+        .as_ref()
+        .is_some_and(|z| z.contains(&Zone::Stack) && z.contains(&Zone::Command))
+        && body.iter().any(|i| {
+            matches!(i, Instruction::CreateContinuousEffect { effects, .. }
+            if effects.iter().any(|e| {
+                matches!(e, StaticEffect::Rule(r) if r.kind == RuleKind::DamageRule)
+            }))
+        })
 }
 
 // CR 700.3. Either pile can be empty. A private division makes
