@@ -4,7 +4,7 @@
 
 // Further whole-clause shapes. Like the rules of clauses.pest and compound.pest, each one covers its
 // complete text up to a sentence boundary.
-further_effect = _{ loyalty_window | form_change | spell_return }
+further_effect = _{ loyalty_window | form_change | spell_return | form_effect }
 // CR 606.3.
 loyalty_group = @{ (!(" on any player's turn" | "." | ",") ~ ANY)+ }
 loyalty_window = { "until end of turn, you may activate loyalty abilities of " ~ loyalty_group ~ " on any player's turn any time you could cast an instant" ~ clause_end }

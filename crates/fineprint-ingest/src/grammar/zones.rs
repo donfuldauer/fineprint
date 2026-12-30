@@ -1385,6 +1385,9 @@ impl Targets {
         if !grave_subject
             && !own_target
             && (rule == Rule::bounce && text.ends_with(" to your hand")
+                    // CR 400.3. A card that just left the battlefield goes to its owner's
+                    // hand whoever the sentence calls "your".
+                    && !((self.departure || self.event_dies) && matches!(object, "it" | "~"))
                 || rule == Rule::move_library
                     && first.as_rule() != Rule::yard_target
                     && text.ends_with(" of your library"))
@@ -1479,7 +1482,17 @@ impl Targets {
                 let to = if recipient.as_rule() == Rule::attach_selection {
                     super::selection::live_filter(recipient.as_str().split_once(' ')?.1, false)?
                 } else {
-                    self.reference(recipient.as_str())?
+                    // CR 701.3a. Nothing attaches to itself, so after one target "it" is the
+                    // permanent whose own event this is.
+                    if recipient.as_str() == "it"
+                        && self.event_self
+                        && objects["ref"] == "TARGET"
+                        && self.slots.len() == self.first_slot + 1
+                    {
+                        json!({"ref":"SELF"})
+                    } else {
+                        self.reference(recipient.as_str())?
+                    }
                 };
                 json!({"op":"ATTACH","objects":objects,"to":to})
             }

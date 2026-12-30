@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/chance.pest"]
 #[grammar = "grammar/copies.pest"]
 #[grammar = "grammar/library_forms.pest"]
+#[grammar = "grammar/trigger_forms.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -878,7 +879,9 @@ impl Targets {
                     Some(amount) => {
                         let selection = super::selection::live_filter(
                             parts.next()?.as_str(),
-                            amount.as_str() == "another " || amount.as_str().ends_with("other "),
+                            amount.as_str() == "another "
+                                || amount.as_str().ends_with("other ")
+                                || source.contains(" other than ~"),
                         )?;
                         count = match amount.as_rule() {
                             Rule::sacrifice_subset if !by_player => {
@@ -1088,6 +1091,9 @@ fn compile_once(
     text: &str,
     printed: (Option<&str>, Option<&str>),
 ) -> Option<AbilityAST> {
+    if !super::trigger_forms::permits(text) {
+        return None;
+    }
     if anchor.is_none() && matches!(text, "double team" | "double team.") {
         return super::digital::double_team(id, span);
     }

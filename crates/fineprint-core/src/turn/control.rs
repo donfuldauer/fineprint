@@ -260,7 +260,7 @@ pub struct TurnScheduler {
     plan_serial: u64,
 }
 
-crate::rename::rename_ids!(TurnScheduler { effects } keep { starting_player, teams, interrupted, last_normal, extra_turns, turn_skips, next_skip, phase_skips, step_skips, active, first_strike, damage_begun, attack_steps_begun, follow_ups, deferred, plan, last_item, turn_over, main_seen, plan_serial });
+crate::rename::rename_ids!(TurnScheduler { effects } keep { starting_player, teams, interrupted, last_normal, extra_turns, after_next, turn_skips, next_skip, phase_skips, step_skips, active, first_strike, damage_begun, attack_steps_begun, follow_ups, deferred, plan, last_item, turn_over, main_seen, plan_serial });
 
 /// Whether `phase` is a main phase.
 fn is_main(phase: Phase) -> bool {

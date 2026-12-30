@@ -779,6 +779,20 @@ pub(crate) enum Consequence {
     HealEarlier,
 }
 
+impl crate::rename::Rename for Consequence {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            Self::Perform {
+                ctx,
+                ability: _,
+                instructions: _,
+                instead: _,
+            } => ctx.rename(to),
+            Self::HealEarlier => (),
+        }
+    }
+}
+
 /// The damage one effect handled in a batch, by source and recipient.
 pub(crate) type Handled = BTreeMap<(Option<ObjectId>, DamageTarget), i64>;
 
@@ -836,7 +850,7 @@ pub struct ReplacementRegistry {
     effects: BTreeMap<EffectId, ReplacementEffect>,
 }
 
-crate::rename::rename_ids!(ReplacementRegistry { declined_returns, command_choices, damage_sources, unpreventable, counter_ceiling, damage_targets, chosen_sources, redirects, component_choices, effects } keep { gain_only, blocked_regeneration, per_event, live_prevention, gain_prevented_life, printed_results, damage_results, initial_unpreventable });
+crate::rename::rename_ids!(ReplacementRegistry { declined_returns, command_choices, damage_sources, unpreventable, counter_ceiling, damage_targets, chosen_sources, redirects, component_choices, effects, consequences, handled } keep { damage_rules, gain_only, blocked_regeneration, per_event, live_prevention, gain_prevented_life, printed_results, damage_results, initial_unpreventable });
 
 /// What the bus needs to know of a live zone-change ability besides its effect.
 #[derive(Clone, Debug, PartialEq, Eq)]

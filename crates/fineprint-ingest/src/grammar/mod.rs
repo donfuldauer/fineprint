@@ -68,9 +68,12 @@ mod tests_event_c;
 mod tests_library_forms;
 #[cfg(test)]
 mod tests_regained;
+#[cfg(test)]
+mod tests_trigger_forms;
 mod tokens;
 #[path = "triggers.rs"]
 mod trigger;
+mod trigger_forms;
 mod wider;
 mod zones;
 

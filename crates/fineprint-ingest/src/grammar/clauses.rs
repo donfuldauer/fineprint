@@ -108,6 +108,7 @@ pub(super) fn is_effect(rule: Rule) -> bool {
         || super::extras::is_effect(rule)
         || super::wider::is_effect(rule)
         || super::library_forms::is_effect(rule)
+        || super::trigger_forms::is_effect(rule)
         || matches!(
             rule,
             Rule::counter_mixed
@@ -215,6 +216,9 @@ impl Targets {
         }
         if super::library_forms::is_effect(pair.as_rule()) {
             return self.library_form(vocab, &pair);
+        }
+        if super::trigger_forms::is_effect(pair.as_rule()) {
+            return self.joined(vocab, pair);
         }
         if super::extras::is_effect(pair.as_rule()) {
             return self.further(vocab, &pair);
