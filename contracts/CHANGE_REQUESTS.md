@@ -5530,3 +5530,30 @@ Change:
 - All keys, saves and checkpoints of determinized forks change again.
 - A fork after a sandbox edit inside an unfinished action samples the game before the action.
 - A library card that a rule showing the top card to everybody reveals again after an interruption has a new `OBJ_n`. The state hash of games with such a rule changes; that of other games does not.
+
+## CR-391 — `xBound` of a target slot accepts a value
+Requested by: card wording, modes (REQ-DSL-005)   Kind: additive   Status: open
+Change:
+- `xBound` may be `{"upTo": <ValueExpression>}` besides `"EXACT"` and `"UP_TO"`. As before, `min` must be 0 and `max` 4294967295. Existing definitions keep their meaning and encoding.
+Reason: a number of targets that a sentence defines has to be known as they are chosen, without an announced X (CR 601.2c).
+
+## CR-392 — the predicate `ATTACHED_TO`
+Requested by: card wording, statics   Kind: additive   Status: open
+Change:
+REQ-DSL-003, REQ-ING-006. CR 301.5, 303.4. New object predicate
+`{"pred":"ATTACHED_TO","to":<reference>}`: true for a permanent on the battlefield that is attached
+right now to an object or player that `to` names. Existing encodings are unchanged. It is not
+admitted in static abilities (`layers/statics.rs` refuses it), only where an instruction resolves.
+
+## CR-393 — `CONTROLLER_OF` a player
+Requested by: card wording, statics   Kind: additive   Status: open
+Change:
+REQ-DSL-003. CR 115.4. `CONTROLLER_OF` a reference that resolves to a player is that player. It
+was unresolved before, so an instruction that used it did nothing. `OWNER_OF` is unchanged.
+
+## CR-394 — `REMEMBER` keeps a measured result
+Requested by: card wording, statics   Kind: additive   Status: open
+Change:
+REQ-DSL-009. CR 608.2h. In a `REPEAT` body, `REMEMBER{into: MEMORY, value: {MEMORY:
+"resolution.action.*"}}` directly after an action reads the result of this action, like `DRAW` or
+`GAIN_LIFE` in the same place. Later instructions can read the remembered number.

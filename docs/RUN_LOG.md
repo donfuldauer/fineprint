@@ -1314,6 +1314,9 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | — | #494, #389, #428 | Implementer (engine-c) | Opus | 1 | done | tests written, not run in the batch; one full gate after all batches (owner instruction) | PR pending. One renaming pass for every id in a fork; a card revealed again is a new object |
 | — | card wording, library | Implementer (w-library) | Sonnet | 1 | done | tests written, not run in the batch; one full gate after all batches (owner instruction) | PR pending. Milled cards returned or put on top, further search and top-card forms |
 | — | card wording, triggers | Implementer (w-triggers) | Sonnet | 1 | done | tests written, not run in the batch; one full gate after all batches (owner instruction) | PR pending. Further trigger events, counted groups and event amounts |
+| — | card wording, modes and quantities | Implementer (w-modal) | Opus | 1 | done | tests written, not run in the batch; one full gate after all batches (owner instruction) | PR pending. Defined quantities, target counts from a value, further short names |
+| — | card wording, statics, conditions, groups | Implementer (w-statics) | Opus | 1 | done | tests written, not run in the batch; one full gate after all batches (owner instruction) | PR pending. Past conditions, wide qualities, attached groups, counts of what was done |
+| — | card wording, spells and joined clauses | Implementer (w-spells) | Opus | 1 | done | tests written, not run in the batch; one full gate after all batches (owner instruction) | PR pending. Joined sentences, former objects, trigger conditions, tokens with quoted abilities |
 
 ## User request — improve parsing and live execution of card instructions
 

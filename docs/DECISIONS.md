@@ -20051,3 +20051,132 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Decision:** A passive wording for an attack on the enchanted player reads as the same event as the active one (ATTACKS, defender ENCHANTED, one occurrence per attacking player). Returning a dead or departed card to "your" hand reads as a move to the hand (a card only goes to its owner's hand). A group of other attackers is read only in triggers of the source whose subject is the source, because "other" leaves out the source. A list of different tokens is read only when it ends the ability, so that no later pronoun can name just the last one. Two counter placements joined by "and" compile to two consecutive PUT_COUNTERS.
 **Rationale:** Meaning first: each restriction keeps a sentence as residue where the reading could differ.
 **Alternatives:** A batch over all attacking players (needs team-turn semantics); a single simultaneous counter instruction (no DSL node).
+
+## Card wording — A shortened name can skip a middle word
+
+**Decision:** The tokenizer also accepts the first word, the first two words, and the first plus the last word of a card's own name (part before a comma) as a name for the card. A full stop inside an initial is allowed. The existing test that the words are used as a subject, an owner or an object stays in force. A pair joined by "and" may take a plural verb and still names one object.
+
+**Rationale:** Printed lines name a card by such a short form. The wrong reading, a reference to another object, was already excluded by the existing check for the position of the name.
+
+**Alternatives:** A list of short names per card (card data, not allowed); every subset of words (too many false hits).
+
+## Card wording — "Where X is ..." is read as a definition of the announced X
+
+**Decision:** A clause with a defined X is read exactly like the same clause with an announced X. The definition then takes the place of X: directly in continuous effects, divided totals and unless-costs, and otherwise as `withX` of one REPEAT around the instructions that use X, so that it is determined once. The line stays residue if a word of the definition could name something of the rest of the line, or if X is also in a cost or a quoted ability.
+
+**Rationale:** CR 107.3i and 608.2h as already cited in the repository. One rule replaces a copy of the definition in every action.
+
+**Alternatives:** One grammar rule per action with its own definition (what the grammar did so far); evaluating the value at each use (wrong when an earlier step changes it).
+
+## Card wording — A number of targets can be a value
+
+**Decision:** `xBound` of a target slot also accepts `{"upTo": <value>}`. The host counts it as the targets are chosen: for spells and activated abilities in the announcement, for triggered abilities as they are put on the stack. It never goes below zero. A copy keeps at least the number of targets of the original. The definition may not depend on a target or a bound object.
+
+**Rationale:** "Up to X target ..., where X is ..." names a number that has to be known before the resolution (CR 601.2c), so `withX` can't supply it.
+
+**Alternatives:** A fixed large maximum with a check at resolution (offers illegal choices).
+
+## Card wording — "As you cast this spell" and "as you activate this ability"
+
+**Decision:** This rider is accepted only where every use of X is a number of targets or a divided total. Otherwise the line stays residue.
+
+**Rationale:** Those are the uses that the host settles in the announcement. An amount used at the resolution would be read too late.
+
+**Alternatives:** Ignoring the rider (changes the amount), or remembering a value at the announcement (needs a new host field; listed as future work).
+
+## Card wording — "That much" mana and mana of unknown kind
+
+**Decision:** "Add that much ..." is the amount of the triggering event only when it is the first action of that trigger. An activated ability that adds mana through one of the new readings stays residue unless the reading states whether it is a mana ability.
+
+**Rationale:** After another action "that much" can be the result of that action. A missing mark would put a mana ability on the stack.
+
+**Alternatives:** Marking every such ability as a mana ability (the payment code supports only certain shapes).
+
+## Card wording — Cards revealed from a hand and counted
+
+**Decision:** "Reveal any number of ... cards in your hand" becomes one CHOOSE_FROM with a hidden choice, a REVEAL of the chosen cards, and the rest of the ability in the same body. "Card revealed this way" counts the chosen cards that are still in the hand.
+
+**Rationale:** Uses only existing instructions, and works when no card is chosen.
+
+**Alternatives:** A new measured result "revealed" in the host.
+
+## Card wording — Conditions in the past tense
+
+**Decision:** "If that creature was a [kind]" after an instruction that moves or destroys the target is a `REMEMBER` of a `COUNT` directly before this instruction and an `IF` on the remembered number. It is only read for a target slot with a maximum of one, never for the object of an event, and never together with "instead".
+**Rationale:** CR 608.2h asks for the object as it last existed. A count taken before the instruction needs no last known information.
+**Alternatives:** A predicate over last known information. This would be a wider contract change.
+
+## Card wording — "it" after a condition that names no object
+
+**Decision:** After an intervening "if", "it" still names the object of the event when the condition names no object ("if you have no cards in hand"). When the condition names an object ("if you control an artifact"), the line stays residue.
+**Rationale:** The second case has two possible antecedents for the parser.
+**Alternatives:** Always take the object of the event.
+
+## Card wording — Order of a condition and its rule
+
+**Decision:** A line whose condition comes first or last is read a second time with the condition in the other place. "Each [noun] you control gets +N/+N as long as it's a creature" becomes a group of creatures.
+**Rationale:** Both orders mean the same. A second reading only starts when the first one fails.
+**Alternatives:** Both orders in every grammar rule.
+
+## Card wording — A class level covers replacement effects
+
+**Decision:** The level of a class section is also the condition of a replacement ability in the section.
+**Rationale:** The section already gates its static and triggered abilities the same way.
+**Alternatives:** None that keeps the ability off below its level.
+
+## Card wording — Offers to other players
+
+**Decision:** "[A player] may have ~ deal N damage to them. If they don't, …" and "… unless [a player] has ~ deal N damage to them" are `MAY` for this player with a remembered answer. "Any player" and "any opponent" use the group form of `MAY`: every player answers in turn order, then the damage is dealt.
+**Rationale:** Damage is not a cost, so `UNLESS` does not fit. An action that the player takes themselves (pay, discard, sacrifice) stays an `UNLESS`.
+**Alternatives:** A new cost kind for damage.
+
+## Card wording — Numbers "this way"
+
+**Decision:** A number of things done "this way" is remembered under `tally.<verb>.<noun>`. A line that reads such a number without an instruction that writes it stays residue, also when a later "X" would not be covered.
+**Rationale:** Chosen cards and permanents are counted from the selection. Destroyed, sacrificed, discarded, milled and exiled objects are counted from what really happened.
+**Alternatives:** Counting the group before the instruction. This is wrong with indestructible permanents.
+
+## Card wording — Conditions about an object that has left use a LAST_KNOWN mark in COUNT
+**Decision:** "If that creature was a [type]" compiles to a COUNT of one reference with the designation `LAST_KNOWN` in the same conjunction. The evaluator then tests the other conditions on the object's current view, or on its last known one.
+**Rationale:** CR 608.2h. ATTR already reads that view, but predicates only saw the battlefield. No schema change is needed, because designation names are open.
+**Alternatives:** A new predicate in the schema (a contract change); leaving every such sentence unsupported.
+
+## Card wording — A short name that is also a rules word is read as a name only in the part before a comma
+**Decision:** When the first part of a face's full name equals a subtype or keyword word, the text may use it as the source's name, but not beside "or", "and/or" or "non-".
+**Rationale:** The full name shows the short form. In alternatives the word is a type.
+**Alternatives:** Never reading such words as names (the ability then silently filters by type, which was the earlier wrong reading).
+
+## Card wording — Duties of each player run as one mandatory payment per player
+**Decision:** "Each opponent discards a card. Each opponent who can't loses 3 life" is a FOR_EACH over the players with a mandatory UNLESS inside. Only a duty of exactly one object is accepted.
+**Rationale:** CR 609.3: with more than one object a player does as much as possible, which one payment can't express.
+**Alternatives:** Two separate passes with a remembered result, which would act simultaneously but needs a new record.
+
+## Card wording — "It" and "they" mean the subject or the player of the event only without a rival
+**Decision:** A later "it" becomes the event's subject, and "they" the event's player, only if nothing before the pronoun names another object or player. Otherwise the line stays unread.
+**Rationale:** CR 608.2c. A wrong antecedent gives a wrong card.
+**Alternatives:** Always the nearest noun.
+
+## Card wording — "That creature" is the damaged one when an attached permanent's creature deals the damage
+**Decision:** In "Whenever equipped creature deals damage to a creature", "that creature" is the recipient. "It" stays unread.
+**Rationale:** The equipped creature is always called "equipped creature".
+**Alternatives:** Leaving the line unread.
+
+## Card wording — Tokens without printed numbers need an ability that defines both
+**Decision:** An inline creature token without power and toughness is accepted only if its quoted ability defines both; the inline numbers are then 0/0.
+**Rationale:** CR 604.3. The defining ability in layer 7a sets the values.
+**Alternatives:** Optional numbers in the token schema (a contract change).
+
+## Card wording — A state of the source in an intervening condition is tested as it last was
+**Decision:** "If it's renowned" or "if it doesn't have flying" count the source with `LAST_KNOWN`.
+**Rationale:** CR 603.4, 608.2h: the condition is checked again on resolution, when the source may have left.
+**Alternatives:** Counting only the battlefield, which would counter the ability when the source has left.
+
+## Card wording — What "instead" replaces
+**Decision:** An alternative introduced by "instead" that repeats an earlier action of the sentence before it stands for that sentence from this action on. One that repeats only some of those actions is not read.
+**Rationale:** CR 608.2c. Before, only the last action was replaced, so an alternative with several actions did the first one twice.
+**Alternatives:** Always replace the whole sentence (wrong when the alternative names only the last action).
+
+## #474 — Target numbers across the spell abilities of a face
+**Decision:** The importer numbers the targets of all spell abilities of a face consecutively, and a trial of an ability takes the qualities of a paid object from its costs.
+**Rationale:** The targets are announced together (CR 601.2c); the payment stores those qualities (CR 608.2h), and a trial pays nothing.
+**Alternatives:** Separate numbers per ability in the announcement (a wider contract change).
