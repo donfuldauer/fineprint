@@ -2792,19 +2792,15 @@ impl World {
                 // CR 607.2d, 614.12. Use the choice made for this
                 // source and the entrant's projected creature types.
                 if let Some(choice) = r.filter("ofChoice") {
-                    use fineprint_dsl::expr::{PredicateAST, WordRef};
                     if !matches!(choice, Field::Name(slot) if slot == "chosenType") {
                         return false;
                     }
-                    let Some(crate::memory::ChoiceValue::CreatureType(ty)) = self
+                    let Some(ty) = self
                         .memories
                         .get(r.source)
-                        .and_then(|m| m.choice("chosenType"))
+                        .and_then(|m| m.choice("chosenType")?.of_chosen_type())
                     else {
                         return false;
-                    };
-                    let ty = PredicateAST::HasSubtype {
-                        value: WordRef::Name(ty.clone()),
                     };
                     let ctx = projected.linked_context(r.controller, r.source);
                     if crate::interp::InterpEnv::object(&projected, entrant).is_none_or(|view| {
@@ -2873,7 +2869,7 @@ impl World {
                 matches!(
                     op,
                     ReplacementOp::Choose { .. } | ReplacementOp::CopyEntry { .. }
-                ) || matches!(op, ReplacementOp::ModifyEvent { set } if set.contains_key("tapUnlessPayLife") || set.contains_key("tapUnlessReveal") || set.contains_key("tapUnlessBehold"))
+                ) || matches!(op, ReplacementOp::ModifyEvent { set } if set.contains_key("tapUnlessPayLife") || set.contains_key("tapUnlessReveal") || set.contains_key("tapUnlessBehold") || set.contains_key(super::event_clauses::LOOK_AT_HAND))
             };
             let guard = rule
                 .ability
@@ -3070,6 +3066,9 @@ impl World {
                                 if !self.reveal_on_entry(c, controller, object, filter, behold)? {
                                     plan.tapped = true;
                                 }
+                            }
+                            if set.contains_key(super::event_clauses::LOOK_AT_HAND) {
+                                self.look_on_entry(c, controller, rule.source)?;
                             }
                             if let Some(cost) = set.get("tapUnlessPayLife") {
                                 let Field::Int(n) = cost else {
@@ -3356,15 +3355,20 @@ impl World {
                         }
                         ReplacementOp::Choose { choice, store }
                             if super::event_clauses::land_type_domain(choice).is_some()
-                                && choice.kind
-                                    == fineprint_dsl::choice::ChoiceKind::CreatureType =>
+                                && matches!(
+                                    choice.kind,
+                                    fineprint_dsl::choice::ChoiceKind::CreatureType
+                                        | fineprint_dsl::choice::ChoiceKind::CardType
+                                ) =>
                         {
                             let value = Self::entry_land_type(c, controller, rule.source, choice)?;
-                            plan.values.push((
-                                store.clone(),
-                                crate::memory::ChoiceValue::CreatureType(value),
-                                None,
-                            ));
+                            let stored =
+                                if choice.kind == fineprint_dsl::choice::ChoiceKind::CardType {
+                                    crate::memory::ChoiceValue::CardType(value)
+                                } else {
+                                    crate::memory::ChoiceValue::CreatureType(value)
+                                };
+                            plan.values.push((store.clone(), stored, None));
                         }
                         ReplacementOp::Choose { choice, store }
                             if choice.kind == fineprint_dsl::choice::ChoiceKind::CreatureType =>

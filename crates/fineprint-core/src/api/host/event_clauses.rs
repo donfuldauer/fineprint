@@ -108,16 +108,43 @@ impl World {
         choice: &ChoiceSpec,
     ) -> Result<String, Interrupt> {
         let names = land_type_domain(choice)
-            .filter(|names| {
-                !names.is_empty()
-                    && names
-                        .iter()
-                        .all(|name| super::play::BASIC_LAND_TYPES.contains(&name.as_str()))
-            })
-            .ok_or_else(|| unsupported("invalid entry land types"))?;
-        super::replacement::text(c, player, source, "BASIC_LAND_TYPE", names.to_vec())
+            .filter(|names| !names.is_empty())
+            .ok_or_else(|| unsupported("invalid entry types"))?;
+        let basic = |name: &String| super::play::BASIC_LAND_TYPES.contains(&name.as_str());
+        let kind = if names.iter().all(basic) {
+            "BASIC_LAND_TYPE"
+        } else {
+            choice.kind.as_str()
+        };
+        super::replacement::text(c, player, source, kind, names.to_vec())
+    }
+
+    /// CR 614.12a, 701.20e. As `source` enters, `player` looks at the hand of one opponent of
+    /// their choice. No other player learns the cards.
+    pub(super) fn look_on_entry(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        source: ObjectId,
+    ) -> Result<(), Interrupt> {
+        use fineprint_dsl::effect::Instruction;
+        let invalid = |e: serde_json::Error| failure(e.to_string());
+        let look: Instruction = serde_json::from_value(serde_json::json!(
+            {"op":"CHOOSE_FROM","bind":"$lookedAt",
+                "choice":{"chooser":{"ref":"CONTROLLER"},"kind":"PLAYER",
+                    "candidates":{"PLAYERS":{"ref":"EACH_OPPONENT"}}},
+                "body":[{"op":"LOOK_AT","player":{"ref":"CONTROLLER"},
+                    "objects":{"zones":["HAND"],"pred":"OWNED_BY",
+                        "player":{"ref":"BOUND","var":"$lookedAt"}}}]}
+        ))
+        .map_err(invalid)?;
+        let ctx = self.linked_context(player, source);
+        self.instruction(c, &ctx, &look)
     }
 }
+
+/// The member of MODIFY_EVENT for "look at an opponent's hand" as a permanent enters.
+pub(super) const LOOK_AT_HAND: &str = "lookAtHand";
 
 /// The scope of a stack-only selector that names triggered abilities as one of its
 /// alternatives. Such a selector states its own kinds, so its slot has no `stackKind`.

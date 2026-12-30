@@ -885,6 +885,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // damage source; neither reads an effect.
         ("api/host/silent_shapes.rs", "in_ability")
         | ("effects/flow.rs", "chooses_damage_source") => kind == "DamageRule",
+        (
+            "api/host/damage_rules.rs",
+            "damage_rule_fault" | "fix_damage_rule" | "register_damage_rules",
+        ) => kind == "DamageRule",
         ("api/host/entry_ban.rs", "entry_ban_fault" | "without_banned_entries") => {
             kind == "Prohibition"
         }

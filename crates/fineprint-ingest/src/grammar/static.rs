@@ -425,6 +425,9 @@ fn cast_limit(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<Vec<Value>> 
                 trigger::compare(json!({"MEMORY":"turn.controllerActive"}), "1")?;
         } else if action.ends_with(" during combat") {
             prohibit["duringCombat"] = json!(true);
+        } else if action.ends_with(" of the chosen type") {
+            prohibit["objects"] = json!({"zones":["STACK"]});
+            prohibit["ofChoice"] = json!("chosenType");
         }
         if what.as_str() != "spells" {
             prohibit["objects"] = spells(what, false)?;
@@ -4111,8 +4114,32 @@ pub(super) fn apply(
                 ]
             }
         }
-        Rule::chosen_type => vec![json!({"type":"CHAR","layer":"4","affected":{"ref":"SELF"},
-            "modification":{"op":"ADD_TYPES","chosenSubtype":true}})],
+        // CR 305.7, 607.2d. Without "in addition" a land keeps none of its other land types.
+        Rule::chosen_type => {
+            let adds = rule.as_str().contains(" in addition to ");
+            let owner = rule.into_inner().next()?.as_str();
+            let owner = owner
+                .strip_suffix(" is")
+                .or_else(|| owner.strip_suffix(" are"))?;
+            if !adds && !owner.contains("land") && owner != "~" {
+                return None;
+            }
+            let group = match owner {
+                "~" | "enchanted land" | "enchanted creature" | "equipped creature" => {
+                    affected(owner)?
+                }
+                _ => {
+                    let noun = owner.strip_prefix("each ").or(owner.strip_prefix("all "));
+                    selection::live_filter(noun.unwrap_or(owner), false)?
+                }
+            };
+            let change = if adds {
+                json!({"op":"ADD_TYPES","chosenSubtype":true})
+            } else {
+                json!({"op":"SET_TYPES","chosenLandType":true})
+            };
+            vec![json!({"type":"CHAR","layer":"4","affected":group,"modification":change})]
+        }
         Rule::chosen_group => {
             let key = if rule.as_str().contains(" of the chosen color ") {
                 "chosenColor"
@@ -4254,7 +4281,7 @@ pub(super) fn stores_choice(lines: &[super::ParsedAbility], key: &str) -> bool {
     use fineprint_dsl::ability::{AbilityAST, ReplacementOp};
     use fineprint_dsl::effect::Instruction;
     lines.iter().flat_map(|line|&line.ast).filter(|ability|{
-        matches!(ability,AbilityAST::Replacement(a) if matches!(a.replace_with.as_slice(),[ReplacementOp::Choose{store,..}] if store==key))
+        matches!(ability,AbilityAST::Replacement(a) if matches!(a.replace_with.as_slice(),[.., ReplacementOp::Choose{store,..}] if store==key))
             // CR 607.2d. An entry trigger can make the choice as well.
             || matches!(ability,AbilityAST::Triggered(a) if matches!(a.effect.as_slice(),[Instruction::NativeEffect(n)]
                 if n.id == "native.choice.store" && n.params.get("store").is_some_and(|s| s == key)))

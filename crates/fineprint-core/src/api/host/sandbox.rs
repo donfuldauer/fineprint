@@ -627,6 +627,9 @@ impl World {
                             }
                             ("tapped", FilterValue::Bool(_)) => true,
                             ("prepared", FilterValue::Bool(flag)) => *flag,
+                            (super::event_clauses::LOOK_AT_HAND, FilterValue::Name(whose)) => {
+                                whose == "AN_OPPONENT" && set.len() == 1
+                            }
                             ("tapUnlessReveal" | "tapUnlessBehold", FilterValue::Predicate(_)) => {
                                 set.len() == 1
                             }

@@ -27,6 +27,7 @@ mod activated;
 pub(crate) use activated::{equipment_terms, keyword_payments};
 mod actors;
 mod amounts;
+mod chosen;
 mod clauses;
 mod compound;
 mod counters;
@@ -39,6 +40,7 @@ mod modal;
 mod postponed;
 mod relative;
 mod replacement;
+mod reword;
 #[path = "targets.rs"]
 mod selection;
 pub(crate) use selection::{filter as permanent_filter, subtype as subtype_term};
@@ -50,6 +52,8 @@ mod statics;
 pub(crate) use statics::defined_stats;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_engine_b;
 #[cfg(test)]
 mod tests_event_a;
 #[cfg(test)]
@@ -428,7 +432,13 @@ impl<'a> Grammar<'a> {
                     .flatten()
                     .and_then(|ast| trigger::bind_doors(ast, record, f))
                     .and_then(|ast| zones::bind_search_name(ast, ability, record.faces.get(f)?))
-                    .filter(|ast| flow::scoped_words(ast, &ability.original));
+                    .and_then(|ast| {
+                        if flow::scoped_words(&ast, &ability.original) {
+                            Some(ast)
+                        } else {
+                            chosen::kept_words(ast, &ability.original)
+                        }
+                    });
                 // CR 712.6a-b. Only the front of a double-faced card
                 // exists in hand, library, exile and command. A replacement
                 // printed on the reverse can see the transformed spell or
@@ -463,6 +473,14 @@ impl<'a> Grammar<'a> {
                         residue: ability.original.clone(),
                     },
                 });
+            }
+            for at in chosen::link(&mut lines) {
+                let line = &mut lines[at];
+                line.ast.clear();
+                line.required_native.clear();
+                line.mode_costs.clear();
+                line.confidence = 0;
+                line.residue.clone_from(&face.abilities[at].original);
             }
             if let Some(printed) = record.faces.get(f) {
                 clauses::bind_face(&printed.name, face, &mut lines);

@@ -518,7 +518,7 @@ fn inspect(
                 let constraint = parts.next().map_or("", |p| p.as_str());
                 alternative = Some((other, constraint));
             }
-            Rule::quality => quality = child.as_str(),
+            Rule::quality | Rule::chosen_quality => quality = child.as_str(),
             Rule::library_destination => dest = child.as_str(),
             Rule::leftover_cards => leftover = Some(child.as_str()),
             _ => return None,

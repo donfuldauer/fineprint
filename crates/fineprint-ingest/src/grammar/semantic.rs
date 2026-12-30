@@ -1069,6 +1069,18 @@ pub(super) fn compile(
     text: &str,
     printed: (Option<&str>, Option<&str>),
 ) -> Option<AbilityAST> {
+    let read = |text: &str| compile_once(vocab, id, span, anchor, text, printed);
+    read(text).or_else(|| super::reword::second_reading(text, read))
+}
+
+fn compile_once(
+    vocab: &RulesVocabulary,
+    id: &str,
+    span: (u32, u32),
+    anchor: Option<&str>,
+    text: &str,
+    printed: (Option<&str>, Option<&str>),
+) -> Option<AbilityAST> {
     if anchor.is_none() && matches!(text, "double team" | "double team.") {
         return super::digital::double_team(id, span);
     }

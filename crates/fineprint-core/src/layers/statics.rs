@@ -3072,11 +3072,7 @@ fn group_parts<'a>(
                 };
                 let key = key.as_str().ok_or_else(invalid)?;
                 let test = match (key, known.entry_choice(key)) {
-                    ("chosenType", Some(ChoiceValue::CreatureType(t))) => {
-                        Some(PredicateAST::HasSubtype {
-                            value: WordRef::Name(t.clone()),
-                        })
-                    }
+                    ("chosenType", Some(choice)) => choice.of_chosen_type(),
                     ("chosenColor", Some(ChoiceValue::Color(c))) => Some(PredicateAST::HasColor {
                         value: WordRef::Name(c.clone()),
                     }),

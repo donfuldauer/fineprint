@@ -605,10 +605,11 @@ impl World {
                         }
                         let chosen = match (key, self.memories.get(id).and_then(|m| m.choice(key)))
                         {
-                            ("chosenType", Some(ChoiceValue::CreatureType(subtype))) => {
-                                PredicateAST::HasSubtype {
-                                    value: WordRef::Name(subtype.clone()),
-                                }
+                            ("chosenType", Some(choice)) => {
+                                let Some(of_type) = choice.of_chosen_type() else {
+                                    continue;
+                                };
+                                of_type
                             }
                             ("chosenName", Some(ChoiceValue::CardName(name))) => {
                                 PredicateAST::HasName {
@@ -1231,10 +1232,11 @@ impl World {
                                             value: WordRef::Name(name.clone()),
                                         }
                                     }
-                                    ("chosenType", Some(ChoiceValue::CreatureType(name))) => {
-                                        PredicateAST::HasSubtype {
-                                            value: WordRef::Name(name.clone()),
-                                        }
+                                    ("chosenType", Some(choice)) => {
+                                        let Some(of_type) = choice.of_chosen_type() else {
+                                            continue 'ability;
+                                        };
+                                        of_type
                                     }
                                     ("chosenColor", Some(ChoiceValue::Color(color))) => {
                                         PredicateAST::HasColor {

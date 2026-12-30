@@ -434,6 +434,11 @@ pub(crate) fn choose_word<H: FlowHost>(
     } else {
         let mut words = if let Some((kind, required)) = spec.card_name_type() {
             host.card_names_of_type(kind, required)
+        } else if let Some(ChoiceCandidates::Enum(words)) = &spec.candidates
+            && matches!(spec.kind, ChoiceKind::CreatureType | ChoiceKind::CardType)
+        {
+            // CR 608.2d. A closed list: "a basic land type", "artifact or creature".
+            words.clone()
         } else if spec.candidates.is_some() {
             return Err(unsupported("unsupported word restriction"));
         } else {
@@ -610,7 +615,7 @@ fn choose_from<H: FlowHost>(
     }
     if matches!(
         spec.kind,
-        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::CardName
+        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::CardType | ChoiceKind::CardName
     ) {
         let Some(chooser) = first_player(host, ctx, &spec.chooser)? else {
             return Ok(());

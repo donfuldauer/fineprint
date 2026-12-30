@@ -60,7 +60,7 @@ pub(super) fn choice(text: &str) -> Option<Value> {
         "choose a color" => ("COLOR", "chosenColor"),
         "choose a creature type" => ("CREATURE_TYPE", "chosenType"),
         "choose a card name" | "name a card" => ("CARD_NAME", "chosenName"),
-        _ => return None,
+        _ => return super::chosen::type_choice(text),
     };
     Some(json!({"op":"CHOOSE","choice":{"chooser":{"ref":"CONTROLLER"},"kind":kind},"store":key}))
 }
@@ -546,6 +546,8 @@ pub(super) fn apply(
     if super::clauses::is_replacement(replacement.as_rule()) {
         return super::clauses::replacement(&replacement, envelope, vocab);
     }
+    // What happens before the change itself.
+    let mut first = None;
     if replacement.as_rule() == Rule::opposing_discard {
         let mut set = json!({"to":"BATTLEFIELD"});
         let mut fields = replacement.into_inner();
@@ -869,7 +871,16 @@ pub(super) fn apply(
             matcher = event;
             op
         }
-        Rule::as_enters => choice(replacement.into_inner().next()?.as_str())?,
+        Rule::as_enters => {
+            let look = replacement
+                .as_str()
+                .contains(", look at an opponent's hand, then ");
+            let choice = choice(replacement.into_inner().next()?.as_str())?;
+            if look {
+                first = Some(json!({"op":"MODIFY_EVENT","set":{"lookAtHand":"AN_OPPONENT"}}));
+            }
+            choice
+        }
         Rule::copy_entry => {
             envelope["tierHint"] = json!("COPY_ETB");
             envelope["optional"] = json!(true);
@@ -1156,7 +1167,7 @@ pub(super) fn apply(
     };
     envelope["kind"] = json!("REPLACEMENT");
     envelope["match"] = matcher;
-    envelope["replaceWith"] = json!([op]);
+    envelope["replaceWith"] = first.into_iter().chain([op]).collect();
     Some(())
 }
 

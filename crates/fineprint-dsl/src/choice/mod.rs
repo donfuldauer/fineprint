@@ -37,6 +37,8 @@ wire_enum! {
         Color => "COLOR",
         /// `CREATURE_TYPE`.
         CreatureType => "CREATURE_TYPE",
+        /// `CARD_TYPE`.
+        CardType => "CARD_TYPE",
         /// `CARD_NAME`.
         CardName => "CARD_NAME",
         /// `PLAYER`.

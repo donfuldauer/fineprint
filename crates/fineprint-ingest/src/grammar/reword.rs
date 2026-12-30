@@ -1,0 +1,243 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! A second reading of a line that the grammar leaves as residue (REQ-ING-005, REQ-ING-008).
+//!
+//! Printed text says some things in more than one way. This module replaces a phrase by another one
+//! with exactly the same meaning and hands the line back to the grammar. Each replacement states
+//! when the two phrases mean the same, and a check of the compiled ability confirms it. When a
+//! condition isn't met the line stays residue.
+
+use fineprint_dsl::ability::AbilityAST;
+use serde_json::{Value, json};
+
+/// Nouns that name one object which an instruction acts on.
+const NOUNS: [&str; 6] = [
+    "creature",
+    "artifact",
+    "enchantment",
+    "permanent",
+    "land",
+    "wall",
+];
+
+/// What the compiled ability has to look like for the replacement to hold.
+#[derive(Default)]
+struct Checks {
+    /// CR 701.19c. The objects that a DESTROY names and that can't be regenerated.
+    no_regeneration: Option<String>,
+    /// "Its" now stands for the only target.
+    its_target: bool,
+    /// "Its controller" now stands for the controller of the only target.
+    its_player: bool,
+}
+
+/// The reading of `text` with other words, if there is one. `compile` reads a line once.
+pub(super) fn second_reading(
+    text: &str,
+    compile: impl Fn(&str) -> Option<AbilityAST>,
+) -> Option<AbilityAST> {
+    // Text in quotes belongs to another ability.
+    if text.contains('"') {
+        return None;
+    }
+    let mut checks = Checks::default();
+    let mut line = text.to_owned();
+    line = destroy_rider(&line, &mut checks).unwrap_or(line);
+    line = named_target(&line, &mut checks).unwrap_or(line);
+    line = chosen_last(&line);
+    if line == text {
+        return None;
+    }
+    let mut ability = serde_json::to_value(compile(&line)?).ok()?;
+    if let Some(noun) = &checks.no_regeneration {
+        (forbid_regeneration(&mut ability, noun) > 0).then_some(())?;
+    }
+    if checks.its_target {
+        attributes_to_target(&mut ability);
+    }
+    if (checks.its_target && !all_of_target(&ability, &["ATTR"]))
+        || (checks.its_player && !all_of_target(&ability, &["CONTROLLER_OF", "OWNER_OF"]))
+    {
+        return None;
+    }
+    serde_json::from_value(ability).ok()
+}
+
+/// "[Those objects] can't be regenerated" after the only instructions that destroy. The rider
+/// says how they destroy, so it can be read with the instructions themselves.
+fn destroy_rider(text: &str, checks: &mut Checks) -> Option<String> {
+    const END: &str = " can't be regenerated";
+    let end = text.find(END)?;
+    let tail = &text[end + END.len()..];
+    if tail.contains(END) || !(tail.is_empty() || tail.starts_with('.')) {
+        return None;
+    }
+    let head = &text[..end];
+    let start = [". ", " and ", ".\n"]
+        .iter()
+        .filter_map(|cut| head.rfind(cut).map(|at| (at, cut.len())))
+        .max()?;
+    let (before, subject) = (&head[..start.0], &head[start.0 + start.1..]);
+    let noun = match subject {
+        "it" | "they" => "",
+        _ => {
+            let named = subject
+                .strip_suffix(" destroyed this way")
+                .map(|s| s.strip_prefix("a ").or(s.strip_prefix("an ")).unwrap_or(s))
+                .or_else(|| subject.strip_prefix("that "))
+                .or_else(|| subject.strip_prefix("those "))
+                .or_else(|| subject.strip_prefix("the "))?;
+            NOUNS.into_iter().find(|noun| {
+                named
+                    .strip_prefix(noun)
+                    .is_some_and(|s| matches!(s, "" | "s"))
+            })?
+        }
+    };
+    if !before.contains("destroy") || tail.contains("destroy") {
+        return None;
+    }
+    // "It" and "they" name what the sentence just before destroys.
+    if noun.is_empty() || !subject.ends_with(" destroyed this way") {
+        let last = before.rfind(". ").map_or(before, |at| &before[at + 2..]);
+        if !last.contains("destroy") || before.matches("destroy").count() != 1 {
+            return None;
+        }
+    }
+    checks.no_regeneration = Some(noun.to_owned());
+    Some(format!("{before}{tail}"))
+}
+
+/// Marks every DESTROY whose objects can be a `noun`, and counts them.
+fn forbid_regeneration(v: &mut Value, noun: &str) -> usize {
+    match v {
+        Value::Array(items) => items.iter_mut().map(|v| forbid_regeneration(v, noun)).sum(),
+        Value::Object(map) => {
+            if map.get("op").is_some_and(|op| op == "DESTROY") {
+                let objects = &map["objects"];
+                let kind = if objects["pred"] == "HAS_CARD_TYPE" {
+                    objects["value"]["name"].as_str()
+                } else {
+                    objects["pred"].as_str().and_then(|p| p.strip_prefix("IS_"))
+                };
+                // Lands that are destroyed aren't "creatures destroyed this way".
+                if kind.is_some_and(|kind| {
+                    !matches!(noun, "" | "permanent" | "wall")
+                        && !kind.eq_ignore_ascii_case(noun)
+                        && NOUNS.contains(&kind.to_ascii_lowercase().as_str())
+                }) {
+                    return 0;
+                }
+                map.insert("noRegeneration".into(), json!(true));
+                return 1;
+            }
+            map.values_mut().map(|v| forbid_regeneration(v, noun)).sum()
+        }
+        _ => 0,
+    }
+}
+
+/// "Creatures of the chosen type you control" for "creatures you control of the chosen type".
+fn chosen_last(text: &str) -> String {
+    const TYPE: &str = " of the chosen type";
+    let mut line = text.to_owned();
+    for whose in [
+        " you control",
+        " your opponents control",
+        " an opponent controls",
+        " that player controls",
+    ] {
+        line = line.replace(&format!("{TYPE}{whose}"), &format!("{whose}{TYPE}"));
+    }
+    line
+}
+
+/// "That creature's toughness" for "its toughness", where the line has one target, that target is
+/// a creature, and nothing else is named before.
+fn named_target(text: &str, checks: &mut Checks) -> Option<String> {
+    if text.matches("target ").count() != 1
+        || [
+            " targets ",
+            "~'s ",
+            "its power",
+            "its toughness",
+            "its mana value",
+        ]
+        .iter()
+        .any(|w| text.contains(w))
+        || ["when ", "whenever ", "at "]
+            .iter()
+            .any(|w| text.starts_with(w))
+    {
+        return None;
+    }
+    let (_, rest) = text.split_once("target ")?;
+    let phrase = &rest[..rest.find(['.', ',']).unwrap_or(rest.len())];
+    let noun = NOUNS
+        .into_iter()
+        .filter(|noun| phrase.split(' ').any(|word| word == *noun))
+        .last()?;
+    let mut line = text.to_owned();
+    for name in [format!("that {noun}'s "), format!("the {noun}'s ")] {
+        for (word, attribute) in [
+            ("power", true),
+            ("toughness", true),
+            ("mana value", true),
+            ("controller", false),
+            ("owner", false),
+        ] {
+            let printed = format!("{name}{word}");
+            if line.contains(&printed) {
+                line = line.replace(&printed, &format!("its {word}"));
+                checks.its_target |= attribute;
+                checks.its_player |= !attribute;
+            }
+        }
+    }
+    (line != text).then_some(line)
+}
+
+/// "~ deals damage equal to its power" is about the source. The printed line named the target, and
+/// the line reads no attribute of anything else (see [`named_target`]).
+fn attributes_to_target(v: &mut Value) {
+    let target = json!({"ref":"TARGET","slot":0});
+    match v {
+        Value::Array(items) => items.iter_mut().for_each(attributes_to_target),
+        Value::Object(map) => {
+            if map.get("op").is_some_and(|op| op == "BITE") && map["source"]["ref"] == "SELF" {
+                let mut power = target;
+                power["attr"] = json!("POWER");
+                *v = json!({"op":"DEAL_DAMAGE","source":map["source"],"recipients":map["target"],
+                    "amount":{"ATTR":power}});
+                return;
+            }
+            if let Some(a) = map.get_mut("ATTR")
+                && a["ref"] == "SELF"
+            {
+                a["ref"] = target["ref"].clone();
+                a["slot"] = target["slot"].clone();
+            }
+            map.values_mut().for_each(attributes_to_target);
+        }
+        _ => {}
+    }
+}
+
+/// Whether everything that the ability reads of an object with one of `readers` is about its first
+/// target.
+fn all_of_target(v: &Value, readers: &[&str]) -> bool {
+    let target = |r: &Value| r["ref"] == "TARGET" && r["slot"] == 0;
+    match v {
+        Value::Array(items) => items.iter().all(|v| all_of_target(v, readers)),
+        Value::Object(map) => {
+            readers.iter().all(|reader| {
+                map.get(*reader).is_none_or(target)
+                    && (map.get("ref").is_none_or(|r| r != reader)
+                        || map.get("of").is_some_and(target))
+            }) && map.values().all(|v| all_of_target(v, readers))
+        }
+        _ => true,
+    }
+}

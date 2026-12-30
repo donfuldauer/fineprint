@@ -75,7 +75,7 @@ take_count = { "you may "? ~ "put " ~ "up to "? ~ number ~ ((" of " ~ ("them" | 
 // alternative still denotes an intersection of properties.
 library_filter = @{ (spell_kind ~ "/or " ~ spell_kind) | (spell_kind ~ (", " ~ !("or " | "and ") ~ spell_kind){1,6} ~ (", or " | ", and " | " or " | " and ") ~ spell_kind) | hand_filter }
 take_pair = { "you may " ~ ("put " | "reveal ") ~ ("a " | "an ") ~ library_filter ~ " card and/or " ~ ("a " | "an ") ~ library_filter ~ " card from among them" ~ (" and put " ~ ("the revealed cards" | "those cards" | "them"))? ~ " into your hand" ~ leftover_cards? }
-take_all = { "put all " ~ library_filter ~ " cards " ~ ("revealed this way" | "from among them") ~ library_destination ~ leftover_cards? }
+take_all = { "put all " ~ (library_filter ~ " ")? ~ "cards" ~ chosen_quality? ~ " " ~ ("revealed this way" | "from among them") ~ library_destination ~ leftover_cards? }
 library_alternative = { " or " ~ ("a " | "an ")? ~ (library_filter ~ " ")? ~ "card" ~ quality? }
 take_typed = { "you may "? ~ ("reveal " | "put ") ~ ("any number of" | "up to "? ~ quantity) ~ " " ~ (library_filter ~ " ")? ~ "card" ~ "s"? ~ quality? ~ library_alternative? ~ (" from among them" | " from among those cards" | " revealed this way") ~ ((" and put " ~ ("it" | "them" | "that card" | "those cards" | "the revealed cards"))? ~ library_destination) ~ leftover_cards? }
 library_destination = { " into your graveyard" | " into your hand" | " onto the battlefield" ~ (" tapped" ~ " and attacking"?)? }
