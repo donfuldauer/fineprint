@@ -814,7 +814,8 @@ pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
 
 /// Whether `rule` is one of the static abilities of clauses.pest.
 pub(super) fn is_static(rule: Rule) -> bool {
-    super::extras::is_static(rule)
+    super::library_forms::is_static(rule)
+        || super::extras::is_static(rule)
         || matches!(
             rule,
             Rule::land_of_choice
@@ -842,6 +843,9 @@ pub(super) fn static_ability(
     let integer = || amount(texts(pair, Rule::integer).first()?);
     let effects = match pair.as_rule() {
         // CR 305.7, 607.2d. Linked to the entry choice by `bind_face`.
+        rule if super::library_forms::is_static(rule) => {
+            super::library_forms::static_effects(pair, id, envelope, vocab)?
+        }
         rule if super::extras::is_static(rule) => super::extras::static_effects(pair, envelope)?,
         Rule::land_of_choice => vec![json!({"type":"CHAR","layer":"4","affected":{"ref":"SELF"},
             "modification":{"op":"SET_TYPES","chosenLandType":true}})],

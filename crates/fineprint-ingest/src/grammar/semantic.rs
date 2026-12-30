@@ -1303,6 +1303,7 @@ impl Targets {
                 return None;
             }
             match pair.as_rule() {
+                Rule::untaken => self.untaken(vocab, &pair, &mut effect)?,
                 rule if super::clauses::is_effect(rule) => {
                     effect.extend(self.extra_effect(vocab, pair)?);
                 }

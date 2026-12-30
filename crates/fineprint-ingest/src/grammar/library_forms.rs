@@ -21,6 +21,35 @@ pub(super) fn is_effect(rule: Rule) -> bool {
     )
 }
 
+/// Whether `rule` is one of the static abilities of library_forms.pest.
+pub(super) fn is_static(rule: Rule) -> bool {
+    matches!(rule, Rule::permission_run)
+}
+
+/// The effects of a whole static ability of library_forms.pest: those of each sentence, which
+/// must stand on its own without a condition or a zone of its own.
+pub(super) fn static_effects(
+    pair: &Pair<'_, Rule>,
+    id: &str,
+    envelope: &Value,
+    vocab: &RulesVocabulary,
+) -> Option<Vec<Value>> {
+    let span = serde_json::from_value::<(u32, u32)>(envelope["textSpan"].clone()).ok()?;
+    let mut effects = Vec::new();
+    for part in pair.clone().into_inner() {
+        let ability = super::semantic::compile(vocab, id, span, None, part.as_str(), (None, None))?;
+        let ability = serde_json::to_value(ability).ok()?;
+        if ability["kind"] != "STATIC"
+            || ability.get("condition").is_some()
+            || ability.get("functionsIn").is_some()
+        {
+            return None;
+        }
+        effects.extend(ability["effects"].as_array()?.iter().cloned());
+    }
+    Some(effects)
+}
+
 /// The cards in these zones that `player` owns.
 fn held(zones: &[&str], player: &Value) -> Value {
     json!({"zones":zones,"pred":"OWNED_BY","player":player})
@@ -38,6 +67,37 @@ impl Targets {
             Rule::buried_put | Rule::top_or_bottom => self.buried_put(vocab, pair),
             _ => None,
         }
+    }
+
+    // CR 608.2c. The hand holds as many cards as before the look exactly when the look put none
+    // there. Only a look that takes its cards once, with no draw, can be judged so.
+    pub(super) fn untaken(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: &Pair<'_, Rule>,
+        effect: &mut Vec<Value>,
+    ) -> Option<()> {
+        let opening = effect.first()?;
+        let looked =
+            opening["op"] == "REMEMBER" && opening["key"].as_str()?.starts_with("library.");
+        let takes = effect
+            .iter()
+            .filter(|step| step["op"] == "MOVE" && step["toZone"] == "HAND")
+            .count();
+        if !looked || takes != 1 || effect.iter().any(|step| step["op"] == "DRAW") {
+            return None;
+        }
+        let body = self.piece(vocab, texts(pair, Rule::untaken_body).first()?)?;
+        let hand = json!({"COUNT":held(&["HAND"], &me())});
+        effect.insert(
+            0,
+            json!({"op":"REMEMBER","key":"untaken.hand","into":"MEMORY","value":hand}),
+        );
+        effect.push(
+            json!({"op":"IF","then":body,"cond":{"pred":"COMPARE","cmp":"EQ",
+            "lhs":hand,"rhs":{"MEMORY":"untaken.hand"}}}),
+        );
+        Some(())
     }
 
     // CR 701.24. Put the cards back, shuffle, then draw.

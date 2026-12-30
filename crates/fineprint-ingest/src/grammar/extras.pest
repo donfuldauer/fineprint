@@ -20,7 +20,7 @@ further_condition = _{ linked_types_test }
 linked_types_test = { "there are " ~ guard_amount ~ " card types among cards exiled with ~" }
 
 // Static abilities.
-further_static = _{ output_law | split_discount | producer_discount | entry_ban }
+further_static = _{ output_law | split_discount | producer_discount | entry_ban | permission_run }
 // CR 106.12, 614.1a.
 output_law = { "if a " ~ permanent ~ " is tapped for " ~ number ~ " or more mana, it produces " ~ law_mana ~ " instead of any other type and amount" }
 law_mana = @{ "{" ~ ("w" | "u" | "b" | "r" | "g" | "c") ~ "}" }
