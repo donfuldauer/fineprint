@@ -19,7 +19,7 @@
 use super::{Plan, Wanted, check_face_with, placement, plan_face, target};
 use crate::zones::ZoneKind;
 use fineprint_dsl::ability::{
-    AbilityBase, EventSubject, ModeSetAST, SpellAbilityAST, TargetSlotAST, Trigger,
+    AbilityBase, CostAST, EventSubject, ModeSetAST, SpellAbilityAST, TargetSlotAST, Trigger,
     TriggeredAbilityAST,
 };
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL};
@@ -216,12 +216,25 @@ const GIVEN: [&str; 18] = [
     "$who",
 ];
 
+/// What paying `cost` does to an object whose qualities the ability can read.
+fn paid_verb(cost: &CostAST) -> Option<&'static str> {
+    match cost {
+        CostAST::Sacrifice { .. } => Some("sacrificed"),
+        CostAST::Discard { .. } => Some("discarded"),
+        CostAST::ExileFromZone { .. } => Some("exiled"),
+        _ => None,
+    }
+}
+
 /// Tells an error of the definition from one of the trial.
 struct Judge {
     /// The trial lacks something, so only an error that no state of a match avoids counts.
     lenient: bool,
     /// The variables that a part of the ability binds.
     bound: BTreeSet<String>,
+    /// What the costs of the ability do to an object, as in `cost.object.sacrificed.power`. The
+    /// payment stores the qualities of that object (CR 608.2h), and the trial pays nothing.
+    paid: BTreeSet<&'static str>,
 }
 
 impl Judge {
@@ -248,7 +261,22 @@ impl Judge {
                 _ => {}
             }
         }
-        Judge { lenient, bound }
+        let paid = match a {
+            AbilityAST::Activated(a) => a.cost.iter().filter_map(paid_verb).collect(),
+            _ => BTreeSet::new(),
+        };
+        Judge {
+            lenient,
+            bound,
+            paid,
+        }
+    }
+
+    /// Whether `why` is about a quality of an object that the costs of the ability take.
+    fn from_payment(&self, why: &str) -> bool {
+        why.split_once("cost.object.")
+            .and_then(|(_, key)| key.split_once('.'))
+            .is_some_and(|(verb, _)| self.paid.contains(verb))
     }
 
     /// The name of the variable that `why` says is unbound.
@@ -279,6 +307,7 @@ impl Judge {
             return true;
         }
         match Self::unbound(why) {
+            Some("cost") => !self.from_payment(why),
             Some(name) => !self.bound.contains(name) && !GIVEN.contains(&name),
             None => FORM.iter().any(|form| why.contains(form)),
         }

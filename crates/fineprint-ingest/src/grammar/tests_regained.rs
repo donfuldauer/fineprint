@@ -1,0 +1,69 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Texts that a new production or a stricter registration check once took away.
+use super::*;
+use crate::import::normalize::normalize_card;
+use serde_json::json;
+
+fn lines(type_line: &str, text: &str) -> Vec<Value> {
+    let mut raw = json!({
+        "oracle_id":"00000000-0000-0000-0000-000000000094", "name":"Synthetic Probe",
+        "layout":"normal","type_line":type_line,"oracle_text":text,"mana_cost":"{2}",
+    });
+    if type_line.starts_with("Creature") {
+        raw["power"] = json!("2");
+        raw["toughness"] = json!("2");
+    }
+    let card = Grammar::new(
+        RulesVocabulary::bundled().unwrap(),
+        &TokenizerConfig::default(),
+    )
+    .parse(&normalize_card(&raw).unwrap());
+    assert!(card.fully_parsed(), "{text}: {:?}", card.abilities);
+    card.abilities[0]
+        .iter()
+        .map(|line| serde_json::to_value(&line.ast[0]).unwrap())
+        .collect()
+}
+
+/// REQ-ING-008, CR 601.2c. The spell abilities of one face announce their targets together, so each
+/// target has a number of its own, and each effect names its own target.
+#[test]
+fn req_ing_008_spell_abilities_of_a_face_have_distinct_target_numbers() {
+    let spells = lines(
+        "Sorcery",
+        "Destroy target artifact.\nTap up to two target creatures.",
+    );
+    assert_eq!(spells[0]["targets"][0]["slot"], 0);
+    assert_eq!(spells[0]["effect"][0]["objects"]["slot"], 0);
+    assert_eq!(spells[1]["targets"][0]["slot"], 1);
+    assert_eq!(spells[1]["effect"][0]["objects"]["slot"], 1);
+}
+
+/// REQ-ING-005. A type that is added to the others is not the choice that replaces a land type.
+#[test]
+fn req_ing_005_a_chosen_type_can_be_added_to_the_other_types() {
+    let lines = lines(
+        "Creature — Golem",
+        "As Synthetic Probe enters, choose a creature type.\nSynthetic Probe is the chosen type in addition to its other types.",
+    );
+    assert_eq!(
+        lines[1]["effects"][0]["modification"],
+        json!({"op":"ADD_TYPES","chosenSubtype":true})
+    );
+}
+
+/// REQ-ING-005. Two groups named by a quality are not a pair of subtypes.
+#[test]
+fn req_ing_005_a_pair_of_controlled_qualities_is_read() {
+    for text in [
+        "At the beginning of your upkeep, if you control a white permanent and a green permanent, you gain 3 life.",
+        "At the beginning of your upkeep, if you control a Bear creature and a non-Bear creature, you gain 3 life.",
+    ] {
+        let lines = lines("Enchantment", text);
+        let written = lines[0].to_string();
+        assert_eq!(written.matches("\"CONTROLS\"").count(), 2, "{written}");
+    }
+}

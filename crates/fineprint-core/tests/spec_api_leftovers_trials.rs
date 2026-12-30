@@ -104,3 +104,23 @@ fn req_ing_008_an_unbound_variable_is_a_fault() {
     accepted(&thing(json!([dies(lose("$dead"))])));
     accepted(&thing(json!([dies(lose("$triggerSubject"))])));
 }
+
+/// REQ-ING-008 (#428), CR 608.2h: the payment stores the qualities of the object that a cost takes.
+/// The trial pays nothing, so reading them is no fault, unless no cost takes such an object.
+#[test]
+fn req_ing_008_qualities_of_a_paid_object_are_judged_by_the_costs() {
+    let reads = |costs: Value, key: &str| {
+        thing(json!([activated(
+            "run",
+            costs,
+            json!([gains(json!({"MEMORY": key}))])
+        )]))
+    };
+    let offer = json!([tap(), {"cost": "SACRIFICE", "selector": creatures(), "count": lit(1)}]);
+    accepted(&reads(offer.clone(), "cost.object.sacrificed.power"));
+    refused(&reads(offer, "cost.object.discarded.power"), &["run"]);
+    refused(
+        &reads(json!([tap()]), "cost.object.sacrificed.power"),
+        &["run"],
+    );
+}

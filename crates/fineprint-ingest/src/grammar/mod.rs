@@ -21,6 +21,7 @@ use fineprint_dsl::ability::AbilityAST;
 use fineprint_dsl::card::{Origin, ProvenanceDSL};
 use fineprint_dsl::text::{NameRefKind, TextToken};
 use fineprint_dsl::vocab::RulesVocabulary;
+use serde_json::Value;
 
 mod activated;
 pub(crate) use activated::{equipment_terms, keyword_payments};
@@ -55,6 +56,8 @@ mod tests_event_a;
 mod tests_event_b;
 #[cfg(test)]
 mod tests_event_c;
+#[cfg(test)]
+mod tests_regained;
 mod tokens;
 #[path = "triggers.rs"]
 mod trigger;
@@ -113,6 +116,66 @@ pub struct ParsedAbility {
     pub confidence: u8,
     /// Uncompiled source text. Empty only for complete matches.
     pub residue: String,
+}
+
+/// Gives the targets of the spell abilities of one face numbers of their own, because they are
+/// announced together (CR 601.2c) and a number names one target.
+fn distinct_targets(lines: &mut [ParsedAbility]) {
+    fn numbers(v: &Value, found: &mut std::collections::BTreeSet<u64>) {
+        match v {
+            Value::Object(map) => {
+                found.extend(map.get("slot").and_then(Value::as_u64));
+                map.values().for_each(|v| numbers(v, found));
+            }
+            Value::Array(items) => items.iter().for_each(|v| numbers(v, found)),
+            _ => {}
+        }
+    }
+    fn shift(v: &mut Value, by: u64) {
+        match v {
+            Value::Object(map) => {
+                // An ability that this one grants or creates announces its own targets.
+                if map.contains_key("abilityId") {
+                    return;
+                }
+                if let Some(slot) = map.get_mut("slot")
+                    && let Some(n) = slot.as_u64()
+                {
+                    *slot = n.saturating_add(by).into();
+                }
+                map.values_mut().for_each(|v| shift(v, by));
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| shift(v, by)),
+            _ => {}
+        }
+    }
+    let mut used = std::collections::BTreeSet::new();
+    for node in lines.iter_mut().flat_map(|line| &mut line.ast) {
+        let AbilityAST::Spell(spell) = &*node else {
+            continue;
+        };
+        if spell.targets.is_none() && spell.modes.is_none() {
+            continue;
+        }
+        let Ok(mut body) = serde_json::to_value(&*node) else {
+            continue;
+        };
+        let mut own = std::collections::BTreeSet::new();
+        for key in ["targets", "modes"] {
+            numbers(&body[key], &mut own);
+        }
+        if !own.is_disjoint(&used) {
+            let by = used.last().map_or(0, |n: &u64| n.saturating_add(1));
+            if let Some(map) = body.as_object_mut() {
+                map.values_mut().for_each(|v| shift(v, by));
+            }
+            if let Ok(moved) = serde_json::from_value(body) {
+                *node = moved;
+                own = own.into_iter().map(|n| n.saturating_add(by)).collect();
+            }
+        }
+        used.extend(own);
+    }
 }
 
 impl ParsedAbility {
@@ -524,6 +587,7 @@ impl<'a> Grammar<'a> {
             {
                 keywords.unsupported.remove("INFINITY");
             }
+            distinct_targets(&mut lines);
             abilities.push(lines);
         }
         ParsedCard {

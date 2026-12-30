@@ -76,7 +76,7 @@ other_origin_test = { "~ wasn't cast from your hand" }
 
 // Static abilities.
 extra_static = _{ land_of_choice | named_land_grant | ordinal_flyer | priced_history | priced_offturn | price_floor | sorcery_only | group_ward | yard_type_discount | further_static }
-land_of_choice = { "~ is the chosen type" }
+land_of_choice = { "~ is the chosen type" ~ !" in addition" }
 named_land_grant = { "lands with the chosen name have " ~ quoted_grant }
 ordinal_flyer = { "the first " ~ spell_kind ~ " spell with " ~ static_keyword ~ " you cast during each of your turns costs {" ~ integer ~ "} less to cast" }
 priced_history = { "each spell a player casts costs {" ~ integer ~ "} more to cast for each other spell that player has cast this turn" }
