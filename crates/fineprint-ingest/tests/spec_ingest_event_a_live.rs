@@ -343,11 +343,12 @@ fn req_ing_005_cast_origin_is_read_on_resolution() {
 /// REQ-ING-005. CR 107.3: two to the power of zero is one.
 #[test]
 fn req_ing_005_power_draw_starts_at_one_card() {
-    let mut t = Table::new(&[("Sorcery", "{X}", "Target player draws 2ˣ cards.")]);
-    let before = t.hand();
-    t.aim = vec![ChoiceTarget::Player(ME)];
+    let mut t = Table::new(&[("Sorcery", "{X}", "Target opponent draws 2ˣ cards.")]);
+    let held = |t: &Table| t.view()["players"][1]["handCount"].as_i64().unwrap();
+    let before = held(&t);
+    t.aim = vec![ChoiceTarget::Player(FOE)];
     t.play(0, HAND);
-    assert_eq!(t.hand(), before - 1 + 1);
+    assert_eq!(held(&t), before + 1);
 }
 
 /// REQ-ING-005, REQ-DSL-014. CR 608.2c: "instead" keeps two cards, not one and two more.
@@ -373,7 +374,7 @@ fn req_ing_005_graded_look_keeps_the_better_amount_only() {
 fn req_ing_005_three_ways_splits_the_cards_seen() {
     let text = "Look at the top three cards of your library. Put one of them into your hand, put \
                 one of them on the bottom of your library, and exile one of them. You may play \
-                the exiled card this turn.";
+                the exiled card until end of turn.";
     let mut t = Table::new(&[("Sorcery", "{0}", text)]);
     let before = t.hand();
     t.play(0, HAND);
@@ -564,7 +565,7 @@ fn req_ing_005_rescaled_damage_is_dealt_once() {
 /// REQ-ING-005. The second paragraph is about the first one's target.
 #[test]
 fn req_ing_005_second_paragraph_keeps_the_target() {
-    let text = "Target creature gets +1/+1 until end of turn.\nIf you control an artifact, that \
+    let text = "Target creature gets +1/+4 until end of turn.\nIf you control an artifact, that \
                 creature gains flying until end of turn.";
     let mut t = Table::new(&[("Instant", "{0}", text), BEAR, ("Artifact", "{3}", "")]);
     t.spawn(1, FIELD, ME);
@@ -585,8 +586,8 @@ fn req_ing_005_name_searches_empty_three_zones() {
                  player shuffles, then draws a card for each card exiled from their hand this \
                  way.";
     let search = "Choose target card in a graveyard other than a basic land card. Search its \
-                  owner's graveyard, hand, and library for any number of cards with the same \
-                  name as that card and exile them. Then that player shuffles.";
+                  owner's graveyard, hand, and library for any number of cards with that \
+                  name and exile them. Then that player shuffles.";
     for (text, drawn) in [(purge, 1), (search, 0)] {
         let mut t = Table::new(&[("Sorcery", "{0}", text), BEAR]);
         for zone in [
@@ -626,7 +627,7 @@ fn req_ing_005_field_and_yard_leave_together() {
 #[test]
 fn req_ing_005_land_exchange_counts_the_sacrifice() {
     let text = "Sacrifice any number of lands. Search your library for up to that many land \
-                cards, put them onto the battlefield tapped, then shuffle.";
+                cards, put those cards onto the battlefield tapped, then shuffle.";
     let mut t = Table::new(&[("Sorcery", "{0}", text), ("Land", "", "")]);
     for _ in 0..3 {
         t.spawn(1, FIELD, ME);
@@ -644,7 +645,7 @@ fn req_ing_005_land_exchange_counts_the_sacrifice() {
 /// REQ-ING-005. Each player loses their own colored permanents; colorless ones stay.
 #[test]
 fn req_ing_005_colored_permanents_are_sacrificed() {
-    let text = "Each player sacrifices all permanents they control that are one or more colors.";
+    let text = "Each player sacrifices all colored permanents they control.";
     let mut t = Table::new(&[
         ("Sorcery", "{0}", text),
         ("Creature — Bear", "{W}", ""),
@@ -662,7 +663,7 @@ fn req_ing_005_colored_permanents_are_sacrificed() {
 /// REQ-ING-005. The chosen creature is spared; with no target every creature goes.
 #[test]
 fn req_ing_005_spared_creature_stays() {
-    let text = "Choose up to one target creature, then airbend all other creatures.";
+    let text = "Choose up to one target creature, then airbend each other creature.";
     for (spare, exiled) in [(true, 2), (false, 3)] {
         let mut t = Table::new(&[("Sorcery", "{0}", text), BEAR]);
         t.spawn(1, FIELD, ME);
@@ -719,14 +720,14 @@ fn req_dsl_013_price_floor_needs_an_untapped_source() {
 fn req_dsl_013_opponents_cannot_respond_freely() {
     for (text, bound) in [
         (
-            "Each opponent can cast spells only any time they could cast a sorcery.",
+            "Your opponents can cast spells only any time they could cast a sorcery.",
             true,
         ),
         (
             "Each spell costs {1} more to cast except during its controller's turn.",
             true,
         ),
-        ("Creatures you control get +1/+1.", false),
+        ("Creatures you control get +1/+4.", false),
     ] {
         let mut t = Table::new(&[
             ("Instant", "{0}", "You gain 1 life."),

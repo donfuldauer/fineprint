@@ -483,7 +483,7 @@ impl Targets {
                 ]
             }
             Rule::power_draw => {
-                let player = target(self.player_slot(false));
+                let player = target(self.player_slot(text.starts_with("target opponent")));
                 let key = "clause.power";
                 let last = json!({"MEMORY":key});
                 // CR 121.4. One card more than the library holds already loses the game, so a

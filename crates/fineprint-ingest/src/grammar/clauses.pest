@@ -35,19 +35,19 @@ graded_look = { "look at the top " ~ look_count ~ ". put " ~ number ~ " of " ~ (
       (" and the rest " ~ look_order ~ ". if " ~ condition ~ ", instead put " ~ number ~ " of them into your hand and the rest " ~ look_order)
     | (". if " ~ condition ~ ", put " ~ number ~ " of " ~ ("them" | "those cards") ~ " into your hand instead. put the rest " ~ look_order)
 ) ~ clause_end }
-three_ways = { "look at the top three cards of your library. put one of them into your hand, put one of them on the bottom of your library, and exile one of them. you may play the exiled card this turn" ~ clause_end }
+three_ways = { "look at the top three cards of your library. put one of them into your hand, put one of them on the bottom of your library, and exile one of them. you may play the exiled card " ~ ("this turn" | "until end of turn") ~ clause_end }
 hand_exchange = { "exile all " ~ "the "? ~ "cards from your hand, then draw that many cards. until the end of your next turn, you may play cards exiled this way" ~ clause_end }
 hand_bottom = { "put any number of cards from your hand on the bottom of your library, then draw that many cards" ~ (" plus " ~ number)? ~ clause_end }
 
 field_and_yard = { "target opponent exiles " ~ ("a " | "an ") ~ permanent ~ " they control and their graveyard" ~ clause_end }
 name_purge = { "exile a card from an opponent's graveyard. then search its owner's graveyard, hand, and library for any number of cards with that name and exile them. that player shuffles, then draws a card for each card exiled from their hand this way" ~ clause_end }
-name_search = { "choose target card in a graveyard other than a basic land card. search its owner's graveyard, hand, and library for any number of cards with the same name as that card and exile them. then that player shuffles" ~ clause_end }
+name_search = { "choose target card in a graveyard other than a basic land card. search its owner's graveyard, hand, and library for any number of cards with " ~ ("the same name as that card" | "that name") ~ " and exile them. then that player shuffles" ~ clause_end }
 total_return = { "return up to two " ~ spell_kind ~ " cards with total mana value " ~ number ~ " or less from your graveyard to the battlefield" ~ clause_end }
 
 // CR 106.1a, 601.2h.
 color_priced = { ("exile " | "destroy ") ~ object ~ " if its mana value is less than or equal to the number of colors of mana spent to cast ~" ~ clause_end }
 strip_destroy = { "each " ~ filtered_group ~ " loses all abilities until end of turn. destroy those creatures" ~ clause_end }
-land_exchange = { "sacrifice any number of lands. search your library for up to that many land cards, put them onto the battlefield tapped, then shuffle" ~ clause_end }
+land_exchange = { "sacrifice any number of lands. search your library for up to that many land cards, put " ~ ("them" | "those cards") ~ " onto the battlefield tapped, then shuffle" ~ clause_end }
 
 shield_spells = { "spells you control can't be countered this turn" ~ clause_end }
 shared_ward = { "you and permanents you control gain hexproof from " ~ color ~ (" and from " ~ color){0,4} ~ " until end of turn" ~ clause_end }
@@ -56,12 +56,12 @@ colored_target = { ("destroy " | "exile ") ~ "target " ~ permanent ~ (" or " ~ p
 small_target = { ("destroy " | "exile ") ~ "target creature with power or toughness " ~ number ~ " or less" ~ clause_end }
 return_either = { "return target spell or " ~ qualified ~ (" an opponent controls" | " you don't control")? ~ " to its owner's hand" ~ clause_end }
 gain_draw_discard = { "you gain " ~ number ~ " life, draw " ~ quantity ~ " card" ~ "s"? ~ ", then discard " ~ quantity ~ " card" ~ "s"? ~ clause_end }
-spare_airbend = { "choose up to one target creature, then airbend all other creatures" ~ clause_end }
-hand_only_casting = { "until your next turn, your opponents can't cast spells from anywhere other than their hands" ~ clause_end }
-attacker_exile = { "exile all attacking creatures target player controls. that player may search their library for that many basic land cards, put those cards onto the battlefield tapped, then shuffle" ~ clause_end }
-power_draw = { "target player draws 2ˣ cards" ~ clause_end }
+spare_airbend = { "choose up to one target creature, then airbend " ~ ("all other creatures" | "each other creature") ~ clause_end }
+hand_only_casting = { "until your next turn, " ~ ("your opponents can't cast spells from anywhere other than their hands" | "each opponent can't cast spells from anywhere other than their hand") ~ clause_end }
+attacker_exile = { "exile all attacking creatures target player controls. that player may search their library for that many basic land cards, put " ~ ("those cards" | "them") ~ " onto the battlefield tapped, then shuffle" ~ clause_end }
+power_draw = { ("target player" | "target opponent") ~ " draws 2ˣ cards" ~ clause_end }
 target_yards = { "exile any number of target players' graveyards" ~ clause_end }
-colored_sacrifice = { "each player sacrifices all permanents they control that are one or more colors" ~ clause_end }
+colored_sacrifice = { "each player sacrifices all " ~ ("permanents they control that are one or more colors" | "colored permanents they control") ~ clause_end }
 burn_opposition = { "~ deals " ~ number ~ " damage to each opponent and each " ~ permanent ~ (" and " ~ permanent)? ~ " they control" ~ clause_end }
 
 // A second paragraph about the one creature that the first paragraph targeted.
@@ -82,7 +82,7 @@ ordinal_flyer = { "the first " ~ spell_kind ~ " spell with " ~ static_keyword ~ 
 priced_history = { "each spell a player casts costs {" ~ integer ~ "} more to cast for each other spell that player has cast this turn" }
 priced_offturn = { "each spell costs {" ~ integer ~ "} more to cast except during its controller's turn" }
 price_floor = { "as long as ~ is untapped, each spell that would cost less than " ~ number ~ " mana to cast costs " ~ number ~ " mana to cast" }
-sorcery_only = { "each opponent can cast spells only any time they could cast a sorcery" }
+sorcery_only = { ("each opponent" | "your opponents") ~ " can cast spells only any time they could cast a sorcery" }
 group_ward = { "as long as ~ has " ~ ("a " | "an ") ~ kind ~ " counter on " ~ ("it" | "him" | "her") ~ ", you and other " ~ qualified ~ " you control have hexproof" }
 yard_type_discount = { "~ costs {" ~ integer ~ "} less to cast for each card type among cards in your graveyard" }
 

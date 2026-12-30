@@ -34,7 +34,7 @@ fn lines(type_line: &str, text: &str) -> Vec<Value> {
 fn req_ing_008_spell_abilities_of_a_face_have_distinct_target_numbers() {
     let spells = lines(
         "Sorcery",
-        "Destroy target artifact.\nTap up to two target creatures.",
+        "Destroy target artifact.\nTap up to five target creatures.",
     );
     assert_eq!(spells[0]["targets"][0]["slot"], 0);
     assert_eq!(spells[0]["effect"][0]["objects"]["slot"], 0);

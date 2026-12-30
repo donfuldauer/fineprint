@@ -338,7 +338,7 @@ const EXILE: &str = "/exile";
 /// REQ-ING-005. CR 603.4, 707.10: only another spell counts, and the copy becomes a token.
 #[test]
 fn req_ing_005_second_spell_copies_itself() {
-    let text = "When you cast this spell, if you've cast another spell this turn, copy this spell.";
+    let text = "When you cast this spell, if you've cast another spell this turn, copy it.";
     let mut t = Table::new(&[("Creature — Bear", "{0}", text)]);
     t.play(0, HAND);
     assert_eq!(t.field().len(), 1);
