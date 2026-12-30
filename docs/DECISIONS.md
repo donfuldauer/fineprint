@@ -20250,3 +20250,27 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** nested grants give every object many large abilities, and each dependency test copied them all. The bounded worst case of #459 took 199 s in CI and now takes 6 s, with the same results.
 
 **Alternatives:** sharing the ability list by reference count (changes the type everywhere).
+
+## Card database import — Receipt instead of a second full check
+
+**Decision:** a complete import returns a receipt that holds the file's digest, the failed trials and a fingerprint of the engine's sources, which `crates/fineprint-core/build.rs` computes when the engine is compiled. With the receipt the engine checks the digest and reads the definitions; it doesn't validate and try them again.
+
+**Rationale:** the same bytes and the same engine always give the same result (R3), so a second check finds nothing new. The file's own digest shows damage, not origin, so a file can't vouch for itself; the receipt therefore lives in the client's storage. A fingerprint can't be forgotten, as a hand-kept number could.
+
+**Alternatives:** a mark in the file (anybody can write one); trying a card when it is first used (its status would change while somebody builds a deck).
+
+## Card database import — Threads
+
+**Decision:** definitions are read, validated and tried on several threads. Digital-only cards, whose trial can need other cards, and every registration stay in their order on the calling thread. The core uses one thread unless its caller asks for more; the native binding leaves one core free.
+
+**Rationale:** the work on one definition depends on that definition alone, so the result is the same for any number of threads.
+
+**Alternatives:** one thread everywhere (about three times slower on four cores for the trials alone).
+
+## Support report — Printed lines without line breaks in the format
+
+**Decision:** `TextTokenStream::lines` finds the lines of a face from how neighbouring tokens meet: two literals, or a token that starts like a new sentence without a space before it.
+
+**Rationale:** the tokenizer splits a line into tokens without losing its spaces, so this tells the lines without a new field in every definition and a new hash for every card.
+
+**Alternatives:** store the line starts in the definition (changes every definition hash).

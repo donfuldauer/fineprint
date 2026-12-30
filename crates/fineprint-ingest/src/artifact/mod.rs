@@ -8,7 +8,7 @@
 //! Fan Content Policy where applicable.
 
 use crate::{
-    grammar::Grammar,
+    grammar::{Grammar, Readings},
     import::{
         DEFAULT_CACHE, MAX_INPUT_BYTES, ORACLE_CARDS_FILE, SCRYFALL_DIR, bulk,
         cli::{import_cache, report_aliases_records},
@@ -71,7 +71,7 @@ pub fn encode_signed(
 }
 
 /// Usage for the offline build subcommand.
-pub const USAGE: &str = "build --out <file.fpdb> [--cache <dir>] [--overrides <dir>] [--previous <file.fpdb>] [--spellbooks <AtomicCards.json>] [--report <file.json>]";
+pub const USAGE: &str = "build --out <file.fpdb> [--cache <dir>] [--overrides <dir>] [--readings <file.json>] [--previous <file.fpdb>] [--spellbooks <AtomicCards.json>] [--report <file.json>]";
 
 fn options(args: &[OsString]) -> Result<BTreeMap<&str, PathBuf>, String> {
     let mut out = BTreeMap::new();
@@ -82,7 +82,13 @@ fn options(args: &[OsString]) -> Result<BTreeMap<&str, PathBuf>, String> {
         };
         if !matches!(
             key,
-            "--out" | "--cache" | "--overrides" | "--previous" | "--spellbooks" | "--report"
+            "--out"
+                | "--cache"
+                | "--overrides"
+                | "--readings"
+                | "--previous"
+                | "--spellbooks"
+                | "--report"
         ) || value.is_empty()
             || value.to_string_lossy().starts_with("--")
             || out.insert(key, PathBuf::from(value)).is_some()
@@ -272,6 +278,14 @@ fn run(args: &[OsString]) -> Result<String, String> {
     } else {
         None
     };
+    let readings = match args.get("--readings") {
+        Some(path) => {
+            let bytes = read_capped(path, MAX_INPUT_BYTES).map_err(|_| "cannot read readings")?;
+            Readings::from_json(&bytes)?
+        }
+        None => Readings::default(),
+    };
+    grammar.set_readings(readings);
     let built = status::build(&records, &grammar, &overrides, &previous)
         .map_err(|_| "invalid build inputs")?;
     // The standalone runner exercises the serialized .pzl, separately from

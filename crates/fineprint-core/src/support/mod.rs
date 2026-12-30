@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::hash::sha256;
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL, Origin, SupportStatus};
-use fineprint_dsl::lint::{LintContext, LintId, lint_definition};
+use fineprint_dsl::lint::{LintContext, LintId, LintReport, lint_definition};
 use fineprint_dsl::text::TextToken;
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +70,11 @@ pub struct Residue {
     pub text_span: (u32, u32),
     /// The uncovered text tokens.
     pub tokens: Vec<TextToken>,
+    /// Zero-based line of the face on which the span starts.
+    pub line: usize,
+    /// The whole printed lines that the span touches, joined by line breaks, with the face's own
+    /// name. Reminder text isn't included.
+    pub text: String,
 }
 
 /// A support gap. Join with deck issues on `cardDefId`.
@@ -92,12 +97,12 @@ pub struct SupportEntry {
     pub stale: bool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Evidence {
     // The unpromoted definitions used by behavioral scenarios.
     bases: BTreeMap<String, CardDefinitionDSL>,
     dependencies: BTreeMap<String, BTreeSet<String>>,
-    faults: BTreeMap<String, Vec<String>>,
+    pub(crate) faults: BTreeMap<String, Vec<String>>,
     stale: BTreeMap<String, String>,
 }
 
@@ -106,6 +111,51 @@ fn lint_context(cards: &BTreeMap<String, CardDefinitionDSL>) -> LintContext {
         known_token_ids: Some(cards.keys().cloned().collect()),
         source: None,
     }
+}
+
+/// The lints of a definition, with the uncovered text of an unsupported one too.
+fn gaps(d: &CardDefinitionDSL, ctx: &LintContext) -> LintReport {
+    if d.support_status != SupportStatus::Unsupported {
+        return lint_definition(d, ctx);
+    }
+    let mut check = d.clone();
+    check.support_status = SupportStatus::Partial;
+    lint_definition(&check, ctx)
+}
+
+fn residue(d: &CardDefinitionDSL, report: &LintReport) -> Vec<Residue> {
+    report
+        .with_id(LintId::TEXT_COVERAGE)
+        .filter_map(|l| {
+            let face = l.location.face_index?;
+            let text_span = l.location.text_span?;
+            let printed = d.faces.get(face)?;
+            let (first, last) = (text_span.0 as usize, text_span.1 as usize);
+            let tokens = printed.text.tokens().get(first..=last)?.to_vec();
+            let lines = printed.text.lines();
+            let line = lines.iter().position(|l| l.contains(&first))?;
+            let text: Vec<_> = lines[line..]
+                .iter()
+                .take_while(|l| l.start <= last)
+                .map(|l| printed.text.render(l.clone(), &printed.name))
+                .collect();
+            Some(Residue {
+                face,
+                text_span,
+                tokens,
+                line,
+                text: text.join("\n"),
+            })
+        })
+        .collect()
+}
+
+/// The first printed line that no ability of the definition covers.
+pub(crate) fn unread_line(d: &CardDefinitionDSL) -> Option<String> {
+    let first = residue(d, &gaps(d, &LintContext::default()))
+        .into_iter()
+        .next()?;
+    first.text.lines().next().map(str::to_owned)
 }
 
 // Subjects with rules text must have an assertion about their abilities.
@@ -150,8 +200,13 @@ impl RulesEngine {
 
     /// A parser definition with a failed smoke test stays visible to the client,
     /// but cannot enter a normal deck.
-    pub(crate) fn register_parsed(&mut self, mut d: CardDefinitionDSL) -> Result<(), String> {
-        if let Err(reason) = smoke::run_with_registry(&d, &self.cards) {
+    pub(crate) fn register_parsed(
+        &mut self,
+        mut d: CardDefinitionDSL,
+        trial: Option<Result<(), String>>,
+    ) -> Result<(), String> {
+        let trial = trial.unwrap_or_else(|| smoke::run_with_registry(&d, &self.cards));
+        if let Err(reason) = trial {
             d.support_status = SupportStatus::Unsupported;
             d = d.seal().map_err(|e| e.to_string())?;
             self.evidence
@@ -174,47 +229,34 @@ impl RulesEngine {
         let ctx = lint_context(&self.cards);
         self.cards
             .values()
-            .filter(|d| d.support_status != SupportStatus::Verified)
-            .map(|d| {
-                let id = &d.card_def_id;
-                let mut check = d.clone();
-                if check.support_status == SupportStatus::Unsupported {
-                    check.support_status = SupportStatus::Partial;
-                }
-                let report = lint_definition(&check, &ctx);
-                let residue = report
-                    .with_id(LintId::TEXT_COVERAGE)
-                    .filter_map(|l| {
-                        let face = l.location.face_index?;
-                        let text_span = l.location.text_span?;
-                        let tokens = d
-                            .faces
-                            .get(face)?
-                            .text
-                            .tokens()
-                            .get(text_span.0 as usize..=text_span.1 as usize)?
-                            .to_vec();
-                        Some(Residue {
-                            face,
-                            text_span,
-                            tokens,
-                        })
-                    })
-                    .collect();
-                SupportEntry {
-                    card_def_id: id.clone(),
-                    status: d.support_status,
-                    known_gaps: d.known_gaps.clone().unwrap_or_default(),
-                    residue,
-                    lints: report
-                        .errors()
-                        .map(|l| format!("{} {}", l.id, l.location.path))
-                        .collect(),
-                    faults: self.evidence.faults.get(id).cloned().unwrap_or_default(),
-                    stale: self.evidence.stale.contains_key(id),
-                }
-            })
+            .filter_map(|d| self.support_entry(d, &ctx))
             .collect()
+    }
+
+    /// The entry of one card in [`RulesEngine::get_card_support_report`].
+    #[must_use]
+    pub fn card_support(&self, id: &str) -> Option<SupportEntry> {
+        self.support_entry(self.cards.get(id)?, &lint_context(&self.cards))
+    }
+
+    fn support_entry(&self, d: &CardDefinitionDSL, ctx: &LintContext) -> Option<SupportEntry> {
+        if d.support_status == SupportStatus::Verified {
+            return None;
+        }
+        let id = &d.card_def_id;
+        let report = gaps(d, ctx);
+        Some(SupportEntry {
+            card_def_id: id.clone(),
+            status: d.support_status,
+            known_gaps: d.known_gaps.clone().unwrap_or_default(),
+            residue: residue(d, &report),
+            lints: report
+                .errors()
+                .map(|l| format!("{} {}", l.id, l.location.path))
+                .collect(),
+            faults: self.evidence.faults.get(id).cloned().unwrap_or_default(),
+            stale: self.evidence.stale.contains_key(id),
+        })
     }
 
     /// `registerCardOverrides`. Submissions are applied in order. A rejected change

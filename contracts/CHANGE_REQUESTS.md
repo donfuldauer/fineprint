@@ -5557,3 +5557,16 @@ Change:
 REQ-DSL-009. CR 608.2h. In a `REPEAT` body, `REMEMBER{into: MEMORY, value: {MEMORY:
 "resolution.action.*"}}` directly after an action reads the result of this action, like `DRAW` or
 `GAIN_LIFE` in the same place. Later instructions can read the remembered number.
+
+## CR-395 — Card database import in steps
+Requested by: clients (REQ-API-002, REQ-ING-014)   Kind: additive   Status: open
+Change:
+- New: `beginCardDatabase(bytes)`, `configureCardDatabase({receipt?, threads?, omitAccepted?})`, `continueCardDatabase(budget)` and `cancelCardDatabase()`. The first three return `{step, done, total, steps, report, receipt}` with `step` one of `VERIFY`, `READ`, `CHECK`, `TRY`, `FINISH`, `DONE`. The JavaScript and .NET wrappers take the options in `beginCardDatabase`.
+- `report` and `receipt` are null before `DONE`. With `omitAccepted`, `accepted` is empty and `acceptedCount` gives its length.
+- `CardDatabaseArtifact` has the further form `Checked`, the result of a finished import. `registerCardDatabase` is unchanged.
+
+## CR-396 — Unread lines in the support report
+Requested by: clients (REQ-ING-016)   Kind: additive   Status: open
+Change:
+- Each `residue` entry of `getCardSupportReport` also has `line` (zero-based line of the face where the span starts) and `text` (the whole printed lines that the span touches, joined by line breaks, with the face's own name).
+- The messages of `UNSUPPORTED_CARD` and `PARTIAL_CARD` in `validateDeck` name the first unread line. Codes, severities and what is allowed stay the same.

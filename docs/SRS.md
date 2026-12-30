@@ -652,6 +652,13 @@ export interface IRulesEngine {
   /** Loads a compiled CardDatabase artifact (§16). Returns per-card validation results and coverage stats. */
   registerCardDatabase(db: CardDatabaseArtifact): RegistrationReport;
   /**
+   * The same in parts, so that a client can show the step and its progress. The registered cards
+   * change only with the step DONE; a fault or a cancellation changes nothing (REQ-ING-014).
+   */
+  beginCardDatabase(db: CardDatabaseArtifact, opts?: { receipt?: string; threads?: uint32; omitAccepted?: boolean }): ImportStep;
+  continueCardDatabase(budget: uint32): ImportStep;
+  cancelCardDatabase(): void;
+  /**
    * Client-supplied card definitions for cards the database marks UNSUPPORTED or PARTIAL,
    * or replacing a parsed definition (REQ-ING-007). Each is validated (REQ-ING-009) and
    * smoke-tested (REQ-ING-010a) before it is accepted; optional behavioral tests may raise it to
@@ -1341,13 +1348,15 @@ The engine SHALL NOT silently run a card with a definition that is missing or in
 * Fine Print's CI SHALL also measure parser coverage against the cached card data allowed by REQ-NFR-004 and publish **only the aggregate numbers and residue patterns** (no card names or text), so grammar work can be prioritized.
 
 **REQ-ING-016 — Support report for clients.**
-* `getCardSupportReport` (REQ-API-002) SHALL list every card in the registered database whose status is `UNSUPPORTED` or `PARTIAL`, or `AUTO_PARSED` without behavioral tests, with: `cardDefId`, status, `knownGaps`, the unparsed residue with text spans, any failed lints or smoke-test faults, and whether an override is stale (REQ-ING-012).
+* `getCardSupportReport` (REQ-API-002) SHALL list every card in the registered database whose status is `UNSUPPORTED` or `PARTIAL`, or `AUTO_PARSED` without behavioral tests, with: `cardDefId`, status, `knownGaps`, the unparsed residue with text spans, the printed lines it lies on (`line`, `text`), any failed lints or smoke-test faults, and whether an override is stale (REQ-ING-012).
 * The report SHALL be machine-readable and ordered deterministically (by `cardDefId`), so a client can feed it to its own override-authoring process and submit overrides back.
-* `validateDeck` results SHALL reference the same report entries for every card that blocks or warns.
+* `validateDeck` results SHALL reference the same report entries for every card that blocks or warns, and the message for an `UNSUPPORTED` or `PARTIAL` card SHALL name its first unread line.
 
 **REQ-ING-014 — Artifact format & licensing.**
 * A `CardDatabaseArtifact` is content-addressed (a sha256 Merkle root over its sorted definitions) and MAY be signed by the client that built it. It contains definitions (parsed and client overrides), token records, the `RulesVocabulary` (subtypes, predefined tokens and keyword macro IDs extracted from the CR), any client-supplied behavioral tests, and the coverage report.
 * It is built by the client with `fineprint-ingest` and is **never distributed by Fine Print** (REQ-NFR-004). It is always separate from the engine binary (REQ-ARCH-001).
+* A full import checks the digest, every definition and every ability's smoke test. After it the engine MAY return a receipt that names the file's digest and the engine's own sources. A client that keeps the receipt with the file MAY pass it with the same bytes later, and the engine then repeats only the digest check. Anything else, including a receipt of another engine build, leads to the full import. A client SHALL NOT use a receipt that it received together with a file. Files with client overrides or behavioral tests get no receipt.
+* The number of threads and the size of the parts SHALL NOT change the result of an import.
 * Clients that redistribute their databases are responsible for the terms that apply to the data in them (§1.3): Scryfall's terms for data obtained from Scryfall, and the Fan Content Policy for Wizards of the Coast card data. Fine Print's documentation SHALL say so.
 
 ### 16.4 Worked Example: Importing One Card End-to-End

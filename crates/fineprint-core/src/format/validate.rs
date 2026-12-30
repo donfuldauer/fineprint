@@ -163,6 +163,14 @@ impl DeckIssueCode {
     }
 }
 
+/// Names the first printed line that the definition of `id` leaves out.
+fn unread(catalog: &dyn CardCatalog, id: &str, what: &str) -> String {
+    match catalog.definition(id).and_then(crate::support::unread_line) {
+        Some(line) => format!("{id} has {what}; the engine doesn't read \"{line}\""),
+        None => format!("{id} has {what}"),
+    }
+}
+
 /// One validation finding.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -508,13 +516,13 @@ pub fn validate_deck(
                 DeckIssueCode::UnsupportedCard,
                 action_severity(policy.on_unsupported),
                 Some(id),
-                format!("{id} has no usable definition"),
+                unread(catalog, id, "no usable definition"),
             )),
             SupportStatus::Partial => all.push(issue(
                 DeckIssueCode::PartialCard,
                 action_severity(policy.on_partial),
                 Some(id),
-                format!("{id} has a partial definition"),
+                unread(catalog, id, "a partial definition"),
             )),
             SupportStatus::AutoParsed if policy.min_support_status == SupportStatus::Verified => {
                 all.push(issue(

@@ -462,7 +462,7 @@ pub(super) fn run_with_registry(
     check(d, &dependencies).map_err(|e| format!("smoke test: {e}"))
 }
 
-pub(super) fn run(d: &CardDefinitionDSL) -> Result<(), String> {
+pub(crate) fn run(d: &CardDefinitionDSL) -> Result<(), String> {
     check(d, &BTreeMap::new()).map_err(|e| format!("smoke test: {e}"))
 }
 

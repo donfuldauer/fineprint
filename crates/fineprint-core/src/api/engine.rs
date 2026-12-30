@@ -1843,64 +1843,9 @@ impl RulesEngine {
         let mut accepted = Vec::new();
         let mut rejected = Vec::new();
         for def in defs {
-            let id = def.card_def_id.clone();
-            let refuse = |reason: String| RegistrationIssue {
-                card_def_id: id.clone(),
-                reason,
-            };
-            if id.is_empty() {
-                rejected.push(refuse("the cardDefId is empty".to_owned()));
-                continue;
-            }
-            if let Err(e) = check_dsl_version(&def.dsl_version) {
-                rejected.push(refuse(e.to_string()));
-                continue;
-            }
-            // R11, R12: the hash must verify; a tampered definition is refused.
-            if !sealed && let Err(e) = def.verify_for_registration() {
-                rejected.push(refuse(e.to_string()));
-                continue;
-            }
-            if !def.valid_sticker_sheet() {
-                rejected.push(refuse("invalid sticker sheet".into()));
-                continue;
-            }
-            if def.support_status == SupportStatus::Verified
-                || def.source.verified_by.is_some()
-                || def.source.origin == fineprint_dsl::card::Origin::ClientOverride
-            {
-                // Strict replay may resubmit a definition from this engine's registry.
-                // Compare the full definition, including provenance, and never install
-                // evidence or change the effective card through this path.
-                if self.cards.get(&id) == Some(&def) {
-                    accepted.push(id);
-                    continue;
-                }
-                rejected.push(refuse(
-                    "submit client overrides and tests via registerCardOverrides".into(),
-                ));
-                continue;
-            }
-            match self.cards.get(&id) {
-                Some(existing)
-                    if existing.source.origin == fineprint_dsl::card::Origin::ClientOverride =>
-                {
-                    match self.refresh_override(&def) {
-                        Ok(()) => accepted.push(id),
-                        Err(reason) => rejected.push(refuse(reason)),
-                    }
-                }
-                Some(existing) if existing.definition_hash != def.definition_hash => {
-                    rejected.push(refuse(
-                        "the cardDefId is already registered with a different definitionHash"
-                            .to_owned(),
-                    ));
-                }
-                Some(_) => accepted.push(id),
-                None => match self.register_parsed(def) {
-                    Ok(()) => accepted.push(id),
-                    Err(reason) => rejected.push(refuse(reason)),
-                },
+            match self.register_one(def, sealed, None) {
+                Ok(id) => accepted.push(id),
+                Err(e) => rejected.push(e),
             }
         }
         if !input.is_empty() {
@@ -1910,6 +1855,99 @@ impl RulesEngine {
         RegistrationReport {
             accepted,
             rejected,
+            coverage: self.coverage(),
+        }
+    }
+
+    /// Registers one definition and gives its id. The caller has checked the hash of a `sealed` one,
+    /// and may have made the `trial` of its abilities.
+    pub(super) fn register_one(
+        &mut self,
+        def: CardDefinitionDSL,
+        sealed: bool,
+        trial: Option<Result<(), String>>,
+    ) -> Result<String, RegistrationIssue> {
+        let id = def.card_def_id.clone();
+        let refuse = |reason: String| RegistrationIssue {
+            card_def_id: id.clone(),
+            reason,
+        };
+        if id.is_empty() {
+            return Err(refuse("the cardDefId is empty".to_owned()));
+        }
+        check_dsl_version(&def.dsl_version).map_err(|e| refuse(e.to_string()))?;
+        // R11, R12: the hash must verify; a tampered definition is refused.
+        if !sealed {
+            def.verify_for_registration()
+                .map_err(|e| refuse(e.to_string()))?;
+        }
+        if !def.valid_sticker_sheet() {
+            return Err(refuse("invalid sticker sheet".into()));
+        }
+        if def.support_status == SupportStatus::Verified
+            || def.source.verified_by.is_some()
+            || def.source.origin == fineprint_dsl::card::Origin::ClientOverride
+        {
+            // Strict replay may resubmit a definition from this engine's registry.
+            // Compare the full definition, including provenance, and never install
+            // evidence or change the effective card through this path.
+            if self.cards.get(&id) == Some(&def) {
+                return Ok(id);
+            }
+            return Err(refuse(
+                "submit client overrides and tests via registerCardOverrides".into(),
+            ));
+        }
+        match self.cards.get(&id) {
+            Some(existing)
+                if existing.source.origin == fineprint_dsl::card::Origin::ClientOverride =>
+            {
+                self.refresh_override(&def).map_err(refuse)?;
+            }
+            Some(existing) if existing.definition_hash != def.definition_hash => {
+                return Err(refuse(
+                    "the cardDefId is already registered with a different definitionHash"
+                        .to_owned(),
+                ));
+            }
+            Some(_) => {}
+            None => self.register_parsed(def, trial).map_err(refuse)?,
+        }
+        Ok(id)
+    }
+
+    fn refused(&self, e: RegistrationIssue) -> RegistrationReport {
+        RegistrationReport {
+            accepted: vec![],
+            rejected: vec![e],
+            coverage: self.coverage(),
+        }
+    }
+
+    /// Takes over a checked database, unless it contradicts a registered definition.
+    fn install(&mut self, db: super::artifact::CheckedDatabase) -> RegistrationReport {
+        let find = |id: &String| {
+            let at = db.cards.binary_search_by(|d| d.card_def_id.cmp(id)).ok()?;
+            db.cards.get(at)
+        };
+        if !self.cards.iter().all(|(id, d)| find(id) == Some(d)) {
+            return self.refused(RegistrationIssue {
+                card_def_id: String::new(),
+                reason: "database conflicts with registered definitions".into(),
+            });
+        }
+        let accepted = db.cards.iter().map(|d| d.card_def_id.clone()).collect();
+        self.cards = db
+            .cards
+            .into_iter()
+            .map(|d| (d.card_def_id.clone(), d))
+            .collect();
+        self.evidence = db.evidence;
+        self.printings = db.manifest.sets;
+        self.database_loaded = true;
+        RegistrationReport {
+            accepted,
+            rejected: vec![],
             coverage: self.coverage(),
         }
     }
@@ -2164,35 +2202,11 @@ impl IRulesEngine for RulesEngine {
                 self.database_loaded = true;
                 self.register_card_definitions(cards)
             }
-            CardDatabaseArtifact::Compiled(db) => {
-                let accepted = db.cards.iter().map(|d| d.card_def_id.clone()).collect();
-                match db.stage() {
-                    Ok(next)
-                        if self
-                            .cards
-                            .iter()
-                            .all(|(key, d)| next.cards.get(key) == Some(d)) =>
-                    {
-                        self.cards = next.cards;
-                        self.evidence = next.evidence;
-                        self.printings = db.manifest.sets;
-                        self.database_loaded = true;
-                        RegistrationReport {
-                            accepted,
-                            rejected: vec![],
-                            coverage: self.coverage(),
-                        }
-                    }
-                    result => RegistrationReport {
-                        accepted: vec![],
-                        rejected: vec![result.err().unwrap_or_else(|| RegistrationIssue {
-                            card_def_id: String::new(),
-                            reason: "database conflicts with registered definitions".into(),
-                        })],
-                        coverage: self.coverage(),
-                    },
-                }
-            }
+            CardDatabaseArtifact::Compiled(db) => match db.check() {
+                Ok(db) => self.install(db),
+                Err(e) => self.refused(e),
+            },
+            CardDatabaseArtifact::Checked(db) => self.install(*db),
         }
     }
 

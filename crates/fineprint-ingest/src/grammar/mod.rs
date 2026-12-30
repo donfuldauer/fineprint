@@ -45,6 +45,8 @@ mod library_forms;
 mod modal;
 mod postponed;
 mod quantity_forms;
+mod readings;
+pub use readings::Readings;
 mod relative;
 mod replacement;
 mod reword;
@@ -75,6 +77,8 @@ mod tests_joined_forms;
 mod tests_library_forms;
 #[cfg(test)]
 mod tests_quantity_forms;
+#[cfg(test)]
+mod tests_readings;
 #[cfg(test)]
 mod tests_regained;
 #[cfg(test)]
@@ -371,6 +375,7 @@ pub struct Grammar<'a> {
     config: &'a TokenizerConfig,
     binder: Binder<'a>,
     names: digital::Names,
+    readings: Readings,
 }
 
 impl<'a> Grammar<'a> {
@@ -382,6 +387,7 @@ impl<'a> Grammar<'a> {
             config,
             binder: Binder::new(vocab),
             names: digital::Names::default(),
+            readings: Readings::default(),
         }
     }
 
@@ -397,6 +403,7 @@ impl<'a> Grammar<'a> {
     pub(crate) fn with_catalog(&self, records: &[NormalizedCardRecord]) -> Self {
         Self {
             names: digital::Names::index(records).with_pools(&self.names),
+            readings: self.readings.clone(),
             ..Self::new(self.vocab, self.config)
         }
     }
@@ -462,6 +469,10 @@ impl<'a> Grammar<'a> {
                         } else {
                             chosen::kept_words(ast, &ability.original)
                         }
+                    })
+                    .or_else(|| {
+                        mode_costs.clear();
+                        self.written(record, (f, a), ability, &mut mode_costs)
                     });
                 // CR 712.6a-b. Only the front of a double-faced card
                 // exists in hand, library, exile and command. A replacement

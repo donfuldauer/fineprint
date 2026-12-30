@@ -283,6 +283,29 @@ export interface RegistrationReport {
   rejected: { cardDefId: string; reason: string }[];
   coverage: Coverage;
 }
+export interface ImportOptions {
+  /** From an earlier import of the same file on this device. Never one that came with the file. */
+  receipt?: string | null;
+  /** Threads of a native engine; without it one core stays free. The browser always uses one. */
+  threads?: number;
+  /** Leaves `accepted` empty and gives `acceptedCount` in its place. */
+  omitAccepted?: boolean;
+}
+export type ImportStepName =
+  "VERIFY" | "READ" | "CHECK" | "TRY" | "FINISH" | "DONE";
+export interface ImportStep {
+  step: ImportStepName;
+  /** Bytes in VERIFY, cards in the other steps. */
+  done: number;
+  /** 0 while unknown. */
+  total: number;
+  /** The steps of this import, in order. */
+  steps: ImportStepName[];
+  /** Only with DONE. */
+  report: (RegistrationReport & { acceptedCount?: number }) | null;
+  /** Only with DONE; keep it with the file. Null when the next import must check everything. */
+  receipt: string | null;
+}
 export interface CardOverride {
   sourceId: string;
   rulesTextHash: string;
@@ -505,6 +528,25 @@ export class RulesEngine {
   }
   registerCardDatabase(bytes: Uint8Array): RegistrationReport {
     return run(() => parse(this.#raw.bytes("registerCardDatabase", bytes)));
+  }
+  /**
+   * Starts an import that `continueCardDatabase` carries out in parts. The engine keeps its
+   * earlier cards until the step DONE; an error or `cancelCardDatabase` ends the import and
+   * changes nothing.
+   */
+  beginCardDatabase(
+    bytes: Uint8Array,
+    options: ImportOptions = {},
+  ): ImportStep {
+    run(() => parse(this.#raw.bytes("beginCardDatabase", bytes)));
+    return this.#call("configureCardDatabase", options);
+  }
+  /** Works on up to `budget` cards, at least one, and never past the end of a step. */
+  continueCardDatabase(budget: number): ImportStep {
+    return this.#call("continueCardDatabase", budget);
+  }
+  cancelCardDatabase(): void {
+    this.#call("cancelCardDatabase");
   }
   registerCardDefinitions(cards: Data[]): RegistrationReport {
     return this.#call("registerCardDefinitions", cards);

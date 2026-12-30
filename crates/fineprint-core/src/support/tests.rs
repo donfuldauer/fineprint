@@ -859,3 +859,50 @@ fn req_ing_010_exile_on_lethal_damage_is_checked_by_the_live_host() {
         assert_eq!(r.coverage.verified, 1, "{:?}", e.get_card_support_report());
     }
 }
+
+/// REQ-ING-016, REQ-ING-008. The report and the deck check name the unread line as printed.
+#[test]
+fn unread_line_is_named() {
+    let mut d = card();
+    d.support_status = SupportStatus::Partial;
+    d.known_gaps = Some(vec!["f0a0: unread".into()]);
+    d.faces[0].abilities.clear();
+    d.faces[0].text = serde_json::from_value(json!([
+        {"id":"t1","kind":"NAME_REF","ref":"SELF"},
+        {"id":"t2","kind":"LITERAL","text":" enters twice."},
+        {"id":"t3","kind":"LITERAL","text":"{T}: Do something new."}
+    ]))
+    .unwrap();
+    let name = d.faces[0].name.clone();
+    let d = d.seal().unwrap();
+    let e = engine(&d);
+    let entry = e.card_support(&d.card_def_id).unwrap();
+    assert_eq!(json!([entry]), json!(e.get_card_support_report()));
+    let [residue] = entry.residue.as_slice() else {
+        panic!("{entry:?}")
+    };
+    assert_eq!((residue.line, residue.text_span), (0, (0, 2)));
+    let first = format!("{name} enters twice.");
+    assert_eq!(residue.text, format!("{first}\n{{T}}: Do something new."));
+    assert!(e.card_support("absent").is_none());
+
+    let mut f = preset("open-duel").unwrap();
+    f.banlist_ref = None;
+    f.deck.min_main = 1;
+    let deck = DeckSubmission {
+        sticker_sheets: Vec::new(),
+        command_zone: Vec::new(),
+        main: vec![DeckEntry {
+            card_def_id: d.card_def_id.clone(),
+            count: 1,
+        }],
+        sideboard: vec![],
+    };
+    let casual = e.validate_deck(&deck, &f);
+    assert!(casual.valid, "{casual:?}");
+    assert!(casual.warnings[0].message.contains(&first), "{casual:?}");
+    f.card_policy = CardPolicy::tournament();
+    let strict = e.validate_deck(&deck, &f);
+    assert!(!strict.valid);
+    assert!(strict.errors.iter().any(|i| i.message.contains(&first)));
+}

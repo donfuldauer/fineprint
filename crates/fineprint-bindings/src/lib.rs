@@ -16,6 +16,7 @@ use fineprint_core::{
     api::{
         ApiError, CardDatabaseArtifact, GameOver, IRulesEngine, MatchConfig, MatchSessionId,
         PlayerAction, RulesEngine, StepResult, UNSUPPORTED, Viewer,
+        artifact::{DatabaseImport, ImportStep},
     },
     choice::{ChoiceResponse, RequestId, ShortcutUntil},
     events::{DamageTarget, GameEvent},
@@ -228,6 +229,29 @@ impl Bot {
 pub struct Engine {
     inner: ReplayRecorder<RulesEngine>,
     bots: BTreeMap<MatchSessionId, (u64, Bot)>,
+    import: Option<Import>,
+}
+
+/// A card database import under way.
+struct Import {
+    database: DatabaseImport,
+    omit_accepted: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct ImportOptions {
+    receipt: Option<String>,
+    threads: Option<usize>,
+    omit_accepted: bool,
+}
+
+/// The import's progress; a finished one also has its report and receipt.
+fn progress(database: &DatabaseImport) -> Value {
+    let mut step = json!(database.progress());
+    step["report"] = Value::Null;
+    step["receipt"] = Value::Null;
+    step
 }
 
 impl Default for Engine {
@@ -242,6 +266,7 @@ impl Engine {
         Self {
             inner: ReplayRecorder::new(RulesEngine::new()),
             bots: BTreeMap::new(),
+            import: None,
         }
     }
 
@@ -253,6 +278,19 @@ impl Engine {
                 self.inner
                     .register_card_database(CardDatabaseArtifact::from_bytes(bytes)?)
             )),
+            "beginCardDatabase" => {
+                self.import = None;
+                let mut database = DatabaseImport::new(bytes.to_vec())?;
+                // Leave one core to the application.
+                let cores = std::thread::available_parallelism().map_or(1, usize::from);
+                database.use_threads(cores.saturating_sub(1));
+                let step = progress(&database);
+                self.import = Some(Import {
+                    database,
+                    omit_accepted: false,
+                });
+                Ok(step)
+            }
             "deserializeState" => self
                 .inner
                 .deserialize_state(bytes)
@@ -261,6 +299,36 @@ impl Engine {
             "loadReplayLog" => self.load(bytes, None),
             _ => Err("unknown binary method".into()),
         }
+    }
+
+    /// Goes on with the import. The engine keeps its earlier cards until the last step.
+    fn import(&mut self, budget: usize) -> Result<Value, String> {
+        let import = self.import.as_mut().ok_or("no card database import")?;
+        match import.database.advance(budget) {
+            Ok(p) if p.step == ImportStep::Done => {}
+            Ok(_) => return Ok(progress(&import.database)),
+            Err(e) => {
+                self.import = None;
+                return Err(if e.card_def_id.is_empty() {
+                    e.reason
+                } else {
+                    format!("{}: {}", e.card_def_id, e.reason)
+                });
+            }
+        }
+        let mut step = progress(&import.database);
+        let done = self.import.take().ok_or("no card database import")?;
+        let (database, receipt) = done.database.finish().ok_or("unfinished import")?;
+        let report = self.inner.register_card_database(database);
+        // A database that this engine refused is checked in full the next time as well.
+        step["receipt"] = json!(receipt.filter(|_| report.rejected.is_empty()));
+        step["report"] = if done.omit_accepted {
+            json!({"accepted": [], "acceptedCount": report.accepted.len(),
+                "rejected": report.rejected, "coverage": report.coverage})
+        } else {
+            json!(report)
+        };
+        Ok(step)
     }
 
     /// Direct binary output for state and replay files.
@@ -356,9 +424,10 @@ impl Engine {
                 e.register_ban_list(decode(list.clone())?);
                 Ok(Value::Null)
             }
-            ("registerCardDatabase" | "deserializeState" | "loadReplayLog", [bytes]) => {
-                self.bytes(method, &decode::<Vec<u8>>(bytes.clone())?)
-            }
+            (
+                "registerCardDatabase" | "beginCardDatabase" | "deserializeState" | "loadReplayLog",
+                [bytes],
+            ) => self.bytes(method, &decode::<Vec<u8>>(bytes.clone())?),
             ("serializeState" | "exportReplayLog", [s]) => {
                 self.export(method, session(s)?.0).map(|b| json!(b))
             }
@@ -375,6 +444,23 @@ impl Engine {
                     .collect::<Result<Vec<_>, String>>()?;
                 Ok(json!(e.register_card_definitions(defs)))
             }
+            ("configureCardDatabase", [options]) => {
+                let options: ImportOptions = decode(options.clone())?;
+                let import = self.import.as_mut().ok_or("no card database import")?;
+                if let Some(receipt) = &options.receipt {
+                    import.database.use_receipt(receipt);
+                }
+                if let Some(threads) = options.threads {
+                    import.database.use_threads(threads);
+                }
+                import.omit_accepted = options.omit_accepted;
+                Ok(progress(&import.database))
+            }
+            ("continueCardDatabase", [budget]) => self.import(decode(budget.clone())?),
+            ("cancelCardDatabase", []) => {
+                self.import = None;
+                Ok(Value::Null)
+            }
             ("getCardDefinition", [Value::String(id)]) => Ok(json!(e.engine().card_definition(id))),
             ("registerCardOverrides", [changes]) => e
                 .register_card_overrides(decode(changes.clone())?)
@@ -389,7 +475,16 @@ impl Engine {
                 {
                     return Err("invalid support filter".into());
                 }
-                let mut report = json!(e.engine().get_card_support_report());
+                let engine = e.engine();
+                let one = filter.and_then(|f| f.get("cardDefId"));
+                let mut report = match one {
+                    Some(id) => json!(
+                        id.as_str()
+                            .and_then(|id| engine.card_support(id))
+                            .as_slice()
+                    ),
+                    None => json!(engine.get_card_support_report()),
+                };
                 if let (Some(list), Some(f)) =
                     (report.as_array_mut(), filter.and_then(Value::as_object))
                 {

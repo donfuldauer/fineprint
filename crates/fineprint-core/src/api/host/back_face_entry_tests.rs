@@ -384,7 +384,7 @@ fn req_ing_008_registration_tries_the_entry_rules_of_the_back_face() {
     let status = |def: CardDefinitionDSL| {
         let mut engine = RulesEngine::new();
         let id = def.card_def_id.clone();
-        engine.register_parsed(def.seal().unwrap()).unwrap();
+        engine.register_parsed(def.seal().unwrap(), None).unwrap();
         engine.card_definition(&id).unwrap().support_status
     };
     let broken = entry(

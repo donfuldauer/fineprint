@@ -218,7 +218,7 @@ pub unsafe extern "C" fn fp_call(
     unsafe { request(engine, encoding, method, data, len, false) }
 }
 
-/// Pass raw bytes to registerCardDatabase, deserializeState or loadReplayLog.
+/// Pass raw bytes to registerCardDatabase, beginCardDatabase, deserializeState or loadReplayLog.
 /// Encoding selects the result format only.
 ///
 /// # Safety

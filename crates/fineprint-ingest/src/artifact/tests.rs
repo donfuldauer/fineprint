@@ -447,3 +447,202 @@ fn smoke_workers_check_every_job_in_definition_order() {
     assert_eq!(check_ordered::<usize>(&[], 0, |_| unreachable!()), Ok(0));
     assert_eq!(verify_generated(&sample(), 4), Ok(2));
 }
+
+mod stepwise {
+    use super::*;
+    use fineprint_core::api::{
+        CardDatabaseArtifact, IRulesEngine, RegistrationReport, RulesEngine,
+        artifact::{DatabaseImport, ImportStep},
+    };
+
+    use fineprint_core::support::{CardOverride, Change};
+
+    /// Three definitions: one complete, one with unread text and one that fails its trial.
+    fn database() -> Vec<u8> {
+        let mut build = sample();
+        let partial = build.definitions.get_mut(OTHER).unwrap();
+        partial.support_status = SupportStatus::Partial;
+        partial.known_gaps = Some(vec!["f0a0: unread".into()]);
+        *partial = partial.clone().seal().unwrap();
+        let mut faulty = build.definitions[ID].clone();
+        faulty.card_def_id = "00000000-0000-0000-0000-000000000102".into();
+        faulty.support_status = SupportStatus::Unsupported;
+        faulty.faces[0].abilities = vec![
+            serde_json::from_value(json!({"kind":"SPELL","abilityId":"run","effect":[
+                {"op":"NATIVE_EFFECT","id":"native.test.absent","version":1,"params":{}}]}))
+            .unwrap(),
+        ];
+        let faulty = faulty.seal().unwrap();
+        build.definitions.insert(faulty.card_def_id.clone(), faulty);
+        encode(
+            &build,
+            &Printings::from([(ID.into(), ["demo".into()].into())]),
+        )
+        .unwrap()
+    }
+
+    fn whole(bytes: &[u8]) -> (RulesEngine, RegistrationReport) {
+        let mut engine = RulesEngine::new();
+        let report =
+            engine.register_card_database(CardDatabaseArtifact::from_bytes(bytes).unwrap());
+        (engine, report)
+    }
+
+    /// The steps an import went through, the engine it filled, its report and its receipt.
+    fn steps(
+        bytes: &[u8],
+        receipt: Option<&str>,
+        budget: usize,
+        threads: usize,
+    ) -> (
+        Vec<ImportStep>,
+        RulesEngine,
+        RegistrationReport,
+        Option<String>,
+    ) {
+        let mut import = DatabaseImport::new(bytes.to_vec()).unwrap();
+        import.use_threads(threads);
+        if let Some(receipt) = receipt {
+            import.use_receipt(receipt);
+        }
+        let mut seen = vec![import.progress().step];
+        while seen.last() != Some(&ImportStep::Done) {
+            let p = import.advance(budget).unwrap();
+            assert!(p.total == 0 || p.done <= p.total, "{p:?}");
+            if seen.last() != Some(&p.step) {
+                seen.push(p.step);
+            }
+        }
+        assert_eq!(seen, import.progress().steps);
+        let (database, receipt) = import.finish().unwrap();
+        let mut engine = RulesEngine::new();
+        let report = engine.register_card_database(database);
+        (seen, engine, report, receipt)
+    }
+
+    fn same(a: &RulesEngine, b: &RulesEngine) {
+        assert_eq!(
+            json!(a.get_card_support_report()),
+            json!(b.get_card_support_report())
+        );
+        assert_eq!(a.engine_info(), b.engine_info());
+        for id in [ID, OTHER, "00000000-0000-0000-0000-000000000102"] {
+            assert!(a.card_definition(id).is_some());
+            assert_eq!(a.card_definition(id), b.card_definition(id));
+        }
+    }
+
+    // REQ-ING-014, REQ-API-002. Neither the size of the parts, nor the number of threads, nor a
+    // receipt changes what is registered.
+    #[test]
+    fn equals_registration_in_one_go() {
+        let bytes = database();
+        let (engine, report) = whole(&bytes);
+        assert_eq!(report.accepted.len(), 3, "{report:?}");
+        assert!(
+            engine
+                .get_card_support_report()
+                .iter()
+                .any(|e| !e.faults.is_empty())
+        );
+        let mut receipts = Vec::new();
+        for (budget, threads) in [(1, 1), (2, 1), (1000, 1), (1, 3), (1000, 3)] {
+            let (seen, other, r, receipt) = steps(&bytes, None, budget, threads);
+            assert_eq!(seen.len(), 6);
+            assert_eq!(json!(r), json!(report));
+            same(&engine, &other);
+            receipts.push(receipt.unwrap());
+        }
+        assert!(receipts.windows(2).all(|r| r[0] == r[1]));
+        for (budget, threads) in [(1, 1), (1000, 3)] {
+            let (seen, other, r, receipt) = steps(&bytes, Some(&receipts[0]), budget, threads);
+            assert_eq!(seen.len(), 4);
+            assert_eq!(json!(r), json!(report));
+            same(&engine, &other);
+            assert_eq!(receipt.as_ref(), Some(&receipts[0]));
+        }
+    }
+
+    // REQ-ING-014, R12. A receipt counts only for the bytes and the engine it was made for, and
+    // it never lets a damaged file pass.
+    #[test]
+    fn receipt_is_bound_to_file_and_engine() {
+        let bytes = database();
+        let receipt = steps(&bytes, None, 100, 1).3.unwrap();
+        let other = encode(&sample(), &Printings::new()).unwrap();
+        assert_eq!(steps(&other, Some(&receipt), 100, 1).0.len(), 6);
+        let mut fields: serde_json::Value = serde_json::from_str(&receipt).unwrap();
+        fields["engine"] = json!("another");
+        for bad in [fields.to_string(), String::new(), "{}".into(), "[".into()] {
+            assert_eq!(steps(&bytes, Some(&bad), 100, 1).0.len(), 6);
+        }
+        for i in [bytes.len() - 1, bytes.len() / 2, 60] {
+            let mut damaged = bytes.clone();
+            damaged[i] ^= 1;
+            let mut import = DatabaseImport::new(damaged).unwrap();
+            import.use_receipt(&receipt);
+            let fault = loop {
+                match import.advance(1) {
+                    Ok(p) => assert_eq!(p.step, ImportStep::Verify),
+                    Err(e) => break e,
+                }
+            };
+            assert_eq!(fault.reason, "database digest or signature mismatch");
+            assert!(import.advance(1).is_err());
+            assert!(import.finish().is_none());
+        }
+        // Once the file is being read, a receipt comes too late.
+        let mut import = DatabaseImport::new(bytes).unwrap();
+        while import.progress().step == ImportStep::Verify {
+            import.advance(100).unwrap();
+        }
+        import.use_receipt(&receipt);
+        assert_eq!(import.progress().steps.len(), 6);
+        assert!(import.finish().is_none());
+    }
+
+    // REQ-ING-008, REQ-ING-014. Behavioral tests run at every import, so there is no receipt.
+    #[test]
+    fn client_evidence_gets_no_receipt() {
+        let mut build = sample();
+        let d = build.definitions[ID].clone();
+        let mut engine = RulesEngine::new();
+        engine.register_card_definitions(vec![d.clone()]);
+        engine.register_card_overrides(vec![CardOverride {
+            source_id: ID.into(),
+            rules_text_hash: d.source.rules_text_hash.clone(),
+            override_source: Some("local".into()),
+            change: Change::Definition(Box::new(d)),
+            tests: vec![],
+        }]);
+        build
+            .definitions
+            .insert(ID.into(), engine.card_definition(ID).unwrap().clone());
+        let bytes = encode(&build, &Printings::new()).unwrap();
+        let (_, engine, report, receipt) = steps(&bytes, None, 1, 2);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        assert_eq!(receipt, None);
+        assert_eq!(
+            engine.card_definition(ID),
+            whole(&bytes).0.card_definition(ID)
+        );
+    }
+
+    // REQ-ING-014. A database that contradicts registered definitions changes nothing.
+    #[test]
+    fn conflict_keeps_the_registered_cards() {
+        let bytes = database();
+        let mut import = DatabaseImport::new(bytes).unwrap();
+        while import.advance(100).unwrap().step != ImportStep::Done {}
+        let mut engine = RulesEngine::new();
+        let mut d = sample().definitions[ID].clone();
+        d.faces[0].name = "Another Sample".into();
+        let d = d.seal().unwrap();
+        engine.register_card_definitions(vec![d.clone()]);
+        let report = engine.register_card_database(import.finish().unwrap().0);
+        assert!(report.accepted.is_empty());
+        assert_eq!(report.rejected.len(), 1);
+        assert_eq!(engine.card_definition(ID), Some(&d));
+        assert_eq!(engine.engine_info().card_coverage.cards_total, 1);
+    }
+}
