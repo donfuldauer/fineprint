@@ -63,6 +63,7 @@ fn req_ing_008_control_read_replacements_are_accepted() {
     let rows = [
         doubled("LIFE_GAINED", you()),
         doubled("LIFE_LOST", you()),
+        doubled("LIFE_LOST", json!({"ref": "EACH_OPPONENT"})),
         replacing("r", "DRAWN", you(), instead(json!([gain(1)]))),
         replacing("r", "DRAWN", you(), json!([{"op": "SKIP"}])),
         to_graveyard(instead(json!([gain(1)]))),

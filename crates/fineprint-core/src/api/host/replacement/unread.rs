@@ -48,7 +48,9 @@ fn of_players(a: &ReplacementAbilityAST) -> bool {
     matches!(
         a.matcher.affected,
         EventSubject::Players(_)
-            | EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Controller))
+            | EventSubject::Object(ObjectSelectorAST::Ref(
+                ReferenceAST::Controller | ReferenceAST::EachOpponent
+            ))
     )
 }
 
