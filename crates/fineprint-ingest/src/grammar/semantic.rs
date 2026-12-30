@@ -129,6 +129,41 @@ pub(super) struct Targets {
     pub(super) observed_card: Option<Value>,
 }
 
+/// CR 608.2c. "[A], then [B]. If [condition], instead [A'], then [B']": the alternative that repeats
+/// an earlier action of the sentence stands for the sentence from that action on, not for its last
+/// action alone. The last step of `effect` is the branch, and the sentence begins at `from`. An
+/// alternative that repeats only some of the actions could mean either, so it isn't read.
+fn replace_sentence(effect: &mut Vec<Value>, from: usize) -> Option<()> {
+    let ops = |steps: &[Value]| -> Vec<String> {
+        steps.iter().map(|step| step["op"].to_string()).collect()
+    };
+    let last = effect.len().checked_sub(1)?;
+    let branch = &effect[last];
+    let (Some(then), Some(otherwise)) = (branch["then"].as_array(), branch["else"].as_array())
+    else {
+        return Some(());
+    };
+    let first = then.first()?["op"].to_string();
+    let Some(at) = ops(effect.get(from..last)?)
+        .iter()
+        .position(|op| *op == first)
+    else {
+        return Some(());
+    };
+    let mut repeated = ops(then);
+    let at = from + at;
+    for op in ops(&effect[at..last]).into_iter().chain(ops(otherwise)) {
+        let found = repeated.iter().position(|other| *other == op)?;
+        repeated.remove(found);
+    }
+    let mut branch = effect.pop()?;
+    let mut replaced = effect.split_off(at);
+    replaced.append(branch["else"].as_array_mut()?);
+    branch["else"] = json!(replaced);
+    effect.push(branch);
+    Some(())
+}
+
 impl Targets {
     pub(super) fn battlefield_set(step: &Value) -> Option<&Value> {
         let objects = match step["op"].as_str()? {
@@ -1319,11 +1354,21 @@ impl Targets {
         body: Pair<'_, Rule>,
     ) -> Option<Vec<Value>> {
         let mut effect = Vec::new();
+        let written = (body.as_str(), body.as_span().start());
+        // The first step of the current sentence, and where the last clause ended.
+        let mut sentence = (0, written.1);
         let mut clauses = body.into_inner().peekable();
         while let Some(pair) = clauses.next() {
             let start = self.slots.len();
             let before = effect.len();
             let offset = pair.as_span().start();
+            let between = sentence.1.checked_sub(written.1)..offset.checked_sub(written.1);
+            if let (Some(from), Some(to)) = (between.start, between.end)
+                && written.0.get(from..to).is_some_and(|gap| gap.contains('.'))
+            {
+                sentence.0 = before;
+            }
+            sentence.1 = pair.as_span().end();
             let clause_kind = if pair.as_rule() == Rule::computed {
                 pair.clone().into_inner().next()?.as_rule()
             } else {
@@ -1352,7 +1397,12 @@ impl Targets {
                 | Rule::mandatory_reflexive
                 | Rule::unless_payment
                 | Rule::guarded => {
-                    effect.push(self.branch(vocab, pair)?);
+                    let replaces = pair.as_rule() == Rule::guarded && text.contains("instead");
+                    let step = self.branch(vocab, pair)?;
+                    effect.push(step);
+                    if replaces {
+                        replace_sentence(&mut effect, sentence.0)?;
+                    }
                 }
                 Rule::pump_deals => {
                     // CR 608.2c. Use the original subject even if the

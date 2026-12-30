@@ -67,3 +67,30 @@ fn req_ing_005_a_pair_of_controlled_qualities_is_read() {
         assert_eq!(written.matches("\"CONTROLS\"").count(), 2, "{written}");
     }
 }
+
+/// REQ-ING-005, REQ-ING-008, CR 608.2c. An alternative that repeats the actions of a sentence
+/// replaces all of them. One that repeats only some of them is not read.
+#[test]
+fn req_ing_005_an_alternative_replaces_the_whole_sentence() {
+    let whole = lines(
+        "Sorcery",
+        "Draw a card, then discard a card. If you control a Bear, instead draw three cards, then discard a card.",
+    );
+    let steps = whole[0]["effect"].as_array().unwrap();
+    assert_eq!(steps.len(), 1);
+    let ops = |v: &Value| -> Vec<Value> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["op"].clone())
+            .collect()
+    };
+    assert_eq!(ops(&steps[0]["then"]), ["DRAW", "DISCARD"]);
+    assert_eq!(ops(&steps[0]["else"]), ["DRAW", "DISCARD"]);
+    // The alternative of the last action alone leaves the first one.
+    let last = lines(
+        "Sorcery",
+        "Draw a card. You gain 1 life. If you control a Bear, you gain 5 life instead.",
+    );
+    assert_eq!(ops(&last[0]["effect"]), ["DRAW", "IF"]);
+}

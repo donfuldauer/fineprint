@@ -106,7 +106,7 @@ pub(super) fn counted(text: &str) -> Option<Value> {
 /// CR 109.5. "Other attacking" leaves out the source of the ability, so it is read only where the
 /// sentence gives the bonus to that source.
 pub(super) fn permits(text: &str) -> bool {
-    !text.contains("each other attacking ")
+    !text.contains("for each other attacking ")
         || (text.starts_with("whenever ~ ")
             && (text.contains(", it gets ") || text.contains(", ~ gets ")))
 }
