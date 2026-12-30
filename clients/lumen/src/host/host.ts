@@ -315,7 +315,8 @@ export class MatchHost implements HostApi {
     const shown = this.events.length, open = this.public.length;
     for (let i = 0; i < 12; i++) {
       const q = this.pending;
-      if (!q || q.chooser !== chooser) break;
+      // With priority there is nothing left to roll back, and the default would pass.
+      if (!q || q.chooser !== chooser || q.choiceType === "PRIORITY_ACTION") break;
       if (q.choiceType === "PAY_MANA_AND_COSTS" && q.payload.cancellable) {
         this.submit(q, "cancelAndRollback");
         break;
