@@ -708,18 +708,16 @@ impl Session {
                 world.play.sticker_sheets.insert(owner, sheets);
             }
             world.register_companions(owner, deck).map_err(internal)?;
-            // CR 701.48a. Retain one private slot per copy, without advancing
+            // CR 400.11a. Retain one private slot per copy, without advancing
             // the public card sequence by a secret number of candidates.
             if World::lessons_allowed(&origin.format) {
                 let mut lessons = Vec::new();
                 for entry in &deck.sideboard {
-                    if origin.cards.get(&entry.card_def_id).is_some_and(|def| {
-                        !crate::format::persona_intrigue::supplementary(def)
-                            && def
-                                .faces
-                                .first()
-                                .is_some_and(|face| face.subtypes.iter().any(|s| s == "Lesson"))
-                    }) {
+                    if origin
+                        .cards
+                        .get(&entry.card_def_id)
+                        .is_some_and(|def| !crate::format::persona_intrigue::supplementary(def))
+                    {
                         lessons.extend(std::iter::repeat_n(
                             entry.card_def_id.clone(),
                             entry.count as usize,

@@ -283,6 +283,8 @@ pub(crate) struct Play {
     pub(crate) ante: crate::format::ante::Ante,
     pub(crate) command: Command,
     pub(super) digital: super::digital::Digital,
+    /// The sideboard cards that no effect brought into the game yet, by definition id (CR
+    /// 400.11a). Supplementary cards are not among them, see `outside`.
     pub(in crate::api) lessons: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) sticker_sheets: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) chosen_sheets: BTreeMap<PlayerId, Vec<String>>,
@@ -4295,6 +4297,16 @@ impl World {
                 available: true,
             });
         }
+        out.extend(
+            self.outside_offers(p)
+                .into_iter()
+                .map(|object| SpecialCandidate {
+                    kind: super::outside::PLAY_KIND.into(),
+                    object,
+                    could_begin_to_cast: false,
+                    available: true,
+                }),
+        );
         if let Some(object) = self.play.variants.plane
             && !self.payable_routes(p, object, "ROLL_PLANAR_DIE").is_empty()
         {
@@ -4354,6 +4366,9 @@ impl World {
     ) -> Result<(), Interrupt> {
         if action_kind == "TURN_INTRIGUE_FACE_UP" {
             return self.turn_agenda(id, p);
+        }
+        if action_kind == super::outside::PLAY_KIND {
+            return self.play_outside(p, id, choices);
         }
         let Some(route) = self.pay_special(p, id, action_kind, choices)? else {
             return Ok(());

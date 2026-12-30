@@ -57,6 +57,7 @@ mod loop_reads;
 mod loop_state;
 mod loyalty_window;
 mod multiplayer;
+mod outside;
 pub(crate) use layouts::room_base;
 pub(crate) use undefined_x_limits::check_chosen_x;
 #[path = "../turn/control_host.rs"]

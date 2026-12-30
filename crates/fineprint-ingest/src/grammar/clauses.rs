@@ -106,6 +106,7 @@ fn any_of(kinds: &[&str]) -> Option<Value> {
 pub(super) fn is_effect(rule: Rule) -> bool {
     super::compound::is_effect(rule)
         || super::extras::is_effect(rule)
+        || super::wider::is_effect(rule)
         || matches!(
             rule,
             Rule::counter_mixed
@@ -207,6 +208,9 @@ impl Targets {
         }
         if super::extras::is_effect(pair.as_rule()) {
             return self.further(vocab, &pair);
+        }
+        if super::wider::is_effect(pair.as_rule()) {
+            return self.wider(vocab, &pair);
         }
         let text = pair.as_str();
         Some(match pair.as_rule() {

@@ -1,0 +1,25 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// Shapes about the outside of the game, extra turns, melding and opening hands. Like the rules of
+// extras.pest, each one covers its complete text up to a sentence boundary.
+wider_effect = _{ outside_offer | outside_put | outside_split | outside_search | outside_play | outside_cast }
+
+// CR 400.11a, 608.2d. Cards that a player owns outside the game.
+outside_self = { " named ~" }
+outside_card = { ("a " | "an ") ~ (hand_filter ~ " ")? ~ "card you own" ~ outside_self? }
+outside_exiled = { ("a " | "an ") ~ "face-up " ~ (hand_filter ~ " ")? ~ "card you own in exile" }
+outside_offer = { "you may reveal " ~ outside_card ~ " from outside the game " ~ (
+      ("or choose " ~ outside_exiled ~ ". put that card into your hand")
+    | "and put it into your hand"
+) ~ clause_end }
+outside_put = { (("you may "? ~ "put " ~ outside_card ~ " from outside the game " ~ ("into your hand" | "on top of your library"))
+    | ("shuffle up to " ~ number ~ " cards you own from outside the game into your library")) ~ clause_end }
+outside_split = { "you may reveal exactly " ~ number ~ " cards you own with different names from outside the game. an opponent chooses " ~ number ~ " of them. " ~ "you "? ~ "put " ~ ("that card" | "those cards") ~ " into your hand" ~ clause_end }
+outside_search = { "search your library" ~ (
+      (", graveyard, and/or outside the game for " ~ outside_card ~ ", reveal it, and put it into your hand. if you search your library this way, shuffle")
+    | (" and/or outside the game for exactly " ~ number ~ " " ~ hand_filter ~ " cards you own with different names, then reveal those cards. an opponent chooses " ~ number ~ " of them. put the chosen cards into your hand and shuffle the rest into your library")
+) ~ clause_end }
+outside_play = { "you may play a card you own from outside the game this turn" ~ clause_end }
+outside_cast = { "cast any number of " ~ (hand_filter ~ " ")? ~ "spells from among cards you own outside the game without paying their mana costs" ~ clause_end }

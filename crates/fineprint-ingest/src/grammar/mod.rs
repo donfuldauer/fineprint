@@ -61,6 +61,7 @@ mod tests_regained;
 mod tokens;
 #[path = "triggers.rs"]
 mod trigger;
+mod wider;
 mod zones;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
@@ -216,6 +217,9 @@ impl ParsedAbility {
                     | "native.game.result"
                     | "native.permanent.become_copy"
                     | "native.turn.end_combat"
+                    | "native.outside.cast"
+                    | "native.outside.permit"
+                    | "native.outside.take"
                     | "native.digital"
             )
         }) || (self
