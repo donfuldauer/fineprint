@@ -1295,6 +1295,25 @@ fn instances(
     all.into_iter().map(instance).collect()
 }
 
+/// Keywords with an ability that the host carries out by itself, so that the check knows no such
+/// printed ability, and the reason that it gives then.
+const HOSTED: [(&str, &str); 7] = [
+    // CR 702.35a. The exile of the discarded card.
+    ("MADNESS", "DISCARDED with MODIFY_EVENT"),
+    // CR 702.37b. The counter as the permanent is turned face up.
+    ("MORPH", "TURNED_FACE_UP with MODIFY_EVENT"),
+    // CR 702.140c. The merge instead of the entry.
+    ("MUTATE", "ENTERS with INSTEAD"),
+    // CR 702.16e.
+    ("PROTECTION", "this filter of damage"),
+    // CR 702.151b. The types of an attached Equipment.
+    ("RECONFIGURE", "isn't settled before the layer"),
+    // CR 702.136a. Haste for a counter that was declined.
+    ("RIOT", "isn't settled before the layer"),
+    // CR 702.44a. The mana spent on the resolving spell.
+    ("SUNBURST", "the filter resolving"),
+];
+
 /// REQ-ING-008, REQ-DSL-014, REQ-DSL-015, CR 701, 702: nothing that a keyword or a keyword action stands
 /// for is refused, the tokens it creates from phrases, the keywords it grants and every instruction
 /// included. The exceptions are the actions whose native effect the host doesn't have.
@@ -1325,9 +1344,10 @@ fn req_dsl_014_every_expansion_passes_the_check() {
                         || m.id == "IMPENDING" && why.contains("isn't settled before the layer");
                     // CR 702.64a. So does its shield, which no printed filter can describe.
                     let shield = m.id == "ABSORB" && why.contains("this filter of damage");
-                    // CR 702.35a. And the exile of a discarded card.
-                    let madness = m.id == "MADNESS" && why.contains("DISCARDED with MODIFY_EVENT");
-                    if !(fixed && own || shield || madness) {
+                    let hosted = HOSTED
+                        .iter()
+                        .any(|(id, part)| m.id == *id && why.contains(part));
+                    if !(fixed && own || shield || hosted) {
                         refused.push(format!("{k:?}: {why}"));
                     }
                 }
@@ -1459,13 +1479,11 @@ fn req_api_005_logs_with_a_card_that_is_refused_now_do_not_load() {
         // The engine keeps the definition as unsupported now, so it is another one.
         let refused = load(&log).expect("a report");
         assert!(refused.session.is_none());
-        assert!(
-            matches!(
-                refused.drift.entries.as_slice(),
-                [DriftEntry::DefinitionChanged { card_def_id, .. }] if card_def_id == "test.maker"
-            ),
-            "{refused:?}"
-        );
+        let [DriftEntry::DefinitionChanged { card_def_id, .. }] = refused.drift.entries.as_slice()
+        else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(card_def_id, "test.maker");
         // A log that names the kept definition plays, but not under a policy that refuses it.
         log.header.definition_hashes = kept;
         assert!(load(&log).expect("loads").session.is_some());
