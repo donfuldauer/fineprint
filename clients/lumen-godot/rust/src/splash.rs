@@ -62,8 +62,10 @@ mod mac {
         fn objc_autoreleasePoolPush() -> *mut c_void;
         fn objc_autoreleasePoolPop(pool: *mut c_void);
     }
-    #[link(name = "AppKit", kind = "framework")]
     #[link(name = "QuartzCore", kind = "framework")]
+    // SAFETY: nothing is declared; the block links the framework of the layers.
+    unsafe extern "C" {}
+    #[link(name = "AppKit", kind = "framework")]
     // SAFETY: the variable that <AppKit/NSApplication.h> declares.
     unsafe extern "C" {
         static NSApp: Id;

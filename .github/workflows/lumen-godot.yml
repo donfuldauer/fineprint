@@ -172,8 +172,9 @@ jobs:
               ./lumen.x86_64 "${whole[@]}" "${match[@]}" 2>&1 | tee "$log"
               sudo apt-get update
               sudo apt-get install -y xvfb mesa-vulkan-drivers libvulkan1
-              xvfb-run -a ./lumen.x86_64 --audio-driver Dummy --resolution 640x360 \
-                -- watch seed=7 quality=low ratio=1 steps=4 quit=300 2>&1 | tee "$RUNNER_TEMP/drawn.log"
+              # Software rendering takes minutes, and how many differs from runner to runner.
+              timeout 1200 xvfb-run -a ./lumen.x86_64 --audio-driver Dummy --resolution 640x360 \
+                -- watch seed=7 quality=low ratio=1 steps=4 quit=turn2 2>&1 | tee "$RUNNER_TEMP/drawn.log"
               grep '^Turn 2:' "$RUNNER_TEMP/drawn.log"
               cat "$RUNNER_TEMP/drawn.log" >> "$log"
               ;;

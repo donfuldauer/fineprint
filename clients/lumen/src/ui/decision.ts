@@ -120,6 +120,8 @@ function priority(q: Of<"PRIORITY_ACTION">, ctx: Context) {
       return ["Cast " + name, [c.face_index ? "Side " + (c.face_index + 1) : "", c.cast_mode.toLowerCase() === "normal" ? "" : words(c.cast_mode)].filter(Boolean).join(" · ")];
     }
     if ("activate" in a) return [name, ctx.ability(objectKey(a.activate.object), a.activate.ability_id)];
+    // Its object is the permission, not a card.
+    if ("specialAction" in a && a.specialAction.kind === "PLAY_FROM_OUTSIDE") return ["Play a card from outside the game", ""];
     if ("specialAction" in a) return [words(a.specialAction.kind), name];
     return [words(Object.keys(a)[0]), ""];
   };

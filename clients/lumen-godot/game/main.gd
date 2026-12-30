@@ -372,7 +372,9 @@ func _open_table(state: MatchState, host: LumenHost, first: Dictionary) -> void:
 	flow.announced.connect(world.react)
 	flow.tension_changed.connect(Sound.intensity)
 	flow.finished.connect(_on_finished)
-	if options.has("watch"): flow.reported.connect(func(line: String) -> void: print(line))
+	if options.has("watch"): flow.reported.connect(func(line: String) -> void:
+		print(line)
+		if options.text("quit").begins_with("turn") and line.begins_with("Turn %d:" % options.text("quit").trim_prefix("turn").to_int()): quit())
 	flow.setup(state, host, hud, vfx, _seat_point)
 	input.match_flow = flow
 	hud.game_over(null)

@@ -65,6 +65,8 @@ func _describe(a: Variant, named: String) -> PackedStringArray:
 		if c.get("cast_mode", "normal") != "normal": how.append(UiKit.words(c.cast_mode))
 		return ["Cast " + named, " · ".join(how)]
 	if "activate" in a: return [named, ctx.ability.call(object_key(a.activate.object), a.activate.ability_id)]
+	# Its object is the permission, not a card.
+	if "specialAction" in a and a.specialAction.kind == "PLAY_FROM_OUTSIDE": return ["Play a card from outside the game", ""]
 	if "specialAction" in a: return [UiKit.words(a.specialAction.kind), named]
 	return [UiKit.words(a.keys()[0]), ""]
 

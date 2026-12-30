@@ -11,6 +11,8 @@ const CARDS := {
 	"test.finder": {"name": "Finder's Path", "types": ["LAND"], "typeLine": "Land", "description": "{T}, Sacrifice this land: Search your library for a green card."},
 	"test.prism": {"name": "Prism Vale", "types": ["LAND"], "typeLine": "Land", "description": "{T}: Add one mana of any color."},
 	"test.waste": {"name": "Grey Flat", "types": ["LAND"], "typeLine": "Legendary Land", "description": "{T}: Add {C}.\n{T}: Add {U/R}."},
+	"test.blank": {"name": "Quiet Ox", "cost": "{1}{G}", "types": ["CREATURE"], "typeLine": "Creature — Ox", "power": 2, "toughness": 2},
+	"test.field": {"name": "Plain Field", "types": ["LAND"], "typeLine": "Land", "land": "G"},
 	"test.herald": {"name": "Test Herald", "types": ["CREATURE"], "typeLine": "Legendary Creature — Scout",
 		"description": "Flying\nWhen this creature enters, draw a card.\nWhenever this creature attacks, you gain 1 life."},
 }
@@ -51,6 +53,11 @@ func _lands() -> void:
 	_check("colorless and hybrid", _colors("test.waste"), "URC")
 	_check("words", "".join(CardPack.land_colors([], "{T}: Add one red or green mana.")), "RG")
 	_check("a color that is not mana", "".join(CardPack.land_colors([], "{T}: Add {B}. A white creature gets +1/+1.")), "B")
+	_check("a land without text", _colors("test.field"), "G")
+	# Neither text nor a color of mana: the face is still painted.
+	var blank := _pack().printed("test.blank")
+	_check("a card without text", blank.name if blank else "", "Quiet Ox")
+	_check("a card without text makes no mana", _colors("test.blank"), "")
 	_check("filter", _pack().printed("test.finder").shown_colors(), PackedStringArray(["C"]))
 	# A land that lost its abilities makes what its new type gives, and says so.
 	var now := _card(4, "test.prism", ["LAND"], ["Island"], [{"abilityId": "basic", "kind": "ACTIVATED"}])

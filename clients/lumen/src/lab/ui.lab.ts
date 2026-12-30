@@ -365,6 +365,7 @@ async function selftest(ui: HTMLElement, deps: UiDeps) {
     t = make("PRIORITY_ACTION"); t.d.pick(O(9)); check("priority ambiguous waits", t.sent, []); check("priority no pass while choosing", t.d.confirm(), false); t.press("Sunfield", 1); check("priority second ability", t.sent, [{ activate: { object: 9, ability_id: "a1" } }]);
     t = make("PRIORITY_ACTION", { ctx: { stack: 1 } }); check("priority resolve", t.label(), "Resolve"); check("priority foreign", t.d.pick(O(23)), false); check("priority halos", t.d.halos().get("OBJ_7"), "playable");
     t = make("PRIORITY_ACTION", { payload: { canPass: false, canProposeShortcut: false, actions: [{ specialAction: { kind: "TURN_FACE_UP", object: 2 } }] } }); check("priority cannot pass", t.d.confirm(), false); t.press("Turn face up"); check("priority special", t.sent, [{ specialAction: { kind: "TURN_FACE_UP", object: 2 } }]);
+    t = make("PRIORITY_ACTION", { payload: { canPass: true, canProposeShortcut: false, actions: [{ specialAction: { kind: "PLAY_FROM_OUTSIDE", object: 990 } }] } }); t.press("Play a card from outside the game"); check("priority outside", t.sent, [{ specialAction: { kind: "PLAY_FROM_OUTSIDE", object: 990 } }]);
   });
   await test("modes", () => {
     let t = make("CHOOSE_MODES"); check("modes incomplete", t.d.confirm(), false); t.press("Draw a card"); t.press("Create two"); t.main(); check("modes ordered", t.sent, [{ selectModes: { modes: [2, 0] } }]);
