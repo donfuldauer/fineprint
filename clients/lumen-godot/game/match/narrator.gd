@@ -10,7 +10,9 @@ const HONORS := {"monarch": "the crown of the monarch", "initiative": "the initi
 ## A cost that is only mana or a tap.
 static var _small_cost := RegEx.create_from_string("MANA|^TAP")
 
-static func tell(events: Array, state: MatchState, before: TableView, after: TableView) -> void:
+## Returns the lines on chance and votes, which the table itself does not show.
+static func tell(events: Array, state: MatchState, before: TableView, after: TableView) -> PackedStringArray:
+	var loud := PackedStringArray()
 	var name := func(id: String) -> String: return state.spoken(id, before)
 	var owner := func(id: String) -> String:
 		return TableView.text(before.card(id) if before.card(id) else after.card(id), "controllerId")
@@ -67,7 +69,12 @@ static func tell(events: Array, state: MatchState, before: TableView, after: Tab
 					var honor: String = HONORS.get(key, UiKit.words(key).to_lower())
 					if value == null or (value is bool and not value): state.note("%s no longer has %s." % [name.call(who), honor])
 					else: state.note("%s now has %s%s." % [name.call(who), honor, " (%s)" % value if value is int or value is float or value is String else ""])
-			"ShortcutAppliedEvent": state.note("%s repeats a sequence %s." % [name.call(player), UiKit.plural(e.get("iterations", 1), "time")], player)
+			"ShortcutAppliedEvent": state.note("The sequence that %s proposed is played for %s." % [name.call(player), UiKit.plural(e.get("iterations", 1), "step")], player)
+			"DieRolledEvent", "CoinFlippedEvent", "VoteCastEvent":
+				var line := _result(e, name)
+				if line:
+					state.note(line, player)
+					loud.append(line)
 			"LookedAtCardsEvent":
 				var zone: String = ZONES.get(e.get("zone"), "")
 				state.note("%s looks at %s%s." % [name.call(player), UiKit.plural(e.get("count", 1), "card"), "" if zone == "" else " in exile" if zone == "exile" else " in a " + zone], player)
@@ -76,6 +83,26 @@ static func tell(events: Array, state: MatchState, before: TableView, after: Tab
 			"TokenCreatedEvent": state.note("%s appears." % name.call(id), owner.call(id))
 			"CardsDrawnEvent": state.note("%s draws %s." % [name.call(player), UiKit.plural(e.get("count", 1), "card")], player)
 			"PlayerLeftGameEvent": state.note("%s %s the game." % [name.call(player), {"CONCEDED": "concedes and leaves", "TIMED_OUT": "ran out of time and leaves"}.get(e.get("reason"), "leaves")])
+
+	return loud
+
+## The result of a die, a coin or a vote in words, or "".
+static func _result(e: Dictionary, name: Callable) -> String:
+	var who: String = name.call(TableView.text(e, "playerId"))
+	match e.type:
+		"DieRolledEvent":
+			var result: int = e.get("result", e.get("natural", 0))
+			var natural: int = e.get("natural", result)
+			var die := " on a %d-sided die" % e.sides if e.get("sides") else ""
+			return "%s rolls %d%s%s." % [who, natural, die, "" if result == natural else ", which counts as %d" % result]
+		"CoinFlippedEvent":
+			var won: Variant = e.get("won")
+			return "%s flips a coin: %s%s." % [who, "heads" if e.get("heads") == true else "tails", "" if not won is bool else ", and wins the flip" if won else ", and loses the flip"]
+		"VoteCastEvent":
+			var target := TableView.text(e, "targetId")
+			var what: String = name.call(target) if target else UiKit.words(TableView.text(e, "label")).to_lower()
+			return "%s votes for %s." % [who, what] if what else ""
+	return ""
 
 ## What this viewer decided, where no event says it, or "".
 static func decided(q: Dictionary, answer: Variant, state: MatchState) -> String:

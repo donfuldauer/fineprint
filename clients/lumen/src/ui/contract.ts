@@ -271,6 +271,10 @@ export interface DecisionContext {
   casting: string | null;
   /** Present while an announced spell can still be taken back. */
   cancel?: () => void;
+  /** Present while the player may propose to pass until their turn ends. */
+  passTurn?: () => void;
+  /** Printed face of a loaded card, by its card id. Null when it is not loaded. */
+  card?(id: string): CardFace | null;
   /** Number of items on the stack, so "Pass" can read "Resolve" or "Next". */
   stack: number;
   step: string;

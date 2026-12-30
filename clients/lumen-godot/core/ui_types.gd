@@ -188,6 +188,10 @@ class DecisionContext:
 	var casting := ""
 	## Valid while an announced spell can still be taken back.
 	var cancel: Callable
+	## Valid while the player may propose to pass until their turn ends.
+	var pass_turn: Callable
+	## (id: String) -> CardFace or null. Printed face of a loaded card, by its card id.
+	var card: Callable
 	var stack := 0
 	var step := ""
 	var mine := false

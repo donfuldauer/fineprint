@@ -1084,3 +1084,40 @@ fn chosen_modes_are_found_in_the_definition() {
     assert_eq!(places(None, "z"), [(1, 3)]);
     assert!(places(None, "x").is_empty());
 }
+
+/// REQ-API-002. The rest of the person's own turn is passed with one proposal.
+#[test]
+fn the_rest_of_the_own_turn_can_be_passed_at_once() {
+    let mut request = duel([true, false]);
+    request.preferences.auto_pass = false;
+    let (mut host, mut now) = start(request);
+    assert!(!now.can_pass_turn && host.run(Request::PassTurn).is_err());
+    for _ in 0..200 {
+        if now.can_pass_turn {
+            break;
+        }
+        let answer = if now.pending["choiceType"] == "PRIORITY_ACTION" {
+            json!("passPriority")
+        } else {
+            now.pending["defaultOnTimeout"].clone()
+        };
+        let next = host.answer(answer).unwrap();
+        now = settle(&mut host, next);
+    }
+    assert!(now.can_pass_turn);
+    assert_eq!(now.view["turnInfo"]["activePlayerId"], "PLAYER_1");
+    let turn = now.view["turnInfo"]["turnNumber"].as_u64();
+    now = host.pass_turn().unwrap();
+    let mut events = std::mem::take(&mut now.events);
+    while now.mode == Mode::Auto {
+        now = host.next().unwrap();
+        events.append(&mut now.events);
+    }
+    assert!(events.iter().any(|e| e["type"] == "ShortcutAppliedEvent"));
+    // It ends with the turn, or earlier at a choice that is not a pass.
+    assert!(
+        now.mode == Mode::Over
+            || now.view["turnInfo"]["turnNumber"].as_u64() > turn
+            || now.pending["choiceType"] != "PRIORITY_ACTION"
+    );
+}

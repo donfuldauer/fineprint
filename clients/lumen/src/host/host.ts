@@ -16,8 +16,12 @@ const VISIBLE = new Set([
   "BlockDeclaredEvent", "DamageDealtEvent", "LifeChangedEvent", "CountersChangedEvent", "TriggerPutOnStackEvent",
   "TriggerRemovedEvent", "TransformEvent", "ControlChangedEvent", "AttachmentChangedEvent", "CardsDrawnEvent",
   "PlayerLeftGameEvent", "CardRevealedEvent", "MergeEvent", "MeldEvent", "FaceDownRevealedEvent", "ShortcutAppliedEvent",
+  "DieRolledEvent", "CoinFlippedEvent", "VoteCastEvent",
 ]);
 const LIMIT = 100_000;
+/** Rounds of passes in a proposal. The engine drops those that the turn has no use for. */
+const ROUNDS = 16;
+const LONGEST_PROPOSAL = 256;
 const MANA: Record<string, keyof ManaCost> = {
   W: "white", U: "blue", B: "black", R: "red", G: "green", C: "colorless", S: "snow",
 };
@@ -339,6 +343,26 @@ export class MatchHost implements HostApi {
     return this.frame();
   }
 
+  /** Only in the player's own turn with an empty stack, so that nobody gives up a turn or an answer by it. */
+  private canPassTurn(q: PendingChoice, view: View) {
+    return q.choiceType === "PRIORITY_ACTION" && q.payload.canPass && q.payload.canProposeShortcut
+      && view.turnInfo.activePlayerId === seatId(q.chooser) && !view.zones.stack.length;
+  }
+  passTurn(): Frame {
+    const q = this.pending, engine = this.need();
+    if (!q || !this.isHuman(q) || q.chooser !== this.viewer) throw new Error("No decision is waiting for you.");
+    const view = engine.getPlayerView(this.session, q.chooser);
+    if (!this.canPassTurn(q, view)) throw new Error("The rest of the turn can't be passed now.");
+    const seats = view.players.filter((p) => p.inGame).map((p) => p.playerId), at = seats.indexOf(seatId(q.chooser));
+    const round = [...seats.slice(at), ...seats.slice(0, at)].map((seat) => BigInt(seat.replace("PLAYER_", "")));
+    const rounds = Math.min(ROUNDS, Math.floor(LONGEST_PROPOSAL / round.length));
+    const sequence = Array.from({ length: rounds }, () => round).flat().map((player) => ({ player, response: "passPriority" as const }));
+    const step = engine.proposeShortcut(this.session, q.chooser, { sequence, until: "END_OF_TURN" });
+    this.decisions++;
+    this.accept(step.pending, step.gameOver);
+    return this.frame();
+  }
+
   reveal(): Frame {
     if (this.pending && this.isHuman(this.pending)) this.viewer = this.pending.chooser;
     return this.frame();
@@ -476,6 +500,7 @@ export class MatchHost implements HostApi {
       ...(Object.keys(revealed).length ? { revealed } : {}),
       ...(paymentPreview ? { paymentPreview } : {}),
       ...(Object.keys(modes).length ? { modes } : {}),
+      ...(mode === "human" && q && this.canPassTurn(q, view) ? { canPassTurn: true as const } : {}),
     };
   }
 }

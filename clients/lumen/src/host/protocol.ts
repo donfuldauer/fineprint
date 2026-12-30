@@ -36,6 +36,8 @@ export interface Frame {
    * list, from 0, and the length of that list. Left out when there are none.
    */
   modes?: Record<string, [number, number][]>;
+  /** The viewer may propose that everyone passes until the end of their turn, with passTurn(). */
+  canPassTurn?: true;
   /** The last cancel() could not take the action back. */
   notCancelled?: true;
 }
@@ -91,6 +93,8 @@ export interface HostApi {
   next(): Frame;
   answer(response: Answer): Frame;
   cancel(): Frame;
+  /** Proposes that everyone passes until the turn ends. The other players accept it or stop it earlier. */
+  passTurn(): Frame;
   reveal(): Frame;
   concede(): Frame;
   legal(response: Answer): Verdict;

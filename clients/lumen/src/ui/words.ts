@@ -60,3 +60,9 @@ export function passLabel(step: string, mine: boolean): [label: string, hint: st
   if (!mine) return ["Pass", "No response"];
   return next[step] ? [next[step], "Pass priority"] : ["Pass", "Pass priority"];
 }
+
+/** An option that stands for a card: "2. Name [card.id] (note)". Null for any other text. */
+export function cardOption(text: string): { name: string; id: string; about: string } | null {
+  const m = /^\d+\. (.+) \[([^[\]\s]+)\](?: \((.+)\))?$/.exec(text);
+  return m && { name: m[1], id: m[2], about: m[3] ? m[3][0].toUpperCase() + m[3].slice(1) : "" };
+}

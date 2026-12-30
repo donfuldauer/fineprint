@@ -420,8 +420,11 @@ export class App {
       if (before) frame.events = identify(frame.events, before, view, match.frame!.stack);
       match.sources.attribute(frame, before, (c) => this.collection.pack.cards?.[c.cardDefId ?? ""]?.description ?? "");
       match.frame = frame;
-      if (before) for (const line of narrate(frame.events, before, view, (id) => this.label(id, before)))
-        this.note(match, line.text, line.seat);
+      const lines = before ? narrate(frame.events, before, view, (id) => this.label(id, before)) : [];
+      for (const line of lines) this.note(match, line.text, line.seat);
+      // Nothing on the table shows these, so the player hears them at once.
+      const results = lines.filter((line) => line.loud).map((line) => line.text);
+      if (results.length) this.hud.toast(results.join(" "));
       this.refresh();
       if (before && before.turnInfo.turnNumber !== view.turnInfo.turnNumber) this.turn(match, view);
       else if (!before && view.turnInfo.activePlayerId) this.turn(match, view);
@@ -528,6 +531,8 @@ export class App {
       ability: (object, id) => this.ability(object, id), legal: (answer) => match.host.legal(answer),
       canMulligan: q.choiceType === "MULLIGAN_DECISION", casting: frame.casting ? this.label(frame.casting) : null,
       cancel: frame.canCancel ? () => this.takeBack(match) : undefined,
+      passTurn: frame.canPassTurn ? () => this.passTurn(match) : undefined,
+      card: (id) => (this.collection.pack.cards?.[id] ? printed(id, this.collection.pack) : null),
       trigger: (label) => this.trigger(label), effect: (label) => this.effect(label), cardNames: () => this.cardNames(), preview: frame.paymentPreview,
       stack: view.zones.stack.length, step: view.turnInfo.step ?? view.turnInfo.phase ?? "",
       mine: view.turnInfo.activePlayerId === match.viewer, send,
@@ -541,6 +546,12 @@ export class App {
     });
     this.refresh();
     document.body.dataset.choice = q.choiceType;
+  }
+  private passTurn(match: Match) {
+    match.wake?.(async () => {
+      this.settle();
+      return match.host.passTurn();
+    });
   }
   /** Takes back the spell being cast. When that failed the player hears so, and sees what happened. */
   private takeBack(match: Match) {

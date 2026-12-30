@@ -6,7 +6,7 @@ extends ChoicePanel
 
 func _build() -> void:
 	title("Shortcut proposed")
-	note("Accept the whole sequence, or stop at a step to act there.")
+	note("Everyone passes until the end of the turn. Accept, or stop at a step to do something else there." if _whole_turn() else "Accept the whole sequence, or stop at a step to act there.")
 	var options: Variant = q.get("options")
 	var menu: Variant = options.get("enumerated") if options is Dictionary else null
 	var allowed: Array[int] = []
@@ -28,5 +28,6 @@ func _words(text: String) -> String:
 	if RegEx.create_from_string("^\\w+$").search(what): what = UiKit.words(what)
 	return "%s: %s" % [ctx.label.call(player_key(found.get_string(1).to_int())), CardReading.named(what, ctx.label)]
 
-func _main() -> Dictionary: return {"text": "Accept", "hint": UiKit.plural(payload.sequence.size(), "step"), "ready": true}
+func _whole_turn() -> bool: return payload.get("until") == "END_OF_TURN"
+func _main() -> Dictionary: return {"text": "Accept", "hint": "Until the end of the turn" if _whole_turn() else UiKit.plural(payload.sequence.size(), "step"), "ready": true}
 func _submit() -> void: submit("accept")

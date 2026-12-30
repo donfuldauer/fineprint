@@ -143,7 +143,10 @@ func _show(frame: Dictionary) -> void:
 	if not frame.canCancel:
 		for line in _choices: state.note(line, viewer)
 		_choices.clear()
-	if before: Narrator.tell(frame.events, state, before, view)
+	if before:
+		var results := Narrator.tell(frame.events, state, before, view)
+		# Nothing on the table shows these, so the player hears them at once.
+		if results: _hud.toast(" ".join(results))
 	else: _show_lives(view)
 	refresh()
 	if (before and before.turn.turnNumber != view.turn.turnNumber) or (before == null and view.turn.activePlayerId): _begin_turn(view)
@@ -231,6 +234,8 @@ func _context(q: Dictionary) -> UiTypes.DecisionContext:
 	context.can_mulligan = q.choiceType == "MULLIGAN_DECISION"
 	if state.frame.get("casting"): context.casting = state.label(state.frame.casting)
 	if state.frame.canCancel: context.cancel = take_back
+	if state.frame.get("canPassTurn") == true: context.pass_turn = pass_turn
+	context.card = func(id: String) -> CardFace: return state.pack.printed(id) if id in state.pack.cards else null
 	context.stack = state.view.stack.size()
 	context.step = HudWriter.step_of(state.view)
 	context.mine = state.is_mine(TableView.text(state.view.turn, "activePlayerId"))
@@ -264,6 +269,12 @@ func take_back() -> bool:
 	return _act(func() -> int:
 		_choices.clear()
 		return _host.cancel())
+
+## Proposes that everyone passes until the turn ends.
+func pass_turn() -> void:
+	_act(func() -> int:
+		_settle()
+		return _host.pass_turn())
 
 ## Space and Enter.
 func confirm() -> void: if decision and not decision.confirm(): UiKit.sfx("ui.error")

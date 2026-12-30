@@ -30,6 +30,13 @@ func _build() -> void:
 	more.visible = not _actions.is_empty()
 	part("Foot").add_child(more)
 	part("Foot").move_child(more, 0)
+	if ctx.pass_turn.is_valid():
+		var rest := UiButton.make("Pass until end of turn", ctx.pass_turn, &"Button", "skip")
+		rest.add_theme_font_size_override(&"font_size", 13)
+		rest.size_flags_horizontal = SIZE_SHRINK_END
+		rest.tooltip_text = "Stops earlier when an opponent acts or you have a choice to make"
+		part("Foot").add_child(rest)
+		part("Foot").move_child(rest, 0)
 	extra("Close", _show.bind(false, ""), "ui.back")
 	_open = not payload.canPass
 	watch(func() -> void:

@@ -11,6 +11,7 @@ const UNKNOWN := "a card you can't see"
 static var _label := RegEx.create_from_string("^(?:(object|player) (\\d+)|hidden card) ability (\\S+)(?: with (.+))?$")
 static var _about := RegEx.create_from_string("=(player|object) (\\d+)(?=,|$)")
 static var _id := RegEx.create_from_string("\\b(OBJ_|object |PLAYER_|player )(\\d+)\\b")
+static var _card_option := RegEx.create_from_string("^\\d+\\. (.+) \\[([^\\[\\]\\s]+)\\](?: \\((.+)\\))?$")
 static var _brackets := RegEx.create_from_string("\\([^()]*\\)")
 ## How a line begins that holds an ability of this kind.
 static var _shapes := {
@@ -92,3 +93,9 @@ static func chosen_modes(text: String, places: Array) -> PackedStringArray:
 		var fits := lists.filter(func(l: PackedStringArray) -> bool: return l.size() == int(place[1]))
 		out.append(fits[0][at] if fits.size() == 1 and at < (fits[0] as PackedStringArray).size() else "Option %d" % (at + 1))
 	return out
+
+## An option that stands for a card, "2. Name [card.id] (note)", as { name, id, about }. Empty for any
+## other text.
+static func card_option(text: String) -> Dictionary:
+	var m := _card_option.search(text)
+	return {} if m == null else {"name": m.get_string(1), "id": m.get_string(2), "about": m.get_string(3).left(1).to_upper() + m.get_string(3).substr(1)}

@@ -26,7 +26,14 @@ func _build() -> void:
 	var engine_word := RegEx.create_from_string("^[A-Z_]+$")
 	for text: String in allowed:
 		var run := submit.bind({"submitChoiceValue": {"value": {"text": text}}})
-		if colors: nodes.append(_swatch(text, run))
+		var listed := CardReading.card_option(text)
+		var shown: CardFace = ctx.card.call(listed.id) if listed and ctx.card.is_valid() else null
+		if shown:
+			var o := option(listed.name, run)
+			o.sub = listed.about
+			o.face = shown
+			nodes.append(row(o))
+		elif colors: nodes.append(_swatch(text, run))
 		else: nodes.append(row(option(UiKit.words(text) if engine_word.search(text) else text, run, "", "diamond")))
 		box.add_child(nodes[-1])
 	if nodes.size() > 8: search("Search options", "Search %d options" % nodes.size(), nodes, allowed)

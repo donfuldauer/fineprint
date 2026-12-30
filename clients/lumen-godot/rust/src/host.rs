@@ -19,7 +19,7 @@ use std::{
 };
 
 /// Events worth a moment on stage. Anything else is folded into the next one.
-const VISIBLE: [&str; 21] = [
+const VISIBLE: [&str; 24] = [
     "ZoneChangedEvent",
     "TokenCreatedEvent",
     "SpellCastEvent",
@@ -41,8 +41,14 @@ const VISIBLE: [&str; 21] = [
     "MeldEvent",
     "FaceDownRevealedEvent",
     "ShortcutAppliedEvent",
+    "DieRolledEvent",
+    "CoinFlippedEvent",
+    "VoteCastEvent",
 ];
 const LIMIT: u64 = 100_000;
+/// Rounds of passes in a proposal. The engine drops those that the turn has no use for.
+const ROUNDS: usize = 16;
+const LONGEST_PROPOSAL: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // one switch each in the settings
@@ -93,6 +99,7 @@ pub enum Request {
     Next,
     Answer(Value),
     Cancel,
+    PassTurn,
     Reveal,
     Concede,
     Legal(Value),
@@ -156,6 +163,8 @@ pub struct Frame {
     pub payment_preview: Option<Value>,
     /// Chosen modes of stack objects: the place of each in its list, and the length of the list.
     pub modes: Map<String, Value>,
+    /// The person may propose with `PassTurn` that everyone passes until the end of their turn.
+    pub can_pass_turn: bool,
     /// The last request was a cancel, but the spell could not be taken back.
     pub not_cancelled: bool,
 }
@@ -202,6 +211,17 @@ pub(crate) fn mode_places(
     chosen.iter().filter_map(place).collect()
 }
 
+/// Only in the person's own turn with an empty stack, so that nobody gives up a turn or an answer
+/// by it.
+fn can_pass_turn(q: &Value, view: &Value) -> bool {
+    q["choiceType"] == "PRIORITY_ACTION"
+        && q["payload"]["canPass"] == true
+        && q["payload"]["canProposeShortcut"] == true
+        && q["chooser"].as_u64().map(seat_id).as_deref()
+            == view["turnInfo"]["activePlayerId"].as_str()
+        && list(&view["zones"]["stack"]).is_empty()
+}
+
 impl Frame {
     /// Same names and shapes as `Frame` in `clients/lumen/src/host/protocol.ts`.
     pub fn into_value(self) -> Value {
@@ -228,6 +248,9 @@ impl Frame {
         }
         if !self.modes.is_empty() {
             out["modes"] = self.modes.into();
+        }
+        if self.can_pass_turn {
+            out["canPassTurn"] = json!(true);
         }
         if self.not_cancelled {
             out["notCancelled"] = json!(true);
@@ -398,6 +421,7 @@ impl MatchHost {
             Request::Next => self.next().map(frame),
             Request::Answer(response) => self.answer(response).map(frame),
             Request::Cancel => self.cancel().map(frame),
+            Request::PassTurn => self.pass_turn().map(frame),
             Request::Reveal => self.reveal().map(frame),
             Request::Concede => self.concede().map(frame),
             Request::Legal(response) => self.legal(response).map(Reply::Data),
@@ -849,6 +873,40 @@ impl MatchHost {
         self.frame()
     }
 
+    /// Proposes that everyone passes until the turn ends. The other players accept it or stop it
+    /// earlier.
+    pub fn pass_turn(&mut self) -> Result<Frame, String> {
+        let q = self.mine().ok_or("No decision is waiting for you.")?;
+        let seat = chooser(&q)?;
+        let view = self.view(seat)?;
+        if !can_pass_turn(&q, &view) {
+            return Err("The rest of the turn can't be passed now.".into());
+        }
+        let mut round: Vec<u64> = list(&view["players"])
+            .iter()
+            .filter(|p| p["inGame"] == true)
+            .filter_map(|p| {
+                p["playerId"]
+                    .as_str()?
+                    .strip_prefix("PLAYER_")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        let at = round.iter().position(|p| *p == seat).unwrap_or(0);
+        round.rotate_left(at);
+        let rounds = ROUNDS.min(LONGEST_PROPOSAL / round.len().max(1));
+        let sequence: Vec<_> = std::iter::repeat_n(&round, rounds)
+            .flatten()
+            .map(|p| json!({ "player": p, "response": "passPriority" }))
+            .collect();
+        let proposal = json!({ "sequence": sequence, "until": "END_OF_TURN" });
+        let step = self.call("proposeShortcut", json!([self.session, seat, proposal]))?;
+        self.decisions += 1;
+        self.accept(step)?;
+        self.frame()
+    }
+
     pub fn concede(&mut self) -> Result<Frame, String> {
         self.playing()?;
         let seat = self
@@ -998,7 +1056,10 @@ impl MatchHost {
         let zones = &view["zones"];
         for (i, entry) in list(&zones["stack"]).iter().enumerate() {
             let told = &entry["announcement"];
-            let chosen: Vec<&str> = list(&told["modes"]).iter().filter_map(Value::as_str).collect();
+            let chosen: Vec<&str> = list(&told["modes"])
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
             if chosen.is_empty() {
                 continue;
             }
@@ -1066,6 +1127,7 @@ impl MatchHost {
         } else {
             (Map::new(), None)
         };
+        let can_pass_turn = human && can_pass_turn(&q, &view);
         let stack = self.call("demoStack", audience)?;
         let modes = self.modes(&view, &stack)?;
         Ok(Frame {
@@ -1084,6 +1146,7 @@ impl MatchHost {
             revealed,
             payment_preview,
             modes,
+            can_pass_turn,
             not_cancelled: false,
         })
     }

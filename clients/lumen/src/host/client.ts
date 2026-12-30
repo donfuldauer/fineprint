@@ -30,7 +30,7 @@ export function connect(): Remote & { close(): void; readonly dead: boolean } {
       worker.postMessage({ id: last, method, args } as Call);
     });
   const methods: (keyof HostApi)[] = [
-    "load", "valid", "checkDeck", "create", "next", "answer", "cancel", "reveal", "concede", "legal", "preferences", "replay",
+    "load", "valid", "checkDeck", "create", "next", "answer", "cancel", "passTurn", "reveal", "concede", "legal", "preferences", "replay",
   ];
   const remote = Object.fromEntries(methods.map((m) => [m, (...args: unknown[]) => call(m, args)]));
   const link = { close: () => worker.terminate(), get dead() { return stopped !== null; } };

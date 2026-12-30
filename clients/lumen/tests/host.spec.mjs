@@ -526,3 +526,46 @@ test("REQ-CORE-004: the history tells more and stays silent about unseen cards",
   ]);
   expect(lines.join(" ")).not.toMatch(/OBJ_|PLAYER_/);
 });
+
+test("REQ-API-002: the rest of the own turn can be passed at once", () => {
+  const { host, frame } = match([true, false], { preferences: { autoPass: false, autoTap: true } });
+  let now = settle(host, frame);
+  expect(() => host.passTurn()).toThrow();
+  for (let i = 0; i < 200 && !now.canPassTurn; i++) now = settle(host, host.answer(now.pending.choiceType === "PRIORITY_ACTION" ? "passPriority" : now.pending.defaultOnTimeout));
+  expect(now.canPassTurn).toBe(true);
+  expect(now.view.turnInfo.activePlayerId).toBe("PLAYER_1");
+  expect(now.view.zones.stack).toEqual([]);
+  const turn = now.view.turnInfo.turnNumber, asked = now.decisions;
+  const seen = [];
+  now = host.passTurn();
+  for (seen.push(...now.events); now.mode === "auto"; seen.push(...now.events)) now = host.next();
+  expect(seen.some((e) => e.type === "ShortcutAppliedEvent" && e.playerId === "PLAYER_1")).toBe(true);
+  // It ends with the turn, or earlier at a choice that is not a pass.
+  expect(now.mode === "over" || now.view.turnInfo.turnNumber > turn || now.pending.choiceType !== "PRIORITY_ACTION").toBe(true);
+  expect(now.decisions).toBeGreaterThan(asked);
+});
+
+test("REQ-CORE-004: results of chance and votes are told and marked", async () => {
+  const { narrate } = await server.ssrLoadModule("/src/game/narrate.ts");
+  const view = { zones: { battlefield: [], stack: [] } };
+  const names = { PLAYER_1: "First", PLAYER_2: "Second" };
+  const lines = narrate([
+    { type: "DieRolledEvent", playerId: "PLAYER_1", sides: 20, natural: 12, result: 14 },
+    { type: "DieRolledEvent", playerId: "PLAYER_1", sides: 6, natural: 3, result: 3 },
+    { type: "CoinFlippedEvent", playerId: "PLAYER_2", heads: true, won: false },
+    { type: "VoteCastEvent", playerId: "PLAYER_1", targetId: "PLAYER_2", label: null },
+    { type: "VoteCastEvent", playerId: "PLAYER_2", targetId: null, label: "MERCY" },
+  ], view, view, (id) => names[id]);
+  expect(lines.map((l) => l.text)).toEqual([
+    "First rolls 12 on a 20-sided die, which counts as 14.", "First rolls 3 on a 6-sided die.",
+    "Second flips a coin: heads, and loses the flip.", "First votes for Second.", "Second votes for mercy.",
+  ]);
+  expect(lines.every((l) => l.loud)).toBe(true);
+});
+
+test("REQ-API-002: options that stand for cards are recognised", async () => {
+  const { cardOption } = await server.ssrLoadModule("/src/ui/words.ts");
+  expect(cardOption("2. Synthetic Card [test.card]")).toEqual({ name: "Synthetic Card", id: "test.card", about: "" });
+  expect(cardOption("3. Synthetic Card [test.card] (companion)")).toEqual({ name: "Synthetic Card", id: "test.card", about: "Companion" });
+  expect(cardOption("Decline")).toBeNull();
+});

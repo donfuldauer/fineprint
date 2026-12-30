@@ -294,6 +294,13 @@ impl LumenHost {
         self.send(Ok(Request::Cancel))
     }
 
+    /// Proposes that everyone passes until the end of the turn, after a frame with `canPassTurn`.
+    /// Answers a frame.
+    #[func]
+    fn pass_turn(&mut self) -> i64 {
+        self.send(Ok(Request::PassTurn))
+    }
+
     /// Confirms after a frame with mode "handoff" that the right person looks. Answers a frame.
     #[func]
     fn reveal(&mut self) -> i64 {

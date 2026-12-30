@@ -27,6 +27,8 @@ func _initialize() -> void:
 	_piles()
 	_words()
 	_pay()
+	_card_options()
+	_chance()
 	_settings()
 	print("%s (%d checks)" % ["FAILED %d" % _failed if _failed else "ALL PASS", _passed + _failed])
 	quit(1 if _failed else 0)
@@ -136,6 +138,18 @@ func _words() -> void:
 	_check("new kind", UiWords.verdict({"legal": false, "failures": [{"kind": "SOMETHING"}]}), "This isn't available now.")
 	_check("invalid", UiWords.verdict({"legal": false, "failures": [], "invalidChoice": true}), "That choice isn't allowed.")
 	_check("cost", UiWords.cost_text("{1}, TAP_SOURCE"), "{1}, {T}")
+
+## REQ-API-002. An option that stands for a card is shown as one.
+func _card_options() -> void:
+	_check("card option", CardReading.card_option("3. Test Herald [test.herald] (companion)"), {"name": "Test Herald", "id": "test.herald", "about": "Companion"})
+	_check("plain option", CardReading.card_option("Decline"), {})
+
+func _chance() -> void:
+	var name := func(id: String) -> String: return {"PLAYER_1": "First", "PLAYER_2": "Second"}.get(id, "")
+	_check("die", Narrator._result({"type": "DieRolledEvent", "playerId": "PLAYER_1", "sides": 20, "natural": 12, "result": 14}, name), "First rolls 12 on a 20-sided die, which counts as 14.")
+	_check("coin", Narrator._result({"type": "CoinFlippedEvent", "playerId": "PLAYER_2", "heads": true, "won": false}, name), "Second flips a coin: heads, and loses the flip.")
+	_check("vote for a player", Narrator._result({"type": "VoteCastEvent", "playerId": "PLAYER_1", "targetId": "PLAYER_2", "label": null}, name), "First votes for Second.")
+	_check("vote for a word", Narrator._result({"type": "VoteCastEvent", "playerId": "PLAYER_2", "targetId": null, "label": "MERCY"}, name), "Second votes for mercy.")
 
 ## Saved settings from before the new stops load with them off.
 func _settings() -> void:

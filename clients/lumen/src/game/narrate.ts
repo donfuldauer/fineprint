@@ -6,7 +6,12 @@ import type { CardView, DemoStackEntry, View } from "@fineprint/wasm";
 import type { DomainEvent } from "../host/protocol";
 import { UNKNOWN } from "./reading";
 
-export interface Line { text: string; seat: string | null }
+export interface Line {
+  text: string;
+  seat: string | null;
+  /** The result of chance or a vote, which the table itself does not show. */
+  loud?: true;
+}
 type Name = (id: string) => string;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -97,6 +102,10 @@ export function narrate(events: DomainEvent[], before: View, after: View, name: 
   const lines: Line[] = [];
   const say = (text: string, seat: string | null = null) =>
     lines.push({ text: text.startsWith(UNKNOWN) ? text[0].toUpperCase() + text.slice(1) : text, seat });
+  const announce = (text: string, seat: string) => {
+    say(text, seat);
+    lines.at(-1)!.loud = true;
+  };
   const holder = (h: unknown) => String((h as { id?: string | null } | null)?.id ?? "");
   /** Nothing is told of an event whose card this viewer cannot name. */
   const known = (id: unknown) => typeof id === "string" && id !== "" && name(id) !== UNKNOWN;
@@ -188,8 +197,21 @@ export function narrate(events: DomainEvent[], before: View, after: View, name: 
         break;
       }
       case "ShortcutAppliedEvent":
-        say(`${name(String(e.playerId))} repeats a sequence ${plural(Number(e.iterations ?? 1), "time")}.`, String(e.playerId));
+        say(`The sequence that ${name(String(e.playerId))} proposed is played for ${plural(Number(e.iterations ?? 1), "step")}.`, String(e.playerId));
         break;
+      case "DieRolledEvent": {
+        const natural = Number(e.natural ?? e.result), result = Number(e.result ?? natural);
+        announce(`${name(String(e.playerId))} rolls ${natural}${e.sides ? ` on a ${Number(e.sides)}-sided die` : ""}${result === natural ? "" : `, which counts as ${result}`}.`, String(e.playerId));
+        break;
+      }
+      case "CoinFlippedEvent":
+        announce(`${name(String(e.playerId))} flips a coin: ${e.heads ? "heads" : "tails"}${typeof e.won === "boolean" ? (e.won ? ", and wins the flip" : ", and loses the flip") : ""}.`, String(e.playerId));
+        break;
+      case "VoteCastEvent": {
+        const what = e.targetId ? name(String(e.targetId)) : e.label ? plain(String(e.label)) : "";
+        if (what) announce(`${name(String(e.playerId))} votes for ${what}.`, String(e.playerId));
+        break;
+      }
       case "LookedAtCardsEvent": {
         const zone = ZONE[String(e.zone)];
         say(`${name(String(e.playerId))} looks at ${plural(Number(e.count ?? 1), "card")}${zone ? " in " + (zone === "exile" ? "exile" : "a " + zone) : ""}.`, String(e.playerId));

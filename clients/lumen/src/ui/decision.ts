@@ -10,7 +10,7 @@ import { sortable, stepper } from "./fields";
 import { icon } from "./icons";
 import { objectKey, Panel, playerKey, range, Selection, targetKey, type Context, type Link } from "./panel";
 import { costText, happening, verdictText } from "./reasons";
-import { passLabel } from "./words";
+import { cardOption, passLabel } from "./words";
 
 type Of<K extends PendingChoice["choiceType"]> = Extract<PendingChoice, { choiceType: K }>;
 const record = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -138,6 +138,11 @@ function priority(q: Of<"PRIORITY_ACTION">, ctx: Context) {
   let open = false, only: string | null = null;
   const more = button("lx-button more", () => { open = !open; only = null; p.changed(); }, icon("log"), el("span"));
   if (actions.length) p.foot.prepend(more);
+  if (ctx.passTurn) {
+    const rest = button("lx-button more", ctx.passTurn, icon("skip"), el("span", "", "Pass until end of turn"));
+    rest.title = "Stops earlier when an opponent acts or you have a choice to make";
+    p.foot.prepend(rest);
+  }
   const close = button("lx-button", () => { open = false; only = null; p.changed(); }, "Close");
   close.dataset.sfx = "back";
   p.extras.append(close);
@@ -826,7 +831,8 @@ function value(q: Of<"CHOOSE_OPTION_OR_VALUE">, ctx: Context) {
   const box = p.list(words(optionType), colors ? "swatches" : "list");
   const rows = allowed.map((text) => {
     const run = () => p.send({ submitChoiceValue: { value: { text } } });
-    const node = colors ? button("lx-swatch", run, ctx.manaGlyph(COLOR_SYMBOL[text.toUpperCase()], 40), el("span", "", words(text)))
+    const listed = cardOption(text), face = listed && ctx.card?.(listed.id);
+    const node = face ? p.row({ label: listed.name, sub: listed.about, face, instant: true, press: run }) : colors ? button("lx-swatch", run, ctx.manaGlyph(COLOR_SYMBOL[text.toUpperCase()], 40), el("span", "", words(text)))
       : p.row({ label: text, node: /^[A-Z_]+$/.test(text) ? words(text) : text, instant: true, icon: icon("diamond"), press: run });
     box.append(node);
     return node;
@@ -867,7 +873,8 @@ function cardName(q: Of<"CHOOSE_CARD_NAME">, ctx: Context) {
 
 function shortcut(q: Of<"SHORTCUT_RESPONSE">, ctx: Context) {
   const p = new Panel(q, ctx, "dock", "Shortcut proposed");
-  p.note("Accept the whole sequence, or stop at a step to act there.");
+  p.note(q.payload.until === "END_OF_TURN" ? "Everyone passes until the end of the turn. Accept, or stop at a step to do something else there."
+    : "Accept the whole sequence, or stop at a step to act there.");
   const menu = q.options?.enumerated, allowed = new Set<bigint>();
   if (Array.isArray(menu)) for (const entry of menu) if (record(entry) && integer(entry.number)) allowed.add(BigInt(entry.number));
   const box = p.list("Steps");
@@ -880,7 +887,7 @@ function shortcut(q: Of<"SHORTCUT_RESPONSE">, ctx: Context) {
     box.append(p.row({ label: "Stop at " + label, sub: "Step " + (at + 1), icon: icon("flag"), instant: true, press: () => p.send({ shorten: { at_index: at } }) }));
   });
   p.foldable(box.children.length);
-  p.main(() => ({ text: "Accept", hint: plural(q.payload.sequence.length, "step"), ready: true }), () => p.send("accept"));
+  p.main(() => ({ text: "Accept", hint: q.payload.until === "END_OF_TURN" ? "Until the end of the turn" : plural(q.payload.sequence.length, "step"), ready: true }), () => p.send("accept"));
   return p;
 }
 
