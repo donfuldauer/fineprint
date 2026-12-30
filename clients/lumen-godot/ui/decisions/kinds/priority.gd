@@ -62,7 +62,7 @@ func _describe(a: Variant, named: String) -> PackedStringArray:
 		var c: Dictionary = a.initiateCast
 		var how := PackedStringArray()
 		if c.get("face_index", 0): how.append("Side %d" % (c.face_index + 1))
-		if c.get("cast_mode", "normal") != "normal": how.append(UiKit.words(c.cast_mode))
+		if str(c.get("cast_mode", "NORMAL")).to_upper() != "NORMAL": how.append(UiKit.words(c.cast_mode))
 		return ["Cast " + named, " · ".join(how)]
 	if "activate" in a: return [named, ctx.ability.call(object_key(a.activate.object), a.activate.ability_id)]
 	# Its object is the permission, not a card.

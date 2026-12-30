@@ -331,7 +331,7 @@ func _explain(id: String) -> void:
 	var asked := decision
 	var object := id.trim_prefix("OBJ_").to_int()
 	var report := await _verdict({"playLand": {"object": object, "face_index": 0}} if TableView.is_type(state.view.card(id), "LAND")
-		else {"initiateCast": {"object": object, "face_index": 0, "cast_mode": "normal"}})
+		else {"initiateCast": {"object": object, "face_index": 0, "cast_mode": "NORMAL"}})
 	if decision != asked: return
 	var why := UiWords.verdict(report)
 	_hud.toast(why if why else "That card cannot be played now.")

@@ -72,7 +72,10 @@ func _refuse() -> void:
 	for id in table().hand:
 		if flow().decision.halos().get(id, "none") != "none": continue
 		await click(over(id))
-		check("cannot be played" in words(game.hud) and flow().state.frame.decisions == decisions, "a card that cannot be played says so")
+		# The reason comes from the engine, a moment later.
+		var reasons := UiWords.REASONS.values() + UiWords.TIMINGS.values()
+		var told := func() -> bool: return reasons.any(func(why: String) -> bool: return why in words(game.hud))
+		check(await until(told, "a reason") and flow().state.frame.decisions == decisions, "a card that cannot be played says why")
 		return
 
 func _drag_and_tap() -> void:
