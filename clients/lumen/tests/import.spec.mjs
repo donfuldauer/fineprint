@@ -222,7 +222,7 @@ test("REQ-ING-008: the play screen and the gallery name unread lines", async ({ 
   await page.evaluate((gaps) => { window.gaps = gaps; }, { [id]: GAP });
   await button(page, /^Play/).click();
   const note = page.locator(".warning details");
-  await expect(note.locator("summary")).toHaveText("1 card in these decks is not fully read. Those lines do nothing.");
+  await expect(note.locator("summary")).toHaveText("1 card in these decks is not fully read. Its unread lines do nothing.");
   await expect(button(page, /Start the match/)).toBeEnabled();
   await expect(note.locator("ul")).toBeHidden();
   await note.locator("summary").click();

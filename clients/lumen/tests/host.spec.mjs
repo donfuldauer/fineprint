@@ -690,9 +690,11 @@ test("REQ-ING-008: unread lines are looked up and told in the words of the card"
   // The engine's own wording of a printed line is left out, everything else stays.
   const repeated = { ...gaps[part], knownGaps: ["f0a1: This creature's second line.", "No token art"] };
   expect(gapLines(repeated)).toEqual(["Some of this card does not work yet.", "Known gap: No token art", ...gapLines(gaps[part]).slice(1)]);
+  expect(gapLines({ ...gaps[part], knownGaps: ["f0a0: First line.", "f0a2: unsupported operations"] })[1]).toBe("One ability needs something that the engine cannot do yet.");
+  expect(gapLines({ ...gaps[part], residue: [{ text: "x".repeat(1200) }] })[1]).toBe("Not read: “" + "x".repeat(1000) + "…”");
   expect(gapLines({ ...repeated, residue: [] })).toEqual(["Some of this card does not work yet.", "Known gap: This creature's second line.", "Known gap: No token art"]);
   expect(host.checkDeck("core-duel", pack.decks[0].deck).gaps).toEqual(gaps);
-  expect(unreadNote(1)).toBe("1 card in these decks is not fully read. Those lines do nothing.");
+  expect(unreadNote(1)).toBe("1 card in these decks is not fully read. Its unread lines do nothing.");
   expect(unreadNote(3)).toBe("3 cards in these decks are not fully read. Those lines do nothing.");
 });
 

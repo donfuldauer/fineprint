@@ -175,6 +175,7 @@ func _gaps() -> void:
 	# The engine's own wording of a printed line is left out, everything else stays.
 	var repeated := gap.merged({"knownGaps": ["f0a1: This creature's second line.", "No token art"]}, true)
 	_check("a repeated line", UiWords.gap_lines(repeated).slice(0, 3), PackedStringArray(["Some of this card does not work yet.", "Known gap: No token art", "Not read: “%s”" % line]))
+	_check("an ability that was read", UiWords.gap_lines(gap.merged({"knownGaps": ["f0a0: Draw", "f0a2: unsupported operations"]}, true))[1], "One ability needs something that the engine cannot do yet.")
 	_check("a line without its text", UiWords.gap_lines(repeated.merged({"residue": []}, true)), PackedStringArray(["Some of this card does not work yet.", "Known gap: This creature's second line.", "Known gap: No token art"]))
 	var label := UiKit.gap_list(UiWords.gap_lines(gap)).get_child(1) as Label
 	_check("no markup", label.text, "Not read: “%s”" % line)

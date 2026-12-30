@@ -76,6 +76,7 @@ const ISSUES: Dictionary[String, String] = {
 }
 ## An unread text comes from a file that nobody checked.
 const LONGEST_GAP := 1000
+const ABLE := "One ability needs something that the engine cannot do yet."
 const MEGABYTE := 1048576.0
 static var _cost_word := RegEx.create_from_string("\\bunpayable\\b|\\b[A-Z]{2,}(_[A-Z]+)*\\b")
 
@@ -115,7 +116,10 @@ static func gap_lines(gap: Dictionary) -> PackedStringArray:
 	var printed: bool = gap.get("residue", []).any(func(r: Variant) -> bool: return r is Dictionary and r.get("text") is String and r.text.strip_edges() != "")
 	for g: Variant in gap.get("knownGaps", []):
 		var line := place.sub(str(g), "")
-		if line == str(g) or not printed: out.append("Known gap: " + line)
+		# This ability was read, so no printed line below tells of it.
+		if line == "unsupported operations":
+			if ABLE not in out: out.append(ABLE)
+		elif line == str(g) or not printed: out.append("Known gap: " + line)
 	for r: Variant in gap.get("residue", []):
 		var said: String = r.text if r is Dictionary and r.get("text") is String else ""
 		if said.strip_edges():

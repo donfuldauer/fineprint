@@ -63,6 +63,7 @@ export const issueRule = (code: string) => ISSUE[code] ?? "Deck rule";
 
 const span = (r: Record<string, unknown>) => (Array.isArray(r.tokens) ? r.tokens : [])
   .map((t: { text?: unknown; value?: unknown; name?: unknown }) => String(t?.text ?? t?.value ?? t?.name ?? "")).filter(Boolean).join(" ");
+const LONGEST_GAP = 1000;
 /** What the engine cannot do yet for a card, one line each. */
 export function gapLines(gap: { status: string; knownGaps: string[]; residue: Record<string, unknown>[]; faults: string[] }): string[] {
   const lines = [gap.status === "PARTIAL" ? "Some of this card does not work yet." : "This card does not work yet."];
@@ -70,11 +71,13 @@ export function gapLines(gap: { status: string; knownGaps: string[]; residue: Re
   const printed = gap.residue.some((r) => typeof r.text === "string" && r.text);
   for (const g of gap.knownGaps) {
     const line = g.replace(/^f\d+a\d+: /, "");
-    if (line === g || !printed) lines.push("Known gap: " + line);
+    // This ability was read, so no printed line below tells of it.
+    if (line === "unsupported operations") lines.push("One ability needs something that the engine cannot do yet.");
+    else if (line === g || !printed) lines.push("Known gap: " + line);
   }
   for (const r of gap.residue) {
     const text = span(r);
-    if (typeof r.text === "string" && r.text) lines.push("Not read: “" + r.text + "”");
+    if (typeof r.text === "string" && r.text) lines.push("Not read: “" + (r.text.length <= LONGEST_GAP ? r.text : r.text.slice(0, LONGEST_GAP) + "…") + "”");
     else if (text) lines.push("Not understood: “" + text + "”");
   }
   for (const f of gap.faults) lines.push("Fault: " + f);
@@ -82,5 +85,5 @@ export function gapLines(gap: { status: string; knownGaps: string[]; residue: Re
 }
 /** Warns before a match about cards that are not fully read. */
 export const unreadNote = (cards: number) =>
-  cards === 1 ? "1 card in these decks is not fully read. Those lines do nothing."
+  cards === 1 ? "1 card in these decks is not fully read. Its unread lines do nothing."
     : cards + " cards in these decks are not fully read. Those lines do nothing.";

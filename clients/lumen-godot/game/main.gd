@@ -107,7 +107,8 @@ func quit() -> void:
 	if _quitting: return
 	_quitting = true
 	_starts += 1
-	if _held != null: CardStore.keep(_held)
+	# Otherwise the next start would bring back the cards before these.
+	if _held != null and not CardStore.keep(_held): CardStore.forget()
 	if _opening != null: _opening.cancelled = true
 	_end_match()
 	Sound.close()

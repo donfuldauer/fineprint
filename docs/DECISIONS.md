@@ -20315,7 +20315,7 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 
 ## Card database import — Imported cards are remembered
 
-**Decision:** both clients keep the database, the deck file and the receipt in their own storage (IndexedDB; a folder beside the save file) when the cards come into use, and open them at the next start. "Use the showcase set" forgets them. If they can't be stored, the older record goes too and the settings say so. If the record is damaged, the showcase set opens with a message to import again. After three seconds of opening, a button starts with the showcase set and keeps the record. Watch mode always uses the showcase set.
+**Decision:** both clients keep the database, the deck file and the receipt in their own storage (IndexedDB; a folder beside the save file) when the cards come into use, and open them at the next start. Lumen Godot also keeps waiting cards when it is closed; a browser may stop a page before such a write ends, so the web client doesn't. "Use the showcase set" forgets them. If they can't be stored, the older record goes too and the settings say so. If the record is damaged, the showcase set opens with a message to import again. After three seconds of opening, a button starts with the showcase set and keeps the record. Watch mode always uses the showcase set.
 
 **Rationale:** the receipt makes the next start short, but only for the same bytes. An older record that returns after a failed store would look like a lost import. A receipt is only read from the client's own storage, never from or beside a file that the player picks, since a file can't vouch for itself.
 
@@ -20323,7 +20323,7 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 
 ## Unread lines — What the clients say
 
-**Decision:** decks with cards that are not fully read stay playable. Before a match a note counts the different cards in the main decks, sideboards and command zones of all seats and lists their unread lines; an enlarged card shows its own. Face-down and hidden cards show none. A known gap that starts with the place of its ability (`f0a1: `) is left out when the printed line is there, because it repeats that line in the engine's wording.
+**Decision:** decks with cards that are not fully read stay playable. Before a match a note counts the different cards in the main decks, sideboards and command zones of all seats and lists their unread lines; an enlarged card shows its own. Face-down and hidden cards show none. A known gap that starts with the place of its ability (`f0a1: `) is left out when the printed line is there, because it repeats that line in the engine's wording. An ability that was read but needs an operation the engine lacks has no printed line there, so it is always told.
 
 **Rationale:** the player chose the behaviour and asked for a warning that names the line. A hint on a hidden card would tell what it is (REQ-CORE-004).
 
