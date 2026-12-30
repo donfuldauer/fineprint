@@ -110,7 +110,12 @@ static func issue_rule(code: String) -> String: return ISSUES.get(code, "Deck ru
 ## What the engine cannot do yet for a card, one line each.
 static func gap_lines(gap: Dictionary) -> PackedStringArray:
 	var out := PackedStringArray(["Some of this card does not work yet." if gap.get("status") == "PARTIAL" else "This card does not work yet."])
-	for g: Variant in gap.get("knownGaps", []): out.append("Known gap: " + str(g))
+	# A gap that starts with the place of its ability repeats the printed line below, in the engine's wording.
+	var place := RegEx.create_from_string("^f\\d+a\\d+: ")
+	var printed: bool = gap.get("residue", []).any(func(r: Variant) -> bool: return r is Dictionary and r.get("text") is String and r.text.strip_edges() != "")
+	for g: Variant in gap.get("knownGaps", []):
+		var line := place.sub(str(g), "")
+		if line == str(g) or not printed: out.append("Known gap: " + line)
 	for r: Variant in gap.get("residue", []):
 		var said: String = r.text if r is Dictionary and r.get("text") is String else ""
 		if said.strip_edges():

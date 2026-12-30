@@ -1361,3 +1361,14 @@ during an active match. A separate test with a private collection used
 22 export variants of one list and compared card IDs and quantities by
 section. No external card data is committed. The shared reader has a 75%
 coverage floor. The pull request records the validation results.
+
+## User request — import of card databases in both Lumen clients
+
+P4 T2, Claude Code. The import shows its steps, progress and a cancel button,
+runs beside the menus and matches, and its cards open again at the next start.
+Lumen names the lines that the engine does not read before a match and on
+enlarged cards. With a private database of 36,668 definitions, on one Mac mini
+and one run each, an import went from 67 to 25 seconds in the web client and
+from 62 to 11 seconds in Lumen Godot; most of the gain comes from the engine.
+The next start with these cards took 3.3 and 3.7 seconds. No external card
+data is committed.

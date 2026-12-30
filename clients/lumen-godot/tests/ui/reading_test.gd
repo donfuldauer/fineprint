@@ -172,6 +172,10 @@ func _gaps() -> void:
 	var line := "[b]Draw[/b] {G}\nand a second line"
 	var gap := {"status": "PARTIAL", "knownGaps": [], "faults": [], "residue": [{"line": 0, "text": line, "tokens": [{"text": "Draw"}]}, {"line": 0, "text": line}, {"tokens": [{"text": "old"}, {"value": 2}]}, 7]}
 	_check("unread lines", UiWords.gap_lines(gap), PackedStringArray(["Some of this card does not work yet.", "Not read: “%s”" % line, "Not understood: “old 2”"]))
+	# The engine's own wording of a printed line is left out, everything else stays.
+	var repeated := gap.merged({"knownGaps": ["f0a1: This creature's second line.", "No token art"]}, true)
+	_check("a repeated line", UiWords.gap_lines(repeated).slice(0, 3), PackedStringArray(["Some of this card does not work yet.", "Known gap: No token art", "Not read: “%s”" % line]))
+	_check("a line without its text", UiWords.gap_lines(repeated.merged({"residue": []}, true)), PackedStringArray(["Some of this card does not work yet.", "Known gap: This creature's second line.", "Known gap: No token art"]))
 	var label := UiKit.gap_list(UiWords.gap_lines(gap)).get_child(1) as Label
 	_check("no markup", label.text, "Not read: “%s”" % line)
 	label.get_parent().free()

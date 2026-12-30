@@ -66,7 +66,12 @@ const span = (r: Record<string, unknown>) => (Array.isArray(r.tokens) ? r.tokens
 /** What the engine cannot do yet for a card, one line each. */
 export function gapLines(gap: { status: string; knownGaps: string[]; residue: Record<string, unknown>[]; faults: string[] }): string[] {
   const lines = [gap.status === "PARTIAL" ? "Some of this card does not work yet." : "This card does not work yet."];
-  for (const g of gap.knownGaps) lines.push("Known gap: " + g);
+  // A gap that starts with the place of its ability repeats the printed line below, in the engine's wording.
+  const printed = gap.residue.some((r) => typeof r.text === "string" && r.text);
+  for (const g of gap.knownGaps) {
+    const line = g.replace(/^f\d+a\d+: /, "");
+    if (line === g || !printed) lines.push("Known gap: " + line);
+  }
   for (const r of gap.residue) {
     const text = span(r);
     if (typeof r.text === "string" && r.text) lines.push("Not read: “" + r.text + "”");
