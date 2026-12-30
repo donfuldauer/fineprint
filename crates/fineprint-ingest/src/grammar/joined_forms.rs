@@ -151,14 +151,23 @@ fn names_no_object(sentence: &str) -> bool {
     })
 }
 
-/// CR 608.2c. "[Event], you gain 1 life. If it's a Bear, ...": the first sentence names no object,
-/// so "it" is the subject of the event. This gives that subject its longer name.
+/// Words that bring another object into a sentence, after which "it" could mean that one.
+const RIVALS: [&str; 13] = [
+    "a", "an", "another", "target", "each", "all", "that", "those", "token", "tokens", "choose",
+    "any", "of",
+];
+
+/// CR 608.2c. "[Event], you gain 1 life. If it's a Bear, ...": nothing before "it" names another
+/// object, so "it" is the subject of the event. This gives that subject its longer name.
 pub(super) fn event_pronouns(text: &str) -> Option<String> {
     let (header, body) = text.split_once(", ")?;
     let event = header
         .strip_prefix("whenever ")
-        .or_else(|| header.strip_prefix("when "))?;
-    let own = event.starts_with("~ ") && !event.contains(" or another ");
+        .or_else(|| header.strip_prefix("when "))
+        .or_else(|| header.strip_prefix("at "))?;
+    let state = event.starts_with("there are ") && event.ends_with(" on ~");
+    let phase = header.starts_with("at the beginning of ") && body.starts_with("if ~ ");
+    let own = (event.starts_with("~ ") || state || phase) && !event.contains(" or another ");
     let single = ["a ", "an ", "another "]
         .iter()
         .any(|article| event.starts_with(article))
@@ -167,13 +176,25 @@ pub(super) fn event_pronouns(text: &str) -> Option<String> {
             .any(|verb| event.contains(verb));
     // A second object of the event would be a rival antecedent.
     if !(own || single)
-        || event.contains(" damage ")
         || event.contains(" by ")
+        || !own && event.contains(" damage ")
+        || own
+            && ["creature", "permanent", "spell", "card", "land", "artifact"]
+                .iter()
+                .any(|noun| event.contains(noun))
         || event.contains(" with it ")
     {
         return None;
     }
     let mut cut = 0;
+    // An intervening "if" about the source or a player names no new object for "it".
+    if own && body.starts_with("if ") {
+        let end = body.find(", ")?;
+        if body[..end].contains("equipped ") || body[..end].contains("enchanted ") {
+            return None;
+        }
+        cut = end + 2;
+    }
     while let Some(at) = body[cut..].find(". ") {
         if !names_no_object(&body[cut..cut + at]) {
             break;
@@ -181,29 +202,171 @@ pub(super) fn event_pronouns(text: &str) -> Option<String> {
         cut += at + 2;
     }
     let rest = &body[cut..];
-    if cut == 0 || rest.starts_with("if you do") || rest.starts_with("when you do") {
-        return None;
-    }
-    if rest.contains("target ") || rest.contains("token") || !own && rest.contains('~') {
+    if cut == 0 && !own {
         return None;
     }
     let (name, whose) = if own {
-        ("~", "~'s ")
+        ("~", "~'s")
     } else {
-        ("that permanent", "that creature's ")
+        ("that permanent", "that creature's")
     };
-    let mut line = format!(" {rest}");
-    for (word, to) in [
-        (" it's ", format!(" {name} is ")),
-        (" its power", format!(" {whose}power")),
-        (" its toughness", format!(" {whose}toughness")),
-        (" it ", format!(" {name} ")),
-        (" it.", format!(" {name}.")),
-        (" it,", format!(" {name},")),
-    ] {
-        line = line.replace(word, &to);
+    let words: Vec<_> = rest.split(' ').collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut clear = true;
+    for (i, printed) in words.iter().enumerate() {
+        let word = printed.trim_end_matches(['.', ',']);
+        let stop = &printed[word.len()..];
+        let next = words.get(i + 1).copied().unwrap_or_default();
+        let after = words.get(i + 2).copied().unwrap_or_default();
+        // Counters and drawn cards aren't objects that "it" could mean.
+        let thing = next.trim_end_matches(['.', ',']);
+        let counter = after.trim_end_matches(['.', ',']) == "counter" || thing == "counter";
+        if clear
+            && (RIVALS.contains(&word) || !own && word == "~")
+            && !(matches!(word, "a" | "an") && (counter || matches!(thing, "card" | "player")))
+        {
+            // "If it's a Bear" and "each opponent" name nothing new either.
+            let test = matches!(word, "a" | "an")
+                && out
+                    .last()
+                    .is_some_and(|w| matches!(w.as_str(), "is" | "was"));
+            clear = test || word == "each" && matches!(thing, "opponent" | "player");
+        }
+        out.push(match (word, clear) {
+            ("it", true) => format!("{name}{stop}"),
+            ("it's", true) => format!("{name} is{stop}"),
+            ("its", true)
+                if matches!(thing, "power" | "toughness")
+                    || own && thing == "owner's"
+                    || thing == "mana" =>
+            {
+                format!("{whose}{stop}")
+            }
+            _ => (*printed).to_owned(),
+        });
     }
-    (line[1..] != *rest).then(|| format!("{header}, {}{}", &body[..cut], &line[1..]))
+    let line = out.join(" ");
+    (line != rest).then(|| format!("{header}, {}{line}", &body[..cut]))
+}
+
+/// Whether `rule` is one of the conditions of joined_forms.pest.
+pub(super) fn is_condition(rule: Rule) -> bool {
+    matches!(
+        rule,
+        Rule::greatest_test
+            | Rule::own_record_test
+            | Rule::typed_death_test
+            | Rule::cast_value_test
+    )
+}
+
+/// The first part of `pair` with `rule`.
+fn part<'i>(pair: &Pair<'i, Rule>, rule: Rule) -> Option<Pair<'i, Rule>> {
+    pair.clone().into_inner().find(|p| p.as_rule() == rule)
+}
+
+/// A condition of joined_forms.pest.
+pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
+    let text = test.as_str();
+    match test.as_rule() {
+        // CR 208.1, 202.3. Nothing of the kind has a greater number than one that you control.
+        Rule::greatest_test => {
+            let noun = part(test, Rule::permanent)?.as_str().to_owned();
+            if text.contains(" among ") && !text.ends_with(&format!(" {noun}s on the battlefield"))
+            {
+                return None;
+            }
+            let stat = part(test, Rule::greatest_stat)?.as_str().to_owned();
+            if text.contains(" or tied ") && !text.ends_with(&format!(" the greatest {stat}")) {
+                return None;
+            }
+            let stat = stat.replace(' ', "_").to_ascii_uppercase();
+            let mine = selection::filter(&format!("{noun} you control"), false)?;
+            let all = selection::filter(&noun, false)?;
+            let most =
+                |group: &Value| json!({"AGGREGATE":{"op":"MAX","attr":stat,"selector":group}});
+            Some(json!({"op":"AND","conditions":[
+                {"pred":"COMPARE","cmp":"GE","lhs":{"COUNT":mine},"rhs":{"LITERAL":1}},
+                {"pred":"COMPARE","cmp":"GE","lhs":most(&mine),"rhs":most(&all)}]}))
+        }
+        // CR 608.2h. The record belongs to the source, also once it has gone.
+        Rule::own_record_test => {
+            let role = if text.contains(" was dealt ") {
+                json!({"pred":"DAMAGE_THIS_TURN","role":"RECEIVED"})
+            } else if text.contains(" to an opponent ") {
+                json!({"pred":"DAMAGE_THIS_TURN","role":"DEALT_TO_OPPONENT"})
+            } else if text.contains(" combat damage to a player ") {
+                json!({"pred":"DAMAGE_THIS_TURN","role":"DEALT_TO_PLAYER","combat":true})
+            } else {
+                json!({"pred":"DAMAGE_THIS_TURN","role":"DEALT"})
+            };
+            Some(
+                json!({"pred":"COMPARE","cmp":"GE","lhs":{"COUNT":{"zones":["BATTLEFIELD"],"op":"AND",
+                "conditions":[{"pred":"SAME_AS","ref":"SELF"},
+                    {"pred":"HAS_DESIGNATION","kind":LAST_KNOWN},role]}},"rhs":{"LITERAL":1}}),
+            )
+        }
+        Rule::typed_death_test => {
+            let noun = part(test, Rule::qualified)?.as_str().to_owned();
+            let mut group = selection::filter(&noun, text.starts_with("another "))?;
+            group.as_object_mut()?.remove("zones");
+            if text.contains(" under your control ") {
+                group =
+                    json!({"op":"AND","conditions":[group,selection::controlled("CONTROLLER")]});
+            }
+            let amount = part(test, Rule::number).map_or_else(
+                || "one or more".to_owned(),
+                |n| format!("{} or more", n.as_str()),
+            );
+            trigger::compare(
+                json!({"HISTORY":{"CREATURES_DIED_THIS_TURN":{"where":group}}}),
+                &amount,
+            )
+        }
+        Rule::cast_value_test => {
+            let n = super::semantic::literal(part(test, Rule::number)?)?;
+            let cmp = if text.contains(" or greater ") {
+                "GE"
+            } else {
+                "LE"
+            };
+            trigger::compare(
+                json!({"HISTORY":{"SPELLS_CAST_THIS_TURN":{"player":{"ref":"CONTROLLER"},
+                    "where":{"pred":"MANA_VALUE","cmp":cmp,"value":n}}}}),
+                "one or more",
+            )
+        }
+        _ => None,
+    }
+}
+
+/// A group that "for each" counts.
+pub(super) fn counted(group: &Pair<'_, Rule>) -> Option<Value> {
+    let text = group.as_str();
+    let noun = part(group, Rule::qualified)?;
+    match group.as_rule() {
+        // CR 700.4, 608.2h. What died is judged as it last existed.
+        Rule::died_group => {
+            let mut dead = selection::filter(noun.as_str(), false)?;
+            dead.as_object_mut()?.remove("zones");
+            let whose = if text.contains(" your graveyard ") {
+                Some(json!({"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}}))
+            } else {
+                (text.contains(" your control ") || text.contains(" you controlled "))
+                    .then(|| selection::controlled("CONTROLLER"))
+            };
+            if let Some(whose) = whose {
+                dead = json!({"op":"AND","conditions":[dead,whose]});
+            }
+            Some(json!({"HISTORY":{"CREATURES_DIED_THIS_TURN":{"where":dead}}}))
+        }
+        Rule::varied_group => {
+            let stat = part(group, Rule::greatest_stat)?.as_str().replace(' ', "_");
+            Some(json!({"DISTINCT":{"attr":stat.to_ascii_uppercase(),
+                "selector":selection::filter(&format!("{} you control", noun.as_str()), false)?}}))
+        }
+        _ => None,
+    }
 }
 
 /// Whether `rule` is one of the joined instructions of joined_forms.pest.

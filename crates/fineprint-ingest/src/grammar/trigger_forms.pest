@@ -13,7 +13,7 @@ form_cast_list = { when_word ~ form_caster ~ " cast" ~ "s"? ~ (" a " | " an ") ~
 form_attacked = { "whenever enchanted player is attacked" }
 
 // Groups that "for each" counts.
-form_counted = _{ form_other_attackers | form_marked }
+form_counted = _{ form_other_attackers | form_marked | joined_counted }
 form_other_attackers = { "other attacking " ~ (types | qualified) ~ controller? }
 form_marked = { qualified ~ " you control with a " ~ kind ~ " counter on it" }
 

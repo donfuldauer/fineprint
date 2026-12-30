@@ -16,7 +16,7 @@ form_change = { "~ becomes a copy of target " ~ form_source ~ " until end of tur
 spell_return = { "if ~ was cast from a graveyard, exile it, then put it onto the battlefield transformed under its owner's control" ~ (" with a " ~ kind ~ " counter on it")? ~ clause_end }
 
 // Conditions.
-further_condition = _{ linked_types_test }
+further_condition = _{ linked_types_test | joined_condition }
 linked_types_test = { "there are " ~ guard_amount ~ " card types among cards exiled with ~" }
 
 // Static abilities.

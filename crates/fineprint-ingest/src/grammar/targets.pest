@@ -32,7 +32,7 @@ filtered_group = { (types | qualified) ~ controller? ~ (!chosen_quality ~ qualit
 // End an open term before an action verb. The optional compound suffix covers
 // subtypes modifying permanent types, token kinds and compound permanents.
 qualified = @{ (modifier ~ (", " | " ")){0,4} ~ (("time keeper" ~ "s"?) | word) ~ (" " ~ (permanent | "token") ~ "s"?){0,2} }
-modifier = _{ "stickered" | "equipped" | "unequipped" | "enchanted" | "unenchanted" | "modified" | "unmodified" | "attacking or blocking" | "blocking or attacking" | "attacking" | "blocking" | "blocked" | "unblocked" | "tapped" | "untapped" | "face-down" | "face-up" | "non" ~ word | "historic" | "worthy" | "basic" | "snow" | "legendary" | "world" | "multicolored" | "monocolored" | color }
+modifier = _{ "stickered" | "renowned" | "monstrous" | "suspected" | "equipped" | "unequipped" | "enchanted" | "unenchanted" | "modified" | "unmodified" | "attacking or blocking" | "blocking or attacking" | "attacking" | "blocking" | "blocked" | "unblocked" | "tapped" | "untapped" | "face-down" | "face-up" | "non" ~ word | "historic" | "worthy" | "basic" | "snow" | "legendary" | "world" | "multicolored" | "monocolored" | color }
 // Modifier lists share the final head noun. Keep the color and
 // combat-state alternatives inside a single object predicate.
 shared_modifiers = @{ (color | "attacking" | "blocking" | "blocked" | "unblocked" | "tapped" | "untapped") ~ (", " ~ (color | "attacking" | "blocking" | "blocked" | "unblocked" | "tapped" | "untapped")){0,5} ~ (", or " | " or " | " and/or ") ~ (color | "attacking" | "blocking" | "blocked" | "unblocked" | "tapped" | "untapped") ~ " " ~ qualified }

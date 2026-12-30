@@ -36,3 +36,24 @@ optional_reflexive = { "you may " ~ resolution_payment ~ ". " ~ reflexive_outcom
 seat_test = { seat_name ~ " " ~ seat_fact }
 seat_name = { "that player" | "the player" | "they" }
 seat_fact = @{ ("control " | "controls " | "have " | "has ") ~ (!(", " | "." | " and ") ~ ANY)+ }
+
+// Conditions that read one public fact (joined_forms.rs).
+joined_condition = _{ greatest_test | own_record_test | typed_death_test | cast_value_test }
+greatest_stat = { "power" | "toughness" | "mana value" }
+greatest_test = { "you control " ~ (
+      (("a " | "an ") ~ permanent ~ " with the greatest " ~ greatest_stat ~ " among " ~ permanent ~ "s on the battlefield")
+    | ("the " ~ permanent ~ " with the greatest " ~ greatest_stat ~ " or tied for the greatest " ~ greatest_stat)
+) }
+own_record_test = { "~ " ~ ("dealt damage to an opponent" | "dealt combat damage to a player" | "dealt damage" | "was dealt damage") ~ " this turn" }
+typed_death_test = { !(("a " | number ~ " or more ") ~ ("nontoken " | "token ")? ~ "creature") ~ ("another " | "a " | "an " | number ~ " or more ") ~ qualified ~ " died" ~ " under your control"? ~ " this turn" }
+cast_value_test = { ("you've cast " | "you cast ") ~ "a spell with mana value " ~ number ~ (" or greater" | " or less") ~ " this turn" }
+
+// Groups that "for each" counts.
+joined_counted = _{ died_group | varied_group }
+died_group = { !"creature that died this turn" ~ !"creatures that died this turn" ~ qualified ~ (
+      " that died under your control this turn"
+    | " you controlled that died this turn"
+    | " that died this turn"
+    | " put into your graveyard from the battlefield this turn"
+) }
+varied_group = { "different " ~ greatest_stat ~ " among " ~ qualified ~ " you control" }

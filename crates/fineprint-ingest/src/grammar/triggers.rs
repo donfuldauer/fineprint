@@ -1650,7 +1650,7 @@ fn event(pair: Pair<'_, Rule>) -> Option<Value> {
             json!({"op":"OR","conditions":[{"pred":"SAME_AS","ref":"CONTROLLER"},walker]});
     }
     if verb.starts_with("and at least ") {
-        if m["subject"]["ref"] != "SELF" {
+        if !matches!(m["subject"]["ref"].as_str(), Some("SELF" | "EQUIPPED")) {
             return None;
         }
         let n = super::semantic::quantity(verb_pair.into_inner().next()?.as_str())?;
