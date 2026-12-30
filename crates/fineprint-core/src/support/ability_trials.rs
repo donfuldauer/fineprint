@@ -273,7 +273,7 @@ impl Judge {
     }
 
     /// Whether `why` is about a quality of an object that the costs of the ability take.
-    fn from_payment(&self, why: &str) -> bool {
+    fn paid_with(&self, why: &str) -> bool {
         why.split_once("cost.object.")
             .and_then(|(_, key)| key.split_once('.'))
             .is_some_and(|(verb, _)| self.paid.contains(verb))
@@ -311,7 +311,7 @@ impl Judge {
             return true;
         }
         match Self::unbound(why) {
-            Some("cost") => !self.from_payment(why),
+            Some("cost") => !self.paid_with(why),
             Some(name) => !self.bound.contains(name) && !GIVEN.contains(&name),
             None => FORM.iter().any(|form| why.contains(form)),
         }

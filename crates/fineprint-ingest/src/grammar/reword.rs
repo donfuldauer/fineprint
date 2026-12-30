@@ -329,8 +329,7 @@ fn named_target(text: &str, checks: &mut Checks) -> Option<String> {
     let phrase = &rest[..rest.find(['.', ',']).unwrap_or(rest.len())];
     let noun = NOUNS
         .into_iter()
-        .filter(|noun| phrase.split(' ').any(|word| word == *noun))
-        .last()?;
+        .rfind(|noun| phrase.split(' ').any(|word| word == *noun))?;
     let mut line = text.to_owned();
     for name in [format!("that {noun}'s "), format!("the {noun}'s ")] {
         for (word, attribute) in [

@@ -3347,10 +3347,9 @@ impl World {
         if self
             .activation(id, name)
             .is_some_and(|a| a.is_loyalty == Some(true))
+            && !self.play.loyalty.insert(id)
         {
-            if !self.play.loyalty.insert(id) {
-                self.play.loyalty_again.insert(id);
-            }
+            self.play.loyalty_again.insert(id);
         }
     }
     pub(super) fn cost_nodes(

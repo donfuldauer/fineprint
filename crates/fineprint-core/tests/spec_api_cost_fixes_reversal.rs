@@ -230,7 +230,7 @@ fn req_core_005_a_kept_mana_ability_keeps_the_picks() {
             card(SPELL, "Enchantment", &[], "{1}", json!([])),
         ]);
         let device = field(&mut t, DEVICE);
-        let mut both = vec![field(&mut t, VICTIM), field(&mut t, VICTIM)];
+        let mut both = [field(&mut t, VICTIM), field(&mut t, VICTIM)];
         both.sort();
         let spell = in_hand(&mut t, SPELL);
         pool(&mut t, units(1, &[]));

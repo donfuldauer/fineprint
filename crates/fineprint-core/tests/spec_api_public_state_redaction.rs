@@ -6,15 +6,15 @@
 //! and its wire form. Synthetic cards only.
 
 #[path = "spec_view_events_support.rs"]
-mod support;
+mod events_support;
 
+use events_support::*;
 use fineprint_core::choice::ChoiceTarget;
 use fineprint_core::view::{
     Announcement, EngineDomainEvent, OmniscientEvent, Viewer, events_from_json,
     events_from_msgpack, events_to_json, events_to_msgpack, redact_events,
 };
 use serde_json::{Value, json};
-use support::*;
 
 const ABILITY: &str = "test.secret_ability";
 const MODE: &str = "test.secret_mode";

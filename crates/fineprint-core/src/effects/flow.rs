@@ -1100,7 +1100,7 @@ fn random_trial<H: FlowHost>(
         .as_ref()
         .map(|n| value_of(host, ctx, n))
         .transpose()?
-        .map(|n| usize::try_from(super::count_of(n)).unwrap_or(usize::MAX));
+        .map(super::count_of);
     if many.is_some_and(|n| n > MOST_THROWS) {
         return Err(unsupported("too many dice or coins"));
     }

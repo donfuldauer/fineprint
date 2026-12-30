@@ -2279,13 +2279,16 @@ fn installed_by_host(game: &GameState, id: EffectId, effect: &ContinuousEffect) 
 /// untrusted, so the rest is left out with a fault.
 const MAX_NESTED_GRANTS: usize = 256;
 
+/// An ability, and the effect that adds it with its timestamp.
+type Granted<'a> = (&'a AbilityAST, Option<(EffectId, Timestamp)>);
+
 /// The static abilities that effects in layer 6 add to each object, with the effect that adds each
 /// one and its timestamp (CR 613.1f, 613.7a). An ability of `known` isn't listed again.
 fn granted_characteristics<'a>(
     game: &'a GameState,
     env: &GameEnvironment<'_>,
     known: &BTreeSet<(ObjectId, EffectId)>,
-) -> BTreeMap<ObjectId, Vec<(&'a AbilityAST, Option<(EffectId, Timestamp)>)>> {
+) -> BTreeMap<ObjectId, Vec<Granted<'a>>> {
     let mut grants = BTreeMap::<ObjectId, Vec<_>>::new();
     let Some(end) = Layer::ALL.iter().position(|l| *l == Layer::L6) else {
         return grants;

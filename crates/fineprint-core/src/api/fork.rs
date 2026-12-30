@@ -21,6 +21,9 @@ use crate::api::host::veil::{Link, Told};
 use crate::rename::Rename;
 use action::{Action, Rerun};
 
+/// A sampled game, the answers that lead to its question, and the new ids of its cards.
+type SampledGame = (World, Vec<ChoiceResponse>, BTreeMap<CardId, CardId>);
+
 /// How many samples are drawn to find one that shows the viewer the same cards as the match. Only
 /// a random result of the unfinished resolution can take more than one.
 const SHOWN_ATTEMPTS: u32 = 16;
@@ -235,7 +238,7 @@ impl RulesEngine {
         game: &Game<'_>,
         viewer: PlayerId,
         opts: &ForkOptions,
-    ) -> Result<(World, Vec<ChoiceResponse>, BTreeMap<CardId, CardId>), ApiError> {
+    ) -> Result<SampledGame, ApiError> {
         let Game { live, chunk, .. } = *game;
         // Nothing depends on the state of the generator, which no player knows.
         let mut seed = b"fineprint-sample".to_vec();
