@@ -207,7 +207,7 @@ impl Targets {
             return self.compound(vocab, &pair);
         }
         if super::trigger_forms::is_effect(pair.as_rule()) {
-            return self.joined_put(vocab, pair);
+            return self.joined(vocab, pair);
         }
         if super::extras::is_effect(pair.as_rule()) {
             return self.further(vocab, &pair);

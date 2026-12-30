@@ -51,21 +51,29 @@ pub(super) fn event(pair: Pair<'_, Rule>) -> Option<Value> {
 
 /// Whether `rule` is one of the whole-clause instructions of trigger_forms.pest.
 pub(super) fn is_effect(rule: Rule) -> bool {
-    rule == Rule::form_joined_put
+    matches!(rule, Rule::form_joined_put | Rule::form_joined_tokens)
 }
 
 impl Targets {
-    /// CR 122.1. Each part is read exactly as the same instruction on its own.
-    pub(super) fn joined_put(
+    /// CR 122.1, 111.1. Each part is read exactly as the same instruction on its own.
+    pub(super) fn joined(
         &mut self,
         vocab: &RulesVocabulary,
         pair: Pair<'_, Rule>,
     ) -> Option<Vec<Value>> {
+        let tokens = pair.as_rule() == Rule::form_joined_tokens;
+        let verb = if tokens { "create" } else { "put" };
         pair.into_inner()
-            .filter(|part| part.as_rule() == Rule::form_put_part)
+            .filter(|p| matches!(p.as_rule(), Rule::form_put_part | Rule::form_token_item))
             .map(|part| {
-                let step = self.single(vocab, &format!("put {}", part.as_str()))?;
-                (step["op"] == "PUT_COUNTERS").then_some(step)
+                let step = self.single(vocab, &format!("{verb} {}", part.as_str()))?;
+                let op = step["op"].as_str()?;
+                let expected = if tokens {
+                    matches!(op, "CREATE_TOKEN" | "CREATE_PREDEFINED_TOKEN")
+                } else {
+                    op == "PUT_COUNTERS"
+                };
+                expected.then_some(step)
             })
             .collect()
     }
