@@ -556,7 +556,10 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             objects: sel(rng),
             onto: sel(rng),
         },
-        52 => I::Manifest { objects: sel(rng) },
+        52 => I::Manifest {
+            objects: sel(rng),
+            player: maybe(rng, gen_player),
+        },
         53 => I::Cloak { objects: sel(rng) },
         54 => I::Explore { objects: sel(rng) },
         55 => I::Connive { objects: sel(rng) },

@@ -30,7 +30,10 @@ further_condition = _{ linked_types_test | joined_condition }
 linked_types_test = { "there are " ~ guard_amount ~ " card types among cards exiled with ~" }
 
 // Static abilities.
-further_static = _{ ward_law | output_law | split_discount | producer_discount | entry_ban | permission_run }
+further_static = _{ legend_law | ward_law | output_law | split_discount | producer_discount | entry_ban | permission_run }
+// CR 101.2, 704.5j.
+legend_group = @{ (!("." | EOI) ~ ANY)+ }
+legend_law = { "the " ~ ("\"" | "“") ~ "legend rule" ~ ("\"" | "”") ~ " doesn't apply to " ~ legend_group }
 ward_law = { "your life total can't change" | "you have protection from everything" }
 // CR 106.12, 614.1a.
 output_law = { "if a " ~ permanent ~ " is tapped for " ~ number ~ " or more mana, it produces " ~ law_mana ~ " instead of any other type and amount" }

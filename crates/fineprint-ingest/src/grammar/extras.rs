@@ -175,7 +175,8 @@ pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
 pub(super) fn is_static(rule: Rule) -> bool {
     matches!(
         rule,
-        Rule::ward_law
+        Rule::legend_law
+            | Rule::ward_law
             | Rule::output_law
             | Rule::split_discount
             | Rule::producer_discount
@@ -192,6 +193,10 @@ pub(super) fn static_effects(pair: &Pair<'_, Rule>, envelope: &mut Value) -> Opt
             "objects":{"ref":"SELF"}})
     };
     Some(vec![match pair.as_rule() {
+        Rule::legend_law => {
+            let group = selection::live_filter(texts(pair, Rule::legend_group).first()?, false)?;
+            json!({"type":"RULE","kind":"SBA_RULE","rule":"NO_LEGEND_RULE","objects":group})
+        }
         Rule::ward_law => return Some(ward(pair.as_str())),
         Rule::output_law => {
             let mut group = selection::permanent(texts(pair, Rule::permanent).first()?)?;

@@ -3837,6 +3837,7 @@ impl World {
                     | "spell:exile"
                     | "spell:face-down"
                     | "spell:own-leader"
+                    | "spell:creature-like-leader"
                     | "spell:colorless"
                     | "ability:colorless"
                     | "ability:keyword:equip"
@@ -4963,7 +4964,7 @@ impl World {
         let make = |choices: &[SymbolChoice]| {
             let cost = CostBasis::from_mana_cost(Some(mana), None, choices, vec![]).ok()?;
             match cost.mana {
-                ManaPart::Payable(input) => (!input.is_zero()).then_some(input),
+                ManaPart::Payable(input) => Some(input),
                 ManaPart::Unpayable => None,
             }
         };
@@ -5957,6 +5958,13 @@ impl World {
                     .filter_map(|s| s.strip_prefix("spell:subtype:"))
                     .map(|s| format!("spell:creature:{s}"))
                     .collect();
+                if self
+                    .leader_creature_types(player)
+                    .iter()
+                    .any(|s| types.contains(&format!("spell:creature:{s}")))
+                {
+                    purpose.tags.insert("spell:creature-like-leader".into());
+                }
                 purpose.tags.extend(types);
             }
             // CR 106.6. Test the proposed face, not the total remaining

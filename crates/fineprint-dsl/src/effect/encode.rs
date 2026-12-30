@@ -1072,10 +1072,13 @@ impl Instruction {
             | I::PhaseOut { objects }
             | I::Goad { objects }
             | I::Meld { objects }
-            | I::Manifest { objects }
             | I::Cloak { objects }
             | I::Explore { objects }
             | I::Connive { objects } => m.serialize_entry("objects", objects),
+            I::Manifest { objects, player } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "player", player.as_ref())
+            }
             I::CounterSpell {
                 objects,
                 unless,

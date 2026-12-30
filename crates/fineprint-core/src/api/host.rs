@@ -221,6 +221,9 @@ impl crate::layers::statics::StaticFacts for World {
     fn command_casts(&self, player: PlayerId) -> i64 {
         self.leader_cast_count(player)
     }
+    fn leader_identity(&self, player: PlayerId) -> u8 {
+        World::leader_identity(self, player)
+    }
     fn crime_this_turn(&self, player: PlayerId) -> bool {
         self.play.crimes.contains(&player)
     }
@@ -1311,6 +1314,19 @@ impl World {
             }
         }
         let rules = snap.live_rules()?;
+        // CR 101.2, 704.5j.
+        self.sba_env.legend_exempt = rules
+            .entries(fineprint_dsl::ability::RuleKind::SbaRule)
+            .iter()
+            .filter(|r| {
+                let rule = r.modification.params.get("rule");
+                rule.is_some_and(|v| v == "NO_LEGEND_RULE")
+            })
+            .flat_map(|r| {
+                let ids = snap.permanents.ids().into_iter();
+                ids.filter(|&id| snap.combat_selects(r, "objects", id))
+            })
+            .collect();
         self.sba_env.cannot_lose = snap.exempt_players(&rules, "CANT_LOSE");
         let mut life_only = snap.exempt_players(&rules, "IGNORE_NONPOSITIVE_LIFE");
         if crate::format::paired::enabled(&self.format) {
@@ -1421,6 +1437,7 @@ impl World {
             self.command_losses(result);
         }
         self.sba_env.cannot_lose.clear();
+        self.sba_env.legend_exempt.clear();
         if out.is_ok() {
             use crate::designations::{DesignationChange, DesignationHost};
             for p in snap.game.turn_order().iter().copied() {

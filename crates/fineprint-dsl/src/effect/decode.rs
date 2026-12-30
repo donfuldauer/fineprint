@@ -625,6 +625,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             onto: req(o, "onto")?,
         },
         "MANIFEST" => I::Manifest {
+            player: opt(o, "player")?,
             objects: req(o, "objects")?,
         },
         "CLOAK" => I::Cloak {

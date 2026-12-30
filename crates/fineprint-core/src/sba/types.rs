@@ -106,6 +106,11 @@ pub struct SbaFinding {
 /// }
 /// ```
 pub trait SbaEnvironment {
+    /// Whether an effect says that the "legend rule" doesn't apply to this permanent
+    /// (CR 101.2, 704.5j).
+    fn legend_exempt(&self, _object: ObjectId) -> bool {
+        false
+    }
     /// Whether a live effect disallows game loss for this player (CR 101.2).
     fn cannot_lose(&self, _player: PlayerId) -> bool {
         false
@@ -481,6 +486,8 @@ pub trait SbaEnvironment {
 /// and removes a resolved permanent-spell copy from `spell_copies`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredSbaEnvironment {
+    /// The permanents that the "legend rule" doesn't apply to for this check (CR 704.5j).
+    pub legend_exempt: BTreeSet<ObjectId>,
     /// Players protected from loss for this check.
     pub cannot_lose: BTreeSet<PlayerId>,
     /// The game variant.
@@ -530,11 +537,12 @@ pub struct StoredSbaEnvironment {
     pub attachment_since: BTreeMap<ObjectId, u64>,
 }
 
-crate::rename::rename_ids!(StoredSbaEnvironment { spell_copies, card_copies, exempt, deathtouch, world_since, illegal_aura_targets, illegal_equipment_targets, counter_limits, saga_final_chapter, chapter_pending, bottommost_dungeons, room_pending, battle_protectors, illegal_protectors, battle_pending, attachment_since } keep { cannot_lose, variant });
+crate::rename::rename_ids!(StoredSbaEnvironment { legend_exempt, spell_copies, card_copies, exempt, deathtouch, world_since, illegal_aura_targets, illegal_equipment_targets, counter_limits, saga_final_chapter, chapter_pending, bottommost_dungeons, room_pending, battle_protectors, illegal_protectors, battle_pending, attachment_since } keep { cannot_lose, variant });
 
 impl Default for StoredSbaEnvironment {
     fn default() -> StoredSbaEnvironment {
         StoredSbaEnvironment {
+            legend_exempt: BTreeSet::new(),
             cannot_lose: BTreeSet::new(),
             variant: GameVariant::Standard,
             spell_copies: BTreeSet::new(),
@@ -558,6 +566,9 @@ impl Default for StoredSbaEnvironment {
 }
 
 impl SbaEnvironment for StoredSbaEnvironment {
+    fn legend_exempt(&self, object: ObjectId) -> bool {
+        self.legend_exempt.contains(&object)
+    }
     fn cannot_lose(&self, player: PlayerId) -> bool {
         self.cannot_lose.contains(&player)
     }

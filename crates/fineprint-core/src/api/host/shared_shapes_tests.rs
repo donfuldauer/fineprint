@@ -6,8 +6,9 @@
 use super::super::test_support::{P1, P2, defs};
 use super::host_tests::world;
 use super::*;
-use crate::casting::{CastKind, CastRequest, targeting_allows};
+use crate::casting::{CastKind, CastRequest, PayState, targeting_allows};
 use crate::choice::{ChoiceSession, ChoiceTarget, Status};
+use crate::interp::InterpEnv;
 use crate::permanent::AttachTarget;
 use fineprint_dsl::ability::StepId;
 use fineprint_dsl::effect::Instruction;
@@ -106,7 +107,7 @@ fn req_event_001_changed_loss_of_life() {
     run(
         &mut w,
         source,
-        json!({"op":"DEAL_DAMAGE","target":{"ref":"EACH_OPPONENT"},"amount":{"LITERAL":2}}),
+        json!({"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":{"ref":"EACH_OPPONENT"},"amount":{"LITERAL":2}}),
     );
     assert_eq!(life(&w, P2), 10);
     run(
@@ -141,7 +142,7 @@ fn req_act_001_land_played_while_an_ability_resolves() {
     let play = |lands: bool| {
         op(
             json!({"op":"CAST_FROM","withoutPaying":true,"offer":"ONE","lands":lands,
-            "objects":{"zones":["HAND"],"pred":"IS_LAND","player":{"ref":"CONTROLLER"}}}),
+            "objects":{"zones":["HAND"],"pred":"HAS_CARD_TYPE","value":{"name":"Land"}}}),
         )
     };
     let go = |w: &World, lands: bool| {
@@ -217,7 +218,7 @@ fn req_layer_003_player_with_protection_from_everything() {
     run(
         &mut w,
         source,
-        json!({"op":"DEAL_DAMAGE","target":{"players":"ALL_PLAYERS"},"amount":{"LITERAL":2}}),
+        json!({"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":{"players":"ALL_PLAYERS"},"amount":{"LITERAL":2}}),
     );
     assert_eq!(w.game.player(P1).unwrap().life(), 20);
     assert_eq!(w.game.player(P2).unwrap().life(), 18);
@@ -243,4 +244,242 @@ fn req_event_002_next_main_phase_is_either_one() {
         w.phase_triggers(StepId::PostcombatMain);
         assert_eq!(w.play.waiting.len(), 1);
     }
+}
+
+/// A permanent of P1 that `{T}` turns into `mana`, and P1's pool after it is tapped for mana.
+fn tapped_for(w: &World, mana: &str) -> usize {
+    let mut w = w.clone();
+    let card = w.game.issue_card_id().unwrap();
+    let mut def = defs().remove(0);
+    def.card_def_id = "test.source".into();
+    def.faces[0].card_types = vec!["Land".into()];
+    def.faces[0].subtypes = vec!["Island".into()];
+    def.faces[0].mana_cost = None;
+    def.faces[0].abilities = serde_json::from_value(json!([{"kind":"ACTIVATED",
+        "abilityId":"test.tap","isManaAbility":true,"cost":[{"cost":"TAP_SOURCE"}],
+        "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,
+            "params":{"mana":mana,"player":{"ref":"CONTROLLER"}}}]}]))
+    .unwrap();
+    Arc::make_mut(&mut w.defs).insert(card, def);
+    let id = w
+        .zones
+        .create_object(
+            &mut w.ids,
+            card,
+            P1,
+            MoveRequest::new(ZoneKind::Battlefield),
+        )
+        .unwrap();
+    w.permanents.enter(id, P1, 0).unwrap();
+    w.game
+        .stamp_object(id, crate::layers::StampReason::EntersZone)
+        .unwrap();
+    w.rebuild_statics().unwrap();
+    w.refresh_rules().unwrap();
+    w.activate_mana_ability(P1, id, "test.tap").unwrap();
+    w.mana_pool(P1).len()
+}
+
+/// REQ-CAST-004. CR 106.12, 605.1b, 605.4a, 614.1a. What permanents produce when they are tapped
+/// is multiplied, and added to only for the mana that an ability names.
+#[test]
+fn req_cast_004_multiplied_and_additional_mana() {
+    let (w, source) = main_phase();
+    let mine =
+        json!({"zones":["BATTLEFIELD"],"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}});
+    let with = |abilities: Value| {
+        let mut w = w.clone();
+        set(&mut w, source, abilities);
+        w
+    };
+    let law = |factor: u64| {
+        json!({"kind":"STATIC","abilityId":format!("test.law{factor}"),"effects":[
+            {"type":"RULE","kind":"MANA_RULE","action":"MULTIPLY_OUTPUT","objects":mine,
+                "factor":factor}]})
+    };
+    assert_eq!(tapped_for(&w, "{U}"), 1);
+    assert_eq!(tapped_for(&with(json!([law(3)])), "{U}{C}"), 6);
+    assert_eq!(tapped_for(&with(json!([law(2), law(3)])), "{U}"), 6);
+    let more = |filters: Value, mana: &str| {
+        json!([{"kind":"TRIGGERED","abilityId":"test.more","isManaAbility":true,
+            "trigger":{"mode":"EVENT","event":{"kind":"ACTIVATED","subject":mine,
+                "filters":filters}},
+            "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,
+                "params":{"mana":mana,"player":{"ref":"THAT_PLAYER"}}}]}])
+    };
+    let same = json!({"tappedForMana":true,"matchProducedType":true});
+    assert_eq!(tapped_for(&with(more(same.clone(), "{C}")), "{C}{C}"), 3);
+    assert_eq!(tapped_for(&with(more(same, "{C}")), "{U}"), 1);
+    let chosen = json!({"tappedForMana":true,"onlyChosenColor":true});
+    let mut picked = with(more(chosen, "{U}"));
+    assert_eq!(tapped_for(&picked, "{U}"), 1, "no color was chosen");
+    for (color, want) in [("U", 2), ("R", 1)] {
+        picked.memories.get_mut_or_default(source).set_choice(
+            "chosenColor",
+            crate::memory::ChoiceValue::Color(color.into()),
+        );
+        assert_eq!(tapped_for(&picked, "{U}"), want, "{color}");
+    }
+}
+
+/// REQ-CAST-004. CR 603.7, 605.1b. A trigger that lasts for the turn adds its mana at once.
+#[test]
+fn req_cast_004_additional_mana_for_a_turn() {
+    let (mut w, source) = main_phase();
+    run(
+        &mut w,
+        source,
+        json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":false,"thisTurn":true,
+            "trigger":{"mode":"EVENT","event":{"kind":"ACTIVATED",
+                "subject":{"zones":["BATTLEFIELD"],"pred":"HAS_SUBTYPE","value":{"name":"Island"}},
+                "filters":{"tappedForMana":true}}},
+            "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,
+                "params":{"mana":"{U}","player":{"ref":"THAT_PLAYER"}}}]}),
+    );
+    assert_eq!(tapped_for(&w, "{U}"), 2);
+}
+
+/// REQ-SBA-001. CR 101.2, 704.5j. The "legend rule" skips only the permanents an effect names.
+#[test]
+fn req_sba_001_legend_rule_exemption() {
+    let (mut w, source) = main_phase();
+    let mut ids = vec![];
+    for _ in 0..2 {
+        let card = w.game.issue_card_id().unwrap();
+        let mut def = defs().remove(0);
+        def.card_def_id = "test.legend".into();
+        def.faces[0].supertypes = vec!["Legendary".into()];
+        def.faces[0].card_types = vec!["Artifact".into()];
+        def.faces[0].abilities = vec![];
+        Arc::make_mut(&mut w.defs).insert(card, def);
+        let id = w
+            .zones
+            .create_object(
+                &mut w.ids,
+                card,
+                P1,
+                MoveRequest::new(ZoneKind::Battlefield),
+            )
+            .unwrap();
+        w.permanents.enter(id, P1, 0).unwrap();
+        w.game
+            .stamp_object(id, crate::layers::StampReason::EntersZone)
+            .unwrap();
+        ids.push(id);
+    }
+    let left = |w: &World, player: &str| {
+        let mut w = w.clone();
+        set(
+            &mut w,
+            source,
+            json!([{"kind":"STATIC","abilityId":"test.legends","effects":[{"type":"RULE",
+                "kind":"SBA_RULE","rule":"NO_LEGEND_RULE","objects":{"zones":["BATTLEFIELD"],
+                    "pred":"CONTROLLED_BY","player":{"ref":player}}}]}]),
+        );
+        w.rebuild_statics().unwrap();
+        w.sba_pass(&mut ChoiceContext::auto_default()).unwrap();
+        let board = w.zones.contents(ZoneId::Battlefield);
+        ids.iter().filter(|id| board.contains(id)).count()
+    };
+    assert_eq!(left(&w, "CONTROLLER"), 2);
+    assert_eq!(left(&w, "EACH_OPPONENT"), 1);
+}
+
+/// REQ-CAST-004, REQ-DSL-003. CR 903.4. The colors of a leader's identity, and mana that notices
+/// a creature spell sharing a creature type with the leader.
+#[test]
+fn req_dsl_003_leader_identity_and_creature_types() {
+    let (mut w, _) = main_phase();
+    let hand = w.zones.contents(ZoneId::Hand(P1));
+    let mut cards = vec![];
+    for (&id, kind) in hand.iter().zip(["Goblin", "Elf"]) {
+        let card = w.zones.object(id).unwrap().card;
+        let def = Arc::make_mut(&mut w.defs).get_mut(&card).unwrap();
+        def.color_identity = fineprint_dsl::card::ColorBitmask::new(0b1_0010).unwrap();
+        def.faces[0].card_types = vec!["Creature".into()];
+        def.faces[0].subtypes = vec![kind.into()];
+        cards.push((id, card));
+    }
+    assert_eq!(w.condition_fact(P1, "controller.leaderColors"), Some(0));
+    w.play.command.leaders.insert(cards[0].1, P1);
+    assert_eq!(w.condition_fact(P1, "controller.leaderColors"), Some(2));
+    assert_eq!(w.condition_fact(P2, "controller.leaderColors"), Some(0));
+    let inside = ["W", "U", "B", "R", "G"].map(|letter| {
+        w.condition_fact(P1, &format!("controller.leaderColor.{letter}"))
+            .unwrap()
+    });
+    assert_eq!(inside.iter().sum::<i64>(), 2);
+    for ((id, _), like) in cards.iter().zip([true, false]) {
+        let tags = PayState::purpose(&w, P1, *id).tags;
+        assert_eq!(tags.contains("spell:creature-like-leader"), like);
+    }
+}
+
+/// REQ-EFFECT-001. CR 701.40a. "Its controller manifests the top card of their library."
+#[test]
+fn req_effect_001_another_player_manifests() {
+    let (mut w, source) = main_phase();
+    let top = |player: &str| {
+        json!({"zones":["LIBRARY"],"pred":"OWNED_BY","player":{"ref":player},
+            "count":{"LITERAL":1},"ordering":{"by":"ZONE_POSITION","direction":"ASC"}})
+    };
+    run(
+        &mut w,
+        source,
+        json!({"op":"MANIFEST","player":{"ref":"EACH_OPPONENT"},"objects":top("EACH_OPPONENT")}),
+    );
+    let new = *w.zones.contents(ZoneId::Battlefield).last().unwrap();
+    assert_eq!(w.live_controller(new), Some(P2));
+    assert!(w.zones.object(new).unwrap().face_down);
+}
+
+/// REQ-CAST-004. CR 106.6. Mana in a leader's colors can carry one benefit, the same for each.
+#[test]
+fn req_cast_004_leader_colors_with_a_benefit() {
+    let ability = |benefits: [Option<&str>; 5]| {
+        let modes: Vec<_> = ["W", "U", "B", "R", "G"]
+            .iter()
+            .zip(benefits)
+            .map(|(color, benefit)| {
+                let mut params = json!({"chosenColor":color,"onlyLeaderColor":true});
+                if let Some(text) = benefit {
+                    params["spellBenefit"] = json!(text);
+                }
+                json!({"id":color,"effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add",
+                    "version":1,"params":params}]})
+            })
+            .collect();
+        serde_json::from_value::<fineprint_dsl::ability::ActivatedAbilityAST>(json!({
+            "kind":"ACTIVATED","abilityId":"test.colors","isManaAbility":true,
+            "cost":[{"cost":"TAP_SOURCE"}],"effect":[{"op":"CHOOSE_MODE",
+                "chooser":{"ref":"CONTROLLER"},"min":1,"max":1,"modes":modes}]}))
+        .unwrap()
+    };
+    let scry = Some("trigger:scry:1:spell:creature-like-leader");
+    assert!(World::leader_modes(&ability([scry; 5])).is_some());
+    assert!(World::output_benefit(&ability([scry; 5])).is_some());
+    assert!(World::leader_modes(&ability([None; 5])).is_some());
+    assert!(World::leader_modes(&ability([scry, scry, None, scry, scry])).is_none());
+    assert!(World::leader_modes(&ability([Some("trigger:win:1:spell"); 5])).is_none());
+}
+
+/// REQ-CAST-004. CR 118.5, 602.5b, 605.1a. A mana ability can cost {0}; its limits still count.
+#[test]
+fn req_cast_004_mana_for_nothing() {
+    let (mut w, source) = main_phase();
+    set(
+        &mut w,
+        source,
+        json!([{"kind":"ACTIVATED","abilityId":"test.free","isManaAbility":true,
+            "cost":[{"cost":"PAY_MANA","mana":"{0}"}],"timing":"YOUR_TURN",
+            "limits":[{"perTurn":1}],"effect":[{"op":"NATIVE_EFFECT",
+                "id":"native.mana.add","version":1,
+                "params":{"mana":"{U}","player":{"ref":"CONTROLLER"}}}]}]),
+    );
+    w.rebuild_statics().unwrap();
+    w.refresh_rules().unwrap();
+    let before = w.mana_pool(P1).len();
+    w.activate_mana_ability(P1, source, "test.free").unwrap();
+    assert_eq!(w.mana_pool(P1).len(), before + 1);
+    assert!(w.activate_mana_ability(P1, source, "test.free").is_err());
 }
