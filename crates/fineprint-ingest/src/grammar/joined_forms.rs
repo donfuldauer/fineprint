@@ -329,6 +329,19 @@ pub(super) fn event_pronouns(text: &str) -> Option<String> {
         if body[..end].contains("equipped ") || body[..end].contains("enchanted ") {
             return None;
         }
+        // "If you control an artifact, it ..." names a second object.
+        let objects = [
+            " control",
+            "creature",
+            "permanent",
+            "artifact",
+            "enchantment",
+            "land",
+            "spell",
+        ];
+        if !body.starts_with("if ~ ") && objects.iter().any(|noun| body[..end].contains(noun)) {
+            return None;
+        }
         cut = end + 2;
     }
     while let Some(at) = body[cut..].find(". ") {
