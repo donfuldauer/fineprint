@@ -216,12 +216,12 @@ wire_enum! {
         EndOfCombat => "END_OF_COMBAT",
         /// `POSTCOMBAT_MAIN`.
         PostcombatMain => "POSTCOMBAT_MAIN",
-        /// `MAIN`: any main phase ("your next main phase").
-        Main => "MAIN",
         /// `END`.
         End => "END",
         /// `CLEANUP`.
         Cleanup => "CLEANUP",
+        /// `MAIN`: any main phase ("your next main phase").
+        Main => "MAIN",
     }
 }
 

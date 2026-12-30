@@ -528,11 +528,11 @@ fn req_dsl_008_layer_closed_set() {
     assert_eq!(Layer::from_wire("7D"), None);
 }
 
-/// REQ-DSL-006, REQ-DSL-007, REQ-DSL-009: StepId (13), EventBatch (2), ActivationTiming (12)
+/// REQ-DSL-006, REQ-DSL-007, REQ-DSL-009: StepId (14), EventBatch (2), ActivationTiming (12)
 /// and TierHint (3) are closed, case-sensitive string sets.
 #[test]
 fn req_dsl_006_007_009_small_closed_sets() {
-    assert_eq!(StepId::ALL.len(), 13);
+    assert_eq!(StepId::ALL.len(), 14);
     let steps: Vec<_> = StepId::ALL.iter().map(|s| s.as_str()).collect();
     assert_eq!(
         steps,
@@ -549,7 +549,8 @@ fn req_dsl_006_007_009_small_closed_sets() {
             "END_OF_COMBAT",
             "POSTCOMBAT_MAIN",
             "END",
-            "CLEANUP"
+            "CLEANUP",
+            "MAIN"
         ]
     );
     check_wire_enum(StepId::ALL, StepId::as_str, StepId::from_wire);
@@ -1007,7 +1008,7 @@ fn req_dsl_006_trigger_modes() {
         r#"{"mode":"EVENT","event":{"kind":"CAST"},"step":"UPKEEP"}"#,
         r#"{"mode":"PHASE_STEP","step":"UPKEEP"}"#,
         r#"{"mode":"PHASE_STEP","whose":{"ref":"CONTROLLER"}}"#,
-        r#"{"mode":"PHASE_STEP","step":"MAIN","whose":{"ref":"CONTROLLER"}}"#,
+        r#"{"mode":"PHASE_STEP","step":"MAIN_PHASE","whose":{"ref":"CONTROLLER"}}"#,
         r#"{"mode":"PHASE_STEP","step":"UPKEEP","whose":"CONTROLLER"}"#,
         r#"{"mode":"STATE"}"#,
         r#"{"mode":"STATE","state":{"pred":"IS_LAND"},"event":{"kind":"CAST"}}"#,
