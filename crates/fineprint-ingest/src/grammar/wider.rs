@@ -9,6 +9,7 @@ use super::{
     clauses::{child, texts},
     selection,
     semantic::{Rule, Targets, quantity},
+    trigger,
 };
 use fineprint_dsl::vocab::RulesVocabulary;
 use pest::iterators::Pair;
@@ -24,6 +25,9 @@ pub(super) fn is_effect(rule: Rule) -> bool {
             | Rule::outside_search
             | Rule::outside_play
             | Rule::outside_cast
+            | Rule::special_turn
+            | Rule::turn_takeover
+            | Rule::lasting_grant
     )
 }
 
@@ -60,7 +64,7 @@ impl Targets {
     /// The instructions of one whole-clause rule of wider.pest.
     pub(super) fn wider(
         &mut self,
-        _vocab: &RulesVocabulary,
+        vocab: &RulesVocabulary,
         pair: &Pair<'_, Rule>,
     ) -> Option<Vec<Value>> {
         let text = pair.as_str();
@@ -70,6 +74,33 @@ impl Targets {
                 .map(amount)
                 .collect::<Option<Vec<_>>>()
         };
+        if pair.as_rule() == Rule::special_turn {
+            return self.special_turn(vocab, pair);
+        }
+        if pair.as_rule() == Rule::lasting_grant {
+            let mut step = self.single(vocab, &format!("{} until end of turn", pair.as_str()))?;
+            if step["op"] != "CREATE_CONTINUOUS_EFFECT"
+                || step["duration"]["kind"] != "UNTIL_END_OF_TURN"
+            {
+                return None;
+            }
+            step["duration"] = json!({"kind":"PERMANENT"});
+            return Some(vec![step]);
+        }
+        if let Some(victim) = child(pair, Rule::turn_victim) {
+            let player = self.reference(victim.as_str())?;
+            let mut steps = vec![native(
+                "native.turn.control_player",
+                &json!({"player":player}),
+            )];
+            if child(pair, Rule::takeover_turn).is_some() {
+                steps.push(native(
+                    "native.turn.extra_turn",
+                    &json!({"player":player,"afterNextTurn":true}),
+                ));
+            }
+            return Some(steps);
+        }
         let mut params = json!({});
         if let Some(card) = child(pair, Rule::outside_card)
             && let Some(filter) = described(&card)?
@@ -138,4 +169,72 @@ impl Targets {
             _ => return None,
         }])
     }
+
+    /// CR 500.7, 614.10. The riders are the first thing that happens in the extra turn, so
+    /// "that turn" is the current one when they do.
+    fn special_turn(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: &Pair<'_, Rule>,
+    ) -> Option<Vec<Value>> {
+        let mut params = json!({});
+        let mut then = Vec::new();
+        if let Some(rule) = child(pair, Rule::no_prevention) {
+            then.push(self.single(vocab, &format!("{} this turn", rule.as_str()))?);
+        }
+        if child(pair, Rule::turn_loss).is_some() {
+            then.push(
+                json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":true,"thisTurn":true,
+                "trigger":{"mode":"PHASE_STEP","step":"END","whose":{"players":"ALL_PLAYERS"}},
+                "effect":[self.single(vocab, "you lose the game")?]}),
+            );
+        }
+        if let Some(rest) = child(pair, Rule::bare_turn) {
+            let text = rest.as_str();
+            let steps = [
+                (" untap ", "Untap"),
+                (" upkeep ", "Upkeep"),
+                (" draw ", "Draw"),
+            ];
+            let (_, step) = steps.iter().find(|(word, _)| text.contains(word))?;
+            params["without"] = json!([step]);
+        }
+        if !then.is_empty() {
+            params["then"] = json!(then);
+        }
+        Some(vec![native("native.turn.extra_turn", &params)])
+    }
+}
+
+/// Whether `rule` is one of the static abilities of wider.pest.
+pub(super) fn is_static(rule: Rule) -> bool {
+    matches!(
+        rule,
+        Rule::turn_refusal | Rule::extra_turn_rest | Rule::search_ban
+    )
+}
+
+/// The effects of a whole static ability of wider.pest.
+pub(super) fn static_effects(pair: &Pair<'_, Rule>, envelope: &mut Value) -> Option<Vec<Value>> {
+    let text = pair.as_str();
+    let everyone = text.starts_with("if a player ") || text.starts_with("players ");
+    let players = if everyone {
+        json!({"players":"ALL_PLAYERS"})
+    } else {
+        json!({"ref":"EACH_OPPONENT"})
+    };
+    Some(vec![match pair.as_rule() {
+        Rule::turn_refusal => {
+            json!({"type":"RULE","kind":"SKIP","turn":"EXTRA","players":players})
+        }
+        Rule::extra_turn_rest => {
+            envelope["condition"] = trigger::compare(json!({"MEMORY":"turn.extra"}), "1")?;
+            json!({"type":"RULE","kind":"ATTACK_RESTRICTION","attackers":{"ref":"SELF"},
+                "rule":"CANT_ATTACK"})
+        }
+        Rule::search_ban => {
+            json!({"type":"RULE","kind":"PROHIBITION","action":"SEARCH_LIBRARY","players":players})
+        }
+        _ => return None,
+    }])
 }

@@ -4,7 +4,7 @@
 
 // Shapes about the outside of the game, extra turns, melding and opening hands. Like the rules of
 // extras.pest, each one covers its complete text up to a sentence boundary.
-wider_effect = _{ outside_offer | outside_put | outside_split | outside_search | outside_play | outside_cast }
+wider_effect = _{ outside_offer | outside_put | outside_split | outside_search | outside_play | outside_cast | special_turn | turn_takeover | lasting_grant }
 
 // CR 400.11a, 608.2d. Cards that a player owns outside the game.
 outside_self = { " named ~" }
@@ -23,3 +23,24 @@ outside_search = { "search your library" ~ (
 ) ~ clause_end }
 outside_play = { "you may play a card you own from outside the game this turn" ~ clause_end }
 outside_cast = { "cast any number of " ~ (hand_filter ~ " ")? ~ "spells from among cards you own outside the game without paying their mana costs" ~ clause_end }
+
+// CR 500.7, 614.10. What an effect says about the extra turn that it creates.
+special_turn = { "take an extra turn after this one" ~ (
+      (". during that turn, " ~ no_prevention ~ turn_loss?)
+    | turn_loss
+    | bare_turn
+) ~ clause_end }
+turn_loss = { ". at the beginning of that turn's end step, you lose the game" }
+bare_turn = { ". skip the " ~ ("untap" | "upkeep" | "draw") ~ " step of that turn" }
+// CR 724.1. The next turn that the player actually takes.
+turn_takeover = { "you " ~ ("control " | "gain control of ") ~ turn_victim ~ " during " ~ ("that player's" | "their") ~ " next turn" ~ takeover_turn? ~ clause_end }
+turn_victim = { "target player" | "target opponent" }
+takeover_turn = { ". after that turn, that player takes an extra turn" }
+// CR 611.2a, 611.2c. Without a stated duration the abilities stay for the rest of the game.
+lasting_grant = { ("creatures" | "permanents") ~ " you control gain " ~ static_keyword ~ clause_end }
+
+// Static abilities.
+wider_static = _{ turn_refusal | extra_turn_rest | search_ban }
+turn_refusal = { "if " ~ ("a player" | "an opponent") ~ " would begin an extra turn, that player skips that turn instead" }
+extra_turn_rest = { "~ can't attack during extra turns" }
+search_ban = { ("your opponents" | "players") ~ " can't search libraries" }

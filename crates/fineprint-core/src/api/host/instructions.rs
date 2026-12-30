@@ -555,7 +555,7 @@ impl World {
             NativeEffect(ast)
                 if matches!(
                     ast.id.as_str(),
-                    "native.turn.extra_turn" | "native.turn.skip"
+                    "native.turn.extra_turn" | "native.turn.skip" | "native.turn.control_player"
                 ) && ast
                     .params
                     .get("player")
@@ -1954,6 +1954,9 @@ impl EffectHost for World {
         self.set_library(player, order)
             .map_err(super::flow::unasked)?;
         self.library_shuffled(player).map_err(super::flow::unasked)
+    }
+    fn cant_search(&self, player: PlayerId) -> bool {
+        self.search_prohibited(player)
     }
     fn can_put_counter(&self, object: ObjectId, kind: &str) -> bool {
         self.counter_placement_allowed(crate::events::CounterTarget::Object(object), kind)

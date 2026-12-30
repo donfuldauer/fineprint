@@ -51,6 +51,7 @@ mod variants;
 pub(super) use leader::Command;
 mod become_copy;
 mod entry_ban;
+mod extra_turns;
 mod layouts;
 mod loop_growth;
 mod loop_reads;
@@ -1966,6 +1967,7 @@ fn take_turn(
             false,
             choices,
             &mut dropped,
+            &|p| view.skips_extra_turns(p),
         )?
     };
     for player in dropped {
@@ -1980,6 +1982,7 @@ fn take_turn(
         w.check_game_over();
         return Ok(());
     };
+    w.note_extra_turn(&planned);
     let mut turn_state = std::mem::take(&mut w.turn_state);
     let result = run_planned_turn(
         w,

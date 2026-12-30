@@ -217,6 +217,7 @@ impl ParsedAbility {
                     | "native.game.result"
                     | "native.permanent.become_copy"
                     | "native.turn.end_combat"
+                    | "native.turn.control_player"
                     | "native.outside.cast"
                     | "native.outside.permit"
                     | "native.outside.take"

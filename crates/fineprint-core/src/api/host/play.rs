@@ -283,6 +283,8 @@ pub(crate) struct Play {
     pub(crate) ante: crate::format::ante::Ante,
     pub(crate) command: Command,
     pub(super) digital: super::digital::Digital,
+    /// Whether the current turn is an extra turn, and who began one (CR 500.7).
+    pub(super) extra_turns: super::extra_turns::ExtraTurns,
     /// The sideboard cards that no effect brought into the game yet, by definition id (CR
     /// 400.11a). Supplementary cards are not among them, see `outside`.
     pub(in crate::api) lessons: BTreeMap<PlayerId, Vec<String>>,
@@ -664,6 +666,7 @@ impl Play {
             self.upkeep_control.encode_canonical(out);
             self.suspend_haste.encode_canonical(out);
         }
+        self.extra_turns.encode_pending(out);
         if !self.lessons.is_empty() {
             out.extend_from_slice(b"outside-lessons");
             self.lessons.encode_canonical(out);

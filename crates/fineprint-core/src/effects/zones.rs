@@ -841,6 +841,10 @@ fn search_library<H: EffectHost>(
     let matching = objects_of(host, ctx, &selector)?;
     let mut plans: Vec<(PlayerId, Vec<ObjectId>, Vec<ObjectId>)> = Vec::new();
     for p in players_of(host, ctx, s.player)? {
+        // CR 101.2, 101.3. A player who can't search does only the rest of the effect.
+        if host.cant_search(super::chooser_of(host, ctx, s.choice, p)?) {
+            continue;
+        }
         // CR 701.23a–b. Every card in each searched hidden zone
         // is seen, even when no matching card is found.
         let mut looked_at = host.zones().contents(ZoneId::Library(p));

@@ -96,6 +96,15 @@ impl World {
         })
     }
 
+    /// CR 101.2, 701.23. Whether `p` can't search libraries.
+    pub(super) fn search_prohibited(&self, p: PlayerId) -> bool {
+        self.live_rules().is_ok_and(|rules| {
+            rules
+                .applying(RuleKind::Prohibition, p)
+                .any(|e| e.action() == Some("SEARCH_LIBRARY"))
+        })
+    }
+
     // CR 702.94a. The first card a player draws in a turn may be revealed as it is drawn.
     // The linked trigger reads the mark, so this comes before the draw is observed. The
     // reveal itself follows the move of the card into the hand.

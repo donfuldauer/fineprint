@@ -2833,6 +2833,7 @@ fn req_fmt_003_departure_turn_boundary() {
             false,
             &mut choices,
             &mut dropped,
+            &|_| false,
         )
         .unwrap()
         .unwrap();

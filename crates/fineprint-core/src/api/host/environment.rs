@@ -387,6 +387,10 @@ impl InterpEnv for World {
                         });
                 Some(i64::from(happened))
             }
+            "turn.extra" => Some(i64::from(self.play.extra_turns.now)),
+            "controller.begunExtraTurn" => {
+                Some(i64::from(self.play.extra_turns.begun.contains(&player)))
+            }
             "opponent.colorlessLands" => Some(self.opposing_colorless_lands(player)),
             "game.maxCreatures"
             | "opponent.maxLands"

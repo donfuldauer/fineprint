@@ -275,6 +275,7 @@ impl World {
             ante,
             command,
             digital,
+            extra_turns,
             lessons,
             sticker_sheets,
             chosen_sheets,
@@ -386,7 +387,15 @@ impl World {
         );
         put(
             "formats",
-            &(variants, agenda_reveals, ante, command, digital, lessons),
+            &(
+                variants,
+                agenda_reveals,
+                ante,
+                command,
+                digital,
+                lessons,
+                extra_turns,
+            ),
         );
         put(
             "players",

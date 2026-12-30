@@ -380,7 +380,9 @@ impl World {
                 Zone::Exile | Zone::Graveyard => {}
                 // CR 701.23a. The player can leave the library alone.
                 Zone::Library => {
-                    if !crate::effects::ask_yes_no(choices, ctx, player, "CR 701.23a")? {
+                    if self.search_prohibited(player)
+                        || !crate::effects::ask_yes_no(choices, ctx, player, "CR 701.23a")?
+                    {
                         continue;
                     }
                     let zones = self.zones.clone();

@@ -164,11 +164,13 @@ pub(super) fn drive_native(
     use crate::turn::{control::SkipWindow, end_the_combat_phase, end_the_turn};
     let mut filtered;
     let mut follow_up = None;
-    let params = if call.key.id() == "native.turn.skip" && call.params.contains_key("then") {
+    let params = if matches!(call.key.id(), "native.turn.skip" | "native.turn.extra_turn")
+        && call.params.contains_key("then")
+    {
         filtered = call.params.clone();
         let effect: Vec<fineprint_dsl::effect::Instruction> =
             serde_json::from_value(filtered.remove("then").unwrap_or_default())
-                .map_err(|_| bad_params(call, "invalid skip follow-up"))?;
+                .map_err(|_| bad_params(call, "invalid follow-up of a turn"))?;
         if effect.is_empty()
             || effect
                 .iter()
@@ -196,6 +198,41 @@ pub(super) fn drive_native(
         host.players().contains(&p).then_some(p).ok_or_else(invalid)
     };
     match call.key.id() {
+        // CR 500.7. After the next turn that the player actually takes.
+        "native.turn.extra_turn" if has(&["player", "afterNextTurn"]) && follow_up.is_none() => {
+            if params["afterNextTurn"] != serde_json::Value::Bool(true) {
+                return Err(invalid());
+            }
+            let recipient = player()?;
+            choices.edit_turn(|plan, _| {
+                plan.add_turn_after_next(recipient);
+                Ok(())
+            })?;
+        }
+        // CR 500.7, 614.10. An extra turn with fewer steps, or with something to do as it begins.
+        "native.turn.extra_turn" if follow_up.is_some() || params.contains_key("without") => {
+            let mut allowed = 0;
+            let recipient = if params.contains_key("player") {
+                allowed += 1;
+                player()?
+            } else {
+                call.controller
+            };
+            let without: Vec<crate::events::Step> = match params.get("without") {
+                Some(steps) => {
+                    allowed += 1;
+                    serde_json::from_value(steps.clone()).map_err(|_| invalid())?
+                }
+                None => Vec::new(),
+            };
+            if params.len() != allowed || without.contains(&crate::events::Step::Cleanup) {
+                return Err(invalid());
+            }
+            choices.edit_turn(|plan, _| {
+                plan.add_special_turn(recipient, without, follow_up);
+                Ok(())
+            })?;
+        }
         "native.turn.extra_turn" if has(&[]) || has(&["player"]) => {
             let recipient = if params.is_empty() {
                 call.controller

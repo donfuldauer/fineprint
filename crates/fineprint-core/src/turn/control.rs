@@ -189,6 +189,16 @@ struct TurnSkip {
     created: u64,
 }
 
+/// An extra turn to come (CR 500.7), with what the effect that made it says about that turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ExtraTurn {
+    player: PlayerId,
+    /// The steps that the turn does not have.
+    without: Vec<Step>,
+    /// What happens first in the turn. It is lost with the turn if that is skipped.
+    then: Option<FollowUpId>,
+}
+
 /// The extra-turn stack, the skip effects and the current turn's plan (REQ-TURN-003;
 /// CR 500.7-500.12, CR 614.10). Ordered containers only (R3).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,7 +211,9 @@ pub struct TurnScheduler {
     /// The player of the last NORMAL turn decided (taken, skipped or dropped).
     last_normal: Option<PlayerId>,
     /// The extra-turn stack; the LAST entry is taken first (CR 500.7).
-    extra_turns: Vec<PlayerId>,
+    extra_turns: Vec<ExtraTurn>,
+    /// Players who take an extra turn after their next turn that actually occurs.
+    after_next: Vec<PlayerId>,
     /// Pending turn skips, oldest first.
     turn_skips: Vec<TurnSkip>,
     /// The sequence number of the next turn skip created.
@@ -311,7 +323,23 @@ impl TurnScheduler {
     pub(crate) fn encode_pending(&self, out: &mut Vec<u8>) {
         if !self.extra_turns.is_empty() {
             out.extend_from_slice(b"extra-turns");
-            self.extra_turns.encode_canonical(out);
+            let players: Vec<_> = self.extra_turns.iter().map(|t| t.player).collect();
+            players.encode_canonical(out);
+            if self
+                .extra_turns
+                .iter()
+                .any(|t| t.then.is_some() || !t.without.is_empty())
+            {
+                out.extend_from_slice(b"extra-turn-riders");
+                for turn in &self.extra_turns {
+                    turn.without.encode_canonical(out);
+                    turn.then.encode_canonical(out);
+                }
+            }
+        }
+        if !self.after_next.is_empty() {
+            out.extend_from_slice(b"turns-after-next");
+            self.after_next.encode_canonical(out);
         }
         if !self.turn_skips.is_empty() {
             out.extend_from_slice(b"turn-skips");
@@ -415,6 +443,7 @@ impl TurnScheduler {
             interrupted: false,
             last_normal: None,
             extra_turns: Vec::new(),
+            after_next: Vec::new(),
             turn_skips: Vec::new(),
             next_skip: 0,
             phase_skips: Vec::new(),
@@ -455,7 +484,40 @@ impl TurnScheduler {
     /// directly after the specified turn." One extra turn for `player` directly after the turn
     /// being taken or about to be taken; "The most recently created turn will be taken first."
     pub fn add_extra_turn(&mut self, player: PlayerId) {
-        self.extra_turns.push(player);
+        self.extra_turns.push(ExtraTurn {
+            player,
+            without: Vec::new(),
+            then: None,
+        });
+    }
+
+    /// As [`TurnScheduler::add_extra_turn`], for a turn that does not have the steps `without`
+    /// (CR 614.10) and in which `then` is the first thing that happens.
+    pub(crate) fn add_special_turn(
+        &mut self,
+        player: PlayerId,
+        without: Vec<Step>,
+        then: Option<(
+            crate::interp::EvalContext,
+            Vec<fineprint_dsl::effect::Instruction>,
+        )>,
+    ) {
+        let then = then.map(|(context, effect)| {
+            let id = self.bind_follow_up(context, effect);
+            self.next_skip = self.next_skip.saturating_add(1);
+            id
+        });
+        self.extra_turns.push(ExtraTurn {
+            player,
+            without,
+            then,
+        });
+    }
+
+    /// One extra turn for `player` directly after their next turn that actually occurs (CR
+    /// 500.7). It is added as that turn begins, so an extra turn created later comes first.
+    pub(crate) fn add_turn_after_next(&mut self, player: PlayerId) {
+        self.after_next.push(player);
     }
 
     /// CR 500.7: "If multiple players are given extra turns, the extra turns are added one at a
@@ -470,7 +532,7 @@ impl TurnScheduler {
     /// The pending extra turns, in the order they will be taken (next first).
     #[must_use]
     pub fn pending_extra_turns(&self) -> Vec<PlayerId> {
-        self.extra_turns.iter().rev().copied().collect()
+        self.extra_turns.iter().rev().map(|t| t.player).collect()
     }
 
     /// CR 614.10: "skip `player`'s next turn" (normal or extra), with an optional follow-up
@@ -609,11 +671,13 @@ impl TurnScheduler {
             first_strike_damage_step,
             choices,
             &mut Vec::new(),
+            &|_| false,
         )
     }
 
     /// CR 800.4k, 800.4m. Record the outer boundary of an absent seat's
-    /// would-be turn, including extra turns, without installing a turn plan.
+    /// would-be turn, including extra turns, without installing a turn plan. CR 614.10: a player
+    /// of `no_extra` skips every extra turn; that uses up none of their other skips.
     pub(crate) fn next_turn_recording_departures(
         &mut self,
         seat_order: &[PlayerId],
@@ -621,6 +685,7 @@ impl TurnScheduler {
         first_strike_damage_step: bool,
         choices: &mut ChoiceContext<'_>,
         dropped: &mut Vec<PlayerId>,
+        no_extra: &dyn Fn(PlayerId) -> bool,
     ) -> Result<Option<PlannedTurn>, Interrupt> {
         if !seat_order.iter().any(|&p| in_game(p)) {
             return Ok(None);
@@ -628,8 +693,9 @@ impl TurnScheduler {
         let mut skipped = Vec::new();
         let mut follow_ups = Vec::new();
         loop {
-            let (player, extra) = match self.extra_turns.pop() {
-                Some(p) => (p, true),
+            let special = self.extra_turns.pop();
+            let (player, extra) = match &special {
+                Some(turn) => (turn.player, true),
                 None => {
                     let Some(p) = self.next_normal_player(seat_order, &|_| true) else {
                         return Ok(None);
@@ -642,7 +708,13 @@ impl TurnScheduler {
             };
             // CR 800.4k.
             if !in_game(player) {
+                self.forget(special);
                 dropped.push(player);
+                continue;
+            }
+            if extra && no_extra(player) {
+                self.forget(special);
+                skipped.push(SkippedTurn { player, extra });
                 continue;
             }
             // CR 614.10, CR 614.10a: one pending skip of this player is consumed.
@@ -656,6 +728,7 @@ impl TurnScheduler {
                     .filter(|(_, s)| self.shares_turns(s.player, player)),
             )? {
                 let skip = self.turn_skips.remove(i);
+                self.forget(special);
                 skipped.push(SkippedTurn { player, extra });
                 // CR 614.10b.
                 if let Some(f) = skip.follow_up {
@@ -664,6 +737,25 @@ impl TurnScheduler {
                 continue;
             }
             self.install_plan(player, first_strike_damage_step);
+            if let Some(turn) = special {
+                for phase in &mut self.plan {
+                    phase.segments.retain(
+                        |s| !matches!(s.segment, Segment::Step(step) if turn.without.contains(&step)),
+                    );
+                }
+                if let Some(id) = turn.then {
+                    follow_ups.push((id.0, id));
+                }
+            }
+            let waiting = std::mem::take(&mut self.after_next);
+            let (now, later) = waiting
+                .into_iter()
+                .partition(|&p| self.shares_turns(p, player));
+            self.after_next = later;
+            let now: Vec<PlayerId> = now;
+            for p in now {
+                self.add_extra_turn(p);
+            }
             // The follow-ups in the order their skip effects were created; the scheduler keeps
             // them with the installed plan for its driver run (R4).
             follow_ups.sort_by_key(|&(created, _)| created);
@@ -677,6 +769,13 @@ impl TurnScheduler {
                 follow_ups: self.follow_ups.clone(),
                 plan_serial: self.plan_serial,
             }));
+        }
+    }
+
+    /// An extra turn that does not occur takes with it what would happen in it.
+    fn forget(&mut self, turn: Option<ExtraTurn>) {
+        if let Some(id) = turn.and_then(|t| t.then) {
+            self.effects.remove(&id);
         }
     }
 

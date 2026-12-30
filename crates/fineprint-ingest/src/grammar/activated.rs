@@ -862,13 +862,16 @@ pub(super) fn activation<'a>(pair: Pair<'a, Rule>, envelope: &mut Value) -> Opti
                 if !matches!(
                     previous["cost"].as_str(),
                     Some("REMOVE_COUNTERS" | "REMOVE_SELECTED_COUNTERS")
-                ) || part.as_str().ends_with(" it") && previous["from"]["ref"] != "SELF"
+                ) || part.as_str().split(' ').nth(3) == Some("it")
+                    && previous["from"]["ref"] != "SELF"
                 {
                     return None;
                 }
-                nodes.push(
-                    json!({"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}}),
-                );
+                nodes.push(if part.as_str().starts_with(" and return ") {
+                    json!({"cost":"RETURN_TO_HAND","selector":{"ref":"SELF"}})
+                } else {
+                    json!({"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}})
+                });
                 continue;
             }
             let origin = match part.as_str() {

@@ -713,6 +713,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host.rs", "skip_draw_step") => kind == "Skip",
         ("api/host/rules.rs", "keep_mana") => kind == "ManaRule",
         ("api/host/rules.rs", "life_prohibited") => kind == "LifeRule",
+        ("api/host/rules.rs", "search_prohibited") => kind == "Prohibition",
         ("api/host/rules.rs", "draw_prohibited" | "offers_reveal") => kind == "DrawRule",
         ("api/host/state.rs", "flip_prohibited") => kind == "Prohibition",
         ("api/host/instructions.rs", "prohibited") => kind == "Prohibition",
@@ -884,6 +885,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/entry_ban.rs", "entry_ban_fault" | "without_banned_entries") => {
             kind == "Prohibition"
         }
+        ("api/host/extra_turns.rs", "skipped_turn_fault" | "skips_extra_turns") => kind == "Skip",
         ("api/host/fixed_refs.rs", "fix_generic_amount") => {
             matches!(kind, "AttackCost" | "BlockCost")
         }
