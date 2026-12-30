@@ -132,6 +132,7 @@ impl World {
         let look: Instruction = serde_json::from_value(serde_json::json!(
             {"op":"CHOOSE_FROM","bind":"$lookedAt",
                 "choice":{"chooser":{"ref":"CONTROLLER"},"kind":"PLAYER",
+                    "min":{"LITERAL":1},"max":{"LITERAL":1},
                     "candidates":{"PLAYERS":{"ref":"EACH_OPPONENT"}}},
                 "body":[{"op":"LOOK_AT","player":{"ref":"CONTROLLER"},
                     "objects":{"zones":["HAND"],"pred":"OWNED_BY",
