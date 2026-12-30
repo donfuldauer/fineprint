@@ -358,6 +358,37 @@ pub enum OmniscientEvent {
         /// The zone they were looked at in.
         zone: EventZone,
     },
+    /// CR 706. A player rolled a die that shows numbers.
+    DieRolled {
+        /// The rolling player.
+        player: PlayerId,
+        /// The number of sides.
+        sides: i64,
+        /// The face that came up.
+        natural: i64,
+        /// The result after modifiers.
+        result: i64,
+    },
+    /// CR 705. A player flipped a coin.
+    CoinFlipped {
+        /// The flipping player.
+        player: PlayerId,
+        /// Whether it came up heads.
+        heads: bool,
+        /// Whether the player won the flip, `None` for a flip that nobody wins or loses.
+        won: Option<bool>,
+    },
+    /// CR 701.38. A player voted.
+    VoteCast {
+        /// The voter.
+        player: PlayerId,
+        /// The player or object voted for.
+        target: Option<Holder>,
+        /// The word voted for, `yes` or `no` for a yes-or-no vote.
+        label: Option<String>,
+        /// The players who may know a secret vote; `None` for an open one.
+        known_to: Option<BTreeSet<PlayerId>>,
+    },
     /// The rules trace of the call (debug builds only).
     #[cfg(any(debug_assertions, feature = "rules-trace"))]
     RulesTrace(RulesTraceInput),
@@ -679,6 +710,38 @@ pub enum EngineDomainEvent {
         zone: String,
         /// The looking player only: the objects visible to them; `[]` for everyone else.
         object_ids: Vec<String>,
+    },
+    /// `DieRolledEvent`.
+    #[serde(rename = "DieRolledEvent", rename_all = "camelCase")]
+    DieRolled {
+        /// `PLAYER_<n>` of the rolling player.
+        player_id: String,
+        /// The number of sides.
+        sides: i64,
+        /// The face that came up.
+        natural: i64,
+        /// The result after modifiers.
+        result: i64,
+    },
+    /// `CoinFlippedEvent`.
+    #[serde(rename = "CoinFlippedEvent", rename_all = "camelCase")]
+    CoinFlipped {
+        /// `PLAYER_<n>` of the flipping player.
+        player_id: String,
+        /// Whether it came up heads.
+        heads: bool,
+        /// Whether the player won the flip; `null` for a flip that nobody wins or loses.
+        won: Option<bool>,
+    },
+    /// `VoteCastEvent`. Both members are `null` when the vote is secret from the viewer.
+    #[serde(rename = "VoteCastEvent", rename_all = "camelCase")]
+    VoteCast {
+        /// `PLAYER_<n>` of the voter.
+        player_id: String,
+        /// `PLAYER_<n>`, or `OBJ_<n>` iff visible, for a vote for a player or an object.
+        target_id: Option<String>,
+        /// The word voted for: `yes`, `no` or a printed option.
+        label: Option<String>,
     },
     /// `RulesTraceEvent` (debug builds only).
     #[cfg(any(debug_assertions, feature = "rules-trace"))]
@@ -1027,6 +1090,37 @@ impl Sight {
                 zone: zone_wire(*zone).to_owned(),
                 object_ids: self.own_ids(*player, objects),
             },
+            OmniscientEvent::DieRolled {
+                player,
+                sides,
+                natural,
+                result,
+            } => EngineDomainEvent::DieRolled {
+                player_id: player_wire(*player),
+                sides: *sides,
+                natural: *natural,
+                result: *result,
+            },
+            OmniscientEvent::CoinFlipped { player, heads, won } => EngineDomainEvent::CoinFlipped {
+                player_id: player_wire(*player),
+                heads: *heads,
+                won: *won,
+            },
+            OmniscientEvent::VoteCast {
+                player,
+                target,
+                label,
+                known_to,
+            } => {
+                let told = known_to
+                    .as_ref()
+                    .is_none_or(|known| !known.is_disjoint(&self.subjects));
+                EngineDomainEvent::VoteCast {
+                    player_id: player_wire(*player),
+                    target_id: target.filter(|_| told).and_then(|h| self.holder(h).id),
+                    label: label.clone().filter(|_| told),
+                }
+            }
             #[cfg(any(debug_assertions, feature = "rules-trace"))]
             OmniscientEvent::RulesTrace(trace) => EngineDomainEvent::RulesTrace {
                 layer_order: trace

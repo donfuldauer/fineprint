@@ -125,6 +125,27 @@ public sealed record DomainEvent(string Type, string? PlayerId, string? ObjectId
 {
     /// <summary>For a spell or ability put on the stack: what was announced, null when withheld.</summary>
     public Announcement? Announcement { get; init; }
+
+    /// <summary>DieRolledEvent: the number of sides.</summary>
+    public long? Sides { get; init; }
+
+    /// <summary>DieRolledEvent: the face that came up.</summary>
+    public long? Natural { get; init; }
+
+    /// <summary>DieRolledEvent: the result after modifiers.</summary>
+    public long? Result { get; init; }
+
+    /// <summary>CoinFlippedEvent: whether it came up heads.</summary>
+    public bool? Heads { get; init; }
+
+    /// <summary>CoinFlippedEvent: whether the player won the flip.</summary>
+    public bool? Won { get; init; }
+
+    /// <summary>VoteCastEvent: the player or object voted for, null for a word or a secret vote.</summary>
+    public string? TargetId { get; init; }
+
+    /// <summary>VoteCastEvent: the word voted for, null for a player, an object or a secret vote.</summary>
+    public string? Label { get; init; }
 }
 
 /// <summary>Terminal result in seat identifiers.</summary>

@@ -640,7 +640,36 @@ impl FlowHost for World {
     }
 
     fn record_trial(&mut self, occurrence: crate::triggers::TriggerEvent) -> Result<(), Interrupt> {
+        self.publish_chance(&occurrence);
         self.detect_events(&[occurrence])
+    }
+
+    fn record_vote(
+        &mut self,
+        voter: PlayerId,
+        vote: &VoteChoice,
+        known_to: Option<std::collections::BTreeSet<PlayerId>>,
+    ) {
+        use crate::view::Holder;
+        // What every player may know is public, for a spectator too.
+        let seats = self.game.turn_order();
+        let known_to = known_to.filter(|known| {
+            seats
+                .iter()
+                .any(|&p| !self.eliminated(p) && !known.contains(&p))
+        });
+        let (target, label) = match vote {
+            VoteChoice::Player(p) => (Some(Holder::Player(*p)), None),
+            VoteChoice::Object(id) => (Some(Holder::Object(*id)), None),
+            VoteChoice::Mode(name) => (None, Some(name.clone())),
+            VoteChoice::YesNo(b) => (None, Some(if *b { "yes" } else { "no" }.to_owned())),
+        };
+        self.publish(crate::view::OmniscientEvent::VoteCast {
+            player: voter,
+            target,
+            label,
+            known_to,
+        });
     }
 
     fn departures(

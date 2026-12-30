@@ -483,6 +483,42 @@ pub fn model(o: &EvOracle, ev: &OmniscientEvent) -> EngineDomainEvent {
                 },
             }
         }
+        OmniscientEvent::DieRolled {
+            player,
+            sides,
+            natural,
+            result,
+        } => EngineDomainEvent::DieRolled {
+            player_id: pstr(*player),
+            sides: *sides,
+            natural: *natural,
+            result: *result,
+        },
+        OmniscientEvent::CoinFlipped { player, heads, won } => EngineDomainEvent::CoinFlipped {
+            player_id: pstr(*player),
+            heads: *heads,
+            won: *won,
+        },
+        OmniscientEvent::VoteCast {
+            player,
+            target,
+            label,
+            known_to,
+        } => {
+            let told = match (known_to, o.player()) {
+                (None, _) => true,
+                (Some(known), Some(p)) => known.contains(&p),
+                (Some(_), None) => false,
+            };
+            EngineDomainEvent::VoteCast {
+                player_id: pstr(*player),
+                target_id: match target {
+                    Some(h) if told => holder_view(o, h).id,
+                    _ => None,
+                },
+                label: if told { label.clone() } else { None },
+            }
+        }
         #[cfg(any(debug_assertions, feature = "rules-trace"))]
         OmniscientEvent::RulesTrace(t) => EngineDomainEvent::RulesTrace {
             layer_order: t
@@ -541,6 +577,9 @@ pub fn wire_type(ev: &OmniscientEvent) -> &'static str {
         OmniscientEvent::EngineFault { .. } => "EngineFaultEvent",
         OmniscientEvent::CardsDrawn { .. } => "CardsDrawnEvent",
         OmniscientEvent::LookedAtCards { .. } => "LookedAtCardsEvent",
+        OmniscientEvent::DieRolled { .. } => "DieRolledEvent",
+        OmniscientEvent::CoinFlipped { .. } => "CoinFlippedEvent",
+        OmniscientEvent::VoteCast { .. } => "VoteCastEvent",
         #[cfg(any(debug_assertions, feature = "rules-trace"))]
         OmniscientEvent::RulesTrace(_) => "RulesTraceEvent",
     }
@@ -577,6 +616,9 @@ pub fn out_type(ev: &EngineDomainEvent) -> &'static str {
         EngineDomainEvent::EngineFault { .. } => "EngineFaultEvent",
         EngineDomainEvent::CardsDrawn { .. } => "CardsDrawnEvent",
         EngineDomainEvent::LookedAtCards { .. } => "LookedAtCardsEvent",
+        EngineDomainEvent::DieRolled { .. } => "DieRolledEvent",
+        EngineDomainEvent::CoinFlipped { .. } => "CoinFlippedEvent",
+        EngineDomainEvent::VoteCast { .. } => "VoteCastEvent",
         #[cfg(any(debug_assertions, feature = "rules-trace"))]
         EngineDomainEvent::RulesTrace { .. } => "RulesTraceEvent",
     }
