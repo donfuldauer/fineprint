@@ -875,7 +875,9 @@ impl Targets {
                     Some(amount) => {
                         let selection = super::selection::live_filter(
                             parts.next()?.as_str(),
-                            amount.as_str() == "another " || amount.as_str().ends_with("other "),
+                            amount.as_str() == "another "
+                                || amount.as_str().ends_with("other ")
+                                || source.contains(" other than ~"),
                         )?;
                         count = match amount.as_rule() {
                             Rule::sacrifice_subset if !by_player => {

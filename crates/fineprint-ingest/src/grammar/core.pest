@@ -51,8 +51,10 @@ counter_additive = { " plus an additional " ~ mana ~ multiplier }
 counter_paid = { (". if they do, " | ". if that player does, ") ~ consequence }
 counter_redirect = { ". if that spell is countered this way, " ~ counter_destination ~ (" instead of putting it into its owner's graveyard" | " instead of into that player's graveyard" | " instead of into its owner's graveyard") }
 counter_destination = { "exile it" | "put it on top of its owner's library" | "put it on the bottom of its owner's library" | "put it into its owner's hand" }
-sacrifice_effect = { (player ~ " sacrifices " | "sacrifice ") ~ ("~" | event_object | (sacrifice_subset | article | sacrifice_all | number ~ " ") ~ filtered_group ~ (" of their choice" | " of your choice")?) }
+sacrifice_effect = { (player ~ " sacrifices " | "sacrifice ") ~ ("~" | event_object | (sacrifice_subset | article | sacrifice_all | number ~ " ") ~ filtered_group ~ sacrifice_but_source? ~ (" of their choice" | " of your choice")?) }
 sacrifice_all = { "all " }
+// The source itself is left out of the choice.
+sacrifice_but_source = { " other than ~" }
 sacrifice_subset = { ("any number of " | "up to " ~ number ~ " ") ~ "other "? }
 empty_yard = { "exile " ~ ("all " ~ (spell_kind ~ " ")? ~ "cards " ~ ("in " | "from "))? ~ yard_owner }
 yard_owner = { "all graveyards" | "your graveyard" | player ~ "'s graveyard" | "all opponents' graveyards" }
