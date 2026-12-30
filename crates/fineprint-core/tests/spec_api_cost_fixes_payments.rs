@@ -25,7 +25,7 @@ const LAW: &str = "test.law";
 
 /// "You gain 1 life" for `cost`.
 fn spell(cost: &str, extra: Vec<Value>) -> CardDefinitionDSL {
-    let mut abilities = vec![json!({"kind": "SPELL", "abilityId": "s", "script": [gain(1)]})];
+    let mut abilities = vec![json!({"kind": "SPELL", "abilityId": "s", "effect": [gain(1)]})];
     abilities.extend(extra);
     card(SPELL, "Sorcery", &[], cost, json!(abilities))
 }

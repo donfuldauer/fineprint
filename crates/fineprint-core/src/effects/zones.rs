@@ -643,7 +643,45 @@ fn move_objects<H: EffectHost>(
     );
     let seen = seen_picks(host, ctx, spec, &ids)?;
     transfer(host, choices, ids, request, reveal)?;
-    keep_seen_picks(host, &seen)
+    keep_seen_picks(host, &seen)?;
+    // Everybody sees whether a single card goes on top or on the bottom.
+    if let [(card, players)] = &seen[..]
+        && to == ZoneKind::Library
+    {
+        keep_seen_place(host, *card, request.position, players)?;
+    }
+    Ok(())
+}
+
+/// The players who know `card`, which was put into a library at this position, know its place.
+fn keep_seen_place<H: EffectHost>(
+    host: &mut H,
+    card: CardId,
+    at: Position,
+    players: &[PlayerId],
+) -> Result<(), Interrupt> {
+    let zones = host.zones().clone();
+    let object = zones.object_of_card(card).and_then(|id| zones.object(id));
+    let Some((object, ZoneId::Library(owner))) = object.map(|o| (o, o.zone)) else {
+        return Ok(());
+    };
+    let library = zones.contents(object.zone);
+    let last = library.len().saturating_sub(1);
+    let index = match at {
+        Position::Top => 0,
+        Position::Bottom => last,
+        Position::Index(n) => n.min(last),
+    };
+    // Something else can have happened to it instead.
+    if library.get(index) != Some(&object.id) {
+        return Ok(());
+    }
+    for &player in players {
+        host.knowledge_mut()
+            .set_position_known(&zones, player, owner, index, object.id)
+            .map_err(knowledge_err)?;
+    }
+    Ok(())
 }
 
 /// The cards among `ids` whose pick `spec` shows to some players, with those of these players who

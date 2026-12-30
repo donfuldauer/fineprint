@@ -122,7 +122,7 @@ fn req_dsl_014_granted_aura_swap_exchanges_both_cards() {
     let gear = card(
         GEAR,
         "Artifact",
-        &["Gear"],
+        &["Clue"],
         "{0}",
         json!([{"kind": "STATIC", "abilityId": "s", "effects": [grant]}]),
     );
@@ -131,7 +131,7 @@ fn req_dsl_014_granted_aura_swap_exchanges_both_cards() {
         plain.clone(),
         plain,
         vec![gear],
-        vec![deploy("gear", "Gear")],
+        vec![deploy("gear", "Clue")],
     );
     g.press("gear", &["PLAYER_1", "PLAYER_1"]);
     let id = g.id(WORN);

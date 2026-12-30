@@ -139,7 +139,10 @@ impl RestartHost for World {
         let viewers = self.play.viewers.take();
         let mut deals = std::mem::take(&mut self.play.deals);
         deals.restarted = true;
+        // The run goes on, and its next question records this world.
+        let unfinished = self.play.unfinished.take();
         self.play = Play {
+            unfinished,
             nested_departures: departures,
             viewers,
             restarts: self.play.restarts.saturating_add(1),

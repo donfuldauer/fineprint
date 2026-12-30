@@ -59,7 +59,7 @@ fn req_ing_007_008_010a_functions_in_belongs_to_the_face() {
     let stack = ("STACK", Some("BATTLEFIELD"));
     let rows = [
         (L::DfcNonmodal, back, artifacts, field),
-        (L::DfcToken, back, artifacts, field),
+        (L::DfcToken, back, artifacts, ("BATTLEFIELD", None)),
         (L::Flip, [F::Main, F::Flipped], creatures, field),
         (L::Meld, [F::Main, F::MeldResult], creatures, field),
         (L::Room, halves, ["Enchantment"; 2], ("BATTLEFIELD", None)),
@@ -85,6 +85,11 @@ fn req_ing_007_008_010a_functions_in_belongs_to_the_face() {
                 );
             }
         },
+    );
+    // CR 111.7. A token has no place in any other zone, whatever its face.
+    refused(
+        &two_faced(L::DfcToken, back, artifacts, "GRAVEYARD"),
+        &["invalid placement"],
     );
 }
 

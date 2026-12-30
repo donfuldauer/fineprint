@@ -335,14 +335,20 @@ fn req_core_005_a_cancelled_cast_is_not_seen_by_a_kept_mana_ability() {
         for (instead, moves) in [(gained, false), (moved, true)] {
             let what = format!("from {zone}, moves: {moves}");
             let (mut t, spell) = payment(zone, &instead);
-            let life = t.view()["players"][0]["life"].clone();
-            let left: Vec<String> = pile(&t, zone);
-            let made = mana_left(&t);
-            assert!(made > 2, "{what}: control: it made mana");
+            // During the payment the view still shows the match as it was before the cast.
+            let mut left = pile(&t, zone);
+            left.retain(|id| id != SPELL);
+            let seen = i64::try_from(left.len()).unwrap();
+            let life = if moves { 20 } else { 20 + seen };
+            if moves {
+                left.retain(|id| id != OTHER);
+            }
+            assert_eq!(mana_left(&t), 2, "{what}");
             submit(&mut t, R::CancelAndRollback);
             assert!(has_priority(&t), "{what}");
             assert_eq!(t.view()["players"][0]["life"], life, "{what}: life");
-            assert_eq!(mana_left(&t), made, "{what}: the mana stays too");
+            // One for the top card of each library.
+            assert_eq!(mana_left(&t), 4, "{what}: the mana stays too");
 
             let name = match zone {
                 "HAND" => "hands",

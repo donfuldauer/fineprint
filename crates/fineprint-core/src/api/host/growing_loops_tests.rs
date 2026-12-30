@@ -771,15 +771,15 @@ fn req_loop_001_a_trigger_that_spares_a_siege_is_no_draw() {
     });
 }
 
-/// REQ-LOOP-001; CR 104.4b, 704.5s, 715.2d: a Saga with its final number of lore counters stays
-/// while its chapter ability hasn't left the stack. Another ability with the id of the chapter
-/// ability counts as one; here the chapter ability is printed after it, or granted.
+/// REQ-LOOP-001, REQ-SBA-001; CR 104.4b, 704.5s, 715.2d: only a chapter ability of a Saga that
+/// hasn't left the stack keeps it. Another trigger with the same ability id doesn't, so it never
+/// gets a chance to end the chain. Here the chapter ability is printed after it, or granted.
 #[test]
-fn req_loop_001_a_trigger_that_spares_a_saga_is_no_draw() {
+fn req_loop_001_a_trigger_with_the_id_of_a_chapter_does_not_spare_a_saga() {
     let chapter = json!({"kind":"TRIGGERED","abilityId":"end","trigger":{"mode":"EVENT","event":{
         "kind":"COUNTERS_PUT","subject":me(),"filters":{"chapter":1}}},"effect":[gain(1)]});
-    assert_spared(&[From::Printed, From::Granted], |from, n| {
-        let mut all = vec![stay(gain(1), json!({})), leaves_at("end", n)];
+    for from in [From::Printed, From::Granted] {
+        let mut all = vec![stay(gain(1), json!({})), leaves_at("end", 23)];
         if let From::Printed = from {
             all.push(chapter.clone());
         }
@@ -789,8 +789,12 @@ fn req_loop_001_a_trigger_that_spares_a_saga_is_no_draw() {
         }
         counters(&mut w, id, "lore", 1);
         w.play.waiting.clear();
-        w
-    });
+        let (over, w) = end(w);
+        assert_eq!(over, End::Pause, "{from:?}");
+        assert!(w.play.stack.is_empty(), "{from:?}");
+        assert!(life(&w, P1) > 23, "{from:?}: the trigger only waits");
+        assert!(w.zones.contents(ZoneId::Battlefield).contains(&id));
+    }
 }
 
 /// REQ-LOOP-001; CR 104.4b, 704.5s, 704.5v, 704.5w: battles with defense and Sagas that aren't

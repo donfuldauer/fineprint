@@ -1832,6 +1832,31 @@ mod fork;
 pub use fork::ForkOptions;
 
 impl RulesEngine {
+    /// Whether this registered definition is a dungeon (CR 309.2).
+    pub(crate) fn is_dungeon(&self, id: &str) -> bool {
+        let def = self.cards.get(id);
+        def.is_some_and(|def| World::dungeon_data(def).is_some())
+    }
+
+    /// Creates the match that was created last once more, under the same id, as if the
+    /// definitions `late` weren't registered yet.
+    pub(crate) fn open_again(
+        &mut self,
+        config: MatchConfig,
+        seed: u64,
+        late: &std::collections::BTreeSet<&str>,
+    ) -> Result<MatchSessionId, ApiError> {
+        self.sessions.remove(&MatchSessionId(self.last_session));
+        self.last_session = self.last_session.saturating_sub(1);
+        let held: Vec<_> = late
+            .iter()
+            .filter_map(|&id| self.cards.remove_entry(id))
+            .collect();
+        let made = self.create_match(config, seed);
+        self.cards.extend(held);
+        made
+    }
+
     /// A rejected sandbox command can permanently mark a session without
     /// adding an action. Restore only that flag at the recorded boundary.
     pub(crate) fn replay_sandbox_latch(&mut self, id: MatchSessionId) -> Result<(), ReplayError> {

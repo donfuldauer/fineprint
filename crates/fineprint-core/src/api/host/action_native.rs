@@ -92,6 +92,8 @@ impl World {
             self.memories
                 .get_mut_or_default(source)
                 .set_choice(key, stored(word));
+            // CR 607.2d. The linked static abilities read the choice as they are compiled.
+            self.refresh_statics(&[source])?;
         }
         Ok(())
     }

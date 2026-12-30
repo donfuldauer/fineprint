@@ -555,7 +555,7 @@ fn req_api_002_play_leaves_out_what_registration_refuses() {
         ability
     };
     let mut life = mana(
-        json!([cost_of_life(), cost_of_life()]),
+        json!([cost_of_life(), {"cost":"WATERBEND","mana":"{1}"}]),
         json!([native("native.mana.add", 1)]),
     );
     life["abilityId"] = json!("life");
@@ -640,8 +640,9 @@ fn req_ing_008_play_leaves_out_an_ability_with_an_unsupported_mode() {
 #[test]
 fn req_ing_008_the_first_cost_that_cannot_be_paid_is_named() {
     has(
-        &paid_mana(json!([cost_of_life(), mill(), {"cost":"PAY_MANA","mana":"{X}"}])),
-        "cost MILL",
+        &paid_mana(json!([cost_of_life(), {"cost":"WATERBEND","mana":"{1}"},
+            {"cost":"PAY_MANA","mana":"{X}"}])),
+        "cost WATERBEND",
     );
 }
 

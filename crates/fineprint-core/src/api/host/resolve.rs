@@ -387,7 +387,7 @@ impl World {
         self.script_with(req, self.awaken_instance(req, None).as_deref())
     }
     /// The script of `req`. Of several awaken abilities only `awaken` applies (CR 118.9a).
-    fn script_with(&self, req: &CastRequest, awaken: Option<&str>) -> Script {
+    pub(super) fn script_with(&self, req: &CastRequest, awaken: Option<&str>) -> Script {
         if face_down_cast(req).is_some() {
             return Script::default();
         }
@@ -1380,12 +1380,6 @@ impl World {
             .cloned()
             .or_else(|| self.awaken_instance(req, proposal.costs.alternative));
         let script = self.script_with(req, awaken.as_deref());
-        let ability = match &req.kind {
-            CastKind::Ability { ability_id } => Some(ability_id.as_str()),
-            CastKind::Spell { .. } => None,
-        };
-        let modes = super::announced::mode_ids(script.modes.as_ref(), &proposal.modes);
-        self.note_announcement(id, ability, modes);
         let mut script = script.select(&proposal.modes);
         if let CastKind::Spell { cast_mode, .. } = &req.kind
             && matches!(cast_mode.as_str(), "OVERLOAD" | "BESTOW" | "CLEAVE")

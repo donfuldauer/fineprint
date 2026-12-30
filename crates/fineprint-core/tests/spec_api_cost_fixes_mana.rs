@@ -575,7 +575,8 @@ fn req_cast_001_a_land_that_pays_life_and_itself_is_offered_at_priority() {
     let mut g = Game::new(vec![land.seal().unwrap()]);
     let id = g.spawn(DEVICE);
     assert!(g.offered(id, "go"));
-    g.pay(id);
+    g.begin(id);
+    g.settle();
     // The ability gains the life back.
     assert_eq!((g.life(), g.count("graveyards", DEVICE)), (20, 1));
 }

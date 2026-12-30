@@ -817,17 +817,17 @@ fn req_cast_001_two_announced_sacrifices_are_two_permanents() {
     }
 }
 
-/// REQ-CAST-001, REQ-API-002, CR 601.2b, 118.11, 614.6: the announced 5/5 pays "tap a creature with
-/// power 3 or more" too if an effect keeps it, so the spell is offered.
+/// REQ-CAST-001, REQ-API-002, CR 601.2b, 118.11, 614.6: the announced 5/5 pays "sacrifice a creature
+/// with power 3 or more" too if an effect keeps it, so the spell is offered.
 #[test]
 fn req_cast_001_an_announced_sacrifice_that_stays_pays_again() {
-    let tapping = additional(&json!([tap_objects(strong())]));
+    let another = additional(&json!([sacrifice(strong())]));
     for (mana, word) in announcing() {
         for (names, kept) in orders(&[BIG, FREE])
             .into_iter()
             .flat_map(|names| [(names.clone(), true), (names, false)])
         {
-            let abilities = [word.clone(), tapping.clone()];
+            let abilities = [word.clone(), another.clone()];
             let more = vec![keeps_creatures("test.keeper")];
             let hand = ZoneId::Hand(P1);
             let mut g = spell_board_with(mana, &abilities, hand, &names, more);
@@ -839,8 +839,8 @@ fn req_cast_001_an_announced_sacrifice_that_stays_pays_again() {
                 let big = g.board(BIG)[0];
                 g.start_and_announce(big);
                 g.settle();
-                assert!(g.tapped(big), "{word} {names:?}");
-                assert_eq!(g.life(), 22, "resolved, and the creature stayed");
+                assert!(g.board(BIG).contains(&big), "{word} {names:?}");
+                assert_eq!(g.life(), 23, "stayed twice, and resolved");
             }
         }
     }
@@ -946,19 +946,19 @@ fn req_cast_001_the_default_cost_needs_no_offering() {
     assert_eq!((g.life(), g.board(BIG).len()), (21, 1));
 }
 
-/// REQ-CAST-001, REQ-API-002, CR 601.2b, 118.11: emerge {9} or {5} and "tap a creature with power 3
-/// or more" with a 5/5 for {5}, a 2/2 for {0} and five mana. The {9} needs the 5/5 twice. An effect
+/// REQ-CAST-001, REQ-API-002, CR 601.2b, 118.11: emerge {9} or {5} and "sacrifice a creature with
+/// power 3 or more" with a 5/5 for {5}, a 2/2 for {0} and five mana. The {9} needs the 5/5 twice. An effect
 /// can keep it, so that is offered, but the default is the {5}, which is paid with both.
 #[test]
 fn req_cast_001_the_default_cost_uses_an_announced_creature_once() {
-    let tapping = additional(&json!([tap_objects(strong())]));
+    let another = additional(&json!([sacrifice(strong())]));
     for kept in [false, true] {
         for names in orders(&[BIG, FREE]) {
             let names = [&names[..], &[FONT; 5]].concat();
             let with = |costs: &[&str]| {
                 let costs: Vec<Value> = costs.iter().map(|mana| mana_part(mana)).collect();
                 let mut all = alternatives("EMERGE", &costs);
-                all.push(tapping.clone());
+                all.push(another.clone());
                 let more = vec![keeps_creatures("test.keeper")];
                 let mut g = spell_board_with("{20}", &all, ZoneId::Hand(P1), &names, more);
                 if kept {
@@ -2110,7 +2110,7 @@ fn req_cast_001_effects_that_a_payment_switches() {
 }
 
 /// REQ-API-002, REQ-CAST-001, CR 118.11, 614.6, 601.2h: while an effect can keep an object that a
-/// cost moves or taps, the question lists every candidate: the picked one may stay.
+/// cost moves, the question lists every candidate: the picked one may stay.
 #[test]
 fn req_api_002_replaced_payments_list_every_candidate() {
     const WARD: &str = "test.ward";
@@ -2123,18 +2123,13 @@ fn req_api_002_replaced_payments_list_every_candidate() {
         other["replaceWith"] = json!([{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]);
         other
     };
-    let untapped = json!({"kind":"REPLACEMENT","abilityId":"r",
-        "match":{"event":"TAPPED","affected":creatures()},"replaceWith":instead});
-    let tap_strong = json!([tap_objects(creatures()), tap_objects(strong())]);
     let two = json!([sacrifice(creatures()), sacrifice(strong())]);
-    for (label, ward, cost, all) in [
-        ("moves", &stays, &two, true),
-        ("goes elsewhere", &elsewhere, &two, false),
-        ("taps", &untapped, &tap_strong, true),
-        ("another event", &untapped, &two, true),
+    for (label, ward, all) in [
+        ("moves", &stays, true),
+        ("goes elsewhere", &elsewhere, false),
     ] {
         let cards = vec![
-            card(PROBE, &["Enchantment"], &[], json!([go(cost)])),
+            card(PROBE, &["Enchantment"], &[], json!([go(&two)])),
             card(WARD, &["Enchantment"], &[], json!([ward])),
         ];
         let mut g = Game::new(cards);

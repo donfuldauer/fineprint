@@ -57,13 +57,13 @@ fn req_dsl_013_untap_step_obeys_the_rules_in_force() {
             vec![
                 creature(PLAIN, "Fox", json!([])),
                 creature(HELD, "Bear", json!([])),
-                creature(LAZY, "Owl", lazy.clone()),
+                creature(LAZY, "Bird", lazy.clone()),
                 law(&held()),
             ],
             vec![
                 put("fox", "Fox"),
                 put("bear", "Bear"),
-                put("owl", "Owl"),
+                put("owl", "Bird"),
                 put("law", "Shrine"),
                 button("tap", &[], json!([tap])),
                 button("hold", &[], json!([lasting("PERMANENT", json!([held()]))])),
@@ -134,7 +134,7 @@ fn req_dsl_013_untap_rule_names_players() {
 fn attacked(rule: &Value) -> (bool, i64) {
     let haste = json!([{"kind": "KEYWORD", "abilityId": "h", "keyword": "HASTE"}]);
     let mut fish = creature(FISH, "Fish", haste);
-    fish.faces[0].toughness = serde_json::from_value(json!(5)).unwrap();
+    fish.faces[0].toughness = serde_json::from_value(lit(5)).unwrap();
     let mut g = Game::new(
         2,
         vec![

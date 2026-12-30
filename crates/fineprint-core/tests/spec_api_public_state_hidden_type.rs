@@ -114,7 +114,7 @@ fn req_ing_008_members_that_an_entry_choice_ignores_are_refused() {
     for bad in [
         json!({"chooser": foes()}),
         json!({"min": lit(2), "max": lit(2)}),
-        json!({"upTo": true}),
+        json!({"upTo": true, "max": lit(1)}),
         json!({"random": true}),
     ] {
         let (_, faults) = register(&[chooser(&bad)]);

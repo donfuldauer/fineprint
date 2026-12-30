@@ -8,9 +8,11 @@
 #[path = "spec_api_casting_leads_support.rs"]
 mod support;
 
+use fineprint_core::api::{ForkOptions, IRulesEngine, UnknownCardPrior};
 use fineprint_core::view::Viewer;
 use fineprint_dsl::card::CardDefinitionDSL;
 use serde_json::json;
+use std::collections::BTreeMap;
 use support::*;
 
 const LOOK: &str = "test.look_law";
@@ -83,10 +85,29 @@ fn req_zone_001_each_card_of_a_double_draw_is_seen_on_top() {
             submit(&mut t, answer);
         }
         let none = [false; 2];
-        // Player 1 holds the first card when the second is offered.
-        let wanted = [[seen, none, none], [[true, false], seen, none]];
-        assert_eq!(shown, wanted, "{law:?}");
-        assert_eq!((t.count("hand", TOP), t.count("hand", NEXT)), (1, 1));
+        // While a question of a resolution is open, the match shows the state before it.
+        assert_eq!(shown, [[seen, none, none]; 2], "{law:?}");
+        assert_eq!((t.count("hands", TOP), t.count("hands", NEXT)), (1, 1));
         assert_eq!(both_see(&t, LAST), seen, "{law:?}: the new top card");
+        // The second card came to the top between the draws, so whoever sees the top card knows it
+        // in the hand: in every fork for them it is there, and otherwise only by chance.
+        let deck: BTreeMap<_, _> = [(FILLER, 60), (TOP, 1), (NEXT, 1), (LAST, 1)]
+            .map(|(id, n)| (id.to_owned(), n))
+            .into();
+        let mut known = |id: &str| {
+            (0..8).all(|salt| {
+                let options = ForkOptions {
+                    determinize_for: Some(P2),
+                    fork_salt: Some(salt),
+                    unknown_card_prior: UnknownCardPrior {
+                        lists: [(P1, deck.clone())].into(),
+                    },
+                };
+                let fork = t.engine.fork_match(t.session, options).expect("a fork");
+                let view = t.engine.get_player_view(fork, Viewer::Player(P1)).unwrap();
+                json!(view)["zones"]["hands"].to_string().contains(id)
+            })
+        };
+        assert_eq!([TOP, NEXT].map(&mut known), [seen[1]; 2], "{law:?}");
     }
 }

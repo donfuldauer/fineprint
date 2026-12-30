@@ -14,6 +14,7 @@ use super::types::{
     DriftEntry, DriftReport, ReplayAction, ReplayError, ReplayLoadResult, ReplayLog, format_hash,
 };
 use crate::api::{IRulesEngine, MatchConfig, MatchSessionId, PlayerAction, RulesEngine};
+use crate::sandbox::{SandboxCommand, SandboxRequest};
 
 /// Loads `log` on `engine` with the card `database` (SRS 13.2 `loadReplayLog`, REQ-API-005).
 ///
@@ -104,9 +105,7 @@ pub(crate) fn stage_replay(
         decks: log.decks.clone(),
         starting_player: log.starting_player,
     };
-    let session = engine
-        .create_match(config, log.seed)
-        .map_err(ReplayError::Api)?;
+    let session = open(engine, log, config)?;
     if log.sandbox_latch_at == Some(0) {
         engine.replay_sandbox_latch(session)?;
     }
@@ -292,6 +291,51 @@ fn checkpoint<E: IRulesEngine + ?Sized>(
         }
     }
     Ok(actual)
+}
+
+/// Creates the match of `log`. A match has every dungeon that is registered when it begins, and the
+/// log doesn't say which of those that a sandbox command names came later. The first state tells.
+fn open(
+    engine: &mut RulesEngine,
+    log: &ReplayLog,
+    config: MatchConfig,
+) -> Result<MatchSessionId, ReplayError> {
+    /// More late dungeons than anyone spawns: each doubles the number of openings to try.
+    const MOST: usize = 6;
+    let first = engine
+        .create_match(config.clone(), log.seed)
+        .map_err(ReplayError::Api)?;
+    if checkpoint(engine, first, log, 0).is_ok() {
+        return Ok(first);
+    }
+    let mut spawned = BTreeSet::new();
+    for action in &log.actions {
+        if let ReplayAction::Sandbox { request } = action
+            && let Ok(request) = serde_json::from_str::<SandboxRequest>(request)
+            && let SandboxCommand::SpawnCard { card_def_id, .. } = request.command
+            && engine.is_dungeon(&card_def_id)
+        {
+            spawned.insert(card_def_id);
+        }
+    }
+    let spawned: Vec<String> = spawned.into_iter().take(MOST).collect();
+    for left_out in 1..1_u32 << spawned.len() {
+        let late: BTreeSet<&str> = (0..)
+            .zip(&spawned)
+            .filter(|(i, _)| left_out >> i & 1 == 1)
+            .map(|(_, id)| id.as_str())
+            .collect();
+        let session = engine
+            .open_again(config.clone(), log.seed, &late)
+            .map_err(ReplayError::Api)?;
+        if checkpoint(engine, session, log, 0).is_ok() {
+            return Ok(session);
+        }
+    }
+    // The caller reports how it differs.
+    engine
+        .open_again(config, log.seed, &BTreeSet::new())
+        .map_err(ReplayError::Api)
 }
 
 /// Whether `kept` is `def` as the engine keeps it after its registration trial failed: the same

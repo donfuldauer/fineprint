@@ -545,9 +545,9 @@ fn req_ing_008_control_valid_type_lines() {
 
 /// REQ-ING-008, REQ-DSL-014: the phrase of every keyword macro without parameters.
 ///
-/// The one exception is "read ahead" on a resolving spell: the trial creates the token, and
-/// refuses one that has this keyword and no chapter ability. That predates issue #433 and is not
-/// about parameters. Where the trial creates no token, the phrase is accepted.
+/// The one exception is "read ahead": the trials of spells and of activated and triggered abilities
+/// create the token, and refuse one that has this keyword and no chapter ability. That predates
+/// issue #433 and is not about parameters. Where no trial creates the token, the phrase is accepted.
 #[test]
 fn req_ing_008_dsl_014_control_parameterless_keyword_phrases() {
     const EXCEPTION: &str = "read ahead";
@@ -564,24 +564,25 @@ fn req_ing_008_dsl_014_control_parameterless_keyword_phrases() {
         for (place, shape) in PLACES {
             total += 1;
             let d = holder(shape(phrased(phrase)));
-            let result = if phrase == EXCEPTION && place == "spell" {
-                guarded(|| {
-                    let (engine, _) = register(&[d]);
-                    let (status, faults) = support_of(&engine);
-                    let expected = status == SupportStatus::Unsupported
-                        && faults.iter().any(|f| f.contains("missing chapter"))
-                        && !faults
-                            .iter()
-                            .any(|f| f.to_lowercase().contains("parameter"));
-                    if expected {
-                        Ok(())
-                    } else {
-                        Err(format!("{status:?} {faults:?}"))
-                    }
-                })
-            } else {
-                is_accepted(d)
-            };
+            let result =
+                if phrase == EXCEPTION && ["spell", "activated", "triggered"].contains(&place) {
+                    guarded(|| {
+                        let (engine, _) = register(&[d]);
+                        let (status, faults) = support_of(&engine);
+                        let expected = status == SupportStatus::Unsupported
+                            && faults.iter().any(|f| f.contains("missing chapter"))
+                            && !faults
+                                .iter()
+                                .any(|f| f.to_lowercase().contains("parameter"));
+                        if expected {
+                            Ok(())
+                        } else {
+                            Err(format!("{status:?} {faults:?}"))
+                        }
+                    })
+                } else {
+                    is_accepted(d)
+                };
             if let Err(e) = result {
                 failures.push(format!("{phrase:?}, {place}: {e}"));
             }

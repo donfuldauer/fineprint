@@ -369,10 +369,11 @@ fn with(mut v: Value, more: Value) -> Value {
     }
     v
 }
-/// Each instruction as the middle of an enters trigger, broken in every way.
-fn sweep_instructions(all: &[Value], least: usize) {
+/// Each instruction as the middle of an enters trigger, broken in every way. Registration refuses
+/// some of the variants that would report a fault, or all of them: `reported` is whether any is left.
+fn sweep_instructions(all: &[Value], least: usize, reported: bool) {
     let faulty = sweep_with("Artifact", all, 1, |i| json!([between(i)]), least);
-    assert!(faulty > 0, "no case reported a fault");
+    assert_eq!(faulty > 0, reported, "{faulty} cases reported a fault");
 }
 
 #[test]
@@ -400,7 +401,7 @@ fn req_ing_008_life_damage_and_counters_never_stall() {
         json!({"op": "INCREASE_SPEED", "player": you(), "amount": lit(1)}),
         json!({"op": "SET_DESIGNATION", "kind": "citysBlessing", "value": true, "to": you()}),
     ];
-    sweep_instructions(&seeds, 60);
+    sweep_instructions(&seeds, 60, true);
 }
 
 #[test]
@@ -419,7 +420,7 @@ fn req_ing_008_tokens_never_stall() {
         json!({"op": "EMPOWER_ALLY", "n": lit(1)}),
         json!({"op": "BLIGHT", "n": lit(1)}),
     ];
-    sweep_instructions(&seeds, 25);
+    sweep_instructions(&seeds, 25, true);
 }
 
 #[test]
@@ -449,7 +450,7 @@ fn req_ing_008_cards_and_zones_never_stall() {
         on("EXPLORE"),
         on("CONNIVE"),
     ];
-    sweep_instructions(&seeds, 100);
+    sweep_instructions(&seeds, 100, false);
 }
 
 #[test]
@@ -474,7 +475,7 @@ fn req_ing_008_permanents_never_stall() {
             "unless": [{"cost": "PAY_LIFE", "amount": lit(1)}]}),
         json!({"op": "COPY_SPELL_OR_ABILITY", "objects": {"zones": ["STACK"]}}),
     ];
-    sweep_instructions(&seeds, 28);
+    sweep_instructions(&seeds, 28, false);
 }
 
 #[test]
@@ -503,7 +504,7 @@ fn req_ing_008_flow_never_stalls() {
         json!({"op": "CREATE_DELAYED_TRIGGER", "oneShot": true, "effect": [gain(1)],
             "trigger": {"mode": "PHASE_STEP", "step": "END", "whose": you()}}),
     ];
-    sweep_instructions(&seeds, 70);
+    sweep_instructions(&seeds, 70, true);
 }
 
 #[test]
@@ -536,7 +537,7 @@ fn req_ing_008_continuous_effects_never_stall() {
         ),
     ]
     .map(|(layer, m)| change(layer, creatures_there(), m));
-    sweep_instructions(&seeds, 40);
+    sweep_instructions(&seeds, 40, true);
 }
 
 // ---------------------------------------------------------------------------------------------

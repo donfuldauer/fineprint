@@ -3792,6 +3792,17 @@ impl World {
         id: ObjectId,
         plan: Entry,
     ) -> Result<Vec<(String, i64)>, Interrupt> {
+        let combined = |face: &fineprint_dsl::card::CardFaceDSL| {
+            face.face_kind == fineprint_dsl::card::FaceKind::MeldResult
+        };
+        if let Some((_, partner)) = self.play.melding
+            && self
+                .own_definition(id)
+                .is_some_and(|d| d.faces.iter().any(combined))
+        {
+            // CR 614.12, 701.42a. It enters with its combined face up, which gives its counters.
+            self.unite(id, partner)?;
+        }
         if plan.transformed {
             // CR 701.27h. It enters with its back face up; it does not transform.
             self.permanents

@@ -292,6 +292,10 @@ pub(crate) struct Play {
     /// The sideboard cards that no effect brought into the game yet, by definition id (CR
     /// 400.11a). Supplementary cards are not among them, see `outside`.
     pub(in crate::api) lessons: BTreeMap<PlayerId, Vec<String>>,
+    /// The cards that were brought into the game without being shown, their owner, and the
+    /// definitions that the owner could have chosen instead: what a player who knows the deck
+    /// lists can tell about them (REQ-API-004).
+    pub(in crate::api) brought: BTreeMap<CardId, (PlayerId, BTreeSet<String>)>,
     pub(crate) sticker_sheets: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) chosen_sheets: BTreeMap<PlayerId, Vec<String>>,
     pub(super) stickers: BTreeMap<(PlayerId, u32), super::stickers::Placement>,
@@ -449,7 +453,7 @@ pub(crate) struct Play {
     pub(super) links: super::keyword_links::KeywordLinks,
 }
 
-crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, attack_history, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, paying_on_resolution, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, attack_history, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, paying_on_resolution, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -679,6 +683,10 @@ impl Play {
         if !self.lessons.is_empty() {
             out.extend_from_slice(b"outside-lessons");
             self.lessons.encode_canonical(out);
+        }
+        if !self.brought.is_empty() {
+            out.extend_from_slice(b"outside-brought");
+            self.brought.encode_canonical(out);
         }
         if !self.stickers.is_empty() {
             out.extend_from_slice(b"sticker-placements");
@@ -3154,6 +3162,8 @@ impl World {
                 .targets
                 .clone_from(&proposal.targets);
         }
+        txn.state_mut()
+            .note_announcement(req, stack_object, &proposal);
         // Only the announced spell on the stack may use this permission.
         // Restore the previous scope before committing or reversing.
         txn.state_mut().play.spending = Some((stack_object, spend_as));

@@ -156,9 +156,9 @@ fn req_turn_003_a_player_skips_every_extra_turn() {
     let order = |t: &mut Table| {
         press(t, "theirs", &[]);
         press(t, "mine", &[]);
-        (turns(t, 4), lives(t)[0])
+        (turns(t, 4), lives(t)[1])
     };
-    let before = lives(&t)[0];
+    let before = lives(&t)[1];
     let without = within(&mut t, free, order);
     assert_eq!(
         without,

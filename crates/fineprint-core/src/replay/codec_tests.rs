@@ -284,8 +284,13 @@ fn req_api_005_wire_layout() {
     );
     let n = t["actions"].as_array().expect("array").len();
     assert_eq!(
-        t["actions"][n - 4],
+        t["actions"][n - 5],
         json!({"proposeShortcut":{"player":1,"sequence":[[1,"passPriority"]]}})
+    );
+    assert_eq!(
+        t["actions"][n - 4],
+        json!({"proposeShortcut":{"player":1,"sequence":[[1,"passPriority"]],
+            "until":"END_OF_TURN"}})
     );
     assert!(t["actions"][n - 3]["sandbox"]["request"].is_string());
     assert_eq!(t["actions"][n - 2], json!({"timeout": {"player": 2}}));

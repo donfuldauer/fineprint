@@ -3500,6 +3500,9 @@ impl ActivateState for World {
     ) -> Vec<CostBasis> {
         self.announced_bases(req, prop).1
     }
+    fn note_proposal(&mut self, req: &CastRequest, stack_object: ObjectId, proposal: &Proposal) {
+        self.note_announcement(req, stack_object, proposal);
+    }
     fn refresh_activation_costs(&mut self, req: &CastRequest, proposal: &Proposal) {
         let price = self.activation_target_price(req);
         if price.is_some()

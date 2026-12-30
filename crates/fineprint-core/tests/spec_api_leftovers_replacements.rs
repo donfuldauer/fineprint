@@ -199,8 +199,11 @@ fn thing_of(id: &str, abilities: Value) -> CardDefinitionDSL {
 fn opened(held: Value, solved: bool, more: CardDefinitionDSL) -> Live {
     let definition = case(held);
     accepted(&definition);
+    let spell = more.card_def_id.clone();
     let mut l = open(&[definition, more]);
     l.play(CASE);
+    // A save keeps only the definitions that the match uses.
+    in_hand(&mut l.t, &spell);
     if solved {
         let it = find(&l.t, "battlefield", CASE).unwrap();
         l.arrange(SandboxCommand::MutatePermanent {
@@ -229,9 +232,9 @@ fn req_dsl_014_a_replacement_inside_solved_applies_while_solved() {
         let held = replacing("held", "DRAWN", you(), instead);
         let draw = json!([{"op": "DRAW", "player": you(), "count": lit(2)}]);
         let mut l = opened(held, solved, ritual(SPELL, draw));
-        let hand = l.t.count("hand", FILLER);
+        let hand = l.t.count("hands", FILLER);
         l.play(SPELL);
-        let drawn = l.t.count("hand", FILLER) - hand;
+        let drawn = l.t.count("hands", FILLER) - hand;
         let wanted = if solved { (22, 0) } else { (20, 2) };
         assert_eq!((l.life().0, drawn), wanted);
         assert_eq!(l.counted(), (0, 0));

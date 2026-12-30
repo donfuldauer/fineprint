@@ -186,8 +186,12 @@ fn req_dsl_009_a_rider_of_damage_forbids_regeneration() {
                 "duration": {"kind": "UNTIL_END_OF_TURN"}}),
             );
         }
-        json!([{"op": "REGENERATE", "objects": creatures()},
-            {"op": "FOLLOW_DAMAGE", "bind": "$damaged", "body": body}])
+        let hit = if rider {
+            json!({"op": "FOLLOW_DAMAGE", "bind": "$damaged", "body": body})
+        } else {
+            body.remove(0)
+        };
+        json!([{"op": "REGENERATE", "objects": creatures()}, hit])
     };
     for (rider, left) in [(false, 1), (true, 0)] {
         let mut t = game(vec![console(&[("hit", hit(rider))]), creature(YOURS, 2)]);

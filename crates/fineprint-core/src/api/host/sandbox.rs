@@ -313,8 +313,11 @@ impl SandboxHost for World {
         *self = Arc::unwrap_or_clone(snapshot);
     }
     fn apply(&mut self, command: &SandboxCommand) -> Result<SandboxApplied, SandboxError> {
-        self.apply_with_choices(command, &mut ChoiceContext::interactive())
-            .map_err(refuse)
+        let applied = self
+            .apply_with_choices(command, &mut ChoiceContext::interactive())
+            .map_err(refuse)?;
+        self.follow_edit();
+        Ok(applied)
     }
     fn run_sba_and_triggers(&mut self) -> Result<(), SandboxError> {
         self.settle_edit(&mut ChoiceContext::interactive())
@@ -330,11 +333,20 @@ impl World {
     ) -> Result<(), Interrupt> {
         if let Some(command) = &request.movement {
             self.apply_with_choices(command, choices)?;
+            self.follow_edit();
         }
         if request.settle {
             self.settle_edit(choices)?;
         }
         Ok(())
+    }
+
+    /// CR 611.3b. The static abilities of the edited position count at once, not only from the next
+    /// time that a player receives priority. A fault in them is reported there, as in play.
+    fn follow_edit(&mut self) {
+        if let Ok(rules) = self.live_rules() {
+            self.play.rules = rules;
+        }
     }
 
     fn settle_edit(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {

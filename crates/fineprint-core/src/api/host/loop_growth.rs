@@ -279,6 +279,7 @@ impl World {
             top_reveals,
             extra_turns,
             lessons,
+            brought,
             sticker_sheets,
             chosen_sheets,
             stickers,
@@ -400,7 +401,7 @@ impl World {
                 command,
                 digital,
                 top_reveals,
-                lessons,
+                (lessons, brought),
                 extra_turns,
             ),
         );

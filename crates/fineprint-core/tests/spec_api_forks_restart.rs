@@ -94,7 +94,10 @@ fn req_api_004_fork_at_a_mulligan_of_a_restarted_game_keeps_the_hand() {
             .collect();
         let real = kept(&mut t);
         assert!((4..=5).contains(&real.len()));
-        assert!(forks.iter().all(|hand| *hand == real), "{seed}: {forks:?}");
+        assert!(
+            forks.iter().all(|hand| *hand == real),
+            "{seed} {at}: {real:?} {forks:?}"
+        );
     }
     assert!(tried > 2, "setup: the restart is castable");
 }

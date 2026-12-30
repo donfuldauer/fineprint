@@ -87,8 +87,10 @@ fn req_turn_002_a_cancelled_block_cost_asks_for_blockers_again() {
         let life = l.life();
         if again {
             block(&mut l, runner, guard);
-            let pay = reply(&l.t.request(), true);
-            l.send(pay);
+            while matches!(l.t.request().payload, ChoicePayload::PayManaAndCosts { .. }) {
+                let pay = reply(&l.t.request(), true);
+                l.send(pay);
+            }
             assert!(tapped(&l, ROCK), "paid");
         } else {
             l.send(R::SubmitBlockers { blocks: vec![] });

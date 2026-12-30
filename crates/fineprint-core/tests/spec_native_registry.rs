@@ -309,6 +309,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.outside.cast", 1),
             key("native.outside.permit", 1),
             key("native.outside.take", 1),
+            key("native.permanent.become_copy", 1),
             key("native.permanent.flip", 1),
             key("native.permanent.unattach", 1),
             key("native.subgame.start", 1),
