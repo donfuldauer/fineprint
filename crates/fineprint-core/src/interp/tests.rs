@@ -2525,6 +2525,52 @@ fn req_dsl_003_aggregate_defined_signed_values_and_lki() {
     );
 }
 
+/// REQ-DSL-003. CR 115.4. A target that may be a player or a permanent stands for one player. The
+/// owner of a player is nobody.
+#[test]
+fn req_dsl_003_a_player_answers_for_its_own_controller() {
+    let env = TestEnv::with_players(2);
+    let mut c = ctx(1);
+    c.add_target(0, Referent::Player(p(2)));
+    let of = || Box::new(ReferenceAST::Target { slot: 0 });
+    let same = resolved(&env, &c, ReferenceAST::ControllerOf { of: of() });
+    assert_eq!(same.items, [Referent::Player(p(2))]);
+    assert!(
+        resolved(&env, &c, ReferenceAST::OwnerOf { of: of() })
+            .items
+            .is_empty()
+    );
+}
+
+/// REQ-DSL-003. CR 301.5, 303.4. Only what is attached to the named object right now.
+#[test]
+fn req_dsl_003_attached_to_names_the_host() {
+    let mut env = TestEnv::with_players(2);
+    let gear = card(5, Zone::Battlefield, 1, &["Artifact"]);
+    let loose = card(6, Zone::Battlefield, 1, &["Artifact"]);
+    env.add(creature(10, 1, 2, 2));
+    env.add(creature(11, 1, 2, 2));
+    env.add(gear.clone());
+    env.add(loose.clone());
+    env.attached.insert(o(5), Referent::Object(o(10)));
+    let mut c = ctx(1);
+    c.add_target(0, Referent::Object(o(10)));
+    c.add_target(1, Referent::Object(o(11)));
+    let on = |view: &ObjectView, slot| {
+        pred_obj(
+            &env,
+            &c,
+            &PredicateAST::AttachedTo {
+                to: ReferenceAST::Target { slot },
+            },
+            view,
+        )
+    };
+    assert!(on(&gear, 0));
+    assert!(!on(&gear, 1));
+    assert!(!on(&loose, 0));
+}
+
 /// REQ-DSL-003, REQ-CAST-002. CR 105.2, 201.2, 205.3, 608.2h.
 /// Recheck a shared property against the current source, including
 /// the last characteristics it had before leaving the battlefield.

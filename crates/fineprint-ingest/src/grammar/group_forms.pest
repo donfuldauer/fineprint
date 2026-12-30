@@ -10,7 +10,7 @@
 past_condition = { (
       past_subject ~ (" was " | " wasn't ") ~ (past_state | past_noun)
     | past_subject ~ (" had " | " didn't have ") ~ (counter_quality | stat_quality | static_keyword)
-    | past_subject ~ "'s " ~ quality_term ~ " was " ~ past_amount
+    | !"that spell's mana value" ~ past_subject ~ "'s " ~ quality_term ~ " was " ~ past_amount
     | "its " ~ quality_term ~ " was " ~ past_amount
     | "you controlled " ~ past_subject
 ) ~ &", " }
@@ -32,8 +32,8 @@ uniform_test = { "all " ~ qualified ~ " you control are " ~ color }
 
 // Qualities after the noun.
 wide_quality = { (wide_relative | wide_either | wide_peak) ~ !(ASCII_ALPHANUMERIC | "-" | "/") }
-wide_relative = { (" that's " | " that are " | " that is ") ~ wide_property ~ ((" or " | " and/or ") ~ wide_property)? ~ !(", " ~ ("a " | "an " | "or " | "and/or ")) ~ !(" or " | " and/or ") }
-wide_property = { "one or more colors" | "attacking" | "blocking" | "tapped" | "untapped" | "enchanted" | "equipped" | "modified" | "legendary" | "multicolored" | color | ("a " | "an ")? ~ !(("attacking" | "blocking" | "blocked" | "the" | "both") ~ !ASCII_ALPHA) ~ qualified }
+wide_relative = { (" that's " | " that are " | " that is ") ~ wide_property ~ ((" or " | " and/or ") ~ wide_property)? ~ !(", " ~ ("a " | "an " | "or " | "and/or " | (word ~ ", "){1,6} ~ ("or " | "and/or "))) ~ !(" or " | " and/or ") }
+wide_property = { "one or more colors" | ("attacking" | "blocking") ~ !(" " ~ ("you" | "your" | "that" | "it" | "~" | "a" | "an" | "the" | "one" | "enchanted" | "equipped" | "another" | "defending") ~ !ASCII_ALPHA) | "tapped" | "untapped" | "enchanted" | "equipped" | "modified" | "legendary" | "multicolored" | color | ("a " | "an ")? ~ !(("attacking" | "blocking" | "blocked" | "the" | "both") ~ !ASCII_ALPHA) ~ qualified }
 wide_either = { " with power or toughness " ~ number ~ (" or less" | " or greater") }
 wide_peak = { " with the " ~ ("greatest " | "least ") ~ quality_term ~ " among " ~ ("other "? ~ qualified) ~ (" on the battlefield" | " you control" | " your opponents control") }
 
@@ -70,7 +70,8 @@ scaled_own = { "~'s" ~ !" " }
 scaled_x = { "x" ~ (" or less" | " or greater")? ~ !ASCII_ALPHA }
 
 // CR 608.2h. "This way" counts what the instruction before it really did.
-tally = { &((!("\"" | " this way") ~ ANY)* ~ " this way") ~ !guarded ~ tally_offer? ~ (tally_sweep | select_action | single_action) ~ (". then " | ". " | ", then ") ~ &((!(". " | " this way") ~ ANY)* ~ " this way") ~ consequence }
+tally = { &((!("\"" | " this way") ~ ANY)* ~ " this way") ~ !guarded ~ tally_offer? ~ (tally_sweep | select_action | single_action) ~ (". then " | ". " | ", then ") ~ &((!(". " | tally_read) ~ ANY)* ~ tally_read) ~ consequence }
+tally_read = _{ (" for each " | "the number of ") ~ tally_item }
 tally_offer = { "you may " }
 tally_sweep = { "return any number of " ~ filtered_group ~ " to " ~ ("their owner's hand" | "their owners' hands") }
 tally_item = { tally_noun ~ " " ~ tally_verb ~ " this way" }
