@@ -11,8 +11,8 @@ extends SubViewport
 static func of(stage: Stage, view: CameraView, away := Vector3.ZERO) -> Rehearsal:
 	var lower: String = stage.lower()
 	if not stage.adaptive or lower == "": return null
-	var next := stage.tiers[lower]
-	var now := stage.tiers[stage.tier]
+	var next: StageTier = stage.tiers[lower]
+	var now: StageTier = stage.tiers[stage.tier]
 	if next.msaa == now.msaa and next.smoothing == now.smoothing: return null
 	return _new(view, away, next)
 

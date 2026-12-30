@@ -357,7 +357,7 @@ fn teach_search(host: &mut MatchHost, hash: &str) -> Value {
         "toZone": "HAND", "selector": { "zones": ["LIBRARY"], "pred": "IS_CREATURE" },
     });
     let ability =
-        json!({ "kind": "SPELL", "abilityId": "a0", "textSpan": [0, 0], "effect": effect });
+        json!({ "kind": "SPELL", "abilityId": "a0", "textSpan": [0, 0], "effect": [effect] });
     let id = host_card();
     let change = json!({
         "sourceId": id, "rulesTextHash": hash.repeat(64), "overrideSource": null, "tests": [],
@@ -384,10 +384,24 @@ fn a_search_shows_real_cards_to_the_searcher_alone() {
     let mut host = host();
     let report = teach_search(&mut host, "0");
     assert_eq!(list(&report["accepted"]).len(), 1, "{report}");
-    let mut now = host.create(duel([true, false])).unwrap();
-    for _ in 0..400 {
+    // A short match may end before the card is drawn; the next seed deals other cards.
+    let mut seeds = 11..41;
+    let mut deal = |host: &mut MatchHost| {
+        let seed = seeds.next().expect("no match had a search");
+        host.create(MatchRequest {
+            seed,
+            ..duel([true, false])
+        })
+        .unwrap()
+    };
+    let mut now = deal(&mut host);
+    for _ in 0..4000 {
         now = settle(&mut host, now);
-        assert_eq!(now.mode, Mode::Human, "the match ended without a search");
+        if now.mode == Mode::Over {
+            now = deal(&mut host);
+            continue;
+        }
+        assert_eq!(now.mode, Mode::Human);
         let q = now.pending.clone();
         if q["choiceType"] == "SELECT_OBJECTS_FROM_ZONE" && !now.revealed.is_empty() {
             let secret = host

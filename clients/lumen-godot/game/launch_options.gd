@@ -12,7 +12,8 @@ extends RefCounted
 ## seed=     of every match                    skip=n     opens a watched match at its n-th decision
 ## quality=  not saved                         ratio=     most pixels per point, for slow renderers
 ## steps=n   the clock runs n times as fast    quit=n     closes the window after n seconds, or
-##                                             quit=end when the match is over
+##                                             quit=end when the match is over, or
+##                                             quit=turn2 as the second turn begins (with watch)
 ## warm      prepares as much behind the loading screen as on a first start
 
 var _values: Dictionary[String, String] = {}

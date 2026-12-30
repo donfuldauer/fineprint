@@ -138,13 +138,14 @@ test("REQ-FMT-001: findings name their card, and the command zone has its own ta
   const builder = await open(page);
   await expect(builder.getByText("Ban list: not checked")).toBeVisible();
   await expect(builder.getByText(/Rules preset: /)).toBeVisible();
-  // A fifth copy breaks a rule, and the finding opens the card.
-  await builder.getByRole("searchbox").fill(first);
-  for (let i = 0; i < 4; i++) await button(builder, "Add " + first + " to main").click();
-  const finding = builder.locator(".db-finding").filter({ hasText: first });
+  // A fifth copy breaks a rule, and the finding opens the card. Of basic lands any number is legal.
+  const limited = pack.decks[0].deck.main.map((row) => pack.cards[row.cardDefId]).find((c) => !c.typeLine.startsWith("Basic ")).name;
+  await builder.getByRole("searchbox").fill(limited);
+  for (let i = 0; i < 4; i++) await button(builder, "Add " + limited + " to main").click();
+  const finding = builder.locator(".db-finding").filter({ hasText: limited });
   await expect(finding.first()).toBeVisible();
-  await button(finding.first(), "Read " + first).click();
-  const detail = page.getByRole("dialog", { name: first, exact: true });
+  await button(finding.first(), "Read " + limited).click();
+  const detail = page.getByRole("dialog", { name: limited, exact: true });
   await expect(detail).toBeVisible();
   await button(detail, "Close").click();
 

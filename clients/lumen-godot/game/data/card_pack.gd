@@ -133,7 +133,8 @@ func printed(id: String, loadout: UiTypes.Loadout = null) -> CardFace:
 	face.token = m.get("token") == true
 	if "LAND" in face.types: face.land_colors = land_colors(face.type_line.split(" ", false), face.text)
 	# A pack may name the color of a land that comes without text.
-	if face.land_colors.is_empty() and face.text == "" and m.get("land") in COLORS: face.land_colors = [m.land]
+	var given := _text(m.get("land"), 1)
+	if face.land_colors.is_empty() and face.text == "" and given in COLORS: face.land_colors = PackedStringArray([given])
 	return face
 
 ## All mana that a land makes, in the order of the color wheel, colorless last. Empty when it makes none.

@@ -79,6 +79,9 @@ func _priority() -> void:
 	_check("priority cannot pass", t.d.confirm(), false)
 	t.press("Turn face up")
 	_check("priority special", t.sent, [{"specialAction": {"kind": "TURN_FACE_UP", "object": 2}}])
+	t = _make("PRIORITY_ACTION", {"payload": {"canPass": true, "canProposeShortcut": false, "actions": [{"specialAction": {"kind": "PLAY_FROM_OUTSIDE", "object": 990}}]}})
+	t.press("Play a card from outside the game")
+	_check("priority outside", t.sent, [{"specialAction": {"kind": "PLAY_FROM_OUTSIDE", "object": 990}}])
 
 func _casting() -> void:
 	var t := _make("CHOOSE_MODES")
