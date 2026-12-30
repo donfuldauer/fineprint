@@ -50,7 +50,7 @@ function copy(deck: Deck): Deck {
 }
 
 export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, initialFormat: string,
-  initialDeck: number, done: (format: string, index: number) => void) {
+  initialDeck: number, done: (format: string, index: number) => void, news: HTMLElement): HTMLDialogElement {
   const editor = state.editor!;
   const cards = new Map(state.cards.map((face) => [face.id, face]));
   const label = (id: string) => cards.get(id)?.name ?? id;
@@ -340,7 +340,7 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ini
   sheet.append(el("section", "db-shell",
     el("header", "db-top", el("h1", "", "Deck builder"), formats, choose, remove, importButton, iconButton("close", "Close deck builder", cancel)),
     el("div", "db-body",
-      el("section", "db-catalog",
+      el("section", "db-catalog", news,
         el("div", "db-search", el("label", "lx-input", icon("search"), search), type, color, clear),
         el("div", "db-pages", summary, prev, next), grid),
       el("section", "db-draft", el("label", "lx-input", name), el("div", "db-tabs", tabs.main, tabs.sideboard, tabs.commandZone),
@@ -349,6 +349,7 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ini
   filter();
   sheet.showModal();
   search.focus();
+  return sheet;
 }
 /** The usual types, then whatever else this collection holds. */
 function cardTypes(cards: CardFace[]) {

@@ -12,7 +12,7 @@ var _at := Vector2.ZERO
 # The text beside the card knows its height only after it was laid out once.
 func _ready() -> void: minimum_size_changed.connect(func() -> void: if visible: _place.call_deferred(_at))
 
-func open(face: CardFace, at: Vector2, notes: PackedStringArray) -> void:
+func open(face: CardFace, at: Vector2, notes: PackedStringArray, unread := PackedStringArray()) -> void:
 	if _face != face:
 		_face = face
 		UiKit.clear(%Card)
@@ -31,6 +31,7 @@ func open(face: CardFace, at: Vector2, notes: PackedStringArray) -> void:
 				line.add_text(" " + UiWords.KEYWORDS[id][1]))
 			%Side.add_child(line)
 		for n in notes.slice(0, 5): %Side.add_child(UiKit.rich(n, &"RichNote", 13))
+		if unread: %Side.add_child(UiKit.gap_list(unread))
 		(%Glass as Control).visible = %Side.get_child_count() > 0
 	show()
 	vertical = UiKit.phone(self)

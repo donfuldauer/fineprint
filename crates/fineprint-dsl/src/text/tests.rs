@@ -379,3 +379,65 @@ fn req_dsl_012_stream_field_error_positions() {
     assert_eq!(s.len(), 3);
     assert_eq!(s.tokens()[1], lit("t1", "x"));
 }
+
+/// REQ-DSL-012, REQ-ING-016: the stream holds no line breaks, so the lines are told by how the
+/// tokens meet.
+#[test]
+fn req_ing_016_printed_lines() {
+    let own = |id: &str| name_ref(id, NameRefKind::SelfRef, None);
+    let s = TextTokenStream::new(vec![
+        lit("t1", "Quickness"),
+        lit("t2", "Other "),
+        word("t3", RewritableCategory::CreatureType, "Sample"),
+        lit("t4", "s you control get +1/+1."),
+        own("t5"),
+        lit("t6", " enters tapped. When "),
+        own("t7"),
+        lit("t8", " leaves, a player says \""),
+        own("t9"),
+        lit("t10", "\"."),
+        word("t11", RewritableCategory::CreatureType, "Samples"),
+        lit("t12", " can't block."),
+        lit("t13", "{2}, {T}: Draw a card."),
+        lit("t14", "Extra cost—Exile a "),
+        word("t15", RewritableCategory::CreatureType, "Sample"),
+        lit("t16", "."),
+        lit("t17", "Choose one —"),
+        own("t18"),
+        lit("t19", " says \"Draw a card.\""),
+        own("t20"),
+        lit("t21", " can't block."),
+    ])
+    .unwrap();
+    let lines = s.lines();
+    assert_eq!(
+        lines,
+        [
+            0..1,
+            1..4,
+            4..10,
+            10..12,
+            12..13,
+            13..16,
+            16..17,
+            17..19,
+            19..21
+        ]
+    );
+    let text: Vec<_> = lines.into_iter().map(|l| s.render(l, "Test One")).collect();
+    assert_eq!(
+        text,
+        [
+            "Quickness",
+            "Other Samples you control get +1/+1.",
+            "Test One enters tapped. When Test One leaves, a player says \"Test One\".",
+            "Samples can't block.",
+            "{2}, {T}: Draw a card.",
+            "Extra cost—Exile a Sample.",
+            "Choose one —",
+            "Test One says \"Draw a card.\"",
+            "Test One can't block."
+        ]
+    );
+    assert!(TextTokenStream::default().lines().is_empty());
+}

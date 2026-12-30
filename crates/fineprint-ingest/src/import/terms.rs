@@ -516,6 +516,7 @@ pub(super) fn rules_text(text: &str, name: &str) -> String {
     const PHRASES: &[(&str, &str)] = &[
         ("For Mirrodin!", "Arm Reinforcements"),
         ("Empower Jace", "Empower Ally"),
+        ("empower Jace", "empower ally"),
         ("Open an Attraction", "Open a Venue"),
         ("open an Attraction", "open a Venue"),
     ];

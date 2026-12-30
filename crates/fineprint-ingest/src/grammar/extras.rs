@@ -23,8 +23,39 @@ const RETURNED: &str = "action.reentry.exiled.spell";
 pub(super) fn is_effect(rule: Rule) -> bool {
     matches!(
         rule,
-        Rule::loyalty_window | Rule::form_change | Rule::spell_return
+        Rule::player_ward
+            | Rule::joint_action
+            | Rule::loyalty_window
+            | Rule::form_change
+            | Rule::spell_return
     )
+}
+
+/// CR 119.7, 119.8, 702.11c, 702.16b, 702.16e, 702.18a. The rules of one thing a player has.
+fn ward(text: &str) -> Vec<Value> {
+    let targeting = |keyword: &str, sources: &str| {
+        json!({"type":"RULE","kind":"TARGETING_RULE","keyword":keyword,"sources":sources,
+            "target_player":me()})
+    };
+    if text.ends_with("change") {
+        return ["CANT_GAIN_LIFE", "CANT_LOSE_LIFE"]
+            .map(|action| json!({"type":"RULE","kind":"LIFE_RULE","action":action,"players":me()}))
+            .into();
+    }
+    if text.ends_with("hexproof") {
+        return vec![targeting("HEXPROOF", "OPPONENTS")];
+    }
+    if text.ends_with("shroud") {
+        return vec![targeting("SHROUD", "ANY")];
+    }
+    vec![
+        targeting("PROTECTION", "ANY"),
+        json!({"type":"RULE","kind":"SBA_RULE","rule":"PROTECTION","player":me()}),
+        json!({"type":"RULE","kind":"DAMAGE_RULE","ability":{"kind":"REPLACEMENT",
+            "abilityId":"ward.damage",
+            "match":{"affected":me(),"event":"DAMAGE_DEALT"},
+            "replaceWith":[{"op":"PREVENT"}]}}),
+    ]
 }
 
 impl Targets {
@@ -36,6 +67,36 @@ impl Targets {
     ) -> Option<Vec<Value>> {
         let text = pair.as_str();
         Some(match pair.as_rule() {
+            Rule::player_ward => {
+                let [term] = texts(pair, Rule::ward_term)[..] else {
+                    return None;
+                };
+                let kind = if term == "end of turn" {
+                    "UNTIL_END_OF_TURN"
+                } else {
+                    "UNTIL_YOUR_NEXT_TURN"
+                };
+                let effects: Vec<_> = texts(pair, Rule::ward_part)
+                    .into_iter()
+                    .flat_map(ward)
+                    .collect();
+                let mut steps = vec![json!({"op":"CREATE_CONTINUOUS_EFFECT","effects":effects,
+                    "duration":{"kind":kind}})];
+                if let Some(rest) = texts(pair, Rule::ward_rest).first() {
+                    steps.push(self.single(vocab, &format!("until {term}, {rest}"))?);
+                }
+                steps
+            }
+            Rule::joint_action => {
+                let player = texts(pair, Rule::joint_player).first().copied()?;
+                let verb = texts(pair, Rule::joint_verb).first().copied()?;
+                let rest = texts(pair, Rule::joint_rest).first().copied()?;
+                // A choice of the other player stays theirs: "of your choice" is not in the text.
+                vec![
+                    self.single(vocab, &format!("{verb} {rest}"))?,
+                    self.single(vocab, &format!("{player} {verb}s {rest}"))?,
+                ]
+            }
             // CR 606.3. The permission is the player's; the permanents are found as they are when
             // an ability is activated.
             Rule::loyalty_window => {
@@ -114,7 +175,12 @@ pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
 pub(super) fn is_static(rule: Rule) -> bool {
     matches!(
         rule,
-        Rule::output_law | Rule::split_discount | Rule::producer_discount | Rule::entry_ban
+        Rule::legend_law
+            | Rule::ward_law
+            | Rule::output_law
+            | Rule::split_discount
+            | Rule::producer_discount
+            | Rule::entry_ban
     )
 }
 
@@ -127,6 +193,11 @@ pub(super) fn static_effects(pair: &Pair<'_, Rule>, envelope: &mut Value) -> Opt
             "objects":{"ref":"SELF"}})
     };
     Some(vec![match pair.as_rule() {
+        Rule::legend_law => {
+            let group = selection::live_filter(texts(pair, Rule::legend_group).first()?, false)?;
+            json!({"type":"RULE","kind":"SBA_RULE","rule":"NO_LEGEND_RULE","objects":group})
+        }
+        Rule::ward_law => return Some(ward(pair.as_str())),
         Rule::output_law => {
             let mut group = selection::permanent(texts(pair, Rule::permanent).first()?)?;
             group["zones"] = json!(["BATTLEFIELD"]);

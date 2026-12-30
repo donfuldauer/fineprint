@@ -58,10 +58,13 @@ impl TapTrigger {
             || event.bind.is_some()
             || event.batch.is_some()
             || event.batch_by.is_some()
-            || !own && !filters.contains_key("tappedForMana")
+            // Without "tapped", the trigger watches every mana ability of its subjects.
+            || !own && !filters.contains_key("tappedForMana") && !match_type
             || !filters.iter().all(|(key, val)| {
-                matches!(key.as_str(), "tappedForMana" | "matchProducedType")
-                    && *val == FilterValue::Bool(true)
+                matches!(
+                    key.as_str(),
+                    "tappedForMana" | "matchProducedType" | "onlyChosenColor"
+                ) && *val == FilterValue::Bool(true)
             })
         {
             return None;
@@ -75,7 +78,8 @@ impl TapTrigger {
                     modes,
                 },
             ] if !own && !modes.is_empty() => modes.clone(),
-            [Instruction::NativeEffect(_)] if !match_type => vec![InstructionMode {
+            // With `matchProducedType`, "for {C}": the one output is also what was produced.
+            [Instruction::NativeEffect(_)] => vec![InstructionMode {
                 id: "fixed".into(),
                 targets: None,
                 effect: a.effect.clone(),
@@ -120,10 +124,12 @@ impl TapTrigger {
             })
             .collect::<Option<Vec<_>>>()?;
         if match_type
-            && (options.len() != 6
-                || ManaType::ALL
-                    .iter()
-                    .any(|mana| !options.iter().any(|o| o.units == [*mana])))
+            && options.len() != 1
+            && ManaType::ALL.iter().any(|mana| {
+                // A chosen color is never colorless.
+                !(filters.contains_key("onlyChosenColor") && *mana == ManaType::Colorless)
+                    && !options.iter().any(|o| o.units == [*mana])
+            })
         {
             return None;
         }
@@ -160,6 +166,13 @@ impl World {
             };
         if self.game.effects().is_empty()
             && self.play.injected.is_empty()
+            && !self
+                .play
+                .hooks
+                .flow
+                .delayed
+                .entries(0)
+                .any(|r| r.ability.base.is_mana_ability == Some(true))
             && !self.permanents.ids().iter().copied().any(has_listener)
         {
             return Vec::new();
@@ -168,7 +181,23 @@ impl World {
         self.trigger_registrations()
             .into_iter()
             .filter_map(|reg| {
-                let (sel, match_type, options) = TapTrigger::decode(&reg.ability)?;
+                let (sel, match_type, mut options) = TapTrigger::decode(&reg.ability)?;
+                // CR 607.2d. The color chosen as the source entered, if there is one.
+                if matches!(&reg.ability.trigger, Trigger::Event(e)
+                    if e.filters.as_ref().is_some_and(|f| f.contains_key("onlyChosenColor")))
+                {
+                    let chosen = match self.memories.get(reg.source)?.choice("chosenColor")? {
+                        crate::memory::ChoiceValue::Color(name) => {
+                            let named = |c: &fineprint_dsl::mana::Color| {
+                                c.letter().to_string() == *name
+                            };
+                            let mut all = fineprint_dsl::mana::Color::ALL.into_iter();
+                            ManaType::from_color(all.find(named)?)
+                        }
+                        _ => return None,
+                    };
+                    options.retain(|option| option.units == [chosen]);
+                }
                 // CR 603.2d, 605.4a. Mana triggers resolve immediately.
                 // Prediction and payment must see the same repetitions.
                 let copies = super::super::triggers::trigger_modifiers(

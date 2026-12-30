@@ -552,6 +552,7 @@ fn expand_cascade(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         spell_filter: None,
         exile_on_graveyard: None,
         spend_as: None,
+        lands: None,
         objects: filter_in(
             Some(vec![Zone::Exile]),
             PredicateAST::And(vec![exiled(), nonland(), lt_this()]),

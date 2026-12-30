@@ -47,6 +47,20 @@ The builder lists every finding on its card, with the deck rule and with what th
 for that card. It names the rules preset, and says that the ban list is not checked. A format that no
 supplied deck fits starts with a new, empty deck.
 
+## Your own cards
+
+*Settings > Collection* imports a card database and its deck list. It shows each step and how far it is,
+and **Cancel** gives up at any time. An import goes on when you leave the settings. New cards that are
+ready during a match or while the deck builder holds an unsaved draft wait until you leave it.
+
+The game keeps a copy of the imported files beside its settings and opens them again at the next start,
+which is faster than the first time. Should it take long, the loading screen offers to start with the
+showcase set. If the copy is damaged, the game starts with the showcase set and asks you to import the
+files again. **Use the showcase set** deletes the copy.
+
+Lines that the engine can't read yet do nothing. Play counts the cards of the chosen decks that have such
+lines and lists them, and the enlarged card names them in the gallery and in a match.
+
 ## Settings of a match
 
 *Settings > Play* has automatic pass and automatic payment, and three more stops that are off at first:

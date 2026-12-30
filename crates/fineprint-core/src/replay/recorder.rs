@@ -244,7 +244,13 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
     }
 
     fn register_card_database(&mut self, db: CardDatabaseArtifact) -> RegistrationReport {
-        let seen = submitted(db.cards());
+        let seen = match &db {
+            CardDatabaseArtifact::InMemory { cards, .. } => submitted(cards),
+            // Reading the file has checked these hashes.
+            _ => (db.cards().iter())
+                .map(|d| (d.card_def_id.clone(), (d.definition_hash.clone(), true)))
+                .collect(),
+        };
         let report = self.inner.register_card_database(db);
         self.remember(&seen, &report);
         report

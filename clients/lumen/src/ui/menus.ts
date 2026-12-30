@@ -3,10 +3,12 @@
 // https://mozilla.org/MPL/2.0/.
 
 import type { BattlefieldId, CardFace, CardStyle, ManaColor, Rarity } from "../contracts";
-import type { DeckListing, Difficulty, Loadout, MatchSetup, MenuHandlers, Menus, MenuScreen, MenuState, SeatSetup, Settings, UiDeps } from "./contract";
+import type { DeckListing, Difficulty, ImportProgress, Loadout, MatchSetup, MenuHandlers, Menus, MenuScreen, MenuState, SeatSetup, Settings, UiDeps } from "./contract";
 import { artwork, attrs, button, colorName, divider, el, hue, iconButton, picture, plural, rich, segmented, sounds, tilt, toggle, type Child } from "./dom";
 import { icon, type IconName } from "./icons";
 import { buildDeck } from "./deckBuilder";
+import { HELD, progressBar } from "./progress";
+import { gapLines, unreadNote } from "./reasons";
 import { showDetail } from "./sheets";
 import { medallion, placePicture, sleevePicture } from "./vistas";
 import { KEYWORDS } from "./words";
@@ -15,7 +17,7 @@ const COLORS: ManaColor[] = ["W", "U", "B", "R", "G"];
 const LEVELS: { value: Difficulty; text: string }[] = [
   { value: "apprentice", text: "Apprentice" }, { value: "adept", text: "Adept" }, { value: "archmage", text: "Archmage" },
 ];
-interface Page { node: HTMLElement; sync?(state: MenuState): void; dispose?(): void }
+interface Page { node: HTMLElement; sync?(state: MenuState): void; importing?(): void; dispose?(): void }
 
 export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): Menus {
   const host = attrs(el("div", "lx lx-menus"), { hidden: true });
@@ -24,6 +26,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
   let state!: MenuState, screen: MenuScreen = "home", page: Page | null = null, shape = "";
   // Choices on the play screen survive a visit to another screen.
   let setup: { format: string; seats: SeatSetup[]; seed: bigint; field: BattlefieldId | "auto" } | null = null;
+  let running: ImportProgress | null = null, notice = "";
   const filter = { colors: new Set<string>(), type: "", rarity: "" as Rarity | "", text: "" };
 
   const saveLoadout = (change: Partial<Loadout>) => { state = { ...state, loadout: { ...state.loadout, ...change } }; on.loadout(state.loadout); };
@@ -61,7 +64,8 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
   function editDeck() {
     const active = state.formats.find((f) => f.id === setup?.format) ?? state.formats[0];
     if (!state.editor || !active) return;
-    buildDeck(host, state, deps, active.id, setup?.seats[0].deck ?? state.loadout.deck, (format, index) => {
+    news.replaceChildren();
+    const sheet = buildDeck(host, state, deps, active.id, setup?.seats[0].deck ?? state.loadout.deck, (format, index) => {
       const info = state.formats.find((f) => f.id === format)!;
       const { defaults } = state.decksFor(format);
       if (setup?.format !== format) {
@@ -71,7 +75,17 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       setup.seats[0].deck = index;
       saveLoadout({ deck: index });
       go("play");
-    });
+    }, news);
+    sheet.addEventListener("close", () => on.leaveBuilder?.());
+  }
+  /** Tells in the deck builder that new cards wait for it. */
+  const news = attrs(el("div", "db-held"), { "aria-live": "polite" });
+  function tellBuilder() {
+    if (running?.held === "builder")
+      return news.replaceChildren(el("p", "", HELD.builder), button("lx-button", () => on.cancelImport(), "Cancel import"));
+    const focused = news.contains(document.activeElement);
+    news.replaceChildren();
+    if (focused) news.closest("dialog")?.querySelector<HTMLElement>("input[type=search]")?.focus();
   }
   const editorButton = () => state.editor && button("lx-button", editDeck, icon("library"), "Deck builder");
 
@@ -137,6 +151,27 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     const lead = el("section", "decks");
     const seats = el("section", "seats");
     const start = button("lx-primary", begin, el("b", "", "Start the match"), el("small"));
+    const warning = attrs(el("div", "warning"), { "aria-live": "polite" });
+
+    /** Says which chosen cards hold lines that do nothing (REQ-ING-008). Only the answer for the present choice counts. */
+    let asked = "";
+    function warn() {
+      const choices = plan.seats.map((s) => s.deck), key = choices.join();
+      if (!state.gaps || !decks.length || key === asked) return;
+      asked = key;
+      state.gaps.decks(plan.format, choices).then((gaps) => {
+        if (key !== asked) return;
+        const found = Object.entries(gaps);
+        if (!found.length) return warning.replaceChildren();
+        const names = new Map(state.cards.map((c) => [c.id, c.name]));
+        warning.replaceChildren(el("details", "unread lx-glass", el("summary", "", icon("warning"), unreadNote(found.length)),
+          el("ul", "", ...found.map(([id, gap]) => el("li", "", el("b", "", names.get(id) ?? id), ...gapLines(gap).map((line) => el("p", "", line)))))));
+      }, () => {
+        if (key !== asked) return;
+        asked = "";
+        warning.replaceChildren();
+      });
+    }
 
     function deckCard(d: DeckListing, i: number) {
       const colors = d.colors ?? [];
@@ -188,6 +223,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       const people = plan.seats.filter((s) => s.human).length;
       (start.lastElementChild as HTMLElement).textContent = !people ? "Watch the bots play" : people > 1 ? "Shared device: hands stay hidden between turns" : decks[own.deck]?.name ?? "";
       start.disabled = !decks.length;
+      warn();
     }
     function begin() {
       const { format: id, seats: s, seed, field } = plan;
@@ -232,7 +268,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       places,
       el("div", "field", el("span", "", "Seed"), el("label", "lx-input seed", seedInput), shuffle));
     paint();
-    return { node: shell("play", "Play", editorButton(), [lead, el("div", "lower", seats, rulesBox)], start) };
+    return { node: shell("play", "Play", editorButton(), [lead, el("div", "lower", seats, rulesBox)], el("div", "go", warning, start)) };
   }
 
   /* ------------------------------------------------------------- gallery */
@@ -287,6 +323,10 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       const face = cells.get(id)!.face;
       on.preview({ card: face, screen: "gallery" });
       showDetail(host, deps, face, {
+        unread: async (f) => {
+          const gap = (await state.gaps?.cards([f.id]))?.[f.id];
+          return gap ? gapLines(gap) : [];
+        },
         browse: (by) => { const f = visible[(now() + by + visible.length) % visible.length]; if (!f) return null; current = f.id; on.preview({ card: f, screen: "gallery" }); return f; },
         customize: (style: CardStyle, foil: boolean) => {
           const updated = { ...visible[now()], style, foil };
@@ -396,7 +436,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     const volume = (key: "master" | "music" | "effects" | "ambience", label: string) =>
       slider(label, 0, 1, 0.05, state.settings.volumes[key], (v) => (v ? percent(v) : "Off"), (v) => saveSettings({ volumes: { ...state.settings.volumes, [key]: v } }));
     const s = state.settings;
-    const problem = attrs(el("p", "alert"), { role: "alert" });
+    const problem = attrs(el("p", "alert", notice), { role: "alert" });
     const file = (label: string, hint: string, accept: string) => {
       const input = attrs(el("input"), { type: "file", accept, "aria-label": label }), name = el("small", "", hint);
       input.onchange = () => { name.textContent = input.files?.[0]?.name ?? hint; ready(); };
@@ -405,17 +445,47 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     const db = file("Card database", "A .fpdb file", ".fpdb"), list = file("Deck list", "A .json file", ".json,application/json");
     const bring = button("lx-button", () => {
       const [a, b] = [db.input.files?.[0], list.input.files?.[0]];
-      if (!a || !b) return;
-      bring.disabled = true;
-      bring.textContent = "Reading";
-      problem.textContent = "";
-      on.importCollection(a, b).then(() => { problem.textContent = ""; }, (e: unknown) => { problem.textContent = e instanceof Error ? e.message : String(e); })
-        .finally(() => { bring.textContent = "Import"; ready(); });
+      if (a && b) on.importCollection(a, b);
     }, "Import");
     const ready = () => { bring.disabled = !db.input.files?.length || !list.input.files?.length; };
     ready();
-    const restore = button("lx-button", () => { on.restoreCollection().catch((e: unknown) => { problem.textContent = e instanceof Error ? e.message : String(e); }); }, "Use the showcase set");
+    const restore = button("lx-button", () => on.restoreCollection(), "Use the showcase set");
+    const cancel = button("lx-button", () => on.cancelImport(), "Cancel");
+    const { bar, count, paint: fill } = progressBar("Import progress");
+    const steps = el("ol", "import-steps"), said = attrs(el("p", "lx-sr"), { role: "status" });
+    const held = el("p", "prose");
+    const panel = el("div", "importing", steps, bar, count, held);
+    let drawn = "";
+    /** Follows the import. Only a new step is announced, and focus moves only when its button goes away. */
+    function importing() {
+      const p = running, focus = document.activeElement;
+      const lost = p ? focus === bring || db.node.contains(focus) || list.node.contains(focus) : focus === cancel;
+      for (const node of [db.node, list.node, bring]) node.hidden = !!p;
+      panel.hidden = cancel.hidden = !p;
+      restore.disabled = !!p;
+      if (problem.textContent !== notice) problem.textContent = notice;
+      if (p) {
+        const at = p.held ? p.steps.length : p.current;
+        if (drawn !== p.steps.join("\n")) {
+          drawn = p.steps.join("\n");
+          steps.replaceChildren(...p.steps.map((text) => el("li", "", icon("check"), text)));
+        }
+        [...steps.children].forEach((li, i) => {
+          attrs(li, { "aria-current": i === at ? "step" : null });
+          li.className = i < at ? "done" : i === at ? "now" : "";
+        });
+        bar.hidden = count.hidden = !!p.held;
+        held.hidden = !p.held;
+        held.textContent = p.held ? HELD[p.held] : "";
+        fill(p);
+        const text = p.held ? HELD[p.held] : `Step ${at + 1} of ${p.steps.length}: ${p.steps[at]}`;
+        if (said.textContent !== text) said.textContent = text;
+      } else said.textContent = "";
+      if (lost) (p ? cancel : bring.disabled ? db.input : bring).focus({ preventScroll: true });
+    }
+    importing();
     return {
+      importing,
       node: shell("settings", "Settings", null, [el("div", "columns",
         el("section", "card lx-glass", el("h2", "", "Sound"), volume("master", "Everything"), volume("music", "Music"), volume("effects", "Effects"), volume("ambience", "Ambience")),
         el("section", "card lx-glass", el("h2", "", "Picture"),
@@ -431,8 +501,8 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
           toggle("Stop on my own spells", s.stopOwnSpell, (v) => saveSettings({ stopOwnSpell: v }), "Lets you answer your own spell or ability"),
           toggle("Stop at end step", s.stopEndStep, (v) => saveSettings({ stopEndStep: v }), "A last chance to act in every turn")),
         el("section", "card lx-glass", el("h2", "", "Collection"), el("p", "lx-hint", "In use: " + state.collection),
-          el("p", "lx-hint", "Import a card database that you built yourself. It stays on this device and is not signed, so use only files you trust."),
-          db.node, list.node, el("div", "row", bring, restore), problem))]),
+          el("p", "lx-hint", "Import a card database that you built yourself. It stays on this device, is remembered for the next start and is not signed, so use only files you trust."),
+          db.node, list.node, panel, el("div", "row", bring, cancel, restore), el("p", "lx-hint", "Going back to the showcase set also forgets the cards you imported."), problem, said))]),
     };
   }
 
@@ -488,6 +558,14 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       host.replaceChildren();
     },
     get visible() { return !host.hidden; },
+    get screen() { return host.hidden ? null : screen; },
+    get building() { return !!host.querySelector("dialog.lx-builder[open]"); },
+    importing(progress, text) {
+      running = progress;
+      notice = text;
+      page?.importing?.();
+      tellBuilder();
+    },
     error(message) {
       host.querySelector(".lx-error")?.remove();
       const node = attrs(el("div", "lx-error lx-glass", icon("warning"), el("p", "", message)), { role: "alert" });

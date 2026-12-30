@@ -22,6 +22,9 @@ export async function exercise({ cards, bytes, hashes }) {
   try {
     check(e.getEngineInfo().cardCoverage.cardsTotal === 0, "empty registry");
     rejects(() => e.registerCardDatabase(new Uint8Array([42])));
+    rejects(() => e.beginCardDatabase(new Uint8Array([42])));
+    rejects(() => e.continueCardDatabase(1));
+    e.cancelCardDatabase();
     check(
       e.registerCardDefinitions(cards).accepted.length === 2,
       "registration",

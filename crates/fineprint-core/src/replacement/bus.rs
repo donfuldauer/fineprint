@@ -1191,6 +1191,9 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 if self.registry.gain_only.contains(&e.id) {
                     return matches!(event,GameEvent::LifeChange{delta,..} if *delta>0);
                 }
+                if self.registry.loss_only.contains(&e.id) {
+                    return matches!(event,GameEvent::LifeChange{delta,..} if *delta<0);
+                }
                 let GameEvent::Damage {
                     source,
                     target,

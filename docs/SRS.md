@@ -652,6 +652,13 @@ export interface IRulesEngine {
   /** Loads a compiled CardDatabase artifact (§16). Returns per-card validation results and coverage stats. */
   registerCardDatabase(db: CardDatabaseArtifact): RegistrationReport;
   /**
+   * The same in parts, so that a client can show the step and its progress. The registered cards
+   * change only with the step DONE; a fault or a cancellation changes nothing (REQ-ING-014).
+   */
+  beginCardDatabase(db: CardDatabaseArtifact, opts?: { receipt?: string; threads?: uint32; omitAccepted?: boolean }): ImportStep;
+  continueCardDatabase(budget: uint32): ImportStep;
+  cancelCardDatabase(): void;
+  /**
    * Client-supplied card definitions for cards the database marks UNSUPPORTED or PARTIAL,
    * or replacing a parsed definition (REQ-ING-007). Each is validated (REQ-ING-009) and
    * smoke-tested (REQ-ING-010a) before it is accepted; optional behavioral tests may raise it to
@@ -888,7 +895,7 @@ A static ability holds one or more **effects**, and each effect is exactly one o
 | `TARGETING_RULE` | 601.2c / 115 | "can't be the target of spells your opponents control" (hexproof, shroud and protection are keyword macros built from this) |
 | `SKIP` | Turn sequencer | "Skip your draw step" |
 | `UNTAP_RULE` | 502.3 | "doesn't untap during your untap step" |
-| `MANA_RULE` | 500.5, 106 | "mana doesn't empty from your mana pool" |
+| `MANA_RULE` | 500.5, 106 | "mana doesn't empty from your mana pool"; "it produces three times as much of that mana instead" |
 | `LIFE_RULE`, `DRAW_RULE`, `ZONE_RULE` | Specific procedures | "Players can't gain life"; "can't draw more than one card each turn"; "cards in graveyards lose all abilities" |
 | `WIN_LOSE_RULE` | 104 / SBA | "You can't lose the game"; "Your opponents can't win the game" |
 | `SBA_RULE` | §9 registry | "The legend rule doesn't apply to …" |
@@ -963,8 +970,8 @@ Every resolving spell or ability runs an ordered list of instructions. Each one 
 * **Zones:** `DRAW`, `MILL`, `DISCARD`, `MOVE{objects,toZone,position,faceDown?,tapped?,underControlOf?,transformed?}`, `SEARCH_LIBRARY`, `SHUFFLE`, `REVEAL`, `LOOK_AT`, `PUT_ON_TOP_OR_BOTTOM`, `EXILE_UNTIL{duration}`, `PLAY_PERMISSION_GRANT{objects,duration,who,alsoAs?}`.
 * **Damage and life:** `DEAL_DAMAGE{source,recipients,amount,divided?}`, `FIGHT`, `BITE`, `GAIN_LIFE`, `LOSE_LIFE`, `SET_LIFE`, `PREVENT{…}`, `DESTROY`, `SACRIFICE`, `REGENERATE`, `COUNTER_SPELL{unless?: CostAST[]}`.
 * **Counters and tokens:** `PUT_COUNTERS`, `REMOVE_COUNTERS`, `MOVE_COUNTERS`, `PROLIFERATE`, `CREATE_TOKEN{tokenDef|inline,count,modifiers}`, `CREATE_PREDEFINED_TOKEN{kind}`, `CREATE_COPY_TOKEN{of,except?}`, `POPULATE`, `AMASS`, `INCUBATE`.
-* **Stack:** `COPY_SPELL_OR_ABILITY{objects,newTargets?,copier?}`, `CHANGE_TARGETS`, `CAST_FROM{objects,withoutPaying?,altCost?}`.
-* **State and designations:** `TAP_OR_UNTAP`, `TRANSFORM`, `CONVERT`, `TURN_FACE_UP/DOWN{profile}`, `PHASE_OUT`, `ATTACH{to}`, `GAIN_CONTROL{duration}`, `EXCHANGE_CONTROL`, `GOAD`, `SET_DESIGNATION{kind,value}` (monarch, initiative, prepared, unlocked half, day/night…), `VENTURE`, `RING_TEMPTS`, `INCREASE_SPEED`, `EMPOWER_JACE{n}`, `MELD`, `MUTATE_MERGE`, `MANIFEST`, `CLOAK`, `EXPLORE`, `CONNIVE`, `DISCOVER`, `BLIGHT{n}`, `WATERBEND{cost}`, and so on. Every CR 701 keyword action has exactly one instruction or macro.
+* **Stack:** `COPY_SPELL_OR_ABILITY{objects,newTargets?,copier?}`, `CHANGE_TARGETS`, `CAST_FROM{objects,withoutPaying?,altCost?,lands?}`.
+* **State and designations:** `TAP_OR_UNTAP`, `TRANSFORM`, `CONVERT`, `TURN_FACE_UP/DOWN{profile}`, `PHASE_OUT`, `ATTACH{to}`, `GAIN_CONTROL{duration}`, `EXCHANGE_CONTROL`, `GOAD`, `SET_DESIGNATION{kind,value}` (monarch, initiative, prepared, unlocked half, day/night…), `VENTURE`, `RING_TEMPTS`, `INCREASE_SPEED`, `EMPOWER_JACE{n}`, `MELD`, `MUTATE_MERGE`, `MANIFEST{objects,player?}`, `CLOAK`, `EXPLORE`, `CONNIVE`, `DISCOVER`, `BLIGHT{n}`, `WATERBEND{cost}`, and so on. Every CR 701 keyword action has exactly one instruction or macro.
 * **Continuous effects:** `CREATE_CONTINUOUS_EFFECT{effects: (CharacteristicEffect|PlayerEffect|RuleModification)[], duration: DurationAST, lockAffectedSet: true}`. `lockAffectedSet` defaults to true, per 611.2c.
 * **Delayed and reflexive triggers:** `CREATE_DELAYED_TRIGGER{trigger, effect, captures, oneShot}` (603.7) and `REFLEXIVE_TRIGGER{ifActionTaken, effect}` (603.12).
 * **Control flow:** `IF{cond,then,else}`, `FOR_EACH{iterator,body}`, `REPEAT{times}`, `REPEAT_WHILE{cond, maxIter}`, `MAY{player, body}`, `UNLESS{payer, cost, body}` ("[A] unless [B]", which per 733.6 counts as mandatory for loop detection), `CHOOSE_MODE`, `VOTE`, and `REMEMBER{key, value}` to write to Memory or the Linked Store.
@@ -1287,6 +1294,7 @@ The pipeline is an **offline toolchain** (`fineprint-ingest`, REQ-ARCH-003) that
 * Each override is keyed by `oracle_id` **and** the `oracleTextHash` it was written against, and carries `origin: "CLIENT_OVERRIDE"` and an optional client-defined `overrideSource`.
 * An override takes precedence over parser output.
 * An override whose `oracleTextHash` no longer matches the current Oracle text in the client's database SHALL be **demoted to `PARTIAL`** and reported (REQ-ING-012, REQ-ING-016).
+* When a client builds its database, it MAY also give `fineprint-ingest` a file of **readings**: for a line that the grammar leaves unread, the same instructions either in words that the grammar reads or as §14 ability nodes. A reading is keyed by `oracle_id`, face, line and the SHA-256 of the normalized printed line. The grammar goes first, so a reading never changes a line that it reads. Readings are untrusted input: they pass the same validation and smoke tests as parser output, and one that fails leaves its line unread and its card `PARTIAL` or `UNSUPPORTED`. The build is a pure function of its input files; nothing interprets card text while a game runs.
 * Overrides MAY be partial: they can replace just one ability, identified by `abilityId` or by text span, and leave the parser's output for the others.
 * Overrides are untrusted input. The engine SHALL validate every override (REQ-ING-009) and run its generated smoke test (REQ-ING-010a) before accepting it, and SHALL reject an override that fails either, with the reasons.
 
@@ -1341,13 +1349,15 @@ The engine SHALL NOT silently run a card with a definition that is missing or in
 * Fine Print's CI SHALL also measure parser coverage against the cached card data allowed by REQ-NFR-004 and publish **only the aggregate numbers and residue patterns** (no card names or text), so grammar work can be prioritized.
 
 **REQ-ING-016 — Support report for clients.**
-* `getCardSupportReport` (REQ-API-002) SHALL list every card in the registered database whose status is `UNSUPPORTED` or `PARTIAL`, or `AUTO_PARSED` without behavioral tests, with: `cardDefId`, status, `knownGaps`, the unparsed residue with text spans, any failed lints or smoke-test faults, and whether an override is stale (REQ-ING-012).
+* `getCardSupportReport` (REQ-API-002) SHALL list every card in the registered database whose status is `UNSUPPORTED` or `PARTIAL`, or `AUTO_PARSED` without behavioral tests, with: `cardDefId`, status, `knownGaps`, the unparsed residue with text spans, the printed lines it lies on (`line`, `text`), any failed lints or smoke-test faults, and whether an override is stale (REQ-ING-012).
 * The report SHALL be machine-readable and ordered deterministically (by `cardDefId`), so a client can feed it to its own override-authoring process and submit overrides back.
-* `validateDeck` results SHALL reference the same report entries for every card that blocks or warns.
+* `validateDeck` results SHALL reference the same report entries for every card that blocks or warns, and the message for an `UNSUPPORTED` or `PARTIAL` card SHALL name its first unread line.
 
 **REQ-ING-014 — Artifact format & licensing.**
 * A `CardDatabaseArtifact` is content-addressed (a sha256 Merkle root over its sorted definitions) and MAY be signed by the client that built it. It contains definitions (parsed and client overrides), token records, the `RulesVocabulary` (subtypes, predefined tokens and keyword macro IDs extracted from the CR), any client-supplied behavioral tests, and the coverage report.
 * It is built by the client with `fineprint-ingest` and is **never distributed by Fine Print** (REQ-NFR-004). It is always separate from the engine binary (REQ-ARCH-001).
+* A full import checks the digest, every definition and every ability's smoke test. After it the engine MAY return a receipt that names the file's digest and the engine's own sources. A client that keeps the receipt with the file MAY pass it with the same bytes later, and the engine then repeats only the digest check. Anything else, including a receipt of another engine build, leads to the full import. A client SHALL NOT use a receipt that it received together with a file. Files with client overrides or behavioral tests get no receipt.
+* The number of threads and the size of the parts SHALL NOT change the result of an import.
 * Clients that redistribute their databases are responsible for the terms that apply to the data in them (§1.3): Scryfall's terms for data obtained from Scryfall, and the Fan Content Policy for Wizards of the Coast card data. Fine Print's documentation SHALL say so.
 
 ### 16.4 Worked Example: Importing One Card End-to-End

@@ -26,6 +26,10 @@ exports `@fineprint/wasm/fineprint.wasm`. Register a client-built unsigned datab
 `registerCardDatabase(bytes)` or load sealed synthetic definitions with
 `registerCardDefinitions(cards)`. Submit overrides and behavioral evidence before creating a match.
 Pass a complete format, a list of decks and an optional starting player to `createMatch`.
+A large database can be imported in parts, so that a page stays responsive and shows progress:
+`beginCardDatabase(bytes, { receipt })`, then `continueCardDatabase(budget)` until the step is
+`DONE`. Keep the bytes and the returned receipt in the browser's own storage: with both, the next
+import of the same file is much shorter. Never use a receipt that came with a file.
 Use `bigint` for seeds and ids outside JavaScript's safe integer range. The library refuses
 unsafe numeric inputs. Binary files use `Uint8Array`.
 

@@ -40,12 +40,26 @@ pub(crate) trait StaticFacts {
     fn sacrifices(&self) -> &[ObjectView];
     fn turn_events(&self) -> &crate::events::EventLog;
     fn command_casts(&self, player: PlayerId) -> i64;
+    /// CR 903.4. The colors in the identity of the player's leaders, as a mask.
+    fn leader_identity(&self, player: PlayerId) -> u8;
     fn crime_this_turn(&self, player: PlayerId) -> bool;
     fn declared_attacker(&self, id: ObjectId) -> bool;
     fn starting_life(&self, player: PlayerId) -> i64;
     fn started_game(&self, player: PlayerId) -> Option<i64>;
     fn day_night_fact(&self) -> i64;
     fn linked_exiles(&self, source: ObjectId, link: &str) -> Vec<ObjectId>;
+}
+
+/// CR 903.4. The number of colors in a leader identity, or whether one color is in it.
+pub(crate) fn leader_color_fact(key: &str, identity: u8) -> Option<i64> {
+    if key == "controller.leaderColors" {
+        return Some(i64::from(identity.count_ones()));
+    }
+    let letter = key.strip_prefix("controller.leaderColor.")?;
+    fineprint_dsl::mana::Color::ALL
+        .into_iter()
+        .find(|color| color.letter().to_string() == letter)
+        .map(|color| i64::from(crate::objects::color_mask(color).bits() & identity != 0))
 }
 
 /// CR 701.9. A discarded card can go to exile. Count actual discards
@@ -735,6 +749,9 @@ impl InterpEnv for StaticEnv<'_> {
                             .is_none_or(BTreeMap::is_empty)
                             .then_some(0)
                     });
+            }
+            _ if key.starts_with("controller.leaderColor") => {
+                return leader_color_fact(key, self.board.starting?.leader_identity(player));
             }
             "controller.crimeThisTurn" => {
                 return Some(i64::from(self.board.starting?.crime_this_turn(player)));
@@ -2092,6 +2109,12 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | "controller.monarch"
                 | "controller.initiative"
                 | "controller.controlsLeader"
+                | "controller.leaderColors"
+                | "controller.leaderColor.W"
+                | "controller.leaderColor.U"
+                | "controller.leaderColor.B"
+                | "controller.leaderColor.R"
+                | "controller.leaderColor.G"
                 | "controller.controlsOwnLeader"
                 | "opponent.maxLands"
                 | "opponent.maxCreatures"

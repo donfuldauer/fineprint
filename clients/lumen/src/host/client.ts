@@ -6,7 +6,7 @@ import type { Call, HostApi, Reply } from "./protocol";
 
 type Remote = { [K in keyof HostApi]: (...args: Parameters<HostApi[K]>) => Promise<ReturnType<HostApi[K]>> };
 
-/** Promise wrapper around the engine worker. A crash rejects every open call. */
+/** Promise wrapper around the engine worker. A crash and close() reject every open call and every later one. */
 export function connect(): Remote & { close(): void; readonly dead: boolean } {
   const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
   const open = new Map<number, { resolve(v: unknown): void; reject(e: Error): void }>();
@@ -17,11 +17,12 @@ export function connect(): Remote & { close(): void; readonly dead: boolean } {
     if ("error" in data) call?.reject(new Error(data.error));
     else call?.resolve(data.value);
   };
-  worker.onerror = (e) => {
-    stopped = new Error(e.message || "The rules engine stopped.");
+  const stop = (why: string) => {
+    stopped ??= new Error(why);
     for (const call of open.values()) call.reject(stopped);
     open.clear();
   };
+  worker.onerror = (e) => stop(e.message || "The rules engine stopped.");
   const call = (method: keyof HostApi, args: unknown[]) =>
     new Promise((resolve, reject) => {
       // Nobody would answer any more.
@@ -30,10 +31,10 @@ export function connect(): Remote & { close(): void; readonly dead: boolean } {
       worker.postMessage({ id: last, method, args } as Call);
     });
   const methods: (keyof HostApi)[] = [
-    "load", "valid", "checkDeck", "create", "next", "answer", "cancel", "passTurn", "reveal", "concede", "legal", "preferences", "replay",
+    "begin", "work", "load", "gaps", "valid", "checkDeck", "create", "next", "answer", "cancel", "passTurn", "reveal", "concede", "legal", "preferences", "replay",
   ];
   const remote = Object.fromEntries(methods.map((m) => [m, (...args: unknown[]) => call(m, args)]));
-  const link = { close: () => worker.terminate(), get dead() { return stopped !== null; } };
+  const link = { close: () => { worker.terminate(); stop("The rules engine was closed."); }, get dead() { return stopped !== null; } };
   // Copies the methods onto the link, because a copied getter would keep its first value.
   return Object.assign(link, remote as unknown as Remote);
 }

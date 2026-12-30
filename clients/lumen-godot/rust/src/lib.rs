@@ -32,6 +32,7 @@ use std::{
         mpsc::{Receiver, Sender, channel},
     },
     thread::{Builder, JoinHandle},
+    time::Duration,
 };
 
 struct Lumen;
@@ -95,7 +96,7 @@ impl Drop for Worker {
         self.stop.store(true, Ordering::Relaxed);
         self.calls = None;
         // The library may be unloaded next, so the thread has to be gone. It stops after the
-        // decision it is working on.
+        // decision or the piece of an import that it is working on.
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -227,10 +228,39 @@ impl LumenHost {
         splash::hide();
     }
 
-    /// Reads a compiled card database. Answers `{ formats: [{ id, min, max }] }`.
+    /// Reads a compiled card database at once. Answers what the last
+    /// [`work_database`](Self::work_database) does.
     #[func]
     fn load_database(&mut self, bytes: PackedByteArray) -> i64 {
         self.send(Ok(Request::Load(bytes.to_vec())))
+    }
+
+    /// Starts to read a compiled card database. `receipt` is what the last import of these bytes
+    /// answered, or "". It must come from the game's own storage. Answers the first
+    /// `{ step, done, total, steps }`.
+    #[func]
+    fn begin_database(&mut self, bytes: PackedByteArray, receipt: GString) -> i64 {
+        self.send(Ok(Request::Begin {
+            database: bytes.to_vec(),
+            receipt: receipt.to_string(),
+        }))
+    }
+
+    /// Goes on reading for about that long. Answers `{ step, done, total, steps }`, and at the end
+    /// also `formats: [{ id, min, max }]` and `receipt` (or null). Until then the earlier cards stay
+    /// in use. To give up, free this node.
+    #[func]
+    fn work_database(&mut self, milliseconds: i64) -> i64 {
+        let time = u64::try_from(milliseconds).unwrap_or_default();
+        self.send(Ok(Request::Work(Duration::from_millis(time))))
+    }
+
+    /// What the engine doesn't know yet about these cards, by card id:
+    /// `{ status, knownGaps, residue, faults }`. A card that it fully knows is left out.
+    #[func]
+    fn card_gaps(&mut self, ids: PackedStringArray) -> i64 {
+        let ids = ids.as_slice().iter().map(GString::to_string).collect();
+        self.send(Ok(Request::Gaps(ids)))
     }
 
     /// Import a deck against the local catalog without touching match state.

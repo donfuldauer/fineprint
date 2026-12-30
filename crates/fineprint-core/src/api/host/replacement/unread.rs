@@ -48,7 +48,9 @@ fn of_players(a: &ReplacementAbilityAST) -> bool {
     matches!(
         a.matcher.affected,
         EventSubject::Players(_)
-            | EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Controller))
+            | EventSubject::Object(ObjectSelectorAST::Ref(
+                ReferenceAST::Controller | ReferenceAST::EachOpponent
+            ))
     )
 }
 
@@ -113,6 +115,7 @@ fn unknown_filter<'a>(
         EventKind::CountersPut => match key {
             "kind" => matches!(v, Field::Name(_) | Field::Any),
             "byPlayer" => matches!(v, Field::Predicate(_) | Field::Any),
+            "effect" => matches!(v, Field::Bool(true)),
             "player" => of_players(a) && side(v),
             "damagedBySourceThisTurn" => !of_players(a) && damaged(v),
             _ => false,
@@ -269,8 +272,8 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
                 (!multiplies && !(template && valid_extra_tokens(a))).then_some("this change")
             }
         }
-        // World::gain_effects (CR 119.9, 616.1).
-        EventKind::LifeGained => {
+        // World::life_effects (CR 119.9, 120.3a, 616.1).
+        EventKind::LifeGained | EventKind::LifeLost => {
             if !of_players(a) {
                 Some("this subject")
             } else if a.optional == Some(true) {

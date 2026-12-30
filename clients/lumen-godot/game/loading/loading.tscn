@@ -7,6 +7,7 @@
 [ext_resource type="FontFile" path="res://ui/fonts/cinzel.woff2" id="4"]
 [ext_resource type="Theme" path="res://ui/theme.tres" id="5"]
 [ext_resource type="FontVariation" path="res://ui/fonts/ui_medium.tres" id="6"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="8"]
 
 [sub_resource type="ShaderMaterial" id="night"]
 shader = ExtResource("2")
@@ -90,3 +91,32 @@ text = "Lighting the lanterns"
 horizontal_alignment = 1
 autowrap_mode = 3
 accessibility_live = 1
+
+[node name="Import" type="VBoxContainer" parent="Middle/Column"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Bar" type="ProgressBar" parent="Middle/Column/Import"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(320, 6)
+layout_mode = 2
+size_flags_horizontal = 4
+show_percentage = false
+accessibility_name = "Progress of your cards"
+
+[node name="Count" type="Label" parent="Middle/Column/Import"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"Hint"
+horizontal_alignment = 1
+
+[node name="Skip" type="Button" parent="Middle/Column"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 4
+script = ExtResource("8")
+text = "Start with the showcase set"
+least = Vector2(0, 36)

@@ -8,6 +8,9 @@ use crate::casting::*;
 use crate::choice::ChoiceTarget;
 use crate::resolve::{EntryKind, TargetRecord};
 
+/// The internal mode of a land play offered beside spells while an instruction resolves.
+const PLAY_LAND: &str = "PLAY_LAND";
+
 // CR 113.7a, 608.2h, 707.10. Only a resolving storm or epic trigger may use this source.
 // Ordinary effects cannot target a spell that has already left the stack.
 #[derive(Debug, Clone)]
@@ -533,6 +536,7 @@ impl World {
             alt_cost,
             transformed,
             spend_as,
+            lands,
             ..
         } = i
         else {
@@ -591,8 +595,48 @@ impl World {
                 }
                 available.push((label, req));
             }
+            if *lands == Some(true) {
+                available.extend(probe.nested_land(ctx.controller, id));
+            }
         }
         Ok(available)
+    }
+
+    /// CR 305.2, 305.3, 608.2g. The land faces of `object` that `p` may play while an
+    /// instruction resolves: only during that player's turn and with a land play left. The
+    /// request's mode is [`PLAY_LAND`], which no spell has.
+    fn nested_land(&self, p: PlayerId, object: ObjectId) -> Vec<(String, CastRequest)> {
+        use crate::actions::{ACTION_PLAY_LAND, ActionHost};
+        if !self.timing(p).is_own_turn()
+            || self.play.rules.land_plays_allowed(p) <= self.lands_played_this_turn(p)
+            || matches!(
+                self.play.rules.query(
+                    p,
+                    ACTION_PLAY_LAND,
+                    fineprint_dsl::ability::RuleKind::PlayPermission
+                ),
+                crate::layers::Verdict::Prohibited { .. }
+            )
+        {
+            return vec![];
+        }
+        (0..=1)
+            .filter_map(|face_index| {
+                let face = self.face_at(object, face_index)?;
+                super::play::has_type(face, "Land").then(|| {
+                    let kind = CastKind::Spell {
+                        face_index,
+                        cast_mode: PLAY_LAND.into(),
+                    };
+                    let req = CastRequest {
+                        caster: p,
+                        object,
+                        kind,
+                    };
+                    (face.name.clone(), req)
+                })
+            })
+            .collect()
     }
 
     // CR 608.2g. Lock the referenced cards only once. Each cast can
@@ -641,6 +685,19 @@ impl World {
             };
             let id = req.object;
             ids.retain(|o| *o != id);
+            if let CastKind::Spell {
+                face_index,
+                cast_mode,
+            } = &req.kind
+                && cast_mode == PLAY_LAND
+            {
+                self.play_land(choices, ctx.controller, id, *face_index)?;
+                remaining -= 1;
+                if *offer == Some(CastOffer::One) {
+                    break;
+                }
+                continue;
+            }
             let card = self.zones.object(id).map(|o| o.card);
             self.play.rules = self.live_rules()?;
             let previous_limit = self.play.nested_x_limit;
@@ -992,6 +1049,10 @@ impl World {
                 ..
             } | Instruction::CastFrom { offer: Some(_), .. }
                 | Instruction::CastFrom {
+                    lands: Some(true),
+                    ..
+                }
+                | Instruction::CastFrom {
                     spell_filter: Some(_),
                     ..
                 }
@@ -1205,6 +1266,7 @@ impl World {
                     transformed: None,
                     exile_on_graveyard: None,
                     spend_as: None,
+                    lands: None,
                 };
                 if !self.nested_cast_offered(&scope, &cast)?
                     || !crate::effects::ask_yes_no(choices, &ctx, call.controller, "CR 707.12")?
@@ -1228,6 +1290,7 @@ impl World {
                 transformed: None,
                 exile_on_graveyard: None,
                 spend_as: None,
+                lands: None,
             };
             self.offer_casts(choices, &ctx, &cast, copies)?;
         }

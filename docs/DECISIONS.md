@@ -20250,3 +20250,81 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** nested grants give every object many large abilities, and each dependency test copied them all. The bounded worst case of #459 took 199 s in CI and now takes 6 s, with the same results.
 
 **Alternatives:** sharing the ability list by reference count (changes the type everywhere).
+
+## Card database import — Receipt instead of a second full check
+
+**Decision:** a complete import returns a receipt that holds the file's digest, the failed trials and a fingerprint of the engine's sources, which `crates/fineprint-core/build.rs` computes when the engine is compiled. With the receipt the engine checks the digest and reads the definitions; it doesn't validate and try them again.
+
+**Rationale:** the same bytes and the same engine always give the same result (R3), so a second check finds nothing new. The file's own digest shows damage, not origin, so a file can't vouch for itself; the receipt therefore lives in the client's storage. A fingerprint can't be forgotten, as a hand-kept number could.
+
+**Alternatives:** a mark in the file (anybody can write one); trying a card when it is first used (its status would change while somebody builds a deck).
+
+## Card database import — Threads
+
+**Decision:** definitions are read, validated and tried on several threads. Digital-only cards, whose trial can need other cards, and every registration stay in their order on the calling thread. The core starts no threads itself (REQ-API-001): its caller passes a function that runs the same work on several threads, and without one everything happens on the calling thread. The native binding passes one and leaves one core free.
+
+**Rationale:** the work on one definition depends on that definition alone, so the result is the same for any number of threads.
+
+**Alternatives:** one thread everywhere (about three times slower on four cores for the trials alone).
+
+## Support report — Printed lines without line breaks in the format
+
+**Decision:** `TextTokenStream::lines` finds the lines of a face from how neighbouring tokens meet: two literals, or a token that starts like a new sentence without a space before it.
+
+**Rationale:** the tokenizer splits a line into tokens without losing its spaces, so this tells the lines without a new field in every definition and a new hash for every card.
+
+**Alternatives:** store the line starts in the definition (changes every definition hash).
+
+## Readings — Definitions of single lines beside the parser
+
+**Decision:** a client can keep a file of readings, one per unread line, which the database build uses after the grammar. The key holds the hash of the printed line. A card whose last unread line has a reading counts as `AUTO_PARSED`; it never becomes `VERIFIED` that way.
+
+**Rationale:** nearly every line that the grammar doesn't read is printed on one card only, so a grammar rule for it would help nobody else. Reading at build time keeps matches deterministic (R3), and the file stays with the client because it is card data (R5). The hash makes an erratum turn the line unread again instead of wrong.
+
+**What it can't do:** the smoke test shows that a reading resolves, not that it means what the card says. Whoever writes one has to compare the two.
+
+**Alternatives:** full overrides (they replace what the parser reads well and go stale with any change of the card); more grammar rules (kept for sentences that several cards share).
+
+## Life lost through damage — The order of several changes
+
+**Decision:** damage to a player asks for the changed loss of life when it is dealt, without a question: the multiplications first, then the additions, then a fixed amount.
+
+**Rationale:** CR 616.1 lets the affected player choose the order. Multiplying before adding gives the smallest loss, and there is no reason to choose another order. A direct loss of life still asks through the replacement bus.
+
+**Alternatives:** a separate event of lost life after each damage event (it would be simultaneous with the other results of the damage only with further bookkeeping, and every trigger on lost life would see two events).
+
+## Multiplied mana — The order beside other changes
+
+**Decision:** `MULTIPLY_OUTPUT` applies after every other change of what a permanent produces, and one production never exceeds a fixed number of mana.
+
+**Rationale:** the player who taps the permanent chooses the order and prefers this one (CR 616.1). The cap bounds what an untrusted definition can allocate (R12).
+
+## Spell lines — "That creature" in a later line
+
+**Decision:** the parser reads such a line together with the line before it and keeps what the later line adds. The first line keeps its own reading, both share the target numbers, and nothing is kept if the first line would read differently.
+
+**Rationale:** CR 608.2c. The lines of a spell are one set of instructions, followed in order.
+
+## Card database import — When imported cards come into use
+
+**Decision:** cards whose import ends during a match wait until the player closes the match; pausing, a rematch and a new match keep the cards before. They also wait for the deck builder: in the web client while it is open, in Lumen Godot while the draft is unsaved or the list importer is open. Settings and the builder say what the cards wait for and can cancel them.
+
+**Rationale:** another collection ends the match and the draft, and an import now runs in the background, so it can end at any moment.
+
+**Alternatives:** ask when the import ends (interrupts a match); block the menus during an import (nothing to do for as long as it runs).
+
+## Card database import — Imported cards are remembered
+
+**Decision:** both clients keep the database, the deck file and the receipt in their own storage (IndexedDB; a folder beside the save file) when the cards come into use, and open them at the next start. Lumen Godot also keeps waiting cards when it is closed; a browser may stop a page before such a write ends, so the web client doesn't. "Use the showcase set" forgets them. If they can't be stored, the older record goes too and the settings say so. If the record is damaged, the showcase set opens with a message to import again. After three seconds of opening, a button starts with the showcase set and keeps the record. Watch mode always uses the showcase set.
+
+**Rationale:** the receipt makes the next start short, but only for the same bytes. An older record that returns after a failed store would look like a lost import. A receipt is only read from the client's own storage, never from or beside a file that the player picks, since a file can't vouch for itself.
+
+**Alternatives:** store only the path (browsers have none, and the file may change); ask for the files at every start.
+
+## Unread lines — What the clients say
+
+**Decision:** decks with cards that are not fully read stay playable. Before a match a note counts the different cards in the main decks, sideboards and command zones of all seats and lists their unread lines; an enlarged card shows its own. Face-down and hidden cards show none. A known gap that starts with the place of its ability (`f0a1: `) is left out when the printed line is there, because it repeats that line in the engine's wording. An ability that was read but needs an operation the engine lacks has no printed line there, so it is always told.
+
+**Rationale:** the player chose the behaviour and asked for a warning that names the line. A hint on a hidden card would tell what it is (REQ-CORE-004).
+
+**Alternatives:** block such decks; mark only the card without the line.

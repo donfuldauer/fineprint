@@ -29,6 +29,18 @@ public sealed record Rejection(string CardDefId, string Reason);
 /// <summary>Accepted and rejected definitions with aggregate coverage.</summary>
 public sealed record RegistrationReport(string[] Accepted, Rejection[] Rejected, Coverage Coverage) : WireRecord;
 
+/// <summary>Choices for a stepwise database import. A receipt comes from an earlier import of the
+/// same file on this device, never from beside the file.</summary>
+public sealed record ImportOptions(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Receipt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] uint? Threads = null,
+    bool OmitAccepted = false);
+
+/// <summary>Progress of a database import: bytes in VERIFY, cards in the other steps. The report and
+/// the receipt come with DONE.</summary>
+public sealed record ImportStep(string Step, ulong Done, ulong Total, string[] Steps,
+    RegistrationReport? Report, string? Receipt) : WireRecord;
+
 /// <summary>Support evidence and limitations for a definition.</summary>
 public sealed record SupportEntry(string CardDefId, string Status, string[] KnownGaps, JsonElement[] Residue,
     string[] Lints, string[] Faults, bool Stale) : WireRecord;

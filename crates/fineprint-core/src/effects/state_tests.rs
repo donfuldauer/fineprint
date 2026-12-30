@@ -1321,7 +1321,10 @@ fn manifest_one_at_a_time() {
     ];
     let on_bf = h.creature(1);
     let cards: Vec<CardId> = lib.iter().map(|o| h.card_of(*o)).collect();
-    let ins = Instruction::Manifest { objects: objs() };
+    let ins = Instruction::Manifest {
+        player: None,
+        objects: objs(),
+    };
     let out = run(&h, &cx(1, &[lib[1], on_bf, lib[0]], &[]), &ins, &[]).done();
     let request = MoveRequest {
         face_down: true,
@@ -1388,7 +1391,10 @@ fn cloak_and_prohibited_and_empty() {
             ..EventMatcher::new(BusEventKind::ZoneChange)
         },
     );
-    let manifest = Instruction::Manifest { objects: objs() };
+    let manifest = Instruction::Manifest {
+        player: None,
+        objects: objs(),
+    };
     for i in [&ins, &manifest] {
         let out = run(&stopped, &cx(1, &[card], &[]), i, &[]).done();
         assert_eq!(out.submitted().len(), 1);

@@ -32,6 +32,8 @@ func _initialize() -> void:
 	_card_options()
 	_chance()
 	_settings()
+	_gaps()
+	_counts()
 	print("%s (%d checks)" % ["FAILED %d" % _failed if _failed else "ALL PASS", _passed + _failed])
 	quit(1 if _failed else 0)
 
@@ -163,6 +165,46 @@ func _settings() -> void:
 	var save := SaveFile.new()
 	save._read_settings({"stop_end_step": true})
 	_check("new settings", [save.settings.order_graveyard, save.settings.stop_own_spell, save.settings.stop_end_step], [false, false, true])
+
+## REQ-ING-008, REQ-CORE-004. The lines that the engine did not read, word for word, and never of a
+## face-down card.
+func _gaps() -> void:
+	var line := "[b]Draw[/b] {G}\nand a second line"
+	var gap := {"status": "PARTIAL", "knownGaps": [], "faults": [], "residue": [{"line": 0, "text": line, "tokens": [{"text": "Draw"}]}, {"line": 0, "text": line}, {"tokens": [{"text": "old"}, {"value": 2}]}, 7]}
+	_check("unread lines", UiWords.gap_lines(gap), PackedStringArray(["Some of this card does not work yet.", "Not read: “%s”" % line, "Not understood: “old 2”"]))
+	# The engine's own wording of a printed line is left out, everything else stays.
+	var repeated := gap.merged({"knownGaps": ["f0a1: This creature's second line.", "No token art"]}, true)
+	_check("a repeated line", UiWords.gap_lines(repeated).slice(0, 3), PackedStringArray(["Some of this card does not work yet.", "Known gap: No token art", "Not read: “%s”" % line]))
+	_check("an ability that was read", UiWords.gap_lines(gap.merged({"knownGaps": ["f0a0: Draw", "f0a2: unsupported operations"]}, true))[1], "One ability needs something that the engine cannot do yet.")
+	_check("a line without its text", UiWords.gap_lines(repeated.merged({"residue": []}, true)), PackedStringArray(["Some of this card does not work yet.", "Known gap: This creature's second line.", "Known gap: No token art"]))
+	var label := UiKit.gap_list(UiWords.gap_lines(gap)).get_child(1) as Label
+	_check("no markup", label.text, "Not read: “%s”" % line)
+	label.get_parent().free()
+	var state := _state()
+	state.gaps = {"test.herald": gap}
+	var card := _herald(5)
+	_check("an open card", state.unread(card).size(), 3)
+	_check("a fully read card", state.unread(_card(6, "test.twin", ["LAND"], [], [])).size(), 0)
+	card.status.faceDown = true
+	_check("a face-down card", state.unread(card).size(), 0)
+	_check("a hidden card", state.unread({"cardId": "CARD_9"}).size(), 0)
+
+## REQ-NFR-003.
+func _counts() -> void:
+	var now := UiTypes.ImportProgress.new()
+	now.unit = "cards"
+	now.done = 12345
+	_check("cards without a total", UiWords.import_count(now), "12,345 cards")
+	now.total = 36668
+	_check("cards", UiWords.import_count(now), "12,345 of 36,668 cards")
+	now.unit = "bytes"
+	now.done = 1572864
+	now.total = 41943040
+	_check("bytes", UiWords.import_count(now), "1.5 of 40.0 MB")
+	now.unit = ""
+	_check("nothing counted", UiWords.import_count(now), "")
+	_check("small numbers", UiWords.grouped(999), "999")
+	_check("large numbers", UiWords.grouped(1234567), "1,234,567")
 
 func _pay() -> void:
 	var sent: Array = []

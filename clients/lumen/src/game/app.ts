@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { Plane, Raycaster, Vector2, Vector3 } from "three";
-import type { Answer, CardView, Integer, PendingChoice, PlayerView, View } from "@fineprint/wasm";
+import type { Answer, CardView, Deck, Integer, PendingChoice, PlayerView, View } from "@fineprint/wasm";
 import { createSound } from "../audio/index";
 import { BATTLEFIELDS } from "../battlefields/index";
 import { createCards, manaGlyph, setHaloPatterns, SLEEVES } from "../cards/index";
@@ -15,14 +15,16 @@ import { Stage } from "../stage/stage";
 import { guessTier } from "../stage/quality";
 import { createDecision, createHud, createMenus } from "../ui/index";
 import type {
-  Decision, DecisionContext, FormatInfo, Hud, HudState, Loadout, MatchSetup, MenuScreen, Menus, MenuState, SeatState, Settings, TriggerInfo, UiDeps, ZoneName,
+  Decision, DecisionContext, FormatInfo, Hud, HudState, ImportProgress, Loadout, MatchSetup, MenuScreen, Menus, MenuState, SeatState, Settings, TriggerInfo, UiDeps, ZoneName,
 } from "../ui/contract";
-import { verdictText } from "../ui/reasons";
+import { engineProgress, HELD, READING } from "../ui/progress";
+import { gapLines, verdictText } from "../ui/reasons";
 import { createVfx } from "../vfx/index";
 import { deckLibrary } from "./deckLibrary";
 import { decksFor, describe, seatDecks } from "./formats";
 import { identify, narrate, SILENT, Sources } from "./narrate";
-import { faceOf, homeOf, printed, readPack, words, type Collection } from "./pack";
+import { forget, recall, remember, type Kept } from "./kept";
+import { faceOf, homeOf, printed, readPack, unreadOf, words, type Collection } from "./pack";
 import { abilityText, chosenModes, parseTrigger, UNKNOWN, type Ability } from "./reading";
 import { restore, save } from "./store";
 import { Table } from "./table";
@@ -36,8 +38,15 @@ const MAX_DATABASE = 256 * 1024 * 1024;
 const MAX_DECKS = 32 * 1024 * 1024;
 /** An engine call that takes longer than this gets a word on screen. */
 const MOMENT = 600;
+/** The engine works on an import for this long between two reports. */
+const SLICE = 100;
+/** An opening of the remembered cards that takes longer than this can be skipped. */
+const LONG_START = 3000;
 /** The hand limit of a player without one. */
 const NO_LIMIT = 9223372036854775807n;
+
+/** A collection in an engine of its own, ready to replace the one in use. */
+interface Ready { host: Host; collection: Collection; formats: FormatInfo[]; editor: MenuState["editor"] }
 
 /** One running match. Leaving it settles every open wait. */
 interface Match {
@@ -53,6 +62,8 @@ interface Match {
   /** Life totals on display. They follow the hits, not the engine. */
   lives: Map<string, number>;
   log: HudState["log"];
+  /** What the engine cannot do yet for the cards of the decks, by card id. */
+  unread: Map<string, string[]>;
   paused: boolean;
   over: boolean;
   gone: boolean;
@@ -75,12 +86,20 @@ export class App {
   private loadout: Loadout;
   private settings: Settings;
   private collection!: Collection;
-  private showcase!: Collection;
+  private showcase?: Promise<Collection>;
   private formats: FormatInfo[] = [];
   private editor?: MenuState["editor"];
   private host: Host | null = null;
   /** A fresh engine is on its way after the last one failed. */
   private mending: Promise<void> | null = null;
+  /** The running import. Its cards wait in `held` while a match is on screen or the deck builder is open. */
+  private job: AbortController | null = null;
+  private held: (Ready & { kept: Kept | null }) | null = null;
+  private progress: ImportProgress | null = null;
+  private notice = "";
+  /** Matches that are being set up. */
+  private starting = 0;
+  private storing: Promise<void> = Promise.resolve();
   private match: Match | null = null;
   private decision: Decision | null = null;
   private exhibit: CardObject | null = null;
@@ -118,8 +137,12 @@ export class App {
         this.menus.update(this.state());
       },
       preview: (what) => this.preview(what),
-      importCollection: (db, decks) => this.import(db, decks),
-      restoreCollection: () => this.open(this.showcase).then(() => this.menus.update(this.state())),
+      importCollection: (db, decks) => void this.bring((signal) => this.pick(db, decks, signal)),
+      cancelImport: () => this.cancelImport(),
+      leaveBuilder: () => {
+        if (this.progress?.held === "builder") this.release();
+      },
+      restoreCollection: () => void this.bring(async () => ({ collection: await this.showcaseSet(), kept: null })),
     });
     this.hud = createHud(ui, this.deps, {
       menu: () => this.pauseToMenu(),
@@ -155,29 +178,69 @@ export class App {
 
   /* ------------------------------------------------------------------ boot */
 
-  async boot(progress: (text: string) => void) {
+  /** `skip` is there while the player may go on without the remembered cards. */
+  async boot(report: (step: string, progress?: ImportProgress, skip?: () => void) => void) {
     // Asked for early, so the first bars are ready when the first click unlocks sound.
     this.sound.scene("menu");
-    progress("Shuffling the showcase decks");
-    const [database, pack] = await Promise.all([this.download("data/lumen.fpdb"), this.download("data/lumen.json")]);
-    this.showcase = {
-      label: "Showcase set", showcase: true, database,
-      pack: readPack(JSON.parse(new TextDecoder().decode(pack))),
-    };
-    progress("Waking the rules engine");
-    await this.open(this.showcase);
-    progress("Raising the battlefield");
+    let problem = "";
+    if (this.query.has("watch") || !(await this.reopen(report).catch((error) => {
+      console.warn(error);
+      problem = "Your imported cards could not be opened. Import the files again in the settings.";
+    }))) {
+      report("Shuffling the showcase decks");
+      const showcase = await this.showcaseSet();
+      report("Waking the rules engine");
+      this.swap(await this.prepare(showcase, new AbortController().signal, () => {}));
+      // The engine works, so it was the stored cards.
+      if (problem) this.keep(null);
+    }
+    report("Raising the battlefield");
     this.stage.rig.move(menuPose(innerWidth / innerHeight), 0);
     await this.world.enter(this.home());
     void this.world.invite("mine", this.loadout.companion);
     if (this.query.has("watch")) {
       await this.start({
-        format: this.query.get("format") ?? this.showcase.pack.formatId ?? "core-duel", seed: BigInt(this.query.get("seed") ?? 7),
+        format: this.query.get("format") ?? this.collection.pack.formatId ?? "core-duel", seed: BigInt(this.query.get("seed") ?? 7),
         battlefield: BATTLEFIELDS.find((b) => b.id === this.query.get("place"))?.id ?? "auto",
         seats: (this.query.get("decks") ?? "0,1").split(",").map(Number).map((deck) => ({ human: false, deck, difficulty: "adept" as const })),
       });
     } else this.menus.show("home", this.state());
+    if (problem) this.tell(problem);
     this.loop();
+  }
+  /** Opens the cards of an earlier visit. False when there are none or the player does not want to wait. */
+  private async reopen(report: (step: string, progress: ImportProgress, skip?: () => void) => void): Promise<boolean> {
+    const stop = new AbortController(), { signal } = stop;
+    let last = READING, skip: (() => void) | undefined;
+    const show = (p: ImportProgress) => report(p.steps[p.current], (last = p), skip);
+    const timer = setTimeout(() => {
+      skip = () => stop.abort();
+      show(last);
+    }, LONG_START);
+    try {
+      const skipped = new Promise<null>((done) => signal.addEventListener("abort", () => done(null)));
+      const kept = await Promise.race([recall(), skipped]);
+      if (!kept) return false;
+      show(READING);
+      const collection = collect(kept);
+      this.swap(await this.prepare(collection, signal, show));
+      const receipt = collection.receipt ?? null;
+      if (receipt !== kept.receipt) this.storing = this.storing.then(() => remember({ ...kept, receipt })).catch(() => {});
+      return true;
+    } catch (error) {
+      if (signal.aborted) return false;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  private showcaseSet(): Promise<Collection> {
+    return this.showcase ??= Promise.all([this.download("data/lumen.fpdb"), this.download("data/lumen.json")]).then(([database, pack]) => ({
+      label: "Showcase set", showcase: true, database, pack: readPack(JSON.parse(new TextDecoder().decode(pack))),
+    })).catch((error) => {
+      this.showcase = undefined;
+      throw error;
+    });
   }
   private async download(path: string) {
     const response = await fetch(new URL(path, document.baseURI));
@@ -185,14 +248,20 @@ export class App {
     return new Uint8Array(await response.arrayBuffer());
   }
 
-  /** Loads a collection into a fresh engine. The current one stays if this fails. */
-  private async open(next: Collection) {
-    const host = connect();
+  /** Loads a collection into a fresh engine. The current one stays in use. */
+  private async prepare(next: Collection, signal: AbortSignal, report: (progress: ImportProgress) => void): Promise<Ready> {
+    signal.throwIfAborted();
+    const host = connect(), stop = () => host.close();
+    signal.addEventListener("abort", stop);
     try {
-      const formats = await host.load(next.database);
+      let at = await host.begin(next.database, next.receipt ?? null);
+      for (; at.step !== "DONE"; at = await host.work(SLICE)) report(engineProgress(at));
+      next.receipt = at.receipt ?? null;
+      const formats = at.formats ?? [], checking = engineProgress(at);
       const playable: FormatInfo[] = [], ready = new Set<string>();
       const fit = next.pack.fit ??= new Map();
-      for (const f of formats.formats) {
+      for (const [i, f] of formats.entries()) {
+        report({ ...checking, done: i, total: formats.length });
         // A bot match in this mode runs for thousands of decisions with the showcase decks.
         if (next.showcase && f.id === "subgame") continue;
         fit.delete(f.id);
@@ -210,22 +279,90 @@ export class App {
       }
       if (!ready.size) throw new Error("No format accepts these decks.");
       const order = (id: string) => (id === next.pack.formatId ? 0 : ready.has(id) ? 1 : 2);
-      this.editor = await deckLibrary(next, playable, host);
-      this.formats = playable.sort((a, b) => order(a.id) - order(b.id));
+      const editor = await deckLibrary(next, playable, host);
+      signal.throwIfAborted();
+      return { host, collection: next, editor, formats: playable.sort((a, b) => order(a.id) - order(b.id)) };
     } catch (error) {
       host.close();
       throw error;
+    } finally {
+      signal.removeEventListener("abort", stop);
     }
-    if (this.match) this.leave();
-    this.host?.close();
-    this.host = host;
-    this.collection = next;
   }
-  private async import(db: File, decks: File) {
-    if (db.size > MAX_DATABASE || decks.size > MAX_DECKS) throw new Error("These files are too large.");
-    const pack = readPack(JSON.parse(await decks.text()));
-    await this.open({ label: words(db.name.replace(/\.[^.]*$/, "")).slice(0, 60), showcase: false, database: new Uint8Array(await db.arrayBuffer()), pack });
-    this.menus.update(this.state());
+  private swap({ host, collection, formats, editor }: Ready) {
+    this.host?.close();
+    Object.assign(this, { host, collection, formats, editor });
+  }
+
+  /** One import at a time. It goes on when the settings are closed, and a match on screen keeps its cards. */
+  private async bring(find: (signal: AbortSignal) => Promise<{ collection: Collection; kept: Kept | null }>) {
+    if (this.job) return;
+    const { signal } = this.job = new AbortController();
+    this.notice = "";
+    this.follow(READING);
+    try {
+      const { collection, kept } = await find(signal);
+      const ready = await this.prepare(collection, signal, (progress) => this.follow(progress));
+      this.held = { ...ready, kept: kept && { ...kept, receipt: collection.receipt ?? null } };
+      this.release();
+    } catch (error) {
+      if (signal.aborted) return;
+      this.job = null;
+      this.follow(null);
+      this.tell(message(error));
+    }
+  }
+  private async pick(db: File, decks: File, signal: AbortSignal) {
+    if (db.size > MAX_DATABASE || decks.size > MAX_DECKS) throw new Error(TOO_LARGE);
+    const [text, bytes] = await Promise.all([decks.text(), db.arrayBuffer()]);
+    signal.throwIfAborted();
+    const kept: Kept = { label: words(db.name.replace(/\.[^.]*$/, "")).slice(0, 60), database: new Uint8Array(bytes), decks: text, receipt: null };
+    return { collection: collect(kept), kept };
+  }
+  private cancelImport() {
+    this.job?.abort();
+    this.held?.host.close();
+    this.job = this.held = null;
+    this.follow(null);
+  }
+  /** Puts the new cards into use, or says what they wait for. */
+  private release() {
+    if (!this.held) return;
+    const held = this.live || this.starting ? "match" : this.menus.building ? "builder" : null;
+    if (!held) return this.adopt();
+    this.follow({ ...this.progress!, held });
+    if (this.live) this.hud.toast(HELD.match);
+  }
+  /** Puts the new cards into use. A paused match ends. */
+  private adopt() {
+    const { held } = this;
+    if (!held) return;
+    this.job = this.held = null;
+    this.swap(held);
+    this.follow(null);
+    if (this.match) this.leave();
+    else if (this.menus.visible) this.menus.update(this.state());
+    this.keep(held.kept);
+  }
+  /** Remembers a collection for the next start, or forgets the last one. */
+  private keep(kept: Kept | null) {
+    // A full disk may have room once the earlier collection is gone.
+    const run = () => kept ? remember(kept).catch(() => forget().then(() => remember(kept))) : forget();
+    this.storing = this.storing.then(run).catch(() => {
+      if (!kept) this.tell("The imported cards could not be removed from this device.");
+      else if (this.collection.database === kept.database) this.tell("These cards could not be kept on this device. They are in use now, but you must import them again next time.");
+    });
+  }
+  private follow(progress: ImportProgress | null) {
+    this.progress = progress;
+    this.menus.importing(progress, this.notice);
+  }
+  /** Tells how an import ended. The settings show it, and any other screen gets a message. */
+  private tell(notice: string) {
+    this.notice = notice;
+    this.follow(this.progress);
+    if (!this.menus.visible) this.hud.toast(notice, "error");
+    else if (this.menus.screen !== "settings") this.menus.error(notice);
   }
 
   /* -------------------------------------------------------------- settings */
@@ -243,6 +380,7 @@ export class App {
     if (store && next.quality !== before.quality)
       this.stage.setTier(next.quality === "auto" ? guessTier(this.stage.renderer.getContext() as WebGL2RenderingContext) : next.quality);
     const root = document.documentElement;
+    root.dataset.lxStill = String(next.reducedMotion);
     root.dataset.quality = this.stage.quality.tier;
     setHaloPatterns(next.patternHalos);
     if (this.match) {
@@ -269,6 +407,10 @@ export class App {
     };
     ids.sort((a, b) => rank(a) - rank(b));
     return {
+      gaps: {
+        decks: async (format, choices) => this.host!.gaps(deckCards(seatDecks(pack, format, choices))),
+        cards: async (list) => this.host!.gaps(list),
+      },
       editor: this.editor, decks: pack.decks, decksFor: (format) => decksFor(pack, format), formats: this.formats,
       cards: ids.map((id) => printed(id, pack, this.loadout)), collection: label,
       loadout: this.loadout, settings: this.settings, resumable: !!this.match && !this.match.over,
@@ -318,6 +460,17 @@ export class App {
   /* ----------------------------------------------------------------- match */
 
   private async start(setup: MatchSetup) {
+    this.starting++;
+    try {
+      await this.deal(setup);
+    } finally {
+      this.starting--;
+      // Without a match nothing holds the new cards back.
+      if (!this.match && !this.starting) this.release();
+    }
+    if (!this.match && this.host?.dead) this.mend(this.host);
+  }
+  private async deal(setup: MatchSetup) {
     this.endMatch();
     this.show(null);
     this.screen = null;
@@ -326,24 +479,28 @@ export class App {
     const { pack } = this.collection;
     const { decks } = decksFor(pack, setup.format);
     const decksUsed = setup.seats.map((s) => decks[s.deck] ?? decks[0]);
+    const seated = seatDecks(pack, setup.format, setup.seats.map((s) => s.deck));
     let first: Frame;
     const slow = setTimeout(() => this.menus.busy(true), MOMENT);
     try {
       if (!decks.length) throw new Error("Build a deck for this format first.");
       first = await host.create({
-        format: setup.format, seed: setup.seed, decks: seatDecks(pack, setup.format, setup.seats.map((s) => s.deck)),
+        format: setup.format, seed: setup.seed, decks: seated,
         seats: setup.seats.map(({ human, difficulty }) => ({ human, difficulty })),
         preferences: this.preferences(),
       });
     } catch (error) {
       if (!this.menus.visible) this.menus.show("play", this.state());
       this.menus.error(message(error));
-      if (host.dead) this.mend();
       return;
     } finally {
       clearTimeout(slow);
       this.menus.busy(false);
     }
+    const unread: Match["unread"] = new Map();
+    void host.gaps(deckCards(seated)).then((gaps) => {
+      for (const [id, gap] of Object.entries(gaps)) unread.set(id, gapLines(gap));
+    }, () => {});
     const ids = first.view.players.map((p) => p.playerId);
     const humans = new Set(ids.filter((_, i) => setup.seats[i].human));
     const solo = humans.size === 1 ? [...humans][0] : null;
@@ -386,7 +543,7 @@ export class App {
     table.compact = matchMedia("(pointer: coarse)").matches;
     const match: Match = {
       setup, host, table, viewer: solo, sources: new Sources(), frame: null, names, avatars, humans, lives,
-      log: [], paused: false, over: false, gone: false, slow: false, wake: null, unpause: null,
+      log: [], unread, paused: false, over: false, gone: false, slow: false, wake: null, unpause: null,
     };
     this.match = match;
     this.sound.scene(wanted);
@@ -480,15 +637,18 @@ export class App {
       retry: match.host.dead ? undefined : done,
       leave: () => {
         this.leave();
-        this.mend();
+        this.mend(match.host);
         done();
       },
     }));
     if (match.gone) throw error;
   }
-  /** Loads the same cards into a fresh engine. */
-  private mend() {
-    this.mending ??= this.open(this.collection).then(() => {
+  /** Loads the same cards into a fresh engine, unless other cards have replaced the failed one. */
+  private mend(failed: Host) {
+    if (this.host !== failed) return;
+    this.mending ??= this.prepare(this.collection, new AbortController().signal, () => {}).then((ready) => {
+      if (this.host !== failed) return ready.host.close();
+      this.swap(ready);
       if (this.menus.visible) this.menus.update(this.state());
     }, (error) => this.menus.error(message(error))).finally(() => (this.mending = null));
   }
@@ -650,6 +810,7 @@ export class App {
   }
   private leave() {
     this.endMatch();
+    this.adopt();
     void this.world.invite("theirs", null);
     this.world.seat(true);
     this.stage.rig.move(menuPose(innerWidth / innerHeight), 1.8);
@@ -840,6 +1001,7 @@ export class App {
           key: shown?.objectId ?? source, title: named ? capital(this.label(shown?.objectId ?? source)) : `A${s.kind === "activated" ? "n" : ""} ${s.kind} ability`, kind: s.kind, controller: match.names.get(s.controller) ?? "A player",
           mine: s.controller === match.viewer, face: c ? faceOf(c, this.collection.pack) : null,
           text: c ? this.entryText(c, s.kind, shown?.announcement?.abilityId ?? match.sources.ability(shown?.objectId ?? ""), (shown && frame.modes?.[shown.objectId]) ?? []) : "",
+          unread: unreadOf(c, match.unread),
           targets: s.targets.filter((t) => t !== null).map((t) => this.label(/^STACK_/.test(t) ? zones.stack[Number(t.slice(6))]?.objectId ?? t : t)),
         };
       }),
@@ -856,8 +1018,8 @@ export class App {
     const z = match.frame.view.zones;
     if (zone === "library") return this.browseLibrary(player);
     const list: CardView[] = zone === "graveyard" ? z.graveyards[player] ?? [] : z[zone].filter((c) => c.ownerId === player);
-    const faces = list.map((c) => faceOf(c, this.collection.pack)).filter((f) => f !== null);
-    this.hud.zone(`${match.names.get(player)}: ${zone}`, faces);
+    const shown = list.map((c) => ({ face: faceOf(c, this.collection.pack), unread: unreadOf(c, match.unread) })).filter((c) => c.face !== null);
+    this.hud.zone(`${match.names.get(player)}: ${zone}`, shown.map((c) => c.face!), [], shown.map((c) => c.unread));
   }
   /** Library cards that the viewer knows. Those with a known place come first, from the top down. */
   private browseLibrary(player: string) {
@@ -868,8 +1030,9 @@ export class App {
     for (const { id } of placed) if (rest.includes(id)) rest.splice(rest.indexOf(id), 1);
     if (!placed.length && !rest.length) return this.hud.toast("You don’t know any card in this library.");
     const { pack } = this.collection;
-    this.hud.zone(`${match!.names.get(player)}: known library cards`, [...placed.map((c) => c.id), ...rest].map((id) => printed(id, pack)),
-      [...placed.map(({ at }) => (at ? `${at + 1} from the top` : "On top")), ...rest.map(() => "Place unknown")]);
+    const ids = [...placed.map((c) => c.id), ...rest];
+    this.hud.zone(`${match!.names.get(player)}: known library cards`, ids.map((id) => printed(id, pack)),
+      [...placed.map(({ at }) => (at ? `${at + 1} from the top` : "On top")), ...rest.map(() => "Place unknown")], ids.map((id) => match!.unread.get(id) ?? []));
   }
 
   private readonly ground = new Plane(new Vector3(0, 1, 0), -0.6);
@@ -998,9 +1161,9 @@ export class App {
     this.world.at(this.pointer.x, this.pointer.y)?.poke();
   }
   private detail(id: string) {
-    const { table } = this.match!;
+    const { table, unread } = this.match!;
     const face = table.face(id);
-    if (face) this.hud.detail(face, this.notes(id));
+    if (face) this.hud.detail(face, this.notes(id), unreadOf(table.object(id), unread));
   }
   private notes(id: string): string[] {
     const c = this.match?.table.object(id);
@@ -1045,7 +1208,7 @@ export class App {
     if (hit?.zone === "table" && !this.inspecting && now - this.hoverSince > 320) {
       const face = table!.face(hit.id);
       const at = table!.screen(hit.id);
-      if (face && at) this.hud.inspect(face, at, this.notes(hit.id));
+      if (face && at) this.hud.inspect(face, at, this.notes(hit.id), unreadOf(table!.object(hit.id), this.live!.unread));
       this.inspecting = !!face;
     }
     const scenery = hit ? null : this.world.at(this.pointer.x, this.pointer.y);
@@ -1086,6 +1249,13 @@ export class App {
 
 const COLOR: Record<string, string> = { WHITE: "W", BLUE: "U", BLACK: "B", RED: "R", GREEN: "G", COLORLESS: "C" };
 const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
+const TOO_LARGE = "These files are too large.";
+/** Picked files and stored ones go through the same checks. */
+function collect({ label, database, decks, receipt }: Kept): Collection {
+  if (database.byteLength > MAX_DATABASE || decks.length > MAX_DECKS) throw new Error(TOO_LARGE);
+  return { label: label.slice(0, 60), showcase: false, database, pack: readPack(JSON.parse(decks)), receipt };
+}
+const deckCards = (decks: Deck[]) => [...new Set(decks.flatMap((d) => [...d.main, ...d.sideboard].map((c) => c.cardDefId).concat(d.commandZone ?? [])))];
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 function delay(seconds: number, done: (self: { update(dt: number): void; dispose(): void }) => void) {
   const item = {

@@ -104,7 +104,7 @@ fn palette(a: &ActivatedAbilityAST) -> Option<(SourceColors, &[InstructionMode])
             };
             if !matches!(
                 f.zones.as_deref(),
-                Some([Zone::Battlefield]) | Some([Zone::Graveyard])
+                Some([Zone::Battlefield] | [Zone::Graveyard] | [Zone::Exile])
             ) || f.count.is_some()
                 || f.ordering.is_some()
                 || f.predicate.is_none()

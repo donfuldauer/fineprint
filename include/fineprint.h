@@ -88,7 +88,7 @@ struct FpResult fp_call(struct FpEngine *engine,
                         const uint8_t *data,
                         size_t len);
 
-// Pass raw bytes to registerCardDatabase, deserializeState or loadReplayLog.
+// Pass raw bytes to registerCardDatabase, beginCardDatabase, deserializeState or loadReplayLog.
 // Encoding selects the result format only.
 //
 // # Safety

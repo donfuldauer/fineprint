@@ -107,6 +107,8 @@ pub enum CardDatabaseArtifact {
     },
     /// Checked file contents. Behavioral evidence is replayed at registration.
     Compiled(Box<super::artifact::CompiledDatabase>),
+    /// The result of a finished [`DatabaseImport`](super::artifact::DatabaseImport).
+    Checked(Box<super::artifact::CheckedDatabase>),
 }
 
 impl CardDatabaseArtifact {
@@ -136,6 +138,7 @@ impl CardDatabaseArtifact {
         match self {
             Self::InMemory { cards, .. } => cards,
             Self::Compiled(db) => db.cards(),
+            Self::Checked(db) => db.cards(),
         }
     }
 }

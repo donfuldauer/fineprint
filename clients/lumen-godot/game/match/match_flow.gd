@@ -345,7 +345,7 @@ func click(id: String) -> void:
 ## Opens the enlarged card.
 func detail(id: String) -> void:
 	var face := state.face_of(id)
-	if face: _hud.detail(face, state.notes(id))
+	if face: _hud.detail(face, state.notes(id), state.unread(state.card(id)))
 
 func _on_player_pressed(id: String) -> void: if decision == null or not decision.pick(id): browse(id, "graveyard")
 
@@ -354,8 +354,13 @@ func browse(player: String, zone: String) -> void:
 	if zone == "library": return _browse_library(player)
 	var list: Array = state.view.graveyards.get(player, []) if zone == "graveyard" else state.view.exile_of(player) if zone == "exile" else state.view.command_of(player)
 	var faces: Array[CardFace] = []
-	for c: Dictionary in list: if state.pack.face_of(c): faces.append(state.pack.face_of(c))
-	_hud.zone("%s: %s" % [state.name_of(player), zone], faces)
+	var unread: Dictionary[CardFace, PackedStringArray] = {}
+	for c: Dictionary in list:
+		var face := state.pack.face_of(c)
+		if face == null: continue
+		faces.append(face)
+		unread[face] = state.unread(c)
+	_hud.zone("%s: %s" % [state.name_of(player), zone], faces, func(face: CardFace) -> PackedStringArray: return unread[face])
 
 ## Shows the cards of a library that this viewer knows: those with a known place from the top, then the rest.
 func _browse_library(player: String) -> void:
@@ -372,4 +377,4 @@ func _browse_library(player: String) -> void:
 	rest.sort()
 	for id: String in rest: faces.append(state.pack.printed(id))
 	if faces.is_empty(): return _hud.toast("Nothing is known of this library.")
-	_hud.zone("%s: library, %d of %d known%s" % [state.name_of(player), faces.size(), pile.get("count", faces.size()), ", the first %d with their place" % placed if placed else ""], faces)
+	_hud.zone("%s: library, %d of %d known%s" % [state.name_of(player), faces.size(), pile.get("count", faces.size()), ", the first %d with their place" % placed if placed else ""], faces, func(face: CardFace) -> PackedStringArray: return state.unread({"cardDefId": face.id}))

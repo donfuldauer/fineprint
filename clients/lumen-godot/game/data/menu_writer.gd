@@ -12,6 +12,8 @@ static func write(collection: Collection, save: SaveFile, resumable: bool) -> Ui
 	out.inspect_deck = collection.inspect_deck
 	out.import_list = collection.import_list
 	out.store_deck = collection.pack.store_deck
+	out.card_gaps = collection.card_gaps
+	out.deck_gaps = collection.deck_gaps
 	out.formats = collection.formats
 	out.collection = collection.label
 	out.loadout = save.loadout

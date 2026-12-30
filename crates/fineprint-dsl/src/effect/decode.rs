@@ -554,6 +554,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             choice: opt(o, "choice")?,
         },
         "CAST_FROM" => I::CastFrom {
+            lands: opt_bool(o, "lands")?,
             max_spells: opt(o, "maxSpells")?,
             max_mana_value: opt(o, "maxManaValue")?,
             offer: opt(o, "offer")?,
@@ -624,6 +625,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             onto: req(o, "onto")?,
         },
         "MANIFEST" => I::Manifest {
+            player: opt(o, "player")?,
             objects: req(o, "objects")?,
         },
         "CLOAK" => I::Cloak {

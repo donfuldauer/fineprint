@@ -3837,6 +3837,7 @@ impl World {
                     | "spell:exile"
                     | "spell:face-down"
                     | "spell:own-leader"
+                    | "spell:creature-like-leader"
                     | "spell:colorless"
                     | "ability:colorless"
                     | "ability:keyword:equip"
@@ -4929,7 +4930,10 @@ impl CostHost for World {
             return Ok(Err(PayError::Unpayable));
         }
         // CR 606.4, 118.11. Counters put as a cost go through replacements like any others.
-        self.place_counters_as(ctx, p, source, "loyalty".into(), delta)?;
+        let cost = std::mem::replace(&mut self.play.hooks.counter_cost, true);
+        let result = self.place_counters_as(ctx, p, source, "loyalty".into(), delta);
+        self.play.hooks.counter_cost = cost;
+        result?;
         Ok(Ok(()))
     }
 }
@@ -4960,7 +4964,7 @@ impl World {
         let make = |choices: &[SymbolChoice]| {
             let cost = CostBasis::from_mana_cost(Some(mana), None, choices, vec![]).ok()?;
             match cost.mana {
-                ManaPart::Payable(input) => (!input.is_zero()).then_some(input),
+                ManaPart::Payable(input) => Some(input),
                 ManaPart::Unpayable => None,
             }
         };
@@ -5954,6 +5958,13 @@ impl World {
                     .filter_map(|s| s.strip_prefix("spell:subtype:"))
                     .map(|s| format!("spell:creature:{s}"))
                     .collect();
+                if self
+                    .leader_creature_types(player)
+                    .iter()
+                    .any(|s| types.contains(&format!("spell:creature:{s}")))
+                {
+                    purpose.tags.insert("spell:creature-like-leader".into());
+                }
                 purpose.tags.extend(types);
             }
             // CR 106.6. Test the proposed face, not the total remaining
@@ -6653,8 +6664,10 @@ impl World {
                 )
                 .then_some(payer);
                 let previous = std::mem::replace(&mut self.play.hooks.counter_actor, actor);
+                let cost = std::mem::replace(&mut self.play.hooks.counter_cost, true);
                 let result =
                     crate::effects::EffectHost::emit(self, ctx, EventBatch::from_events(batch));
+                self.play.hooks.counter_cost = cost;
                 self.play.hooks.counter_actor = previous;
                 result?;
                 if let Some(card) = cycled {

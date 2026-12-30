@@ -4,10 +4,10 @@
 
 import {
   RulesEngine, choiceAdvice, demoStack,
-  type Answer, type CardView, type GameOver, type Integer, type ManaCost, type PendingChoice, type View,
+  type Answer, type CardView, type GameOver, type ImportStep, type Integer, type ManaCost, type PendingChoice, type View,
 } from "@fineprint/wasm";
 import { Bot } from "./bot";
-import type { CardGaps, DeckCheck, DeckIssue, DomainEvent, Frame, HostApi, MatchRequest, PaymentPreview, Preferences, Verdict } from "./protocol";
+import type { CardGaps, DeckCheck, DeckIssue, DomainEvent, Frame, HostApi, LoadStep, MatchRequest, PaymentPreview, Preferences, Verdict } from "./protocol";
 
 const seatId = (n: Integer) => "PLAYER_" + n;
 /** Events worth a moment on stage. Anything else is folded into the next one. */
@@ -19,6 +19,9 @@ const VISIBLE = new Set([
   "DieRolledEvent", "CoinFlippedEvent", "VoteCastEvent",
 ]);
 const LIMIT = 100_000;
+/** One engine call of an import aims at this time, in milliseconds. */
+const SLICE = 50;
+const MOST_CARDS = 1 << 20;
 /** Rounds of passes in a proposal. The engine drops those that the turn has no use for. */
 const ROUNDS = 16;
 const LONGEST_PROPOSAL = 256;
@@ -91,6 +94,8 @@ interface Before { stack: number; hand: number; pool: string }
 /** Trusted in-process match host (REQ-NET-001). Runs inside a worker, also in Node for tests. */
 export class MatchHost implements HostApi {
   private engine?: RulesEngine;
+  /** The engine that an import fills, with the number of cards for its next call. */
+  private filling?: { engine: RulesEngine; at: ImportStep; budget: number };
   private session: Integer = 0;
   private players: Integer[] = [];
   private bots = new Map<Integer, Bot>();
@@ -110,15 +115,68 @@ export class MatchHost implements HostApi {
   private public: DomainEvent[] = [];
 
   load(database: Uint8Array) {
+    let at = this.begin(database, null);
+    while (at.step !== "DONE") at = this.work(Infinity);
+    return { formats: at.formats! };
+  }
+
+  // REQ-API-002. The new cards go into an engine of their own, so the current ones stay usable.
+  begin(database: Uint8Array, receipt: string | null): LoadStep {
+    this.drop();
     const engine = new RulesEngine();
-    const report = engine.registerCardDatabase(database);
-    if (report.rejected.length) {
+    try {
+      const at = engine.beginCardDatabase(database, { receipt, omitAccepted: true });
+      this.filling = { engine, at, budget: 1 };
+      return this.progress(at);
+    } catch (error) {
       engine.free();
-      throw new Error(report.rejected[0].cardDefId + ": " + report.rejected[0].reason);
+      throw error;
     }
-    this.engine?.free();
-    this.engine = engine;
-    return { formats: engine.getFormats().map((f) => ({ id: f.formatId, min: f.players.min, max: f.players.max })) };
+  }
+
+  work(milliseconds: number): LoadStep {
+    const job = this.filling;
+    if (!job) throw new Error("No import is running.");
+    const start = performance.now();
+    try {
+      for (let from = start; job.at.step !== "DONE";) {
+        const { step } = job.at;
+        job.at = job.engine.continueCardDatabase(job.budget);
+        const now = performance.now(), took = now - from;
+        from = now;
+        // Cards take a different time in every step.
+        job.budget = job.at.step !== step ? 1
+          : Math.max(1, Math.min(MOST_CARDS, job.budget * 8, took > 0 ? Math.floor(job.budget * SLICE / took) : Infinity));
+        if (now - start >= milliseconds) break;
+      }
+      if (job.at.step !== "DONE") return this.progress(job.at);
+      const [bad] = job.at.report?.rejected ?? [];
+      if (bad) throw new Error(bad.cardDefId + ": " + bad.reason);
+      const formats = job.engine.getFormats().map((f) => ({ id: f.formatId, min: f.players.min, max: f.players.max }));
+      this.engine?.free();
+      this.engine = job.engine;
+      this.filling = undefined;
+      return { ...this.progress(job.at), formats, receipt: job.at.receipt };
+    } catch (error) {
+      this.drop();
+      throw error;
+    }
+  }
+  private drop() {
+    this.filling?.engine.free();
+    this.filling = undefined;
+  }
+  private progress({ step, done, total, steps }: ImportStep): LoadStep {
+    return { step, done, total, steps };
+  }
+
+  gaps(ids: string[]): Record<string, CardGaps> {
+    const engine = this.need(), gaps: Record<string, CardGaps> = {};
+    for (const id of new Set(ids)) for (const row of engine.getCardSupportReport({ cardDefId: id })) {
+      if (row.cardDefId !== id || (row.status !== "UNSUPPORTED" && row.status !== "PARTIAL")) continue;
+      gaps[id] = { status: row.status, knownGaps: row.knownGaps, residue: row.residue, faults: row.faults };
+    }
+    return gaps;
   }
 
   checkDeck(format: string, deck: MatchRequest["decks"][number]): DeckCheck {
@@ -127,15 +185,9 @@ export class MatchHost implements HostApi {
     if (!preset) throw new Error("Choose an available format.");
     const result = engine.validateDeck(deck, { ...preset, banlistRef: null });
     const errors = result.errors as unknown as DeckIssue[], warnings = result.warnings as unknown as DeckIssue[];
-    const ids = new Set([...deck.main, ...deck.sideboard].map((e) => e.cardDefId));
-    for (const id of deck.commandZone ?? []) ids.add(id);
-    for (const issue of [...errors, ...warnings]) if (issue.cardDefId) ids.add(issue.cardDefId);
-    const gaps: Record<string, CardGaps> = {};
-    for (const id of ids) for (const row of engine.getCardSupportReport({ cardDefId: id })) {
-      if (row.cardDefId !== id || (row.status !== "UNSUPPORTED" && row.status !== "PARTIAL")) continue;
-      gaps[id] = { status: row.status, knownGaps: row.knownGaps, residue: row.residue, faults: row.faults };
-    }
-    return { valid: result.valid, errors, warnings, gaps };
+    const ids = [...deck.main, ...deck.sideboard].map((e) => e.cardDefId).concat(deck.commandZone ?? []);
+    for (const issue of [...errors, ...warnings]) if (issue.cardDefId) ids.push(issue.cardDefId);
+    return { valid: result.valid, errors, warnings, gaps: this.gaps(ids) };
   }
 
   valid(format: string, decks: MatchRequest["decks"]): boolean {

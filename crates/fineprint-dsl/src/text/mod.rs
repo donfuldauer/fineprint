@@ -18,6 +18,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::ops::Range;
 
 use serde::ser::{SerializeMap, Serializer};
 use serde::{Serialize, ser};
@@ -291,6 +292,45 @@ impl Serialize for TextToken {
     }
 }
 
+impl TextToken {
+    /// The printed characters, or nothing for the card's own name.
+    fn printed(&self) -> Option<&str> {
+        match self {
+            TextToken::Literal { text, .. } => Some(text),
+            TextToken::Word { value, .. } => Some(value),
+            TextToken::NameRef { name, .. } => name.as_deref(),
+        }
+    }
+}
+
+/// Whether `next` starts a new line after `token`.
+fn starts_line(token: &TextToken, next: &TextToken) -> bool {
+    let literal = |t: &TextToken| matches!(t, TextToken::Literal { .. });
+    if literal(token) && literal(next) {
+        return true;
+    }
+    let mut end = token.printed().unwrap_or_default().chars().rev();
+    let ends_open = end.next().is_some_and(|c| match c {
+        // An opening quotation mark or star follows a space; a closing one ends a line.
+        '"' | '*' => end
+            .next()
+            .is_none_or(|b| b.is_whitespace() || "(—".contains(b)),
+        // A dash after a space ends a heading; one after a word belongs to what follows.
+        '—' => end.next().is_some_and(|b| !b.is_whitespace()),
+        _ => c.is_whitespace() || "([“‘'–-/+".contains(c),
+    });
+    let starts_new = next
+        .printed()
+        .and_then(|t| t.chars().next())
+        .is_none_or(|c| c.is_uppercase() || "{•+−".contains(c))
+        || next.printed().is_some_and(|t| {
+            // A row of a die roll table.
+            t.trim_start_matches(|c: char| c.is_ascii_digit() || c == '–')
+                .starts_with(" — ")
+        });
+    !ends_open && starts_new
+}
+
 /// A validated stream of [`TextToken`]s in text order with unique ids (REQ-DSL-012). The empty
 /// stream is valid.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -328,6 +368,33 @@ impl TextTokenStream {
     #[must_use]
     pub fn find(&self, id: &str) -> Option<&TextToken> {
         self.tokens.iter().find(|t| t.id() == id)
+    }
+
+    /// The token ranges of the printed lines, in order (REQ-DSL-012). The stream holds no line
+    /// breaks: a line starts where two literals meet, or where a token starts right after the end
+    /// of a sentence, a symbol or a word, without the space that would stand within a line.
+    #[must_use]
+    pub fn lines(&self) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let mut start = 0;
+        for (i, pair) in self.tokens.windows(2).enumerate() {
+            if starts_line(&pair[0], &pair[1]) {
+                out.push(start..i + 1);
+                start = i + 1;
+            }
+        }
+        if start < self.tokens.len() {
+            out.push(start..self.tokens.len());
+        }
+        out
+    }
+
+    /// The text of the tokens in `range`, as printed on a card or face called `name`
+    /// (REQ-DSL-012).
+    #[must_use]
+    pub fn render(&self, range: Range<usize>, name: &str) -> String {
+        let tokens = self.tokens.get(range).unwrap_or_default();
+        tokens.iter().map(|t| t.printed().unwrap_or(name)).collect()
     }
 
     /// The number of tokens (REQ-DSL-012).

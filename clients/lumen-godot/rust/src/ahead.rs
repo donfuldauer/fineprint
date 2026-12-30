@@ -29,6 +29,9 @@ pub trait Host {
 pub struct Durable {
     host: MatchHost,
     database: Vec<u8>,
+    receipt: String,
+    /// The database that is being read.
+    coming: Vec<u8>,
     stop: Arc<AtomicBool>,
 }
 
@@ -37,6 +40,8 @@ impl Durable {
         Self {
             host: MatchHost::new(stop.clone()),
             database: Vec::new(),
+            receipt: String::new(),
+            coming: Vec::new(),
             stop,
         }
     }
@@ -44,17 +49,30 @@ impl Durable {
 
 impl Host for Durable {
     fn run(&mut self, request: Request) -> Result<Reply, String> {
-        let Request::Load(database) = request else {
-            return self.host.run(request);
+        let now = match request {
+            Request::Load(database) => {
+                let done = self.host.load(&database)?;
+                self.coming = database;
+                done
+            }
+            Request::Begin { database, receipt } => {
+                let first = self.host.begin(&database, &receipt)?;
+                self.coming = database;
+                first
+            }
+            Request::Work(time) => self.host.work(time)?,
+            other => return self.host.run(other),
         };
-        let formats = self.host.load(&database)?;
-        self.database = database;
-        Ok(Reply::Data(formats))
+        if now.get("formats").is_some() {
+            self.database = std::mem::take(&mut self.coming);
+            self.receipt = now["receipt"].as_str().unwrap_or_default().to_owned();
+        }
+        Ok(Reply::Data(now))
     }
     fn recover(&mut self) {
         self.host = MatchHost::new(self.stop.clone());
         // It loaded before. If it no longer does, the next request says that none is loaded.
-        let _ = self.host.load(&self.database);
+        let _ = self.host.fill(&self.database, &self.receipt);
     }
 }
 
@@ -82,7 +100,11 @@ impl<H: Host> Ahead<H> {
         // These requests change nothing in the match.
         if !matches!(
             request,
-            Request::Legal(_)
+            Request::Load(_)
+                | Request::Begin { .. }
+                | Request::Work(_)
+                | Request::Gaps(_)
+                | Request::Legal(_)
                 | Request::Preferences(_)
                 | Request::Valid { .. }
                 | Request::InspectDeck { .. }
@@ -94,7 +116,15 @@ impl<H: Host> Ahead<H> {
                 return held.map(|frame| self.plan(Reply::Frame(frame)));
             }
         }
-        self.run(request).map(|reply| self.plan(reply))
+        let reply = self.run(request)?;
+        // New cards are in use, and the match ended with the old ones.
+        if let Reply::Data(now) = &reply
+            && now.get("formats").is_some()
+        {
+            self.planned = false;
+            self.held = None;
+        }
+        Ok(self.plan(reply))
     }
 
     /// Plays the planned moment.

@@ -16,6 +16,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "artifact/import.rs"]
+mod import;
+pub use import::{CheckedDatabase, Crew, DatabaseImport, ImportProgress, ImportStep};
+
 const MAGIC: &[u8] = b"FPDB\x02";
 /// Upper bound for v2 database input (bytes).
 pub const MAX_DATABASE_BYTES: usize = 512 * 1024 * 1024;
@@ -366,7 +370,7 @@ impl CompiledDatabase {
             return Err("database digest or signature mismatch".into());
         }
         let header = field(&mut input, MAX_DATABASE_BYTES)?;
-        let mut manifest: Manifest = checked(serde_json::from_slice(header))?;
+        let manifest: Manifest = checked(serde_json::from_slice(header))?;
         if checked(to_canonical_vec(&manifest))? != header {
             return Err("noncanonical manifest".into());
         }
@@ -377,41 +381,52 @@ impl CompiledDatabase {
                 return Err("too many definitions".into());
             }
             let bytes = field(&mut input, MAX_ROW)?;
-            let card = checked(CardDefinitionDSL::from_json(bytes))?;
-            if card.card_def_id.is_empty()
-                || cards
-                    .last()
-                    .is_some_and(|prev| prev.card_def_id >= card.card_def_id)
-                || checked(card.to_canonical_json())? != bytes
-            {
-                return Err("noncanonical database record".into());
-            }
+            let card = checked(CardDefinitionDSL::from_canonical_json(bytes))?;
+            follows(&card, cards.last())?;
             leaves.push((Label::name(&card.card_def_id), leaf_digest(bytes)));
             cards.push(card);
         }
-        let expected = Manifest::assemble(
-            cards.iter(),
-            &leaves,
-            manifest.sets.clone(),
-            manifest.tests.clone(),
-            manifest.stale.clone(),
-        )?;
-        // Signed headers can omit the native breakdown. Fill
-        // only the missing extension, after verifying the original bytes.
-        if manifest.coverage.native_usage.is_none() {
-            manifest
-                .coverage
-                .native_usage
-                .clone_from(&expected.coverage.native_usage);
-        }
-        if manifest != expected {
-            return Err("inconsistent database manifest".into());
-        }
+        let manifest = manifest.confirmed(&cards, &leaves)?;
         Ok(Self { manifest, cards })
     }
 }
 
+/// Checks that `card` comes after `last`.
+fn follows(card: &CardDefinitionDSL, last: Option<&CardDefinitionDSL>) -> Result<(), String> {
+    if card.card_def_id.is_empty() || last.is_some_and(|prev| prev.card_def_id >= card.card_def_id)
+    {
+        return Err("noncanonical database record".into());
+    }
+    Ok(())
+}
+
 impl Manifest {
+    /// This manifest, if it is the one of these definitions.
+    fn confirmed(
+        mut self,
+        cards: &[CardDefinitionDSL],
+        leaves: &[(Label, Digest)],
+    ) -> Result<Self, String> {
+        let expected = Self::assemble(
+            cards.iter(),
+            leaves,
+            self.sets.clone(),
+            self.tests.clone(),
+            self.stale.clone(),
+        )?;
+        // Signed headers can omit the native breakdown. Fill
+        // only the missing extension, after verifying the original bytes.
+        if self.coverage.native_usage.is_none() {
+            self.coverage
+                .native_usage
+                .clone_from(&expected.coverage.native_usage);
+        }
+        if self != expected {
+            return Err("inconsistent database manifest".into());
+        }
+        Ok(self)
+    }
+
     fn assemble<'a>(
         cards: impl Iterator<Item = &'a CardDefinitionDSL> + Clone,
         leaves: &[(Label, Digest)],
@@ -471,104 +486,77 @@ impl Manifest {
 // The decoder authenticates bytes, never support claims. Recreate the
 // pre-verification definitions first, install all overrides, then execute
 // behavioral suites against that exact catalog before accepting any results.
-impl CompiledDatabase {
-    pub(super) fn stage(&self) -> Result<super::RulesEngine, super::RegistrationIssue> {
-        use super::{IRulesEngine, RegistrationIssue, RulesEngine};
-        use crate::support::{CardOverride, Change};
-        use fineprint_dsl::{
-            card::Origin,
-            lint::{LintContext, lint_definition},
-        };
-        let mut staged = RulesEngine::new();
-        let mut parser = Vec::new();
-        let mut overrides = Vec::new();
-        let mut evidence = Vec::new();
-        let ctx = LintContext {
-            known_token_ids: Some(self.cards.iter().map(|d| d.card_def_id.clone()).collect()),
-            source: None,
-        };
-        for card in &self.cards {
-            let id = &card.card_def_id;
-            let invalid = |reason: &str| RegistrationIssue {
-                card_def_id: id.clone(),
-                reason: reason.into(),
-            };
-            let mut base = card.clone();
-            if base.support_status == SupportStatus::Verified {
-                base.support_status = SupportStatus::AutoParsed;
-                evidence.push(CardOverride {
-                    source_id: id.clone(),
-                    rules_text_hash: base.source.rules_text_hash.clone(),
-                    override_source: None,
-                    change: Change::TestsOnly,
-                    tests: self
-                        .manifest
-                        .tests
-                        .get(id)
-                        .ok_or_else(|| invalid("missing behavioral tests"))?
-                        .iter()
-                        .map(|s| s.as_bytes().to_vec())
-                        .collect(),
-                });
-            }
-            base.source.verified_by = None;
-            if base.support_status != SupportStatus::Unsupported
-                && lint_definition(&base, &ctx).has_errors()
-            {
-                return Err(invalid("artifact definition failed validation"));
-            }
-            if base.source.origin == Origin::ClientOverride {
-                overrides.push(CardOverride {
-                    source_id: id.clone(),
-                    rules_text_hash: base.source.rules_text_hash.clone(),
-                    override_source: base.source.override_source.clone(),
-                    change: Change::Definition(Box::new(card.clone())),
-                    tests: Vec::new(),
-                });
-                // The seed is never externally visible. Only the revalidated
-                // override is eligible to survive the equality check below.
-                base.source.origin = Origin::Parser;
-                base.source.override_source = None;
-                if let Some(current) = self.manifest.stale.get(id) {
-                    base.source.rules_text_hash = current.clone();
-                }
-            } else if self.manifest.stale.contains_key(id) {
-                return Err(invalid("non-override marked stale"));
-            }
-            parser.push(
-                base.seal()
-                    .map_err(|_| invalid("invalid artifact definition"))?,
-            );
-        }
-        if let Some(e) = staged
-            .register_card_definitions(parser)
-            .rejected
-            .into_iter()
-            .next()
-        {
-            return Err(e);
-        }
-        for changes in [overrides, evidence] {
-            if !changes.is_empty()
-                && let Some(e) = staged
-                    .register_card_overrides(changes)
-                    .rejected
-                    .into_iter()
-                    .next()
-            {
-                return Err(e);
-            }
-        }
-        for card in &self.cards {
-            if staged.card_definition(&card.card_def_id) != Some(card) {
-                return Err(RegistrationIssue {
-                    card_def_id: card.card_def_id.clone(),
-                    reason: "artifact support evidence did not reproduce".into(),
-                });
-            }
-        }
-        Ok(staged)
+/// A definition without its evidence, and the submissions that must bring the evidence back.
+struct Base {
+    definition: CardDefinitionDSL,
+    replacement: Option<crate::support::CardOverride>,
+    tests: Option<crate::support::CardOverride>,
+}
+
+fn base_of(
+    card: &CardDefinitionDSL,
+    manifest: &Manifest,
+    ctx: &fineprint_dsl::lint::LintContext,
+) -> Result<Base, super::RegistrationIssue> {
+    use crate::support::{CardOverride, Change};
+    use fineprint_dsl::{card::Origin, lint::lint_definition};
+    let id = card.card_def_id.clone();
+    let invalid = |reason: &str| super::RegistrationIssue {
+        card_def_id: id.clone(),
+        reason: reason.into(),
+    };
+    let mut base = card.clone();
+    let (mut replacement, mut tests) = (None, None);
+    if base.support_status == SupportStatus::Verified {
+        base.support_status = SupportStatus::AutoParsed;
+        tests = Some(CardOverride {
+            source_id: id.clone(),
+            rules_text_hash: base.source.rules_text_hash.clone(),
+            override_source: None,
+            change: Change::TestsOnly,
+            tests: manifest
+                .tests
+                .get(&id)
+                .ok_or_else(|| invalid("missing behavioral tests"))?
+                .iter()
+                .map(|s| s.as_bytes().to_vec())
+                .collect(),
+        });
     }
+    base.source.verified_by = None;
+    if base.support_status != SupportStatus::Unsupported && lint_definition(&base, ctx).has_errors()
+    {
+        return Err(invalid("artifact definition failed validation"));
+    }
+    if base.source.origin == Origin::ClientOverride {
+        replacement = Some(CardOverride {
+            source_id: id.clone(),
+            rules_text_hash: base.source.rules_text_hash.clone(),
+            override_source: base.source.override_source.clone(),
+            change: Change::Definition(Box::new(card.clone())),
+            tests: Vec::new(),
+        });
+        // The seed is never externally visible. Only the revalidated
+        // override is eligible to survive the equality check below.
+        base.source.origin = Origin::Parser;
+        base.source.override_source = None;
+        if let Some(current) = manifest.stale.get(&id) {
+            base.source.rules_text_hash = current.clone();
+        }
+    } else if manifest.stale.contains_key(&id) {
+        return Err(invalid("non-override marked stale"));
+    }
+    // Reading the record checked the hash of a definition that nothing changed here.
+    if base != *card {
+        base = base
+            .seal()
+            .map_err(|_| invalid("invalid artifact definition"))?;
+    }
+    Ok(Base {
+        definition: base,
+        replacement,
+        tests,
+    })
 }
 
 #[cfg(test)]

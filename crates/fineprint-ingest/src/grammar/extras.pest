@@ -4,7 +4,17 @@
 
 // Further whole-clause shapes. Like the rules of clauses.pest and compound.pest, each one covers its
 // complete text up to a sentence boundary.
-further_effect = _{ loyalty_window | form_change | spell_return | form_effect }
+further_effect = _{ player_ward | joint_action | loyalty_window | form_change | spell_return | form_effect }
+// CR 101.4. Both players do the same thing, the controller first.
+joint_action = { "you and " ~ joint_player ~ " each " ~ joint_verb ~ " " ~ joint_rest ~ clause_end }
+joint_player = { "target opponent" | "target player" | "that player" }
+joint_verb = { "draw" | "discard" | "mill" | "gain" | "lose" | "sacrifice" }
+joint_rest = @{ (!("." | "," | " you" | EOI) ~ ANY)+ }
+// CR 119.7, 119.8, 702.11c, 702.16b, 702.16e, 702.18a. What a player gains for a while.
+ward_term = { "end of turn" | "your next turn" }
+ward_part = { "your life total can't change" | "you gain " ~ ("hexproof" | "shroud" | "protection from everything") }
+ward_rest = @{ (!("." | EOI) ~ ANY)+ }
+player_ward = { ("until " ~ ward_term ~ ", " ~ ward_part ~ (" and " ~ ward_part)? ~ (", and " ~ ward_rest)? | ward_part ~ (" and " ~ ward_part)? ~ " until " ~ ward_term) ~ clause_end }
 // CR 606.3.
 loyalty_group = @{ (!(" on any player's turn" | "." | ",") ~ ANY)+ }
 loyalty_window = { "until end of turn, you may activate loyalty abilities of " ~ loyalty_group ~ " on any player's turn any time you could cast an instant" ~ clause_end }
@@ -20,7 +30,11 @@ further_condition = _{ linked_types_test | joined_condition }
 linked_types_test = { "there are " ~ guard_amount ~ " card types among cards exiled with ~" }
 
 // Static abilities.
-further_static = _{ output_law | split_discount | producer_discount | entry_ban | permission_run }
+further_static = _{ legend_law | ward_law | output_law | split_discount | producer_discount | entry_ban | permission_run }
+// CR 101.2, 704.5j.
+legend_group = @{ (!("." | EOI) ~ ANY)+ }
+legend_law = { "the " ~ ("\"" | "“") ~ "legend rule" ~ ("\"" | "”") ~ " doesn't apply to " ~ legend_group }
+ward_law = { "your life total can't change" | "you have protection from everything" }
 // CR 106.12, 614.1a.
 output_law = { "if a " ~ permanent ~ " is tapped for " ~ number ~ " or more mana, it produces " ~ law_mana ~ " instead of any other type and amount" }
 law_mana = @{ "{" ~ ("w" | "u" | "b" | "r" | "g" | "c") ~ "}" }

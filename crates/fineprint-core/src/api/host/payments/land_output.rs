@@ -10,12 +10,16 @@ use super::*;
 use crate::mana::ManaType;
 
 const PRODUCE_INSTEAD: &str = "PRODUCE_INSTEAD";
+/// "It produces twice as much of that mana instead": `{objects, factor}`.
+const MULTIPLY_OUTPUT: &str = "MULTIPLY_OUTPUT";
+/// The most mana one production can grow to through multiplication (R12).
+const MAX_MULTIPLIED: usize = 4096;
 /// The most mana that a rule can put in the place of what a permanent makes (R12).
 const MAX_OUTPUT: usize = 16;
 
 /// The rules that apply to one permanent, as `(least amount, new output)` in their order.
 #[derive(Clone, Default)]
-pub(in crate::api::host) struct OutputLaw(Vec<(usize, Vec<ManaType>)>);
+pub(in crate::api::host) struct OutputLaw(Vec<(usize, Vec<ManaType>)>, Vec<usize>);
 
 impl OutputLaw {
     /// CR 614.5. Each rule applies at most once to the production.
@@ -25,8 +29,20 @@ impl OutputLaw {
                 units.clone_from(output);
             }
         }
+        // CR 616.1. The player who taps the permanent prefers to multiply last.
+        for factor in &self.1 {
+            if units.len().saturating_mul(*factor) <= MAX_MULTIPLIED {
+                units = units.repeat(*factor);
+            }
+        }
         units
     }
+}
+
+/// The factor of a well-formed `MULTIPLY_OUTPUT` rule.
+fn factor(rule: &RuleModification) -> Option<usize> {
+    let n = rule.params.get("factor")?.as_u64()?;
+    usize::try_from(n).ok().filter(|n| (2..=16).contains(n))
 }
 
 /// The least amount and the output that a well-formed rule states.
@@ -46,26 +62,39 @@ fn terms(rule: &RuleModification) -> Option<(usize, Vec<ManaType>)> {
     (!output.is_empty() && output.len() <= MAX_OUTPUT).then_some((least, output))
 }
 
-/// REQ-ING-008. What keeps a `PRODUCE_INSTEAD` rule from being carried out.
+/// REQ-ING-008. What keeps a rule about the output of permanents from being carried out.
 pub(in crate::api::host) fn output_law_fault(rule: &RuleModification) -> Option<String> {
-    let ours = rule.kind == RuleKind::ManaRule
+    let action = rule.params.get("action")?.as_str()?;
+    if rule.kind != RuleKind::ManaRule || ![PRODUCE_INSTEAD, MULTIPLY_OUTPUT].contains(&action) {
+        return None;
+    }
+    let instead = action == PRODUCE_INSTEAD;
+    let known = |key: &str| {
+        matches!(key, "action" | "objects")
+            || if instead {
+                matches!(key, "atLeast" | "mana")
+            } else {
+                key == "factor"
+            }
+    };
+    let sound = rule.cost.is_none()
+        && rule.params.keys().all(|key| known(key))
         && rule
             .params
-            .get("action")
-            .is_some_and(|v| v == PRODUCE_INSTEAD);
-    let known = |key: &str| matches!(key, "action" | "objects" | "atLeast" | "mana");
-    let sound = || {
-        rule.cost.is_none()
-            && rule.params.keys().all(|key| known(key))
-            && rule
-                .params
-                .get("objects")
-                .is_some_and(|raw| serde_json::from_value::<ObjectSelectorAST>(raw.clone()).is_ok())
-            && terms(rule).is_some()
-    };
-    (ours && !sound()).then(|| {
-        "MANA_RULE PRODUCE_INSTEAD: it needs objects, atLeast (1 or more) and mana, and nothing else"
-            .into()
+            .get("objects")
+            .is_some_and(|raw| serde_json::from_value::<ObjectSelectorAST>(raw.clone()).is_ok())
+        && if instead {
+            terms(rule).is_some()
+        } else {
+            factor(rule).is_some()
+        };
+    (!sound).then(|| {
+        let needs = if instead {
+            "atLeast (1 or more) and mana"
+        } else {
+            "a factor from 2 to 16"
+        };
+        format!("MANA_RULE {action}: it needs objects, {needs}, and nothing else")
     })
 }
 
@@ -78,7 +107,7 @@ impl World {
             .rules
             .entries(RuleKind::ManaRule)
             .iter()
-            .filter(|e| taps && e.action() == Some(PRODUCE_INSTEAD))
+            .filter(|e| taps && matches!(e.action(), Some(PRODUCE_INSTEAD | MULTIPLY_OUTPUT)))
             .peekable();
         if rules.peek().is_none() {
             return OutputLaw::default();
@@ -86,11 +115,16 @@ impl World {
         let Some(view) = self.object(id) else {
             return OutputLaw::default();
         };
-        OutputLaw(
+        let rules: Vec<_> = rules.filter(|e| self.covers(e, &view)).collect();
+        let of = |action| {
             rules
-                .filter(|e| self.covers(e, &view))
-                .filter_map(|e| terms(&e.modification))
-                .collect(),
+                .iter()
+                .filter(move |e| e.action() == Some(action))
+                .map(|e| &e.modification)
+        };
+        OutputLaw(
+            of(PRODUCE_INSTEAD).filter_map(terms).collect(),
+            of(MULTIPLY_OUTPUT).filter_map(factor).collect(),
         )
     }
 }

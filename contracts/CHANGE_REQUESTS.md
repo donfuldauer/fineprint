@@ -5557,3 +5557,39 @@ Change:
 REQ-DSL-009. CR 608.2h. In a `REPEAT` body, `REMEMBER{into: MEMORY, value: {MEMORY:
 "resolution.action.*"}}` directly after an action reads the result of this action, like `DRAW` or
 `GAIN_LIFE` in the same place. Later instructions can read the remembered number.
+
+## CR-395 — Card database import in steps
+Requested by: clients (REQ-API-002, REQ-ING-014)   Kind: additive   Status: open
+Change:
+- New: `beginCardDatabase(bytes)`, `configureCardDatabase({receipt?, threads?, omitAccepted?})`, `continueCardDatabase(budget)` and `cancelCardDatabase()`. The first three return `{step, done, total, steps, report, receipt}` with `step` one of `VERIFY`, `READ`, `CHECK`, `TRY`, `FINISH`, `DONE`. The JavaScript and .NET wrappers take the options in `beginCardDatabase`.
+- `report` and `receipt` are null before `DONE`. With `omitAccepted`, `accepted` is empty and `acceptedCount` gives its length.
+- `CardDatabaseArtifact` has the further form `Checked`, the result of a finished import. `registerCardDatabase` is unchanged.
+
+## CR-396 — Unread lines in the support report
+Requested by: clients (REQ-ING-016)   Kind: additive   Status: open
+Change:
+- Each `residue` entry of `getCardSupportReport` also has `line` (zero-based line of the face where the span starts) and `text` (the whole printed lines that the span touches, joined by line breaks, with the face's own name).
+- The messages of `UNSUPPORTED_CARD` and `PARTIAL_CARD` in `validateDeck` name the first unread line. Codes, severities and what is allowed stay the same.
+
+## CR-397 — Shapes that several one-of-a-kind cards share
+Requested by: card definitions (REQ-DSL-015)   Kind: additive, except where stated   Status: open
+Change:
+- `CAST_FROM.lands` (boolean): "play" instead of "cast". A land card among the objects is offered too, as a land play of the turn (CR 305.2, 701.18).
+- `MANIFEST.player` (player): who manifests; absent, the controller of the effect.
+- Step `MAIN` of a `PHASE_STEP` trigger: either main phase, for "your next main phase".
+- `MANA_RULE` `{action: "MULTIPLY_OUTPUT", objects, factor}` (2 to 16): a matching permanent tapped for mana produces that many times as much.
+- `SBA_RULE` `{rule: "PROTECTION", player}`: nothing of any quality can enchant that player. `SBA_RULE` `{rule: "NO_LEGEND_RULE", objects}`: the legend rule doesn't apply to these permanents.
+- REPLACEMENT on `LIFE_LOST` with `MODIFY_EVENT` `multiply`, `add` or `amount`. It applies to life lost through damage too; an event of lost life then states the changed amount.
+- REPLACEMENT on `TOKEN_CREATED`: the filter `templateSubtype: true` with `replaceToken: true` matches a token that has one of the subtypes that the replacement creates. `INSTEAD` may then create several kinds, one of each.
+- REPLACEMENT on `COUNTERS_PUT`: the filter `effect: true` leaves out counters put as a cost, by combat damage and by turn-based actions (CR 614.16).
+- Triggers on `ACTIVATED`: `matchProducedType` works without `tappedForMana` (every mana ability of the subjects) and with a single product. New filter `onlyChosenColor`: only the option of the color chosen for the source. Such a trigger can also be a delayed one for a turn.
+- `native.mana.add@1`: the same `spellBenefit` may stand on each of the five modes of "any color in your leader's color identity"; new spell tag `spell:creature-like-leader`. `colorAmong` may select cards in exile.
+- MEMORY keys `controller.leaderColors` and `controller.leaderColor.W` (`U`, `B`, `R`, `G`).
+- `{0}` as the whole cost of a mana ability is payable. A mana ability whose only cost is mana is never activated by automatic payment.
+Behaviour of existing definitions that changes: `COUNTERS_PUT`, `LIFE_GAINED` and `LIFE_LOST` replacements whose affected player is `EACH_OPPONENT` now apply. They matched nobody before.
+
+## CR-398 — Readings of unread lines
+Requested by: clients (REQ-ING-007)   Kind: additive   Status: open
+Change:
+- `fineprint-ingest build --readings <file.json>`. The format of the database is unchanged; the definitions in it can't be told from parsed ones. See `docs/DEVELOPMENT.md` for the file.
+- The parser reads a later line of an instant or sorcery together with the line before it where the later line names what the earlier one targets.

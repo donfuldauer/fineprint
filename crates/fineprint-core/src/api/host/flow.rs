@@ -1091,11 +1091,18 @@ impl ContinuousHost for World {
         &mut self,
         source: ObjectId,
         controller: PlayerId,
-        ability: TriggeredAbilityAST,
+        mut ability: TriggeredAbilityAST,
         mut captured: BTreeMap<String, EventField>,
         one_shot: bool,
     ) -> Result<DelayedTriggerId, ChoiceError> {
         self.pass_on_x(&ability, &mut captured);
+        // CR 605.1b. One that watches mana abilities and adds mana is a mana ability too.
+        if !one_shot {
+            ability.base.is_mana_ability = Some(true);
+            if !Self::supports_mana_trigger(&ability) {
+                ability.base.is_mana_ability = None;
+            }
+        }
         Ok(self
             .play
             .hooks

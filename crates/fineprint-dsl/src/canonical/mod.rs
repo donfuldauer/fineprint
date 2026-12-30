@@ -134,8 +134,18 @@ pub fn parse_checked(json: &[u8]) -> Result<Value, CanonicalError> {
 /// `0`; non-integral numbers keep their value. Used by loaders whose result must equal a
 /// re-serialisation of what they decoded.
 pub(crate) fn parse_normalized(json: &[u8]) -> Result<Value, CanonicalError> {
-    let (_, bytes) = checked(json)?;
-    serde_json::from_slice(&bytes).map_err(|e| CanonicalError::Syntax(e.to_string()))
+    parse_with_form(json).map(|(value, _)| value)
+}
+
+/// As [`parse_normalized`], and whether `json` is already the canonical form of its value.
+pub(crate) fn parse_with_form(json: &[u8]) -> Result<(Value, bool), CanonicalError> {
+    let (value, bytes) = checked(json)?;
+    if bytes == json {
+        return Ok((value, true));
+    }
+    serde_json::from_slice(&bytes)
+        .map(|value| (value, false))
+        .map_err(|e| CanonicalError::Syntax(e.to_string()))
 }
 
 /// Shared body of [`canonicalize`] and [`parse_checked`]: the checked value and its JCS bytes.

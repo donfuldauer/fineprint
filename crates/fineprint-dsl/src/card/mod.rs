@@ -719,7 +719,27 @@ impl CardDefinitionDSL {
     /// [`CardDefinitionError::Canonical`], [`CardDefinitionError::Schema`],
     /// [`CardDefinitionError::Version`] or [`CardDefinitionError::HashMismatch`].
     pub fn from_json(bytes: &[u8]) -> Result<CardDefinitionDSL, CardDefinitionError> {
-        let value = canonical::parse_normalized(bytes)?;
+        Self::from_checked(canonical::parse_normalized(bytes)?)
+    }
+
+    /// As [`CardDefinitionDSL::from_json`], for bytes that must be exactly the ones that
+    /// [`CardDefinitionDSL::to_canonical_json`] gives.
+    ///
+    /// # Errors
+    /// As [`CardDefinitionDSL::from_json`], and [`CardDefinitionError::Schema`] for another
+    /// spelling of the same content.
+    pub fn from_canonical_json(bytes: &[u8]) -> Result<CardDefinitionDSL, CardDefinitionError> {
+        let (value, canonical) = canonical::parse_with_form(bytes)?;
+        if !canonical {
+            return Err(CardDefinitionError::Schema(
+                "a card definition must be in canonical form".to_owned(),
+            ));
+        }
+        // Decoding is lossless, so the definition gives these bytes again.
+        Self::from_checked(value)
+    }
+
+    fn from_checked(value: Value) -> Result<CardDefinitionDSL, CardDefinitionError> {
         let version = match &value {
             Value::Object(map) => match map.get(DSL_VERSION_MEMBER) {
                 Some(Value::String(text)) => text,

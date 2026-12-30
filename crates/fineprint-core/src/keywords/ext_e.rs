@@ -1365,6 +1365,7 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             spell_filter: None,
             exile_on_graveyard: None,
             spend_as: None,
+            lands: None,
             objects: remembered_in(Zone::Exile, PARADIGM_COPY_KEY),
             without_paying: Some(true),
             alt_cost: None,

@@ -774,8 +774,10 @@ pub enum Instruction {
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
-    /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?}`.
+    /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?}`.
     CastFrom {
+        /// "Play" instead of "cast": a land card among the objects may be played too (CR 701.18b).
+        lands: Option<bool>,
         /// Maximum number of spells cast (JSON `maxSpells`).
         max_spells: Option<ValueExpressionAST>,
         /// Aggregate mana value limit (JSON `maxManaValue`).
@@ -903,8 +905,10 @@ pub enum Instruction {
         /// Merged onto.
         onto: ObjectSelectorAST,
     },
-    /// `MANIFEST{objects}`.
+    /// `MANIFEST{objects, player?}`.
     Manifest {
+        /// Who manifests; absent: the controller of the effect.
+        player: Option<PlayerSelectorAST>,
         /// What is manifested.
         objects: ObjectSelectorAST,
     },

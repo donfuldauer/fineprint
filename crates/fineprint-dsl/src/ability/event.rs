@@ -220,6 +220,8 @@ wire_enum! {
         End => "END",
         /// `CLEANUP`.
         Cleanup => "CLEANUP",
+        /// `MAIN`: any main phase ("your next main phase").
+        Main => "MAIN",
     }
 }
 

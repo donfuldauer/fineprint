@@ -1363,6 +1363,11 @@ impl World {
         if a.cost != [CostAST::TapSource] || modes.len() != 5 {
             return None;
         }
+        // CR 106.6. One benefit for every color.
+        let benefit = match modes[0].effect.as_slice() {
+            [Instruction::NativeEffect(call)] => call.params.get("spellBenefit").cloned(),
+            _ => None,
+        };
         for (mode, color) in modes.iter().zip(["W", "U", "B", "R", "G"]) {
             let [Instruction::NativeEffect(call)] = mode.effect.as_slice() else {
                 return None;
@@ -1371,7 +1376,9 @@ impl World {
                 || mode.id != color
                 || call.id != "native.mana.add"
                 || call.version != 1
-                || call.params.len() != 2
+                || call.params.len() != 2 + usize::from(benefit.is_some())
+                || call.params.get("spellBenefit") != benefit.as_ref()
+                || benefit.is_some() && Self::mana_benefit(call).is_none()
                 || call.layers.is_some()
                 || call.rule_kinds.is_some()
                 || call.params.get("chosenColor").and_then(|v| v.as_str()) != Some(color)
@@ -1392,6 +1399,44 @@ impl World {
         Some(result)
     }
 
+    /// CR 903.4. The colors in the color identity of `p`'s leaders, as a mask, wherever they are.
+    pub(super) fn leader_identity(&self, p: PlayerId) -> u8 {
+        self.play
+            .command
+            .leaders
+            .iter()
+            .filter(|(_, owner)| **owner == p)
+            .filter_map(|(card, _)| self.defs.get(card))
+            .fold(0u8, |mask, def| mask | def.color_identity.bits())
+    }
+
+    /// The creature types of `p`'s leaders, in lower case, as the leaders are now (CR 205.3m).
+    pub(super) fn leader_creature_types(&self, p: PlayerId) -> std::collections::BTreeSet<String> {
+        use crate::interp::InterpEnv;
+        let leaders = &self.play.command.leaders;
+        let types: std::collections::BTreeSet<String> = leaders
+            .iter()
+            .filter(|(_, owner)| **owner == p)
+            .filter_map(|(card, _)| self.object(self.zones.object_of_card(*card)?))
+            .flat_map(|view| {
+                view.characteristics
+                    .subtypes
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        if types.is_empty() {
+            return types;
+        }
+        self.vocabulary
+            .subtypes_of("Creature")
+            .map(str::to_ascii_lowercase)
+            .filter(|name| types.contains(name))
+            .collect()
+    }
+
     /// The union of the player's leaders applies regardless of their zones.
     pub(super) fn leader_outputs(
         &self,
@@ -1399,14 +1444,7 @@ impl World {
         a: &ActivatedAbilityAST,
     ) -> Option<Vec<fineprint_dsl::effect::InstructionMode>> {
         let mut modes = Self::leader_modes(a)?;
-        let colors = self
-            .play
-            .command
-            .leaders
-            .iter()
-            .filter(|(_, owner)| **owner == p)
-            .filter_map(|(card, _)| self.defs.get(card))
-            .fold(0u8, |mask, def| mask | def.color_identity.bits());
+        let colors = self.leader_identity(p);
         modes.retain(|mode| {
             fineprint_dsl::mana::Color::ALL.into_iter().any(|color| {
                 color.letter().to_string() == mode.id
@@ -1814,7 +1852,9 @@ impl World {
             };
             let tapping = matches!(
                 costs,
-                [CostAST::TapSource] | [CostAST::PayMana { .. }, CostAST::TapSource]
+                [CostAST::TapSource]
+                    | [CostAST::PayMana { .. }]
+                    | [CostAST::PayMana { .. }, CostAST::TapSource]
             );
             // CR 608.2h. Sacrificing the source locks exactly its own
             // pre-departure attributes, not a count over a changed board.
@@ -2261,6 +2301,32 @@ impl World {
         self.reversing(|w| w.perform_action(p, action, choices))
     }
 
+    /// CR 116.2a, 305.2a, 614.6, 712.9. Plays a land with the chosen face up. A skipped or
+    /// redirected movement never puts this land onto the battlefield.
+    pub(super) fn play_land(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        object: ObjectId,
+        face_index: u32,
+    ) -> Result<(), Interrupt> {
+        if face_index == 1 {
+            self.play.play_back = Some(object);
+        }
+        let origin = self.zones.object(object).map(|o| (o.card, o.zone));
+        let entered = self.put_onto_battlefield(choices, p, object);
+        self.play.play_back = None;
+        if entered? {
+            *self.play.lands.entry(p).or_default() += 1;
+            if let Some((card, from)) = origin
+                && let Some(land) = self.zones.object_of_card(card)
+            {
+                self.land_played(p, object, land, from)?;
+            }
+        }
+        Ok(())
+    }
+
     fn perform_action(
         &mut self,
         p: PlayerId,
@@ -2270,22 +2336,7 @@ impl World {
         self.play.costs = self.play.rules.cost_stages(p);
         match action {
             ChoiceResponse::PlayLand { object, face_index } => {
-                if *face_index == 1 {
-                    self.play.play_back = Some(*object);
-                }
-                // CR 116.2a, 305.2a, 614.6, 712.9. A skipped or redirected
-                // movement never puts this land onto the battlefield.
-                let origin = self.zones.object(*object).map(|o| (o.card, o.zone));
-                let entered = self.put_onto_battlefield(choices, p, *object);
-                self.play.play_back = None;
-                if entered? {
-                    *self.play.lands.entry(p).or_default() += 1;
-                    if let Some((card, from)) = origin
-                        && let Some(land) = self.zones.object_of_card(card)
-                    {
-                        self.land_played(p, *object, land, from)?;
-                    }
-                }
+                self.play_land(choices, p, *object, *face_index)?;
             }
             ChoiceResponse::InitiateCast {
                 object,

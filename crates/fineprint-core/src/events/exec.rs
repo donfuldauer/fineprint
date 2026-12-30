@@ -781,8 +781,11 @@ impl EventContext<'_> {
                     outcome = Outcome::DamageWithoutLifeLoss;
                     self.events.sum(amount, toxic).ok_or(EventError::Overflow)?
                 } else {
-                    if self.life_change(p, -amount)?.is_none() {
+                    let lost = self.provider.loss_from_damage(p, amount);
+                    if self.life_change(p, lost.saturating_neg())?.is_none() {
                         outcome = Outcome::DamageWithoutLifeLoss;
+                    } else if lost != amount {
+                        outcome = Outcome::DamageWithLifeLoss { lost };
                     }
                     toxic
                 };

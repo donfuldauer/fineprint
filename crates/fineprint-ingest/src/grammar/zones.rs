@@ -281,8 +281,8 @@ impl Targets {
         if reveal {
             action["reveal"] = json!(true);
         }
-        if let Some(who) = controller {
-            action["underControlOf"] = who;
+        if let Some(who) = &controller {
+            action["underControlOf"] = who.clone();
         }
         if dest.split(" under ").next()?.ends_with(" tapped") {
             action["tapped"] = json!(true);
@@ -309,7 +309,8 @@ impl Targets {
                 // CR 701.23b-d. The graveyard is public and its matches
                 // count toward the minimum. Announce no modes at casting.
                 if unbounded
-                    || zone != "HAND"
+                    || !matches!(zone, "HAND" | "BATTLEFIELD")
+                    || controller.is_some()
                     || selector.get("pred").is_none() && selector.get("op").is_none()
                 {
                     return None;
@@ -321,8 +322,14 @@ impl Targets {
                     choice["min"] = count;
                 }
                 selector.as_object_mut()?.remove("zones");
-                let yard = json!({"op":"MOVE","toZone":zone,"choice":choice,
+                let mut yard = json!({"op":"MOVE","toZone":zone,"choice":choice,
                     "objects":{"zones":["GRAVEYARD"],"op":"AND","conditions":[{"pred":"OWNED_BY","player":player},selector]}});
+                if zone == "BATTLEFIELD" {
+                    yard["underControlOf"] = player.clone();
+                    if action["tapped"] == true {
+                        yard["tapped"] = json!(true);
+                    }
+                }
                 let mut dual = action.clone();
                 dual["includeGraveyard"] = json!(true);
                 vec![

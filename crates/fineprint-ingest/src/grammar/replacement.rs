@@ -802,6 +802,24 @@ pub(super) fn apply(
             };
             json!({"op":"MODIFY_EVENT","set":{"multiply":n}})
         }
+        // CR 119.3, 120.3a, 614.1a.
+        Rule::loss_change => {
+            let text = replacement.as_str();
+            matcher = json!({"event":"LIFE_LOST","affected":{"ref":"EACH_OPPONENT"}});
+            if text.contains(" during your turn,") {
+                envelope["condition"] =
+                    super::trigger::compare(json!({"MEMORY":"turn.controllerActive"}), "1")?;
+            }
+            let set = if text.contains(" twice ") {
+                json!({"multiply":2})
+            } else if text.contains(" three times ") {
+                json!({"multiply":3})
+            } else {
+                let n = quantity(replacement.into_inner().next()?.as_str()).filter(|n| *n > 0)?;
+                json!({"add":n})
+            };
+            json!({"op":"MODIFY_EVENT","set":set})
+        }
         Rule::gain_change => {
             let text = replacement.as_str();
             let players = if text.starts_with("if you ") {

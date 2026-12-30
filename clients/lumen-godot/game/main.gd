@@ -9,6 +9,14 @@ extends Node
 const MATCH: PackedScene = preload("res://game/match/match.tscn")
 const LOADING: PackedScene = preload("res://game/loading/loading.tscn")
 const SEATS: MatchSeats = preload("res://game/match/seats.tres")
+## Seconds that the remembered cards may take before the player can start without them.
+const PATIENCE := 3.0
+const NOT_KEPT := "These cards are in use, but this device could not keep them. Import them again next time."
+const NOT_OPENED := "Your imported cards could not be opened. Import the files again in Settings."
+const NOT_FORGOTTEN := "The imported cards could not be deleted from this device and may open again next time."
+## What the player does before new cards come into use.
+const LEAVE_MATCH := "leave the match"
+const LEAVE_BUILDER := "leave the deck builder"
 
 ## Everything has loaded and the menu or the first match is open.
 signal started
@@ -33,10 +41,15 @@ var collection: Collection
 var match_flow: MatchFlow
 
 var _showcase: Collection
+## The collection that is being opened, or that is ready and waits in `_held`.
+var _opening: Collection
+var _held: Collection
 ## Screen whose preview the scene shows.
 var _screen := ""
 ## Counts starts, so that a slow one notices that it is out of date.
 var _starts := 0
+## A match is on its way to the table.
+var _dealing := false
 ## Over the game while a place gets ready for its first match.
 var _cover: LoadingScreen
 var _quitting := false
@@ -70,6 +83,8 @@ func _ready() -> void:
 	menus.settings_changed.connect(_change_settings)
 	menus.previewed.connect(_preview)
 	menus.import_requested.connect(import)
+	menus.import_cancelled.connect(cancel_import)
+	menus.builder_left.connect(func() -> void: if _held != null and menus.importing.waiting == LEAVE_BUILDER: _adopt(_held))
 	menus.restore_requested.connect(restore)
 	hud.menu_requested.connect(pause_to_menu)
 	hud.exit_requested.connect(_ask_to_quit.bind(hud))
@@ -92,6 +107,9 @@ func quit() -> void:
 	if _quitting: return
 	_quitting = true
 	_starts += 1
+	# Otherwise the next start would bring back the cards before these.
+	if _held != null and not CardStore.keep(_held): CardStore.forget()
+	if _opening != null: _opening.cancelled = true
 	_end_match()
 	Sound.close()
 	var tree := get_tree()
@@ -103,6 +121,7 @@ func _ask_to_quit(host: Control) -> void:
 	AskSheet.ask(host, "Exit the game?", "The match in progress ends and is not saved.", "Exit", quit, true)
 
 func _exit_tree() -> void:
+	if _opening != null: _opening.cancelled = true
 	UiKit.portrait = Callable()
 	UiKit.glyph = Callable()
 
@@ -118,6 +137,8 @@ func _boot() -> void:
 	await _showcase.open_showcase(self)
 	if _showcase.problem: return loading.fail("Lumen could not start", _showcase.problem)
 	collection = _showcase
+	var note := ""
+	if CardStore.exists() and not options.has("watch"): note = await _reopen()
 	loading.tell("Raising the battlefield")
 	_fly(menu_view.menu(_aspect()))
 	var place := MenuWriter.home(collection, save)
@@ -144,7 +165,10 @@ func _boot() -> void:
 		_fly(menu_view.menu(_aspect()))
 	if first: WarmUp.remember("menu")
 	if options.has("watch"): await start(_watched())
-	else: menus.show_screen("home", _menu_state())
+	else:
+		menus.show_screen("home", _menu_state())
+		menus.import_note = note
+		if note: menus.error(note)
 	loading.leave()
 	_booting = false
 	backstage.view = table_view.table(_aspect(), true)
@@ -192,23 +216,97 @@ func _watched() -> UiTypes.MatchSetup:
 
 # ------------------------------------------------------------------- collection
 
-## await. Opens card files of the player. The current cards stay if that fails.
-func import(database: String, decks: String) -> void:
-	var next := Collection.new()
-	await next.open_files(self, database, decks)
-	if next.problem == "": _use(next)
-	menus.import_finished(next.problem)
+## await. Opens the cards that the player imported before. Answers what the player should know about it.
+func _reopen() -> String:
+	var kept := Collection.new()
+	_opening = kept
+	kept.advanced.connect(loading.show_progress)
+	loading.skip_requested.connect(func() -> void:
+		kept.cancelled = true
+		loading.end_progress()
+		loading.tell("Starting with the showcase set"))
+	get_tree().create_timer(PATIENCE, true, false, true).timeout.connect(func() -> void: if _opening == kept and not kept.cancelled: loading.offer_skip())
+	var receipt := await kept.open_kept(self)
+	_opening = null
+	loading.end_progress()
+	if kept.cancelled: return ""
+	if kept.problem:
+		CardStore.forget()
+		return NOT_OPENED
+	collection = kept
+	# A new version of the engine wrote a new one.
+	if kept.receipt != receipt: CardStore.keep(kept)
+	kept.drop_files()
+	return ""
 
-## Back to the cards of the game.
-func restore() -> void: _use(_showcase)
+## await. Opens card files of the player. The current cards stay in use until all is well, and until the
+## player has finished what they do with them.
+func import(database: String, decks: String) -> void:
+	if _opening != null: return
+	var next := Collection.new()
+	_opening = next
+	next.advanced.connect(menus.show_import)
+	await next.open_files(self, database, decks)
+	if next.cancelled: return
+	if next.problem:
+		_opening = null
+		menus.import_finished(next.problem)
+		if not menus.visible: hud.toast(next.problem, "error")
+		elif menus.screen != "settings": menus.error(next.problem)
+	elif _dealing or (match_flow != null and not menus.visible): _hold(next, LEAVE_MATCH)
+	elif menus.unsaved(): _hold(next, LEAVE_BUILDER)
+	else: _adopt(next)
+
+func _hold(next: Collection, until: String) -> void:
+	_held = next
+	var now := UiTypes.ImportProgress.new()
+	now.steps = menus.importing.steps
+	now.current = now.steps.size()
+	now.waiting = until
+	menus.show_import(now)
+	if not menus.visible: hud.toast(UiWords.import_waits(now))
+
+## Works until the new cards are in use. A collection that is still being opened closes itself.
+func cancel_import() -> void:
+	if _opening == null: return
+	_opening.cancelled = true
+	if _held != null: _held.close()
+	_held = null
+	_opening = null
+	menus.import_finished()
+
+## Uses imported cards from now on, and at the next start.
+func _adopt(next: Collection) -> void:
+	_remember(next)
+	_use(next)
+
+func _remember(next: Collection) -> void:
+	_held = null
+	_opening = null
+	var kept := CardStore.keep(next)
+	# Otherwise the next start would bring back the cards before these.
+	if not kept: CardStore.forget()
+	menus.import_finished("", "" if kept else NOT_KEPT)
+	next.drop_files()
+
+## Back to the cards of the game, at the next start too.
+func restore() -> void:
+	if _opening != null: return
+	menus.import_finished("", "" if CardStore.forget() else NOT_FORGOTTEN)
+	_use(_showcase)
 
 func _use(next: Collection) -> void:
 	if next == collection: return
-	if match_flow: leave()
+	if match_flow or _dealing: leave()
+	_swap(next)
+	menus.update_state(_menu_state())
+
+func _swap(next: Collection) -> void:
 	if collection != _showcase: collection.close()
 	collection = next
-	menus.plan = null
-	menus.update_state(_menu_state())
+	# Decks may have been saved since it was opened.
+	collection.pack.load_decks(collection.pack.local_path)
+	menus.forget_choices()
 
 # --------------------------------------------------------------------- settings
 
@@ -292,6 +390,14 @@ func _on_start_requested(setup: UiTypes.MatchSetup) -> void:
 func start(setup: UiTypes.MatchSetup) -> void:
 	_starts += 1
 	var turn := _starts
+	_dealing = true
+	await _deal(setup, turn)
+	if turn != _starts: return
+	_dealing = false
+	# No match came of it, so nothing uses the cards before.
+	if _held != null and match_flow == null: _adopt(_held)
+
+func _deal(setup: UiTypes.MatchSetup, turn: int) -> void:
 	_end_match()
 	exhibit.show_card(null)
 	_screen = ""
@@ -308,6 +414,8 @@ func start(setup: UiTypes.MatchSetup) -> void:
 	for s in setup.seats: choices.append(s.deck)
 	var working := [true]
 	get_tree().create_timer(MatchFlow.PATIENCE, true, false, true).timeout.connect(func() -> void: if working[0] and turn == _starts and menus.visible: menus.busy(true))
+	state.gaps = await collection.deck_gaps(setup.format, choices)
+	if turn != _starts: return
 	var reply: LumenReply = await host.wait(host.create({
 		"format": setup.format, "seed": setup.seed, "decks": collection.pack.seat_decks(setup.format, choices),
 		"seats": setup.seats.map(func(s: UiTypes.SeatSetup) -> Dictionary: return {"human": s.human, "difficulty": s.difficulty}),
@@ -409,7 +517,13 @@ func _end_match() -> void:
 ## Ends the match and opens the menus.
 func leave() -> void:
 	_starts += 1
+	_dealing = false
+	menus.busy(false)
 	_end_match()
+	if _held != null:
+		var next := _held
+		_remember(next)
+		_swap(next)
 	_uncover()
 	world.invite("theirs", "")
 	world.seat(true)

@@ -10,13 +10,26 @@ use crate::choice::{WorkLimit, WorkLimitKind};
 use fineprint_dsl::effect::{Instruction, TokenSource};
 use fineprint_dsl::expr::ValueExpressionAST::Literal;
 
-fn template(a: &ReplacementAbilityAST) -> Option<(&Instruction, u64)> {
+/// The token kinds of a replacement, each with its number. Only a replacement of the original
+/// tokens states more than one kind ("instead create one of each"), and one token of each.
+fn templates(a: &ReplacementAbilityAST) -> Option<Vec<(&Instruction, u64)>> {
     let [ReplacementOp::Instead { instructions }] = a.replace_with.as_slice() else {
         return None;
     };
-    let [instruction] = instructions.as_slice() else {
-        return None;
-    };
+    let read = instructions
+        .iter()
+        .map(template)
+        .collect::<Option<Vec<_>>>()?;
+    let replaces = a
+        .matcher
+        .filters
+        .as_ref()
+        .is_some_and(|f| f.contains_key("replaceToken"));
+    (read.len() == 1 || replaces && !read.is_empty() && read.iter().all(|(_, n)| *n == 1))
+        .then_some(read)
+}
+
+fn template(instruction: &Instruction) -> Option<(&Instruction, u64)> {
     let n = match instruction {
         Instruction::CreatePredefinedToken { count: None, .. } => 1,
         Instruction::CreatePredefinedToken {
@@ -56,12 +69,17 @@ pub(in crate::api::host) fn valid_extra_tokens(a: &ReplacementAbilityAST) -> boo
             matches!(
                 (k.as_str(), v),
                 (
-                    "extraToken" | "replaceToken" | "perToken" | "creature" | "artifact",
+                    "extraToken"
+                        | "replaceToken"
+                        | "perToken"
+                        | "creature"
+                        | "artifact"
+                        | "templateSubtype",
                     Field::Bool(true)
                 )
             ) || matches!((k.as_str(),v),("tokenSubtype",Field::Name(s)) if !s.is_empty())
         })
-        && template(a).is_some_and(|(_, n)| n == 1 || (extra && !fields.contains_key("perToken")))
+        && templates(a).is_some_and(|t| t[0].1 == 1 || (extra && !fields.contains_key("perToken")))
 }
 
 fn limit(total: u64) -> Result<(), Interrupt> {
@@ -110,9 +128,44 @@ fn applies(w: &World, rule: &Rule, p: PlayerId, ev: &EventInstance) -> bool {
             Some(Field::Name(name)) => face.subtypes.contains(name),
             _ => false,
         }
+        && (rule.filter("templateSubtype").is_none()
+            || templates(&rule.ability)
+                .into_iter()
+                .flatten()
+                .any(|(made, _)| {
+                    matches!(made, Instruction::CreatePredefinedToken { kind, .. }
+                    if w.vocabulary.token(kind).is_some_and(|desc| {
+                        desc.faces.iter().flat_map(|f| &f.subtypes).any(|s| face.subtypes.contains(s))
+                    }))
+                }))
 }
 
 impl World {
+    fn template_card(
+        &self,
+        instruction: &Instruction,
+    ) -> Result<fineprint_dsl::card::CardDefinitionDSL, Interrupt> {
+        Ok(match instruction {
+            Instruction::CreatePredefinedToken { kind, .. } => {
+                let desc = self
+                    .vocabulary
+                    .token(kind)
+                    .ok_or_else(|| unsupported("extra token kind"))?;
+                super::super::tokens::token_card(&crate::effects::token_spec_from_vocabulary(desc))?
+            }
+            Instruction::CreateToken {
+                token: TokenSource::Inline(map),
+                ..
+            } => {
+                let (spec, abilities) = crate::effects::inline_template(map, |_| {
+                    Err(unsupported("variable extra token"))
+                })?;
+                super::super::tokens::compiled_token_card(&spec, &abilities)?
+            }
+            _ => return Err(unsupported("extra token operation")),
+        })
+    }
+
     pub(super) fn extra_cohort(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -172,10 +225,11 @@ impl World {
                     }
                     continue;
                 }
-                let Some((instruction, n)) = template(&rule.ability) else {
+                let Some(kinds) = templates(&rule.ability) else {
                     return Err(unsupported("extra token template"));
                 };
                 let replace = rule.filter("replaceToken").is_some();
+                let n = kinds[0].1;
                 let n = if replace {
                     0
                 } else if rule.filter("perToken").is_some() {
@@ -191,44 +245,43 @@ impl World {
                 total = total.saturating_add(n);
                 limit(total)?;
                 self.check_objects(total as usize)?;
-                let def = match instruction {
-                    Instruction::CreatePredefinedToken { kind, .. } => {
-                        let desc = self
-                            .vocabulary
-                            .token(kind)
-                            .ok_or_else(|| unsupported("extra token kind"))?;
-                        super::super::tokens::token_card(
-                            &crate::effects::token_spec_from_vocabulary(desc),
-                        )?
-                    }
-                    Instruction::CreateToken {
-                        token: TokenSource::Inline(map),
-                        ..
-                    } => {
-                        let (spec, abilities) = crate::effects::inline_template(map, |_| {
-                            Err(unsupported("variable extra token"))
-                        })?;
-                        super::super::tokens::compiled_token_card(&spec, &abilities)?
-                    }
-                    _ => return Err(unsupported("extra token operation")),
-                };
+                let defs = kinds
+                    .iter()
+                    .map(|(instruction, _)| self.template_card(instruction))
+                    .collect::<Result<Vec<_>, _>>()?;
                 if replace {
                     // Keep multiplicity after earlier doublers. The new
                     // identity cannot inherit the original's copy link.
-                    for ev in events.iter_mut() {
-                        if applies(self, rule, p, ev) {
+                    let met: Vec<_> = (0..events.len())
+                        .filter(|&i| applies(self, rule, p, &events[i]))
+                        .collect();
+                    let more = met
+                        .iter()
+                        .fold(0u64, |sum, &i| sum.saturating_add(counts[i]));
+                    total = total.saturating_add(more.saturating_mul(defs.len() as u64 - 1));
+                    limit(total)?;
+                    self.check_objects(total as usize)?;
+                    for i in met {
+                        let applied = events[i].applied_effects().clone();
+                        for (kind, def) in defs.iter().enumerate() {
                             let card = self.issue_token(def.clone())?;
-                            *ev = EventInstance::new(GameEvent::CreateToken {
+                            let made = EventInstance::new(GameEvent::CreateToken {
                                 owner: p,
                                 controller: None,
                                 card,
                             })
-                            .with_applied(ev.applied_effects().clone());
+                            .with_applied(applied.clone());
+                            if kind == 0 {
+                                events[i] = made;
+                            } else {
+                                events.push(made);
+                                counts.push(counts[i]);
+                            }
                         }
                     }
                 }
                 for _ in 0..n {
-                    let card = self.issue_token(def.clone())?;
+                    let card = self.issue_token(defs[0].clone())?;
                     events.push(EventInstance::new(GameEvent::CreateToken {
                         owner: p,
                         controller: None,

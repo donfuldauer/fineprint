@@ -900,7 +900,7 @@ pub(super) fn legend_groups(view: &SbaView<'_>) -> Vec<LegendGroup> {
         let Some(controller) = f.controller else {
             continue;
         };
-        if f.legendary && !f.names.is_empty() {
+        if f.legendary && !f.names.is_empty() && !view.env.legend_exempt(id) {
             by_controller
                 .entry(controller)
                 .or_default()

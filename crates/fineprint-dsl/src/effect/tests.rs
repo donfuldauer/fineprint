@@ -1486,6 +1486,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             spell_filter: None,
             exile_on_graveyard: None,
             spend_as: None,
+            lands: None,
             objects: self_sel(),
             without_paying: None,
             alt_cost: Some(vec![]),

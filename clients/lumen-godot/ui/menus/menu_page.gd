@@ -38,5 +38,8 @@ func fit() -> void:
 	# Room for the scroll bar, so that nothing moves when it appears.
 	(%Pad as Control).add_theme_constant_override(&"margin_right", int(body + GUTTER))
 
+## Whether leaving this page would lose something.
+func unsaved() -> bool: return false
+
 ## Where the keyboard starts.
 func first_focus() -> Control: return null

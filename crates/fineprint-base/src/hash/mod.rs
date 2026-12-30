@@ -97,6 +97,29 @@ pub fn sha256(data: &[u8]) -> Digest {
     Digest(h.finalize().into())
 }
 
+/// [`sha256`] of data that arrives in pieces.
+#[derive(Clone, Default)]
+pub struct Sha256Stream(Sha256);
+
+impl Sha256Stream {
+    /// Nothing hashed yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds the next piece.
+    pub fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    /// The digest of all pieces.
+    #[must_use]
+    pub fn finish(self) -> Digest {
+        Digest(self.0.finalize().into())
+    }
+}
+
 /// The digest of a leaf: SHA-256( `0x00` || `payload` ).
 #[must_use]
 pub fn leaf_digest(payload: &[u8]) -> Digest {

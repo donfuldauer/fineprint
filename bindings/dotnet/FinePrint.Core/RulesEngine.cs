@@ -19,6 +19,13 @@ public interface IRulesEngine : IDisposable
     void RegisterBanList(JsonObject list);
     /// <summary>Register a compiled database.</summary>
     RegistrationReport RegisterCardDatabase(byte[] database);
+    /// <summary>Start a database import that <see cref="ContinueCardDatabase"/> carries out in parts.
+    /// Earlier cards stay registered until the step DONE.</summary>
+    ImportStep BeginCardDatabase(byte[] database, ImportOptions? options = null);
+    /// <summary>Work on up to this many cards, at least one, within the current step.</summary>
+    ImportStep ContinueCardDatabase(uint budget);
+    /// <summary>End an import without changing the registered cards.</summary>
+    void CancelCardDatabase();
     /// <summary>Register individual DSL definitions.</summary>
     RegistrationReport RegisterCardDefinitions(JsonElement[] definitions);
     /// <summary>Look up a registered definition.</summary>
@@ -138,6 +145,19 @@ public sealed class RulesEngine : IRulesEngine
     public void RegisterBanList(JsonObject list) => Call<JsonElement>("registerBanList", list);
     /// <inheritdoc/>
     public RegistrationReport RegisterCardDatabase(byte[] database) => Invoke<RegistrationReport>("registerCardDatabase", database);
+    /// <inheritdoc/>
+    public ImportStep BeginCardDatabase(byte[] database, ImportOptions? options = null)
+    {
+        lock (gate)
+        {
+            Invoke<ImportStep>("beginCardDatabase", database);
+            return Call<ImportStep>("configureCardDatabase", options ?? new ImportOptions());
+        }
+    }
+    /// <inheritdoc/>
+    public ImportStep ContinueCardDatabase(uint budget) => Call<ImportStep>("continueCardDatabase", budget);
+    /// <inheritdoc/>
+    public void CancelCardDatabase() => Call<JsonElement>("cancelCardDatabase");
     /// <inheritdoc/>
     public RegistrationReport RegisterCardDefinitions(JsonElement[] definitions) => Call<RegistrationReport>("registerCardDefinitions", definitions);
     /// <inheritdoc/>

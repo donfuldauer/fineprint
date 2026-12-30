@@ -291,8 +291,18 @@ fn dispatch<H: StateHost>(
         Instruction::MutateMerge { objects, onto } => {
             mutate_merge(host, choices, ctx, objects, onto)
         }
-        Instruction::Manifest { objects } => manifest(host, choices, ctx, objects, false),
-        Instruction::Cloak { objects } => manifest(host, choices, ctx, objects, true),
+        Instruction::Manifest { objects, player } => {
+            let player = match player {
+                Some(selector) => first_player(host, ctx, selector)?,
+                None => Some(ctx.controller),
+            };
+            player.map_or(Ok(()), |p| {
+                manifest(host, choices, ctx, objects, (p, false))
+            })
+        }
+        Instruction::Cloak { objects } => {
+            manifest(host, choices, ctx, objects, (ctx.controller, true))
+        }
         Instruction::Explore { objects } => keyword_actors(host, choices, ctx, objects, false),
         Instruction::Connive { objects } => keyword_actors(host, choices, ctx, objects, true),
         Instruction::Discover { n } => discover(host, choices, ctx, n),
@@ -846,9 +856,8 @@ fn manifest<H: StateHost>(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
-    cloak: bool,
+    (player, cloak): (PlayerId, bool),
 ) -> Result<(), Interrupt> {
-    let player = ctx.controller;
     let request = MoveRequest {
         face_down: true,
         controller: Some(player),

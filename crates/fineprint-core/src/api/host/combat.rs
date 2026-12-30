@@ -3333,6 +3333,9 @@ impl World {
                         });
                     } else {
                         let previous = self.play.hooks.counter_actor.replace(actor);
+                        // CR 614.16. No effect puts the counters of combat damage.
+                        let cost = self.play.hooks.counter_cost;
+                        self.play.hooks.counter_cost |= self.play.hooks.current.is_none();
                         let proposed = self.apply_live_replacements(
                             choices,
                             EventBatch::from_events(vec![GameEvent::AddCounters {
@@ -3344,6 +3347,7 @@ impl World {
                             &mut BTreeMap::new(),
                             &mut Vec::new(),
                         );
+                        self.play.hooks.counter_cost = cost;
                         self.play.hooks.counter_actor = previous;
                         results.extend(proposed?.events().iter().map(|e| e.event().clone()));
                     }
@@ -3369,7 +3373,7 @@ impl World {
             // resolution without recursively observing damage triggers.
             use crate::replacement::{BusError, BusInterrupt, process_batch_leaving_out};
             let mut registry = self.replacements.clone();
-            let gains = before.gain_effects(&batch, &mut registry)?;
+            let gains = before.life_effects(&batch, &mut registry)?;
             let report = self
                 .with_context(|ctx| {
                     process_batch_leaving_out(ctx, &mut registry, &batch, false, choices, None)

@@ -166,7 +166,14 @@ fn s12_mutate_needs_exactly_one_spell_req_dsl_010_cr_609_3() {
 /// The three keyword-specific parts of MANIFEST and CLOAK.
 fn manifest_kinds() -> [(Instruction, &'static str, bool); 2] {
     [
-        (Instruction::Manifest { objects: x() }, "MANIFEST", false),
+        (
+            Instruction::Manifest {
+                objects: x(),
+                player: None,
+            },
+            "MANIFEST",
+            false,
+        ),
         (Instruction::Cloak { objects: x() }, "CLOAK", true),
     ]
 }

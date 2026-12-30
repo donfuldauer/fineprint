@@ -424,6 +424,7 @@ fn req_cast_002_cast_from_replaces_printed_mana_and_pays_alt_cost() {
                     spell_filter: None,
                     exile_on_graveyard: None,
                     spend_as: None,
+                    lands: None,
                     objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
                     without_paying: Some(free),
                     alt_cost: (!free).then(|| {
@@ -1049,6 +1050,7 @@ fn req_cast_002_grave_cast_destination_tracks_one_spell() {
                     transformed: None,
                     exile_on_graveyard: Some(true),
                     spend_as: None,
+                    lands: None,
                 },
             )
             .unwrap();

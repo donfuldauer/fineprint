@@ -763,3 +763,72 @@ fn req_api_005_replay_lists_unpinned_definitions() {
     assert_eq!(loaded["unpinnedDefinitions"], json!([token]));
     assert_eq!(loaded["unconfirmedDefinitions"], json!([]));
 }
+
+#[test]
+fn req_ing_014_database_import_in_steps() {
+    use fineprint_core::api::artifact::{CompiledDatabase, Printings};
+    let (_, _, cards) = vector();
+    let cards: BTreeMap<String, CardDefinitionDSL> = cards
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            let mut d: CardDefinitionDSL = serde_json::from_value(c.clone()).unwrap();
+            d.source.rules_baseline = fineprint_core::format::RULES_BASELINE.into();
+            (d.card_def_id.clone(), d.seal().unwrap())
+        })
+        .collect();
+    let bytes = CompiledDatabase::encode(
+        &cards,
+        &Printings::new(),
+        &BTreeMap::new(),
+        BTreeMap::new(),
+        |_| Ok(Vec::new()),
+    )
+    .unwrap();
+    let total = |e: &mut Engine| {
+        e.call("getEngineInfo", json!([])).unwrap()["cardCoverage"]["cardsTotal"].clone()
+    };
+    let mut e = Engine::new();
+    assert!(e.call("continueCardDatabase", json!([1])).is_err());
+    assert!(e.call("configureCardDatabase", json!([{}])).is_err());
+    let mut run = |options: Value| {
+        let first = e.bytes("beginCardDatabase", &bytes).unwrap();
+        assert_eq!(first["step"], "VERIFY");
+        assert_eq!(first["total"], bytes.len());
+        assert!(
+            e.call("configureCardDatabase", json!([{"other": 1}]))
+                .is_err()
+        );
+        e.call("configureCardDatabase", json!([options])).unwrap();
+        loop {
+            let step = e.call("continueCardDatabase", json!([1])).unwrap();
+            if step["step"] == "DONE" {
+                assert_eq!(total(&mut e), 2);
+                assert!(e.call("continueCardDatabase", json!([1])).is_err());
+                return step;
+            }
+            assert!(step["report"].is_null() && step["receipt"].is_null());
+        }
+    };
+    let full = run(json!({"threads": 2}));
+    assert_eq!(full["report"]["accepted"].as_array().unwrap().len(), 2);
+    assert_eq!(full["steps"].as_array().unwrap().len(), 6);
+    let quick = run(json!({"receipt": full["receipt"], "omitAccepted": true}));
+    assert_eq!(quick["steps"], json!(["VERIFY", "READ", "FINISH", "DONE"]));
+    assert_eq!(quick["report"]["accepted"], json!([]));
+    assert_eq!(quick["report"]["acceptedCount"], 2);
+    assert_eq!(quick["receipt"], full["receipt"]);
+
+    // A cancelled or failed import leaves the engine as it was.
+    let mut e = Engine::new();
+    e.bytes("beginCardDatabase", &bytes).unwrap();
+    e.call("cancelCardDatabase", json!([])).unwrap();
+    assert!(e.call("continueCardDatabase", json!([1])).is_err());
+    let mut damaged = bytes.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    e.bytes("beginCardDatabase", &damaged).unwrap();
+    assert!(e.call("continueCardDatabase", json!([1000])).is_err());
+    assert!(e.call("continueCardDatabase", json!([1])).is_err());
+    assert_eq!(total(&mut e), 0);
+}

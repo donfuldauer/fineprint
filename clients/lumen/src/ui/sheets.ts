@@ -15,6 +15,8 @@ const STYLES: { value: CardStyle; text: string }[] = [
 
 export interface DetailOptions {
   notes?: string[];
+  /** What the engine cannot do yet for a card on this sheet, one line each. */
+  unread?(face: CardFace): string[] | Promise<string[]>;
   /** Offers the five treatments and foil. */
   customize?(style: CardStyle, foil: boolean): void;
   /** Steps to the previous or next card of a list. */
@@ -69,6 +71,11 @@ export function showDetail(host: HTMLElement, deps: UiDeps, first: CardFace, opt
     }
     if (known.length) info.append(el("dl", "glossary", ...known.flatMap(([name, help]) => [el("dt", "", name), el("dd", "", help)])));
     if (options.notes?.length) info.append(divider("Right now"), el("ul", "notes", ...options.notes.map((n) => el("li", "", rich(n, deps.manaGlyph, 15)))));
+    const above = info.lastElementChild!;
+    const warn = (lines: string[]) => { if (lines.length) above.after(divider("Not fully read"), el("ul", "notes unread", ...lines.map((line) => el("li", "", line)))); };
+    const unread = options.unread?.(face) ?? [];
+    if (Array.isArray(unread)) warn(unread);
+    else unread.then(warn, () => {});
     if (options.customize) {
       let { style, foil } = face;
       const list = attrs(el("div", "treatments"), { role: "radiogroup", "aria-label": "Card treatment" });
@@ -97,14 +104,14 @@ export function showDetail(host: HTMLElement, deps: UiDeps, first: CardFace, opt
   return sheet;
 }
 
-export function showZone(host: HTMLElement, deps: UiDeps, title: string, faces: CardFace[], captions: string[] = []) {
+export function showZone(host: HTMLElement, deps: UiDeps, title: string, faces: CardFace[], captions: string[] = [], unread: string[][] = []) {
   const sheet = modal(host, "lx-zone", title);
   sounds(sheet, deps.sound);
   const grid = el("div", "grid");
   faces.forEach((face, i) => {
     const b = button("lx-pickcard", () => {
       let at = i;
-      showDetail(host, deps, face, { browse: (by) => faces[(at = (at + by + faces.length) % faces.length)] });
+      showDetail(host, deps, face, { browse: (by) => faces[(at = (at + by + faces.length) % faces.length)], unread: () => unread[at] ?? [] });
     }, picture(deps.portrait, face, 210), captions[i] && el("small", "caption", captions[i]));
     b.setAttribute("aria-label", [face.name, captions[i]].filter(Boolean).join(", "));
     b.style.setProperty("--i", String(Math.min(i, 16)));

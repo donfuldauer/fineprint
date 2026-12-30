@@ -8,7 +8,7 @@ prevent_remove = { "if damage would be dealt to ~" ~ (" while it has " ~ ("a " |
 // CR 118.12, 614.13. Require both destinations and the full price.
 entry_price = { "if ~ would enter, " ~ "you may "? ~ (("sacrifice " ~ (article | number ~ " ") ~ qualified) | ("discard " ~ article ~ qualified ~ " card")) ~ " instead. if you do, put ~ onto the battlefield. if you don't, put it into its owner's graveyard" }
 opposing_discard = { "if a spell or ability an opponent controls causes you to discard ~, put it onto the battlefield" ~ (" with " ~ (article | number ~ " ") ~ kind ~ " counter" ~ "s"? ~ " on it")? ~ " instead of putting it into your graveyard" }
-replacement = { extra_replacement | opposing_discard | entry_price | extra_tokens | token_multiplier | gain_change | per_damage | prevent_remove | route_damage | damage_change | damage_shield | begin_day_entry | entry_counter_choice | escape_counter | replace_counter_amount | copy_entry | assemble_instead | reveal_entry | pay_entry | variable_entry | as_enters | enters_with | enters_prepared | enters_tapped | group_tapped | group_counters | instead | redirect_anywhere | redirect_damaged | redirect | redirect_group | prevent_always }
+replacement = { extra_replacement | opposing_discard | entry_price | extra_tokens | token_multiplier | loss_change | gain_change | per_damage | prevent_remove | route_damage | damage_change | damage_shield | begin_day_entry | entry_counter_choice | escape_counter | replace_counter_amount | copy_entry | assemble_instead | reveal_entry | pay_entry | variable_entry | as_enters | enters_with | enters_prepared | enters_tapped | group_tapped | group_counters | instead | redirect_anywhere | redirect_damaged | redirect | redirect_group | prevent_always }
 as_enters = { "as ~ enters" ~ " the battlefield"? ~ ", " ~ "look at an opponent's hand, then "? ~ choose_word }
 choose_word = { "choose a " ~ ("color" ~ (" other than " ~ color)? | "creature type" | (("nonland" | "creature" | "land" | "sorcery" | "luminary" | "battle") ~ " ")? ~ "card name") | "choose an " ~ ("artifact" | "enchantment" | "instant") ~ " card name" | "name a card" | "choose a card type" ~ (" other than " ~ type_word ~ type_tail*)? | "choose a " ~ ("permanent type" | "basic land type" | "land type" | "luminary type") | "choose " ~ type_word ~ type_tail+ }
 type_tail = _{ (", or " | ", " | " or ") ~ type_word }
@@ -112,6 +112,7 @@ damage_shield = { ("as long as " ~ condition ~ ", ")? ~ "if " ~ damage_dealer ~ 
 damage_below = { integer ~ " or less " }
 shield_limit = { "x of that damage, where x is the number of " ~ stat_collection | ("all but "? ~ integer ~ " of ")? ~ "that damage" }
 
+loss_change = { "if an opponent would lose life" ~ " during your turn"? ~ ", they lose " ~ (("twice" | "three times") ~ " that much life" | "that much life plus " ~ integer) ~ " instead" }
 gain_change = { ("if you would gain life, you gain " | "if a player would gain life, that player gains ") ~ ("no life" | ("twice" | "three times") ~ " that much life" | "that much life " ~ ("plus " | "minus ") ~ integer) ~ " instead" }
 
 redirect_damaged = { "if a creature dealt damage by " ~ ("~" | "enchanted creature" | "equipped creature") ~ " this turn would die, exile it instead" }

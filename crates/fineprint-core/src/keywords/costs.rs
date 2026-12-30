@@ -1310,6 +1310,7 @@ fn expand_madness(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                     spell_filter: None,
                     exile_on_graveyard: None,
                     spend_as: None,
+                    lands: None,
                     objects: self_ref(),
                     without_paying: None,
                     alt_cost: Some(cost),
