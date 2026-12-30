@@ -257,7 +257,10 @@ fn copy_token(
                             let target = targets.slots.first().map(Value::to_string);
                             if !source_noun.contains("creature")
                                 && (targets.slots.len() != 1
-                                    || !target.is_some_and(|slot| slot.contains("IS_CREATURE")))
+                                    || !target.is_some_and(|slot| {
+                                        slot.contains("IS_CREATURE")
+                                            || slot.contains(r#""name":"Creature""#)
+                                    }))
                             {
                                 return None;
                             }

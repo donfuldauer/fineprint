@@ -58,6 +58,8 @@ mod tests_event_b;
 #[cfg(test)]
 mod tests_event_c;
 #[cfg(test)]
+mod tests_library_forms;
+#[cfg(test)]
 mod tests_regained;
 mod tokens;
 #[path = "triggers.rs"]
