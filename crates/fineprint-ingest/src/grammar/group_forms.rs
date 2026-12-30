@@ -406,9 +406,11 @@ pub(super) fn reorder(text: &str) -> String {
 
 /// Other words for a condition that the grammar already reads.
 pub(super) fn plain_conditions(text: &str) -> String {
-    const WORDS: [(&str, &str); 7] = [
+    const WORDS: [(&str, &str); 8] = [
         // An instruction without a subject is for "you" as well.
         (" and you sacrifice ~", " and sacrifice ~"),
+        // CR 613.4c. Each change of power and toughness is its own effect.
+        (". it gets an additional ", ". it gets "),
         (" cards total in all graveyards", " cards in all graveyards"),
         (
             "an opponent has been dealt damage this turn",
@@ -429,7 +431,41 @@ pub(super) fn plain_conditions(text: &str) -> String {
     for (printed, read) in WORDS {
         line = line.replace(printed, read);
     }
-    named_actor(&line).unwrap_or(line)
+    line = named_actor(&line).unwrap_or(line);
+    only_object(&line).unwrap_or(line)
+}
+
+/// "Exile target creature card from a graveyard. You gain life equal to the exiled card's power."
+/// The one object of the ability is what "its" names when the last instruction has no other.
+fn only_object(line: &str) -> Option<String> {
+    let at = line.rfind(". ").or_else(|| line.rfind(", then "))?;
+    let (first, last) = line.split_at(at);
+    let last = last.trim_start_matches([',', '.', ' ']);
+    let last = last.strip_prefix("then ").unwrap_or(last);
+    if line.matches("target ").count() != 1
+        || !(first.contains("exile target ") || first.contains("destroy target "))
+        || !["create ", "you gain ", "you lose ", "draw ", "you draw "]
+            .iter()
+            .any(|verb| last.starts_with(verb))
+        || last.contains(" its ")
+        || last.contains(" it ")
+    {
+        return None;
+    }
+    ["power", "toughness", "mana value"]
+        .into_iter()
+        .find_map(|quality| {
+            [
+                format!("the exiled card's {quality}"),
+                format!("that card's {quality}"),
+                format!("that permanent's {quality}"),
+                format!("the {quality} of the card you exiled"),
+                format!("the {quality} of the exiled card"),
+            ]
+            .into_iter()
+            .find(|phrase| last.contains(phrase.as_str()))
+            .map(|phrase| line.replacen(&phrase, &format!("its {quality}"), 1))
+        })
 }
 
 /// "If that player [test], they lose 2 life": the test names the one player that "they" is.
@@ -823,8 +859,12 @@ pub(super) fn tallies_settled(text: &str, ability: &AbilityAST) -> bool {
         return false;
     };
     let whole = value.to_string();
-    tally_keys(&value)
-        .iter()
+    let keys = tally_keys(&value);
+    // A later "X" that this number doesn't reach would be zero.
+    if !keys.is_empty() && text.contains(", where x is ") && whole.contains("\"X\"") {
+        return false;
+    }
+    keys.iter()
         .all(|key| whole.contains(&format!("\"key\":\"{key}\"")))
 }
 
