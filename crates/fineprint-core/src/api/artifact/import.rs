@@ -20,6 +20,7 @@ use fineprint_dsl::lint::LintContext;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// Changes with every source file that decides what a check finds (see `build.rs`).
 const ENGINE: &str = env!("FINEPRINT_ENGINE_FINGERPRINT");
@@ -140,7 +141,7 @@ impl Checks {
         &mut self,
         manifest: &Manifest,
         budget: usize,
-        threads: usize,
+        threads: Threads,
     ) -> Result<bool, RegistrationIssue> {
         let cards: Vec<_> = self.cards.by_ref().take(budget).collect();
         if cards.is_empty() {
@@ -162,7 +163,7 @@ impl Checks {
     }
 
     /// Tries up to `budget` definitions. False when nothing is left to try.
-    fn attempt(&mut self, budget: usize, threads: usize) -> Result<bool, RegistrationIssue> {
+    fn attempt(&mut self, budget: usize, threads: Threads) -> Result<bool, RegistrationIssue> {
         let cards: Vec<_> = self.tries.by_ref().take(budget).collect();
         // A digital card can need cards registered before it.
         let trials = each(threads, &cards, |card| {
@@ -203,43 +204,48 @@ impl Checks {
     }
 }
 
+/// Runs the same work on so many threads at once and returns when all are done. The host brings it,
+/// because the engine starts no threads itself (REQ-API-001).
+pub type Crew = fn(usize, &(dyn Fn() + Sync));
+
+/// How many threads to use, and who runs them.
+#[derive(Clone, Copy)]
+struct Threads {
+    count: usize,
+    crew: Crew,
+}
+
+/// Everything on the calling thread.
+const ALONE: Threads = Threads {
+    count: 1,
+    crew: |_, work| work(),
+};
+
 /// `f` of every item, in their order, on up to `threads` threads. Each call depends on its item
 /// alone, so the result is the same for any number.
-fn each<T: Sync, R: Send>(threads: usize, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let workers = if cfg!(target_family = "wasm") {
-        1
-    } else {
-        threads.min(items.len())
-    };
+fn each<T: Sync, R: Send>(threads: Threads, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let workers = threads.count.min(items.len());
     if workers < 2 {
         return items.iter().map(f).collect();
     }
     let next = AtomicUsize::new(0);
-    let work = || {
+    let results: Mutex<Vec<Option<R>>> = Mutex::new(items.iter().map(|_| None).collect());
+    (threads.crew)(workers, &|| {
         let mut found = Vec::new();
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(item) = items.get(i) else {
-                return found;
+                break;
             };
             found.push((i, f(item)));
         }
-    };
-    let mut results: Vec<Option<R>> = items.iter().map(|_| None).collect();
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers)
-            .filter_map(|_| {
-                std::thread::Builder::new()
-                    .stack_size(8 * 1024 * 1024)
-                    .spawn_scoped(scope, work)
-                    .ok()
-            })
-            .collect();
-        for (i, result) in handles.into_iter().filter_map(|h| h.join().ok()).flatten() {
+        let mut results = results.lock().unwrap_or_else(PoisonError::into_inner);
+        for (i, result) in found {
             results[i] = Some(result);
         }
     });
     // What a thread left undone is done here.
+    let results = results.into_inner().unwrap_or_else(PoisonError::into_inner);
     (items.iter().zip(results))
         .map(|(item, result)| result.unwrap_or_else(|| f(item)))
         .collect()
@@ -268,7 +274,7 @@ pub struct DatabaseImport {
     leaves: Vec<(Label, Digest)>,
     count: usize,
     phase: Phase,
-    threads: usize,
+    threads: Threads,
 }
 
 fn broken(reason: String) -> RegistrationIssue {
@@ -303,7 +309,7 @@ impl DatabaseImport {
             leaves: Vec::new(),
             count: 0,
             phase: Phase::Verify(Sha256Stream::new(), at),
-            threads: 1,
+            threads: ALONE,
         })
     }
 
@@ -319,10 +325,13 @@ impl DatabaseImport {
         }
     }
 
-    /// Works on up to `threads` threads; one, unless told otherwise. The result is the same for
+    /// Works on up to `threads` threads of `crew`; one, unless told otherwise. The result is the same for
     /// any number.
-    pub fn use_threads(&mut self, threads: usize) {
-        self.threads = threads.clamp(1, MAX_THREADS);
+    pub fn use_threads(&mut self, threads: usize, crew: Crew) {
+        self.threads = Threads {
+            count: threads.clamp(1, MAX_THREADS),
+            crew,
+        };
     }
 
     /// How far it is.
@@ -527,8 +536,8 @@ impl CompiledDatabase {
     /// Every check of [`DatabaseImport`] after reading, in one go.
     pub(in crate::api) fn check(self) -> Result<CheckedDatabase, RegistrationIssue> {
         let mut checks = Checks::new(self.cards);
-        while checks.check(&self.manifest, 256, 1)? {}
-        while checks.attempt(256, 1)? {}
+        while checks.check(&self.manifest, 256, ALONE)? {}
+        while checks.attempt(256, ALONE)? {}
         let RulesEngine {
             cards, evidence, ..
         } = checks.conclude()?;

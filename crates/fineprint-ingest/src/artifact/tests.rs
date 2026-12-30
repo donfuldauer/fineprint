@@ -501,7 +501,13 @@ mod stepwise {
         Option<String>,
     ) {
         let mut import = DatabaseImport::new(bytes.to_vec()).unwrap();
-        import.use_threads(threads);
+        import.use_threads(threads, |count, work| {
+            std::thread::scope(|scope| {
+                for _ in 0..count {
+                    scope.spawn(work);
+                }
+            });
+        });
         if let Some(receipt) = receipt {
             import.use_receipt(receipt);
         }

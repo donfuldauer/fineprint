@@ -28,6 +28,21 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+/// Runs `work` on up to `count` threads at once: the engine starts none itself.
+fn crew(count: usize, work: &(dyn Fn() + Sync)) {
+    if cfg!(target_family = "wasm") {
+        return work();
+    }
+    std::thread::scope(|scope| {
+        for _ in 0..count {
+            // What a thread that can't start leaves undone, the engine does itself.
+            let _ = std::thread::Builder::new()
+                .stack_size(8 * 1024 * 1024)
+                .spawn_scoped(scope, work);
+        }
+    });
+}
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -283,7 +298,7 @@ impl Engine {
                 let mut database = DatabaseImport::new(bytes.to_vec())?;
                 // Leave one core to the application.
                 let cores = std::thread::available_parallelism().map_or(1, usize::from);
-                database.use_threads(cores.saturating_sub(1));
+                database.use_threads(cores.saturating_sub(1), crew);
                 let step = progress(&database);
                 self.import = Some(Import {
                     database,
@@ -451,7 +466,7 @@ impl Engine {
                     import.database.use_receipt(receipt);
                 }
                 if let Some(threads) = options.threads {
-                    import.database.use_threads(threads);
+                    import.database.use_threads(threads, crew);
                 }
                 import.omit_accepted = options.omit_accepted;
                 Ok(progress(&import.database))

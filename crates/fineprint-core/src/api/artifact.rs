@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "artifact/import.rs"]
 mod import;
-pub use import::{CheckedDatabase, DatabaseImport, ImportProgress, ImportStep};
+pub use import::{CheckedDatabase, Crew, DatabaseImport, ImportProgress, ImportStep};
 
 const MAGIC: &[u8] = b"FPDB\x02";
 /// Upper bound for v2 database input (bytes).

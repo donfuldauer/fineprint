@@ -895,7 +895,7 @@ A static ability holds one or more **effects**, and each effect is exactly one o
 | `TARGETING_RULE` | 601.2c / 115 | "can't be the target of spells your opponents control" (hexproof, shroud and protection are keyword macros built from this) |
 | `SKIP` | Turn sequencer | "Skip your draw step" |
 | `UNTAP_RULE` | 502.3 | "doesn't untap during your untap step" |
-| `MANA_RULE` | 500.5, 106 | "mana doesn't empty from your mana pool" |
+| `MANA_RULE` | 500.5, 106 | "mana doesn't empty from your mana pool"; "it produces three times as much of that mana instead" |
 | `LIFE_RULE`, `DRAW_RULE`, `ZONE_RULE` | Specific procedures | "Players can't gain life"; "can't draw more than one card each turn"; "cards in graveyards lose all abilities" |
 | `WIN_LOSE_RULE` | 104 / SBA | "You can't lose the game"; "Your opponents can't win the game" |
 | `SBA_RULE` | §9 registry | "The legend rule doesn't apply to …" |
@@ -970,8 +970,8 @@ Every resolving spell or ability runs an ordered list of instructions. Each one 
 * **Zones:** `DRAW`, `MILL`, `DISCARD`, `MOVE{objects,toZone,position,faceDown?,tapped?,underControlOf?,transformed?}`, `SEARCH_LIBRARY`, `SHUFFLE`, `REVEAL`, `LOOK_AT`, `PUT_ON_TOP_OR_BOTTOM`, `EXILE_UNTIL{duration}`, `PLAY_PERMISSION_GRANT{objects,duration,who,alsoAs?}`.
 * **Damage and life:** `DEAL_DAMAGE{source,recipients,amount,divided?}`, `FIGHT`, `BITE`, `GAIN_LIFE`, `LOSE_LIFE`, `SET_LIFE`, `PREVENT{…}`, `DESTROY`, `SACRIFICE`, `REGENERATE`, `COUNTER_SPELL{unless?: CostAST[]}`.
 * **Counters and tokens:** `PUT_COUNTERS`, `REMOVE_COUNTERS`, `MOVE_COUNTERS`, `PROLIFERATE`, `CREATE_TOKEN{tokenDef|inline,count,modifiers}`, `CREATE_PREDEFINED_TOKEN{kind}`, `CREATE_COPY_TOKEN{of,except?}`, `POPULATE`, `AMASS`, `INCUBATE`.
-* **Stack:** `COPY_SPELL_OR_ABILITY{objects,newTargets?,copier?}`, `CHANGE_TARGETS`, `CAST_FROM{objects,withoutPaying?,altCost?}`.
-* **State and designations:** `TAP_OR_UNTAP`, `TRANSFORM`, `CONVERT`, `TURN_FACE_UP/DOWN{profile}`, `PHASE_OUT`, `ATTACH{to}`, `GAIN_CONTROL{duration}`, `EXCHANGE_CONTROL`, `GOAD`, `SET_DESIGNATION{kind,value}` (monarch, initiative, prepared, unlocked half, day/night…), `VENTURE`, `RING_TEMPTS`, `INCREASE_SPEED`, `EMPOWER_JACE{n}`, `MELD`, `MUTATE_MERGE`, `MANIFEST`, `CLOAK`, `EXPLORE`, `CONNIVE`, `DISCOVER`, `BLIGHT{n}`, `WATERBEND{cost}`, and so on. Every CR 701 keyword action has exactly one instruction or macro.
+* **Stack:** `COPY_SPELL_OR_ABILITY{objects,newTargets?,copier?}`, `CHANGE_TARGETS`, `CAST_FROM{objects,withoutPaying?,altCost?,lands?}`.
+* **State and designations:** `TAP_OR_UNTAP`, `TRANSFORM`, `CONVERT`, `TURN_FACE_UP/DOWN{profile}`, `PHASE_OUT`, `ATTACH{to}`, `GAIN_CONTROL{duration}`, `EXCHANGE_CONTROL`, `GOAD`, `SET_DESIGNATION{kind,value}` (monarch, initiative, prepared, unlocked half, day/night…), `VENTURE`, `RING_TEMPTS`, `INCREASE_SPEED`, `EMPOWER_JACE{n}`, `MELD`, `MUTATE_MERGE`, `MANIFEST{objects,player?}`, `CLOAK`, `EXPLORE`, `CONNIVE`, `DISCOVER`, `BLIGHT{n}`, `WATERBEND{cost}`, and so on. Every CR 701 keyword action has exactly one instruction or macro.
 * **Continuous effects:** `CREATE_CONTINUOUS_EFFECT{effects: (CharacteristicEffect|PlayerEffect|RuleModification)[], duration: DurationAST, lockAffectedSet: true}`. `lockAffectedSet` defaults to true, per 611.2c.
 * **Delayed and reflexive triggers:** `CREATE_DELAYED_TRIGGER{trigger, effect, captures, oneShot}` (603.7) and `REFLEXIVE_TRIGGER{ifActionTaken, effect}` (603.12).
 * **Control flow:** `IF{cond,then,else}`, `FOR_EACH{iterator,body}`, `REPEAT{times}`, `REPEAT_WHILE{cond, maxIter}`, `MAY{player, body}`, `UNLESS{payer, cost, body}` ("[A] unless [B]", which per 733.6 counts as mandatory for loop detection), `CHOOSE_MODE`, `VOTE`, and `REMEMBER{key, value}` to write to Memory or the Linked Store.
@@ -1294,6 +1294,7 @@ The pipeline is an **offline toolchain** (`fineprint-ingest`, REQ-ARCH-003) that
 * Each override is keyed by `oracle_id` **and** the `oracleTextHash` it was written against, and carries `origin: "CLIENT_OVERRIDE"` and an optional client-defined `overrideSource`.
 * An override takes precedence over parser output.
 * An override whose `oracleTextHash` no longer matches the current Oracle text in the client's database SHALL be **demoted to `PARTIAL`** and reported (REQ-ING-012, REQ-ING-016).
+* When a client builds its database, it MAY also give `fineprint-ingest` a file of **readings**: for a line that the grammar leaves unread, the same instructions either in words that the grammar reads or as §14 ability nodes. A reading is keyed by `oracle_id`, face, line and the SHA-256 of the normalized printed line. The grammar goes first, so a reading never changes a line that it reads. Readings are untrusted input: they pass the same validation and smoke tests as parser output, and one that fails leaves its line unread and its card `PARTIAL` or `UNSUPPORTED`. The build is a pure function of its input files; nothing interprets card text while a game runs.
 * Overrides MAY be partial: they can replace just one ability, identified by `abilityId` or by text span, and leave the parser's output for the others.
 * Overrides are untrusted input. The engine SHALL validate every override (REQ-ING-009) and run its generated smoke test (REQ-ING-010a) before accepting it, and SHALL reject an override that fails either, with the reasons.
 

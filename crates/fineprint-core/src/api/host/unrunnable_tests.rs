@@ -232,10 +232,6 @@ fn req_ing_008_mana_abilities_that_the_adapter_cannot_run_are_faults() {
             "cost PAY_MANA",
         ),
         (
-            json!([tap(), {"cost":"PAY_MANA","mana":"{0}"}]),
-            "cost PAY_MANA",
-        ),
-        (
             json!([tap(), {"cost":"WATERBEND","mana":"{1}"}]),
             "cost WATERBEND",
         ),
@@ -268,6 +264,9 @@ fn req_ing_008_mana_abilities_that_the_adapter_cannot_run_are_faults() {
         unusable("Artifact", &ability, &[name]);
         unusable("Land", &ability, &[name]);
     }
+    // CR 118.5: {0} can be paid.
+    let free = json!([tap(), {"cost":"PAY_MANA","mana":"{0}"}]);
+    assert_eq!(fault_of(&mana(free, json!([add()]))), None);
 
     // CR 113.6b: nothing offers one in exile, or in a hand that its card doesn't leave.
     for zones in [

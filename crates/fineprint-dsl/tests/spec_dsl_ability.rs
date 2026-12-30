@@ -139,7 +139,7 @@ const RULE_KINDS: [&str; 36] = [
 
 const LAYERS: [&str; 11] = ["1a", "1b", "2", "3", "4", "5", "6", "7a", "7b", "7c", "7d"];
 
-const STEPS: [&str; 13] = [
+const STEPS: [&str; 14] = [
     "UNTAP",
     "UPKEEP",
     "DRAW",
@@ -153,6 +153,7 @@ const STEPS: [&str; 13] = [
     "POSTCOMBAT_MAIN",
     "END",
     "CLEANUP",
+    "MAIN",
 ];
 
 const TIMINGS: [&str; 13] = [
@@ -555,7 +556,7 @@ fn req_dsl_006_event_batch_closed_set() {
     );
 }
 
-/// REQ-DSL-006: StepId is exactly the 13 listed steps.
+/// REQ-DSL-006: StepId is exactly the 14 listed steps.
 #[test]
 fn req_dsl_006_step_id_closed_set() {
     check_closed_set(StepId::ALL, &STEPS, StepId::as_str, StepId::from_wire);
@@ -1050,7 +1051,7 @@ fn req_dsl_006_phase_step_trigger() {
     reject_v::<AbilityAST>(&trig(without(&ok, "whose")));
     for (k, v) in [
         ("step", json!("upkeep")),
-        ("step", json!("MAIN")),
+        ("step", json!("MAIN_PHASE")),
         ("step", json!("")),
         ("step", json!(null)),
         ("whose", json!({"players":"NOBODY"})),

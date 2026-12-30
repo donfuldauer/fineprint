@@ -1752,13 +1752,16 @@ impl World {
     // CR 119.9, 120.3a, 120.3f, 614.5, 616.1. Compile only while a change of life is
     // pending. The same bus orders replacement choices for direct changes, for those of damage
     // and for the one gain per lifelink source in a simultaneous damage batch.
+    //
+    // The loss that damage causes isn't an event of its own on the bus: the executor asks
+    // `loss_from_damage` for it.
     pub(super) fn life_effects(
         &self,
         batch: &EventBatch,
         registry: &mut crate::replacement::ReplacementRegistry,
     ) -> Result<Vec<fineprint_base::ids::EffectId>, Interrupt> {
         use crate::replacement::{
-            Action, AmountOp, BusEventKind, EventMatcher, Modification, ReplacementEffect,
+            Action, BusEventKind, EventMatcher, Modification, ReplacementEffect,
         };
         use fineprint_base::ids::EffectId;
         let mut ids = Vec::new();
@@ -1780,34 +1783,7 @@ impl World {
             if players.is_empty() {
                 continue;
             }
-            for rule in self.rules_for(kind) {
-                if rule.ability.optional == Some(true)
-                    || !self.rule_condition_holds(&rule)
-                    || rule
-                        .ability
-                        .matcher
-                        .filters
-                        .as_ref()
-                        .is_some_and(|m| !m.is_empty())
-                {
-                    continue;
-                }
-                let [ReplacementOp::ModifyEvent { set }] = rule.ability.replace_with.as_slice()
-                else {
-                    continue;
-                };
-                if set.len() != 1 {
-                    continue;
-                }
-                let change = match set
-                    .first_key_value()
-                    .map(|(key, value)| (key.as_str(), value))
-                {
-                    Some(("add", Field::Int(n))) => AmountOp::Add(*n),
-                    Some(("multiply", Field::Int(n))) if *n >= 0 => AmountOp::Mul(*n),
-                    Some(("amount", Field::Int(n))) if *n >= 0 => AmountOp::Set(*n),
-                    _ => continue,
-                };
+            for (rule, change) in self.life_adjustments(kind) {
                 for &player in &players {
                     if !rule.matches_player(self, player) {
                         continue;
@@ -1840,6 +1816,62 @@ impl World {
             }
         }
         Ok(ids)
+    }
+
+    /// The changes that apply to gains (`LifeGained`) or losses (`LifeLost`) of life now.
+    fn life_adjustments(&self, kind: EventKind) -> Vec<(Rule, crate::replacement::AmountOp)> {
+        use crate::replacement::AmountOp;
+        let mut found = Vec::new();
+        for rule in self.rules_for(kind) {
+            if rule.ability.optional == Some(true)
+                || !self.rule_condition_holds(&rule)
+                || rule
+                    .ability
+                    .matcher
+                    .filters
+                    .as_ref()
+                    .is_some_and(|m| !m.is_empty())
+            {
+                continue;
+            }
+            let [ReplacementOp::ModifyEvent { set }] = rule.ability.replace_with.as_slice() else {
+                continue;
+            };
+            if set.len() != 1 {
+                continue;
+            }
+            let change = match set
+                .first_key_value()
+                .map(|(key, value)| (key.as_str(), value))
+            {
+                Some(("add", Field::Int(n))) => AmountOp::Add(*n),
+                Some(("multiply", Field::Int(n))) if *n >= 0 => AmountOp::Mul(*n),
+                Some(("amount", Field::Int(n))) if *n >= 0 => AmountOp::Set(*n),
+                _ => continue,
+            };
+            found.push((rule, change));
+        }
+        found
+    }
+
+    /// CR 120.3a, 616.1. The life that `amount` damage costs `player`. The player would choose
+    /// the order with the smallest loss: multiplied before anything is added.
+    pub(super) fn loss_from_damage(&self, player: PlayerId, amount: i64) -> i64 {
+        use crate::replacement::AmountOp;
+        let mut changes: Vec<_> = self
+            .life_adjustments(EventKind::LifeLost)
+            .into_iter()
+            .filter(|(rule, _)| rule.matches_player(self, player))
+            .map(|(_, change)| change)
+            .collect();
+        changes.sort_by_key(|change| match change {
+            AmountOp::Mul(_) => 0,
+            AmountOp::Add(_) => 1,
+            AmountOp::Set(_) => 2,
+        });
+        changes
+            .into_iter()
+            .fold(amount, |lost, change| change.apply(lost))
     }
 
     // CR 616.1. An optional multiplier can be declined. A zero multiplier

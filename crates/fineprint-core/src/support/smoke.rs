@@ -1343,7 +1343,7 @@ fn required_permanents(
     abilities: &[AbilityAST],
     text: &fineprint_dsl::text::TextTokenStream,
 ) -> Result<Vec<Wanted>, String> {
-    let helper = |slot: &fineprint_dsl::ability::TargetSlotAST| -> Option<(Wanted, u32)> {
+    let helper = |slot: &fineprint_dsl::ability::TargetSlotAST| -> Option<(Wanted, u32, bool)> {
         // CR 115.9b-c. Supply a permanent for the *inner* spell's
         // target, without confusing its type with the spell being tested.
         use fineprint_dsl::ability::StackTargets;
@@ -1368,7 +1368,7 @@ fn required_permanents(
                     wanted
                 })
                 .filter(|w| !w.types.is_empty())
-                .map(|w| (w, 1));
+                .map(|w| (w, 1, false));
         }
         if slot.min == 0
             || !matches!(&slot.selector, ObjectSelectorAST::Filter(f)
@@ -1382,7 +1382,10 @@ fn required_permanents(
             })
             .map(|mut wanted| {
                 wanted.satisfy_group(slot.group);
-                (wanted, slot.min)
+                // CR 601.2c. Each target needs another controller.
+                let apart =
+                    slot.group == Some(fineprint_dsl::ability::TargetGroup::DifferentControllers);
+                (wanted, slot.min, apart)
             })
     };
     let mut required = vec![];
@@ -1404,12 +1407,19 @@ fn required_permanents(
         }
     }
     // Bound untrusted input before allocating a single requested copy.
-    if required.iter().map(|(_, n)| u64::from(*n)).sum::<u64>() > 64 {
+    if required.iter().map(|(_, n, _)| u64::from(*n)).sum::<u64>() > 64 {
         return Err("trial battlefield budget exhausted".into());
     }
     Ok(required
         .into_iter()
-        .flat_map(|(w, n)| std::iter::repeat_n(w, n as usize))
+        .flat_map(|(w, n, apart)| {
+            (0..n).map(move |i| {
+                let mut copy = w.clone();
+                copy.opposing |= apart && i % 2 == 1;
+                copy.controlled |= apart && i % 2 == 0;
+                copy
+            })
+        })
         .collect())
 }
 

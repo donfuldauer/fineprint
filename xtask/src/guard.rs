@@ -711,6 +711,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
     match (path, function) {
         ("layers/post/rules.rs", "procedure") => true,
         ("api/host.rs", "skip_draw_step") => kind == "Skip",
+        // The permanents that the legend rule doesn't apply to (CR 704.5j).
+        ("api/host.rs", "run_sba_pass") => kind == "SbaRule",
+        // A land played while an instruction resolves (CR 305.2, 608.2g).
+        ("api/host/stack.rs", "nested_land") => kind == "PlayPermission",
         ("api/host/rules.rs", "keep_mana") => kind == "ManaRule",
         ("api/host/rules.rs", "life_prohibited") => kind == "LifeRule",
         ("api/host/rules.rs", "search_prohibited") => kind == "Prohibition",

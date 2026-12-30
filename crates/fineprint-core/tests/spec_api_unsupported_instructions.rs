@@ -564,7 +564,6 @@ fn req_ing_008_mana_ability_with_another_cost_is_a_fault() {
         (json!([pay_life(), none]), "PAY_LIFE"),
         (json!([mana("{X}")]), "PAY_MANA"),
         (json!([mana("{X}"), tap()]), "PAY_MANA"),
-        (json!([tap(), mana("{0}")]), "PAY_MANA"),
         (
             json!([mana("{1}"), tap(), sacrifice(itself(), 2)]),
             "SACRIFICE",
@@ -1140,7 +1139,6 @@ fn req_ing_008_play_a_mode_leaves_only_the_native_out() {
 fn req_ing_008_play_refused_mana_abilities_are_not_offered() {
     let bad = [
         mana_ability(OWN, json!([mana("{X}"), tap()]), json!([add("{G}")])),
-        mana_ability(OWN, json!([mana("{0}"), tap()]), json!([add("{G}")])),
         mana_ability(
             OWN,
             json!([tap(), {"cost": "MILL", "amount": lit(1)}]),

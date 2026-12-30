@@ -14,7 +14,7 @@ joint_rest = @{ (!("." | "," | " you" | EOI) ~ ANY)+ }
 ward_term = { "end of turn" | "your next turn" }
 ward_part = { "your life total can't change" | "you gain " ~ ("hexproof" | "shroud" | "protection from everything") }
 ward_rest = @{ (!("." | EOI) ~ ANY)+ }
-player_ward = { ("until " ~ ward_term ~ ", ")? ~ ward_part ~ (" and " ~ ward_part)? ~ (", and " ~ ward_rest | " until " ~ ward_term)? ~ clause_end }
+player_ward = { ("until " ~ ward_term ~ ", " ~ ward_part ~ (" and " ~ ward_part)? ~ (", and " ~ ward_rest)? | ward_part ~ (" and " ~ ward_part)? ~ " until " ~ ward_term) ~ clause_end }
 // CR 606.3.
 loyalty_group = @{ (!(" on any player's turn" | "." | ",") ~ ANY)+ }
 loyalty_window = { "until end of turn, you may activate loyalty abilities of " ~ loyalty_group ~ " on any player's turn any time you could cast an instant" ~ clause_end }
