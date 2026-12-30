@@ -780,6 +780,7 @@ fn total_return(kind: &Value, limit: &Value) -> Option<Value> {
 /// Whether `rule` is one of the condition atoms of clauses.pest.
 pub(super) fn is_condition(rule: Rule) -> bool {
     super::compound::is_condition(rule)
+        || super::group_forms::is_condition(rule)
         || super::extras::is_condition(rule)
         || matches!(
             rule,
@@ -822,6 +823,7 @@ pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
         Rule::other_origin_test => Some(json!({"op":"NOT","condition":
             trigger::compare(json!({"MEMORY":"source.castFromHand"}), "1")?})),
         rule if super::extras::is_condition(rule) => super::extras::condition(test),
+        rule if super::group_forms::is_condition(rule) => super::group_forms::condition(test),
         _ => super::compound::condition(test),
     }
 }

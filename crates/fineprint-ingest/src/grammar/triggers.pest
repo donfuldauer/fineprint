@@ -102,15 +102,16 @@ whose = { "your " | "enchanted player's " | "each opponent's " | "each player's 
 step = { "upkeep" | "draw step" | "end step" | "combat" | "first main phase" | "precombat main phase" | "second main phase" | "postcombat main phase" | "end of combat step" }
 intervening = { "if " ~ (thrifty_test | activation_condition | entry_alternative | combat_record | event_object_test | event_turn_test | event_player_test | tribute_test | spent_test | power_total_test | grave_intervening | previous_type | caster_test | condition) ~ ", " }
 combat_record = { "~ " ~ ("attacked or blocked" | "attacked" | "blocked" | "didn't attack or block" | "didn't attack" | "didn't block") ~ " this " ~ ("turn" | "combat") }
-event_object_test = { (("it's " | "it is ") ~ ("not a token" | "on the battlefield" | permanent_state))
+event_object_test = { (("it's " | "it is ") ~ ("not a token" | "on the battlefield" | "not suspected" | permanent_state))
     | ("it " ~ &"has " ~ source_counter)
     | (("it" | "that creature") ~ " entered this turn")
     | ((("it was cast" ~ !" using teamwork") | "it wasn't cast" | "it was not cast") ~ cast_source?) }
 event_turn_test = { "it's not their turn" | "it isn't their turn" | "it's their turn" }
 event_player_test = { ("defending player " | "that player " | "that opponent ") ~ (
     ("controls " ~ ("no " | "a " | "an ") ~ trigger_kind ~ quality?)
+    | "didn't cast a " ~ (spell_kind ~ " ")? ~ "spell this turn"
     | "controls more lands than you" | "controls more creatures than you" | "has more cards in hand than you"
-    | ("has " ~ (comparison | "no") ~ (" life" | " card" ~ "s"? ~ (" in hand" | " in their hand" | " in their graveyard" | " in their library"))) | "is poisoned"
+    | ("has " ~ ("one or fewer" | comparison | "no") ~ (" life" | " card" ~ "s"? ~ (" in hand" | " in their hand" | " in their graveyard" | " in their library"))) | "is poisoned"
 ) }
 tribute_test = { "tribute was paid" | "tribute wasn't paid" }
 spent_symbols = @{ ("{" ~ ("w" | "u" | "b" | "r" | "g" | "c") ~ "}"){1,32} }
@@ -123,7 +124,7 @@ power_total_test = { "creatures you control have total power " ~ number ~ " or g
 grave_test = { "~ is in your graveyard" }
 grave_intervening = { grave_test ~ (" or on the battlefield" | " and " ~ (turn_test | player_test | controls_test))? }
 previous_type = { ("~" | "it" | "that creature") ~ " was " ~ permanent_state }
-appearance = _{ "equipped" | "enchanted" | "modified" | color ~ (" or " ~ color)? }
+appearance = _{ "renowned" | "monstrous" | "suspected" | "enchanted or equipped" | "equipped or enchanted" | "equipped" | "enchanted" | "modified" | color ~ (" or " ~ color)? }
 permanent_state = { appearance | "attacking or blocking" | "attacking" | "blocking" | "tapped" | "untapped" | "legendary" | ("a " | "an ") ~ trigger_kind }
 caster_test = { ("you cast " | "you didn't cast " | "you did not cast ") ~ ("it" | "~") ~ (" from your hand" | " from your graveyard" | " from exile")? }
 field_or_yard = { "you control " ~ ("a " | "an ") ~ qualified ~ " or there is " ~ ("a " | "an ") ~ qualified ~ " card in your graveyard" }
@@ -229,7 +230,7 @@ typed_hand = { ("you have " | "there are " | "there is " | "there's ") ~ (articl
 owned_exile = { ("an opponent owns " ~ article ~ (yard_family ~ " ")? ~ "card in exile") | ("you own " ~ (article | guard_amount ~ " ") ~ (yard_family ~ " ")? ~ "card" ~ "s"? ~ " in exile") }
 attack_size = { ("you attacked with " | "you've attacked with ") ~ guard_amount ~ " creature" ~ "s"? ~ " this turn" }
 player_test = { "you have " ~ guard_amount ~ (" life" | " card" ~ "s"? ~ (" in hand" | " in your hand" | " in your graveyard" | " in your library")) }
-source_test = { "it " ~ source_counter | "~ " ~ ("is on the battlefield" | "is prepared" | "isn't prepared" | ("was cast" ~ !" using teamwork") | "wasn't cast" | "is tapped" | "is untapped" | "is attacking or blocking" | "is blocked" | "is attacking" | "is blocking" | "entered this turn" | source_counter | (("is " | "isn't ") ~ ("a " | "an ") ~ trigger_kind)) }
+source_test = { "it " ~ source_counter | "~ " ~ ("is on the battlefield" | ("is " | "isn't " | "is not ") ~ ("renowned" | "monstrous" | "suspected") | "is prepared" | "isn't prepared" | ("was cast" ~ !" using teamwork") | "wasn't cast" | "is tapped" | "is untapped" | "is attacking or blocking" | "is blocked" | "is attacking" | "is blocking" | "entered this turn" | source_counter | (("is " | "isn't ") ~ ("a " | "an ") ~ trigger_kind)) }
 delayed = { ("at the beginning of " ~ ("the next " | "your next ") ~ ("upkeep" | "end step" | "draw step" | "combat" | "first main phase" | "second main phase")) ~ ", " ~ (mandatory_payment | optional_payment | unless_payment | effect) }
 
 played_land = { ("legendary" | "basic" | "nonbasic" | "snow" | "artifact") ~ " land" | "island" | "swamp" | "mountain" | "plains" | "forest" | "desert" | "gate" }

@@ -873,8 +873,13 @@ fn combat_and_stack_restrictions() {
         snapshot("This creature can't block alone.")["effects"][0]["blockers"],
         json!({"ref":"SELF"})
     );
+    // REQ-ING-005. The condition of a prohibition can follow it.
+    assert_eq!(
+        snapshot("This spell can't be countered if you control a land.")["condition"]["pred"],
+        "CONTROLS"
+    );
     reject(&[
-        "This spell can't be countered if you control a land.",
+        "This spell can't be countered if you once controlled a land.",
         "This creature can't be blocked by creatures with flying unless they are blue.",
     ]);
 }

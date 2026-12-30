@@ -33,6 +33,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/copies.pest"]
 #[grammar = "grammar/library_forms.pest"]
 #[grammar = "grammar/trigger_forms.pest"]
+#[grammar = "grammar/group_forms.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -127,6 +128,8 @@ pub(super) struct Targets {
     pub(super) recent_player: Option<usize>,
     pub(super) recent_moved: bool,
     pub(super) observed_card: Option<Value>,
+    /// Facts that a later condition reads and that have to be taken before an instruction.
+    pub(super) earlier: Vec<super::group_forms::Earlier>,
 }
 
 /// CR 608.2c. "[A], then [B]. If [condition], instead [A'], then [B']": the alternative that repeats
@@ -1111,7 +1114,10 @@ pub(super) fn compile(
     text: &str,
     printed: (Option<&str>, Option<&str>),
 ) -> Option<AbilityAST> {
-    let read = |text: &str| compile_once(vocab, id, span, anchor, text, printed);
+    let read = |text: &str| {
+        compile_once(vocab, id, span, anchor, text, printed)
+            .filter(|ability| super::group_forms::tallies_settled(text, ability))
+    };
     read(text)
         .or_else(|| super::reword::second_reading(text, read))
         .or_else(|| super::damage_forms::mark(text).and_then(|text| read(&text)))
@@ -1385,6 +1391,9 @@ impl Targets {
                 }
                 Rule::sacrifice_link => effect.push(self.sacrifice_link(vocab, pair)?),
                 Rule::chain_copy => effect.extend(self.chain_copy(vocab, pair)?),
+                Rule::tally => effect.extend(self.tally(vocab, pair)?),
+                Rule::bid => effect.extend(self.bid(vocab, pair)?),
+                Rule::bid_unless => effect.extend(self.bid_unless(vocab, pair)?),
                 Rule::first_offer => effect.push(self.first_offer(vocab, pair)?),
                 Rule::player_offer => effect.push(self.player_offer(vocab, pair)?),
                 Rule::optional
@@ -1399,7 +1408,12 @@ impl Targets {
                 | Rule::guarded => {
                     let replaces = pair.as_rule() == Rule::guarded && text.contains("instead");
                     let step = self.branch(vocab, pair)?;
+                    if replaces && !self.earlier.is_empty() {
+                        return None;
+                    }
+                    let end = effect.len();
                     effect.push(step);
+                    self.settle_earlier(&mut effect, end)?;
                     if replaces {
                         replace_sentence(&mut effect, sentence.0)?;
                     }

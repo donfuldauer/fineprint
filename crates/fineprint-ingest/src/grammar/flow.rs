@@ -1178,7 +1178,7 @@ impl Targets {
         Some(op)
     }
 
-    fn resolution_costs(&self, payment: Pair<'_, Rule>) -> Option<Vec<Value>> {
+    pub(super) fn resolution_costs(&self, payment: Pair<'_, Rule>) -> Option<Vec<Value>> {
         payment
             .into_inner()
             .map(|p| {
@@ -1436,20 +1436,28 @@ impl Targets {
                         | Rule::resolution_ordinal
                         | Rule::x_threshold
                         | Rule::spent_runtime
+                        | Rule::past_condition
+                        | Rule::scaled_condition
                 ) {
                     let price = announced_branch(first.as_str()).filter(|_| self.spell);
                     let spell_antecedent = self.spell && first.as_str().starts_with("~ was ");
-                    let cond = trigger::resolution_condition(
-                        first,
-                        self.departed_as_cost && self.slots.is_empty(),
-                        |name| {
-                            if name == "that spell" && self.recent_object.is_some() {
-                                self.prior_relation("spell")
-                            } else {
-                                self.reference(name)
-                            }
-                        },
-                    )?;
+                    let cond = if first.as_rule() == Rule::past_condition {
+                        self.past_condition(&first)?
+                    } else if first.as_rule() == Rule::scaled_condition {
+                        self.scaled_condition(first)?
+                    } else {
+                        trigger::resolution_condition(
+                            first,
+                            self.departed_as_cost && self.slots.is_empty(),
+                            |name| {
+                                if name == "that spell" && self.recent_object.is_some() {
+                                    self.prior_relation("spell")
+                                } else {
+                                    self.reference(name)
+                                }
+                            },
+                        )?
+                    };
                     let consequence = parts.next()?;
                     // The named spell is the antecedent of "it deals" here.
                     // "That player" still refers to the previously named player.
@@ -1581,6 +1589,8 @@ impl Targets {
                             |name| self.reference(name),
                         )?;
                         json!({"op":"NOT","condition":check})
+                    } else if guard.as_rule() == Rule::scaled_condition {
+                        self.scaled_condition(guard)?
                     } else {
                         trigger::resolution_condition_at(
                             guard,

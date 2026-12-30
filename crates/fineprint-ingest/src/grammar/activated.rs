@@ -3227,6 +3227,14 @@ fn at_threshold(
                 json!({"op":"AND","conditions":[gate,inner["condition"]]})
             };
         }
+        // CR 604.2, 614.1a. It replaces events of other objects only while its condition holds.
+        "REPLACEMENT" if inner["match"]["affected"]["ref"] != "SELF" => {
+            inner["condition"] = if inner["condition"].is_null() {
+                gate.clone()
+            } else {
+                json!({"op":"AND","conditions":[gate,inner["condition"]]})
+            };
+        }
         "TRIGGERED" | "ACTIVATED" | "KEYWORD" => {
             let id = format!("{}.level", inner["abilityId"].as_str()?);
             let mut wrapper = json!({"kind":"STATIC","abilityId":id,"condition":gate,

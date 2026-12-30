@@ -59,6 +59,8 @@ impl Targets {
         receiver: Option<&Value>,
     ) -> Option<Value> {
         for actor in [
+            "that player or that luminary's controller",
+            "that player or that permanent's controller",
             "they",
             "target player",
             "target opponent",

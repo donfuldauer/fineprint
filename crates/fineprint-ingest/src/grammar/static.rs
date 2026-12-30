@@ -1363,6 +1363,9 @@ pub(super) fn exile_count(kind: &str, opponents: bool, reference: Option<&str>) 
 }
 
 fn collection_for(text: &str, reference: Option<&str>) -> Option<Value> {
+    if let Some(count) = super::group_forms::tallied(text) {
+        return Some(count);
+    }
     if let Some(count) = super::trigger_forms::counted(text) {
         return Some(count);
     }
@@ -3298,7 +3301,7 @@ pub(super) fn apply(
         } else {
             false
         };
-        if cond.as_str().contains(" had ") {
+        if cond.as_str().contains(" had ") && !cond.as_str().starts_with("you had ") {
             return None;
         }
         let implicit = cond.as_rule() == Rule::recent_guard && cond.as_str().starts_with("it ")

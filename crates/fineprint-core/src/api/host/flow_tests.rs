@@ -1283,6 +1283,44 @@ fn req_dsl_010_measured_redraw_is_scoped_and_replayable() {
     }
 }
 
+/// REQ-DSL-009, REQ-DSL-010. CR 608.2h. The number of cards that were really discarded stays
+/// readable for the instructions after the scope of the discard.
+#[test]
+fn req_dsl_010_a_measured_result_can_be_kept() {
+    let steps: Vec<Instruction> = serde_json::from_value(json!([
+        {"op":"REPEAT","times":{"LITERAL":1},"body":[
+            {"op":"DISCARD","player":{"ref":"CONTROLLER"},"count":{"LITERAL":2},
+             "choice":{"kind":"OBJECTS","chooser":{"ref":"CONTROLLER"},"upTo":true,"max":{"LITERAL":2},"hidden":true}},
+            {"op":"REMEMBER","key":"tally.discarded.card","into":"MEMORY",
+             "value":{"MEMORY":"resolution.action.discarded.card"}}
+        ]},
+        {"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"MEMORY":"tally.discarded.card"}}
+    ]))
+    .unwrap();
+    for n in 0..=2 {
+        let (w, id) = world(5, 2);
+        let hand = w.zones.contents(ZoneId::Hand(P1));
+        let ctx = environment::context(P1, id);
+        let run = |world: &mut World, c: &mut ChoiceContext<'_>| {
+            steps
+                .iter()
+                .try_for_each(|step| world.instruction(c, &ctx, step))
+        };
+        let mut session = ChoiceSession::start(w.clone(), run).unwrap();
+        let request = session.pending().unwrap().clone();
+        let selected = ChoiceResponse::SubmitObjectSelection {
+            objects: hand[..n].to_vec(),
+        };
+        session.submit(request.request_id, selected).unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unexpected choice")
+        };
+        assert_eq!(state.zones.contents(ZoneId::Graveyard(P1)).len(), n);
+        assert_eq!(state.zones.contents(ZoneId::Library(P1)).len(), 5 - n);
+        assert_eq!(state.zones.contents(ZoneId::Hand(P1)).len(), 2);
+    }
+}
+
 #[test]
 fn req_event_002_delayed_scope_tracks_one_incarnation() {
     for (next_turn, limited, blink, fires) in [

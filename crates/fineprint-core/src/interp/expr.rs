@@ -471,6 +471,16 @@ fn eval_pred(
                 _ => false,
             }
         }
+        // CR 301.5, 303.4. What an Aura or an Equipment is on right now.
+        PredicateAST::AttachedTo { to } => {
+            let hosts = resolve_reference(env, ctx, to)?.items;
+            obj(&|s| {
+                s.zone == Zone::Battlefield
+                    && env
+                        .attached_to(s.id)
+                        .is_some_and(|host| hosts.contains(&host))
+            })
+        }
         PredicateAST::SameAs { reference } => {
             let me = match subject {
                 Subject::Object(s) => Referent::Object(s.id),

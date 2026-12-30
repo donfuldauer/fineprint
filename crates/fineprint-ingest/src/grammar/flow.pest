@@ -6,7 +6,7 @@ instructions = { announced_action ~ ((". then, " | ". then " | ". " | ", then " 
 // CR 601.2d. Targeted distributions must be visible at announcement,
 // including on the chosen mode. Do not bury them in runtime branches.
 announced_action = _{ distribution | clause }
-clause = _{ extra_effect | sacrifice_link | chain_copy | first_offer | player_offer | blink_optional | hand_outcome | hand_pair | optional_redraw | alternative_resolution | event_life_payment | mandatory_payment | mandatory_reflexive | optional_payment | optional_pair | optional | unless_payment | guarded | step_effect | declared_action }
+clause = _{ extra_effect | sacrifice_link | chain_copy | first_offer | player_offer | bid | bid_unless | tally | blink_optional | hand_outcome | hand_pair | optional_redraw | alternative_resolution | event_life_payment | mandatory_payment | mandatory_reflexive | optional_payment | optional_pair | optional | unless_payment | guarded | step_effect | declared_action }
 // CR 608.2h, 701.21. A sacrifice effect is not a payment. Use its
 // own journaled departure even when another player chooses the object.
 // Sacrificing the source introduces no selected object. A later
@@ -132,7 +132,7 @@ unless_payment = { single_action ~ " unless " ~ ("you " ~ resolution_payment | e
 external_payment = { (("its controller pays " | "that creature's controller pays " | "that permanent's controller pays " | "that player pays " | "they pay ") ~ (extra_life | !"{e}" ~ mana)) | "they " ~ (&("discard " ~ !("your hand" | "~")) ~ discard | &"sacrifice " ~ !("sacrifice ~") ~ sacrifice ~ " of their choice"?) }
 // The second branch replaces the first action. Keep it in the same
 // clause so that its antecedent and the announcement-time targets agree.
-runtime_test = _{ resolution_ordinal | x_threshold | spent_runtime | condition | named_condition }
+runtime_test = _{ resolution_ordinal | x_threshold | spent_runtime | condition | past_condition | scaled_condition | named_condition }
 x_threshold = { "x is " ~ ("at least " ~ number | "less than " ~ number | "greater than " ~ number | number ~ (" or greater" | " or less" | " or more")?) }
 resolution_ordinal = {
       "this is the " ~ ordinal_position ~ " time this ability has resolved this turn"

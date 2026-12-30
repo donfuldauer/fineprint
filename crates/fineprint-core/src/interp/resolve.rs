@@ -138,6 +138,14 @@ fn resolve_slots(
         },
         ReferenceAST::ControllerOf { of } | ReferenceAST::OwnerOf { of } => {
             for slot in resolve_slots(env, ctx, of)? {
+                // CR 115.4. "That player or that permanent's controller": a target that is a
+                // player is the one that is asked for.
+                if let (ReferenceAST::ControllerOf { .. }, Slot::Item(Referent::Player(p))) =
+                    (r, &slot)
+                {
+                    push_player(env, &mut out, *p);
+                    continue;
+                }
                 let view = match slot {
                     Slot::Item(Referent::Object(id))
                     | Slot::Ignored(Ignored::Gone(Referent::Object(id))) => view_of(env, id),

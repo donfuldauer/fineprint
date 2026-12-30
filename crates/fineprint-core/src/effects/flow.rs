@@ -1290,6 +1290,12 @@ fn measured_key(step: &Instruction) -> Option<&str> {
         } => count,
         Instruction::DealDamage { amount, .. } => amount,
         Instruction::GainLife { amount, .. } | Instruction::LoseLife { amount, .. } => amount,
+        // The count is kept for the rest of the resolution.
+        Instruction::Remember {
+            source: RememberSource::Value(amount),
+            into: MemoryStore::Memory,
+            ..
+        } => amount,
         _ => return None,
     };
     let base = match amount {
