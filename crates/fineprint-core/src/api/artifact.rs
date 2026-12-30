@@ -377,12 +377,11 @@ impl CompiledDatabase {
                 return Err("too many definitions".into());
             }
             let bytes = field(&mut input, MAX_ROW)?;
-            let card = checked(CardDefinitionDSL::from_json(bytes))?;
+            let card = checked(CardDefinitionDSL::from_canonical_json(bytes))?;
             if card.card_def_id.is_empty()
                 || cards
                     .last()
                     .is_some_and(|prev| prev.card_def_id >= card.card_def_id)
-                || checked(card.to_canonical_json())? != bytes
             {
                 return Err("noncanonical database record".into());
             }
@@ -535,13 +534,16 @@ impl CompiledDatabase {
             } else if self.manifest.stale.contains_key(id) {
                 return Err(invalid("non-override marked stale"));
             }
-            parser.push(
+            // Reading the record checked the hash of a definition that nothing changed here.
+            parser.push(if base == *card {
+                base
+            } else {
                 base.seal()
-                    .map_err(|_| invalid("invalid artifact definition"))?,
-            );
+                    .map_err(|_| invalid("invalid artifact definition"))?
+            });
         }
         if let Some(e) = staged
-            .register_card_definitions(parser)
+            .register_definitions(parser, true)
             .rejected
             .into_iter()
             .next()

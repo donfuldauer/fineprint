@@ -280,7 +280,7 @@ pub(crate) fn characteristics(
 }
 
 // A test-only target derived from the subject so the scenario is self-contained.
-// Never install this helper in the card database.
+// Never install this helper in the card database. Its hash is still that of the subject.
 pub(crate) fn target(d: &CardDefinitionDSL, kind: &str) -> Result<CardDefinitionDSL, String> {
     target_of(d, &[kind])
 }
@@ -313,7 +313,7 @@ pub(crate) fn target_of(
     t.layout = LayoutBehavior::Normal;
     t.source.verified_by = None;
     t.support_status = fineprint_dsl::card::SupportStatus::Unsupported;
-    t.seal().map_err(|e| e.to_string())
+    Ok(t)
 }
 
 /// Collect the named input definitions required by a digital effect,
@@ -489,6 +489,16 @@ pub fn plan(d: &CardDefinitionDSL) -> Result<Plan, String> {
             }))
     {
         check_face(d, 0, &mut plan, true, &BTreeMap::new())?;
+    }
+    // A scenario names its definitions by hash. The trials don't, and hashing each helper took
+    // nearly half of their time.
+    let seal = |d: &mut CardDefinitionDSL| {
+        *d = d.clone().seal().map_err(|e| e.to_string())?;
+        Ok::<_, String>(())
+    };
+    plan.target.as_mut().map_or(Ok(()), seal)?;
+    for helper in &mut plan.helpers {
+        seal(&mut helper.definition)?;
     }
     Ok(plan)
 }
@@ -798,7 +808,6 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
         }
         if toughness > 1 {
             helper.faces[0].toughness = Some(ValueExpressionAST::Literal(toughness));
-            *helper = helper.clone().seal().map_err(|e| e.to_string())?;
         }
     }
     let helpers = trial_helpers(d, &wanted, target.as_ref(), destination, combat)?;
@@ -860,7 +869,7 @@ fn trial_helpers(
             let mut helper =
                 permanent_helper(d, std::slice::from_ref(w))?.ok_or("missing trial permanent")?;
             helper.card_def_id.push_str(&format!("-{i}"));
-            helper.seal().map_err(|e| e.to_string())?
+            helper
         };
         let attached_to = if definition.faces[0].subtypes.iter().any(|t| t == "Aura") {
             anchor = true;
@@ -871,7 +880,6 @@ fn trial_helpers(
                 }))
                 .map_err(|e| e.to_string())?,
             );
-            definition = definition.seal().map_err(|e| e.to_string())?;
             Some("anchor".to_owned())
         } else {
             None
@@ -930,7 +938,7 @@ fn trial_helpers(
             }
             helpers.push(TrialPermanent {
                 label,
-                definition: item.seal().map_err(|e| e.to_string())?,
+                definition: item,
                 owner: host.owner,
                 controller: host.controller,
                 tapped: false,
@@ -955,7 +963,7 @@ fn trial_helpers(
             let attacker = label == "attacker";
             helpers.push(TrialPermanent {
                 label: label.to_owned(),
-                definition: helper.seal().map_err(|e| e.to_string())?,
+                definition: helper,
                 owner: caster,
                 controller: caster,
                 tapped: attacker,
@@ -1033,7 +1041,7 @@ fn permanent_helper(
                 .map_err(|e| e.to_string())?,
         );
     }
-    Ok(Some(helper.seal().map_err(|e| e.to_string())?))
+    Ok(Some(helper))
 }
 
 // Choose a witness for one numeric restriction. The normal legality check

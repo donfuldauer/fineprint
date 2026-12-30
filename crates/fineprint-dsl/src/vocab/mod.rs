@@ -489,7 +489,9 @@ impl RulesVocabulary {
     /// True when `name` is a subtype of `card_type` (exact spelling).
     #[must_use]
     pub fn is_subtype_of(&self, card_type: &str, name: &str) -> bool {
-        self.subtypes_of(card_type).any(|s| s == name)
+        self.subtype_groups.iter().any(|g| {
+            g.card_types.iter().any(|c| c == card_type) && g.subtypes.iter().any(|s| s == name)
+        })
     }
 
     /// The keyword ability with identifier `id` (CR 702).

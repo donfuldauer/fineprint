@@ -365,9 +365,8 @@ fn trial_of(
     let text = &d.faces.get(face)?.text;
     front.text = text.clone();
     front.abilities.push(spell);
-    let card = card.seal().ok()?;
     let plan = plan_face(&card, 0).ok()?;
-    let definition = bare.seal().ok()?;
+    let definition = bare;
     // An empty battlefield would hide the errors of a selector of permanents. The object that has
     // the ability is a permanent only if the ability functions there.
     let host = (zone != ZoneKind::Battlefield || names_host(&written))

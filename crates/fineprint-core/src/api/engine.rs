@@ -1832,6 +1832,88 @@ mod fork;
 pub use fork::ForkOptions;
 
 impl RulesEngine {
+    /// [`IRulesEngine::register_card_definitions`]. The hashes of `sealed` definitions have been
+    /// checked by the caller.
+    pub(super) fn register_definitions(
+        &mut self,
+        mut defs: Vec<CardDefinitionDSL>,
+        sealed: bool,
+    ) -> RegistrationReport {
+        let input = crate::support::smoke::prepare_batch(&mut defs);
+        let mut accepted = Vec::new();
+        let mut rejected = Vec::new();
+        for def in defs {
+            let id = def.card_def_id.clone();
+            let refuse = |reason: String| RegistrationIssue {
+                card_def_id: id.clone(),
+                reason,
+            };
+            if id.is_empty() {
+                rejected.push(refuse("the cardDefId is empty".to_owned()));
+                continue;
+            }
+            if let Err(e) = check_dsl_version(&def.dsl_version) {
+                rejected.push(refuse(e.to_string()));
+                continue;
+            }
+            // R11, R12: the hash must verify; a tampered definition is refused.
+            if !sealed && let Err(e) = def.verify_for_registration() {
+                rejected.push(refuse(e.to_string()));
+                continue;
+            }
+            if !def.valid_sticker_sheet() {
+                rejected.push(refuse("invalid sticker sheet".into()));
+                continue;
+            }
+            if def.support_status == SupportStatus::Verified
+                || def.source.verified_by.is_some()
+                || def.source.origin == fineprint_dsl::card::Origin::ClientOverride
+            {
+                // Strict replay may resubmit a definition from this engine's registry.
+                // Compare the full definition, including provenance, and never install
+                // evidence or change the effective card through this path.
+                if self.cards.get(&id) == Some(&def) {
+                    accepted.push(id);
+                    continue;
+                }
+                rejected.push(refuse(
+                    "submit client overrides and tests via registerCardOverrides".into(),
+                ));
+                continue;
+            }
+            match self.cards.get(&id) {
+                Some(existing)
+                    if existing.source.origin == fineprint_dsl::card::Origin::ClientOverride =>
+                {
+                    match self.refresh_override(&def) {
+                        Ok(()) => accepted.push(id),
+                        Err(reason) => rejected.push(refuse(reason)),
+                    }
+                }
+                Some(existing) if existing.definition_hash != def.definition_hash => {
+                    rejected.push(refuse(
+                        "the cardDefId is already registered with a different definitionHash"
+                            .to_owned(),
+                    ));
+                }
+                Some(_) => accepted.push(id),
+                None => match self.register_parsed(def) {
+                    Ok(()) => accepted.push(id),
+                    Err(reason) => rejected.push(refuse(reason)),
+                },
+            }
+        }
+        if !input.is_empty() {
+            accepted.sort_by_key(|id| input[id]);
+            rejected.sort_by_key(|issue| input[&issue.card_def_id]);
+        }
+        RegistrationReport {
+            accepted,
+            rejected,
+            coverage: self.coverage(),
+        }
+    }
+
     /// Whether this registered definition is a dungeon.
     pub(crate) fn is_dungeon(&self, id: &str) -> bool {
         let def = self.cards.get(id);
@@ -2115,80 +2197,7 @@ impl IRulesEngine for RulesEngine {
     }
 
     fn register_card_definitions(&mut self, defs: Vec<CardDefinitionDSL>) -> RegistrationReport {
-        let mut defs = defs;
-        let input = crate::support::smoke::prepare_batch(&mut defs);
-        let mut accepted = Vec::new();
-        let mut rejected = Vec::new();
-        for def in defs {
-            let id = def.card_def_id.clone();
-            let refuse = |reason: String| RegistrationIssue {
-                card_def_id: id.clone(),
-                reason,
-            };
-            if id.is_empty() {
-                rejected.push(refuse("the cardDefId is empty".to_owned()));
-                continue;
-            }
-            if let Err(e) = check_dsl_version(&def.dsl_version) {
-                rejected.push(refuse(e.to_string()));
-                continue;
-            }
-            // R11, R12: the hash must verify; a tampered definition is refused.
-            if let Err(e) = def.verify_for_registration() {
-                rejected.push(refuse(e.to_string()));
-                continue;
-            }
-            if !def.valid_sticker_sheet() {
-                rejected.push(refuse("invalid sticker sheet".into()));
-                continue;
-            }
-            if def.support_status == SupportStatus::Verified
-                || def.source.verified_by.is_some()
-                || def.source.origin == fineprint_dsl::card::Origin::ClientOverride
-            {
-                // Strict replay may resubmit a definition from this engine's registry.
-                // Compare the full definition, including provenance, and never install
-                // evidence or change the effective card through this path.
-                if self.cards.get(&id) == Some(&def) {
-                    accepted.push(id);
-                    continue;
-                }
-                rejected.push(refuse(
-                    "submit client overrides and tests via registerCardOverrides".into(),
-                ));
-                continue;
-            }
-            match self.cards.get(&id) {
-                Some(existing)
-                    if existing.source.origin == fineprint_dsl::card::Origin::ClientOverride =>
-                {
-                    match self.refresh_override(&def) {
-                        Ok(()) => accepted.push(id),
-                        Err(reason) => rejected.push(refuse(reason)),
-                    }
-                }
-                Some(existing) if existing.definition_hash != def.definition_hash => {
-                    rejected.push(refuse(
-                        "the cardDefId is already registered with a different definitionHash"
-                            .to_owned(),
-                    ));
-                }
-                Some(_) => accepted.push(id),
-                None => match self.register_parsed(def) {
-                    Ok(()) => accepted.push(id),
-                    Err(reason) => rejected.push(refuse(reason)),
-                },
-            }
-        }
-        if !input.is_empty() {
-            accepted.sort_by_key(|id| input[id]);
-            rejected.sort_by_key(|issue| input[&issue.card_def_id]);
-        }
-        RegistrationReport {
-            accepted,
-            rejected,
-            coverage: self.coverage(),
-        }
+        self.register_definitions(defs, false)
     }
 
     fn validate_deck(&self, deck: &DeckSubmission, format: &FormatConfig) -> DeckValidationResult {
