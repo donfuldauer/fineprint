@@ -9,10 +9,10 @@
   {"type":"Creature","text":"When this creature dies, return it to the battlefield tapped and transformed under your control.","abilities":[[{"kind":"TRIGGERED","abilityId":"f0a0","functionsIn":["BATTLEFIELD"],"textSpan":[0,2],"trigger":{"mode":"EVENT","event":{"kind":"DIES","subject":{"ref":"SELF"},"bind":{"objectAfter":"$triggerSubject"}}},"effect":[{"op":"MOVE","objects":{"ref":"BOUND","var":"$triggerSubject"},"toZone":"BATTLEFIELD","tapped":true,"underControlOf":{"ref":"CONTROLLER"},"transformed":true}]}]]}
 ],"reject":[
   {"type":"Creature","text":"Whenever an opponent casts a blue or black or green spell, draw a card."},
-  {"type":"Creature","text":"Whenever you cast an artifact, legendary, or historic spell, you gain 2 life."},
+  {"type":"Creature","text":"Whenever you cast an artifact, delicious, or Wizard spell, you gain 2 life."},
   {"type":"Creature","text":"Whenever enchanted player is attacked by two or more creatures, you gain 2 life."},
   {"type":"Creature","text":"Whenever a creature you control attacks, it gets +0/+1 until end of turn for each other attacking Merfolk."},
-  {"type":"Creature","text":"When this creature enters, you gain 3 life for each creature you control with a shiny counter on it."},
+  {"type":"Creature","text":"When this creature enters, you gain 3 life for each creature you once controlled with a +1/+1 counter on it."},
   {"type":"Creature","text":"Whenever you gain life, mill cards equal to that damage."},
   {"type":"Creature","text":"When this creature enters, return it to your hand."}
 ]}
