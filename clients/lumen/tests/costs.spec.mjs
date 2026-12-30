@@ -112,7 +112,7 @@ test("REQ-API-002: triggers stand in resolving order and the answer is in stack 
   await expect(rows.first()).toContainText("Synthetic c");
   await expect(rows.first()).toContainText("Resolves first");
   await expect(rows.nth(1)).toContainText("for Second player");
-  await expect(page.getByText("Resolves first").filter({ visible: true })).toHaveCount(1);
+  await expect(rows.getByText("Resolves first").filter({ visible: true })).toHaveCount(1);
   expect(await confirm(page)).toEqual({ orderTriggers: { order: [0, 1, 2] } });
 
   await ask(page, "passPriority", null, order);

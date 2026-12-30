@@ -113,6 +113,19 @@ test("REQ-CAST-001: a take-back that did not restore the position says so and ke
   expect("notCancelled" in host.frame()).toBe(false);
 });
 
+test("REQ-CAST-001: a take-back never passes priority", () => {
+  const { host } = announce();
+  host.cancel();
+  // As if the spell had been announced without a payment, so that its caster has priority again.
+  const asked = host.pending;
+  expect(asked.choiceType).toBe("PRIORITY_ACTION");
+  host.casting = { chooser: asked.chooser, before: { ...host.position(asked.chooser), stack: -1 } };
+  const now = host.cancel();
+  expect(host.pending).toBe(asked);
+  expect(now.casting).toBeNull();
+  expect(now.notCancelled).toBe(true);
+});
+
 test("a conceding player ends a duel", () => {
   const { host, frame } = match([true, false]);
   settle(host, frame);

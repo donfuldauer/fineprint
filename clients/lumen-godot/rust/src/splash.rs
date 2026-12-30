@@ -30,11 +30,13 @@ mod mac {
     /// The boot splash of `project.godot`: same picture, same color around it.
     const PICTURE: &[u8] = include_bytes!("../../app/splash.png");
     const COLOR: [c_double; 3] = [0.02, 0.016, 0.035];
-    /// The window goes after this many seconds, whatever happens to the game.
+    /// The window goes after this many seconds if the game never draws. A blocked main thread keeps it.
     const LONGEST: c_double = 30.0;
 
     // Values of AppKit.
-    const BORDERLESS: c_ulong = 0;
+    /// NSWindowStyleMask: borderless, nonactivatingPanel. Only such a panel is let into the space of its
+    /// own that macOS makes for a full-screen game; a plain window slides away with the desktop.
+    const PANEL: c_ulong = 1 << 7;
     const BUFFERED: c_ulong = 2;
     const NO_ANIMATION: c_long = 2;
     /// NSScreenSaverWindowLevel, above the menu bar and full-screen windows.
@@ -193,9 +195,9 @@ mod mac {
             }
             send!(image, c"autorelease"; Id);
             let room = frame_of(screen);
-            let window = send!(objc_getClass(c"NSWindow".as_ptr()), c"alloc"; Id);
+            let window = send!(objc_getClass(c"NSPanel".as_ptr()), c"alloc"; Id);
             let window = send!(window, c"initWithContentRect:styleMask:backing:defer:",
-                room => Rect, BORDERLESS => c_ulong, BUFFERED => c_ulong, 0 => i8; Id);
+                room => Rect, PANEL => c_ulong, BUFFERED => c_ulong, 0 => i8; Id);
             if window.is_null() {
                 return;
             }
@@ -204,6 +206,7 @@ mod mac {
             send!(window, c"setLevel:", ABOVE_ALL => c_long; ());
             send!(window, c"setCollectionBehavior:", EVERYWHERE => c_ulong; ());
             send!(window, c"setIgnoresMouseEvents:", 1 => i8; ());
+            send!(window, c"setHidesOnDeactivate:", 0 => i8; ());
             send!(window, c"setHasShadow:", 0 => i8; ());
             let [r, g, b] = COLOR;
             let color = send!(objc_getClass(c"NSColor".as_ptr()), c"colorWithSRGBRed:green:blue:alpha:",

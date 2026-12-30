@@ -705,7 +705,7 @@ function mover(p: Panel, label: string, name: "left" | "right" | "up" | "down", 
 
 function triggers(q: Of<"ORDER_SIMULTANEOUS_TRIGGERS">, ctx: Context) {
   const p = new Panel(q, ctx, "wide", "Order your triggers");
-  p.note("They resolve from top to bottom. Drag a row, or use the arrows.");
+  p.note("Top resolves first. Drag a row or use the arrows.");
   const box = p.list("Triggers", "order");
   const infos = q.payload.triggers.map((label): TriggerInfo => ctx.trigger(label) ?? { name: label, text: "", face: null, about: [] });
   // The engine puts the first of its order on the stack first, so its last one resolves first.

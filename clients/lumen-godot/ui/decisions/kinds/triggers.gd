@@ -11,7 +11,7 @@ func _layout() -> String: return "wide"
 
 func _build() -> void:
 	title("Order your triggers")
-	note("They resolve from top to bottom. Drag a row, or use the arrows.")
+	note("Top resolves first. Drag a row or use the arrows.")
 	_box = list("Triggers")
 	_box.size_flags_horizontal = SIZE_SHRINK_CENTER
 	_box.add_theme_constant_override(&"separation", 10)
