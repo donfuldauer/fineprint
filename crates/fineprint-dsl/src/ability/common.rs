@@ -279,13 +279,43 @@ crate::expr::json::wire_enum! {
     }
 }
 
-crate::expr::json::wire_enum! {
-    /// How the announced X limits a target slot (REQ-DSL-005, CR 601.2b–c).
-    XBound {
-        /// Exactly X distinct targets.
-        Exact => "EXACT",
-        /// From zero through X distinct targets.
-        UpTo => "UP_TO",
+/// How X limits a target slot (REQ-DSL-005, CR 601.2b–c).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum XBound {
+    /// `"EXACT"`: exactly the announced X distinct targets.
+    Exact,
+    /// `"UP_TO"`: from zero through the announced X distinct targets.
+    UpTo,
+    /// `{"upTo": V}`: from zero through a number that the text defines (CR 107.3i). It is
+    /// determined as the targets are chosen.
+    UpToValue(Box<crate::expr::ValueExpressionAST>),
+}
+
+impl FromJson for XBound {
+    fn from_json(v: &Value) -> JResult<Self> {
+        match v.as_str() {
+            Some("EXACT") => return Ok(XBound::Exact),
+            Some("UP_TO") => return Ok(XBound::UpTo),
+            _ => (),
+        }
+        let mut o = Obj::new(v, "xBound")?;
+        let value = crate::expr::ValueExpressionAST::from_json(o.req("upTo")?)?;
+        o.finish()?;
+        Ok(XBound::UpToValue(Box::new(value)))
+    }
+}
+
+impl Serialize for XBound {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            XBound::Exact => s.serialize_str("EXACT"),
+            XBound::UpTo => s.serialize_str("UP_TO"),
+            XBound::UpToValue(value) => {
+                let mut m = s.serialize_map(Some(1))?;
+                m.serialize_entry("upTo", value)?;
+                m.end()
+            }
+        }
     }
 }
 
@@ -465,10 +495,11 @@ impl TargetSlotAST {
     #[must_use]
     pub fn bounds(&self, x: Option<i64>) -> (u32, u32) {
         let n = u32::try_from(x.unwrap_or_default().max(0)).unwrap_or(u32::MAX);
-        match self.x_bound {
+        match &self.x_bound {
             Some(XBound::Exact) => (n, n),
             Some(XBound::UpTo) => (0, n),
-            None => (self.min, self.max),
+            // The host caps it by the value.
+            Some(XBound::UpToValue(_)) | None => (self.min, self.max),
         }
     }
 

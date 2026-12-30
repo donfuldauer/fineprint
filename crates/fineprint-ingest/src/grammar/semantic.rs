@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/chance.pest"]
 #[grammar = "grammar/copies.pest"]
 #[grammar = "grammar/library_forms.pest"]
+#[grammar = "grammar/quantity_forms.pest"]
 #[grammar = "grammar/trigger_forms.pest"]
 #[grammar = "grammar/group_forms.pest"]
 #[grammar = "grammar/joined_forms.pest"]
@@ -1123,6 +1124,7 @@ pub(super) fn compile(
         .or_else(|| super::reword::second_reading(text, read))
         .or_else(|| super::damage_forms::mark(text).and_then(|text| read(&text)))
         .or_else(|| super::damage_forms::printed(vocab, id, span, anchor, text))
+        .or_else(|| super::quantity_forms::other_reading(text, read))
 }
 
 fn compile_once(
@@ -1133,7 +1135,7 @@ fn compile_once(
     text: &str,
     printed: (Option<&str>, Option<&str>),
 ) -> Option<AbilityAST> {
-    if !super::trigger_forms::permits(text) {
+    if !super::trigger_forms::permits(text) || !super::quantity_forms::permits(text) {
         return None;
     }
     if anchor.is_none() && matches!(text, "double team" | "double team.") {
@@ -1386,6 +1388,11 @@ impl Targets {
                 return None;
             }
             match pair.as_rule() {
+                Rule::quantity_reveal => effect.push(self.counted_reveal(vocab, pair)?),
+                Rule::quantity_energy | Rule::quantity_repeat | Rule::quantity_price => {
+                    effect.extend(self.scaled_action(vocab, pair)?);
+                }
+                Rule::quantity_effect => effect.extend(self.defined_quantity(vocab, pair)?),
                 Rule::untaken => self.untaken(vocab, &pair, &mut effect)?,
                 rule if super::clauses::is_effect(rule) => {
                     effect.extend(self.extra_effect(vocab, pair)?);

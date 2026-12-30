@@ -365,6 +365,24 @@ impl World {
         })
     }
 
+    /// CR 107.3i, 601.2c. The number of targets of `slot` as they are chosen, with an X that the
+    /// text defines determined at that moment.
+    pub(super) fn slot_bounds(&self, ctx: &EvalContext, slot: &TargetSlotAST) -> (u32, u32) {
+        let mut slot = slot.clone();
+        self.settle_slot(ctx, &mut slot);
+        slot.bounds(ctx.x)
+    }
+
+    /// Puts the number in the place of the value that limits `slot`, if there is one.
+    pub(super) fn settle_slot(&self, ctx: &EvalContext, slot: &mut TargetSlotAST) {
+        let Some(fineprint_dsl::ability::XBound::UpToValue(value)) = &slot.x_bound else {
+            return;
+        };
+        let n = interp::eval_value(self, ctx, value).unwrap_or_default();
+        slot.max = u32::try_from(n.max(0)).unwrap_or(u32::MAX);
+        slot.x_bound = None;
+    }
+
     pub(super) fn script(&self, req: &CastRequest) -> Script {
         self.script_with(req, self.awaken_instance(req, None).as_deref())
     }
@@ -1002,7 +1020,7 @@ impl World {
         let spell = matches!(req.kind, CastKind::Spell { .. });
         let fill = |ctx: &EvalContext, slot: &TargetSlotAST, effect: &[Instruction]| {
             let candidates = self.script_candidates(ctx, slot, effect, spell);
-            let (min, _) = slot.bounds(ctx.x);
+            let (min, _) = self.slot_bounds(ctx, slot);
             if slot.per_opponent == Some(true) && min > 0 {
                 self.controller_groups(&candidates, None).len()
                     == self.opponent_target_count(req.caster)
@@ -2012,7 +2030,7 @@ impl CastState for World {
                     };
                 }
                 let candidates = self.script_candidates(&ctx, s, &script.effect, spell);
-                let (min, max) = s.bounds(ctx.x);
+                let (min, max) = self.slot_bounds(&ctx, s);
                 TargetSlotSpec {
                     distinct_groups: s.distinct_groups(),
                     constraint: self.slot_constraint(s, candidates.iter().copied(), ctx.x),

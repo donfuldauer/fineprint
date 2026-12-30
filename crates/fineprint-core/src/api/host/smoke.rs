@@ -1014,7 +1014,8 @@ impl World {
                 if mode.targets.iter().flatten().all(|slot| {
                     slot.if_cost
                         .is_some_and(|condition| condition.requires_payment())
-                        || self.spell_candidates(&ctx, slot).len() >= slot.bounds(ctx.x).0 as usize
+                        || self.spell_candidates(&ctx, slot).len()
+                            >= self.slot_bounds(&ctx, slot).0 as usize
                 }) {
                     modes.push(index);
                 }
@@ -1041,7 +1042,7 @@ impl World {
         script.freeze_optional_targets(false);
         let mut targets = Vec::new();
         for (slot_index, slot) in script.slots.iter().enumerate() {
-            let (min, max) = slot.bounds(ctx.x);
+            let (min, max) = self.slot_bounds(&ctx, slot);
             let mut candidates = self.spell_candidates(&ctx, slot);
             candidates.sort_by_key(|t| matches!(t,ChoiceTarget::Player(q) if *q==p));
             if slot.per_opponent == Some(true) {

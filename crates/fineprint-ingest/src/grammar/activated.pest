@@ -26,7 +26,7 @@ sacrifice_attachment = { "enchanted " ~ ("artifact" | "creature" | "land" | "per
 sacrifice_set = { ("all " ~ "other "? ~ (payment_types | types | qualified) ~ " you control") | ("half the " ~ (payment_types | types | qualified) ~ " you control, rounded " ~ ("up" | "down")) }
 mana = @{ ("{" ~ (ASCII_ALPHANUMERIC | "/")+ ~ "}")+ }
 add_mana = { "add " ~ ("{w}" | "{u}" | "{b}" | "{r}" | "{g}" | "{c}")+ }
-mana_scaled = { (mana ~ (" or " ~ mana)? ~ multiplier) | ("an amount of " ~ mana ~ " equal to " ~ value_of) | ("x mana of any one color, where x is " ~ value_of) }
+mana_scaled = { (mana ~ (" or " ~ mana)? ~ multiplier) | ("an amount of " ~ mana ~ " equal to " ~ value_of) | ("x mana of any one color, where x is " ~ value_of) | quantity_mana }
 flashback_set = { "each " ~ ("instant and sorcery" | "instant or sorcery" | "sorcery" | "instant") ~ " card" }
 flashback_grant = { (flashback_set | yard_target) ~ " in your graveyard gains flashback until end of turn. the flashback cost is equal to its mana cost" }
 // CR 106.6. Parse the complete qualifying sentence with the same

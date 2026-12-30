@@ -127,6 +127,7 @@ impl Targets {
         source: Option<&Value>,
     ) -> Option<Value> {
         match part.as_rule() {
+            rule if super::quantity_forms::is_value(rule) => self.quantity_expression(part, source),
             Rule::relative_value => self.relative_expression(part, None),
             Rule::speed_amount => Some(json!({"PLAYER_ATTR":{"ref":"CONTROLLER","attr":"SPEED"}})),
             Rule::rounded_value => {
@@ -316,6 +317,10 @@ impl Targets {
                 }
                 let mut reference = if matches!(name, "that spell" | "the spell") {
                     self.spell_value_subject()?
+                } else if name == "that card"
+                    && let Some(card) = self.moved_card()
+                {
+                    card
                 } else if name == "it" {
                     if let Some(r) = source {
                         r.clone()

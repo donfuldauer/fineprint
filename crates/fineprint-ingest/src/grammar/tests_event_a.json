@@ -106,7 +106,7 @@
   {"type":"Artifact","text":"As long as Synthetic Probe is untapped, each spell that would cost less than two mana to cast costs three mana to cast."},
   {"type":"Artifact","text":"Each opponent can cast spells only any time they could cast an instant."},
   {"type":"Creature — Bear","text":"As long as Synthetic Probe has a shield counter on it, you and other Bears you control have foldproof."},
-  {"type":"Creature","text":"This spell costs {2} less to cast for each card type among cards in all graveyards."},
+  {"type":"Creature","text":"This spell costs {2} less to cast for each card type among cards in all exile zones."},
   {"type":"Artifact","text":"As long as you have two or fewer cards in hand, if you would draw one or more cards, you draw that many cards minus two instead."},
   {"type":"Creature","text":"You may have Synthetic Probe enter as a copy of any artifact card in a graveyard, except its name is Synthetic Probe and it's a 1/5 Folder in addition to its other types. When you do, exile that card."},
   {"type":"Creature","text":"You may have Synthetic Probe enter as a copy of any artifact card in a graveyard, except its name is Synthetic Probe and it's a 1/5 Bear in addition to its other types. When you do, fold that card."},

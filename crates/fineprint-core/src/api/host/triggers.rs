@@ -2694,6 +2694,9 @@ impl World {
             // CR 603.3d. Until X is announced the range must stay open.
             // A pending trigger has its own slots, separate from the
             // definition, so a later trigger may choose another X.
+            for slot in &mut *slots {
+                self.settle_slot(&ctx, slot);
+            }
             if ctx.x.is_some() {
                 for slot in &mut *slots {
                     if slot.x_bound.is_some() {

@@ -533,6 +533,11 @@ impl Targets {
             match clause.as_rule() {
                 Rule::duration if duration.is_none() => duration = Some(modal::duration(clause)?),
                 Rule::still_type if became => (),
+                Rule::quantity_base => effects.push(part(
+                    &subject,
+                    "7b",
+                    json!({"op":"SET_BASE_PT","power":"X","toughness":"X"}),
+                )),
                 Rule::set_stats => effects.push(pt(&subject, clause.as_str())?),
                 Rule::single_stat => effects.push(super::statics::single_stat(&subject, clause)?),
                 Rule::strip_abilities => {
