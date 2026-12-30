@@ -107,6 +107,28 @@ pub(super) fn same_words(text: &str) -> String {
             " sacrifice an artifact other than ~",
             " sacrifice another artifact",
         );
+    // CR 603.6. The source is on the battlefield, so its own spell is never the one cast.
+    if !line.contains("command zone") {
+        for (article, first) in [("an", "aeiou"), ("a", "")] {
+            if let Some(rest) = line.strip_prefix("whenever you cast another ")
+                && (first.is_empty() || rest.starts_with(|c| first.contains(c)))
+            {
+                line = format!("whenever you cast {article} {rest}");
+            }
+        }
+    }
+    if let Some((head, rest)) = line.split_once("if you have fewer than ")
+        && let Some((full, rest)) = rest.split_once(" cards in hand, draw cards equal to ")
+        && let Some(rest) = rest.strip_prefix("the difference")
+        && super::semantic::quantity(full).is_some()
+    {
+        line = format!(
+            "{head}if you have fewer than {full} cards in hand, draw cards equal to {full} \
+             minus the number of cards in your hand{rest}"
+        );
+    }
+    line = event_people(&line).unwrap_or(line);
+    line = attached_again(&line).unwrap_or(line);
     // "Put X +1/+1 counters on it, where X is the number of lands" puts one for each land.
     for (before, middle) in [
         ("put x +1/+1 counters on ", ", where x is the number of "),
@@ -132,6 +154,87 @@ pub(super) fn same_words(text: &str) -> String {
         }
     }
     line
+}
+
+/// CR 608.2c. "Whenever an opponent draws a card, they lose 2 life": "they" is the one player of
+/// the event, or its group of attackers.
+fn event_people(line: &str) -> Option<String> {
+    let (header, mut body) = line.split_once(", ")?;
+    let event = header
+        .strip_prefix("whenever ")
+        .or_else(|| header.strip_prefix("when "))
+        .unwrap_or(header);
+    if event.starts_with("one or more ")
+        && event.contains("creatures ")
+        && event.ends_with(" attack")
+        && let Some(rest) = body.strip_prefix("they ")
+    {
+        return Some(format!("{header}, those creatures {rest}"));
+    }
+    let acts = [
+        "a player ",
+        "an opponent ",
+        "another player ",
+        "enchanted player ",
+    ]
+    .iter()
+    .any(|who| event.starts_with(who));
+    let struck = event.starts_with("~ deals ")
+        && (event.ends_with(" to a player") || event.ends_with(" to an opponent"));
+    let turn = header.starts_with("at the beginning of each ")
+        && (header.contains(" player's ") || header.contains(" opponent's "));
+    if !(acts || struck || turn) || event.contains("creatures") || event.contains("one or more") {
+        return None;
+    }
+    let mut test = "";
+    if body.starts_with("if that player ") {
+        let end = body.find(", ")? + 2;
+        (test, body) = body.split_at(end);
+    }
+    let (verb, rest) = body.strip_prefix("they ")?.split_once(' ')?;
+    let known = [
+        "lose",
+        "gain",
+        "get",
+        "draw",
+        "create",
+        "discard",
+        "sacrifice",
+        "mill",
+    ];
+    known
+        .contains(&verb)
+        .then(|| format!("{header}, {test}that player {verb}s {rest}"))
+}
+
+/// "At the beginning of the upkeep of enchanted creature's controller, put a counter on that
+/// creature": the only creature named so far is the enchanted one.
+fn attached_again(line: &str) -> Option<String> {
+    let (header, body) = line.split_once(", ")?;
+    let (test, body) = if body.starts_with("if enchanted ") {
+        body.split_at(body.find(", ")? + 2)
+    } else {
+        ("", body)
+    };
+    let named = if test.is_empty() { header } else { test };
+    let noun = ["creature", "artifact", "land", "permanent", "enchantment"]
+        .into_iter()
+        .find(|noun| named.contains(&format!("enchanted {noun}")))?;
+    let turn = header.starts_with("at the beginning of the ")
+        && header.ends_with(&format!(" of enchanted {noun}'s controller"));
+    if !(turn && test.is_empty() || header == "when ~ enters" && !test.is_empty())
+        || body.contains(&format!("a {noun}"))
+        || body.contains(&format!("target {noun}"))
+    {
+        return None;
+    }
+    let that = format!("that {noun}");
+    body.contains(&that).then(|| {
+        format!(
+            "{header}, {test}{}",
+            body.replace(&that, &format!("enchanted {noun}"))
+        )
+    })
 }
 
 /// Instructions that name no object, so that a later "it" still means the subject of the event.
@@ -229,7 +332,7 @@ pub(super) fn event_pronouns(text: &str) -> Option<String> {
             let test = matches!(word, "a" | "an")
                 && out
                     .last()
-                    .is_some_and(|w| matches!(w.as_str(), "is" | "was"));
+                    .is_some_and(|w| w == "was" || w == "is" || w.ends_with(" is"));
             clear = test || word == "each" && matches!(thing, "opponent" | "player");
         }
         out.push(match (word, clear) {

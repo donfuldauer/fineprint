@@ -20,7 +20,7 @@ shared_x = { &(("you " | "draw " | "gain " | "lose " | "mill " | "deal " | "targ
 shared_amount = _{ ("you " | player ~ " ")? ~ (("gain" | "lose" | "mill" | "draw") ~ "s"? ~ " x ") }
 inherited_amount = { "draws x cards" | "mills x cards" }
 computed = { &((!("." | ", where x is ") ~ ANY)* ~ ", where x is ") ~ (variable_look | basic_effect) ~ ", where x is " ~ value_of }
-turn_value = { "the number of " ~ history_sacrifice_set | "the amount of life " ~ ("you gained" | "you've gained" | "you lost" | "you've lost") ~ " this turn"
+turn_value = { "the number of " ~ died_group | "the number of " ~ history_sacrifice_set | "the amount of life " ~ ("you gained" | "you've gained" | "you lost" | "you've lost") ~ " this turn"
     | "the number of " ~ (("cards " ~ ("you drew" | "you've drawn")) | ("spells " ~ ("you cast" | "you've cast"))
         | "creatures that died" | qualified ~ " that entered" ~ (" under your control" | " under an opponent's control")?) ~ " this turn" }
 intensity_value = { ("~'s" | "its") ~ " intensity" }
@@ -36,7 +36,9 @@ offset_value = { number ~ " plus " ~ base_value }
 spell_payment = { ("the amount of mana spent to cast " | "the number of colors of mana spent to cast ") ~ "that spell" | "the number of colors that spell is" | "the number of that spell's colors" }
 trial_result = { ("the result" | "that result") ~ ((" minus " | " plus ") ~ number)? }
 event_life_amount = { "that damage" | "the amount of damage " ~ ("it" | "~") ~ " dealt to that player" | "the amount of life you " ~ ("gained" | "lost") ~ !" this turn" }
-base_value = _{ speed_amount | trial_result | event_life_amount | spell_payment | relative_value | intensity_value | paid_object_value | object_value | power_aggregate | turn_value | stat_value }
+// How many cards a hand is short of a number.
+hand_gap = { number ~ " minus the number of cards in your hand" }
+base_value = _{ hand_gap | speed_amount | trial_result | event_life_amount | spell_payment | relative_value | intensity_value | paid_object_value | object_value | power_aggregate | turn_value | stat_value }
 // CR 608.2h. The player whose characteristics are counted can be
 // different from the one performing the action.
 quantity_actor = { "target player" | "target opponent" | "that player" | "that opponent" | "defending player" }
@@ -70,7 +72,9 @@ damage_with_controller = { object ~ (" and its controller" | " and that creature
 damage_many = { "each of " ~ division_limit ~ " " ~ ("targets" | division_objects) }
 self_damage = { "itself" }
 other_damage = { "any other target" | "another target" ~ &(EOI | "." | "," | " and ") }
-damage_to = _{ fixed_damage_recipient | other_damage | self_damage | damage_many | damage_with_controller | damage_group | damage_union | damage_related | recipient }
+// CR 120.1. The opponents other than the player of the trigger event.
+rival_opponents = { "each other opponent" }
+damage_to = _{ rival_opponents | fixed_damage_recipient | other_damage | self_damage | damage_many | damage_with_controller | damage_group | damage_union | damage_related | recipient }
 damage = { damage_source ~ damage_payload }
 rounded_damage = { portion ~ "x damage, rounded " ~ rounding_word }
 damage_quantity = _{ (rounded_damage ~ ", to ") | ((adjusted_amount | number | event_quantity) ~ " damage to ") }
