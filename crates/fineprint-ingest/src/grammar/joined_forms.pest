@@ -16,3 +16,23 @@ former_quality = { "dealt damage this turn" | permanent_state }
 
 // "A if C. Otherwise, B" is one choice between two instructions.
 otherwise_action = { guarded_action }
+
+// CR 608.2c, 609.3. Another player has to do something, and the next sentence says what happens if
+// that player can't or does.
+joined_effect = _{ duty_single | duty_each | optional_reflexive }
+duty_actor = { "that player" | "defending player" }
+duty_verb = { "sacrifices " | "discards " }
+duty_price = @{ (!(" of their choice" | " of his or her choice" | "." | " and " | " then ") ~ ANY)+ }
+duty_tail = @{ (!("." | "\n") ~ ANY)+ }
+duty_choice = _{ " of their choice"? }
+duty_single = { duty_actor ~ " " ~ duty_verb ~ duty_price ~ duty_choice ~ ". if " ~ ("that player" | "the player" | "they") ~ duty_outcome ~ duty_tail ~ clause_end }
+duty_outcome = { " can't, " | " does, " | " do, " }
+duty_each = { ("each opponent " | "each player ") ~ duty_verb ~ duty_price ~ duty_choice ~ ". " ~ (("for each " ~ ("opponent" | "player") ~ " who can't, " ~ duty_tail) | ("each " ~ ("opponent" | "player") ~ " who can't " ~ duty_loss)) ~ clause_end }
+duty_loss = @{ (!("." | "\n") ~ ANY)+ }
+// CR 118.12, 603.12.
+optional_reflexive = { "you may " ~ resolution_payment ~ ". " ~ reflexive_outcome ~ guarded_action }
+
+// Conditions on the player of the trigger event.
+seat_test = { seat_name ~ " " ~ seat_fact }
+seat_name = { "that player" | "the player" | "they" }
+seat_fact = @{ ("control " | "controls " | "have " | "has ") ~ (!(", " | "." | " and ") ~ ANY)+ }

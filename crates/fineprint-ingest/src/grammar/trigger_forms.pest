@@ -18,7 +18,7 @@ form_other_attackers = { "other attacking " ~ (types | qualified) ~ controller? 
 form_marked = { qualified ~ " you control with a " ~ kind ~ " counter on it" }
 
 // CR 122.1. One instruction that puts two sets of counters.
-form_effect = _{ form_joined_put | form_joined_tokens }
+form_effect = _{ form_joined_put | form_joined_tokens | joined_effect }
 form_put_part = { action_counters ~ " on " ~ counter_recipient }
 form_joined_put = { "put " ~ form_put_part ~ " and " ~ form_put_part ~ clause_end }
 

@@ -222,6 +222,11 @@ pub(super) fn resolution_condition_at<'i>(
         };
         return spent_by(pair, source);
     }
+    if pair.as_rule() == Rule::seat_test {
+        // "They" is the player of the event only where nothing else could be meant.
+        return (pronoun("that player")?["ref"] == "THAT_PLAYER")
+            .then(|| super::joined_forms::seat_condition(pair.as_str()))?;
+    }
     if pair.as_rule() == Rule::x_threshold {
         let n = pair
             .as_str()
@@ -3144,7 +3149,7 @@ pub(super) fn power_total(clause: Pair<'_, Rule>) -> Option<Value> {
     )
 }
 
-fn event_player_condition(clause: Pair<'_, Rule>) -> Option<Value> {
+pub(super) fn event_player_condition(clause: Pair<'_, Rule>) -> Option<Value> {
     let (player, test) = match clause.as_str().split_once(' ')? {
         ("defending", rest) => ("DEFENDING_PLAYER", rest.strip_prefix("player ")?),
         ("that", rest) => ("THAT_PLAYER", rest.split_once(' ')?.1),
