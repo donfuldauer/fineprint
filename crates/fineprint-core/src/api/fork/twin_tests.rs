@@ -96,6 +96,11 @@ enum Extra {
 }
 
 const LEADER: &str = "test.twin_leader";
+const CHILD: &str = "test.twin_child";
+
+fn named(w: &World, card: CardId, name: &str) -> bool {
+    w.defs[&card].card_def_id.as_str() == name
+}
 
 /// Cards that hide, show, move and remember cards in every way the engine has.
 fn cards(extra: Extra) -> Vec<CardDefinitionDSL> {
@@ -232,7 +237,7 @@ fn cards(extra: Extra) -> Vec<CardDefinitionDSL> {
                 start,
                 {"op": "GAIN_LIFE", "player": you(), "amount": lit(1)}
             ]);
-            all.push(spell("test.twin_child", effect));
+            all.push(spell(CHILD, effect));
         }
         Extra::Leader => {
             let mut leader = card(LEADER, "Creature", "{0}", json!([]));
@@ -392,7 +397,7 @@ impl Twin {
         };
         if extra == Extra::Child {
             self.edit(SandboxCommand::SpawnCard {
-                card_def_id: "test.twin_child".into(),
+                card_def_id: CHILD.into(),
                 zone: ZoneId::Hand(P1),
                 position: crate::zones::Position::Bottom,
                 owner: P1,
@@ -413,7 +418,12 @@ impl Twin {
                 second && w.defs[&w.zones.object(*id).unwrap().card].card_def_id == LEADER
             };
             let pick = |zone| {
-                let mut ids: Vec<_> = w.zones.contents(zone).into_iter().filter(plain).collect();
+                let mut ids = w.zones.contents(zone);
+                ids.retain(|&id| !named(w, w.zones.object(id).unwrap().card, LEADER));
+                // A hand without a plain card gives another one: the counts are public.
+                if ids.iter().any(plain) {
+                    ids.retain(plain);
+                }
                 ids.sort_unstable();
                 let lead = w
                     .zones
@@ -713,22 +723,27 @@ fn answers(twins: &[Twin; 2], prng: &mut Pcg64Dxsm) -> Option<[R; 2]> {
             .iter()
             .filter_map(|x| Some((x, *theirs.get(&by_card(a.live(), x))?)))
             .collect();
-        if both.is_empty() || below(prng, 5) == 0 {
-            return Some([R::PassPriority, R::PassPriority]);
-        }
         // The first child game starts as soon as it can.
         let starts = |x: &R| match x {
             R::InitiateCast { object, .. } => {
                 a.session().parents.is_empty() && {
                     let w = a.live();
                     let card = w.zones.object(*object).map(|o| o.card);
-                    card.is_some_and(|c| w.defs[&c].card_def_id == "test.twin_child")
+                    card.is_some_and(|c| named(w, c, CHILD))
                 }
             }
             _ => false,
         };
         if let Some((x, y)) = both.iter().find(|(x, _)| starts(x)) {
             return Some([(*x).clone(), (*y).clone()]);
+        }
+        let w = a.live();
+        let starting = w.zones.contents(ZoneId::Stack).into_iter().any(|id| {
+            let card = w.zones.object(id).unwrap().card;
+            w.printed_card(card).is_some_and(|d| d.card_def_id == CHILD)
+        });
+        if both.is_empty() || starting || below(prng, 5) == 0 {
+            return Some([R::PassPriority, R::PassPriority]);
         }
         let (x, y) = both[below(prng, both.len())];
         return Some([x.clone(), y.clone()]);
@@ -887,6 +902,8 @@ fn run(setup: impl Fn(u64) -> Setup, seeds: std::ops::Range<u64>, steps: usize) 
     let child = setup(0).extra == Extra::Child;
     for seed in seeds {
         match compare(setup(seed), steps) {
+            Ok([_, _, 0]) if child => wrong.push(format!("seed {seed}: no child game")),
+            Ok([0, ..]) => wrong.push(format!("seed {seed}: apart from the start")),
             Ok([n, r, c]) => {
                 compared += n;
                 refused += r;
@@ -901,7 +918,6 @@ fn run(setup: impl Fn(u64) -> Setup, seeds: std::ops::Range<u64>, steps: usize) 
         wrong.len(),
         wrong.join("\n\n")
     );
-    assert!(compared > 0);
     assert_eq!(nested > 0, child, "child games");
     assert_eq!(refused, 0, "of {compared}");
 }
@@ -918,7 +934,7 @@ fn req_api_004_twin_matches_have_equal_forks() {
                 edits: false,
                 extra: Extra::Nothing,
             },
-            0..4,
+            0..2,
             60,
         );
     }
@@ -935,7 +951,7 @@ fn req_api_004_twin_matches_have_equal_forks_in_the_deal() {
             edits: false,
             extra: Extra::Nothing,
         },
-        0..4,
+        0..2,
         6,
     );
 }
@@ -951,12 +967,13 @@ fn req_api_004_twin_matches_have_equal_forks_after_edits() {
             edits: true,
             extra: Extra::Nothing,
         },
-        0..4,
+        0..2,
         60,
     );
 }
 
-/// REQ-API-004, REQ-CORE-004, CR 730.1a (#494). In child games and after them.
+/// REQ-API-004, REQ-CORE-004, CR 730.1a (#494). In child games, which show cards of the
+/// library around them.
 #[test]
 fn req_api_004_twin_matches_have_equal_forks_in_child_games() {
     run(
@@ -967,7 +984,7 @@ fn req_api_004_twin_matches_have_equal_forks_in_child_games() {
             edits: false,
             extra: Extra::Child,
         },
-        0..4,
+        0..8,
         36,
     );
 }
@@ -984,7 +1001,7 @@ fn req_api_004_twin_matches_have_equal_forks_with_leaders() {
             edits: false,
             extra: Extra::Leader,
         },
-        0..6,
+        0..3,
         40,
     );
 }

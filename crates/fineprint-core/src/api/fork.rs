@@ -17,7 +17,7 @@ mod action;
 #[path = "fork/supplements.rs"]
 mod supplements;
 
-use crate::api::host::veil::Told;
+use crate::api::host::veil::{Link, Told};
 use crate::rename::Rename;
 use action::{Action, Rerun};
 
@@ -136,6 +136,7 @@ impl RulesEngine {
             .map(|(live, chunk)| Action::of(live, *chunk, viewer))
             .collect::<Result<Vec<_>, _>>()?;
         let mut linked = vec![Assignments::new(); games.len()];
+        let mut order = vec![BTreeMap::<CardId, Link>::new(); games.len()];
         for at in (1..games.len()).rev() {
             let (Some(live), Some(outer)) = (games.get(at), at.checked_sub(1)) else {
                 continue;
@@ -149,12 +150,21 @@ impl RulesEngine {
             });
             if let Some(links) = linked.get_mut(outer) {
                 *links = observed_links(live, viewer, &deeper)?;
+                let inner = order.get(at).cloned().unwrap_or_default();
+                let pairs = live.play.parent_cards.iter();
+                let pairs = pairs.filter(|(_, source)| links.contains_key(source));
+                let ranks = pairs.map(|(&card, &source)| {
+                    (source, inner.get(&card).copied().unwrap_or((at, card)))
+                });
+                if let Some(outer) = order.get_mut(outer) {
+                    *outer = ranks.collect();
+                }
             }
         }
         let excluded = known_exclusion(parent, viewer);
         let mut parents = Vec::with_capacity(suspended.len());
         let mut keys = Vec::new();
-        let mut enclosing: Option<World> = None;
+        let mut enclosing: Option<(World, BTreeMap<CardId, CardId>)> = None;
         let mut last = None;
         for (at, live) in games.iter().enumerate() {
             let game = Game {
@@ -162,12 +172,18 @@ impl RulesEngine {
                 chunk: chunks.get(at).copied().flatten(),
                 action: actions.get(at).and_then(Option::as_ref),
                 linked: linked.get(at).ok_or_else(inconsistent_links)?,
-                parent: enclosing
-                    .as_ref()
-                    .and_then(|sampled| Some((*games.get(at.checked_sub(1)?)?, sampled))),
+                order: order.get(at).ok_or_else(inconsistent_links)?,
+                parent: enclosing.as_ref().and_then(|(sampled, names)| {
+                    let real = *games.get(at.checked_sub(1)?)?;
+                    Some(Enclosing {
+                        real,
+                        sampled,
+                        names,
+                    })
+                }),
                 seed: (version, at),
             };
-            let (mut base, answers) = self.sample_game(&game, viewer, &opts)?;
+            let (mut base, answers, names) = self.sample_game(&game, viewer, &opts)?;
             base.play.begin_sample(viewer);
             let key = root_key(&base, parent, &answers, excluded)?;
             if at == suspended.len() {
@@ -177,7 +193,7 @@ impl RulesEngine {
             let (_, resumed) = suspended_parent(&base, &answers)?;
             verify_hands(live, &resumed, viewer)?;
             key.encode_canonical(&mut keys);
-            enclosing = Some(resumed);
+            enclosing = Some((resumed, names));
             parents.push((base, answers));
         }
         let (world, prefix, mut key) = last.ok_or(ApiError::NoPendingChoice)?;
@@ -209,7 +225,8 @@ impl RulesEngine {
         Ok(child_id)
     }
 
-    /// A sample of one game of the chain, with the answers that lead to its question.
+    /// A sample of one game of the chain, with the answers that lead to its question and the new
+    /// ids of its cards.
     ///
     /// The cards that the viewer can't identify first get ids that don't tell which they are.
     /// Whatever the sample does with a card after that doesn't depend on the match.
@@ -218,7 +235,7 @@ impl RulesEngine {
         game: &Game<'_>,
         viewer: PlayerId,
         opts: &ForkOptions,
-    ) -> Result<(World, Vec<ChoiceResponse>), ApiError> {
+    ) -> Result<(World, Vec<ChoiceResponse>, BTreeMap<CardId, CardId>), ApiError> {
         let Game { live, chunk, .. } = *game;
         // Nothing depends on the state of the generator, which no player knows.
         let mut seed = b"fineprint-sample".to_vec();
@@ -229,15 +246,18 @@ impl RulesEngine {
             // The deal: only the recorded world can be sampled. The libraries aren't shuffled yet.
             let mut live = live.clone();
             *live.game.prng_mut() = sample_prng(&seed);
-            let Some((real, sampled)) = game.parent else {
-                return self.sample_world(&live, chunk, viewer, opts, game.linked);
+            let kept = |(world, answers)| (world, answers, BTreeMap::new());
+            let Some(parent) = &game.parent else {
+                let sample = self.sample_world(&live, chunk, viewer, opts, game.linked);
+                return sample.map(kept);
             };
             let shown = Shown::of(&live, chunk.and_then(Chunk::pending), viewer);
             let mut known: BTreeSet<CardId> = shown.definitions().into_keys().collect();
             known.extend(game.linked.keys());
-            pair_again(&mut live, real, sampled, viewer, &known);
-            let links = inherited_links(&live, sampled)?;
-            return self.sample_world(&live, chunk, viewer, opts, &links);
+            pair_again(&mut live, parent, viewer, &known);
+            let links = inherited_links(&live, parent.sampled)?;
+            let sample = self.sample_world(&live, chunk, viewer, opts, &links);
+            return sample.map(kept);
         }
         let nothing = Shown::default();
         let (mut world, shown, named) = match game.action {
@@ -255,7 +275,6 @@ impl RulesEngine {
             }
         };
         let mut known: BTreeSet<CardId> = shown.definitions().into_keys().collect();
-        known.extend(game.linked.keys());
         // A secret pick isn't among them: the sample makes another one.
         let answers: Vec<ChoiceResponse> = match (game.action, chunk) {
             (Some(action), Some(_)) => {
@@ -271,15 +290,20 @@ impl RulesEngine {
             .encode_canonical(&mut seed);
         let told = Told {
             cards: known.clone(),
+            linked: game.order.clone(),
             objects: named,
             answers: &answers,
         };
         let veil = world.veil(viewer, &told, &mut sample_prng(&seed));
-        let mut links = game.linked.clone();
+        let names = veil.clone().into_cards();
+        let named = |card: &CardId| names.get(card).copied().unwrap_or(*card);
+        let linked = game.linked.iter();
+        let mut links: Assignments = linked.map(|(c, def)| (named(c), def.clone())).collect();
+        known.extend(links.keys());
         links.extend(hidden_leaders(&world));
-        if let Some((real, sampled)) = game.parent {
-            pair_again(&mut world, real, sampled, viewer, &known);
-            links.extend(inherited_links(&world, sampled)?);
+        if let Some(parent) = &game.parent {
+            pair_again(&mut world, parent, viewer, &known);
+            links.extend(inherited_links(&world, parent.sampled)?);
         }
         let waiting = match game.action {
             Some(_) => None,
@@ -291,7 +315,7 @@ impl RulesEngine {
             .values_mut()
             .for_each(|id| id.rename(&mut veil.clone()));
         let drawn = self.draw(&world, &shown, waiting, viewer, opts, &links)?;
-        match (game.action, chunk) {
+        let (world, answers) = match (game.action, chunk) {
             (Some(action), Some(chunk)) => action.carry_out(
                 chunk,
                 live,
@@ -299,9 +323,10 @@ impl RulesEngine {
                 viewer,
                 game.linked,
                 (&shown, veil),
-            ),
-            _ => Ok((drawn.world, vec![])),
-        }
+            )?,
+            _ => (drawn.world, vec![]),
+        };
+        Ok((world, answers, names))
     }
 
     fn sample_world(
@@ -469,10 +494,19 @@ struct Game<'a> {
     action: Option<&'a Action>,
     /// Cards that a deeper game tells the viewer.
     linked: &'a Assignments,
-    /// The enclosing game: the real one and its sample, both where the child game began.
-    parent: Option<(&'a World, &'a World)>,
+    /// What orders them.
+    order: &'a BTreeMap<CardId, Link>,
+    parent: Option<Enclosing<'a>>,
     /// The state version and the depth of the game.
     seed: (u64, usize),
+}
+
+/// The game around a child game, where that one began.
+struct Enclosing<'a> {
+    real: &'a World,
+    sampled: &'a World,
+    /// The ids in the sample of the cards that have another one there.
+    names: &'a BTreeMap<CardId, CardId>,
 }
 
 /// A sampled world, with what else was drawn for it.
@@ -521,16 +555,20 @@ fn whole_digest(
     sha256(&bytes)
 }
 
-/// Pairs the unknown cards of the child game `child` again with the library cards of `sampled`,
-/// the sample of the enclosing game `real`: which card is which there follows from no order of
+/// Pairs the unknown cards of the child game `child` again with the library cards of the sample of
+/// the enclosing game: which card is which there follows from no order of
 /// the match. A child card that the viewer knows, or that is in `known`, keeps its card.
 fn pair_again(
     child: &mut World,
-    real: &World,
-    sampled: &World,
+    parent: &Enclosing<'_>,
     viewer: PlayerId,
     known: &BTreeSet<CardId>,
 ) {
+    let Enclosing {
+        real,
+        sampled,
+        names,
+    } = *parent;
     let subjects = child.play.control.viewing_players(viewer);
     let partner = crate::format::paired::partner(&child.game, viewer);
     let residences = residences(child);
@@ -558,7 +596,7 @@ fn pair_again(
                 open.entry(owner).or_default().push(card);
             }
             _ => {
-                pairs.insert(card, source);
+                pairs.insert(card, names.get(&source).copied().unwrap_or(source));
             }
         }
     }

@@ -27,11 +27,17 @@ const RANGE: u64 = crate::rename::HIDDEN;
 pub(in crate::api) struct Told<'a> {
     /// Cards that the player learns in the open action. They keep their ids.
     pub(in crate::api) cards: BTreeSet<CardId>,
+    /// Library cards that a child game showed the player, each with what orders them. The player
+    /// knows what they are but not their ids, so these are given out again as well.
+    pub(in crate::api) linked: BTreeMap<CardId, Link>,
     /// Objects that the player was offered or named. They keep their ids.
     pub(in crate::api) objects: BTreeSet<ObjectId>,
     /// The answers of the open action.
     pub(in crate::api) answers: &'a [ChoiceResponse],
 }
+
+/// The deepest game that showed a card of an enclosing game, by depth, and the card's id there.
+pub(in crate::api) type Link = (usize, CardId);
 
 /// Reads which lists of a state name each id, and when it was first met, and changes none. Two
 /// hidden cards are told apart by nothing but that.
@@ -111,6 +117,13 @@ pub(in crate::api) struct Veil {
     places: BTreeMap<ZoneId, Vec<(ObjectId, CardId)>>,
 }
 
+impl Veil {
+    /// The new ids of the cards that have one.
+    pub(in crate::api) fn into_cards(self) -> BTreeMap<CardId, CardId> {
+        self.cards
+    }
+}
+
 impl Names for Veil {
     fn object(&mut self, id: ObjectId) -> ObjectId {
         self.objects.get(&id).copied().unwrap_or(id)
@@ -149,6 +162,8 @@ struct Hidden {
     unknown: Vec<ObjectRecord>,
     /// Library and hand cards whose identity but not whose object the player knows.
     told: Vec<ObjectRecord>,
+    /// The same, but the player doesn't know the id of the card.
+    linked: Vec<(Link, ObjectRecord)>,
     /// Cards that are face down in a public zone, by object.
     face_down: Vec<CardId>,
     /// The same in the command zone. They belong to no deck (CR 702.106a).
@@ -157,7 +172,7 @@ struct Hidden {
 
 impl Hidden {
     /// Deals the ids of the unknown cards out again in ascending order, but each leader to a random
-    /// place. Returns the card for each object of `unknown`.
+    /// place. Returns the card for each object of `unknown` and `linked`.
     fn deal(
         &self,
         leaders: &BTreeSet<CardId>,
@@ -169,6 +184,7 @@ impl Hidden {
         leading.sort_unstable();
         let mut old = deck;
         old.extend(&self.face_down);
+        old.extend(self.linked.iter().map(|(_, o)| o.card));
         let mut sorted = old.clone();
         sorted.sort_unstable();
         veil.cards
@@ -183,12 +199,16 @@ impl Hidden {
         let leading: BTreeMap<usize, CardId> = free.into_iter().zip(leading).collect();
         let mut rest = sorted.into_iter();
         let objects = self.unknown.iter().enumerate();
-        objects
+        let mut dealt: Vec<(ObjectId, CardId)> = objects
             .filter_map(|(at, o)| {
                 let card = leading.get(&at).copied().or_else(|| rest.next());
                 Some((o.id, card?))
             })
-            .collect()
+            .collect();
+        // Where they lie in the library isn't known either: below the others until it is shuffled.
+        let linked = self.linked.iter();
+        dealt.extend(linked.map(|(_, o)| (o.id, veil.card(o.card))));
+        dealt
     }
 }
 
@@ -249,13 +269,16 @@ impl World {
             .collect();
         self.lki.retain(|r| !unknown.contains(&r.card()));
         let concealed = |h: &Hidden| -> Vec<ObjectId> {
-            let objects = h.unknown.iter().chain(&h.told).map(|o| o.id);
+            let linked = h.linked.iter().map(|(_, o)| o);
+            let objects = h.unknown.iter().chain(&h.told).chain(linked);
+            let objects = objects.map(|o| o.id);
             objects.filter(|id| !told.objects.contains(id)).collect()
         };
         let objects: BTreeSet<ObjectId> = hidden.values().flat_map(concealed).collect();
-        let everything = hidden
-            .values()
-            .flat_map(|h| h.unknown.iter().chain(&h.told));
+        let everything = hidden.values().flat_map(|h| {
+            let linked = h.linked.iter().map(|(_, o)| o);
+            h.unknown.iter().chain(&h.told).chain(linked)
+        });
         let untimed: BTreeSet<ObjectId> = everything.map(|o| o.id).collect();
         self.drop_timestamps(&untimed);
 
@@ -300,6 +323,7 @@ impl World {
             h.unknown
                 .sort_by_key(|o| (o.zone.kind() == ZoneKind::Hand, order.of(o)));
             h.told.sort_by_key(|o| (order.of(o), o.card));
+            h.linked.sort_by_key(|&(link, _)| link);
             for id in concealed(h) {
                 next = next.saturating_add(1);
                 veil.objects.insert(id, ObjectId::new(next));
@@ -362,6 +386,7 @@ impl World {
             self.zones.special_backs.contains_key(&card) || self.events.markers().is_token(card)
         };
         let known = |card: CardId| told.cards.contains(&card) || fixed(card);
+        let leaders = self.leading_cards();
         let mut ids = Vec::new();
         for player in self.zones.players() {
             ids.extend(self.zones.contents(ZoneId::Library(player)));
@@ -372,13 +397,20 @@ impl World {
                 continue;
             }
             let of = out.entry(o.owner).or_default();
+            let link = told.linked.get(&o.card);
             if known(o.card) {
                 of.told.push(*o);
+            } else if let Some(&link) = link {
+                // CR 903.3. Everybody knows the card that leads a deck.
+                if leaders.contains(&o.card) {
+                    of.told.push(*o);
+                } else {
+                    of.linked.push((link, *o));
+                }
             } else {
                 of.unknown.push(*o);
             }
         }
-        let leaders = self.leading_cards();
         let mut open = self.zones.all_object_ids();
         open.sort_unstable();
         for o in open.into_iter().filter_map(|id| self.zones.object(id)) {
