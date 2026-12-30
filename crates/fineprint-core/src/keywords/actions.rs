@@ -1172,6 +1172,7 @@ fn expand_manifest_dread(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Keywo
     };
     let manifest = |direction| {
         vec![Instruction::Manifest {
+            player: None,
             objects: one_of(direction),
         }]
     };

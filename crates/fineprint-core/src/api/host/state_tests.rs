@@ -119,7 +119,10 @@ fn req_obj_003_live_manifest_cloak_priority() {
             let i = if cloak {
                 Instruction::Cloak { objects }
             } else {
-                Instruction::Manifest { objects }
+                Instruction::Manifest {
+                    player: None,
+                    objects,
+                }
             };
             w.instruction(c, &environment::context(P1, id), &i).unwrap();
             let object = w.zones.object_of_card(card).unwrap();

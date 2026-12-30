@@ -262,9 +262,11 @@ impl World {
     /// use the ability (CR 118.3c). A mana part counts as nothing if effects have reduced it to
     /// nothing, which the caller checks.
     pub(in crate::api::host) fn pays_itself(costs: &[CostAST]) -> bool {
+        // A price of nothing but mana, such as {0}, leaves the source ready to be used again: only
+        // the player says when.
         costs.iter().all(|c| {
             matches!(c, CostAST::TapSource | CostAST::PayMana { .. }) || sacrifices_itself(c)
-        })
+        }) && !matches!(costs, [CostAST::PayMana { .. }])
     }
 
     /// Whether automatic payment and the estimate of the mana a player can make count the mana

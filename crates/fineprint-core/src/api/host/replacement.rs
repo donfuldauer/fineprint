@@ -192,6 +192,9 @@ impl Rule {
             EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Controller)) => {
                 self.controller == p
             }
+            EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::EachOpponent)) => {
+                crate::casting::CastState::are_opponents(w, self.controller, p)
+            }
             _ => false,
         };
         let player = match self.filter("player") {

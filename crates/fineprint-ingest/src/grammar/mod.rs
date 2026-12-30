@@ -273,7 +273,8 @@ impl ParsedAbility {
                     use fineprint_dsl::ability::{EventKind, Trigger};
                     if a.base.is_mana_ability == Some(true) {
                         return matches!(&a.trigger, Trigger::Event(e) if e.kind == EventKind::Activated
-                            && matches!(e.filters.as_ref().and_then(|f| f.get("tappedForMana")), Some(fineprint_dsl::ability::FilterValue::Bool(true))));
+                            && e.filters.as_ref().is_some_and(|f| ["tappedForMana", "matchProducedType"].iter()
+                                .any(|key| f.get(*key) == Some(&fineprint_dsl::ability::FilterValue::Bool(true)))));
                     }
                     match &a.trigger {
                             Trigger::Event(e) => {
@@ -640,6 +641,13 @@ impl<'a> Grammar<'a> {
             {
                 keywords.unsupported.remove("INFINITY");
             }
+            if record.faces.get(f).is_some_and(|face| {
+                face.card_types
+                    .iter()
+                    .any(|t| matches!(t.as_str(), "Instant" | "Sorcery"))
+            }) {
+                self.continued_lines(face, f, printed, &mut lines);
+            }
             distinct_targets(&mut lines);
             abilities.push(lines);
         }
@@ -658,6 +666,71 @@ impl<'a> Grammar<'a> {
             faces,
             keywords,
             abilities,
+        }
+    }
+
+    /// CR 608.2c. The lines of a spell are followed in order, so that "that creature" in a later one
+    /// can be what an earlier one names. A line that nothing else reads is read again together with
+    /// the one before it, and keeps what it adds: its targets are those of the first line, whose
+    /// numbers the spell shares.
+    fn continued_lines(
+        &self,
+        face: &TokenizedFace,
+        f: usize,
+        printed: (Option<&str>, Option<&str>),
+        lines: &mut [ParsedAbility],
+    ) {
+        for at in 1..lines.len() {
+            let (Some(before), Some(own)) = (face.abilities.get(at - 1), face.abilities.get(at))
+            else {
+                return;
+            };
+            let [AbilityAST::Spell(first)] = lines[at - 1].ast.as_slice() else {
+                continue;
+            };
+            if !lines[at].ast.is_empty()
+                || lines[at].residue.is_empty()
+                || !matches!(before.kind, AbilityKind::Plain)
+                || !matches!(own.kind, AbilityKind::Plain | AbilityKind::Anchored)
+                || first.targets.is_none()
+                || first.modes.is_some()
+                || lines[..at - 1].iter().flat_map(|line| &line.ast).any(
+                    |a| matches!(a, AbilityAST::Spell(s) if s.targets.is_some() || s.modes.is_some()),
+                )
+            {
+                continue;
+            }
+            let text = format!(
+                "{} {}",
+                render_tokens(&before.body.tokens, "~"),
+                render_tokens(&own.body.tokens, "~")
+            )
+            .to_ascii_lowercase();
+            let id = format!("f{f}a{at}");
+            let Some(AbilityAST::Spell(whole)) =
+                semantic::compile(self.vocab, &id, (0, 0), None, &text, printed)
+            else {
+                continue;
+            };
+            let Some(rest) = whole.effect.strip_prefix(first.effect.as_slice()) else {
+                continue;
+            };
+            if whole.targets != first.targets || whole.modes.is_some() || rest.is_empty() {
+                continue;
+            }
+            let mut more = whole.clone();
+            more.targets = None;
+            more.effect = rest.to_vec();
+            more.base.ability_word.clone_from(&own.anchor);
+            more.base.text_span = None;
+            let ast = vec![AbilityAST::Spell(more)];
+            lines[at] = ParsedAbility {
+                required_native: activated::native_dependencies(&ast),
+                ast,
+                mode_costs: std::collections::BTreeMap::new(),
+                confidence: 100,
+                residue: String::new(),
+            };
         }
     }
 

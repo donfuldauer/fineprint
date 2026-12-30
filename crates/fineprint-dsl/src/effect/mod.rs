@@ -905,8 +905,10 @@ pub enum Instruction {
         /// Merged onto.
         onto: ObjectSelectorAST,
     },
-    /// `MANIFEST{objects}`.
+    /// `MANIFEST{objects, player?}`.
     Manifest {
+        /// Who manifests; absent: the controller of the effect.
+        player: Option<PlayerSelectorAST>,
         /// What is manifested.
         objects: ObjectSelectorAST,
     },

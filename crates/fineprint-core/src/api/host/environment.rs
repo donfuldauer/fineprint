@@ -391,6 +391,9 @@ impl InterpEnv for World {
             "controller.begunExtraTurn" => {
                 Some(i64::from(self.play.extra_turns.begun.contains(&player)))
             }
+            _ if key.starts_with("controller.leaderColor") => {
+                crate::layers::statics::leader_color_fact(key, self.leader_identity(player))
+            }
             "opponent.colorlessLands" => Some(self.opposing_colorless_lands(player)),
             "game.maxCreatures"
             | "opponent.maxLands"
