@@ -46,7 +46,7 @@ fn colored(kinds: &[ManaType]) -> Vec<ManaUnit> {
 fn creatures() -> Value {
     within("BATTLEFIELD", json!({"pred": "IS_CREATURE"}))
 }
-/// "As an additional cost to cast this spell, tap an untapped creature you control."
+/// The spell also costs tapping an untapped creature.
 fn tapping() -> Value {
     fixed(
         "tapping",

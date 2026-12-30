@@ -700,15 +700,18 @@ mod tests {
         for (source, target) in [
             ("Reveal an Ajani card.", "Reveal an Beacon001 card."),
             ("You may behold an Ajani.", "You may behold an Beacon001."),
-            (
-                "If you control an Urza's Mine",
-                "If you control an Inventor’s Mine",
-            ),
             ("Urza's Minefield", "Urza's Minefield"),
             ("Ajani cardinal", "Ajani cardinal"),
             ("You see an Ajani.", "You see an Ajani."),
         ] {
             assert_eq!(super::rules_text(source, "Quartz"), target);
+        }
+        // The three land subtypes that follow the possessive one (CR 205.3i).
+        for kind in ["Mine", "Power-Plant", "Tower"] {
+            assert_eq!(
+                super::rules_text(&format!("If you control an Urza's {kind}"), "Quartz"),
+                format!("If you control an Inventor’s {kind}")
+            );
         }
     }
 

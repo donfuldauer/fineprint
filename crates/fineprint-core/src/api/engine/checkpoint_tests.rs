@@ -3511,6 +3511,8 @@ fn req_api_004_key_of_a_fork_names_its_viewers() {
                 assert!(a.0 != b.0 || a.1 == b.1, "{one:?} {other:?}: checkpoint");
             }
         }
+        // The fork for player 1 of one for player 2, and the other way round, aren't compared: a key
+        // says for whom its fork was made, also where the samples agree (docs/DECISIONS.md, #494).
         // The save for player 1 opens its own after the one for player 2 was made.
         let real = t.id;
         let first = key_of_fork(&mut t, &[P1]);

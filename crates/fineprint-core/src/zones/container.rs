@@ -671,7 +671,7 @@ impl Zones {
         Ok(())
     }
 
-    /// CR 401.6. The library card `id` becomes a new object where it is, with a fresh id. Returns
+    /// #389. The library card `id` becomes a new object where it is, with a fresh id. Returns
     /// that id.
     ///
     /// # Errors

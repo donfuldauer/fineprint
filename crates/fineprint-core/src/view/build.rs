@@ -781,7 +781,7 @@ impl<'a> Builder<'a> {
             }
             let id = object_wire(item.id);
             if let Some(entry) = stack.iter_mut().find(|e| e.object_id == id) {
-                // An effect can have changed the targets since (CR 115.7).
+                // An effect can have changed the targets since.
                 let known = Announcement {
                     targets: item.targets.iter().map(|t| (t.slot, t.target)).collect(),
                     ..known.clone()

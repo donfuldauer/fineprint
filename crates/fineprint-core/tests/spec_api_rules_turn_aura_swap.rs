@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! REQ-DSL-014, REQ-CAST-002, REQ-NFR-006. AURA_SWAP is one exchange between the battlefield and
-//! the hand (CR 701.12a, 701.12d, 701.12e, 702.65a, 702.65b, #388): printed and granted, nothing
+//! the hand (CR 701.12a, 701.12e, 702.65a, 702.65b, #388): printed and granted, nothing
 //! moves if either half can't be completed, and then no hidden card is shown. Black-box, with
 //! synthetic cards.
 
@@ -162,7 +162,7 @@ fn req_dsl_014_aura_swap_needs_a_card_that_fits_the_host() {
     unmoved(&g, seen, "no card fits");
 }
 
-/// REQ-DSL-014, REQ-NFR-006, CR 701.12a, 701.12d, 702.65b. The Aura can't get to the hand of the
+/// REQ-DSL-014, REQ-NFR-006, CR 701.12a, 702.65b. The Aura can't get to the hand of the
 /// player: another effect sends it elsewhere, so the card chosen from the hand stays hidden there.
 #[test]
 fn req_dsl_014_aura_swap_undoes_a_replaced_half() {
@@ -197,7 +197,7 @@ fn req_dsl_014_aura_swap_needs_the_aura_on_the_battlefield() {
     assert_eq!(g.t.seen_in_hand(P2, P1, HELD), seen);
 }
 
-/// REQ-DSL-014, CR 701.12d, 702.65b. The player controls the Aura and doesn't own it, so it would
+/// REQ-DSL-014, CR 702.65b. The player controls the Aura and doesn't own it, so it would
 /// go to the hand of its owner, and nothing moves.
 #[test]
 fn req_dsl_014_aura_swap_needs_an_aura_of_the_player() {

@@ -1832,7 +1832,7 @@ mod fork;
 pub use fork::ForkOptions;
 
 impl RulesEngine {
-    /// Whether this registered definition is a dungeon (CR 309.2).
+    /// Whether this registered definition is a dungeon.
     pub(crate) fn is_dungeon(&self, id: &str) -> bool {
         let def = self.cards.get(id);
         def.is_some_and(|def| World::dungeon_data(def).is_some())

@@ -1104,7 +1104,9 @@ pub(crate) fn check_printed_size(
         && f.count.is_none()
         && f.ordering.is_none()
     {
-        return Ok(());
+        return resolve_selector_words(s, text)
+            .map(drop)
+            .map_err(|e| unsupported(format!("printed size: {e}")));
     }
     expression(value, text).map(drop)
 }

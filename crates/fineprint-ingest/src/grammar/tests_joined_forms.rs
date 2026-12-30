@@ -79,7 +79,7 @@ fn req_ing_005_joined_forms_near_misses_stay_residue() {
 /// target. With two exiling abilities "the exiled card" has no single meaning.
 #[test]
 fn req_ing_005_chosen_exile_supplies_the_returned_card() {
-    let back = "When this creature leaves the battlefield, return the exiled card to the battlefield under its owner's control.";
+    let back = "When this creature leaves the battlefield, return the exiled card to the battlefield tapped under its owner's control.";
     let all = asts(
         "Creature",
         &format!("When this creature enters, exile an artifact you control.\n{back}"),

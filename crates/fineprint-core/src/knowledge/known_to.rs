@@ -401,7 +401,7 @@ impl Knowledge {
         }
     }
 
-    /// CR 401.6. The library card `old` is the object `new` from now on. Who knows where it is
+    /// #389. The library card `old` is the object `new` from now on. Who knows where it is
     /// still does.
     pub(crate) fn renew(&mut self, old: ObjectId, new: ObjectId) {
         for places in Arc::make_mut(&mut self.positions).values_mut() {

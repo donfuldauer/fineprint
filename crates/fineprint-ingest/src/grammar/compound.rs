@@ -78,7 +78,7 @@ fn mana_value(object: &Value) -> Value {
     json!({"ATTR":object})
 }
 
-/// A card with exactly this generic mana cost (CR 202.1a). A mana value alone would also accept
+/// A card with exactly this generic mana cost. A mana value alone would also accept
 /// a colored or a variable cost.
 fn printed_price(price: &str) -> Option<Value> {
     let value: u32 = price

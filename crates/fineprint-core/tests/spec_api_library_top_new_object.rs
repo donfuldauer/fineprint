@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! REQ-ZONE-001, REQ-CORE-002, REQ-CORE-004. A top card that a player plays with revealed, stops
-//! being revealed and is revealed again is a new object (CR 401.6, #389). Black-box, with synthetic
+//! being revealed and is revealed again is a new object (#389). Black-box, with synthetic
 //! cards.
 
 #[path = "spec_api_casting_leads_support.rs"]
@@ -52,7 +52,7 @@ fn top(t: &Table) -> (Value, String) {
     (id, top["cardDefId"].as_str().unwrap().to_owned())
 }
 
-/// REQ-ZONE-001, REQ-CORE-002, CR 401.6. The ability ends and another one begins: the same card is
+/// REQ-ZONE-001, REQ-CORE-002. The ability ends and another one begins: the same card is
 /// a new object. A look by its owner alone reveals nothing, so there the object stays.
 #[test]
 fn req_zone_001_a_top_card_revealed_again_is_a_new_object() {
@@ -76,7 +76,7 @@ fn req_zone_001_a_top_card_revealed_again_is_a_new_object() {
     }
 }
 
-/// REQ-ZONE-001, REQ-NFR-006, CR 401.6. The same when another card covers it for a while, and in a
+/// REQ-ZONE-001, REQ-NFR-006. The same when another card covers it for a while, and in a
 /// restored match.
 #[test]
 fn req_zone_001_a_covered_top_card_is_a_new_object_when_it_is_revealed_again() {

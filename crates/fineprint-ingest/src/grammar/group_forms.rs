@@ -148,7 +148,7 @@ pub(super) fn condition(test: &Pair<'_, Rule>) -> Option<Value> {
     let text = test.as_str();
     let attr = |name: &str| json!({"PLAYER_ATTR":{"ref":"CONTROLLER","attr":name}});
     Some(match test.as_rule() {
-        // CR 208, 202.3. A tie counts: nothing on the battlefield has more.
+        // CR 202.3. A tie counts: nothing on the battlefield has more.
         Rule::peak_test => {
             let kinds = texts(test, Rule::permanent);
             let (_, rest) = text.split_once(" with the greatest ")?;

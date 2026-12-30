@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! The top card of a library that a player plays with revealed (REQ-ZONE-001, REQ-CORE-002,
-//! CR 401.6; #389): a card that stops being revealed there and is revealed again is a new object.
+//! #389): a card that stops being revealed there and is revealed again is a new object.
 
 use super::*;
 use std::collections::BTreeSet;
@@ -32,7 +32,7 @@ impl TopReveals {
 }
 
 impl World {
-    /// CR 401.6. The top card of the library of `owner` is revealed now, or isn't. Returns the
+    /// The top card of the library of `owner` is revealed now, or isn't. Returns the
     /// revealed card, which is a new object if it was revealed there before and stopped being so.
     pub(super) fn reveal_top(
         &mut self,

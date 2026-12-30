@@ -100,11 +100,11 @@ fn req_ing_005_an_alternative_replaces_the_whole_sentence() {
 fn req_ing_005_a_later_sentence_uses_the_defined_x() {
     let looked = lines(
         "Creature — Golem",
-        "Whenever this creature attacks, look at the top X cards of your library, where X is its power. You may put a permanent card with mana value X or less from among them onto the battlefield. Put the rest on the bottom of your library in a random order.",
+        "Whenever this creature attacks, look at the top X cards of your library, where X is its toughness. You may put an artifact card with mana value X or less from among them onto the battlefield. Put the rest on the bottom of your library in a random order.",
     );
     let text = looked[0]["effect"].to_string();
     assert!(!text.contains("\"X\""), "{text}");
-    assert_eq!(text.matches("\"attr\":\"POWER\"").count(), 2, "{text}");
+    assert_eq!(text.matches("\"attr\":\"TOUGHNESS\"").count(), 2, "{text}");
 }
 
 /// REQ-ING-005, CR 608.2c. "Instead" before the alternative replaces the whole sentence.

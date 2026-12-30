@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! REQ-ING-008, issue #501: a card that can't be in a deck, such as a token or a dungeon, is
-//! refused with a deck issue that names the card, the section and the entry (CR 111.1, 309.2), so
+//! refused with a deck issue that names the card, the section and the entry (CR 111.1), so
 //! that no match fails later. Synthetic cards only.
 
 #[path = "spec_api_support.rs"]
@@ -95,7 +95,7 @@ fn about<'a>(r: &'a DeckValidationResult, id: &str) -> Vec<&'a DeckIssue> {
     r.errors.iter().filter(named).collect()
 }
 
-/// REQ-ING-008, CR 111.1, 309.2: every such card is refused in both sections, by name.
+/// REQ-ING-008, CR 111.1: every such card is refused in both sections, by name.
 #[test]
 fn req_ing_008_cards_that_stand_outside_a_deck_are_deck_issues() {
     let cards = outsiders();

@@ -555,7 +555,7 @@ pub fn validate_deck(
 }
 
 /// Whether `def` can't be a card of a main deck, or of a sideboard if `sideboard`: a token, an
-/// emblem or a dungeon (CR 111.1, 309.2), another card that starts outside the deck, or one that
+/// emblem or a dungeon (CR 111.1), another card that starts outside the deck, or one that
 /// has no characteristics in a library, so that no match could start with it (REQ-ING-008). The
 /// personas and intrigue cards of their own `format` are submitted in the sideboard, where
 /// `persona_intrigue` judges them.

@@ -16,20 +16,19 @@ use fineprint_dsl::card::CardDefinitionDSL;
 use serde_json::{Value, json};
 use support::*;
 
-/// "You may look at the top card of your library any time."
+/// Its controller sees the top card of their library.
 const LOOK: &str = "test.look_law";
-/// "Play with the top card of your library revealed."
+/// Everybody sees the top card of its controller's library.
 const REVEAL: &str = "test.reveal_law";
 /// Cards that nobody has seen.
 const TOP: &str = "test.top_beast";
 const NEXT: &str = "test.next_beast";
 const DRILL: &str = "test.drill";
-/// "You may cast creature spells from the top of your library by paying {2} rather than their
-/// mana costs."
+/// Creature spells can be cast from the top of the library for {2} instead of the mana cost.
 const PRICE: &str = "test.price_law";
 /// The same with 3 life.
 const LIFE: &str = "test.life_law";
-/// "You may cast creature spells from the top of your library."
+/// Creature spells can be cast from the top of the library.
 const FREE: &str = "test.creature_law";
 
 fn law(id: &str, effects: Value) -> CardDefinitionDSL {
