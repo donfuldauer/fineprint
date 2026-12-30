@@ -936,6 +936,38 @@ fn req_ing_010_graveyard_grant_preserves_its_target() {
     );
 }
 
+/// REQ-ING-010. A price in the effect that can't be paid leaves the targets
+/// where they are, and a spell can exile a card and then itself.
+#[test]
+fn req_ing_010_targets_share_the_zone_of_the_resolved_spell() {
+    let mine = json!([{"slot":0,"min":1,"max":1,"selector":{"zones":["GRAVEYARD"],
+        "op":"AND","conditions":[{"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}},
+        {"pred":"HAS_CARD_TYPE","value":{"name":"Creature"}}]}}]);
+    let priced = json!([{"op":"UNLESS","mandatory":true,"payer":{"ref":"CONTROLLER"},
+        "cost":[{"cost":"SACRIFICE","selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},
+            "count":{"LITERAL":1}}],
+        "body":[],"ifPaid":[{"op":"MOVE","objects":{"ref":"TARGET","slot":0},"toZone":"BATTLEFIELD"}]}]);
+    let exiling = json!([
+        {"op":"MOVE","objects":{"ref":"TARGET","slot":0},"toZone":"EXILE"},
+        {"op":"MOVE","objects":{"ref":"SELF"},"toZone":"EXILE"}]);
+    for (effect, zone) in [(priced, "graveyard"), (exiling, "exile")] {
+        let mut d = vanilla();
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Sorcery".into()];
+        f.subtypes.clear();
+        f.power = None;
+        f.toughness = None;
+        f.abilities = serde_json::from_value(json!([
+            {"kind":"SPELL","abilityId":"shared","targets":mine.clone(),"effect":effect}]))
+        .unwrap();
+        let bytes = run_smoke(&d.seal().unwrap()).unwrap();
+        let doc: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(doc["assertions"][0]["zone"], zone);
+        assert_eq!(doc["assertions"][0]["order"], "includes");
+        assert_eq!(doc["assertions"][0]["contents"], json!(["subject"]));
+    }
+}
+
 /// REQ-ING-010a. The land play consumes the special action, but the
 /// entry replacement can't take a partial payment on the empty board.
 #[test]

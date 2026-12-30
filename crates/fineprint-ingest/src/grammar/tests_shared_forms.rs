@@ -103,7 +103,9 @@ fn req_ing_005_a_player_gains_protection_and_a_fixed_life_total() {
     }
     let lines = read("Creature", "Your life total can't change.");
     assert_eq!(lines[0][0]["effects"].as_array().unwrap().len(), 2);
-    refuses("Sorcery", "Your life total can't change.");
+    // Without a duration it is never an effect of the spell.
+    let lines = read("Sorcery", "Your life total can't change.");
+    assert_eq!(lines[0][0]["kind"], "STATIC");
     refuses(
         "Sorcery",
         "Until your next turn, you gain protection from everything except lands.",
