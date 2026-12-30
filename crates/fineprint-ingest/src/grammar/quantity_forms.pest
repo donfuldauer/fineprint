@@ -17,7 +17,7 @@ quantity_value = _{ quantity_half | quantity_minus | quantity_plus | quantity_ti
 quantity_number = { !"x" ~ number }
 quantity_minus = { quantity_number ~ " minus " ~ base_value | base_value ~ " minus " ~ (quantity_number | base_value) }
 quantity_plus = { base_value ~ " plus " ~ (quantity_number | base_value) }
-quantity_half = { "half " ~ base_value ~ ", rounded " ~ ("up" | "down") }
+quantity_half = { !rounded_half ~ "half " ~ base_value ~ ", rounded " ~ ("up" | "down") }
 quantity_factor = { "twice " | "three times " | "four times " }
 quantity_times = { !"twice the number of " ~ quantity_factor ~ base_value }
 // CR 115.1. The object whose characteristic is read is a target.

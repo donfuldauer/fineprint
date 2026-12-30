@@ -303,19 +303,50 @@ pub(super) fn mode_text(text: &str) -> Option<String> {
     mark(&line).or_else(|| (line != text).then_some(line))
 }
 
-/// CR 109.5. Amounts of an event are read only where the line begins with that event.
-pub(super) fn permits(text: &str) -> bool {
-    // CR 107.3i. A clause that keeps its definition to itself leaves a later X without a value.
-    if text.split_once(WHERE).is_some_and(|(before, after)| {
+/// Whether a sentence after the one that defines X uses X too.
+fn uses_x_later(text: &str) -> bool {
+    text.split_once(WHERE).is_some_and(|(before, after)| {
         // A payment keeps its X for the rest of the ability.
         !before.ends_with("{x}")
+            && !before.ends_with("you may pay x life")
             && after
                 .split_once('.')
                 .is_some_and(|(_, later)| names_x(later) && !later.contains(WHERE))
             && !text.contains('"')
-    }) {
-        return false;
+    })
+}
+
+/// CR 107.3i. X has one value in the whole ability, but a clause keeps its definition to itself.
+/// Gives later sentences the value of the first instruction. Without one the line isn't read.
+pub(super) fn settle_later(text: &str, ability: AbilityAST) -> Option<AbilityAST> {
+    if !uses_x_later(text) {
+        return Some(ability);
     }
+    let mut line = serde_json::to_value(ability).ok()?;
+    let steps = line.get_mut("effect")?.as_array_mut()?;
+    let first = steps.first()?;
+    let x = match first["op"].as_str()? {
+        "REMEMBER" => first["objects"]["count"].clone(),
+        "CREATE_CONTINUOUS_EFFECT" => first["effects"][0]["modification"]["power"].clone(),
+        _ => return None,
+    };
+    if !x.is_object() || reads_x(&x) {
+        return None;
+    }
+    for step in &mut steps[1..] {
+        bind_filter(step, &x);
+        if step["cond"]["pred"] == "COMPARE" {
+            bind_x(&mut step["cond"]["lhs"], &x);
+        }
+    }
+    if reads_x(&line) {
+        return None;
+    }
+    serde_json::from_value(line).ok()
+}
+
+/// CR 109.5. Amounts of an event are read only where the line begins with that event.
+pub(super) fn permits(text: &str) -> bool {
     // Only quantity_reveal keeps the revealed cards.
     if (text.contains("for each card revealed this way")
         || text.contains("the number of cards revealed this way"))
@@ -512,7 +543,10 @@ fn bind_filter(v: &mut Value, x: &Value) -> usize {
         Value::Array(items) => items.iter_mut().map(|v| bind_filter(v, x)).sum(),
         Value::Object(map) => {
             let mut found = 0;
-            if map.contains_key("cmp") && map.contains_key("pred") && map["value"] == "X" {
+            if map.contains_key("cmp")
+                && map.contains_key("pred")
+                && map.get("value").is_some_and(|v| v == "X")
+            {
                 map.insert("value".into(), x.clone());
                 found = 1;
             }

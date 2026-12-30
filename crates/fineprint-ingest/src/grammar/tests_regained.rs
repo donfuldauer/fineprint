@@ -94,3 +94,38 @@ fn req_ing_005_an_alternative_replaces_the_whole_sentence() {
     );
     assert_eq!(ops(&last[0]["effect"]), ["DRAW", "IF"]);
 }
+
+/// REQ-ING-005, CR 107.3i. A sentence after the definition of X uses the same value.
+#[test]
+fn req_ing_005_a_later_sentence_uses_the_defined_x() {
+    let looked = lines(
+        "Creature — Golem",
+        "Whenever this creature attacks, look at the top X cards of your library, where X is its power. You may put a permanent card with mana value X or less from among them onto the battlefield. Put the rest on the bottom of your library in a random order.",
+    );
+    let text = looked[0]["effect"].to_string();
+    assert!(!text.contains("\"X\""), "{text}");
+    assert_eq!(text.matches("\"attr\":\"POWER\"").count(), 2, "{text}");
+}
+
+/// REQ-ING-005, CR 608.2c. "Instead" before the alternative replaces the whole sentence.
+#[test]
+fn req_ing_005_a_leading_instead_replaces_the_sentence() {
+    let drawn = lines(
+        "Creature — Golem",
+        "When this creature enters, draw a card, then discard a card. If you control three or more artifacts, instead draw three cards.",
+    );
+    let effect = drawn[0]["effect"].as_array().unwrap();
+    assert_eq!(effect.len(), 1, "{effect:?}");
+    assert_eq!(effect[0]["then"].as_array().unwrap().len(), 1);
+    assert_eq!(effect[0]["else"].as_array().unwrap().len(), 2);
+}
+
+/// REQ-ING-005, CR 603.12. A payment with a later trigger can name the object of the event.
+#[test]
+fn req_ing_005_a_paid_reflexive_trigger_names_the_event_object() {
+    let paid = lines(
+        "Creature — Golem",
+        "Whenever another creature you control enters, you may pay {2}. When you do, put a +1/+1 counter on that creature.",
+    );
+    assert_eq!(paid[0]["effect"][0]["op"], "REFLEXIVE_TRIGGER");
+}

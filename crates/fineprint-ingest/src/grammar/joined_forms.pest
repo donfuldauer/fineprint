@@ -23,7 +23,7 @@ joined_effect = _{ duty_single | duty_each | optional_reflexive | chosen_return 
 // CR 608.2d. The named player chooses among that player's own permanents.
 chosen_return = { (
       (duty_actor ~ " returns " ~ return_count ~ " " ~ qualified ~ " they control")
-    | ("return " ~ return_count ~ " " ~ qualified ~ " you control")
+    | ("return " ~ return_count ~ " " ~ !"target " ~ qualified ~ " you control")
 ) ~ (" to its owner's hand" | " to their owner's hand" | " to their owners' hands") ~ clause_end }
 return_count = { "up to " ~ number | "a" ~ "n"? ~ &" " | !"x " ~ number }
 duty_actor = { "that player" | "defending player" }
@@ -36,7 +36,7 @@ duty_outcome = { " can't, " | " does, " | " do, " }
 duty_each = { ("each opponent " | "each player ") ~ duty_verb ~ duty_price ~ duty_choice ~ ". " ~ (("for each " ~ ("opponent" | "player") ~ " who can't, " ~ duty_tail) | ("each " ~ ("opponent" | "player") ~ " who can't " ~ duty_loss)) ~ clause_end }
 duty_loss = @{ (!("." | "\n") ~ ANY)+ }
 // CR 118.12, 603.12.
-optional_reflexive = { "you may " ~ resolution_payment ~ ". " ~ reflexive_outcome ~ guarded_action }
+optional_reflexive = { "you may " ~ !"pay " ~ resolution_payment ~ ". " ~ reflexive_outcome ~ guarded_action }
 
 // Conditions on the player of the trigger event.
 seat_test = { seat_name ~ " " ~ seat_fact }

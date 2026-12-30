@@ -137,8 +137,9 @@ pub(super) struct Targets {
 /// CR 608.2c. "[A], then [B]. If [condition], instead [A'], then [B']": the alternative that repeats
 /// an earlier action of the sentence stands for the sentence from that action on, not for its last
 /// action alone. The last step of `effect` is the branch, and the sentence begins at `from`. An
-/// alternative that repeats only some of the actions could mean either, so it isn't read.
-fn replace_sentence(effect: &mut Vec<Value>, from: usize) -> Option<()> {
+/// alternative that repeats only some of the actions replaces all of them if the word stands before
+/// it ("instead draw three cards"). At its end the word could mean either, so it isn't read.
+fn replace_sentence(effect: &mut Vec<Value>, from: usize, leading: bool) -> Option<()> {
     let ops = |steps: &[Value]| -> Vec<String> {
         steps.iter().map(|step| step["op"].to_string()).collect()
     };
@@ -158,8 +159,11 @@ fn replace_sentence(effect: &mut Vec<Value>, from: usize) -> Option<()> {
     let mut repeated = ops(then);
     let at = from + at;
     for op in ops(&effect[at..last]).into_iter().chain(ops(otherwise)) {
-        let found = repeated.iter().position(|other| *other == op)?;
-        repeated.remove(found);
+        match repeated.iter().position(|other| *other == op) {
+            Some(found) => drop(repeated.remove(found)),
+            None if leading => {}
+            None => return None,
+        }
     }
     let mut branch = effect.pop()?;
     let mut replaced = effect.split_off(at);
@@ -1118,6 +1122,7 @@ pub(super) fn compile(
 ) -> Option<AbilityAST> {
     let read = |text: &str| {
         compile_once(vocab, id, span, anchor, text, printed)
+            .and_then(|ability| super::quantity_forms::settle_later(text, ability))
             .filter(|ability| super::group_forms::tallies_settled(text, ability))
     };
     read(text)
@@ -1415,6 +1420,7 @@ impl Targets {
                 | Rule::unless_payment
                 | Rule::guarded => {
                     let replaces = pair.as_rule() == Rule::guarded && text.contains("instead");
+                    let leading = text.contains(", instead ");
                     let step = self.branch(vocab, pair)?;
                     if replaces && !self.earlier.is_empty() {
                         return None;
@@ -1423,7 +1429,7 @@ impl Targets {
                     effect.push(step);
                     self.settle_earlier(&mut effect, end)?;
                     if replaces {
-                        replace_sentence(&mut effect, sentence.0)?;
+                        replace_sentence(&mut effect, sentence.0, leading)?;
                     }
                 }
                 Rule::pump_deals => {
