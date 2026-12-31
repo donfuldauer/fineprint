@@ -107,6 +107,8 @@ export function readPack(value: unknown): Pack {
 export const words = (id: string) =>
   id.replace(/^(test|demo|lumen)\./, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_.-]+/g, " ")
     .toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+/** Name that the engine gives an object. Sample cards are named by their id. */
+const spoken = (name: unknown) => { const s = short(name, NAME); return /^(test|demo|lumen)\./.test(s) ? words(s) : s; };
 export const colorsOf = (cost: string) => COLORS.filter((c) => cost.includes(c));
 
 /** Printed face from pack data alone, for menus. */
@@ -145,6 +147,8 @@ export function faceOf(view: CardView, pack: Pack, loadout?: Loadout): CardFace 
   const line = [[...supertypes, ...types.map((t) => t[0] + t.slice(1).toLowerCase())].join(" "), subtypes.join(" ")].filter(Boolean).join(" — ");
   return {
     ...base,
+    // A token that an effect defines isn't in the pack, and its id is only a hash.
+    name: short(pack.cards?.[view.cardDefId]?.name, NAME) || spoken(c.name) || base.name,
     cost: base.cost || (c.manaCost ?? ""),
     colors: COLORS.filter((k) => c.colors.includes(k)),
     types: types.length ? types : base.types,
