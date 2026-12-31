@@ -6,7 +6,9 @@
 //! REQ-EVENT-001). Each event has its own reader, and a reader passes over a shape that it doesn't
 //! know. [`unread`] tells registration about those shapes. It follows the readers one by one, so a
 //! change of what one of them takes belongs here too.
-use super::{ENTRY_TALLIES, Field, face_up_change, prevention_counter, valid_extra_tokens};
+use super::{
+    ENTRY_SIZES, ENTRY_TALLIES, Field, face_up_change, prevention_counter, valid_extra_tokens,
+};
 use crate::api::host::entry_choices::settles;
 use fineprint_base::ids::PlayerId;
 use fineprint_dsl::ability::{
@@ -347,15 +349,22 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             // A tally is only there once instructions have run.
             let mut acted = false;
             let mut untallied = false;
+            let mut missized = false;
             for op in ops {
                 acted |= matches!(op, ReplacementOp::Instead { .. });
                 untallied |= !acted
                     && matches!(op, ReplacementOp::ModifyEvent { set }
                         if matches!(set.get("counterMultiplier"), Some(Field::Name(n))
-                            if ENTRY_TALLIES.contains(&n.as_str())));
+                            if ENTRY_TALLIES.contains(&n.as_str()))
+                            || ENTRY_SIZES.iter().any(|m| set.contains_key(*m)));
+                missized |= matches!(op, ReplacementOp::ModifyEvent { set }
+                    if ENTRY_SIZES.iter().any(|m| set.get(*m).is_some_and(|v| !matches!(v, Field::Name(n)
+                        if own && ENTRY_TALLIES.contains(&n.as_str())))));
             }
             if !matches!(a.matcher.affected, EventSubject::Object(_)) {
                 Some("a player")
+            } else if missized {
+                Some("a size that no tally gives")
             } else if untallied {
                 Some("a tally without instructions before it")
             } else if unvalued {
@@ -393,8 +402,8 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
 }
 
 /// REQ-ING-008, CR 614.12. Why play never applies an entry replacement that `effects` give an object:
-/// entry reads the printed abilities of the permanents, so a `standing` static ability gives none, and
-/// of those that a resolved effect gives only one about the spell that it is given to.
+/// a `standing` static ability gives only one about the receiving object itself and without filters,
+/// and so does a resolved effect, about the spell that it is given to.
 pub(in crate::api::host) fn unread_entry_grant(
     effects: &[StaticEffect],
     standing: bool,
@@ -419,7 +428,9 @@ pub(in crate::api::host) fn unread_entry_grant(
                 a.matcher.affected,
                 EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
             );
-            (a.matcher.event == EventKind::Enters && (standing || !own)).then(|| {
+            // `World::granted_entry_rules` reads those without filters.
+            let filtered = a.matcher.filters.as_ref().is_some_and(|f| !f.is_empty());
+            (a.matcher.event == EventKind::Enters && (!own || standing && filtered)).then(|| {
                 format!(
                     "REPLACEMENT ability {}: a match doesn't apply an entry replacement that an \
                      effect grants this way",

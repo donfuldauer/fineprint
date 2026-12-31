@@ -253,6 +253,9 @@ impl crate::layers::statics::StaticFacts for World {
     fn departed(&self, id: ObjectId) -> Option<crate::interp::ObjectView> {
         crate::interp::InterpEnv::lki(self, id)
     }
+    fn turn_window(&self, player: PlayerId, key: &str) -> Option<i64> {
+        crate::interp::InterpEnv::condition_fact(self, player, key)
+    }
     fn revealed_top(&self, player: PlayerId) -> Option<ObjectId> {
         self.revealed_library_top(player)
     }
@@ -431,7 +434,23 @@ pub(crate) fn mana_value_source(
     crate::layers::ManaValueProvenance::plain()
 }
 
+/// Whether a card with this layout has a face on each side. A meld card has not.
+pub(super) fn two_sided(layout: fineprint_dsl::card::LayoutBehavior) -> bool {
+    use fineprint_dsl::card::LayoutBehavior;
+    matches!(
+        layout,
+        LayoutBehavior::DfcNonmodal | LayoutBehavior::DfcModal | LayoutBehavior::DfcToken
+    )
+}
+
 impl ObjectWorld for Board<'_> {
+    fn is_double_faced(&self, id: ObjectId) -> bool {
+        self.zones
+            .object(id)
+            .and_then(|o| self.defs.get(&o.card))
+            .is_some_and(|d| two_sided(d.layout))
+    }
+
     fn has_adventure(&self, id: ObjectId) -> bool {
         self.zones
             .object(id)
@@ -1651,6 +1670,7 @@ impl TurnHost for World {
             self.play.first_combat_finished = true;
         }
         self.execute_one(GameEvent::PhaseBegins { phase })?;
+        self.refresh_turn_windows()?;
         self.scheme_phase(phase)?;
         self.carnival_phase(phase)
     }
@@ -1666,6 +1686,7 @@ impl TurnHost for World {
         }
         self.end_upkeep_reveals(Some(step));
         self.execute_one(GameEvent::StepBegins { step })?;
+        self.refresh_turn_windows()?;
         self.carnival_step(step);
         Ok(())
     }
@@ -2223,6 +2244,8 @@ mod feat_22_tests;
 mod feat_23_tests;
 #[cfg(test)]
 mod feat_24_tests;
+#[cfg(test)]
+mod feat_25_tests;
 #[cfg(test)]
 mod feat_2_tests;
 #[cfg(test)]

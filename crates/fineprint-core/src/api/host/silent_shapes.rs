@@ -128,6 +128,20 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
                 .all(|k| matches!(k.as_str(), "action" | "optional" | "players"));
         return (!sound).then(|| "EXTRA_VOTE: a ZONE_RULE with players and optional: true".into());
     }
+    // Players described by a predicate, and numbers about the affected player (`live_rules`).
+    let described = super::World::described_players(rule).is_some();
+    let affected = param("objects").is_some_and(super::combat::names_affected);
+    let limited = param("maxSpellsPerTurn").is_some();
+    let casts = param("action").is_some_and(|a| a == "CAST" || a == "PLAY_LAND");
+    if (described || affected)
+        && (rule.kind != RuleKind::Prohibition || !casts || limited || described && affected)
+    {
+        return Some(
+            "only a PROHIBITION of CAST or PLAY_LAND has players described by a predicate or \
+             objects that name the AFFECTED player"
+                .into(),
+        );
+    }
     if rule.kind != RuleKind::Prohibition {
         return None;
     }

@@ -96,6 +96,12 @@ pub trait ObjectWorld {
         false
     }
 
+    /// Whether the card or token of `id` has a face on each side.
+    fn is_double_faced(&self, id: ObjectId) -> bool {
+        let _ = id;
+        false
+    }
+
     /// Every object to evaluate, ascending [`ObjectId`].
     fn objects(&self) -> Vec<ObjectId>;
 

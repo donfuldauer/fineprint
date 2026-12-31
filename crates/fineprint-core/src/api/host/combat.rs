@@ -9,9 +9,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
-use fineprint_dsl::ability::{CostAST, EventKind, RuleKind, StaticEffect};
+use fineprint_dsl::ability::{CostAST, EventKind, RuleKind, RuleModification, StaticEffect};
 use fineprint_dsl::card::AbilityAST;
-use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionAST, Zone};
+use fineprint_dsl::expr::{
+    ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ValueExpressionAST, Zone,
+};
 
 use super::{Board, Domain, World, failure};
 use crate::casting::{CostAction, CostHost, PayError};
@@ -102,6 +104,17 @@ fn facts(card: &Evaluated) -> KeywordFacts {
         }
     }
     facts
+}
+
+/// Whether the JSON text of a rule's member names the player whom the rule is applied to.
+pub(super) fn names_affected(raw: &serde_json::Value) -> bool {
+    match raw {
+        serde_json::Value::Object(map) => {
+            map.get("ref").is_some_and(|r| r == "AFFECTED") || map.values().any(names_affected)
+        }
+        serde_json::Value::Array(all) => all.iter().any(names_affected),
+        _ => false,
+    }
 }
 
 impl PostLayerEnvironment for World {
@@ -360,6 +373,36 @@ impl World {
         Ok(())
     }
 
+    /// The predicate that describes the `players` of `rule`, instead of a reference or a group.
+    pub(super) fn described_players(rule: &RuleModification) -> Option<PredicateAST> {
+        let raw = rule.params.get("players")?;
+        if serde_json::from_value::<PlayerSelectorAST>(raw.clone()).is_ok() {
+            return None;
+        }
+        serde_json::from_value(raw.clone()).ok()
+    }
+
+    /// Puts in `raw` the present number for each `value` that names the affected player of `ctx`.
+    /// `false` if one can't be worked out.
+    fn fix_affected(&self, ctx: &EvalContext, raw: &mut serde_json::Value) -> bool {
+        match raw {
+            serde_json::Value::Object(map) => map.iter_mut().all(|(key, value)| {
+                if key != "value" || !names_affected(value) {
+                    return self.fix_affected(ctx, value);
+                }
+                let number = serde_json::from_value(value.clone())
+                    .ok()
+                    .and_then(|v| crate::interp::eval_value(self, ctx, &v).ok());
+                number.is_some_and(|n| {
+                    *value = serde_json::json!({ "LITERAL": n });
+                    true
+                })
+            }),
+            serde_json::Value::Array(all) => all.iter_mut().all(|v| self.fix_affected(ctx, v)),
+            _ => true,
+        }
+    }
+
     /// The players a rule without `players` applies to: a permission is its controller's, any
     /// other rule everyone's.
     pub(super) fn unnamed_rule_players(
@@ -567,6 +610,7 @@ impl World {
                 // CR 702.11, 702.16, 702.18: bind the protected object
                 // and expand the current player set into concrete caster ids.
                 let mut bound = Vec::new();
+                let mut described_for: Vec<(PlayerId, RuleModification)> = Vec::new();
                 for mut m in rules {
                     // CR 118.9a, 400.7. A single-use alternative is a
                     // payment route, independent of zone permissions.
@@ -861,10 +905,57 @@ impl World {
                             continue;
                         }
                     }
+                    if m.kind == RuleKind::Prohibition
+                        && m.params.get("objects").is_some_and(names_affected)
+                    {
+                        // A number about the player that the rule is applied to.
+                        let Some(selector) = m.params.get("players").and_then(|raw| {
+                            serde_json::from_value::<PlayerSelectorAST>(raw.clone()).ok()
+                        }) else {
+                            continue;
+                        };
+                        for &p in self.game.turn_order() {
+                            if self.matches_player(&selector, controller, Some(id), p) {
+                                let mut ctx = self.linked_context(controller, id);
+                                ctx.bindings.insert(
+                                    crate::interp::AFFECTED_PLAYER.into(),
+                                    vec![crate::interp::Referent::Player(p)],
+                                );
+                                let mut single = m.clone();
+                                let sound = single
+                                    .params
+                                    .get_mut("objects")
+                                    .is_some_and(|raw| self.fix_affected(&ctx, raw));
+                                if sound {
+                                    described_for.push((p, single));
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     bound.push(m);
                 }
-                for modification in bound {
-                    let players = if let Some(raw) = modification.params.get("players") {
+                let own = described_for.drain(..).map(|(p, m)| (Some(p), m));
+                let bound: Vec<_> = bound.into_iter().map(|m| (None, m)).chain(own).collect();
+                for (only, modification) in bound {
+                    // CR 611.3a. Players described by a predicate, tested again on every view.
+                    let described = (modification.kind == RuleKind::Prohibition)
+                        .then(|| Self::described_players(&modification))
+                        .flatten();
+                    let players = if let Some(test) = described {
+                        let ctx = self.linked_context(controller, id);
+                        let fits = |p: &PlayerId| {
+                            crate::interp::eval_predicate_player(self, &ctx, &test, *p) == Ok(true)
+                        };
+                        PlayerAffected::Fixed(
+                            self.game
+                                .turn_order()
+                                .iter()
+                                .copied()
+                                .filter(fits)
+                                .collect(),
+                        )
+                    } else if let Some(raw) = modification.params.get("players") {
                         let Ok(selector) = serde_json::from_value::<PlayerSelectorAST>(raw.clone())
                         else {
                             continue;
@@ -938,6 +1029,10 @@ impl World {
                         }
                     } else {
                         self.unnamed_rule_players(modification.kind, controller)
+                    };
+                    let players = match only {
+                        Some(p) => PlayerAffected::Fixed([p].into()),
+                        None => players,
                     };
                     let effect = RuleEffect {
                         source: Some(id),

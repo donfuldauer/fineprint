@@ -334,6 +334,15 @@ pub trait InterpEnv {
     fn has_adventure(&self, _object: ObjectId) -> bool {
         false
     }
+    /// Whether the card or token of this object has a face on each side.
+    fn is_double_faced(&self, _object: ObjectId) -> bool {
+        false
+    }
+    /// Whether the spell or ability `spell` on the stack doesn't target `candidate` and could have
+    /// it as the target of each of its slots (CR 707.10e).
+    fn could_target(&self, _spell: ObjectId, _candidate: ObjectId) -> bool {
+        false
+    }
     /// How often the ability of `source` with this id has been activated this turn.
     fn activations_this_turn(&self, _source: ObjectId, _ability_id: &str) -> i64 {
         0

@@ -254,7 +254,7 @@ impl World {
             .object(id)
             .is_some_and(|o| o.zone.kind() == ZoneKind::Hand)
             && (self.face(id).is_some_and(Self::offers_reveal)
-                || !self.granted_keywords(id, &["MIRACLE"]).is_empty())
+                || !self.granted_miracles(id).is_empty())
     }
 
     /// Whether an ability of the face can give miracle to other cards.

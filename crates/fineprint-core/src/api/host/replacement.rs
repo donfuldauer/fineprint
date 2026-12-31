@@ -732,7 +732,10 @@ pub(super) fn counter_modes(
 }
 
 /// The numbers that instructions carried out as an object enters leave for its counters.
-const ENTRY_TALLIES: [&str; 2] = ["entry.moved", "entry.removed"];
+const ENTRY_TALLIES: [&str; 3] = ["entry.moved", "entry.removed", "entry.lifePaid"];
+
+/// The members of MODIFY_EVENT that name a tally as the power or toughness (CR 208.2b, 614.1c).
+const ENTRY_SIZES: [&str; 2] = ["basePower", "baseToughness"];
 
 /// CR 614.1e. The counters that `a` puts on its own permanent as that is turned face up: the kind,
 /// how many, and by what number that is multiplied. `None` for any other ability.
@@ -792,6 +795,24 @@ fn solved_replacements(abilities: &[AbilityAST], event: EventKind) -> Vec<Abilit
         }
     }
     found
+}
+
+/// The ability that the static ability behind `effect` gives, if it modifies how its object enters.
+fn given_entry_ability(effect: &crate::layers::ContinuousEffect) -> Option<&AbilityAST> {
+    match &effect.modification {
+        crate::layers::LayerModification::AddAbility(a)
+            if matches!(effect.origin, crate::layers::EffectOrigin::Static { .. })
+                && !own_entry_rules(
+                    ObjectId::new(0),
+                    PlayerId::new(0),
+                    std::slice::from_ref(a),
+                )
+                .is_empty() =>
+        {
+            Some(a)
+        }
+        _ => None,
+    }
 }
 
 /// The replacements among `abilities` of `source` that modify how that permanent itself enters
@@ -3161,6 +3182,71 @@ impl World {
         Ok(())
     }
 
+    /// Whether a static ability gives objects abilities that modify how they enter.
+    fn gives_entry_rules(&self) -> bool {
+        self.game
+            .effects()
+            .iter()
+            .any(|(_, effect)| given_entry_ability(effect).is_some())
+    }
+
+    /// CR 614.12, 604.2. In the projection `self`, the entry replacements that static abilities
+    /// give `entrant`, as rules of `object`. Each instance applies by itself.
+    fn granted_entry_rules(
+        &self,
+        entrant: ObjectId,
+        object: ObjectId,
+        controller: PlayerId,
+    ) -> Vec<Rule> {
+        let Some(live) = Board::of(self).live_value(entrant) else {
+            return vec![];
+        };
+        let has = |a: &AbilityAST| {
+            let all = &live.characteristics.abilities;
+            all.iter().filter(|b| *b == a).count()
+        };
+        // Those among them that are its own come first.
+        let mut taken: Vec<(AbilityAST, usize)> = vec![];
+        let own = self
+            .face(entrant)
+            .map_or(&[][..], |f| f.abilities.as_slice());
+        let mut out = vec![];
+        let mut given = BTreeMap::<u64, usize>::new();
+        for (_, effect) in self.game.effects().iter() {
+            let Some(ability) = given_entry_ability(effect) else {
+                continue;
+            };
+            let source = effect.source.map_or(0, ObjectId::get);
+            let n = *given.entry(source).and_modify(|n| *n += 1).or_default();
+            let at = taken
+                .iter()
+                .position(|(a, _)| a == ability)
+                .unwrap_or_else(|| {
+                    let printed = own.iter().filter(|a| *a == ability).count();
+                    taken.push((ability.clone(), printed));
+                    taken.len() - 1
+                });
+            if taken[at].1 >= has(ability) {
+                continue;
+            }
+            taken[at].1 += 1;
+            for mut rule in own_entry_rules(object, controller, std::slice::from_ref(ability)) {
+                let id = &rule.ability.base.ability_id;
+                rule.ability.base.ability_id = format!("entry.given.{source}.{n}.{id}");
+                // CR 702.136b. Each instance notes its own answer.
+                for op in &mut rule.ability.replace_with {
+                    if let ReplacementOp::ModifyEvent { set } = op
+                        && let Some(Field::Name(key)) = set.get_mut("remember")
+                    {
+                        key.push_str(&format!(".{source}.{n}"));
+                    }
+                }
+                out.push(rule);
+            }
+        }
+        out
+    }
+
     /// CR 614.12. The world as it would be with `object` on the battlefield under `controller`
     /// and `plan` applied so far, and the id of `object` there. The original residency remains
     /// intact for explicit "from" checks. A created token is projected into `base`.
@@ -3270,10 +3356,16 @@ impl World {
     }
 
     /// How many objects changed zones, and how many counters were removed, since `mark`.
-    fn tallied_since(&self, mark: u64) -> (i64, i64) {
-        let (mut moved, mut removed) = (0i64, 0i64);
+    fn tallied_since(&self, mark: u64, player: PlayerId) -> [i64; 3] {
+        let (mut moved, mut removed, mut paid) = (0i64, 0i64, 0i64);
         for batch in self.events.log().batches_since(mark) {
             for entry in &batch.events {
+                if let GameEvent::LifeChange { player: who, delta } = entry.instance.event()
+                    && *who == player
+                    && *delta < 0
+                {
+                    paid = paid.saturating_sub(*delta);
+                }
                 match &entry.outcome {
                     crate::events::Outcome::ZoneChange(m) if m.old != m.new => {
                         moved = moved.saturating_add(1);
@@ -3285,7 +3377,7 @@ impl World {
                 }
             }
         }
-        (moved, removed)
+        [moved, removed, paid]
     }
 
     /// CR 614.1e. Puts on the permanent `id`, which has just been turned face up, the counters that
@@ -3447,14 +3539,23 @@ impl World {
                         }
                     })
                     .collect();
-            if pool.is_empty() {
+            let given = sources.gives_entry_rules();
+            if pool.is_empty() && !given {
                 break true;
             }
-            if stops(&pool) {
+            if !pool.is_empty() && stops(&pool) {
                 break false;
             }
             let (projected, entrant) =
                 self.project_entry(object, &event, controller, &plan, base.as_deref())?;
+            // CR 614.12. What static abilities would give the entrant on the battlefield.
+            let mut granted = if given {
+                projected.granted_entry_rules(entrant, object, controller)
+            } else {
+                vec![]
+            };
+            granted.retain(|r| !used.contains(&(r.source, r.ability.base.ability_id.clone())));
+            pool.extend(&granted);
             pool.retain(|r| {
                 if !r.self_only() && !r.matches(&projected, entrant) {
                     return false;
@@ -3503,6 +3604,9 @@ impl World {
                 }
                 true
             });
+            if pool.is_empty() {
+                break true;
+            }
             if stops(&pool) {
                 break false;
             }
@@ -3641,10 +3745,8 @@ impl World {
                                     || r.of_effect()
                                     || self.zones.object(r.source).is_some()
                             });
-                            let (moved, removed) = self.tallied_since(mark);
-                            let [moved_key, removed_key] = &tallies;
-                            chosen.insert(moved_key, moved);
-                            chosen.insert(removed_key, removed);
+                            let done = self.tallied_since(mark, controller);
+                            chosen.extend(tallies.iter().zip(done));
                         }
                         // CR 614.12a. The form is chosen before the permanent enters.
                         ReplacementOp::EnterAs { forms } => {
@@ -3825,6 +3927,24 @@ impl World {
                             *plan.counts.entry(store.clone()).or_default() += n;
                         }
                         ReplacementOp::ModifyEvent { set } => {
+                            // CR 208.2b, 614.12a. Its size is what the instructions tallied.
+                            for (member, tally) in
+                                ENTRY_SIZES.iter().filter_map(|m| Some((*m, set.get(*m)?)))
+                            {
+                                use crate::layers::CopyException;
+                                let Field::Name(tally) = tally else {
+                                    return Err(unsupported("entry size without a tally"));
+                                };
+                                let n = *chosen
+                                    .get(tally)
+                                    .ok_or_else(|| unsupported("entry size before its tally"))?;
+                                let n = fineprint_dsl::expr::ValueExpressionAST::Literal(n);
+                                plan.form.push(if member == "basePower" {
+                                    CopyException::SetPower(n)
+                                } else {
+                                    CopyException::SetToughness(n)
+                                });
+                            }
                             if set.contains_key("counterKindFrom") {
                                 return Err(unsupported("unbound entry counter choice"));
                             }
@@ -4470,6 +4590,7 @@ impl World {
         }
         let mut shared = before.rules_for(EventKind::Enters);
         shared.retain(|r| !r.self_only());
+        let given = before.gives_entry_rules();
         let mut order = self.game.turn_order().to_vec();
         if let Some(i) = order
             .iter()
@@ -4488,7 +4609,7 @@ impl World {
                 .face(id)
                 .map_or_else(Vec::new, |f| own_entry_rules(id, controller, &f.abilities));
             rules.extend(shared.iter().cloned());
-            if !enter.is_plain() || !rules.is_empty() {
+            if !enter.is_plain() || !rules.is_empty() || given {
                 let mut entry = Planning::new(id, controller, rules, true);
                 // CR 603.2e, 603.6d, 614.1c. The instruction that creates it comes first.
                 entry.plan.tapped = enter.tapped;

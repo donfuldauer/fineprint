@@ -737,6 +737,9 @@ impl FromJson for AbilityAST {
     fn from_json(v: &Value) -> JResult<Self> {
         let mut o = Obj::new(v, "ability")?;
         let kind = str_of(o.req("kind")?, "ability kind")?;
+        if matches!(kind, "KEYWORD" | "STATIC") {
+            crate::expr::check_no_target_test(v, "a static or keyword ability")?;
+        }
         let base = AbilityBase::take_from(&mut o)?;
         let out = take_kind(&mut o, kind, base)?;
         o.finish()?;

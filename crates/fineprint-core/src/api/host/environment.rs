@@ -472,6 +472,10 @@ impl InterpEnv for World {
             view.designations.insert(day.into());
         }
         self.combat_designations(&mut view);
+        if view.zone == Zone::Library && self.revealed_library_top(view.owner) == Some(id) {
+            let mark = crate::layers::statics::REVEALED_TOP;
+            view.designations.insert(mark.into());
+        }
         Some(view)
     }
     fn lki(&self, id: ObjectId) -> Option<ObjectView> {
@@ -529,6 +533,23 @@ impl InterpEnv for World {
             d.faces
                 .iter()
                 .any(|f| f.face_kind == fineprint_dsl::card::FaceKind::Adventure)
+        })
+    }
+    fn is_double_faced(&self, object: ObjectId) -> bool {
+        self.own_definition(object)
+            .is_some_and(|d| super::two_sided(d.layout))
+            || self.parts(object).into_iter().any(|card| {
+                self.defs
+                    .get(&card)
+                    .is_some_and(|d| super::two_sided(d.layout))
+            })
+    }
+    fn could_target(&self, spell: ObjectId, candidate: ObjectId) -> bool {
+        let target = crate::choice::ChoiceTarget::Object(candidate);
+        self.play.stack.iter().any(|entry| {
+            entry.id == spell
+                && entry.targets.iter().all(|t| t.target != target)
+                && crate::casting::could_be_every_target(self, spell, entry.controller, target)
         })
     }
     fn activations_this_turn(&self, source: ObjectId, ability_id: &str) -> i64 {

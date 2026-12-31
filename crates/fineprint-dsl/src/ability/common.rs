@@ -707,6 +707,7 @@ impl TargetSlotAST {
 
 impl FromJson for TargetSlotAST {
     fn from_json(v: &Value) -> JResult<Self> {
+        crate::expr::check_no_target_test(v, "a target slot")?;
         let mut o = Obj::new(v, "target slot")?;
         let out = TargetSlotAST {
             x_bound: o.opt("xBound")?.map(XBound::from_json).transpose()?,

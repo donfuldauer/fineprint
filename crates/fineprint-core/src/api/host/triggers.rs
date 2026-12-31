@@ -197,7 +197,7 @@ impl TriggerScan {
             .object(id)
             .is_some_and(|object| matches!(object.zone, ZoneId::Hand(_)))
         {
-            granted = world.granted_keywords(id, &["MIRACLE"]);
+            granted = world.granted_miracles(id);
         }
         // CR 310.12b. Without continuous effects the printed type line is the evaluated one.
         let siege = world.permanents.get(id).is_some()
@@ -1859,6 +1859,26 @@ impl World {
     /// Brings the P/T counts up to date after a mana pool changed, when a card counts mana.
     pub(super) fn refresh_unspent(&mut self) -> Result<(), Interrupt> {
         if self.uses_text(&["UNSPENT_MANA"]) {
+            self.refresh_counts()?;
+        }
+        Ok(())
+    }
+
+    /// CR 611.3a. Brings the static abilities up to date that hold only in a step or phase, as one
+    /// begins.
+    pub(in crate::api) fn refresh_turn_windows(&mut self) -> Result<(), Interrupt> {
+        use crate::layers::statics::TURN_WINDOWS;
+        let windowed = |a: &fineprint_dsl::ability::AbilityBase| {
+            a.condition.as_ref().is_some_and(|c| {
+                serde_json::to_string(c)
+                    .is_ok_and(|text| TURN_WINDOWS.iter().any(|key| text.contains(key)))
+            })
+        };
+        let read = self.defs.values().any(|d| {
+            let mut abilities = d.faces.iter().flat_map(|f| &f.abilities);
+            abilities.any(|a| matches!(a, AbilityAST::Static(s) if windowed(&s.base)))
+        });
+        if read {
             self.refresh_counts()?;
         }
         Ok(())

@@ -679,6 +679,16 @@ fn specified_proposal<S: CopyState>(
     })
 }
 
+/// CR 707.10e. Whether the spell or ability `object` could have `t` as its only target.
+pub(crate) fn could_be_every_target<S: CopyState>(
+    state: &S,
+    object: ObjectId,
+    controller: PlayerId,
+    t: ChoiceTarget,
+) -> bool {
+    legal_for_every_slot(&state.target_slots(object, controller), t)
+}
+
 /// CR 707.10d, 707.10e: whether `t` can be the one target of every slot: there is at least one
 /// slot, and every slot lists `t` among its candidates and allows exactly one target.
 fn legal_for_every_slot(specs: &[TargetSlotSpec], t: ChoiceTarget) -> bool {

@@ -74,8 +74,8 @@ pub trait FlowHost: ContinuousHost {
         Vec::new()
     }
 
-    /// Registered face names meeting a card-type requirement (CR 201.4).
-    fn card_names_of_type(&self, _kind: &str, _required: bool) -> Vec<String> {
+    /// Registered face names meeting a requirement on types and supertypes (CR 201.4).
+    fn card_names_of_type(&self, _filter: &fineprint_dsl::expr::PredicateAST) -> Vec<String> {
         Vec::new()
     }
 
@@ -510,8 +510,8 @@ pub(crate) fn choose_word<H: FlowHost>(
             })
             .collect()
     } else {
-        let mut words = if let Some((kind, required)) = spec.card_name_type() {
-            host.card_names_of_type(kind, required)
+        let mut words = if let Some(filter) = spec.card_name_type() {
+            host.card_names_of_type(filter)
         } else if let Some(ChoiceCandidates::Enum(words)) = &spec.candidates
             && matches!(spec.kind, ChoiceKind::CreatureType | ChoiceKind::CardType)
         {
@@ -749,13 +749,24 @@ fn choose_from<H: FlowHost>(
             .insert(bind.to_owned(), crate::interp::ChosenValue::Word(word));
         return run_body(host, choices, &inner, body);
     }
-    if let (ChoiceKind::Player, Some(ChoiceCandidates::Players(players))) =
-        (spec.kind, &spec.candidates)
+    if spec.kind == ChoiceKind::Player
+        && let Some(candidates) = &spec.candidates
     {
         let Some(chooser) = first_player(host, ctx, &spec.chooser)? else {
             return Ok(());
         };
-        let mut candidates = players_of(host, ctx, players)?;
+        let mut candidates = match candidates {
+            ChoiceCandidates::Players(players) => players_of(host, ctx, players)?,
+            // The players that a predicate describes, as in VOTE.
+            ChoiceCandidates::Selector(ObjectSelectorAST::Filter(filter)) => {
+                described_players(host, ctx, filter)?
+            }
+            _ => {
+                return Err(unsupported(
+                    "CHOOSE_FROM PLAYER needs PLAYERS or a predicate",
+                ));
+            }
+        };
         candidates.sort_unstable();
         candidates.dedup();
         let selected = match candidates.as_slice() {
@@ -1907,6 +1918,30 @@ enum Ballot {
     YesNo,
 }
 
+/// The players that the predicate of `filter` describes, in APNAP order.
+fn described_players<H: FlowHost>(
+    host: &H,
+    ctx: &EvalContext,
+    filter: &fineprint_dsl::expr::SelectorFilter,
+) -> Result<Vec<PlayerId>, Interrupt> {
+    let Some(pred) = filter
+        .predicate
+        .as_deref()
+        .filter(|_| filter.zones.is_none() && filter.count.is_none() && filter.ordering.is_none())
+    else {
+        return Err(unsupported("players are described by a predicate alone"));
+    };
+    let mut players = Vec::new();
+    for player in apnap(env(host)) {
+        if crate::interp::eval_predicate_player(env(host), ctx, pred, player)
+            .map_err(|e| broken(e.to_string()))?
+        {
+            players.push(player);
+        }
+    }
+    Ok(players)
+}
+
 /// The ballot of `spec` (DECISIONS "#63 FP-061 - VOTE order, kinds and stored shape").
 fn ballot_of<H: FlowHost>(
     host: &H,
@@ -1931,16 +1966,7 @@ fn ballot_of<H: FlowHost>(
             ChoiceKind::Player,
             Some(ChoiceCandidates::Selector(ObjectSelectorAST::Filter(filter))),
         ) if filter.zones.is_none() && filter.count.is_none() && filter.predicate.is_some() => {
-            let mut players = Vec::new();
-            for player in apnap(env(host)) {
-                if let Some(pred) = filter.predicate.as_deref()
-                    && crate::interp::eval_predicate_player(env(host), ctx, pred, player)
-                        .map_err(|e| broken(e.to_string()))?
-                {
-                    players.push(player);
-                }
-            }
-            Ballot::Players(players)
+            Ballot::Players(described_players(host, ctx, filter)?)
         }
         (ChoiceKind::Player, Some(_)) => {
             return Err(broken("VOTE PLAYER needs PLAYERS candidates"));

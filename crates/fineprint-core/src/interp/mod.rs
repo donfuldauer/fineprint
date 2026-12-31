@@ -40,10 +40,12 @@ mod tests;
 
 pub use chronicle::{Attacks, Chronicle};
 pub(crate) use expr::{
-    CARRYING_OUT, FORMER_HOST, HAS_ABILITIES, SOURCE_OBJECTS, eval_of_x, information_counters,
-    information_sources, last_known_key, mana_color_key, moved_key, symbol_has_color,
+    CARRYING_OUT, FORMER_HOST, HAS_ABILITIES, SOURCE_OBJECTS, ability_mark, eval_of_x,
+    information_counters, information_sources, is_of_kind, last_known_key, mana_color_key,
+    moved_key, symbol_has_color,
 };
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};
+pub(crate) use resolve::AFFECTED_PLAYER;
 pub(crate) use resolve::select_filtered;
 pub use resolve::{partition_possible, resolve_players, resolve_reference, select_objects};
 pub use types::{

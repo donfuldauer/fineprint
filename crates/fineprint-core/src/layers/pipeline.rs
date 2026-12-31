@@ -650,8 +650,18 @@ pub(crate) fn evaluate_listed(
     env: &dyn LayerEnvironment,
     requested: &[ObjectId],
 ) -> BTreeMap<ObjectId, Evaluated> {
+    evaluate_in(effects, env, requested, Layer::ALL)
+}
+
+/// [`evaluate_listed`] after `layers` only.
+pub(super) fn evaluate_in(
+    effects: &ContinuousEffects,
+    env: &dyn LayerEnvironment,
+    requested: &[ObjectId],
+    layers: &[Layer],
+) -> BTreeMap<ObjectId, Evaluated> {
     let universe = read_universe(effects, env, requested, None, None);
-    run_board(effects, env, universe, Layer::ALL)
+    run_board(effects, env, universe, layers)
         .into_iter()
         .map(|(id, (value, _))| (id, value))
         .collect()
