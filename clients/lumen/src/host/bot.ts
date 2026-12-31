@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { Answer, CardView, Integer, PendingChoice, RulesEngine, Target, View } from "@fineprint/wasm";
+import type { Answer, CardView, Integer, ManaCost, PendingChoice, RulesEngine, Target, View } from "@fineprint/wasm";
 import type { Difficulty } from "../ui/contract";
 
 type Combat = { attacking: string | null; blocking: string[]; blocked: boolean | null };
@@ -11,6 +11,8 @@ interface Intent {
   damage: number;
   toughness: number;
   power: number;
+  /** What each point of an announced X adds to the three numbers. */
+  perX: { damage: number; toughness: number; power: number };
 }
 const obj = (id: Integer) => "OBJ_" + id;
 const has = (c: CardView, keyword: string) =>
@@ -21,6 +23,32 @@ const manaValue = (c: CardView | undefined) =>
 const power = (c: CardView) => Math.max(0, c.evaluatedCharacteristics?.power ?? 0);
 const toughness = (c: CardView) => (c.evaluatedCharacteristics?.toughness ?? 0) - c.markedDamage;
 const combat = (c: CardView) => c.combatState as Combat;
+const manaCost = (c: CardView | undefined) =>
+  String((c?.evaluatedCharacteristics as { manaCost?: string | null } | undefined)?.manaCost ?? "");
+
+const COLORS: Record<string, keyof ManaCost> =
+  { W: "white", U: "blue", B: "black", R: "red", G: "green", C: "colorless", S: "snow" };
+/** The mana of a cost with this X. A symbol with a choice counts as one mana of any kind. */
+function manaFor(cost: string, x: number): ManaCost {
+  const out: ManaCost = {};
+  for (const [, symbol] of cost.matchAll(/\{([^{}]*)\}/g)) {
+    const key = COLORS[symbol] ?? "generic";
+    const n = symbol === "X" ? x : /^\d{1,6}$/.test(symbol) ? Number(symbol) : 1;
+    if (n) out[key] = Number(out[key] ?? 0) + n;
+  }
+  return out;
+}
+/** No computer player looks for a greater X. */
+const MOST_X = 40;
+
+/** How much of X an amount is: 1 for X, 2 for twice X, -1 for minus X, 0 for anything else. */
+function shareOfX(v: unknown): number {
+  if (v === "X") return 1;
+  const math = (v as { MATH?: { op?: string; lhs?: unknown; rhs?: unknown } } | undefined)?.MATH;
+  if (math?.op !== "MUL") return 0;
+  const [factor, other] = math.lhs === "X" ? [math.rhs, math.lhs] : [math.lhs, math.rhs];
+  return other === "X" ? Number((factor as { LITERAL?: Integer } | undefined)?.LITERAL ?? 0) : 0;
+}
 
 /** Rough worth of a permanent, in thirds of a card. */
 function worth(c: CardView) {
@@ -43,6 +71,12 @@ export class Bot {
   private window = "";
   private readonly tried = new Set<string>();
   private state: number;
+  private session: Integer = 0;
+  /**
+   * What this player is casting or activating. The view doesn't show it before it is paid for, so
+   * the first question about it tells the `source` that the later ones name.
+   */
+  private playing: { object: Integer; ability: string | null; source: Integer | null; x: number } | null = null;
 
   constructor(
     private readonly engine: RulesEngine,
@@ -68,17 +102,25 @@ export class Bot {
     const id = card?.cardDefId ?? "";
     let found = this.intents.get(id);
     if (!found) {
-      found = { ops: new Set(), damage: 0, toughness: 0, power: 0 };
+      found = { ops: new Set(), damage: 0, toughness: 0, power: 0, perX: { damage: 0, toughness: 0, power: 0 } };
       const walk = (v: unknown, depth = 0): void => {
         if (!v || typeof v !== "object" || depth > 24) return;
         if (Array.isArray(v)) return v.forEach((x) => walk(x, depth + 1));
         const o = v as Record<string, unknown>;
         if (typeof o.op === "string") found!.ops.add(o.op);
-        const literal = (x: unknown) => Number((x as { LITERAL?: Integer } | undefined)?.LITERAL ?? 0);
-        if (o.op === "DEAL_DAMAGE") found!.damage = Math.max(found!.damage, literal(o.amount));
+        // Continuous effects may state a number without the wrapping.
+        const literal = (x: unknown) => typeof x === "number" || typeof x === "bigint" ? Number(x)
+          : Number((x as { LITERAL?: Integer } | undefined)?.LITERAL ?? 0);
+        const perX = found!.perX;
+        if (o.op === "DEAL_DAMAGE") {
+          found!.damage = Math.max(found!.damage, literal(o.amount));
+          perX.damage = Math.max(perX.damage, shareOfX(o.amount));
+        }
         if (o.op === "MODIFY_PT") {
           found!.power += literal(o.power);
           found!.toughness += literal(o.toughness);
+          perX.power += shareOfX(o.power);
+          perX.toughness += shareOfX(o.toughness);
         }
         for (const x of Object.values(o)) walk(x, depth + 1);
       };
@@ -92,9 +134,64 @@ export class Bot {
     return found;
   }
 
+  /** The same with a known X. */
+  private withX(it: Intent, x: number): Intent {
+    const { perX } = it;
+    return {
+      ...it, damage: Math.max(it.damage, perX.damage * x),
+      toughness: it.toughness + perX.toughness * x, power: it.power + perX.power * x,
+    };
+  }
+
+  /** Ways to make this mana, or none. */
+  private plans(cost: ManaCost) {
+    try {
+      return this.engine.previewAutoTap(this.session, this.seat, cost);
+    } catch {
+      return [];
+    }
+  }
+
+  /** The greatest X, at most `most`, with which this many mana pay the cost. Colors don't matter here. */
+  private affordable(cost: string, mana: number, most: number): number {
+    const fixed = Object.values(manaFor(cost, 0)).reduce<number>((n, v) => n + Number(v), 0);
+    const times = cost.split("{X}").length - 1;
+    return Math.max(0, Math.min(most, Math.floor((mana - fixed) / times)));
+  }
+
+  /** The most that X should be, so that a spell doesn't kill its own caster. */
+  private sensible(it: Intent, card: CardView | undefined, view: View): number {
+    const me = view.players.find((p) => p.playerId === "PLAYER_" + this.seat);
+    let most = MOST_X;
+    if (it.ops.has("LOSE_LIFE") || (it.perX.damage > 0 && card && this.global(card))) most = Math.min(most, (me?.life ?? 20) - 1);
+    if (it.ops.has("DRAW")) most = Math.min(most, Number(me?.libraryCount ?? MOST_X) - 1);
+    return Math.max(0, most);
+  }
+
+  /** The mana part of the cost of an activated ability, as its definition states it. */
+  private abilityCost(card: CardView | undefined, id: string): string {
+    let mana = "";
+    const walk = (v: unknown, depth = 0): void => {
+      if (!v || typeof v !== "object" || depth > 24) return;
+      const o = v as { abilityId?: unknown; cost?: unknown };
+      if (o.abilityId === id && Array.isArray(o.cost)) {
+        mana = o.cost.map((c) => (typeof c?.mana === "string" ? c.mana : "")).join("");
+        return;
+      }
+      for (const x of Object.values(v)) walk(x, depth + 1);
+    };
+    try {
+      walk(this.engine.getCardDefinition(card?.cardDefId ?? ""));
+    } catch {
+      // Its cost is unknown, so X keeps its default.
+    }
+    return mana;
+  }
+
   /** Proposals in order of preference. The engine validates each one. */
   answers(session: Integer, q: PendingChoice): Answer[] {
     const view = this.engine.getPlayerView(session, this.seat);
+    this.session = session;
     const out: (Answer | null | undefined)[] = [];
     try {
       out.push(...this.think(q, view));
@@ -116,6 +213,7 @@ export class Bot {
     const life = view.players.find((p) => p.playerId === me)?.life ?? 20;
     const foes = view.players.filter((p) => p.playerId !== me && p.inGame);
     const foe = [...foes].sort((a, b) => a.life - b.life)[0];
+    if (this.playing && this.playing.source == null && q.choiceType !== "PRIORITY_ACTION") this.playing.source = q.reason.source;
 
     switch (q.choiceType) {
       case "MULLIGAN_DECISION": {
@@ -136,10 +234,31 @@ export class Bot {
       case "CHOOSE_TARGETS":
         if (q.payload.slots.some((s) => s.previous)) return [q.defaultOnTimeout];
         return [{ selectTargets: { targets: q.payload.slots.map((s) => this.targets(q, s, cards, me, foe)) } }];
+      case "CHOOSE_COSTS_AND_X": {
+        const range = q.payload.xRange, plain = q.defaultOnTimeout;
+        if (!range || typeof plain !== "object" || !("configureCosts" in plain)) return [];
+        // The engine offers more than the mana may pay, and an X that costs no mana as well.
+        const playing = this.playing;
+        if (!playing || playing.source !== q.reason.source || plain.configureCosts.alternative != null) return [];
+        const card = cards.get(obj(playing.object));
+        const cost = playing.ability == null ? manaCost(card) : this.abilityCost(card, playing.ability);
+        if (!cost.includes("{X}")) return [];
+        const most = Math.min(Number(range[1]), this.sensible(this.intent(card), card, view));
+        let x = this.affordable(cost, Number(range[1]), most);
+        // At 1 without a plan, the payment fails and the spell goes back to the hand.
+        while (x > 1 && !this.plans(manaFor(cost, x)).length) x--;
+        x = Math.max(Number(range[0]), Math.min(1, most), x);
+        playing.x = x;
+        return [{ configureCosts: { ...plain.configureCosts, x } }];
+      }
       case "PAY_MANA_AND_COSTS": {
         const p = q.payload;
         if (p.autoPay) return [{ payCosts: { auto_pay: true, methods: [], mana_abilities: [] } }];
+        const plan = p.manaAbilities.length
+          ? this.plans(manaFor(p.lockedTotal, 0)).find((s) => s.activations.length) : undefined;
         if (p.manaAbilities.length) return [
+          // Only the mana that is needed, else everything there is.
+          plan ? { payCosts: { auto_pay: false, methods: [], mana_abilities: plan.activations.map((a) => [a.source, a.abilityId]) } } : null,
           { payCosts: { auto_pay: false, methods: [], mana_abilities: p.manaAbilities } },
           p.cancellable ? "cancelAndRollback" : null,
         ];
@@ -194,6 +313,7 @@ export class Bot {
       this.window = key;
       this.tried.clear();
     }
+    this.playing = null;
     const myTurn = activePlayerId === me;
     const top = view.zones.stack[0];
     const answers: { score: number; action: Answer; tag: string }[] = [];
@@ -202,6 +322,8 @@ export class Bot {
     };
     const theirCreatures = theirs.filter((c) => isType(c, "CREATURE"));
     const myCreatures = mine.filter((c) => isType(c, "CREATURE"));
+    // Mana of other permanents only makes X greater when it is announced.
+    const ready = mine.filter((c) => isType(c, "LAND") && !c.status.tapped).length;
     const total = (cs: CardView[]) => cs.reduce((n, c) => n + worth(c), 0);
     for (const action of q.payload.actions) {
       if (typeof action === "string") continue;
@@ -215,9 +337,16 @@ export class Bot {
         const card = cards.get(obj(cast.object));
         if (!card) continue;
         const cost = manaValue(card);
-        const it = this.intent(card);
+        let it = this.intent(card);
         const tag = "cast" + cast.object;
         if (this.slips(0.18)) continue;
+        const text = manaCost(card);
+        if (text.includes("{X}") && !this.tried.has(tag)) {
+          // With an X of 0 it would be wasted.
+          const x = this.affordable(text, ready, this.sensible(it, card, view));
+          if (!x) continue;
+          it = this.withX(it, x);
+        }
         if (isType(card, "INSTANT") || isType(card, "SORCERY")) {
           const s = this.spell(it, card, { top, me, step, myTurn, mine: myCreatures, theirs: theirCreatures, life, view, total });
           consider(s, action, tag);
@@ -236,7 +365,9 @@ export class Bot {
         const it = this.intent(card);
         if (it.ops.has("NATIVE_EFFECT") && it.ops.size === 1) continue;
         if (it.ops.has("ATTACH") && (!myCreatures.length || card.attachedTo)) continue;
-        consider(12, action, "act" + object + ability_id);
+        const tag = "act" + object + ability_id, text = this.abilityCost(card, ability_id);
+        if (text.includes("{X}") && !this.tried.has(tag) && !this.affordable(text, ready, 1)) continue;
+        consider(12, action, tag);
       } else if ("specialAction" in action) {
         consider(4, action, "special" + action.specialAction.object);
       }
@@ -245,6 +376,12 @@ export class Bot {
     const best = answers[0];
     if (!best) return ["passPriority"];
     this.tried.add(best.tag);
+    if (typeof best.action === "object") {
+      if ("activate" in best.action)
+        this.playing = { object: best.action.activate.object, ability: best.action.activate.ability_id, source: null, x: 0 };
+      else if ("initiateCast" in best.action)
+        this.playing = { object: best.action.initiateCast.object, ability: null, source: null, x: 0 };
+    }
     return [best.action, "passPriority"];
   }
 
@@ -299,8 +436,8 @@ export class Bot {
     slot: Extract<PendingChoice, { choiceType: "CHOOSE_TARGETS" }>["payload"]["slots"][number], cards: Map<string, CardView>, me: string,
     foe: View["players"][number] | undefined,
   ): Target[] {
-    const source = q.reason.source == null ? undefined : cards.get(obj(q.reason.source));
-    const it = this.intent(source);
+    const source = q.reason.source, playing = this.playing?.source === source ? this.playing : null;
+    const it = this.withX(this.intent(source == null ? undefined : cards.get(obj(playing?.object ?? source))), playing?.x ?? 0);
     const helps = (it.power > 0 || it.toughness > 0 || it.ops.has("ATTACH") || it.ops.has("PUT_COUNTERS") || it.ops.has("ADD_KEYWORD")) &&
       !it.damage && !it.ops.has("DESTROY");
     const score = (t: Target) => {
