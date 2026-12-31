@@ -56,6 +56,39 @@ fn public_text_formats() {
     );
 }
 #[test]
+fn category_tags_can_have_options_and_company() {
+    for tag in [
+        "[Commander{top}]",
+        "[Creature,Commander{top}]",
+        "[Commander]",
+    ] {
+        let r = read(&format!("1x Sample A (tst) 1 {tag}"));
+        assert_eq!(r["deck"]["commandZone"], json!(["a"]), "{tag}");
+    }
+    for tag in [
+        "[Maybeboard{noDeck}{noPrice}]",
+        "[Maybeboard{noDeck},Creature]",
+    ] {
+        let r = read(&format!(
+            "1x Sample A (tst) 1 [Creature]\n1x Front (tst) 2 {tag}"
+        ));
+        let main = json!([{"cardDefId":"a","count":1}]);
+        assert_eq!(r["deck"]["main"], main, "{tag}");
+    }
+    let r = read("Board,Qty,Name\nmain,1,Sample A\nacquire,1,Front");
+    assert_eq!(r["deck"]["main"], json!([{"cardDefId":"a","count":1}]));
+}
+#[test]
+fn layout_lines_are_not_cards() {
+    let cards = "NAME:Trial\n1 [TST:1] Sample A\nSB: 1 [TST:2] Front";
+    let plain = read(cards);
+    assert_eq!(plain["name"], "Trial");
+    let r = read(&format!(
+        "{cards}\nLAYOUT MAIN:(1,1)(NONE,false,50)|([TST:1])\nLAYOUT SIDEBOARD:(1,1)(NONE,false,50)|([TST:2])"
+    ));
+    assert_eq!(r["deck"], plain["deck"]);
+}
+#[test]
 fn tables_and_xml() {
     let r = read("Quantity,Name,Board\n2,\"Sample B, Test\",mainboard\n1,Front,sideboard");
     assert_eq!(r["deck"]["sideboard"][0]["count"], 1);
