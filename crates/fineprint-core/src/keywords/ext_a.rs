@@ -715,6 +715,7 @@ fn one_target(selector: ObjectSelectorAST) -> Option<Vec<TargetSlotAST>> {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        only_as_chosen: None,
         group: None,
         total: None,
         previous: None,

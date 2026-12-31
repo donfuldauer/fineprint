@@ -44,6 +44,15 @@ fn opt_string(o: &mut Obj<'_>, key: &str) -> JResult<Option<String>> {
 }
 
 /// Decodes the optional non-empty opaque object `key` (rule A5).
+/// A member that is left out instead of being `false`.
+fn only_true(o: &mut Obj<'_>, key: &'static str) -> JResult<bool> {
+    match opt_bool(o, key)? {
+        None => Ok(false),
+        Some(true) => Ok(true),
+        Some(false) => Err(format!("{key} can only be true").into()),
+    }
+}
+
 fn opt_opaque(o: &mut Obj<'_>, key: &str) -> JResult<Option<BTreeMap<String, Value>>> {
     o.opt(key)?.map(|m| opaque_map(m, true, key)).transpose()
 }
@@ -484,9 +493,11 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "REMOVE_FROM_COMBAT" => I::RemoveFromCombat {
             objects: req(o, "objects")?,
+            unblocks: only_true(o, "unblocks")?,
         },
         "BECOME_BLOCKED" => I::BecomeBlocked {
             objects: req(o, "objects")?,
+            by: opt(o, "by")?,
         },
         "PUT_STICKER" => I::PutSticker {
             objects: req(o, "objects")?,
@@ -639,9 +650,23 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
                 }
             },
         },
-        "PHASE_OUT" => I::PhaseOut {
-            objects: req(o, "objects")?,
-        },
+        "PHASE_OUT" => {
+            let objects = req(o, "objects")?;
+            let until_source_leaves = match opt_string(o, "until")?.as_deref() {
+                None => false,
+                Some("SOURCE_LEAVES") => true,
+                Some(_) => return Err("PHASE_OUT until can only be SOURCE_LEAVES".into()),
+            };
+            let tap_on_phase_in = only_true(o, "tapOnPhaseIn")?;
+            if tap_on_phase_in && !until_source_leaves {
+                return Err("PHASE_OUT tapOnPhaseIn needs until".into());
+            }
+            I::PhaseOut {
+                objects,
+                until_source_leaves,
+                tap_on_phase_in,
+            }
+        }
         "ATTACH" => I::Attach {
             objects: req(o, "objects")?,
             to: req(o, "to")?,

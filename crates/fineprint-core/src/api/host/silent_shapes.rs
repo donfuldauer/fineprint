@@ -106,6 +106,9 @@ const BANS: [&str; 4] = ["SACRIFICE", "UNTAP", "PHASE_IN", "PHASE_OUT"];
 fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
     use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST, Zone};
     let param = |key: &str| rule.params.get(key);
+    if let Some(why) = crate::combat::attack::company_fault(rule) {
+        return Some(why);
+    }
     if rule.kind == RuleKind::MaxHandSize {
         let sound = ["set", "delta"].iter().all(|key| {
             param(key).is_none_or(|v| {
@@ -113,6 +116,15 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
             })
         });
         return (!sound).then(|| "MAX_HAND_SIZE has a value that a match can't read".into());
+    }
+    if param("action").is_some_and(|a| a == "EXTRA_VOTE") {
+        let sound = rule.kind == RuleKind::ZoneRule
+            && param("optional").is_none_or(|v| v == true)
+            && rule
+                .params
+                .keys()
+                .all(|k| matches!(k.as_str(), "action" | "optional" | "players"));
+        return (!sound).then(|| "EXTRA_VOTE: a ZONE_RULE with players and optional: true".into());
     }
     if rule.kind != RuleKind::Prohibition {
         return None;

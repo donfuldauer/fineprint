@@ -523,6 +523,7 @@ impl World {
                 .collect();
         }
         let mut events = vec![];
+        let mut former = BTreeMap::new();
         for object in changed {
             if let Some(permanent) = self.permanents.get(object)
                 && let Some(player) = self.combat_object(object).and_then(|e| e.controller)
@@ -535,6 +536,7 @@ impl World {
                     self.move_card(object, ZoneKind::Exile, None, ZoneChangeCause::Exile)?;
                     continue;
                 }
+                former.insert(object, permanent.controller());
                 self.permanents
                     .set_controller(object, player, self.game.turn().turn_number())
                     .map_err(|e| failure(format!("control: {e:?}")))?;
@@ -559,7 +561,7 @@ impl World {
         }
         if !events.is_empty() {
             self.check_ascend()?;
-            self.detect_events(&events)?;
+            self.detect_control(&events, former)?;
         }
         Ok(())
     }
@@ -687,6 +689,18 @@ impl FlowHost for World {
     fn record_trial(&mut self, occurrence: crate::triggers::TriggerEvent) -> Result<(), Interrupt> {
         self.publish_chance(&occurrence);
         self.detect_events(&[occurrence])
+    }
+
+    fn extra_votes(&self, voter: PlayerId) -> Result<Vec<(Option<ObjectId>, bool)>, Interrupt> {
+        let rules = self.live_rules()?;
+        Ok(rules
+            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, voter)
+            .filter(|rule| rule.action() == Some("EXTRA_VOTE"))
+            .map(|rule| {
+                let optional = rule.modification.params.get("optional");
+                (rule.source, optional.is_some_and(|v| v == true))
+            })
+            .collect())
     }
 
     fn vote_finished(&mut self, votes: &[(PlayerId, VoteChoice)]) -> Result<(), Interrupt> {

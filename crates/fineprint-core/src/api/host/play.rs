@@ -4987,7 +4987,7 @@ impl World {
                 kind: "time".into(),
                 amount,
             })?;
-            return Ok(());
+            return self.special_action_taken(p, id, new, action_kind);
         }
         if action_kind == "FORETELL" {
             self.play
@@ -4996,12 +4996,16 @@ impl World {
                 .map_err(|e| failure(format!("{e:?}")))?;
         }
         if action_kind == "PLOT" {
-            return self.plotted(p, new);
+            self.plotted(p, new)?;
+            return self.special_action_taken(p, id, new, action_kind);
         }
         self.play.exiled.insert(
             new,
             (p, self.game.turn().turn_number(), action_kind.to_owned()),
         );
+        if action_kind == "FORETELL" {
+            return self.special_action_taken(p, id, new, action_kind);
+        }
         Ok(())
     }
     /// CR 702.170, 702.170d. The exiled card `id` becomes plotted: on a later turn `p` can cast it

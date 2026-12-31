@@ -391,6 +391,39 @@ fn trigger_choice(w: &World, registration: &mut TriggerRegistration) -> bool {
             return false;
         }
     }
+    if let Some(step) = matcher
+        .filters
+        .as_mut()
+        .and_then(|f| f.remove("duringStep"))
+    {
+        let FilterValue::Name(name) = step else {
+            return false;
+        };
+        if super::past_events::step_named(&name).is_none_or(|step| {
+            let now = match w.events.step() {
+                Some(crate::events::Step::FirstStrikeDamage) => {
+                    Some(crate::events::Step::CombatDamage)
+                }
+                now => now,
+            };
+            now != Some(step)
+        }) {
+            return false;
+        }
+    }
+    if let Some(value) = matcher
+        .filters
+        .as_mut()
+        .and_then(|f| f.remove("duringUntapStep"))
+        && value != FilterValue::Bool(w.events.step() == Some(crate::events::Step::Untap))
+    {
+        return false;
+    }
+    if let Some(gained) = matcher.filters.as_mut().and_then(|f| f.remove("gained"))
+        && gained != FilterValue::Bool(true)
+    {
+        return false;
+    }
     let Some(value) = matcher.filters.as_mut().and_then(|f| f.remove("ofChoice")) else {
         return true;
     };
@@ -423,6 +456,14 @@ fn trigger_choice(w: &World, registration: &mut TriggerRegistration) -> bool {
         predicate
     }));
     true
+}
+
+/// Whether `a` triggers when its controller loses control of its source.
+fn loses_control(a: &TriggeredAbilityAST) -> bool {
+    use fineprint_dsl::ability::{EventKind, EventSubject};
+    matches!(&a.trigger, Trigger::Event(m) if m.kind == EventKind::ControlChanged
+        && matches!(&m.subject, Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))))
+        && m.filters.as_ref().is_none_or(|f| !f.contains_key("gained")))
 }
 
 struct Views<'a> {
@@ -481,9 +522,16 @@ impl Views<'_> {
                     .is_none_or(|zones| zones.contains(&fineprint_dsl::expr::Zone::Battlefield))
                     && a.effect.iter().all(super::instructions::supported)
                 {
+                    // CR 603.10d. Who loses control of the source controls that ability.
+                    let former = w
+                        .play
+                        .hooks
+                        .former_controllers
+                        .get(&source)
+                        .filter(|_| v == StateView::PreEvent && loses_control(&a));
                     regs.push(TriggerRegistration {
                         source,
-                        controller,
+                        controller: former.copied().unwrap_or(controller),
                         ability: a,
                     });
                 }
@@ -693,8 +741,22 @@ impl TriggerEnv for Views<'_> {
         pred: &PredicateAST,
         field: Option<&EventField>,
     ) -> bool {
+        self.predicate_about(v, r, pred, field, None)
+    }
+    fn predicate_about(
+        &self,
+        v: StateView,
+        r: &TriggerRegistration,
+        pred: &PredicateAST,
+        field: Option<&EventField>,
+        subject: Option<ObjectId>,
+    ) -> bool {
         let w = self.at(v);
-        let ctx = matcher_context(w, r);
+        let mut ctx = matcher_context(w, r);
+        if let Some(id) = subject {
+            ctx.bindings
+                .insert("$eventSubject".into(), vec![Referent::Object(id)]);
+        }
         let id = match field {
             Some(EventField::Player(p)) => {
                 return interp::eval_predicate_player(w, &ctx, pred, *p) == Ok(true);
@@ -1542,6 +1604,34 @@ impl World {
             return self.observe(&snap, &batch);
         }
         self.observe(&snap, events)
+    }
+    /// Control changes that just happened, with who controlled each object before.
+    pub(super) fn detect_control(
+        &mut self,
+        events: &[TriggerEvent],
+        former: BTreeMap<ObjectId, PlayerId>,
+    ) -> Result<(), Interrupt> {
+        if events.is_empty() {
+            return Ok(());
+        }
+        let mut before = self.clone();
+        before.play.hooks.former_controllers = former;
+        self.observe(&before, events)
+    }
+    /// CR 116.2h. The player foretold the card, which is now the object `new` in exile.
+    pub(super) fn special_action_taken(
+        &mut self,
+        p: PlayerId,
+        old: ObjectId,
+        new: ObjectId,
+        kind: &str,
+    ) -> Result<(), Interrupt> {
+        use fineprint_dsl::ability::{EventKind, FilterValue};
+        self.detect_events(&[TriggerEvent::new(vec![EventKind::SpecialActionTaken])
+            .with_player(p)
+            .with_object(Some(old), Some(new))
+            .with_field("player", EventField::Player(p))
+            .with_field("kind", EventField::Value(FilterValue::Name(kind.into())))])
     }
     /// CR 601.2a. Only use an actual move onto the stack. Neither a
     /// copied spell nor a missing event is evidence of a non-hand cast.

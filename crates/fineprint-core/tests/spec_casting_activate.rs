@@ -32,7 +32,7 @@ use support::*;
 // helpers
 // ---------------------------------------------------------------------------------------------
 
-const ALL_TIMINGS: [ActivationTiming; 13] = [
+const ALL_TIMINGS: [ActivationTiming; 18] = [
     ActivationTiming::Instant,
     ActivationTiming::Sorcery,
     ActivationTiming::YourTurn,
@@ -46,6 +46,11 @@ const ALL_TIMINGS: [ActivationTiming; 13] = [
     ActivationTiming::DeclareBlockers,
     ActivationTiming::EndOfCombat,
     ActivationTiming::YourDraw,
+    ActivationTiming::BeforeAttackers,
+    ActivationTiming::OpponentBeforeAttackers,
+    ActivationTiming::OpponentBeforeCombat,
+    ActivationTiming::BeforeBlockers,
+    ActivationTiming::BeforeEndOfCombat,
 ];
 
 const ALL_PHASES: [Option<Phase>; 6] = [
@@ -381,6 +386,16 @@ fn timing_ok(t: Option<ActivationTiming>, own: bool, phase: Option<Phase>, empty
             own && matches!(phase, Some(Phase::Beginning | Phase::PrecombatMain))
         }
         ActivationTiming::DeclareAttackers => phase == Some(Phase::Combat),
+        ActivationTiming::BeforeAttackers => {
+            matches!(phase, Some(Phase::Beginning | Phase::PrecombatMain))
+        }
+        ActivationTiming::OpponentBeforeAttackers | ActivationTiming::OpponentBeforeCombat => {
+            !own && matches!(phase, Some(Phase::Beginning | Phase::PrecombatMain))
+        }
+        ActivationTiming::BeforeBlockers | ActivationTiming::BeforeEndOfCombat => matches!(
+            phase,
+            Some(Phase::Beginning | Phase::PrecombatMain | Phase::Combat)
+        ),
         ActivationTiming::DeclareBlockers
         | ActivationTiming::EndOfCombat
         | ActivationTiming::YourDraw => false,

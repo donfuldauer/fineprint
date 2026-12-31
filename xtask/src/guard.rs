@@ -768,6 +768,12 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "AttackCost"
                 | "HasteAsThough"
         ),
+        // The additional votes of a player (CR 701.38d).
+        ("api/host/flow.rs", "extra_votes") => kind == "ZoneRule",
+        // Checks the parameters of a definition; it reads no RuleSet.
+        ("combat/attack.rs", "company_fault") => {
+            matches!(kind, "AttackRestriction" | "BlockRestriction")
+        }
         ("combat/block.rs", "new") => matches!(
             kind,
             "Evasion" | "BlockRestriction" | "BlockRequirement" | "BlockCost" | "BlockCapacity"
@@ -903,6 +909,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         | ("api/host/play.rs", "cast_zone_fault" | "land_ban_fault")
         | ("api/host/rules.rs", "cause_prohibited")
         | ("api/host/silent_shapes.rs", "cause_fault") => kind == "Prohibition",
+        // Only refuses definitions.
+        ("api/host/silent_shapes.rs", "ban_fault") => {
+            matches!(kind, "MaxHandSize" | "Prohibition" | "ZoneRule")
+        }
         ("api/host/combat.rs", "targeting_parts")
         | ("api/host/silent_shapes.rs", "targeting_fault") => kind == "TargetingRule",
         ("api/host/damage_rules.rs", "draw_rule_fault" | "fix_draw_rule" | "draw_rules") => {

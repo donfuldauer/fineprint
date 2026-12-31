@@ -46,6 +46,9 @@ pub(super) struct Hooks {
     pub(super) counter_actor: Option<PlayerId>,
     /// Who taps permanents now to pay a cost or, with `true`, to declare attackers.
     pub(super) tap_actor: Option<(PlayerId, bool)>,
+    /// Who controlled the objects of the control changes that are being observed. Only on the
+    /// view before them, so never encoded or hashed.
+    pub(super) former_controllers: BTreeMap<ObjectId, PlayerId>,
     /// The counters being put now pay a cost, so no effect puts them (CR 614.16).
     pub(super) counter_cost: bool,
     // CR 701.9. Only a DISCARD instruction supplies a causal actor.
@@ -106,7 +109,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
 
 pub(super) use crate::interp::moved_key;
 
@@ -429,7 +432,22 @@ impl World {
         let previous = std::mem::replace(&mut self.play.hooks.counter_actor, actor);
         let discard_actor = matches!(i, Instruction::Discard { .. }).then_some(local.controller);
         let previous_discard = std::mem::replace(&mut self.play.hooks.discard_actor, discard_actor);
-        let result = self.dispatch(choices, &local, i);
+        // CR 701.61a. Without three cards and a Food nobody forages.
+        let foraging = matches!(i, Instruction::If { .. })
+            && crate::keywords::is_forage(i)
+            && (self
+                .zones
+                .contents(ZoneId::Graveyard(local.controller))
+                .len()
+                >= 3
+                || !crate::casting::CostHost::foods(self, local.controller).is_empty());
+        let mut result = self.dispatch(choices, &local, i);
+        if foraging && result.is_ok() {
+            result = self.note_deeds(
+                fineprint_dsl::ability::EventKind::Foraged,
+                &[(local.controller, None)],
+            );
+        }
         self.play.hooks.discard_actor = previous_discard;
         self.play.hooks.counter_actor = previous;
         self.play.hooks.current = old;
@@ -576,7 +594,10 @@ impl World {
             NativeEffect(ast)
                 if matches!(
                     ast.id.as_str(),
-                    "native.turn.extra_turn" | "native.turn.skip" | "native.turn.control_player"
+                    "native.turn.extra_turn"
+                        | "native.turn.extra_step"
+                        | "native.turn.skip"
+                        | "native.turn.control_player"
                 ) && ast
                     .params
                     .get("player")
@@ -593,6 +614,34 @@ impl World {
                         registry.invoke(self, &bound, ctx.controller, ctx.source, choices)?;
                     self.game.record_native(report.record);
                 }
+            }
+            // CR 608.2h, 611.2c. Creatures that the effect names are fixed now, a described group
+            // is tested as the attackers are declared.
+            NativeEffect(ast)
+                if ast.id == "native.turn.extra_phase"
+                    && ast.params.contains_key(crate::native::ONLY_ATTACKERS) =>
+            {
+                use fineprint_dsl::expr::ObjectSelectorAST as Selector;
+                let raw = &ast.params[crate::native::ONLY_ATTACKERS];
+                let only: Selector = serde_json::from_value(raw.clone()).map_err(broken)?;
+                let mut bound = ast.clone();
+                let text = raw.to_string();
+                let named = ["\"TARGET\"", "\"BOUND\"", "\"REMEMBERED\"", "\"LINKED\""];
+                if !matches!(only, Selector::Filter(_)) || named.iter().any(|r| text.contains(r)) {
+                    let ids: Vec<u64> = interp::select_objects(self, ctx, &only)
+                        .map_err(broken)?
+                        .items
+                        .iter()
+                        .map(|id| id.get())
+                        .collect();
+                    bound.params.insert(
+                        crate::native::ONLY_ATTACKERS.into(),
+                        serde_json::json!({ "ids": ids }),
+                    );
+                }
+                let registry = NativeRegistry::builtin();
+                let report = registry.invoke(self, &bound, ctx.controller, ctx.source, choices)?;
+                self.game.record_native(report.record);
             }
             NativeEffect(ast) => {
                 let report = crate::native::NativeRegistry::builtin().invoke(
@@ -792,13 +841,25 @@ impl World {
                 self.attach_recipients(choices, ctx, &attachments, &destinations, false, chooser)?;
             }
             PutSticker { objects, kind } => self.place_sticker(choices, ctx, objects, *kind)?,
-            BecomeBlocked { objects } => {
+            BecomeBlocked { objects, by: None } => {
                 let ids = interp::select_objects(self, ctx, objects)
                     .map_err(broken)?
                     .items;
                 self.make_blocked(&ids)?;
             }
-            RemoveFromCombat { objects } => {
+            BecomeBlocked {
+                objects,
+                by: Some(by),
+            } => {
+                let attackers = interp::select_objects(self, ctx, objects)
+                    .map_err(broken)?
+                    .items;
+                let blockers = interp::select_objects(self, ctx, by).map_err(broken)?.items;
+                for attacker in attackers {
+                    self.put_blocking(&blockers, attacker)?;
+                }
+            }
+            RemoveFromCombat { objects, unblocks } => {
                 // CR 506.4. This changes participation only. Regeneration
                 // additionally clears marked damage under CR 701.19a.
                 for id in interp::select_objects(self, ctx, objects)
@@ -809,6 +870,9 @@ impl World {
                         self.permanents
                             .remove_from_combat(id)
                             .map_err(|e| failure(format!("remove from combat: {e}")))?;
+                        if *unblocks {
+                            self.unblock_from(id)?;
+                        }
                     }
                 }
             }
@@ -1566,6 +1630,10 @@ impl World {
                 true
             }
         });
+        // CR 610.3, 702.26. What was phased out until the source leaves phases in at once.
+        if let TurnEvent::LeftBattlefield(source) = event {
+            self.phase_in_freed(source)?;
+        }
         Ok(())
     }
     pub(super) fn expire_grants_and_shields(&mut self, expired: impl Fn(&ExpiryHook) -> bool) {
@@ -2098,6 +2166,21 @@ impl World {
 }
 
 impl EffectHost for World {
+    fn note_deeds(
+        &mut self,
+        kind: fineprint_dsl::ability::EventKind,
+        deeds: &[(PlayerId, Option<ObjectId>)],
+    ) -> Result<(), Interrupt> {
+        let events: Vec<_> = deeds
+            .iter()
+            .map(|&(player, object)| {
+                crate::triggers::TriggerEvent::new(vec![kind])
+                    .with_player(player)
+                    .with_object(object, object)
+            })
+            .collect();
+        self.detect_events(&events)
+    }
     fn supports_live_prevention(&self) -> bool {
         true
     }

@@ -1638,7 +1638,9 @@ impl TurnHost for World {
         // combat, even if another combat immediately follows.
         if self.events.phase() == Some(Phase::Combat)
             && !self.play.first_combat_finished
-            && (self.uses_turn_fact("castOnly") || self.uses_turn_fact("turn.firstCombat"))
+            && (self.uses_turn_fact("castOnly")
+                || self.uses_turn_fact("turn.firstCombat")
+                || self.uses_text(&["\"timing\":\"BEFORE_", "\"timing\":\"OPPONENT_BEFORE_"]))
         {
             self.play.first_combat_finished = true;
         }
@@ -1652,6 +1654,7 @@ impl TurnHost for World {
             return Ok(());
         }
         self.play.combat.attacked_this_step.clear();
+        self.count_step(step);
         if step == Step::DeclareBlockers && self.uses_turn_fact("COMBAT_AFTER_BLOCKERS") {
             self.play.combat.blockers_step_begun = true;
         }
@@ -2202,6 +2205,8 @@ mod feat_14_tests;
 mod feat_15_tests;
 #[cfg(test)]
 mod feat_1_tests;
+#[cfg(test)]
+mod feat_24_tests;
 #[cfg(test)]
 mod feat_2_tests;
 #[cfg(test)]

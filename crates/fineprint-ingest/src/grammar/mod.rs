@@ -239,6 +239,7 @@ impl ParsedAbility {
                     | "native.action.travel"
                     | "native.action.assemble"
                     | "native.action.behold"
+                    | "native.action.claim_prize"
                     | "native.action.clash"
                     | "native.action.time_travel"
                     | "native.action.heal"
@@ -265,7 +266,9 @@ impl ParsedAbility {
             .iter()
             .all(|id| id == "native.choice.store")
             // CR 607.2d. Only an ability of a permanent has a place to keep its choice.
-            && self.ast.iter().all(|node| matches!(node, AbilityAST::Triggered(_))))
+            && self.ast.iter().all(|node| {
+                matches!(node, AbilityAST::Triggered(_) | AbilityAST::Activated(_))
+            }))
             || (self
             .required_native
             .iter()
@@ -853,6 +856,9 @@ impl<'a> Grammar<'a> {
         }
         if line.anchor.as_deref() == Some("Visit") {
             return trigger::visit(self.vocab, line, id, span, venue_lights?);
+        }
+        if line.anchor.as_deref() == Some("Prize") && venue_lights.is_some() {
+            return trigger::prize(self.vocab, line, id, span);
         }
         // CR 103.6a, 903.3a. Only complete printed permissions grant
         // pregame actions. Keep the span for coverage and edition changes.

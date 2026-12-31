@@ -3624,7 +3624,10 @@ impl World {
             limits,
             uses_this_turn: self.play.used_turn.get(&key).copied().unwrap_or_default(),
             uses_this_game: self.play.used_game.get(&key).copied().unwrap_or_default(),
-            only_if_met,
+            // CR 506.8c–e. "Before attackers are declared" is about the first combat phase.
+            only_if_met: only_if_met
+                && !(self.play.first_combat_finished
+                    && timing.is_some_and(|t| t.first_combat_only())),
             is_loyalty: a.is_loyalty == Some(true),
             loyalty_activated_this_turn: self.loyalty_spent(p, id),
             requires_tap_symbol: OwnSymbols::of(id, &a.cost).is_due(),
@@ -5876,7 +5879,15 @@ impl World {
             };
             let payment = if with_food { sacrifice } else { exile };
             self.take_way(item, &payment);
-            return self.pay_cost_item_with_choices(ctx, p, id, &payment);
+            let paid = self.pay_cost_item_with_choices(ctx, p, id, &payment)?;
+            if paid.is_ok() {
+                crate::effects::EffectHost::note_deeds(
+                    self,
+                    fineprint_dsl::ability::EventKind::Foraged,
+                    &[(p, None)],
+                )?;
+            }
+            return Ok(paid);
         }
         // CR 701.59a–b. The payer can choose any set meeting the
         // threshold, including cards beyond the minimum. Gather it all
@@ -5895,7 +5906,15 @@ impl World {
             if objects.is_empty() {
                 return Ok(Err(PayError::Unpayable));
             }
-            return self.perform_steps(ctx, p, id, source, item, vec![(action, objects)]);
+            let paid = self.perform_steps(ctx, p, id, source, item, vec![(action, objects)])?;
+            if paid.is_ok() {
+                crate::effects::EffectHost::note_deeds(
+                    self,
+                    fineprint_dsl::ability::EventKind::EvidenceCollected,
+                    &[(p, None)],
+                )?;
+            }
+            return Ok(paid);
         }
         // CR 701.17b. The complete mill must be payable before
         // revealing even the first card. No player chooses the cards.

@@ -203,6 +203,18 @@ pub enum Prohibited {
 /// [`EffectHost::emit`] is the only way an instruction changes the game, apart from the
 /// bookkeeping calls below (knowledge, registry, permissions, scheduled returns).
 pub trait EffectHost: InterpEnv {
+    /// Observes a keyword action that has no event of its own: who did it, or whose creature did,
+    /// and that creature. All of `deeds` happened at once.
+    ///
+    /// # Errors
+    /// Trigger detection failures of a live match.
+    fn note_deeds(
+        &mut self,
+        _kind: fineprint_dsl::ability::EventKind,
+        _deeds: &[(PlayerId, Option<ObjectId>)],
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
     /// Notes how much life the running LOSE_LIFE instruction made players lose, for
     /// [`InterpEnv::life_lost_this_way`].
     fn record_life_lost(&mut self, _amount: i64) {}

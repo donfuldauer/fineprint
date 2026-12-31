@@ -1333,11 +1333,25 @@ impl Instruction {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "then", then.as_ref())
             }
-            I::RemoveFromCombat { objects }
-            | I::BecomeBlocked { objects }
-            | I::Transform { objects }
+            I::RemoveFromCombat { objects, unblocks } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "unblocks", unblocks.then_some(&true))
+            }
+            I::BecomeBlocked { objects, by } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "by", by.as_ref())
+            }
+            I::PhaseOut {
+                objects,
+                until_source_leaves,
+                tap_on_phase_in,
+            } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "until", until_source_leaves.then_some(&"SOURCE_LEAVES"))?;
+                put_opt(m, "tapOnPhaseIn", tap_on_phase_in.then_some(&true))
+            }
+            I::Transform { objects }
             | I::Convert { objects }
-            | I::PhaseOut { objects }
             | I::Goad { objects }
             | I::Meld { objects }
             | I::Cloak { objects }

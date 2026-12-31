@@ -60,6 +60,31 @@ wire_enum! {
         EndOfCombat => "END_OF_COMBAT",
         /// During the activating player's draw step.
         YourDraw => "YOUR_DRAW",
+        /// Before attackers are declared in the turn's first combat phase.
+        BeforeAttackers => "BEFORE_ATTACKERS",
+        /// The same, only during an opponent's turn.
+        OpponentBeforeAttackers => "OPPONENT_BEFORE_ATTACKERS",
+        /// Before the turn's first combat phase, only during an opponent's turn.
+        OpponentBeforeCombat => "OPPONENT_BEFORE_COMBAT",
+        /// Before blockers are declared in the turn's first combat phase.
+        BeforeBlockers => "BEFORE_BLOCKERS",
+        /// Before the end of combat step of the turn's first combat phase.
+        BeforeEndOfCombat => "BEFORE_END_OF_COMBAT",
+    }
+}
+
+impl ActivationTiming {
+    /// Whether the window closes for the turn as its first combat phase ends (CR 506.8c-e).
+    #[must_use]
+    pub const fn first_combat_only(self) -> bool {
+        matches!(
+            self,
+            ActivationTiming::BeforeAttackers
+                | ActivationTiming::OpponentBeforeAttackers
+                | ActivationTiming::OpponentBeforeCombat
+                | ActivationTiming::BeforeBlockers
+                | ActivationTiming::BeforeEndOfCombat
+        )
     }
 }
 

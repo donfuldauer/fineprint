@@ -1028,7 +1028,11 @@ pub fn eval_value(
             .ok_or(InterpError::MissingX),
         ValueExpressionAST::Count(sel) => match last_known_count(env, ctx, sel)? {
             Some(n) => Ok(n),
-            None => Ok(len_i64(select_objects(env, ctx, sel)?.items.len())),
+            None => {
+                let mut found = select_objects(env, ctx, sel)?.items;
+                found.extend(departed_crew(env, ctx, sel, &found)?);
+                Ok(len_i64(found.len()))
+            }
         },
         ValueExpressionAST::Attr { reference, attr } => {
             let items = information_sources(env, ctx, reference)?;
@@ -1455,6 +1459,10 @@ pub fn eval_value(
                     | "turn.controllerUpkeep"
                     | "turn.controllerDraw"
                     | "turn.controllerEnd"
+                    | "turn.firstUpkeep"
+                    | "turn.firstEnd"
+                    | "controller.ringTempts"
+                    | "controller.venuesVisitedThisTurn"
                     | "turn.controllerCombat"
                     | "turn.attackers"
                     | "controller.declaredAttackers"
@@ -1838,6 +1846,43 @@ const LAST_KNOWN: &str = "LAST_KNOWN";
 /// count of `{"op":"AND","conditions":[SAME_AS reference, HAS_DESIGNATION LAST_KNOWN, ...]}` tests
 /// the other conditions on the view that `ATTR` reads through the same reference. `None` for every
 /// other selector.
+/// CR 608.2h, 702.122. "Creatures that crewed it this turn" counts also those that have left the
+/// battlefield, as they last were. Only for a filter that asks for them and names no zone.
+fn departed_crew(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    selector: &ObjectSelectorAST,
+    found: &[ObjectId],
+) -> Result<Vec<ObjectId>, InterpError> {
+    let ObjectSelectorAST::Filter(filter) = selector else {
+        return Ok(Vec::new());
+    };
+    let crewed = |p: &PredicateAST| matches!(p, PredicateAST::CrewedThisTurn { .. });
+    let (Some(predicate), None, None) = (&filter.predicate, &filter.zones, &filter.count) else {
+        return Ok(Vec::new());
+    };
+    let asks = match predicate.as_ref() {
+        PredicateAST::And(all) => all.iter().any(crewed),
+        one => crewed(one),
+    };
+    let Some(record) = env.chronicle().filter(|_| asks) else {
+        return Ok(Vec::new());
+    };
+    let crew: std::collections::BTreeSet<_> = record.crewed.iter().map(|(_, id)| *id).collect();
+    let mut departed = Vec::new();
+    for id in crew {
+        if found.contains(&id) || env.object(id).is_some() {
+            continue;
+        }
+        if let Some(view) = env.lki(id)
+            && eval_predicate_object(env, ctx, predicate, &view)?
+        {
+            departed.push(id);
+        }
+    }
+    Ok(departed)
+}
+
 fn last_known_count(
     env: &dyn InterpEnv,
     ctx: &EvalContext,

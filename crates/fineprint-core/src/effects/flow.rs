@@ -121,6 +121,14 @@ pub trait FlowHost: ContinuousHost {
     fn vote_finished(&mut self, _votes: &[(PlayerId, VoteChoice)]) -> Result<(), Interrupt> {
         Ok(())
     }
+    /// CR 701.38d. The additional votes of `voter`: the object of each effect, and whether the
+    /// player may leave the vote out.
+    ///
+    /// # Errors
+    /// Failures to read the rules of the live match.
+    fn extra_votes(&self, _voter: PlayerId) -> Result<Vec<(Option<ObjectId>, bool)>, Interrupt> {
+        Ok(Vec::new())
+    }
     /// CR 701.38. Tell the players how `voter` voted. `known_to` names the players who may know
     /// a secret vote, and is `None` for an open one.
     fn record_vote(
@@ -2052,11 +2060,22 @@ fn vote<H: FlowHost>(
         } else {
             &ballot
         };
-        if let Some(v) = cast_vote(host, choices, ctx, choice, ballot, voter, &reveal_to)? {
-            if choice.hidden != Some(true) {
-                host.record_vote(voter, &v, None);
+        // CR 701.38d. All votes of a player happen at the same time.
+        let mut times = 1;
+        for (source, optional) in host.extra_votes(voter)? {
+            let mut asked = ctx.clone();
+            asked.source = source.or(ctx.source);
+            if !optional || ask_yes_no(choices, &asked, voter, "CR 701.38d")? {
+                times += 1;
             }
-            votes.push((voter, v));
+        }
+        for _ in 0..times {
+            if let Some(v) = cast_vote(host, choices, ctx, choice, ballot, voter, &reveal_to)? {
+                if choice.hidden != Some(true) {
+                    host.record_vote(voter, &v, None);
+                }
+                votes.push((voter, v));
+            }
         }
     }
     // Secret votes are told together, after the last one, and only to the voter and to the

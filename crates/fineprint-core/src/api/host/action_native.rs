@@ -81,9 +81,31 @@ impl World {
             (ChoiceKind::Color, "chosenColor") => Stored::Color,
             (ChoiceKind::CreatureType, "chosenType") => Stored::CreatureType,
             (ChoiceKind::CardType, "chosenType") => Stored::CardType,
+            (ChoiceKind::Mode, "chosenDirection") => Stored::Anchor,
             _ => return Err(invalid()),
         };
-        let word = effects::choose_word(self, choices, ctx, &spec, ctx.controller)?;
+        let word = match (&spec.candidates, ctx.source) {
+            // CR 608.2d. One of two directions, known by the words of an entry choice.
+            (Some(fineprint_dsl::choice::ChoiceCandidates::Enum(words)), Some(source))
+                if spec.kind == ChoiceKind::Mode =>
+            {
+                if words
+                    .iter()
+                    .any(|w| !matches!(w.as_str(), "LEFT" | "RIGHT"))
+                {
+                    return Err(invalid());
+                }
+                super::replacement::text(
+                    choices,
+                    ctx.controller,
+                    source,
+                    "ANCHOR_WORD",
+                    words.clone(),
+                )?
+            }
+            _ if spec.kind == ChoiceKind::Mode => return Err(invalid()),
+            _ => effects::choose_word(self, choices, ctx, &spec, ctx.controller)?,
+        };
         if let Some(source) = ctx.source.filter(|id| {
             self.zones
                 .object(*id)
@@ -191,6 +213,9 @@ impl World {
             }
             "native.action.open_a_venue" if call.params.is_empty() => {
                 self.open_supplement(choices, controller, false, None)?;
+            }
+            "native.action.claim_prize" if call.params.is_empty() => {
+                self.claim_prize(controller, ctx.source)?
             }
             "native.action.roll_to_visit_your_venues" if call.params.is_empty() => {
                 self.visit_roll(controller)?

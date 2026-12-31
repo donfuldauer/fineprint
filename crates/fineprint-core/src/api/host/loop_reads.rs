@@ -901,8 +901,8 @@ impl Reads<'_> {
                 no_regeneration: _,
             }
             | Instruction::Regenerate { objects, then: _ }
-            | Instruction::RemoveFromCombat { objects }
-            | Instruction::BecomeBlocked { objects }
+            | Instruction::RemoveFromCombat { objects, .. }
+            | Instruction::BecomeBlocked { objects, .. }
             | Instruction::PutSticker { objects, kind: _ }
             | Instruction::TapOrUntap { objects, action: _ } => self.objects(objects),
             Instruction::If {

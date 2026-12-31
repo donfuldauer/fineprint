@@ -154,6 +154,37 @@ pub(super) const TURN_EFFECTS: [&str; 6] = [
     "native.turn.end_combat",
 ];
 
+/// The member of `native.turn.extra_phase` with the only creatures that can attack in the phase: a
+/// selector that stays live, or `{"ids":[...]}` for the objects that the effect fixed.
+pub(crate) const ONLY_ATTACKERS: &str = "onlyAttackers";
+
+/// CR 508.1c, 611.2c. The restriction on every creature that `only` does not name, for one combat.
+/// Fixed objects go into the bindings of `context`.
+fn only_attackers(
+    only: &serde_json::Value,
+    context: &mut crate::interp::EvalContext,
+) -> Result<fineprint_dsl::effect::Instruction, serde_json::Error> {
+    use crate::interp::Referent;
+    let selector = match only.get("ids") {
+        Some(ids) => {
+            let ids: Vec<u64> = serde_json::from_value(ids.clone())?;
+            let ids = ids
+                .into_iter()
+                .map(|id| Referent::Object(fineprint_base::ids::ObjectId::new(id)));
+            context.bindings.insert("$only".into(), ids.collect());
+            serde_json::json!({"ref":"BOUND","var":"$only"})
+        }
+        None => only.clone(),
+    };
+    serde_json::from_value(serde_json::json!({
+        "op":"CREATE_CONTINUOUS_EFFECT",
+        "duration":{"kind":"UNTIL_END_OF_COMBAT"},
+        "effects":[{"type":"RULE","kind":"ATTACK_RESTRICTION",
+            "attackers":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},
+            "exceptAttackers":selector}]
+    }))
+}
+
 // CR 500.7, CR 500.8, CR 500.9, CR 614.10, CR 725.1 and CR 725.2.
 // Validate the complete shape before touching the plan or invoking a host.
 pub(super) fn drive_native(
@@ -272,6 +303,47 @@ pub(super) fn drive_native(
                         plan.add_extra_phase(current, phase, None);
                     }
                 }
+                Ok(())
+            })?;
+        }
+        // CR 500.8, 508.1c. "Only … can attack during that combat phase."
+        "native.turn.extra_phase" if has(&["after", "phase", ONLY_ATTACKERS]) => {
+            use crate::events::Phase;
+            let phase: Phase =
+                serde_json::from_value(params["phase"].clone()).map_err(|_| invalid())?;
+            let relative = params["after"]
+                .as_str()
+                .filter(|s| matches!(*s, "CURRENT" | "THIS_MAIN" | "THIS_COMBAT"))
+                .ok_or_else(invalid)?;
+            if phase != Phase::Combat {
+                return Err(invalid());
+            }
+            let mut context = crate::interp::EvalContext::new(call.controller);
+            context.source = call.source;
+            let effect =
+                only_attackers(&params[ONLY_ATTACKERS], &mut context).map_err(|_| invalid())?;
+            choices.edit_turn(|plan, _| {
+                if let Some(current) = plan.current_phase()
+                    && match relative {
+                        "THIS_MAIN" => {
+                            matches!(current, Phase::PrecombatMain | Phase::PostcombatMain)
+                        }
+                        "THIS_COMBAT" => current == Phase::Combat,
+                        _ => true,
+                    }
+                {
+                    plan.add_extra_phase_with(current, phase, context, vec![effect]);
+                }
+                Ok(())
+            })?;
+        }
+        // CR 500.9, 500.10a. "That player gets an additional step", if it is their turn.
+        "native.turn.extra_step" if has(&["after", "step", "player"]) => {
+            let after = serde_json::from_value(params["after"].clone()).map_err(|_| invalid())?;
+            let step = serde_json::from_value(params["step"].clone()).map_err(|_| invalid())?;
+            let recipient = player()?;
+            choices.edit_turn(|plan, _| {
+                plan.add_extra_step_after(after, step, Some(recipient));
                 Ok(())
             })?;
         }
