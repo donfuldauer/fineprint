@@ -226,6 +226,14 @@ pub(super) fn next_cast_fault(rule: &RuleModification, resolved: bool) -> Option
     (!sound).then(|| "nextCast: it needs a resolved effect with `spells`, and is `true`".into())
 }
 
+/// Whether `rule` gives the keyword to the very spell that has it: `spells` is SELF, in a static
+/// ability that functions on the stack.
+pub(super) fn is_own_grant(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::ZoneRule
+        && rule.params.get("action").is_some_and(|v| v == GRANT)
+        && rule.params.get("spells") == Some(&json!({"ref":"SELF"}))
+}
+
 /// REQ-ING-008. What keeps a `GRANT_CAST_TRIGGER` rule from being carried out.
 pub(super) fn cast_grant_fault(rule: &RuleModification) -> Option<String> {
     if rule.kind != RuleKind::ZoneRule || rule.params.get("action").is_none_or(|v| v != GRANT) {
@@ -234,6 +242,10 @@ pub(super) fn cast_grant_fault(rule: &RuleModification) -> Option<String> {
     let sound = || {
         let params = &rule.params;
         let keyword = params.get("keyword")?.as_str()?;
+        if is_own_grant(rule) {
+            return (params.len() == 3 && free_keyword(keyword) && rule.cost.is_none())
+                .then_some(());
+        }
         let known = params.keys().all(|k| {
             matches!(
                 k.as_str(),

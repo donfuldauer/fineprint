@@ -102,7 +102,7 @@ pub use tokens::{
     token_spec_from_vocabulary,
 };
 pub(crate) use tokens::{
-    check_modifiers, chosen_qualities, copy_exceptions, copy_originals, inline_template,
+    check_modifiers, chosen_qualities, copy_exceptions, copy_originals, freeze_size, inline_template,
     value_exceptions,
 };
 pub(crate) use zones::choose_evidence;

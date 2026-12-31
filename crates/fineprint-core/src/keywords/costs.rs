@@ -676,6 +676,7 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects,
         to_zone,
         position: None,
@@ -860,6 +861,7 @@ fn expand_casualty(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         vec![("optional", Value::Bool(true))],
     )?;
     let copy = Instruction::CopySpellOrAbility {
+        grants: None,
         for_each_target: None,
         objects: self_ref(),
         new_targets: Some(true),

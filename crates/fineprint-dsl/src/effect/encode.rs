@@ -18,6 +18,7 @@ fn movement(step: &Instruction) -> Option<&Instruction> {
     use Instruction as I;
     match step {
         I::Mill { .. }
+        | I::Draw { .. }
         | I::Discard { .. }
         | I::Sacrifice { .. }
         | I::Destroy { .. }
@@ -77,9 +78,13 @@ impl Instruction {
                 to_zone,
                 face_down,
                 face_down_as,
+                enter_as,
                 transformed,
                 ..
             } => {
+                if enter_as.is_some() && (face_down.is_some() || *transformed == Some(true)) {
+                    return Err("enterAs excludes faceDown and transformed".to_owned());
+                }
                 if face_down_as.is_some()
                     && (*face_down != Some(true) || *transformed == Some(true))
                 {
@@ -88,6 +93,7 @@ impl Instruction {
                 if attached_to.is_some()
                     || entry_counters.is_some()
                     || face_down_as.is_some()
+                    || enter_as.is_some()
                     || attacking
                         .as_ref()
                         .is_some_and(super::EnterAttacking::attacks)
@@ -246,6 +252,10 @@ impl Instruction {
             {
                 Err("AMASS subtype must be a creature subtype".into())
             }
+            I::Amass {
+                remember_as: Some(key),
+                ..
+            } => check_free_str(key, "rememberAs"),
             I::PlayPermissionGrant {
                 until_next_grant: Some(false),
                 ..
@@ -328,12 +338,13 @@ impl Instruction {
                 let mut ids = std::collections::BTreeSet::new();
                 check_non_empty(abilities, "abilities")?;
                 for a in abilities {
-                    if !matches!(a, AbilityAST::Triggered(_) | AbilityAST::Static(_))
+                    if matches!(a, AbilityAST::Keyword(_) | AbilityAST::Spell(_))
                         || a.base().functions_in.as_deref() != Some(&[crate::expr::Zone::Command])
                         || !ids.insert(&a.base().ability_id)
                     {
                         return Err(
-                            "expected distinct static or triggered command abilities".into()
+                            "expected distinct static, triggered or activated command abilities"
+                                .into(),
                         );
                     }
                 }
@@ -688,6 +699,7 @@ impl Instruction {
                             I::Mill { .. }
                                 | I::Discard { .. }
                                 | I::CounterSpell { .. }
+                                | I::Draw { .. }
                                 | I::SearchLibrary { .. }
                                 | I::Move {
                                     to_zone: crate::expr::Zone::Battlefield,
@@ -702,6 +714,23 @@ impl Instruction {
                     return Err("FOLLOW_MOVE needs a movement followed by an effect".into());
                 }
                 Ok(())
+            }
+            I::ForEach {
+                iterator,
+                include_gone: true,
+                ..
+            } if !matches!(
+                iterator,
+                crate::ability::EventSubject::Object(crate::expr::ObjectSelectorAST::Ref(
+                    crate::expr::ReferenceAST::Bound { .. }
+                        | crate::expr::ReferenceAST::Remembered { .. }
+                        | crate::expr::ReferenceAST::Linked { .. }
+                        | crate::expr::ReferenceAST::Chosen { .. }
+                        | crate::expr::ReferenceAST::Target { .. }
+                ))
+            ) =>
+            {
+                Err("includeGone needs an iterator that refers to objects".into())
             }
             I::ForEach { bind, body, .. } | I::May { bind, body, .. } => {
                 if let Some(b) = bind {
@@ -1037,10 +1066,12 @@ impl Instruction {
             I::ForEach {
                 iterator,
                 bind,
+                include_gone,
                 body,
             } => {
                 m.serialize_entry("iterator", iterator)?;
                 put_opt(m, "bind", bind.as_ref())?;
+                put_opt(m, "includeGone", include_gone.then_some(&true))?;
                 m.serialize_entry("body", body)
             }
             I::Repeat {
@@ -1132,6 +1163,7 @@ impl Instruction {
                 position,
                 face_down,
                 face_down_as,
+                enter_as,
                 tapped,
                 under_control_of,
                 transformed,
@@ -1142,6 +1174,7 @@ impl Instruction {
                 put_opt(m, "position", position.as_ref())?;
                 put_opt(m, "faceDown", face_down.as_ref())?;
                 put_opt(m, "faceDownAs", face_down_as.as_ref())?;
+                put_opt(m, "enterAs", enter_as.as_ref())?;
                 put_opt(m, "tapped", tapped.as_ref())?;
                 put_opt(m, "underControlOf", under_control_of.as_ref())?;
                 put_opt(m, "transformed", transformed.as_ref())?;
@@ -1370,12 +1403,30 @@ impl Instruction {
             | I::Convert { objects }
             | I::Goad { objects }
             | I::Meld { objects }
-            | I::Cloak { objects }
-            | I::Explore { objects }
-            | I::Connive { objects } => m.serialize_entry("objects", objects),
-            I::Manifest { objects, player } => {
+            | I::Explore { objects } => m.serialize_entry("objects", objects),
+            I::Connive { objects, n } => {
                 m.serialize_entry("objects", objects)?;
-                put_opt(m, "player", player.as_ref())
+                put_opt(m, "n", n.as_ref())
+            }
+            I::Cloak {
+                objects,
+                shuffled,
+                tapped,
+            } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "shuffled", shuffled.then_some(&true))?;
+                put_opt(m, "tapped", tapped.then_some(&true))
+            }
+            I::Manifest {
+                objects,
+                player,
+                shuffled,
+                tapped,
+            } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "player", player.as_ref())?;
+                put_opt(m, "shuffled", shuffled.then_some(&true))?;
+                put_opt(m, "tapped", tapped.then_some(&true))
             }
             I::CounterSpell {
                 objects,
@@ -1474,9 +1525,14 @@ impl Instruction {
                 put_opt(m, "except", except.as_ref())
             }
             I::Populate | I::ChaosEnsues | I::Venture | I::RingTempts => Ok(()),
-            I::Amass { n, subtype } => {
+            I::Amass {
+                n,
+                subtype,
+                remember_as,
+            } => {
                 m.serialize_entry("n", n)?;
-                put_opt(m, "subtype", subtype.as_ref())
+                put_opt(m, "subtype", subtype.as_ref())?;
+                put_opt(m, "rememberAs", remember_as.as_ref())
             }
             I::Incubate { n } | I::EmpowerAlly { n } | I::Discover { n } | I::Blight { n } => {
                 m.serialize_entry("n", n)
@@ -1487,12 +1543,14 @@ impl Instruction {
                 for_each_target,
                 copier,
                 except,
+                grants,
             } => {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "newTargets", new_targets.as_ref())?;
                 put_opt(m, "forEachTarget", for_each_target.as_ref())?;
                 put_opt(m, "copier", copier.as_ref())?;
-                put_opt(m, "except", except.as_ref())
+                put_opt(m, "except", except.as_ref())?;
+                put_opt(m, "grants", grants.as_ref())
             }
             I::ChangeTargets { objects, choice } => {
                 m.serialize_entry("objects", objects)?;

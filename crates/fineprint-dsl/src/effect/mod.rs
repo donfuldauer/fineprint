@@ -58,7 +58,7 @@ mod util;
 mod tests;
 
 pub use self::duration::DurationAST;
-pub use self::entry::{EnterAttacking, FaceDownAs};
+pub use self::entry::{EnterAs, EnterAttacking, FaceDownAs};
 pub use self::native::{ManaProduction, NativeEffectAST};
 
 use self::util::{check_opaque_map, opaque_map, put_opt};
@@ -459,6 +459,8 @@ pub enum Instruction {
         face_down: Option<bool>,
         /// The characteristics that it has face down (JSON `faceDownAs`, CR 708.2).
         face_down_as: Option<FaceDownAs>,
+        /// What it is from its entry on (JSON `enterAs`, CR 614.12).
+        enter_as: Option<EnterAs>,
         /// Enters tapped.
         tapped: Option<bool>,
         /// Enters under this player's control (JSON `underControlOf`).
@@ -815,12 +817,14 @@ pub enum Instruction {
     },
     /// `POPULATE`.
     Populate,
-    /// `AMASS{n,subtype?}` (CR 701.47a, 701.47d).
+    /// `AMASS{n,subtype?,rememberAs?}` (CR 701.47a, 701.47d).
     Amass {
         /// The amount.
         n: ValueExpressionAST,
         /// Canonical creature subtype. Defaults to Zombie when absent.
         subtype: Option<String>,
+        /// The memory key under which the source keeps the amassed Army (JSON `rememberAs`).
+        remember_as: Option<String>,
     },
     /// `INCUBATE{n}`.
     Incubate {
@@ -842,6 +846,9 @@ pub enum Instruction {
         copier: Option<PlayerSelectorAST>,
         /// CR 707.9. What the copy of a spell has different (a non-empty opaque object).
         except: Option<BTreeMap<String, Value>>,
+        /// Abilities that the copy of a spell and the token it becomes gain. They are no copiable
+        /// values.
+        grants: Option<Vec<crate::ability::AbilityAST>>,
     },
     /// `CHANGE_TARGETS{objects, choice?}`.
     ChangeTargets {
@@ -987,27 +994,37 @@ pub enum Instruction {
         /// Merged onto.
         onto: ObjectSelectorAST,
     },
-    /// `MANIFEST{objects, player?}`.
+    /// `MANIFEST{objects, player?, shuffled?, tapped?}`.
     Manifest {
         /// Who manifests; absent: the controller of the effect.
         player: Option<PlayerSelectorAST>,
         /// What is manifested.
         objects: ObjectSelectorAST,
+        /// They are a face-down pile that is shuffled first.
+        shuffled: bool,
+        /// They enter tapped.
+        tapped: bool,
     },
-    /// `CLOAK{objects}`.
+    /// `CLOAK{objects, shuffled?, tapped?}`.
     Cloak {
         /// What is cloaked.
         objects: ObjectSelectorAST,
+        /// They are a face-down pile that is shuffled first.
+        shuffled: bool,
+        /// They enter tapped.
+        tapped: bool,
     },
     /// `EXPLORE{objects}`.
     Explore {
         /// What explores.
         objects: ObjectSelectorAST,
     },
-    /// `CONNIVE{objects}`.
+    /// `CONNIVE{objects, n?}`.
     Connive {
         /// What connives.
         objects: ObjectSelectorAST,
+        /// How many cards are drawn and discarded; one if absent.
+        n: Option<ValueExpressionAST>,
     },
     /// `DISCOVER{n}`.
     Discover {
@@ -1083,7 +1100,7 @@ pub enum Instruction {
         /// Run otherwise (JSON `else`, non-empty when present).
         otherwise: Option<Vec<Instruction>>,
     },
-    /// `FOR_EACH{iterator, bind?, body}`.
+    /// `FOR_EACH{iterator, bind?, includeGone?, body}`.
     ForEach {
         /// What is iterated.
         iterator: EventSubject,
@@ -1091,6 +1108,9 @@ pub enum Instruction {
         bind: Option<String>,
         /// Run per element (non-empty).
         body: Vec<Instruction>,
+        /// The body also runs for the objects that are gone by then, as they last existed (JSON
+        /// `includeGone`). Only for an iterator that is a reference to objects.
+        include_gone: bool,
     },
     /// `REPEAT{times, body, withX?}`.
     Repeat {

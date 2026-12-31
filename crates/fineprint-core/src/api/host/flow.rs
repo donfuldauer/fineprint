@@ -760,6 +760,7 @@ impl FlowHost for World {
             action = only;
         }
         let expected = match action {
+            Instruction::Draw { .. } => return Some(self.drawn_since(mark)),
             Instruction::Mill { .. } => ZoneChangeCause::Mill,
             Instruction::Discard { .. } => ZoneChangeCause::Discard,
             Instruction::Destroy { .. } => ZoneChangeCause::Destroy,
@@ -1312,4 +1313,24 @@ fn describes_event(body: &[Instruction], event: &GameEvent) -> bool {
         TurnFaceDown { .. } => matches!(event, GameEvent::TurnFaceDown { .. }),
         _ => false,
     })
+}
+
+impl World {
+    /// CR 121.1. The cards drawn since `mark` that are still in the hand that they were drawn into,
+    /// each with the object that it is now. The instructions after the draw refer to them, which
+    /// shows them to nobody.
+    fn drawn_since(&self, mark: u64) -> Vec<(ObjectId, Option<ObjectId>)> {
+        use crate::events::Outcome;
+        let batches = self.events.log().batches_since(mark);
+        let drawn = batches.iter().flat_map(|b| &b.events).filter_map(|event| {
+            let (GameEvent::Draw { .. }, Outcome::ZoneChange(m)) =
+                (event.instance.event(), &event.outcome)
+            else {
+                return None;
+            };
+            let there = self.zones.object(m.new).is_some_and(|o| o.zone == m.to);
+            Some((m.old, there.then_some(m.new)))
+        });
+        drawn.collect()
+    }
 }

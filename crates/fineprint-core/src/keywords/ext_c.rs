@@ -534,6 +534,7 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects,
         to_zone,
         position: None,
@@ -862,6 +863,7 @@ fn expand_myriad(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         ])),
     };
     let per_opponent = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::EachOpponent)),
         bind: Some(MYRIAD_VAR.to_owned()),
         body: vec![Instruction::May {

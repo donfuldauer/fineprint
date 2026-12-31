@@ -755,6 +755,7 @@ fn req_dsl_010_typed_fields() {
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: self_sel(),
             to_zone: Zone::Library,
             position: Some(Position::Top),
@@ -1555,11 +1556,13 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             otherwise: Some(vec![]),
         },
         Instruction::ForEach {
+            include_gone: false,
             iterator: EventSubject::Players(PlayerGroup::AllPlayers),
             bind: None,
             body: vec![],
         },
         Instruction::ForEach {
+            include_gone: false,
             iterator: EventSubject::Players(PlayerGroup::AllPlayers),
             bind: Some("x".to_owned()),
             body: body.clone(),

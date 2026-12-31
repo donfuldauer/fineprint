@@ -1721,6 +1721,16 @@ pub fn eval_value(
             })))
         }
         // CR 702.101a: "the total life lost this way".
+        // The number that a delayed trigger captured as it was created.
+        ValueExpressionAST::Memory(key)
+            if key.starts_with(crate::triggers::RESOLUTION_NUMBER)
+                && matches!(ctx.chosen.get(key), Some(super::ChosenValue::Number(_))) =>
+        {
+            match ctx.chosen.get(key) {
+                Some(super::ChosenValue::Number(n)) => Ok(*n),
+                _ => Err(InterpError::UnboundVariable(key.clone())),
+            }
+        }
         ValueExpressionAST::Memory(key) if key == "resolution.lifeLostThisWay" => {
             Ok(env.life_lost_this_way())
         }
@@ -1793,6 +1803,10 @@ fn reference_view(
 /// Marks the context of an instruction that is being carried out. The DSL allows no `.` in a
 /// variable name, so card data cannot bind the names that hold one (R12).
 pub(crate) const CARRYING_OUT: &str = "$effect.running";
+
+/// The binding of the card in the graveyard that the source of an ability became, an Aura whose
+/// enchanted permanent left the battlefield (CR 400.7f).
+pub(crate) const AURA_CARD: &str = "$source.auraCard";
 
 /// The binding `[old, followed]` of an ability whose source moved: the source as the ability had
 /// it, and the object that it was when the resolution began or that the effect follows now.

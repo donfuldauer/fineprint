@@ -440,6 +440,7 @@ impl World {
         controller: PlayerId,
     ) -> Vec<fineprint_dsl::ability::AbilityAST> {
         use fineprint_dsl::ability::{AbilityAST, AbilityBase, KeywordInstanceAST};
+        use fineprint_dsl::expr::Zone;
         let mut grants = Vec::new();
         for entry in rules.applying(RuleKind::ZoneRule, controller) {
             if entry.action() != Some("GRANT_CAST_TRIGGER")
@@ -461,6 +462,22 @@ impl World {
                 _ => continue,
             };
             for _ in 0..count {
+                grants.push(AbilityAST::Keyword(KeywordInstanceAST::new(
+                    AbilityBase::new(format!("cast.grant.{}", grants.len())),
+                    keyword.to_owned(),
+                )));
+            }
+        }
+        // CR 113.6b. The spell can have the keyword by a static ability of its own.
+        let own = self.face(id).map_or(&[][..], |face| &face.abilities);
+        for rule in own.iter().flat_map(|a| match a {
+            AbilityAST::Static(_) => self.functioning_rules(a, id, controller, Zone::Stack),
+            _ => vec![],
+        }) {
+            let keyword = rule.params.get("keyword").and_then(|k| k.as_str());
+            if super::cast_grants::is_own_grant(&rule)
+                && let Some(keyword) = keyword.filter(|k| super::cast_grants::free_keyword(k))
+            {
                 grants.push(AbilityAST::Keyword(KeywordInstanceAST::new(
                     AbilityBase::new(format!("cast.grant.{}", grants.len())),
                     keyword.to_owned(),

@@ -793,7 +793,11 @@ impl World {
         if let Some(group) = slot.group {
             return self.characteristic_groups(group, targets);
         }
-        if let Some(link @ (PreviousTarget::OwnedBy | PreviousTarget::ControlledBy)) = slot.previous
+        if let Some(
+            link @ (PreviousTarget::OwnedBy
+            | PreviousTarget::ControlledBy
+            | PreviousTarget::SameController),
+        ) = slot.previous
         {
             let mut groups = std::collections::BTreeMap::new();
             for &target in targets {
@@ -816,6 +820,19 @@ impl World {
                         bucket.push(target);
                     }
                 }
+            }
+            if link == PreviousTarget::SameController {
+                // CR 601.2c. A permanent stands for its controller.
+                let mut out = Vec::new();
+                for id in self.permanents.ids() {
+                    let of = self.live_controller(id).and_then(|p| groups.get(&p));
+                    if let Some(group) = of {
+                        let first = std::iter::once(ChoiceTarget::Object(id));
+                        out.push(first.chain(group[1..].iter().copied()).collect());
+                    }
+                }
+                out.extend(groups.into_values());
+                return out;
             }
             return groups.into_values().collect();
         }

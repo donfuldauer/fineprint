@@ -1231,7 +1231,7 @@ impl World {
                     {
                         self.zones.object(id).is_some_and(|record| {
                             let zone = super::environment::zone(record.zone.kind());
-                            matches!(zone, Zone::Hand | Zone::Graveyard)
+                            matches!(zone, Zone::Hand | Zone::Graveyard | Zone::Exile)
                                 && sel.zones.as_deref() == Some(&[zone])
                         })
                     }

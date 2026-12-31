@@ -637,7 +637,10 @@ fn explore() -> Instruction {
 }
 
 fn connive() -> Instruction {
-    Instruction::Connive { objects: objs() }
+    Instruction::Connive {
+        n: None,
+        objects: objs(),
+    }
 }
 
 fn discover(n: i64) -> Instruction {
@@ -1332,6 +1335,8 @@ fn manifest_one_at_a_time() {
     let on_bf = h.creature(1);
     let cards: Vec<CardId> = lib.iter().map(|o| h.card_of(*o)).collect();
     let ins = Instruction::Manifest {
+        shuffled: false,
+        tapped: false,
         player: None,
         objects: objs(),
     };
@@ -1379,7 +1384,11 @@ fn cloak_and_prohibited_and_empty() {
     let mut h = SHost::new();
     let card = h.card(2, ZoneKind::Graveyard, &["Creature"], 0);
     let cid = h.card_of(card);
-    let ins = Instruction::Cloak { objects: objs() };
+    let ins = Instruction::Cloak {
+        shuffled: false,
+        tapped: false,
+        objects: objs(),
+    };
     let out = run(&h, &cx(1, &[card], &[]), &ins, &[]).done();
     let new = out.now(cid);
     assert_eq!(out.profiles, vec![(new, "CLOAK".to_owned())]);
@@ -1402,6 +1411,8 @@ fn cloak_and_prohibited_and_empty() {
         },
     );
     let manifest = Instruction::Manifest {
+        shuffled: false,
+        tapped: false,
         player: None,
         objects: objs(),
     };

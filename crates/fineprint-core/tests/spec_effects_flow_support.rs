@@ -50,6 +50,7 @@ pub fn if_(
 /// `FOR_EACH{iterator, bind?, body}`.
 pub fn for_each(iterator: EventSubject, bind: Option<&str>, body: Vec<Instruction>) -> Instruction {
     Instruction::ForEach {
+        include_gone: false,
         iterator,
         bind: bind.map(str::to_owned),
         body,

@@ -142,6 +142,7 @@ fn req_cast_003_copy_choices_and_division_are_independent() {
             c,
             &ctx,
             &Instruction::CopySpellOrAbility {
+                grants: None,
                 for_each_target: None,
                 objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                 new_targets: None,
@@ -1081,6 +1082,7 @@ fn req_cast_002_grave_cast_destination_tracks_one_spell() {
                     c,
                     &ctx,
                     &Instruction::CopySpellOrAbility {
+                        grants: None,
                         for_each_target: None,
                         objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
                         new_targets: None,
