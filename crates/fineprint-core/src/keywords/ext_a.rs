@@ -639,6 +639,7 @@ fn unless_you_pay(cost: CostAST, body: Vec<Instruction>) -> Instruction {
         cost_times: None,
         unpaid_bind: None,
         mana_cost_of: None,
+        mana_cost_less: None,
         if_paid: None,
         payer: controller(),
         cost: vec![cost],

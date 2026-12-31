@@ -115,6 +115,9 @@ pub(crate) use autotap::{output_max, preview_auto_tap_with};
 pub use plan::{PaymentPlan, plan_payment, spend};
 pub use pool::ManaPool;
 
+/// The purpose tag of a spell that no mana can be spent to cast (CR 106.6, 118.3).
+pub(crate) const NO_MANA: &str = "spell:no-mana";
+
 /// One of the six types of mana (CR 106.1b).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -349,7 +352,8 @@ impl ManaUnit {
                 .range(prefix.to_owned()..)
                 .map_while(move |tag| tag.strip_prefix(prefix))
         };
-        self.restrictions.iter().all(|r| r.allows(purpose))
+        !purpose.tags.contains(NO_MANA)
+            && self.restrictions.iter().all(|r| r.allows(purpose))
             && named(ONLY_FROM).all(|quality| match quality {
                 "snow" => self.source_is_snow,
                 _ => self

@@ -1515,6 +1515,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
+            mana_cost_less: None,
             if_paid: None,
             payer: ctrl(),
             cost: vec![],
@@ -1527,6 +1528,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
+            mana_cost_less: None,
             if_paid: None,
             payer: ctrl(),
             cost: cost.clone(),
@@ -2532,6 +2534,7 @@ fn req_dsl_010_local_payment_x() {
         "costX":{"LITERAL":2},"body":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":"X"}]});
     for cost in [
         json!({"cost":"PAY_MANA","mana":"{X}"}),
+        json!({"cost":"PAY_MANA","mana":"{X}{R}"}),
         json!({"cost":"PAY_LIFE","amount":"X"}),
     ] {
         doc["cost"] = json!([cost]);
@@ -2539,7 +2542,7 @@ fn req_dsl_010_local_payment_x() {
         assert_eq!(serde_json::to_value(instruction).unwrap(), doc);
     }
     for cost in [
-        json!({"cost":"PAY_MANA","mana":"{X}{R}"}),
+        json!({"cost":"PAY_MANA","mana":"{X}{X}"}),
         json!({"cost":"PAY_MANA","mana":"{Y}"}),
         json!({"cost":"PAY_LIFE","amount":{"LITERAL":2}}),
     ] {

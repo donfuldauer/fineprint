@@ -284,6 +284,7 @@ impl ParsedAbility {
                 AbilityAST::Activated(a) => fineprint_core::api::supports_fixed_mana(a),
                 // CR 605.1b. Ordinary event and phase triggers resolve on
                 // the stack. Never route a mana trigger through that path.
+                AbilityAST::Static(rule) if limits_own_x(rule, &self.ast) => true,
                 AbilityAST::Triggered(a) => {
                     use fineprint_dsl::ability::{EventKind, Trigger};
                     if a.base.is_mana_ability == Some(true) {

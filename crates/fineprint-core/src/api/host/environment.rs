@@ -84,6 +84,14 @@ impl World {
         {
             view.designations.insert("ADVENTURE".into());
         }
+        // CR 702.143c. Being foretold is public, unlike the card.
+        if view.zone == Zone::Exile
+            && let Some((_, _, how)) = self.play.exiled.get(&view.id)
+            && how == "FORETELL"
+        // guard-allow: card-branch (a keyword)
+        {
+            view.designations.insert("FORETOLD".into());
+        }
         // CR 903.3b-c. A merged permanent inherits this designation
         // from any component, even after control changes.
         if !self.play.command.leaders.is_empty()

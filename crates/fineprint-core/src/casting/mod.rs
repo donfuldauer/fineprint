@@ -118,6 +118,22 @@ mod pay;
 mod repeated;
 pub(crate) use repeated::repeated_cost;
 
+/// CR 122.1. The kind and number of the counters that `item` gives to the player who pays:
+/// `PUT_COUNTERS` on the CONTROLLER.
+pub(crate) fn payer_counters(
+    item: &fineprint_dsl::ability::CostAST,
+) -> Option<(&str, &fineprint_dsl::expr::ValueExpressionAST)> {
+    use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST};
+    match item {
+        fineprint_dsl::ability::CostAST::PutCounters {
+            on: ObjectSelectorAST::Ref(ReferenceAST::Controller),
+            kind,
+            amount,
+        } => Some((kind, amount)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod activate_tests;
 #[cfg(test)]

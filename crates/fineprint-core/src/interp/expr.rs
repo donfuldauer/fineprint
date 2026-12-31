@@ -1214,14 +1214,21 @@ pub fn eval_value(
                     AggregateAttr::ManaValue => Some(v.mana_value),
                     // CR 107.4, 700.5. A hybrid symbol is one matching symbol,
                     // even when two colored components appear on it.
-                    AggregateAttr::ManaSymbols => color.as_ref().map(|color| {
+                    // Without a color, every colored symbol counts once.
+                    AggregateAttr::ManaSymbols => Some({
+                        let counts = |symbol: &str| match &color {
+                            Some(color) => symbol_has_color(symbol, color),
+                            None => ["white", "blue", "black", "red", "green"]
+                                .iter()
+                                .any(|color| symbol_has_color(symbol, color)),
+                        };
                         v.characteristics.mana_cost.as_ref().map_or(0, |cost| {
                             cost.symbols()
                                 .iter()
                                 .filter(|symbol| {
                                     let symbol = symbol.to_string();
                                     // A color written as a symbol counts that very symbol.
-                                    symbol == *color || symbol_has_color(&symbol, color)
+                                    color.as_ref() == Some(&symbol) || counts(&symbol)
                                 })
                                 .fold(0_i64, |n, _| n.saturating_add(1))
                         })
@@ -2313,6 +2320,7 @@ pub(super) fn holds_designation(env: &dyn InterpEnv, player: PlayerId, kind: &st
 fn paid_type_verb(key: &str) -> Option<&str> {
     let (verb, rest) = key.strip_prefix("cost.object.")?.split_once('.')?;
     let quality = rest.starts_with("type.")
+        || matches!(rest, "designation.modified" | "designation.suspected")
         || matches!(
             rest,
             "color.white" | "color.blue" | "color.black" | "color.red" | "color.green"

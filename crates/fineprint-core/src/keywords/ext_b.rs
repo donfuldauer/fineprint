@@ -1467,6 +1467,7 @@ fn expand_champion(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
+            mana_cost_less: None,
             if_paid: None,
             payer: controller(),
             cost: vec![exile_another],

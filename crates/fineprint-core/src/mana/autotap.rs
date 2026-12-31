@@ -527,7 +527,9 @@ pub(crate) fn preview_auto_tap_with(
     let Some(d) = super::plan::payment_demand(cost, purpose) else {
         return Vec::new();
     };
-    let total: u64 = d.iter().fold(0u64, |a, &x| a.saturating_add(x));
+    let plain = d;
+    let d = super::plan::useful_demand(d, purpose);
+    let total: u64 = plain.iter().fold(0u64, |a, &x| a.saturating_add(x));
     let considered = sources.get(..MAX_SOURCES).unwrap_or(sources);
 
     // Prune: keep only outputs that could contribute a spent unit (CR 106.6, 107.4).

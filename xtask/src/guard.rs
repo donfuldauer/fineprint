@@ -934,7 +934,9 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             kind,
             "CastPermission" | "PlayPermission" | "CostReduction" | "CostIncrease"
         ),
-        ("api/host/specials.rs", "reduced_special") => kind == "CostReduction",
+        ("api/host/specials.rs", "changed_special" | "special_cost_fault") => {
+            matches!(kind, "CostReduction" | "CostIncrease")
+        }
         ("api/host/cast_grants.rs", "is_own_grant") => kind == "ZoneRule",
         ("api/host/play.rs", "use_limit_fault") => kind == "CastPermission",
         ("api/host/play.rs", "look_permission_fault") => {
@@ -1002,10 +1004,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/cost_laws.rs", "cost_ban_fault" | "cost_banned" | "copy_banned") => {
             kind == "Prohibition"
         }
-        ("api/host/cost_laws.rs", "lost_becomes") => kind == "ManaRule",
+        ("api/host/cost_laws.rs", "lost_becomes" | "refuses_mana") => kind == "ManaRule",
         (
             "api/host/cost_laws.rs",
-            "permissions_with" | "permission_counters" | "permission_price",
+            "permissions_with" | "permission_extras" | "permission_price",
         ) => kind == "CastPermission",
         ("api/inspect.rs", "rules") => kind == "ALL",
         _ => false,

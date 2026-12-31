@@ -1053,7 +1053,7 @@ pub enum ValueExpressionAST {
         op: AggregateOp,
         /// Characteristic to read.
         attr: AggregateAttr,
-        /// Required for MANA_SYMBOLS, omitted otherwise.
+        /// The color of the symbols for MANA_SYMBOLS (absent: any color), omitted otherwise.
         color: Option<WordRef>,
         /// For COUNTERS only. Omission sums every kind on each object.
         counter_kind: Option<String>,
@@ -2432,7 +2432,7 @@ impl FromJson for ValueExpressionAST {
                 let op = AggregateOp::from_json(o.req("op")?)?;
                 let attr = AggregateAttr::from_json(o.req("attr")?)?;
                 let color = if attr == AggregateAttr::ManaSymbols {
-                    Some(WordRef::from_json(o.req("color")?)?)
+                    o.opt("color")?.map(WordRef::from_json).transpose()?
                 } else {
                     None
                 };
@@ -2508,8 +2508,8 @@ impl Members for ValueBody<'_> {
             } => {
                 m.serialize_entry("op", op)?;
                 m.serialize_entry("attr", attr)?;
-                if color.is_some() != (*attr == AggregateAttr::ManaSymbols) {
-                    return Err(ser::Error::custom("color required only for MANA_SYMBOLS"));
+                if color.is_some() && *attr != AggregateAttr::ManaSymbols {
+                    return Err(ser::Error::custom("color is only for MANA_SYMBOLS"));
                 }
                 if let Some(word) = color {
                     m.serialize_entry("color", word)?;

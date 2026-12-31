@@ -300,6 +300,7 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         }
         "duringStep" => !matches!(value, FilterValue::Name(name) if step_named(name).is_some()),
         "duringUntapStep" => !truth(value) || matcher.kind != K::Untapped,
+        "paid" => value != &FilterValue::Bool(true) || matcher.kind != K::LifeLost,
         "gained" => value != &FilterValue::Bool(true) || matcher.kind != K::ControlChanged,
         "declaringAttack" => !truth(value) || matcher.kind != K::Tapped,
         "damagedBySourceThisTurn" => {

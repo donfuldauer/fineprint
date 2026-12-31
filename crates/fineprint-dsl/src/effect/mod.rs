@@ -94,6 +94,8 @@ wire_enum! {
         AnyColor => "ANY_COLOR",
         /// Colored and colorless requirements may use any mana type.
         AnyType => "ANY_TYPE",
+        /// Colored requirements may use colorless mana.
+        ColorlessAsAnyColor => "COLORLESS_AS_ANY_COLOR",
     }
 }
 
@@ -1175,6 +1177,8 @@ pub enum Instruction {
         cost_times: Option<ValueExpressionAST>,
         /// The cost is the mana cost of this object (CR 118.6); `cost` is then empty.
         mana_cost_of: Option<crate::expr::ReferenceAST>,
+        /// How much less generic mana than that is paid (JSON `reduceGeneric`, CR 118.7a).
+        mana_cost_less: Option<u32>,
         /// Who pays.
         payer: PlayerSelectorAST,
         /// The cost (non-empty).

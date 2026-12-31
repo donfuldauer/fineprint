@@ -125,6 +125,89 @@ pub(super) fn payment_demand(cost: &ManaComponent, purpose: &SpendPurpose) -> Op
     Some(demand)
 }
 
+/// The most ways to divide the colored symbols among the types that can pay for them.
+const MAX_RECOLORED: usize = 4096;
+
+/// The types whose mana can be spent as another one, by the tags `spend-as:mana:S>T` of `purpose`
+/// (CR 609.4b), as pairs of slots. `T` is `*` for any color.
+fn substitutes(purpose: &SpendPurpose) -> Vec<(usize, usize)> {
+    let slot = |c: char| "WUBRGC".find(c);
+    let mut out = Vec::new();
+    for tag in &purpose.tags {
+        let Some((from, to)) = tag
+            .strip_prefix("spend-as:mana:")
+            .and_then(|rest| rest.split_once('>'))
+        else {
+            continue;
+        };
+        let Some(from) = from.chars().next().and_then(slot) else {
+            continue;
+        };
+        for t in 0..6 {
+            let named = to.chars().next().and_then(slot) == Some(t);
+            if t != from && (named || to == "*" && t < 5) {
+                out.push((from, t));
+            }
+        }
+    }
+    out
+}
+
+/// The demands that pay the same symbols with other types, the plain one first. Each symbol is
+/// replaced at most once: mana that counts as a color doesn't count as what that color could be.
+fn recolored(demand: [u64; 8], purpose: &SpendPurpose) -> Vec<[u64; 8]> {
+    let mut all = vec![[0u64; 8]];
+    let pairs = substitutes(purpose);
+    if pairs.is_empty() {
+        return vec![demand];
+    }
+    for (slot, &n) in demand.iter().enumerate() {
+        let others = pairs.iter().filter(|(_, to)| *to == slot);
+        let others: Vec<usize> = others.map(|(from, _)| *from).collect();
+        // What is left of `n` goes to each other type in turn, and the rest to its own.
+        let mut parts: Vec<([u64; 8], u64)> = all.into_iter().map(|d| (d, n)).collect();
+        for from in others {
+            let mut next = Vec::new();
+            for (base, left) in parts {
+                for k in 0..=left {
+                    if next.len() >= MAX_RECOLORED {
+                        break;
+                    }
+                    let mut d = base;
+                    if let Some(x) = d.get_mut(from) {
+                        *x = x.saturating_add(k);
+                    }
+                    next.push((d, left - k));
+                }
+            }
+            parts = next;
+        }
+        all = parts
+            .into_iter()
+            .map(|(mut d, left)| {
+                if let Some(x) = d.get_mut(slot) {
+                    *x = x.saturating_add(left);
+                }
+                d
+            })
+            .collect();
+    }
+    all
+}
+
+/// `demand` for a test of which units are of use: a type that can be spent as another one is
+/// wanted where that one is.
+pub(super) fn useful_demand(mut demand: [u64; 8], purpose: &SpendPurpose) -> [u64; 8] {
+    let plain = demand;
+    for (from, to) in substitutes(purpose) {
+        let extra = plain.get(to).copied().unwrap_or(0);
+        if let Some(x) = demand.get_mut(from) {
+            *x = x.saturating_add(extra);
+        }
+    }
+    demand
+}
+
 /// Plans the payment of `cost` from `pool` for `purpose` (REQ-CAST-001; CR 601.2h, 118.3a).
 ///
 /// Colored symbols need a unit of exactly that color (CR 107.4a), `{C}` a colorless unit
@@ -140,7 +223,7 @@ pub fn plan_payment(
     purpose: &SpendPurpose,
 ) -> Option<PaymentPlan> {
     let units = pool.units();
-    let mut demand = payment_demand(cost, purpose)?;
+    let demand = payment_demand(cost, purpose)?;
     // CR 106.6: only allowed units take part, in the tie-break order.
     let mut order: Vec<usize> = (0..units.len())
         .filter(|&i| units.get(i).is_some_and(|u| u.allowed_for(purpose)))
@@ -153,9 +236,9 @@ pub fn plan_payment(
         }
     }
     // CR 601.2h: no partial payment.
-    if !feasible(&demand, &counts) {
-        return None;
-    }
+    let mut demand = recolored(demand, purpose)
+        .into_iter()
+        .find(|demand| feasible(demand, &counts))?;
     let mut spent = Vec::new();
     for &i in &order {
         if demand.iter().all(|d| *d == 0) {

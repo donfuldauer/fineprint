@@ -890,6 +890,7 @@ fn try_evaluate<'a, S: CostHost>(
                 pick(action, Some(from), Goal::Count(1))
             }
         },
+        node if super::payer_counters(node).is_some() => Item::Nothing,
         CostAST::PutCounters { on, kind, amount } => match count(amount)? {
             0 => Item::Nothing,
             amount => {
