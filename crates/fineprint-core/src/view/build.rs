@@ -371,10 +371,12 @@ impl<'a> Builder<'a> {
     }
 
     /// The turn number of `player`'s most recent turn: the current turn when they are active,
-    /// else the last `TurnBegins` of theirs in the event log; `None` if they had none.
+    /// else the last `TurnBegins` of theirs in the event log; `None` if they had none. A team
+    /// has its turns together (CR 805.4).
     fn most_recent_turn(&self, player: PlayerId) -> Option<u64> {
         let turn = self.src.game.turn();
-        if turn.active_player() == Some(player) {
+        let theirs = |p| crate::format::paired::allied(self.src.game, p, player);
+        if turn.active_player().is_some_and(theirs) {
             return Some(turn.turn_number());
         }
         self.src.events?.log().batches().iter().rev().find_map(|b| {
@@ -383,7 +385,7 @@ impl<'a> Builder<'a> {
                 .rev()
                 .find_map(|e| match (e.instance.event(), &e.outcome) {
                     (GameEvent::TurnBegins { player: p }, Outcome::TurnBegan { turn })
-                        if *p == player =>
+                        if theirs(*p) =>
                     {
                         Some(*turn)
                     }
