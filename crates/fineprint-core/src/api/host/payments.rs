@@ -2103,6 +2103,91 @@ impl World {
         }
     }
 
+    /// CR 601.2b, 601.2h. The additional costs in `spec` that the player could pay together with the
+    /// rest of the price, whichever way the spell is cast: the question for the costs leaves out the
+    /// others. A cost is left out only if it is shown to be unpayable. A repeatable one is listed as
+    /// often as it can be paid.
+    ///
+    /// `self` is the state with the spell on the stack, as for [`World::default_cost`].
+    pub(super) fn payable_additional(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        spec: &CostSpec,
+    ) -> Vec<u32> {
+        let all: Vec<u32> = (0u32..).take(spec.additional_costs.len()).collect();
+        let mut board = self.clone();
+        board.play.life_for_mana = true;
+        // Only the player can say what some mana abilities make or cost.
+        let counted = PayState::mana_sources(&board, req.caster);
+        let by_hand = |(id, name): &(ObjectId, String)| {
+            !counted
+                .iter()
+                .any(|s| s.source == *id && s.ability_id == *name)
+        };
+        if PayState::available_mana_abilities(self, req.caster)
+            .iter()
+            .any(by_hand)
+        {
+            return all;
+        }
+        let stages = board.proposed_stages(req);
+        let rules = board.additional_rules(req);
+        // Past the limit, every cost counts as payable.
+        let mut probes = Probes {
+            left: MAX_DEFAULT_PROBES,
+            offer: true,
+        };
+        let ways: Vec<_> = match spec.alternative_costs.len() {
+            0 => vec![None],
+            n => (0u32..).take(n).map(Some).collect(),
+        };
+        let mut can_pay = |additional: &[u32]| {
+            ways.iter().any(|&alternative| {
+                let creatures = spec.harmonize_candidates.iter().copied().map(Some);
+                std::iter::once(None).chain(creatures).any(|harmonize| {
+                    let mut proposal = Proposal {
+                        modes: modes.to_vec(),
+                        costs: CostChoice {
+                            alternative,
+                            additional: additional.to_vec(),
+                            x: spec.x_range.map(|(low, _)| low),
+                            harmonize,
+                            ..CostChoice::default()
+                        },
+                        ..Proposal::default()
+                    };
+                    board.payable(req, &stages, &mut proposal, spec, &mut probes)
+                })
+            })
+        };
+        let mut listed = vec![];
+        for rule in rules.iter().filter(|r| optional_payment(r)) {
+            let same = |i: &u32| {
+                additional_at(&rules, *i as usize).is_some_and(|other| std::ptr::eq(rule, other))
+            };
+            let slots: Vec<u32> = all.iter().copied().filter(same).collect();
+            // Each object sacrificed for a discount can be the one that makes the price payable.
+            // Every other payment only adds to the price.
+            let cheaper = unit_price(rule).is_some();
+            let mut most = 0;
+            for n in 1..=slots.len() {
+                if can_pay(&slots[..n]) {
+                    most = n;
+                } else if !cheaper {
+                    break;
+                }
+            }
+            listed.extend_from_slice(&slots[..most]);
+        }
+        listed.sort_unstable();
+        // Nothing at all looks payable: this look at the price misses something.
+        if listed.is_empty() && !can_pay(&[]) {
+            return all;
+        }
+        listed
+    }
+
     /// CR 601.2b, 107.4e. The options of the hybrid and similar symbols with which the chosen
     /// `costs` can be paid, for the default answer: the same search as for the offer, with the same
     /// limits. `None` if it finds none.

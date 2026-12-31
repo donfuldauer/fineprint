@@ -294,6 +294,7 @@ impl World {
             cost_actions,
             items_ahead,
             previewed,
+            life_for_mana,
             activating,
             paying_on_resolution,
             paying_x,
@@ -480,7 +481,7 @@ impl World {
                     spending,
                     permission_price,
                 ),
-                (items_ahead, previewed),
+                (items_ahead, previewed, life_for_mana),
                 (
                     paying_on_resolution,
                     paying_x,

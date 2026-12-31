@@ -437,6 +437,7 @@ pub fn announce<S: CastState>(
         default: None,
         additional: None,
         symbols: None,
+        payable: None,
     };
     announce_with(state, ctx, request, &hints)
 }
@@ -453,7 +454,13 @@ pub(crate) struct CostHints<S> {
     /// The options of the cost symbols that the default answer names. Without it, and where it
     /// returns `None`, the default is the first option of each.
     pub(crate) symbols: Option<DefaultSymbols<S>>,
+    /// Which additional costs the question lists. Without it, it lists all of them.
+    pub(crate) payable: Option<PayableAdditional<S>>,
 }
+
+/// The indices, ascending, of the additional costs that the player could pay. Gets the state with
+/// the spell on the stack, the request, the chosen modes and the costs.
+pub(crate) type PayableAdditional<S> = fn(&S, &CastRequest, &[u32], &CostSpec) -> Vec<u32>;
 
 /// One option for each symbol slot that the chosen costs have. Gets the state with the spell on the
 /// stack, the request, the chosen modes, all the costs and the chosen ones.
@@ -1219,6 +1226,9 @@ fn ask_modes<S: CastState>(
 /// `CHOOSE_COSTS_AND_X` asks only them; its options replace the first answer's (empty) ones.
 /// When it returns none (for example a symbol-free alternative cost), the first request is the
 /// only one.
+///
+/// The questions leave out the additional costs that [`CostHints::payable`] doesn't name. The hints
+/// and the returned choice always use the indices of `spec`.
 fn choose_costs<S: CastState>(
     state: &S,
     ctx: &mut ChoiceContext<'_>,
@@ -1237,20 +1247,32 @@ fn choose_costs<S: CastState>(
             .and_then(|choose| choose(state, req, modes, spec, costs))
             .unwrap_or_default()
     };
-    if spec.alternative_costs.is_empty() && spec.additional_costs.is_empty() {
-        return if spec.offers_choice() {
+    let listed: Vec<u32> = match hints.payable {
+        Some(payable) if !spec.additional_costs.is_empty() => payable(state, req, modes, spec),
+        _ => (0u32..).take(spec.additional_costs.len()).collect(),
+    };
+    if spec.alternative_costs.is_empty() && listed.is_empty() {
+        let asked = CostSpec {
+            additional_costs: Vec::new(),
+            ..spec.clone()
+        };
+        return if asked.offers_choice() {
             let costs = CostChoice {
                 x: spec.x_range.map(|(lo, _)| lo),
                 ..CostChoice::default()
             };
             let named = symbols(&spec.symbol_slots, &costs);
-            ask_costs(ctx, req, stack_object, spec, None, vec![], named)
+            ask_costs(ctx, req, stack_object, &asked, None, vec![], named)
         } else {
             Ok(CostChoice::default())
         };
     }
     let first = CostSpec {
         symbol_slots: Vec::new(),
+        additional_costs: listed
+            .iter()
+            .filter_map(|&i| spec.additional_costs.get(u32_to_usize(i)).cloned())
+            .collect(),
         ..spec.clone()
     };
     let default = hints
@@ -1260,7 +1282,17 @@ fn choose_costs<S: CastState>(
         .additional
         .map(|choose| choose(state, req, modes, spec, default))
         .unwrap_or_default();
+    let additional = (0u32..)
+        .zip(&listed)
+        .filter(|(_, i)| additional.contains(i))
+        .map(|(at, _)| at)
+        .collect();
     let mut costs = ask_costs(ctx, req, stack_object, &first, default, additional, vec![])?;
+    for at in &mut costs.additional {
+        *at = *listed
+            .get(u32_to_usize(*at))
+            .ok_or_else(|| procedure_error(format!("additional cost {at} is out of range")))?;
+    }
     let slots = state.symbol_slots(req, modes, &costs);
     if !slots.is_empty() {
         let named = symbols(&slots, &costs);

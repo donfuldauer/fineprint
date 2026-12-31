@@ -286,7 +286,12 @@ impl World {
         ability: Option<&ActivatedAbilityAST>,
     ) -> bool {
         let costs = ability.map_or(&[CostAST::TapSource][..], |a| a.cost.as_slice());
-        if !Self::pays_itself(costs) {
+        let with_life = |c: &CostAST| matches!(c, CostAST::TapSource | CostAST::PayLife { .. });
+        if !Self::pays_itself(costs)
+            && !(self.play.life_for_mana
+                && costs.contains(&CostAST::TapSource)
+                && costs.iter().all(with_life))
+        {
             return false;
         }
         // CR 601.2f. A production with a price can't count its own payment toward the next cost.
