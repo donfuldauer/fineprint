@@ -102,8 +102,10 @@ impl World {
         let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
             return Err(failure("expected teamwork selection".into()));
         };
-        self.apply_with_replacements(p, source, &CostAction::Tap, &objects, Some(c))?
-            .map_err(|e| failure(format!("teamwork: {e:?}")))?;
+        let before = std::mem::replace(&mut self.play.hooks.teamwork, true);
+        let paid = self.apply_with_replacements(p, source, &CostAction::Tap, &objects, Some(c));
+        self.play.hooks.teamwork = before;
+        paid?.map_err(|e| failure(format!("teamwork: {e:?}")))?;
         self.play.hooks.tapped_for_cost.extend(objects);
         Ok(())
     }

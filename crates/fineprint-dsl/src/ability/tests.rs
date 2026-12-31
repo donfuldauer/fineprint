@@ -601,7 +601,8 @@ fn req_dsl_006_007_009_small_closed_sets() {
             "BEFORE_BLOCKERS",
             "BEFORE_END_OF_COMBAT",
             "NOT_DURING_COMBAT",
-            "BEFORE_COMBAT_DAMAGE"
+            "BEFORE_COMBAT_DAMAGE",
+            "YOUR_TURN_BEFORE_END"
         ]
     );
     check_wire_enum(

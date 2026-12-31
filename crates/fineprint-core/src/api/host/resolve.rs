@@ -2720,6 +2720,18 @@ impl World {
                     interp::ChosenValue::Number(i64::from(index)),
                 );
             }
+            // CR 105.1. Colorless is no color.
+            let colors: std::collections::BTreeSet<&str> = history
+                .mana_spent
+                .iter()
+                .filter(|(_, n)| **n > 0)
+                .map(|((kind, _), _)| kind.as_str())
+                .filter(|kind| matches!(*kind, "W" | "U" | "B" | "R" | "G"))
+                .collect();
+            ctx.chosen.insert(
+                crate::mana::COLORS_SPENT.into(),
+                interp::ChosenValue::Number(i64::try_from(colors.len()).unwrap_or(0)),
+            );
             for key in crate::mana::MANA_FROM {
                 let count = crate::keywords::paid_times(history, key);
                 if count > 0 {

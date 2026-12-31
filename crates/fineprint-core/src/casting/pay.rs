@@ -894,7 +894,10 @@ fn leaves_permanents(item: &CostAST) -> bool {
         | CostAST::RemoveSelectedCounters { .. }
         | CostAST::PutCounters { .. }
         | CostAST::Blight { .. }
+        | CostAST::TapPower { .. }
+        | CostAST::BeholdMany { .. }
         | CostAST::Behold { exile: false, .. } => true,
+        CostAST::Grouped { cost, .. } => leaves_permanents(cost),
         CostAST::Composite { costs } => !costs.is_empty() && costs.iter().all(leaves_permanents),
         _ => false,
     }

@@ -1029,9 +1029,9 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // by the action or the member that it names, never by the card.
         ("api/host/cost_laws.rs", "cost_law_fault") => matches!(
             kind,
-            "CostReduction" | "CostIncrease" | "ManaRule" | "CastPermission"
+            "PlayPermission" | "CostReduction" | "CostIncrease" | "ManaRule" | "CastPermission"
         ),
-        ("api/host/cost_laws.rs", "cost_ban_fault" | "cost_banned" | "copy_banned") => {
+        ("api/host/cost_laws.rs", "cost_ban_fault" | "cost_banned_for" | "copy_banned") => {
             kind == "Prohibition"
         }
         ("api/host/cost_laws.rs", "lost_becomes" | "refuses_mana") => kind == "ManaRule",

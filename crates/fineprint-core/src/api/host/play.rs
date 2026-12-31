@@ -1907,6 +1907,10 @@ impl World {
                 } => !colors.is_empty() && colors.iter().all(|color| matches!(color,
                     fineprint_dsl::expr::WordRef::Name(color_word) if matches!(color_word.as_str(), "white"|"blue"|"black"|"red"|"green")
                 )),
+                ValueExpressionAST::PlayerAttr {
+                    reference: ReferenceAST::Controller,
+                    attr: fineprint_dsl::expr::PlayerAttr::Life,
+                } => true,
                 ValueExpressionAST::Memory(key) => matches!(
                     key.as_str(),
                     "source.counters" | "controller.basicLandTypes"
@@ -2835,8 +2839,14 @@ impl World {
         }
         let registry = crate::keywords::KeywordRegistry::with_all();
         let top = self.library_top_seen(p);
+        let every = rules
+            .applying(kind, p)
+            .any(|e| super::cost_laws::any_graveyard(e));
+        let others = self.zones.players().into_iter();
+        let others = others.filter(|&o| every && o != p).map(ZoneId::Graveyard);
         [ZoneId::Graveyard(p), ZoneId::Exile]
             .into_iter()
+            .chain(others)
             .flat_map(|zone| self.zones.contents(zone))
             .chain(top)
             .filter_map(|id| {
@@ -2863,7 +2873,7 @@ impl World {
                     }
                     if !crate::actions::reaches(e, zone)
                         || foreign
-                            && (zone != Zone::Exile
+                            && (zone != Zone::Exile && !super::cost_laws::any_graveyard(e)
                                 || !e.modification.params.contains_key("objects"))
                     {
                         return false;
@@ -3231,6 +3241,7 @@ impl World {
         } else {
             self.permission_counters(req, limited.as_ref().map(|(key, _)| key))
         };
+        let exile = exile || !during_resolution && limited.is_none() && self.permission_exiles(req);
         let gained = if during_resolution {
             vec![]
         } else {
@@ -4312,6 +4323,14 @@ impl ActionHost for World {
         }
         // CR 118.9. A permission with a price covers only the cast for that price.
         if super::payments::library_price(entry).is_some() && cast_mode != Some("ALTERNATIVE") {
+            return false;
+        }
+        // CR 601.3. Cards of other players only if it says so, and the top card (CR 404.2).
+        if let Some(ZoneId::Graveyard(owner)) = self.zones.object(object).map(|o| o.zone)
+            && (owner != player && !super::cost_laws::any_graveyard(entry)
+                || super::cost_laws::top_only(entry)
+                    && self.zones.contents(ZoneId::Graveyard(owner)).last() != Some(&object))
+        {
             return false;
         }
         if !entry.modification.params.contains_key("objects") {

@@ -839,6 +839,9 @@ impl Reads<'_> {
             | CostAST::Behold { .. }
             | CostAST::Reveal { .. }
             | CostAST::RevealMany { .. }
+            | CostAST::BeholdMany { .. }
+            | CostAST::TapPower { .. }
+            | CostAST::Grouped { .. }
             | CostAST::CollectEvidence { .. } => true,
             CostAST::Composite { costs } | CostAST::PayOneOf { options: costs } => {
                 costs.iter().any(|c| self.cost(c))

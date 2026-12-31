@@ -224,6 +224,24 @@ impl Instruction {
                 Err("invalid split search destination".into())
             }
             I::SearchLibrary {
+                max_total_mana_value: Some(_),
+                shares,
+                different_names,
+                remainder_zone,
+                include_graveyard,
+                include_hand,
+                choice,
+                ..
+            } if shares.is_some()
+                || *different_names == Some(true)
+                || remainder_zone.is_some()
+                || *include_graveyard == Some(true)
+                || *include_hand == Some(true)
+                || choice.as_ref().is_some_and(|s| s.random == Some(true)) =>
+            {
+                Err("maxTotalManaValue needs a search of one library without a split".into())
+            }
+            I::SearchLibrary {
                 shares: Some(shared),
                 different_names,
                 remainder_zone,
@@ -1328,6 +1346,7 @@ impl Instruction {
                 link_id,
                 different_names,
                 shares,
+                max_total_mana_value,
                 remainder_zone,
                 split_chooser,
                 split_count,
@@ -1351,6 +1370,7 @@ impl Instruction {
                 put_opt(m, "linkId", link_id.as_ref())?;
                 put_opt(m, "differentNames", different_names.as_ref())?;
                 put_opt(m, "shares", shares.as_ref())?;
+                put_opt(m, "maxTotalManaValue", max_total_mana_value.as_ref())?;
                 put_opt(m, "remainderZone", remainder_zone.as_ref())?;
                 put_opt(m, "splitChooser", split_chooser.as_ref())?;
                 put_opt(m, "splitCount", split_count.as_ref())?;

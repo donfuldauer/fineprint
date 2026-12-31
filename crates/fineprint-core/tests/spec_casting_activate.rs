@@ -32,7 +32,7 @@ use support::*;
 // helpers
 // ---------------------------------------------------------------------------------------------
 
-const ALL_TIMINGS: [ActivationTiming; 20] = [
+const ALL_TIMINGS: [ActivationTiming; 21] = [
     ActivationTiming::Instant,
     ActivationTiming::Sorcery,
     ActivationTiming::YourTurn,
@@ -53,6 +53,7 @@ const ALL_TIMINGS: [ActivationTiming; 20] = [
     ActivationTiming::BeforeEndOfCombat,
     ActivationTiming::NotDuringCombat,
     ActivationTiming::BeforeCombatDamage,
+    ActivationTiming::YourTurnBeforeEnd,
 ];
 
 const ALL_PHASES: [Option<Phase>; 6] = [
@@ -378,6 +379,7 @@ fn timing_ok(t: Option<ActivationTiming>, own: bool, phase: Option<Phase>, empty
         ActivationTiming::Instant => true,
         ActivationTiming::Sorcery => own && main && empty,
         ActivationTiming::YourTurn => own,
+        ActivationTiming::YourTurnBeforeEnd => own && phase != Some(Phase::Ending),
         ActivationTiming::OpponentTurn => !own,
         ActivationTiming::CombatOnly => phase == Some(Phase::Combat),
         // This grid uses upkeep and declare attackers as its step samples.

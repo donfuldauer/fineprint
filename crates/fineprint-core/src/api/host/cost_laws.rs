@@ -62,6 +62,26 @@ pub(super) fn mana_type(value: &Value) -> Option<ManaType> {
 const NO_MANA: &str = "NO_MANA";
 /// The parameter of a CAST_PERMISSION with the keywords that the spell gains until end of turn.
 const GAINS: &str = "gains";
+/// The member of a permission after which the spell is exiled instead of put into a graveyard.
+const EXILE_AFTER: &str = "exileOnGraveyard";
+/// The member of a permission that also allows the cards in other players' graveyards.
+const ANY_GRAVEYARD: &str = "anyGraveyard";
+/// The member of a permission for the top card of the graveyard alone.
+const TOP_ONLY: &str = "topOnly";
+/// The member of a ban on costs that leaves the costs of mana abilities alone.
+const EXCEPT_MANA: &str = "exceptManaAbilities";
+
+/// Whether the permission `entry` is also about other players' graveyards.
+pub(super) fn any_graveyard(entry: &RuleEntry) -> bool {
+    let value = entry.modification.params.get(ANY_GRAVEYARD);
+    value.is_some_and(|v| *v == true)
+}
+
+/// Whether the permission `entry` is about the top card of a graveyard alone.
+pub(super) fn top_only(entry: &RuleEntry) -> bool {
+    let value = entry.modification.params.get(TOP_ONLY);
+    value.is_some_and(|v| *v == true)
+}
 
 /// CR 118.3a, 601.3. Whether the spell with this face says that no mana can be spent on it.
 pub(super) fn refuses_mana(face: &fineprint_dsl::card::CardFaceDSL) -> bool {
@@ -225,6 +245,28 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
             "CAST_PERMISSION: spendAs is ANY_COLOR, ANY_TYPE or COLORLESS_AS_ANY_COLOR, without onlyMode",
         );
     }
+    if let Some(value) = param(EXILE_AFTER)
+        && permission
+        && value != true
+    {
+        return why("CAST_PERMISSION: exileOnGraveyard is true or left out");
+    }
+    for key in [ANY_GRAVEYARD, TOP_ONLY] {
+        let Some(value) = param(key) else { continue };
+        let clash = ["onlyMode", "limit", "onceOnYourTurn", "oncePerTurn"];
+        if !(permission || rule.kind == RuleKind::PlayPermission)
+            || value != true
+            || param("zone").is_none_or(|z| z != "GRAVEYARD")
+            || param("objects").is_none()
+            || param("objects").is_some_and(|o| o.get("ref").is_some())
+            || clash.iter().any(|k| param(k).is_some())
+        {
+            return why(
+                "anyGraveyard and topOnly are true, in a permission for the zone GRAVEYARD with a \
+                 filter of objects and no limit",
+            );
+        }
+    }
     if let Some(value) = param(ADDITIONAL_PRICE) {
         let clash = ["onlyMode", "spells", "limit"];
         if !permission
@@ -262,6 +304,7 @@ pub(super) fn cost_ban_fault(rule: &RuleModification) -> Option<Option<String>> 
         && rule.params.iter().all(|(key, value)| match key.as_str() {
             "action" | "causes" | "players" => true,
             "objects" => action == Some("SACRIFICE") && is_filter(value),
+            EXCEPT_MANA => *value == true,
             _ => false,
         });
     Some((!sound).then(|| {
@@ -358,6 +401,19 @@ impl World {
         action: &str,
         object: Option<ObjectId>,
     ) -> bool {
+        let mana = matches!(&self.play.activating,
+            Some((_, a, _)) if a.base.is_mana_ability == Some(true));
+        self.cost_banned_for(player, action, object, mana)
+    }
+
+    /// The same, for a mana ability if `mana` is true (CR 605.1a).
+    pub(super) fn cost_banned_for(
+        &self,
+        player: PlayerId,
+        action: &str,
+        object: Option<ObjectId>,
+        mana: bool,
+    ) -> bool {
         if self.play.paying_on_resolution || self.play.hooks.special_object.is_some() {
             return false;
         }
@@ -368,6 +424,7 @@ impl World {
                     .params
                     .get("causes")
                     .is_some_and(|c| c == COSTS)
+                && !(mana && e.modification.params.contains_key(EXCEPT_MANA))
         })
         .any(|e| {
             !e.modification.params.contains_key("objects")
@@ -479,6 +536,31 @@ impl World {
         used: Option<&(ObjectId, String)>,
     ) -> Vec<String> {
         self.permission_extras(req, used, GAINS, gained)
+    }
+
+    /// CR 614.1a, 601.3. Whether the spell of `req` is exiled instead of being put into a graveyard,
+    /// by the permission without a limit that it is cast with.
+    pub(super) fn permission_exiles(&self, req: &CastRequest) -> bool {
+        let yes = |value: &Value| (*value == true).then(|| vec![()]);
+        if !self
+            .permission_extras(req, None, EXILE_AFTER, yes)
+            .is_empty()
+        {
+            return true;
+        }
+        // CR 118.9. The permission with its own price is the only one for this kind of cast.
+        let CastKind::Spell {
+            face_index,
+            cast_mode,
+        } = &req.kind
+        else {
+            return false;
+        };
+        self.cost_rules(req.object, *face_index).iter().any(|r| {
+            World::own_cast_permission(r, "GRAVEYARD")
+                && r.params.get("onlyMode").is_some_and(|m| m == cast_mode)
+                && r.params.get(EXILE_AFTER).is_some_and(|v| v == true)
+        })
     }
 
     /// The spell `id` gains `keywords` until end of turn, and so does the permanent it becomes.

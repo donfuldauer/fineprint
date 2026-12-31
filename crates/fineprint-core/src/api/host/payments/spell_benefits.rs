@@ -213,6 +213,7 @@ impl World {
             | "instant_or_sorcery_uncounterable"
             | "creature_haste"
             | "creature_haste_turn"
+            | "creature_riot"
             | "creature_counter" => {}
             _ if text.starts_with("trigger:") => {
                 SpendingTrigger::decode(text)?.effect()?;
@@ -221,7 +222,7 @@ impl World {
                 let (kind, subtype) = text.split_once(':')?;
                 if !matches!(
                     kind,
-                    "creature_haste" | "creature_haste_turn" | "creature_counter"
+                    "creature_haste" | "creature_haste_turn" | "creature_riot" | "creature_counter"
                 ) || !fineprint_dsl::vocab::RulesVocabulary::bundled()
                     .ok()?
                     .subtypes_of("Creature")
@@ -288,7 +289,7 @@ impl World {
                     .map_or((text, None), |(k, s)| (k, Some(s)));
                 if !matches!(
                     kind,
-                    "creature_haste" | "creature_haste_turn" | "creature_counter"
+                    "creature_haste" | "creature_haste_turn" | "creature_riot" | "creature_counter"
                 ) || !c.card_types.contains("Creature")
                     || quality
                         .is_some_and(|ty| !c.subtypes.iter().any(|s| s.eq_ignore_ascii_case(ty)))
@@ -303,6 +304,9 @@ impl World {
                         "replaceWith":[{"op":"MODIFY_EVENT",
                             "set":{"counterKind":"+1/+1","counterCount":1}}]}))
                     .map_err(|e| failure(e.to_string()))?
+                } else if kind == "creature_riot" {
+                    // CR 702.136a. It applies as the creature enters.
+                    crate::layers::keyword_counter_ability("riot")
                 } else {
                     crate::layers::keyword_counter_ability("haste")
                 };

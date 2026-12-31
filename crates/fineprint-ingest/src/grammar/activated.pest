@@ -52,6 +52,7 @@ timing = {
     | "only before blockers are declared"
     | "only before the end of combat step"
     | "only during your turn, before attackers are declared"
+    | "only during your turn before the end step"
     | "only during your upkeep" | "only during any upkeep step"
     | "only during your draw step" | "only during an opponent's upkeep"
     | "only during the declare attackers step"

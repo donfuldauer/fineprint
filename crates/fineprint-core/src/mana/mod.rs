@@ -404,6 +404,9 @@ pub(crate) const MANA_FROM: [&str; 5] = [
     "manaFrom.cave",
 ];
 
+/// The memory key for how many colors of mana paid for the resolving activation (CR 602.2b).
+pub(crate) const COLORS_SPENT: &str = "activation.colorsSpent";
+
 /// What mana is being spent on, as a set of opaque generic tags (CR 106.6).
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SpendPurpose {
