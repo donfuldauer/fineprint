@@ -848,7 +848,6 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/combat.rs", "combat_selects")
         | ("api/host/spell_keywords.rs", "check_ascend") => kind == "SbaRule",
         ("api/host/combat.rs", "protection_effects")
-        | ("api/host/flow.rs", "consume_spell_prices")
         | ("api/host/play.rs", "cast_window")
         | ("api/host/replacement.rs", "destruction_effects")
         | ("api/host/rules.rs", "counter_placement_allowed") => kind == "Prohibition",
@@ -886,10 +885,42 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("layers/statics.rs", "group_parts") => {
             matches!(kind, "PaymentMethod" | "StationSubstitute")
         }
+        // Readers and load checks of members that any effect of the kind can have. Each decides by
+        // the action or the member that it names, never by the card.
+        ("api/host/flow.rs", "consume_spell_prices") => {
+            matches!(kind, "Prohibition" | "PaymentMethod")
+        }
+        ("api/host/cast_grants.rs", "next_cast_fault") => {
+            matches!(kind, "ZoneRule" | "PaymentMethod")
+        }
+        ("api/host/cast_facts.rs", "is_fact")
+        | (
+            "api/host/cast_grants.rs",
+            "cost_grants" | "end_next_cast_triggers" | "cast_grant_fault",
+        )
+        | ("api/host/replacement.rs", "is_dying_rule" | "is_entry_rule") => kind == "ZoneRule",
+        ("actions/generate.rs", "land_prohibition")
+        | ("api/host/play.rs", "cast_zone_fault" | "land_ban_fault")
+        | ("api/host/rules.rs", "cause_prohibited")
+        | ("api/host/silent_shapes.rs", "cause_fault") => kind == "Prohibition",
+        ("api/host/combat.rs", "targeting_parts")
+        | ("api/host/silent_shapes.rs", "targeting_fault") => kind == "TargetingRule",
+        ("api/host/damage_rules.rs", "draw_rule_fault" | "fix_draw_rule" | "draw_rules") => {
+            kind == "DrawRule"
+        }
+        ("api/host/keyword_links.rs", "begin_linked_cost") => kind == "AdditionalCostRequire",
+        ("api/host/payments.rs", "alternative_price") => kind == "CostSet",
+        ("api/host/payments.rs", "covers") => {
+            matches!(kind, "CastPermission" | "PlayPermission")
+        }
+        ("api/host/play.rs", "tapped_permission_fault" | "free_exile_fault" | "tapped_by_rule") => {
+            kind == "CastPermission"
+        }
+        ("api/host/rules.rs", "life_rule") => kind == "LifeRule",
         // Refuses the kind on a printed static ability, and recognises the choice of a
         // damage source; neither reads an effect.
-        ("api/host/silent_shapes.rs", "in_ability")
-        | ("effects/flow.rs", "chooses_damage_source") => kind == "DamageRule",
+        ("api/host/silent_shapes.rs", "in_ability") => matches!(kind, "DamageRule" | "DrawRule"),
+        ("effects/flow.rs", "chooses_damage_source") => kind == "DamageRule",
         (
             "api/host/damage_rules.rs",
             "damage_rule_fault" | "fix_damage_rule" | "register_damage_rules",
@@ -899,7 +930,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         }
         ("api/host/extra_turns.rs", "skipped_turn_fault" | "skips_extra_turns") => kind == "Skip",
         ("api/host/fixed_refs.rs", "fix_generic_amount") => {
-            matches!(kind, "AttackCost" | "BlockCost")
+            matches!(kind, "AttackCost" | "BlockCost" | "AdditionalLandPlay")
         }
         (
             "api/host/loyalty_window.rs",

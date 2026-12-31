@@ -20396,3 +20396,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** the clients contain the engine. A change to the engine alone started neither workflow, so the newest downloadable build lacked it.
 
 **Alternatives:** build on every push (needless for documents and tests elsewhere); start the workflows by hand (easily forgotten).
+
+## Card definitions — Shapes shared by lines that the parser can't read
+
+**Decision:** the engine gets a member, predicate or event only where several unread lines need it (CR-400). Each is read by its member or action alone, never by the card, and a shape that play would not carry out is refused at load. Lines that need something for themselves alone stay unread.
+
+**Rationale:** the lines that were left mostly lacked one of about eighty such things. A general member unlocks several cards and stays testable with invented ones.
+
+**Alternatives:** a native effect for each card (R4 forbids it, and nobody could check them all); wait for more grammar (it can't say what the engine can't do).
