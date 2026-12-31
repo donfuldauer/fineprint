@@ -11,6 +11,9 @@ const LOADING: PackedScene = preload("res://game/loading/loading.tscn")
 const SEATS: MatchSeats = preload("res://game/match/seats.tres")
 ## Seconds that the remembered cards may take before the player can start without them.
 const PATIENCE := 3.0
+## Seconds that the mixer may take to let go of the sounds when the program closes. A device that stopped
+## working never does.
+const FADING := 2.0
 const NOT_KEPT := "These cards are in use, but this device could not keep them. Import them again next time."
 const NOT_OPENED := "Your imported cards could not be opened. Import the files again in Settings."
 const NOT_FORGOTTEN := "The imported cards could not be deleted from this device and may open again next time."
@@ -101,8 +104,8 @@ func _ready() -> void:
 
 func _notification(what: int) -> void: if what == NOTIFICATION_WM_CLOSE_REQUEST: quit()
 
-## Closes the program. First everything stops that others still use: the match, and the sounds, which
-## the mixer lets go of a moment later.
+## Closes the program. First everything stops that others still use: the match, and the sounds,
+## which the mixer lets go of on its own thread, a moment later or, on a busy computer, many moments.
 func quit() -> void:
 	if _quitting: return
 	_quitting = true
@@ -112,8 +115,14 @@ func quit() -> void:
 	if _opening != null: _opening.cancelled = true
 	_end_match()
 	Sound.close()
+	_quit_in_silence()
+
+func _quit_in_silence() -> void:
 	var tree := get_tree()
-	tree.create_timer(0.1, true, false, true).timeout.connect(tree.quit)
+	await tree.create_timer(0.1, true, false, true).timeout
+	var latest := Time.get_ticks_msec() + roundi(FADING * 1000.0)
+	while not Sound.is_silent() and Time.get_ticks_msec() < latest: await tree.process_frame
+	tree.quit()
 
 ## Only a match in progress would be lost.
 func _ask_to_quit(host: Control) -> void:
@@ -498,7 +507,8 @@ func _arts(decks: Array[UiTypes.DeckListing]) -> PackedStringArray:
 	return out
 
 func _on_finished(result: int) -> void:
-	if options.text("quit") == "end": quit()
+	# The match is gone then, and nothing new may begin.
+	if options.text("quit") == "end": return quit()
 	if match_flow.state.view == null: return leave()
 	vfx.victory(result)
 	Sound.sfx("victory" if result > 0 else "defeat" if result < 0 else "draw.game")

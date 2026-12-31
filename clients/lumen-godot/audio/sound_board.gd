@@ -51,6 +51,9 @@ var _current: ScenePlayer
 var _bank: SoundScene
 var _paused := false
 var _hidden := false
+var _closed := false
+## What the mixer still held when the board closed.
+var _fading: Array[WeakRef] = []
 ## A headless run calls its window minimised.
 var _has_window := DisplayServer.get_name() != "headless"
 
@@ -64,7 +67,7 @@ func _ready() -> void:
 	_set_faders()
 
 func scene(id: String) -> void:
-	if id == _wanted: return
+	if id == _wanted or _closed: return
 	if id != "" and not ResourceLoader.exists(SCENES % id):
 		push_error("No sound for scene " + id)
 		return
@@ -99,17 +102,28 @@ func volumes(v: Dictionary) -> void:
 
 ## Silence while nobody looks. Happens by itself when the window is minimised.
 func pause(paused: bool) -> void:
-	if paused == _paused: return
+	if paused == _paused or _closed: return
 	_paused = paused
 	for player in _scene_players(): player.pause(paused)
 	for lane in _lanes: lane.player.stream_paused = paused
 
-## Silence before the program ends.
+## Silence before the program ends. Nothing plays after it.
 func close() -> void:
 	pause(true)
+	_closed = true
 	_later.clear()
+	_voices.clear()
+	var players: Array[AudioStreamPlayer] = []
+	for lane in _lanes: players.append(lane.player)
+	for scene_player in _scene_players(): players.append_array(scene_player.players())
+	for player in players: if player.has_stream_playback(): _fading.append(weakref(player.get_stream_playback()))
+	_current = null
 	for player in _scene_players(): player.free()
 	for lane in _lanes: lane.player.stop()
+
+## After `close`: the mixer has let go of every sound. It does so on its own thread, and what it still
+## holds when the program ends is never freed.
+func is_silent() -> bool: return _fading.all(func(sound: WeakRef) -> bool: return sound.get_ref() == null)
 
 ## Every threaded load has to be collected before the engine quits.
 func _exit_tree() -> void:
