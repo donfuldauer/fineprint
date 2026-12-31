@@ -243,6 +243,10 @@ impl crate::layers::statics::StaticFacts for World {
                 Some(rolled.get(&player).copied().unwrap_or(0))
             }
             "controller.energyLostThisTurn" => Some(self.energy_lost(player)),
+            "controller.venuesVisitedThisTurn" => {
+                let visited = &self.play.chronicle.venues;
+                Some(visited.get(&player).copied().unwrap_or(0))
+            }
             // CR 104.3. Everyone who has lost, also those who have left the game.
             "game.playersLost" => {
                 let lost = |p: &&crate::state::PlayerState| p.designation(LOST_THE_GAME).is_some();
@@ -2363,6 +2367,7 @@ mod feat_3_tests;
 #[cfg(test)]
 mod feat_41_tests;
 mod feat_42_tests;
+mod feat_43_tests;
 #[cfg(test)]
 mod feat_4_tests;
 #[cfg(test)]

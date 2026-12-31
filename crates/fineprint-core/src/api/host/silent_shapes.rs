@@ -295,6 +295,26 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
                 "TRIGGER_RULE: combat and toPlayer belong to the kinds [DAMAGE_DEALT] alone".into()
             })
         }
+        RuleKind::TriggerRule if param("eventPlayers").is_some() => {
+            use fineprint_dsl::ability::EventKind as K;
+            use fineprint_dsl::expr::PlayerSelectorAST;
+            // The events that a player does, whose player is known with them.
+            let of_player = [K::LifeGained, K::LifeLost, K::Drawn, K::Cast, K::Discarded];
+            let sound = param("eventPlayers")
+                .is_some_and(|v| serde_json::from_value::<PlayerSelectorAST>(v.clone()).is_ok())
+                && param("kinds")
+                    .and_then(Value::as_array)
+                    .is_some_and(|kinds| {
+                        !kinds.is_empty()
+                            && kinds
+                                .iter()
+                                .all(|k| of_player.iter().any(|p| k == p.as_str()))
+                    });
+            (!sound).then(|| {
+                "TRIGGER_RULE: eventPlayers are players, with kinds of events that a player does"
+                    .into()
+            })
+        }
         _ => None,
     }
 }

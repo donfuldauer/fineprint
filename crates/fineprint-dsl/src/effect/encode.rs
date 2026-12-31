@@ -753,7 +753,7 @@ impl Instruction {
                 }
                 Ok(())
             }
-            I::FollowDamage { bind, body } => {
+            I::FollowDamage { bind, body, .. } => {
                 check_bound_var(bind)?;
                 if body.len() < 2
                     || !matches!(
@@ -1196,8 +1196,13 @@ impl Instruction {
                 m.serialize_entry("body", body)
             }
             I::DealDamageGroup { body } => m.serialize_entry("body", body),
-            I::FollowDamage { bind, body } => {
+            I::FollowDamage {
+                players,
+                bind,
+                body,
+            } => {
                 m.serialize_entry("bind", bind)?;
+                put_opt(m, "players", players.then_some(&true))?;
                 m.serialize_entry("body", body)
             }
             I::FollowMove {
@@ -1579,10 +1584,12 @@ impl Instruction {
             }
             I::Cloak {
                 objects,
+                player,
                 shuffled,
                 tapped,
             } => {
                 m.serialize_entry("objects", objects)?;
+                put_opt(m, "player", player.as_ref())?;
                 put_opt(m, "shuffled", shuffled.then_some(&true))?;
                 put_opt(m, "tapped", tapped.then_some(&true))
             }

@@ -218,6 +218,7 @@ fn take_library_until(o: &mut Obj<'_>) -> JResult<Instruction> {
 /// `FOLLOW_DAMAGE`.
 fn take_follow_damage(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::FollowDamage {
+        players: only_true(o, "players")?,
         bind: string(o, "bind")?,
         body: instrs(o, "body")?,
     })
@@ -757,6 +758,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             tapped: only_true(o, "tapped")?,
         },
         "CLOAK" => I::Cloak {
+            player: opt(o, "player")?,
             objects: req(o, "objects")?,
             shuffled: only_true(o, "shuffled")?,
             tapped: only_true(o, "tapped")?,

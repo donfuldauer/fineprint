@@ -1034,8 +1034,10 @@ pub enum Instruction {
         /// They enter tapped.
         tapped: bool,
     },
-    /// `CLOAK{objects, shuffled?, tapped?}`.
+    /// `CLOAK{objects, player?, shuffled?, tapped?}`.
     Cloak {
+        /// Who cloaks; absent: the controller of the effect.
+        player: Option<PlayerSelectorAST>,
         /// What is cloaked.
         objects: ObjectSelectorAST,
         /// They are a face-down pile that is shuffled first.
@@ -1351,9 +1353,11 @@ pub enum Instruction {
         body: Vec<Instruction>,
     },
 
-    /// `FOLLOW_DAMAGE{bind, body}`. Bind the distinct permanent recipients
+    /// `FOLLOW_DAMAGE{bind, body, players?}`. Bind the distinct permanent recipients
     /// of the first damage action for the remaining instructions (CR 120.8).
     FollowDamage {
+        /// Bind the players who were dealt damage instead.
+        players: bool,
         /// Object binding in scope only for the remaining instructions.
         bind: String,
         /// One damage action followed by one or more instructions.

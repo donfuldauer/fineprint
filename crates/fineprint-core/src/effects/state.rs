@@ -424,16 +424,23 @@ fn dispatch<H: StateHost>(
         }
         Instruction::Cloak {
             objects,
+            player,
             shuffled,
             tapped,
         } => {
-            let pile = Pile {
-                player: ctx.controller,
-                cloak: true,
-                shuffled: *shuffled,
-                tapped: *tapped,
+            let player = match player {
+                Some(selector) => first_player(host, ctx, selector)?,
+                None => Some(ctx.controller),
             };
-            manifest(host, choices, ctx, objects, pile)
+            player.map_or(Ok(()), |player| {
+                let pile = Pile {
+                    player,
+                    cloak: true,
+                    shuffled: *shuffled,
+                    tapped: *tapped,
+                };
+                manifest(host, choices, ctx, objects, pile)
+            })
         }
         Instruction::Explore { objects } => keyword_actors(host, choices, ctx, objects, None),
         Instruction::Connive { objects, n } => {

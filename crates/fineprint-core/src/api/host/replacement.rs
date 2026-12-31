@@ -2182,9 +2182,19 @@ impl World {
         if count == 0 {
             return 0;
         }
-        self.rules_for(EventKind::Milled)
+        let rules = self.rules_for(EventKind::Milled);
+        let rules = rules
             .iter()
-            .filter(|rule| rule.matches_player(self, player) && self.rule_condition_holds(rule))
+            .filter(|rule| rule.matches_player(self, player) && self.rule_condition_holds(rule));
+        // CR 616.1. The player who mills orders the changes, which is best for them this way.
+        let count = rules
+            .clone()
+            .filter_map(|rule| match rule.field("multiply") {
+                Some(Field::Int(n)) => usize::try_from(*n).ok(),
+                _ => None,
+            })
+            .fold(count, usize::saturating_mul);
+        rules
             .filter_map(|rule| match rule.field("add") {
                 Some(Field::Int(n)) => usize::try_from(*n).ok(),
                 _ => None,
@@ -2613,6 +2623,7 @@ impl World {
             .iter()
             .filter(|r| {
                 (matches!(r.field("multiply"),Some(Field::Int(n)) if *n>=0)
+                    || matches!(r.field("divide"), Some(Field::Int(2..)))
                     || matches!(r.field("add"), Some(Field::Int(_))))
                     && self.rule_condition_holds(r)
                     // CR 614.16. Entry counters come from a replacement effect. Costs, combat
@@ -2664,6 +2675,11 @@ impl World {
             };
             pool.retain(|r| !std::ptr::eq(*r, rule));
             if accepted {
+                // CR 107.1a. Rounded down.
+                if let Some(Field::Int(by @ 2..)) = rule.field("divide") {
+                    *amount /= by;
+                    continue;
+                }
                 let next = match (rule.field("multiply"), rule.field("add")) {
                     (Some(Field::Int(n)), None) => amount.checked_mul(*n),
                     (None, Some(Field::Int(n))) => amount.checked_add(*n),

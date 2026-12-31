@@ -859,6 +859,22 @@ impl FlowHost for World {
         }
         Some(ids.into_iter().collect())
     }
+    fn damaged_players(&self, mark: u64) -> Vec<PlayerId> {
+        use crate::events::DamageTarget;
+        let events = self.events.log().batches_since(mark).iter();
+        let events = events.flat_map(|batch| &batch.events);
+        let hit: std::collections::BTreeSet<_> = events
+            .filter_map(|incident| match incident.instance.event() {
+                GameEvent::Damage {
+                    target: DamageTarget::Player(p),
+                    amount,
+                    ..
+                } if *amount > 0 => Some(*p),
+                _ => None,
+            })
+            .collect();
+        hit.into_iter().collect()
+    }
     fn damage_recipients(&self, mark: u64) -> Option<Vec<ObjectId>> {
         use crate::events::DamageTarget;
         // CR 120.4, 120.8, 614.6. The journal contains final recipients,

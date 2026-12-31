@@ -47,6 +47,7 @@ pub(crate) use expr::{
     most_common_types, moved_key, object_attr, symbol_has_color,
 };
 pub(crate) use expr::{DISCOVERED, NAMELESS, TURNED_FACE_UP, counted_players};
+pub(crate) use expr::{NAMELESS, TURNED_FACE_UP, counted_players, key_of_player};
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};
 pub(crate) use resolve::AFFECTED_PLAYER;
 pub(crate) use resolve::select_filtered;

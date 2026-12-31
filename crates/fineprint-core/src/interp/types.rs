@@ -207,6 +207,10 @@ pub enum PlayerStat {
     LibrarySize,
     /// Number of cards in graveyard.
     GraveyardSize,
+    /// How often the player cast a leader from the command zone.
+    CommandCasts,
+    /// Life total as the current turn began.
+    LifeAtTurnStart,
     /// Number of counters of that kind on the player.
     Counters(String),
     /// Amount of unspent mana, of one type (by its letter) or of all.
@@ -284,6 +288,18 @@ pub trait InterpEnv {
     /// Whether the permanent has been under its controller's control since this turn began.
     fn controlled_since_turn_began(&self, _object: ObjectId) -> bool {
         false
+    }
+    /// Whether the permanent has been under its controller's control since that turn began.
+    fn controlled_since_turn(&self, _object: ObjectId, _turn: u64) -> bool {
+        false
+    }
+    /// The player who protects the battle (CR 310.9).
+    fn battle_protector(&self, _battle: ObjectId) -> Option<PlayerId> {
+        None
+    }
+    /// The other attacking creatures of the band that `attacker` is in (CR 702.22).
+    fn banded_with(&self, _attacker: ObjectId) -> Vec<ObjectId> {
+        Vec::new()
     }
     /// The number of the turn in which the permanent entered.
     fn entered_turn(&self, _object: ObjectId) -> Option<u64> {

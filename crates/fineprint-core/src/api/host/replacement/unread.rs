@@ -225,7 +225,10 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             let instead = matches!(ops, [ReplacementOp::Instead { .. }]);
             let runs = match (event, only_change(a)) {
                 (EventKind::Scry, Some(("add", Field::Int(1..=64)))) => true,
-                (EventKind::Milled, Some(("add", Field::Int(1..=64))))
+                (
+                    EventKind::Milled,
+                    Some(("add", Field::Int(1..=64)) | ("multiply", Field::Int(2..=16))),
+                )
                 | (EventKind::FlippedCoin, Some(("extraCoins", Field::Int(1..=16)))) => {
                     a.optional != Some(true)
                 }
@@ -352,7 +355,7 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             let runs = matches!(
                 (field(a, "multiply"), field(a, "add")),
                 (Some(Field::Int(0..)), None) | (None, Some(Field::Int(_)))
-            );
+            ) || matches!(only_change(a), Some(("divide", Field::Int(2..))));
             (!runs).then_some("this change")
         }
         // World::advance_entry (CR 614.12).

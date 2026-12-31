@@ -785,6 +785,47 @@ pub enum PredicateAST {
     },
     /// `NO_ABILITIES`: the object has no ability.
     NoAbilities,
+    /// `PROTECTED_BY`: the battle has one of these players as its protector (CR 310.9).
+    ProtectedBy {
+        /// Who protects it.
+        player: PlayerSelectorAST,
+    },
+    /// `CONTROLLER_MATCHES`: the test holds for the player who controls the object.
+    ControllerMatches {
+        /// The test of a player.
+        matches: Box<PredicateAST>,
+    },
+    /// `HAS_MOST`: the value, worked out with the tested player as `AFFECTED`, is greater than for
+    /// each other player.
+    HasMost {
+        /// What is compared.
+        value: Box<ValueExpressionAST>,
+    },
+    /// `ENCHANTS`: the object has an enchant ability that asks for this card type (CR 702.5).
+    Enchants {
+        /// The card type.
+        value: WordRef,
+    },
+    /// `BANDED_WITH`: the attacking creature is in a band with that other one (CR 702.22).
+    BandedWith {
+        /// The other creature.
+        reference: ReferenceAST,
+    },
+    /// `EXPLOITED_BY`: the creature was sacrificed this turn to the exploit ability of that one
+    /// (CR 702.110).
+    ExploitedBy {
+        /// The creature with exploit.
+        reference: ReferenceAST,
+    },
+    /// `DRAWN_THIS_TURN`: one of these players drew the card this turn. A spell counts as the card
+    /// that was cast.
+    DrawnThisTurn {
+        /// Who drew it.
+        player: PlayerSelectorAST,
+    },
+    /// `CONTROLLED_SINCE_YOUR_TURN_BEGAN`: the permanent's controller has controlled it
+    /// continuously since the most recent turn of the controller of the effect began.
+    ControlledSinceYourTurnBegan,
     /// `SAME_AS` with a reference written flat (`{"pred":"SAME_AS","ref":"TARGET","slot":0}`).
     SameAs {
         /// The reference.
@@ -899,6 +940,10 @@ pub enum PlayerAttr {
     Counters(String),
     /// `{"DEVOTION": [color, ...]}` (at least one).
     Devotion(Vec<WordRef>),
+    /// `"COMMAND_CASTS"`: how often the player cast a leader from the command zone this game.
+    CommandCasts,
+    /// `"LIFE_AT_TURN_START"`: the life total as the current turn began.
+    LifeAtTurnStart,
     /// `"UNSPENT_MANA"`, or `{"UNSPENT_MANA": letter}` for one of W, U, B, R, G and C.
     UnspentMana(Option<String>),
 }
@@ -1556,6 +1601,14 @@ impl PredicateAST {
             PredicateAST::BasePower { .. } => "BASE_POWER",
             PredicateAST::BaseToughness { .. } => "BASE_TOUGHNESS",
             PredicateAST::NoAbilities => "NO_ABILITIES",
+            PredicateAST::ProtectedBy { .. } => "PROTECTED_BY",
+            PredicateAST::ControllerMatches { .. } => "CONTROLLER_MATCHES",
+            PredicateAST::HasMost { .. } => "HAS_MOST",
+            PredicateAST::Enchants { .. } => "ENCHANTS",
+            PredicateAST::BandedWith { .. } => "BANDED_WITH",
+            PredicateAST::ExploitedBy { .. } => "EXPLOITED_BY",
+            PredicateAST::DrawnThisTurn { .. } => "DRAWN_THIS_TURN",
+            PredicateAST::ControlledSinceYourTurnBegan => "CONTROLLED_SINCE_YOUR_TURN_BEGAN",
             PredicateAST::SameAs { .. } => "SAME_AS",
             PredicateAST::AttachedTo { .. } => "ATTACHED_TO",
             PredicateAST::HasAttached { .. } => "HAS_ATTACHED",
@@ -1619,6 +1672,23 @@ impl PredicateAST {
                 matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
             },
             "NO_ABILITIES" => PredicateAST::NoAbilities,
+            "PROTECTED_BY" => PredicateAST::ProtectedBy { player: player(o)? },
+            "CONTROLLER_MATCHES" => PredicateAST::ControllerMatches {
+                matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
+            },
+            "HAS_MOST" => PredicateAST::HasMost { value: value(o)? },
+            "ENCHANTS" => PredicateAST::Enchants { value: word(o)? },
+            link @ ("BANDED_WITH" | "EXPLOITED_BY") => {
+                let reference = ReferenceAST::take_from(o)?;
+                ReferenceAST::object_name(reference.name())?;
+                if link == "BANDED_WITH" {
+                    PredicateAST::BandedWith { reference }
+                } else {
+                    PredicateAST::ExploitedBy { reference }
+                }
+            }
+            "DRAWN_THIS_TURN" => PredicateAST::DrawnThisTurn { player: player(o)? },
+            "CONTROLLED_SINCE_YOUR_TURN_BEGAN" => PredicateAST::ControlledSinceYourTurnBegan,
             "IS_MULTICOLORED" => PredicateAST::IsMulticolored,
             "FACE_UP" => PredicateAST::FaceUp,
             "FACE_DOWN" => PredicateAST::FaceDown,
@@ -1886,7 +1956,10 @@ impl Members for PredicateAST {
             | PredicateAST::HasCardType { value }
             | PredicateAST::HasSubtype { value }
             | PredicateAST::HasSupertype { value }
+            | PredicateAST::Enchants { value }
             | PredicateAST::HasColor { value } => m.serialize_entry("value", value),
+            PredicateAST::HasMost { value } => m.serialize_entry("value", value),
+            PredicateAST::ControllerMatches { matches } => m.serialize_entry("matches", matches),
             PredicateAST::HasAbility { kind } => m.serialize_entry("kind", kind),
             PredicateAST::HasKeyword { keyword } => {
                 ser_check(check_free_str(keyword, "keyword"))?;
@@ -1909,6 +1982,8 @@ impl Members for PredicateAST {
             | PredicateAST::AttackingLuminary { player }
             | PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
+            | PredicateAST::ProtectedBy { player }
+            | PredicateAST::DrawnThisTurn { player }
             | PredicateAST::PlayerHasMaxSpeed { player } => m.serialize_entry("player", player),
             PredicateAST::ZonePosition { cmp, value }
             | PredicateAST::ManaValue { cmp, value }
@@ -1945,6 +2020,8 @@ impl Members for PredicateAST {
             | PredicateAST::BlockedBy { reference }
             | PredicateAST::CouldBeTargetOf { reference }
             | PredicateAST::CouldBeEnchantedBy { reference }
+            | PredicateAST::BandedWith { reference }
+            | PredicateAST::ExploitedBy { reference }
             | PredicateAST::CrewedThisTurn { reference } => {
                 ser_check(ReferenceAST::object_name(reference.name()))?;
                 reference.members(m)
@@ -2104,6 +2181,8 @@ impl FromJson for PlayerAttr {
                 "HAND_SIZE" => Ok(PlayerAttr::HandSize),
                 "LIBRARY_SIZE" => Ok(PlayerAttr::LibrarySize),
                 "GRAVEYARD_SIZE" => Ok(PlayerAttr::GraveyardSize),
+                "COMMAND_CASTS" => Ok(PlayerAttr::CommandCasts),
+                "LIFE_AT_TURN_START" => Ok(PlayerAttr::LifeAtTurnStart),
                 "UNSPENT_MANA" => Ok(PlayerAttr::UnspentMana(None)),
                 other => Err(format!("unknown player attr {other:?}")),
             };
@@ -2134,6 +2213,8 @@ impl Serialize for PlayerAttr {
             PlayerAttr::HandSize => "HAND_SIZE",
             PlayerAttr::LibrarySize => "LIBRARY_SIZE",
             PlayerAttr::GraveyardSize => "GRAVEYARD_SIZE",
+            PlayerAttr::CommandCasts => "COMMAND_CASTS",
+            PlayerAttr::LifeAtTurnStart => "LIFE_AT_TURN_START",
             PlayerAttr::UnspentMana(None) => "UNSPENT_MANA",
             PlayerAttr::UnspentMana(Some(kind)) => return tagged(s, "UNSPENT_MANA", kind),
             PlayerAttr::Counters(kind) => {

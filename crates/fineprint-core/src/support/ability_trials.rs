@@ -197,8 +197,10 @@ fn stands_alone(script: &Value) -> bool {
 }
 
 /// The variables that the engine itself gives to an effect.
-const GIVEN: [&str; 18] = [
+const GIVEN: [&str; 20] = [
     "$cascade",
+    "$champion",
+    "$cumulative",
     "$echoController",
     "$effectRecipient",
     "$entryX",

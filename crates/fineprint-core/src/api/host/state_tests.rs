@@ -118,6 +118,7 @@ fn req_obj_003_live_manifest_cloak_priority() {
             let objects = serde_json::from_value(json!({"zones":["HAND"]})).unwrap();
             let i = if cloak {
                 Instruction::Cloak {
+                    player: None,
                     shuffled: false,
                     tapped: false,
                     objects,
