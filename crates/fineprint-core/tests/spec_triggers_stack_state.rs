@@ -227,6 +227,7 @@ fn req_event_002_state_limits_survive_departure_and_tracker_recreation() {
     use fineprint_dsl::ability::ActivationLimit;
     let mut a = state_ability("test.limited", "cond");
     a.limit = Some(ActivationLimit {
+        group: None,
         per_turn: Some(1),
         per_game: Some(2),
     });

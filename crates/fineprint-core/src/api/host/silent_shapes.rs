@@ -61,7 +61,11 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
         "CHOOSE_MODE" => mode_targets(map),
         "PLAY_PERMISSION_GRANT" => super::play::grant_mode_fault(map.get("alsoAs")?.as_str()?),
         "NATIVE_EFFECT" => super::become_copy::copy_call_fault(map)
-            .or_else(|| super::cost_laws::copy_price_fault(map)),
+            .or_else(|| super::cost_laws::copy_price_fault(map))
+            .or_else(|| super::action_native::each_choice_fault(map))
+            .or_else(|| super::procedures::procedure_fault(map))
+            .or_else(|| super::digital::digital_fault(map))
+            .or_else(|| crate::native::phase_opening_fault(map)),
         "CREATE_DELAYED_TRIGGER" => {
             let mode = map.get("trigger")?.get("mode")?;
             (mode == "STATE")
@@ -81,7 +85,15 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                     .or_else(|| super::play::use_limit_fault(rule, true))
                     .or_else(|| super::payments::keyword_price_fault(rule))
                     .or_else(|| super::cost_laws::cost_law_fault(rule))
+                    .or_else(|| super::specials::ignore_rule_fault(rule, true))
                     .or_else(|| super::rules::further_spells_fault(rule, true))
+                    .or_else(|| super::offers::next_roll_fault(rule, true))
+                    .or_else(|| {
+                        let raises = rule.params.get("action");
+                        raises
+                            .is_some_and(|a| a == crate::interp::DEVOTION_PLUS)
+                            .then(|| "only a static ability has DEVOTION_PLUS".into())
+                    })
                     .or_else(|| ban_fault(rule))
                     .or_else(|| super::loyalty_window::added_loyalty_fault(rule))
                     .or_else(|| cause_fault(rule)),
@@ -98,10 +110,34 @@ fn targeting_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<St
     if rule.kind != RuleKind::TargetingRule {
         return None;
     }
+    if let Some(word) = rule.params.get(crate::casting::ONLY_TARGETS) {
+        let known = |w: &str| {
+            fineprint_dsl::vocab::RulesVocabulary::bundled().is_ok_and(|v| {
+                v.subtype_groups
+                    .iter()
+                    .any(|g| g.subtypes.iter().any(|s| s == w))
+            })
+        };
+        if !word.as_str().is_some_and(known) || rule.params.contains_key("effect") {
+            return Some("TARGETING_RULE: onlyTargets is a subtype, for a prohibition".into());
+        }
+    }
     let keyword = match rule.params.get("effect")?.as_str() {
         Some("PROHIBIT") => return None,
         Some("IGNORE_HEXPROOF") => "HEXPROOF",
         Some("IGNORE_SHROUD") => "SHROUD",
+        Some("REQUIRE") => {
+            let selector = rule.params.get("objects").cloned();
+            let objects = selector.and_then(|v| {
+                serde_json::from_value::<fineprint_dsl::expr::ObjectSelectorAST>(v).ok()
+            });
+            let known = ["effect", "objects", "players"];
+            let sound = objects.is_some()
+                && rule.params.contains_key("players")
+                && rule.params.keys().all(|k| known.contains(&k.as_str()));
+            return (!sound)
+                .then(|| "TARGETING_RULE: REQUIRE takes players and objects only".into());
+        }
         _ => return Some("TARGETING_RULE has an effect that a match doesn't read".into()),
     };
     (rule.params.get("keyword").is_none_or(|k| k != keyword))
@@ -129,6 +165,41 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
     if rule.kind == RuleKind::Evasion && param("blockedByAll").is_some_and(|v| v != true) {
         return Some("EVASION: blockedByAll is true".into());
     }
+    if param(super::open_zones::TOP_CARD).is_some()
+        && super::open_zones::top_card_test(rule).is_none()
+    {
+        return Some(
+            "topCard: a test of the card, in a permission or a ZONE_RULE LOOK_AT_TOP for the zone LIBRARY"
+                .into(),
+        );
+    }
+    if param("chosenCardType").is_some() {
+        let sound = rule.kind == RuleKind::UntapRule
+            && super::combat::chosen_card_types(rule).is_some()
+            && param("players").is_some()
+            && rule.cost.is_none()
+            && rule.params.len() == 2;
+        return (!sound).then(|| {
+            "chosenCardType: two or more card types, in an UNTAP_RULE with players only".into()
+        });
+    }
+    if param(super::specials::IGNORE_COST).is_some()
+        && (rule.kind != RuleKind::Prohibition || super::specials::ignore_cost(rule).is_none())
+    {
+        return Some("ignoreCost: costs that a player can pay, in a PROHIBITION".into());
+    }
+    if rule.kind == RuleKind::UntapRule
+        && let Some(counter) = param("insteadRemoveCounters")
+    {
+        let sound = counter.as_str().is_some_and(|k| !k.is_empty())
+            && param("objects").is_some()
+            && (rule.params.keys())
+                .all(|k| matches!(k.as_str(), "insteadRemoveCounters" | "objects" | "players"));
+        return (!sound).then(|| {
+            "UNTAP_RULE: insteadRemoveCounters is a kind of counter, with objects and players only"
+                .into()
+        });
+    }
     if rule.kind == RuleKind::MaxHandSize {
         let sound = ["set", "delta"].iter().all(|key| {
             param(key).is_none_or(|v| {
@@ -140,6 +211,14 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
     if param("action").is_some_and(|a| a == DECK_LIMIT) {
         let sound = crate::format::stated_copy_limit(rule).is_some();
         return (!sound).then(|| "DECK_LIMIT: a ZONE_RULE with max, a number or ANY".into());
+    }
+    if param("action").is_some_and(|a| a == "DECK_IDENTITY") {
+        let sound = crate::format::stated_identity_exceptions(rule).is_some();
+        return (!sound).then(|| {
+            "DECK_IDENTITY: a ZONE_RULE with anyIdentity, a list of types, supertypes and \
+             minManaValue"
+                .into()
+        });
     }
     if let Some(why) = combat_number_fault(rule) {
         return Some(why);
@@ -153,6 +232,49 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
                 .all(|k| matches!(k.as_str(), "action" | "optional" | "players"));
         return (!sound).then(|| "EXTRA_VOTE: a ZONE_RULE with players and optional: true".into());
     }
+    if let Some(name) = param("action").and_then(Value::as_str)
+        && [
+            super::rules::DRAW_FROM_BOTTOM,
+            super::rules::TAKE_TOKENS,
+            super::rules::EXTRA_VILLAINOUS_CHOICE,
+            super::rules::CASCADE_LAND,
+        ]
+        .contains(&name)
+    {
+        let sound = rule.kind == RuleKind::ZoneRule
+            && param("players").is_some()
+            && rule.cost.is_none()
+            && rule.params.len() == 2;
+        return (!sound).then(|| format!("{name}: a ZONE_RULE with players only"));
+    }
+    if param("action").is_some_and(|a| a == super::rules::EXILE_FOUND_CARDS) {
+        let sound = rule.kind == RuleKind::ZoneRule
+            && param("players").is_some()
+            && param("linkId")
+                .and_then(Value::as_str)
+                .is_some_and(|link| !link.is_empty())
+            && param("permission").is_none_or(|name| {
+                let name = name.as_str().filter(|name| name.starts_with("PLAY"));
+                name.is_some_and(|name| super::play::grant_mode_fault(name).is_none())
+            })
+            && rule.cost.is_none()
+            && rule.params.len() == 3 + usize::from(param("permission").is_some());
+        let why = "EXILE_FOUND_CARDS: a ZONE_RULE with players, linkId and perhaps a permission";
+        return (!sound).then(|| why.into());
+    }
+    if param("action").is_some_and(|a| a == super::rules::NOTE_EXILED) {
+        let key = param("key").and_then(Value::as_str);
+        let sound = rule.kind == RuleKind::ZoneRule
+            && param("players").is_some()
+            && key.is_some_and(|key| {
+                key.strip_prefix(crate::interp::GREATEST_THIS_TURN)
+                    .is_some_and(|name| !name.is_empty())
+            })
+            && rule.cost.is_none()
+            && rule.params.len() == 3;
+        return (!sound)
+            .then(|| "NOTE_EXILED: a ZONE_RULE with players and a turn.greatest key".into());
+    }
     if param("action").is_some_and(|a| a == "CONTROL_SEARCHES") {
         let sound = rule.kind == RuleKind::ZoneRule
             && param("players").is_some()
@@ -162,7 +284,20 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
                 .all(|k| matches!(k.as_str(), "action" | "players"));
         return (!sound).then(|| "CONTROL_SEARCHES: a ZONE_RULE with players only".into());
     }
-    if let Some(fault) = object_law_fault(rule).or_else(|| super::rules::action_only_fault(rule)) {
+    if param("action").is_some_and(|a| a == super::rules::SEARCH_TOP) {
+        let sound = rule.kind == RuleKind::ZoneRule
+            && param("players").is_some()
+            && param("count")
+                .and_then(|n| n.as_u64())
+                .is_some_and(|n| n > 0)
+            && rule.cost.is_none()
+            && rule.params.len() == 3;
+        return (!sound).then(|| "SEARCH_TOP: a ZONE_RULE with players and a count only".into());
+    }
+    if let Some(fault) = object_law_fault(rule)
+        .or_else(|| super::rules::action_only_fault(rule))
+        .or_else(|| super::offers::offer_fault(rule))
+    {
         return Some(fault);
     }
     // Players described by a predicate, and numbers about the affected player (`live_rules`).
@@ -195,6 +330,22 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
                 .all(|k| matches!(k.as_str(), "action" | "objects" | "players"));
         return (!sound)
             .then(|| format!("PROHIBITION {action}: it needs objects, and nothing else"));
+    }
+    if action == "REMOVE_COUNTERS" {
+        // Loyalty costs and the removal of counters by rules aren't covered.
+        let sound = matches!(selector, Some(Some(_)))
+            && param("counterKind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| !kind.is_empty() && kind != "loyalty")
+            && rule.params.len() == 3
+            && rule.cost.is_none();
+        return (!sound).then(|| {
+            "PROHIBITION REMOVE_COUNTERS: it needs objects and a counterKind that isn't loyalty"
+                .into()
+        });
+    }
+    if action == "EXILE" && param("causes").is_none() {
+        return Some("PROHIBITION EXILE: it needs causes".into());
     }
     if action == "BECOME_MONARCH" {
         let sound = param("players").is_some() && rule.params.len() == 2 && rule.cost.is_none();
@@ -265,12 +416,20 @@ fn object_law_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<S
                 && param("counterKind").is_some_and(|k| k.as_str().is_some_and(|k| !k.is_empty()))
                 && param("limit").is_some_and(|n| n.as_i64().is_some_and(|n| n >= 0))
         }
+        "GAIN_CONTROL" => {
+            rule.kind == RuleKind::Prohibition && only(&["action", "objects"]) && selects("objects")
+        }
         "SURVEIL_EXTRA" => {
             zone && only(&["action", "players", "amount"])
                 && param("amount")
                     .is_some_and(|n| n.as_u64().is_some_and(|n| (1..=64).contains(&n)))
         }
-        "COUNTER" if rule.kind == RuleKind::Prohibition => param("by").is_none() || selects("by"),
+        "COUNTER" if rule.kind == RuleKind::Prohibition => {
+            (param("by").is_none() || selects("by"))
+                && param("abilities").is_none_or(|v| {
+                    v == true && param("nextCast").or(param("castThisTurn")).is_none()
+                })
+        }
         _ => return None,
     };
     (!sound).then(|| format!("{law}: a wrong kind of rule, or a member that no match reads"))
@@ -289,6 +448,18 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
     };
     let only = |keys: &[&str]| rule.params.keys().all(|k| keys.contains(&k.as_str()));
     let whole = |key: &str| param(key).is_none_or(Value::is_u64);
+    // Which players are attacked is a test of a player.
+    let unread = |v: &Value| {
+        ["attackedPlayer", "defendingPlayer"]
+            .iter()
+            .filter_map(|key| v.get(key))
+            .any(|v| {
+                serde_json::from_value::<fineprint_dsl::expr::PredicateAST>(v.clone()).is_err()
+            })
+    };
+    if param("attackTarget").is_some_and(unread) {
+        return Some("attackTarget: an unreadable test of the attacked player".into());
+    }
     match rule.kind {
         RuleKind::BlockCapacity => {
             let sound = param("additional").is_none_or(|v| {
@@ -327,12 +498,15 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
                 .then(|| "ATTACK_AS_THOUGH TAPPING: it needs attackers, and nothing else".into())
         }
         RuleKind::DamageAssignment => {
-            const KNOWN: [&str; 9] = [
+            const KNOWN: [&str; 12] = [
                 "AS_POSITIVE",
                 "AS_UNBLOCKED",
                 "BANDING",
                 "BANDS_WITH_OTHER",
+                "BY_DEFENDER",
                 "MAY_AS_UNBLOCKED",
+                "MAY_DIVIDE_AMONG_DEFENDERS",
+                "MAY_TO_CREATURE",
                 "NONE",
                 "TOUGHNESS",
                 "TRAMPLE",
@@ -361,6 +535,16 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
                 "TRIGGER_RULE: keyword is WARD, to SUPPRESS those of objects, and rooms is true, \
                  with ADDITIONAL"
                     .into()
+            })
+        }
+        RuleKind::TriggerRule if param("emblems").is_some() => {
+            let sound = param("emblems").is_some_and(|v| v == true)
+                && param("action").is_some_and(|a| a == "ADDITIONAL")
+                && param("players").is_some()
+                && selector("causes")
+                && only(&["action", "emblems", "players", "kinds", "causes"]);
+            (!sound).then(|| {
+                "TRIGGER_RULE: emblems is true, with ADDITIONAL, players, kinds and causes".into()
             })
         }
         RuleKind::TriggerRule if param("recipients").is_some() => {
@@ -444,15 +628,24 @@ fn cause_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String
     let action = rule.params.get("action").and_then(Value::as_str);
     let sound = rule.kind == RuleKind::Prohibition
         && rule.cost.is_none()
-        && matches!(causes.as_str(), Some("OPPONENTS" | "CONTROLLER"))
-        && matches!(action, Some("SACRIFICE" | "DISCARD" | "SEARCH_LIBRARY"))
+        && match causes.as_str() {
+            Some("OPPONENTS" | "CONTROLLER") => {
+                matches!(action, Some("SACRIFICE" | "DISCARD" | "SEARCH_LIBRARY"))
+            }
+            // Only the player's own triggered abilities.
+            Some(super::rules::OWN_TRIGGERS) => {
+                matches!(action, Some("SACRIFICE" | "EXILE")) && rule.params.contains_key("objects")
+            }
+            _ => false,
+        }
         && rule.params.keys().all(|key| {
             matches!(key.as_str(), "action" | "causes" | "players")
-                || key == "objects" && action == Some("SACRIFICE")
+                || key == "objects" && matches!(action, Some("SACRIFICE" | "EXILE"))
         });
     (!sound).then(|| {
         "PROHIBITION causes: it needs OPPONENTS or CONTROLLER, one of SACRIFICE, DISCARD and \
-         SEARCH_LIBRARY, and objects only for SACRIFICE"
+         SEARCH_LIBRARY, and objects only for SACRIFICE; or OWN_TRIGGERS, SACRIFICE or EXILE, and \
+         objects"
             .into()
     })
 }
@@ -498,6 +691,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
     match a {
         AbilityAST::Replacement(a) if installed => unread(a),
         AbilityAST::Static(a) if installed => unread_entry_grant(&a.effects, true)
+            .or_else(|| super::rules::devotion_fault(a))
             .or_else(|| super::past_events::goaded_fault(a))
             .or_else(|| super::cast_facts::cast_fact_fault(a))
             .or_else(|| {
@@ -507,7 +701,8 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         if super::damage_rules::keeps_damage(rule)
                             || super::damage_rules::withers(rule)
                             || super::damage_rules::infects(rule)
-                            || super::damage_rules::leaves_one(rule) =>
+                            || super::damage_rules::leaves_one(rule)
+                            || super::damage_rules::holds_damage(rule) =>
                     {
                         super::damage_rules::damage_rule_fault(rule)
                     }
@@ -532,13 +727,22 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                     {
                         Some("GRANT_CAST_TRIGGER for SELF needs functionsIn STACK".into())
                     }
+                    StaticEffect::Rule(rule)
+                        if super::rules::hand_exchange(rule)
+                            && a.base.functions_in.as_deref()
+                                != Some(&[fineprint_dsl::expr::Zone::Hand]) =>
+                    {
+                        Some("EXILE_HAND_TO_REDRAW needs functionsIn HAND".into())
+                    }
                     StaticEffect::Rule(rule) => super::payments::library_price_fault(rule)
                         .or_else(|| super::symbols::x_law_fault(rule))
                         .or_else(|| super::play::use_limit_fault(rule, false))
                         .or_else(|| super::play::look_permission_fault(rule))
+                        .or_else(|| super::play::link_of_player_fault(rule))
                         .or_else(|| super::play::exile_look_fault(rule))
                         .or_else(|| super::payments::keyword_price_fault(rule))
                         .or_else(|| super::cost_laws::cost_law_fault(rule))
+                        .or_else(|| super::specials::ignore_rule_fault(rule, false))
                         .or_else(|| targeting_fault(rule))
                         .or_else(|| super::payments::land_output::output_law_fault(rule))
                         .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))
@@ -548,11 +752,16 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::cast_grants::next_cast_fault(rule, false))
                         .or_else(|| super::play::cast_zone_fault(rule))
                         .or_else(|| super::play::tapped_permission_fault(rule))
+                        .or_else(|| super::play::follow_up_fault(rule))
                         .or_else(|| super::play::free_exile_fault(rule))
                         .or_else(|| super::play::land_ban_fault(rule))
+                        .or_else(|| super::play::plot_rule_fault(rule))
+                        .or_else(|| super::payments::tribute_fault(rule))
+                        .or_else(|| super::instructions::echo_cost_fault(rule))
                         .or_else(|| super::rules::life_floor_fault(rule))
                         .or_else(|| super::leader::tax_fault(rule))
                         .or_else(|| super::rules::further_spells_fault(rule, false))
+                        .or_else(|| super::offers::next_roll_fault(rule, false))
                         .or_else(|| super::play::alternative_timing_fault(rule))
                         .or_else(|| ban_fault(rule))
                         .or_else(|| crate::combat::attack::requirement_fault(rule))

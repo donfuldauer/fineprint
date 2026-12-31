@@ -1245,6 +1245,7 @@ pub fn spec(chooser: PlayerSelectorAST, kind: ChoiceKind) -> ChoiceSpec {
         hidden: None,
         random: None,
         reveal_to: None,
+        total: None,
     }
 }
 

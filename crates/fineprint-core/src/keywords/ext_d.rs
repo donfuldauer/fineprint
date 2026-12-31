@@ -1056,6 +1056,7 @@ fn expand_boast(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let effect = instructions_param(a, EFFECT)?;
     let mut k0 = activated(a.base(0), cost, effect);
     k0.limits = Some(vec![ActivationLimit {
+        group: None,
         per_turn: Some(1),
         per_game: None,
     }]);
@@ -1113,6 +1114,7 @@ fn expand_reconfigure(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        per_player: None,
         only_as_chosen: None,
         group: None,
         total: None,
@@ -1187,6 +1189,11 @@ const CRAFT: KeywordMacro = KeywordMacro {
             kind: ParamKind::Count,
             required: false,
         },
+        ParamSpec {
+            name: SHARING,
+            kind: ParamKind::Count,
+            required: false,
+        },
     ],
     multiplicity: Multiplicity::Independent,
     expand: expand_craft,
@@ -1195,6 +1202,9 @@ const CRAFT: KeywordMacro = KeywordMacro {
 /// The least number of objects of the only material of a CRAFT ability, "N or more". They are
 /// counted by an announced X of at least this number (`World::x_law`).
 pub(crate) const AT_LEAST: &str = "atLeast";
+
+/// The number of objects of the only material of a CRAFT ability that share a card type.
+const SHARING: &str = "sharingCardType";
 
 /// The predicate of one material (CR 702.167b: a permanent you control or a card in your
 /// graveyard): a filter keeps its predicate (no count or ordering; zones, if any, only
@@ -1246,6 +1256,17 @@ fn expand_craft(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             ValueExpressionAST::X
         }
     };
+    let sharing = a.count(SHARING)?;
+    if sharing.is_some_and(|n| n < 2 || materials.len() != 1 || a.raw(AT_LEAST).is_some()) {
+        return Err(a.bad(
+            SHARING,
+            "needs 2 or more objects of one material, without atLeast",
+        ));
+    }
+    let number = match sharing {
+        Some(n) => literal(i64::try_from(n).unwrap_or(i64::MAX)),
+        None => number,
+    };
     // CR 702.167a: "[Cost], Exile this permanent, Exile [materials] from among permanents you
     // control and/or cards in your graveyard".
     cost.push(CostAST::ExileFromZone {
@@ -1263,7 +1284,7 @@ fn expand_craft(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                 player: controller(),
             },
         ]));
-        cost.push(CostAST::ExileFromZone {
+        let exile = CostAST::ExileFromZone {
             zone: Zone::Graveyard,
             selector: filter_in(
                 vec![Zone::Battlefield, Zone::Graveyard],
@@ -1271,6 +1292,14 @@ fn expand_craft(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             ),
             count: Some(number.clone()),
             min_total_mv: None,
+        };
+        cost.push(if sharing.is_some() {
+            CostAST::Grouped {
+                group: fineprint_dsl::ability::CostGroup::SharesCardType,
+                cost: Box::new(exile),
+            }
+        } else {
+            exile
         });
     }
     // "Return this card to the battlefield transformed under its owner's control."
@@ -1385,6 +1414,7 @@ fn expand_demonstrate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         each_chooser: None,
         also_choose: None,
         start_with_controller: None,
+        each: false,
         pile_chooser: None,
         choice: ChoiceSpec {
             chooser: controller(),
@@ -1398,6 +1428,7 @@ fn expand_demonstrate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             hidden: None,
             random: None,
             reveal_to: None,
+            total: None,
         },
         bind: OPPONENT.to_owned(),
         body: vec![copy(Some(PlayerSelectorAST::Ref(ReferenceAST::Bound {
@@ -1500,6 +1531,7 @@ fn expand_backup(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let ability = ability_param(a, ABILITY)?;
     let mut effect = vec![Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects: target0(),
         kind: PLUS_ONE.to_owned(),
@@ -1539,6 +1571,7 @@ fn expand_backup(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        per_player: None,
         only_as_chosen: None,
         group: None,
         total: None,

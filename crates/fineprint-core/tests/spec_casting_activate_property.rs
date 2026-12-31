@@ -314,6 +314,7 @@ fn gen_facts(g: &mut Gen) -> ActivationFacts {
         None
     } else {
         Some(ActivationLimit {
+            group: None,
             per_turn: limit(g),
             per_game: limit(g),
         })

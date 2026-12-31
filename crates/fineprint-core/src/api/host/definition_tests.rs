@@ -731,8 +731,8 @@ fn req_cast_002_instead_body_leaves_out_one_instruction() {
     }
 }
 
-// REQ-API-002. A printed replacement of an untapping is not read by a live match, so its broken
-// instruction doesn't matter: the permanent untaps and the turn goes on.
+// REQ-API-002, CR 614.6. The untapping of the untap step is replaced, only the broken instruction
+// is left out, and the turn goes on.
 #[test]
 fn req_api_002_replaced_untapping_never_stops_the_match() {
     let odd = json!({"op":"INSTEAD","instructions":[gain(&unknown()[0]), gain(&lit(2))]});
@@ -742,12 +742,12 @@ fn req_api_002_replaced_untapping_never_stops_the_match() {
     ]);
     let card = thing("test.maker", abilities);
     let (m, faults) = play(&[card], &["test.maker", "!test.maker"], 3);
-    assert!(faults.is_empty(), "{faults:?}");
-    assert_eq!(m.life(0), 21);
-    // It was tapped in turn 1.
+    assert_eq!(faults, [["DEFINITION_ERROR"]]);
+    // One life for tapping in turn 1, and two instead of untapping in turn 3.
+    assert_eq!(m.life(0), 23);
     let maker = m.permanents("test.maker");
     assert_eq!(maker.len(), 1);
-    assert_eq!(maker[0]["status"]["tapped"], json!(false));
+    assert_eq!(maker[0]["status"]["tapped"], json!(true));
 }
 
 // REQ-CAST-002, REQ-EVENT-001, REQ-NET-004. CR 614.1c. One entry rule that can't be carried out is
@@ -1190,7 +1190,8 @@ fn everything(q: &PendingChoiceRequest) -> Option<R> {
 
 // REQ-CAST-001, REQ-API-002, REQ-NET-004. CR 601.2, 601.2b, 601.2h, 734.1. Additional costs that were
 // announced and turn out unpayable reverse the whole casting, also after other questions. That is no
-// fault, and the spell can be cast again without them.
+// fault, and the spell can be cast again without them. A cost that can't be paid even alone isn't
+// asked for, so the first casting stands.
 #[test]
 fn req_cast_001_announced_costs_that_cannot_be_paid_reverse_the_casting() {
     let offering = |id: &str| {
@@ -1198,15 +1199,15 @@ fn req_cast_001_announced_costs_that_cannot_be_paid_reverse_the_casting() {
             "params":{"quality":{"pred":"IS_CREATURE"}}})
     };
     let teamwork = |id: &str, n: i64| json!({"kind":"KEYWORD","abilityId":id,"keyword":"TEAMWORK","params":{"n":n}});
-    for (creatures, costs) in [
-        (0, vec![offering("k")]),
-        (1, vec![offering("k"), offering("l")]),
-        (2, vec![offering("k"), offering("l"), offering("m")]),
-        (0, vec![teamwork("k", 9)]),
-        (1, vec![teamwork("k", 2), teamwork("l", 2)]),
-        (2, vec![teamwork("k", 2), teamwork("l", 3)]),
-        (1, vec![offering("k"), teamwork("l", 9)]),
-        (2, vec![offering("k"), offering("l"), teamwork("m", 9)]),
+    for (creatures, castings, costs) in [
+        (0, 1, vec![offering("k")]),
+        (1, 2, vec![offering("k"), offering("l")]),
+        (2, 2, vec![offering("k"), offering("l"), offering("m")]),
+        (0, 1, vec![teamwork("k", 9)]),
+        (1, 2, vec![teamwork("k", 2), teamwork("l", 2)]),
+        (2, 2, vec![teamwork("k", 2), teamwork("l", 3)]),
+        (1, 1, vec![offering("k"), teamwork("l", 9)]),
+        (2, 1, vec![offering("k"), offering("l"), teamwork("m", 9)]),
     ] {
         let mut abilities = costs.clone();
         abilities.push(json!({"kind":"SPELL","abilityId":"run","effect":[gain(&lit(1))]}));
@@ -1257,7 +1258,7 @@ fn req_cast_001_announced_costs_that_cannot_be_paid_reverse_the_casting() {
                     }
                 }
             }
-            assert_eq!((m.life(0), cast), (21, 2), "{creatures} {costs:?}");
+            assert_eq!((m.life(0), cast), (21, castings), "{creatures} {costs:?}");
         }
     }
 }

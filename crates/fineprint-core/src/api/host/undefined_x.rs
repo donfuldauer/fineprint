@@ -139,8 +139,11 @@ fn needs_x(i: &Instruction) -> bool {
         ChooseMode { modes, .. } => modes.iter().any(|m| uses_x(&m.targets)),
         // CR 603.12. The reflexive ability uses the X of the object that creates it.
         ReflexiveTrigger {
-            effect, targets, ..
-        } => uses_x(effect) || uses_x(targets),
+            effect,
+            targets,
+            modes,
+            ..
+        } => uses_x(effect) || uses_x(targets) || modes.as_ref().is_some_and(uses_x),
         _ => uses_x(i),
     }
 }

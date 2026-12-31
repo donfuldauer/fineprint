@@ -361,6 +361,11 @@ const EXTRA_TURN_NATIVE: &str = "native.turn.extra_turn";
 /// The largest `n`: the DSL's integer bound, 2^53 - 1.
 const MAX_N: u64 = (1 << 53) - 1;
 
+/// The kind of a gift that is a token written out in [`GIFT_EFFECT`].
+const GIFT_TOKEN: &str = "TOKEN";
+/// The parameter with the instruction that makes the token of a [`GIFT_TOKEN`].
+const GIFT_EFFECT: &str = "effect";
+
 /// The six gift kinds (CR 702.174d-i), in rule order.
 const GIFT_KINDS: [&str; 6] = [
     "FOOD",
@@ -844,21 +849,42 @@ fn expand_kicker(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// CASUALTY N (CR 702.153): k0 STATIC [ADDITIONAL_COST_REQUIRE `{optional: true, cost:
 /// [SACRIFICE{selector: {"zones":["BATTLEFIELD"],"op":"AND","conditions":[IS_CREATURE, POWER GE
 /// N]}, count: 1}]}`]; k1 TRIGGERED on `CAST` of SELF, intervening if "casualty cost paid":
-/// `COPY_SPELL_OR_ABILITY{objects: SELF, newTargets: true}`. Each instance is paid separately
+/// `COPY_SPELL_OR_ABILITY{objects: SELF, newTargets: true, except}`. Each instance is paid separately
 /// (CR 702.153b).
 const CASUALTY: KeywordMacro = KeywordMacro {
     id: "CASUALTY",
     name: "Casualty",
     cr_ref: "702.153",
     cr_rules: &["702.153a", "702.153b"],
-    params: &[N_PARAM],
+    params: &[
+        N_PARAM,
+        ParamSpec {
+            name: EXCEPT,
+            kind: ParamKind::Name,
+            required: false,
+        },
+    ],
     multiplicity: Multiplicity::Independent,
     expand: expand_casualty,
 };
 
-/// CR 702.153a.
+/// The copy exceptions of a casualty ability whose copy is changed (CR 707.9).
+const EXCEPT: &str = "except";
+
+/// CR 702.153a. With `n` "X" the creature can have any power from 0; X is that power.
 fn expand_casualty(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
-    let n = count_n(a)?;
+    let n = if a.raw(N).is_some_and(|n| n == "X") {
+        0
+    } else {
+        count_n(a)?
+    };
+    let except = match a.raw(EXCEPT) {
+        None => None,
+        Some(Value::Object(map)) if !map.is_empty() => {
+            Some(map.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        }
+        Some(_) => return Err(a.bad(EXCEPT, "must be an object of copy exceptions")),
+    };
     let creature = on_battlefield(PredicateAST::And(vec![
         PredicateAST::IsCreature,
         PredicateAST::Power {
@@ -877,7 +903,7 @@ fn expand_casualty(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         objects: self_ref(),
         new_targets: Some(true),
         copier: None,
-        except: None,
+        except,
     };
     let k1 = triggered(
         a,
@@ -977,7 +1003,8 @@ fn expand_bargain(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// `"gift"`). With `permanent`: k1 TRIGGERED on `ENTERS` of SELF, intervening if "gift cost
 /// paid" (the gift was promised, CR 702.174k), the gift effect for the chosen player
 /// (`{"ref":"CHOSEN","key":"gift"}`). On an instant or sorcery the effect is a spell ability
-/// that happens first (CR 702.174j): no node (seam gap 5).
+/// that happens first (CR 702.174j): no node (seam gap 5). The kind `"TOKEN"` is any other
+/// token: `effect` is then the one CREATE_TOKEN for the chosen player that makes it.
 const GIFT: KeywordMacro = KeywordMacro {
     id: "GIFT",
     name: "Gift",
@@ -995,6 +1022,11 @@ const GIFT: KeywordMacro = KeywordMacro {
         ParamSpec {
             name: PERMANENT,
             kind: ParamKind::Flag,
+            required: false,
+        },
+        ParamSpec {
+            name: GIFT_EFFECT,
+            kind: ParamKind::Instructions,
             required: false,
         },
     ],
@@ -1052,22 +1084,47 @@ pub(crate) fn gift_effect(a: &KeywordArgs<'_>, kind: &str) -> Result<Instruction
         },
         // CR 702.174i.
         "OCTOPUS" => creature_token(inline_creature("blue", "Octopus", 8, 8), false),
+        GIFT_TOKEN => gift_token(a, &chosen)?,
         _ => return Err(a.bad(KIND, gift_kind_reason())),
     })
 }
 
+/// The one CREATE_TOKEN of a gift that is written out. Its controller is the chosen player.
+fn gift_token(
+    a: &KeywordArgs<'_>,
+    chosen: &PlayerSelectorAST,
+) -> Result<Instruction, KeywordError> {
+    let raw = a.raw(GIFT_EFFECT).ok_or_else(|| a.missing(GIFT_EFFECT))?;
+    let mut steps: Vec<Instruction> = a.decode(GIFT_EFFECT, raw)?;
+    match (steps.pop(), steps.is_empty()) {
+        (Some(token), true)
+            if matches!(&token, Instruction::CreateToken { controller, .. }
+            if controller.as_ref() == Some(chosen)) =>
+        {
+            Ok(token)
+        }
+        _ => Err(a.bad(
+            GIFT_EFFECT,
+            "must be one CREATE_TOKEN for the CHOSEN player gift",
+        )),
+    }
+}
+
 /// The reason of a bad gift kind.
 fn gift_kind_reason() -> String {
-    format!("must be one of {}", GIFT_KINDS.join(", "))
+    format!("must be one of {}, {GIFT_TOKEN}", GIFT_KINDS.join(", "))
 }
 
 /// CR 702.174a, 702.174b.
 fn expand_gift(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let kind = match a.raw(KIND) {
         None => return Err(a.missing(KIND)),
-        Some(Value::String(s)) if GIFT_KINDS.contains(&s.as_str()) => s.as_str(),
+        Some(Value::String(s)) if s == GIFT_TOKEN || GIFT_KINDS.contains(&s.as_str()) => s.as_str(),
         Some(_) => return Err(a.bad(KIND, gift_kind_reason())),
     };
+    if kind != GIFT_TOKEN && a.raw(GIFT_EFFECT).is_some() {
+        return Err(a.bad(GIFT_EFFECT, "belongs to the kind TOKEN"));
+    }
     let permanent = a.flag(PERMANENT)?.unwrap_or(false);
     let effect = gift_effect(a, kind)?;
     let mut abilities = vec![additional_cost(
@@ -1332,6 +1389,8 @@ fn expand_madness(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                     objects: self_ref(),
                     without_paying: None,
                     alt_cost: Some(cost),
+                    alt_cost_keyword: None,
+                    additional_cost: None,
                     transformed: None,
                 }],
             },

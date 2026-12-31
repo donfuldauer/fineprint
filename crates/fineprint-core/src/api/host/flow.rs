@@ -138,6 +138,29 @@ impl Flow {
         self.expiry.values().map(|(hook, _)| hook)
     }
 
+    /// What the resolved effect `id` knew as it was made, if it ends at some time.
+    pub(super) fn context_of(&self, id: EffectId) -> Option<&EvalContext> {
+        self.expiry.get(&id).map(|(_, ctx)| ctx)
+    }
+
+    /// The effects that last until an event, with that event and the context they came from.
+    pub(super) fn until_events(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            EffectId,
+            &fineprint_dsl::ability::EventMatcher,
+            &EvalContext,
+        ),
+    > {
+        self.expiry
+            .iter()
+            .filter_map(|(id, (hook, ctx))| match hook {
+                ExpiryHook::EventHappens { event, .. } => Some((*id, event.as_ref(), ctx)),
+                _ => None,
+            })
+    }
+
     /// REQ-CORE-006, REQ-NFR-006. When resolved effects end (CR 611.2a), the delayed triggers
     /// (CR 603.7), the resolved effects on players and rules (CR 611.2c, 613.10, 613.11), the
     /// controllers behind changes of control and the names of links (CR 607.1) change how the
@@ -283,6 +306,14 @@ impl World {
         }
         self.install_links_of(ctx, source);
         self.install_keyword_links(ctx, source);
+        // CR 607.2a. An emblem reads the cards exiled with what made it.
+        let maker = self.memories.get(source);
+        if let Some(crate::memory::ChoiceValue::Object(maker)) =
+            maker.and_then(|m| m.choice(super::tokens::EMBLEM_MAKER))
+        {
+            self.install_links_of(ctx, *maker);
+            self.install_keyword_links(ctx, *maker);
+        }
     }
 
     pub(super) fn install_links_of(&self, ctx: &mut EvalContext, source: ObjectId) {
@@ -346,15 +377,20 @@ impl World {
 
     // CR 106.6, 514.2. Mana riders create layer effects during
     // payment, outside the resolution context of an instruction.
-    pub(super) fn expire_mana_benefit(&mut self, id: EffectId, payer: PlayerId) {
-        self.play
-            .hooks
-            .flow
-            .expiry
-            .insert(id, (ExpiryHook::EndOfTurnCleanup, EvalContext::new(payer)));
+    pub(super) fn expire_mana_benefit(&mut self, id: EffectId, payer: PlayerId, at: ExpiryHook) {
+        let expiry = &mut self.play.hooks.flow.expiry;
+        expiry.insert(id, (at, EvalContext::new(payer)));
     }
 
     // CR 611.2a–b. Remember the resolving context, including its controller and targets.
+    /// Whether `id` is a resolved effect on characteristics, players or rules.
+    pub(super) fn is_flow_effect(&self, id: EffectId) -> bool {
+        let post = &self.play.hooks.flow.post;
+        self.game.effects().get(id).is_some()
+            || post.player_effect(id).is_some()
+            || post.rule_effect(id).is_some()
+    }
+
     pub(super) fn expire_flow_effect(
         &mut self,
         id: EffectId,
@@ -473,6 +509,13 @@ impl World {
                 forced.push(EffectId::new(raw));
             }
         }
+        // CR 601.2i, 614.1c. The next spell becomes a permanent with these counters.
+        let counters = self.next_spell_counters(payer, spell);
+        if !counters.is_empty() {
+            forced.extend(counters.iter().map(|(id, ..)| *id));
+            let counters = counters.into_iter().map(|(_, kind, n)| (kind, n));
+            self.enter_with(spell, payer, counters.collect())?;
+        }
         if !forced.is_empty() {
             self.expire_flow_with(None, forced)?;
             self.play.rules = self.live_rules()?;
@@ -561,7 +604,10 @@ impl World {
                     ExpiryHook::PlayerStopsControlling { object, player } => {
                         self.combat_object(*object).and_then(|e| e.controller) != Some(*player)
                     }
-                    ExpiryHook::BeginningOfStep { player, .. } if self.has_lost(*player) => {
+                    ExpiryHook::BeginningOfStep { player, .. }
+                    | ExpiryHook::BeginningOfLaterStep { player, .. }
+                        if self.has_lost(*player) =>
+                    {
                         matches!(event,Some(TurnEvent::TurnBegins{player:p,..}) if p==player)
                     }
                     // CR 800.4k. The next turn of a player who left doesn't begin.
@@ -737,6 +783,9 @@ impl World {
                 continue;
             };
             let base = permanent.controller();
+            if base != player && self.control_banned(object, player) {
+                continue;
+            }
             let id = self
                 .game
                 .register_effect(
@@ -794,7 +843,34 @@ impl World {
     }
 }
 
+/// The variable that stands for `player` in the condition of an ability that an effect gave.
+pub(super) fn granter_variable(player: PlayerId) -> String {
+    format!("$granter_{}", player.get())
+}
+
+/// Puts `player` in the place of the activators `GRANTER` of the activated ability `given`.
+fn fix_granter(given: &mut serde_json::Value, player: PlayerId) {
+    let Some(ability) = given.as_object_mut() else {
+        return;
+    };
+    if ability.get("activators").is_none_or(|who| who != "GRANTER") {
+        return;
+    }
+    ability.remove("activators");
+    let own = serde_json::json!({"pred":"CONTROLLED_BY",
+        "player":{"ref":"BOUND","var":granter_variable(player)}});
+    let whole = match ability.remove("activateOnlyIf") {
+        Some(other) => serde_json::json!({"op":"AND","conditions":[own, other]}),
+        None => own,
+    };
+    ability.insert("activateOnlyIf".into(), whole);
+}
+
 impl FlowHost for World {
+    fn note_piles(&mut self) {
+        self.note_division();
+    }
+
     fn card_names_of_type(&self, filter: &fineprint_dsl::expr::PredicateAST) -> Vec<String> {
         self.registered_face_names(Some(filter))
             .into_iter()
@@ -898,6 +974,52 @@ impl FlowHost for World {
         self.dice_added(player)
     }
 
+    fn reroll(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        faces: u32,
+        results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        self.offer_rerolls(choices, player, faces, results)
+    }
+
+    fn change_results(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        self.offer_changed_rolls(choices, player, results)
+    }
+
+    fn exchange_results(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        faces: u32,
+        results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        self.exchange_die(choices, player, faces, results)
+    }
+
+    fn take_ignoring(&mut self, player: PlayerId) -> Result<Vec<(PlayerId, ObjectId)>, Interrupt> {
+        self.next_roll_choosers(player)
+    }
+
+    fn hold_more_copies(&mut self, held: bool) {
+        self.play.hooks.copies_held = held;
+    }
+
+    fn ignored_die(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        chooser: (PlayerId, ObjectId),
+        results: &[i64],
+    ) -> Result<usize, Interrupt> {
+        super::offers::ignored_die(choices, chooser, results)
+    }
+
     fn extra_coins(&self, player: PlayerId) -> usize {
         self.coins_added(player)
     }
@@ -929,6 +1051,22 @@ impl FlowHost for World {
         }
         let expected = match action {
             Instruction::Draw { .. } => return Some(self.drawn_since(mark)),
+            // CR 601.2a, 601.2i. The spells that were cast and are still on the stack.
+            Instruction::CastFrom { .. } => {
+                let batches = self.events.log().batches_since(mark);
+                let moves = batches.iter().flat_map(|b| &b.events);
+                let cast = moves.filter_map(|e| match e.outcome {
+                    Outcome::ZoneChange(m)
+                        if m.to == ZoneId::Stack
+                            && m.old != m.new
+                            && (self.zones.object(m.new)).is_some_and(|o| o.zone == m.to) =>
+                    {
+                        Some((m.old, Some(m.new)))
+                    }
+                    _ => None,
+                });
+                return Some(cast.collect());
+            }
             Instruction::Mill { .. } => ZoneChangeCause::Mill,
             Instruction::Discard { .. } => ZoneChangeCause::Discard,
             Instruction::Destroy { .. } => ZoneChangeCause::Destroy,
@@ -936,7 +1074,8 @@ impl FlowHost for World {
             Instruction::Move {
                 to_zone: fineprint_dsl::expr::Zone::Exile,
                 ..
-            } => ZoneChangeCause::Exile,
+            }
+            | Instruction::ExileUntil { .. } => ZoneChangeCause::Exile,
             Instruction::Move { .. } | Instruction::Manifest { .. } | Instruction::Cloak { .. } => {
                 ZoneChangeCause::Other
             }
@@ -966,6 +1105,7 @@ impl FlowHost for World {
                 destination: Some(fineprint_dsl::effect::CounterDestination::Exile),
                 ..
             } => to == ZoneId::Exile,
+            Instruction::ExileUntil { .. } => to == ZoneId::Exile,
             Instruction::Manifest { .. } | Instruction::Cloak { .. } => to == ZoneId::Battlefield,
             Instruction::Move { to_zone, .. } | Instruction::SearchLibrary { to_zone, .. } => {
                 use fineprint_dsl::expr::Zone;
@@ -1019,6 +1159,16 @@ impl FlowHost for World {
         }
         let each = |(old, found): (ObjectId, Vec<_>)| found.into_iter().map(move |new| (old, new));
         Some(ids.into_iter().flat_map(each).collect())
+    }
+    fn arrivals(&self, mark: u64, zone: ZoneKind) -> std::collections::BTreeSet<ObjectId> {
+        let batches = self.events.log().batches_since(mark).into_iter();
+        batches
+            .flat_map(|batch| &batch.events)
+            .filter_map(|event| match &event.outcome {
+                crate::events::Outcome::ZoneChange(m) if m.to.kind() == zone => Some(m.old),
+                _ => None,
+            })
+            .collect()
     }
     fn damaged_players(&self, mark: u64) -> Vec<PlayerId> {
         use crate::events::DamageTarget;
@@ -1188,6 +1338,18 @@ impl FlowHost for World {
             self.play.used_turn.insert((source, name), 1);
             return Ok(());
         }
+        // The greatest number that this object noted under the key this turn.
+        if key.starts_with(crate::interp::GREATEST_THIS_TURN) && into == MemoryStore::Memory {
+            let Remembered::Value(n) = value else {
+                return Err(undone("expected a number to note"));
+            };
+            let n = u32::try_from(n.max(0)).unwrap_or(u32::MAX);
+            let noted = &mut self.play.used_turn;
+            let noted = noted.entry((source, key.to_owned())).or_default();
+            *noted = n.max(*noted);
+            // A size can be such a number.
+            return self.refresh_counts().map_err(unasked);
+        }
         let mut entries = Vec::new();
         // CR 113.7a, 607.2a. A source that has left still has what it noted before.
         if self.memories.get(source).is_none()
@@ -1199,6 +1361,10 @@ impl FlowHost for World {
         match value {
             Remembered::Value(n) if into == MemoryStore::Memory => {
                 memory.set_choice(key, ChoiceValue::Number(n));
+                // A static ability can count what is stored on its permanent.
+                if key.starts_with("stored.") {
+                    self.refresh_statics(&[source]).map_err(err)?;
+                }
                 return Ok(());
             }
             Remembered::Value(n) => entries.push(LinkEntry::Int(n)),
@@ -1382,6 +1548,10 @@ impl ContinuousHost for World {
         ctx: &EvalContext,
     ) -> Result<LayerModification, ChoiceError> {
         let mut modification = m.clone();
+        // CR 602.5. "Only you may activate this ability": the player is fixed now.
+        if let Some(given) = modification.params.get_mut("ability") {
+            fix_granter(given, ctx.controller);
+        }
         for v in [&mut modification.power, &mut modification.toughness] {
             if let Some(PtValue::Expr(expr)) = v {
                 *v = Some(PtValue::Int(

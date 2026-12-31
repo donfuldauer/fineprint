@@ -1560,6 +1560,7 @@ fn delayed_trigger_needs_a_source() {
 fn reflexive(if_action_taken: Vec<Instruction>) -> Instruction {
     Instruction::ReflexiveTrigger {
         payment: None,
+        modes: None,
         targets: None,
         if_action_taken,
         effect: vec![gain(5)],
@@ -1633,6 +1634,7 @@ fn reflexive_trigger_runs_actions_through_execute_nested() {
         gain(1),
         Instruction::PutCounters {
             maximum_total: None,
+            up_to: false,
             divided: None,
             objects: objs(),
             kind: "+1/+1".to_owned(),

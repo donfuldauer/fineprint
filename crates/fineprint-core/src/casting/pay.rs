@@ -383,6 +383,9 @@ pub trait PayState: crate::txn::Transactional {
     /// CR 601.2i: the spell becomes cast; records `history` in its Memory (SRS 2.6).
     fn record_cast(&mut self, player: PlayerId, stack_object: ObjectId, history: SpellHistory);
 
+    /// Notes the mana spent on a cost that is not one of a spell or an activated ability.
+    fn mana_spent_otherwise(&mut self, _spent: &[crate::mana::ManaUnit]) {}
+
     /// CR 106.6a, 601.2h. Apply effects carried by the actual spent
     /// units after all costs succeed and before detecting cast triggers.
     /// A state without such effects needs no extra work.
@@ -396,6 +399,25 @@ pub trait PayState: crate::txn::Transactional {
         _spent: &[ManaUnit],
     ) -> Result<(), Interrupt> {
         Ok(())
+    }
+
+    /// CR 601.2b, 601.2h. What the players choose for the spell itself as it is cast. Every other cost
+    /// has been paid.
+    ///
+    /// # Errors
+    /// Propagates the host's interruption before the transaction commits.
+    fn choose_at_cast(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        _player: PlayerId,
+        _stack_object: ObjectId,
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+
+    /// Whether a card asks which permanent made the mana spent on a spell.
+    fn notes_mana_makers(&self) -> bool {
+        false
     }
 
     /// CR 601.2i, 603.3: puts the abilities that trigger on the cast or on the spell being put
@@ -782,10 +804,19 @@ fn pay_in_place<S: PayState>(
     }
     txn.state_mut().set_items_ahead(None);
 
+    // CR 118.12. What a payment during a resolution took.
+    if !matches!(payment, PaymentUse::Announcement(_)) {
+        txn.state_mut().mana_spent_otherwise(&spent);
+    }
     // CR 601.2i: step 9, the spell becomes cast.
     if let PaymentUse::Announcement(mut history) = payment {
         history.costs_paid.extend(costs_paid);
+        let makers = txn.state_mut().notes_mana_makers();
         for unit in &spent {
+            if makers {
+                let maker = unit.source.get();
+                history.costs_paid.push(format!("manaFrom.by.{maker}"));
+            }
             // CR 601.2h, 602.2b. One actual payment contributes once
             // to each applicable source quality. Preserve normal spell
             // benefits and the snow and colored mana breakdown.
@@ -802,6 +833,7 @@ fn pay_in_place<S: PayState>(
             *n = n.saturating_add(1);
         }
         let state = txn.state_mut();
+        state.choose_at_cast(ctx, player, stack_object)?;
         state.mana_spent_on_cast(player, stack_object, &spent)?;
         state.record_cast(player, stack_object, history);
         // CR 603.3: the cast triggers wait for the next time a player would receive priority.

@@ -47,6 +47,8 @@ pub(super) struct Hooks {
     // paradigm (CR 702.192a).
     pub(super) resolved_names: std::collections::BTreeSet<(PlayerId, String)>,
     pub(super) assembling_entry: bool,
+    /// What follows the entries of the batch that is being carried out.
+    pub(super) entered_then: Vec<super::replacement::EntryFollowup>,
     // Only while a MOVE emits its own batch. Restored even when a choice
     // interrupts planning, so no seed survives into a checkpoint.
     pub(super) entering: Option<MoveEntry>,
@@ -85,10 +87,14 @@ pub(super) struct Hooks {
     // next, so neither outlives one emitted batch.
     pub(super) resolved_spell: Option<ObjectId>,
     pub(super) revealed_on_draw: std::collections::BTreeSet<ObjectId>,
+    // CR 701.20a. The first draws that their players chose to show because of a rule.
+    pub(super) shown_on_draw: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,
     // The card that is being played as a land (CR 116.2a), only while it enters. Never encoded or
     // hashed: a choice made meanwhile starts the action again.
     pub(super) playing_land: Option<ObjectId>,
+    /// CR 728.5. The cards that the restart of the game that is being carried out leaves in exile.
+    pub(super) restart_keeps: std::collections::BTreeSet<ObjectId>,
     // The entry of the stack whose instruction is being carried out: a spell that it casts lies
     // above it. Empty between two decisions, so it is never encoded or hashed.
     pub(super) resolving: Option<ObjectId>,
@@ -118,10 +124,15 @@ pub(super) struct Hooks {
     // The object of the special action that is being paid for (CR 116.2): its cost can't move it.
     // Never encoded or hashed, as above.
     pub(super) special_object: Option<ObjectId>,
+    // The permanent that is being sacrificed for the emerge cost of a spell (CR 702.119a). Set just
+    // before that payment. Never encoded or hashed, as above.
+    pub(super) emerging: Option<ObjectId>,
     pub(super) token_id: Option<String>,
     // A scry was replaced (CR 614.6): what is left of its instructions does nothing. Never encoded
     // or hashed, since they follow in the same resolution.
     pub(super) scry_replaced: bool,
+    /// More copies of the same instruction follow, so nothing adds one yet.
+    pub(super) copies_held: bool,
     pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::LayerModification>, bool)>,
     pub(super) shields: Vec<(EffectId, ExpiryHook)>,
     pub(super) returns: Vec<(ExileReturn, ExpiryHook)>,
@@ -129,11 +140,63 @@ pub(super) struct Hooks {
     // that event. Those of one event move together (CR 610.3d).
     pub(super) due: Vec<(usize, ExileReturn)>,
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
+    /// The zones of other players whose cards may be played: `grants` follows what is in them.
+    pub(super) open_zones: Vec<(super::open_zones::OpenZone, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants, playing_land } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, open_zones, playing_land, restart_keeps, entered_then, shown_on_draw } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced, copies_held });
 
 pub(super) use crate::interp::moved_key;
+
+/// The action of a `ZONE_RULE` whose `cost` its players may pay rather than the echo cost of the
+/// `objects`.
+const ECHO_COST: &str = "ECHO_COST";
+
+impl World {
+    /// CR 118.9, 702.30a. The echo cost `cost` of the permanent of `context` as a choice among it
+    /// and the costs that rules ([`ECHO_COST`]) let `payer` pay instead.
+    pub(super) fn echo_options(
+        &self,
+        payer: PlayerId,
+        cost: &[CostAST],
+        context: &EvalContext,
+    ) -> Option<Vec<CostAST>> {
+        let [printed] = cost else { return None };
+        if !context.bindings.contains_key("$echoController")
+            || matches!(printed, CostAST::PayOneOf { .. })
+        {
+            return None;
+        }
+        let source = context.source?;
+        let rules = self.live_rules().ok()?;
+        let others = rules
+            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, payer)
+            .filter(|e| e.action() == Some(ECHO_COST) && self.combat_selects(e, "objects", source))
+            .filter_map(|e| e.modification.cost.as_ref()?.first().cloned());
+        let mut options = vec![printed.clone()];
+        for other in others {
+            if !options.contains(&other) {
+                options.push(other);
+            }
+        }
+        (options.len() > 1).then(|| vec![CostAST::PayOneOf { options }])
+    }
+}
+
+/// REQ-ING-008. Why play would never read a rule about the cost of echo.
+pub(super) fn echo_cost_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let zone_rule = rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule;
+    if !zone_rule || *rule.params.get("action")? != ECHO_COST {
+        return None;
+    }
+    let known = |key: &String| matches!(key.as_str(), "action" | "players" | "objects");
+    let sound = matches!(
+        rule.cost.as_deref(),
+        Some([CostAST::PayMana { .. } | CostAST::PayLife { .. }])
+    ) && rule.params.contains_key("objects")
+        && rule.params.keys().all(known);
+    (!sound).then(|| format!("{ECHO_COST}: a cost of one PAY_MANA or PAY_LIFE, and objects"))
+}
 
 impl Hooks {
     /// What outlives one check of the state-based actions: all of it but the work, the context
@@ -153,6 +216,7 @@ impl Hooks {
         out.library_touched = None;
         out.kept_mana = None;
         out.special_object = None;
+        out.emerging = None;
         out.skipped_statics.clear();
         out.flow.work = Default::default();
         out.flow.begin_resolution(0);
@@ -250,8 +314,13 @@ fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
         ReflexiveTrigger {
             if_action_taken,
             effect,
+            modes,
             ..
-        } => first_unsupported(if_action_taken.iter().chain(effect)),
+        } => {
+            let chosen = modes.iter().flat_map(|set| &set.modes);
+            let steps = if_action_taken.iter().chain(effect);
+            first_unsupported(steps.chain(chosen.flat_map(|m| &m.effect)))
+        }
         CreateEmblem { abilities, .. } => abilities.iter().find_map(|a| match a {
             fineprint_dsl::ability::AbilityAST::Triggered(t) => {
                 unsupported_in_script(&t.effect, t.modes.as_ref())
@@ -364,6 +433,18 @@ pub(super) fn supported(i: &Instruction) -> bool {
     unsupported_in(i).is_none()
 }
 
+/// The memory keys under which the source of a resolving spell or ability finds what its last
+/// instruction of a kind acted on, if a card of the match reads them.
+pub(super) const BLIGHTED: &str = "action.blighted";
+const PROLIFERATED: &str = "action.proliferated";
+const CAST: &str = "action.cast";
+/// The memory key for the creature that a permanent copied as it entered.
+pub(super) const ENTRY_COPIED: &str = "entry.copied";
+/// The memory key under which a permanent finds what was tapped this turn to pay for its abilities.
+const TAPPED_FOR_ABILITIES: &str = "cost.tappedThisTurn";
+/// The memory key for the excess damage that `excessTo` moved elsewhere.
+const EXCESS_MOVED: &str = "damage.excessMoved";
+
 use super::replacement::AfterMove;
 use super::work_limits::fault_in;
 
@@ -379,7 +460,10 @@ impl World {
         // CR 728.1. The mulligans of a game that restarts here are questions of the instruction:
         // the match goes on from the decision before it.
         let last = self.play.last_decision;
-        let result = self.work_scope(|w| w.carry_out(choices, ctx, i));
+        let result = self.work_scope(|w| {
+            w.carry_out(choices, ctx, i)?;
+            w.bent(i, ctx.controller)
+        });
         self.play.last_decision = last;
         result
     }
@@ -467,7 +551,22 @@ impl World {
                 .len()
                 >= 3
                 || !crate::casting::CostHost::foods(self, local.controller).is_empty());
-        let mut result = self.dispatch(choices, &local, i);
+        let blind = matches!(i, Instruction::If { .. })
+            && crate::keywords::is_adapt(i)
+            && self.takes_blind_adapt(local.source);
+        let mut result = match i {
+            // CR 701.46a. It adapts as though it had no such counters.
+            Instruction::If { then, .. } if blind => then
+                .iter()
+                .try_for_each(|step| self.dispatch(choices, &local, step)),
+            _ => self.dispatch(choices, &local, i),
+        };
+        // CR 701.55c. All of the chosen option happens before the choice is faced again.
+        for _ in 0..self.more_villainous_choices(&local, i) {
+            if result.is_ok() {
+                result = self.dispatch(choices, &local, i);
+            }
+        }
         if foraging && result.is_ok() {
             result = self.note_deeds(
                 fineprint_dsl::ability::EventKind::Foraged,
@@ -485,7 +584,7 @@ impl World {
             self.refresh_statics(&[])?;
         }
         // CR 702.145c, 702.145d. Immediately, before the next instruction.
-        self.apply_daybound()?;
+        self.apply_daybound(choices)?;
         // CR 506.4. A later instruction can give the lost card type back.
         self.leave_combat_by_type()
     }
@@ -637,8 +736,20 @@ impl World {
                 }
             }
             Meld { objects } => self.meld_cards(choices, ctx, objects, false)?,
-            CopySpellOrAbility { .. } | ChangeTargets { .. } | CastFrom { .. } => {
+            CopySpellOrAbility { .. } | ChangeTargets { .. } => {
                 self.stack_instruction(choices, ctx, i)?
+            }
+            CastFrom { .. } => {
+                let there: std::collections::BTreeSet<_> =
+                    self.play.stack.iter().map(|e| e.id).collect();
+                self.stack_instruction(choices, ctx, i)?;
+                // CR 601.2i, 608.2g. The spells that this instruction let a player cast.
+                let cast: Vec<_> = (self.play.stack.iter())
+                    .filter(|e| matches!(e.kind, crate::resolve::EntryKind::Spell(_)))
+                    .map(|e| e.id)
+                    .filter(|id| !there.contains(id))
+                    .collect();
+                self.note_action_objects(CAST, &cast)?;
             }
             // CR 500.7, 608.2b, 614.10. Resolve symbols while the full
             // effect context (including legal targets) is still in scope.
@@ -708,6 +819,66 @@ impl World {
                 let registry = NativeRegistry::builtin();
                 let report = registry.invoke(self, &bound, ctx.controller, ctx.source, choices)?;
                 self.game.record_native(report.record);
+            }
+            // CR 611.2c. The creatures that attack in the added combat are fixed now.
+            NativeEffect(ast)
+                if ast.id == "native.turn.extra_phase"
+                    && ast.params.contains_key(crate::native::ATTACK_OTHERS) =>
+            {
+                let raw = ast.params[crate::native::ATTACK_OTHERS].clone();
+                let these: fineprint_dsl::expr::ObjectSelectorAST =
+                    serde_json::from_value(raw).map_err(broken)?;
+                let ids: Vec<u64> = interp::select_objects(self, ctx, &these)
+                    .map_err(broken)?
+                    .items
+                    .iter()
+                    .map(|id| id.get())
+                    .collect();
+                let mut bound = ast.clone();
+                bound.params.insert(
+                    crate::native::ATTACK_OTHERS.into(),
+                    serde_json::json!({ "ids": ids }),
+                );
+                let registry = NativeRegistry::builtin();
+                let report = registry.invoke(self, &bound, ctx.controller, ctx.source, choices)?;
+                self.game.record_native(report.record);
+            }
+            // CR 728.4, 728.5. Cards in exile stay there, then enter under the controller's control.
+            NativeEffect(ast)
+                if ast.id == crate::native::RESTART_GAME_ID && !ast.params.is_empty() =>
+            {
+                let raw = ast
+                    .params
+                    .get("keepInExile")
+                    .filter(|_| ast.params.len() == 1);
+                let raw = raw.ok_or_else(|| broken("a restart takes keepInExile alone"))?;
+                let kept: fineprint_dsl::expr::ObjectSelectorAST =
+                    serde_json::from_value(raw.clone()).map_err(broken)?;
+                let ids = interp::select_objects(self, ctx, &kept)
+                    .map_err(broken)?
+                    .items;
+                let exiled = |id: &ObjectId| {
+                    self.zones
+                        .object(*id)
+                        .is_some_and(|o| o.zone == ZoneId::Exile)
+                };
+                self.play.hooks.restart_keeps = ids.into_iter().filter(exiled).collect();
+                let mut plain = ast.clone();
+                plain.params.clear();
+                let registry = NativeRegistry::builtin();
+                let report = registry.invoke(self, &plain, ctx.controller, ctx.source, choices)?;
+                self.game.record_native(report.record);
+                let ids = std::mem::take(&mut self.play.hooks.restart_keeps);
+                if let Some(&first) = ids.first() {
+                    let mut own = super::environment::context(ctx.controller, first);
+                    let ids = ids.into_iter().map(interp::Referent::Object).collect();
+                    own.bindings.insert("$kept".into(), ids);
+                    let step = serde_json::json!({"op":"MOVE","toZone":"BATTLEFIELD",
+                        "objects":{"ref":"BOUND","var":"$kept"},
+                        "underControlOf":{"ref":"CONTROLLER"}});
+                    let step = serde_json::from_value(step).map_err(broken)?;
+                    self.instruction(choices, &own, &step)?;
+                }
             }
             NativeEffect(ast) => {
                 let report = crate::native::NativeRegistry::builtin().invoke(
@@ -827,9 +998,30 @@ impl World {
                 )
                 .map_err(Interrupt::Error)?;
             }
-            CreateEmblem { player, abilities } => {
+            CreateEmblem {
+                player,
+                abilities,
+                until_end_of_turn,
+                linked_to_source,
+            } => {
                 let recipients = effects::players_of(self, ctx, player)?;
-                self.give_emblems(&recipients, abilities)?;
+                let made = self.give_emblems(&recipients, abilities)?;
+                if let Some(source) = ctx.source.filter(|_| *linked_to_source) {
+                    for &id in &made {
+                        self.memories.get_mut_or_default(id).set_choice(
+                            super::tokens::EMBLEM_MAKER,
+                            crate::memory::ChoiceValue::Object(source),
+                        );
+                    }
+                }
+                if *until_end_of_turn {
+                    for id in made {
+                        self.memories.get_mut_or_default(id).set_choice(
+                            super::tokens::BRIEF_EMBLEM,
+                            crate::memory::ChoiceValue::Number(1),
+                        );
+                    }
+                }
             }
             CreatePredefinedToken { .. }
             | CreateCopyToken { .. }
@@ -1024,7 +1216,9 @@ impl World {
                     return self.check_action();
                 }
                 // CR 701.34. Choosing nothing still completes the action.
+                let mark = self.events.log().len() as u64;
                 effects::execute_counter_instruction(self, choices, ctx, i)?;
+                self.note_proliferated(mark)?;
                 self.detect_events(&[crate::triggers::TriggerEvent::new(vec![
                     fineprint_dsl::ability::EventKind::Proliferated,
                 ])
@@ -1564,10 +1758,17 @@ impl World {
             let GameEvent::ZoneChange { object, cause, .. } = instance.event() else {
                 continue;
             };
-            let Some(record) = self.zones.object(*object) else {
+            let Some(record) = self.zones.object(*object).copied() else {
                 continue;
             };
-            let madness = matches!(record.zone, ZoneId::Hand(_))
+            // CR 614.1a. A permission can send the spell to the bottom of the library instead.
+            let to_bottom = record.zone == ZoneId::Stack
+                && self.memories.get(*object).is_some_and(|m| {
+                    m.choice(super::play::GRAVE_TO_BOTTOM)
+                        == Some(&crate::memory::ChoiceValue::Number(1))
+                });
+            let zone = record.zone;
+            let madness = matches!(zone, ZoneId::Hand(_))
                 && *cause == ZoneChangeCause::Discard
                 && (self
                     .face(*object)
@@ -1585,12 +1786,26 @@ impl World {
                     });
             let grave_only =
                 record.zone == ZoneId::Stack && self.play.stack_grave_exile.contains(object);
+            if to_bottom
+                || (record.zone == ZoneId::Stack && self.play.stack_grave_library.contains(object))
+            {
+                let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
+                matcher.affected_object = Some(*object);
+                matcher.from = Some(ZoneKind::Stack);
+                matcher.to = Some(ZoneKind::Graveyard);
+                let id = self.next_effect_id();
+                let instead = Action::Modify(Modification::ToLibraryBottom);
+                registry
+                    .add(ReplacementEffect::new(id, matcher, instead).with_source(*object))
+                    .map_err(|e| failure(e.to_string()))?;
+                ids.push((id, *object, false));
+            }
             if !madness && !leaves && !grave_only {
                 continue;
             }
             let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
             matcher.affected_object = Some(*object);
-            matcher.from = Some(record.zone.kind());
+            matcher.from = Some(zone.kind());
             if madness {
                 matcher.cause = Some(ZoneChangeCause::Discard)
             } else if grave_only && !leaves {
@@ -1775,6 +1990,9 @@ impl World {
                             AttachTarget::Card(_) => return true,
                         };
                         !self.combat_selects(r, "host", target)
+                            // CR 702.16n. What is attached to it already may stay.
+                            || self.permanents.attached_to(id) == Some(host)
+                                && self.combat_selects(r, "keepAttached", id)
                             || params.contains_key("attachments")
                                 && !self.combat_selects(r, "attachments", id)
                     }
@@ -1789,13 +2007,18 @@ impl World {
             })
     }
 
-    fn hook(&self, d: &DurationAST) -> Result<ExpiryHook, ChoiceError> {
+    pub(super) fn hook(&self, d: &DurationAST) -> Result<ExpiryHook, ChoiceError> {
         let ctx = self
             .play
             .hooks
             .current
             .as_ref()
             .ok_or_else(|| ChoiceError::Procedure("missing instruction context".into()))?;
+        // Only the continuous effects are looked through when an event happens.
+        if matches!(d, DurationAST::UntilEvent { .. }) {
+            let why = "UNTIL_EVENT is a duration of continuous effects";
+            return Err(crate::choice::DefinitionError::new(why).into());
+        }
         effects::expiry_hook(self, ctx, d).map_err(super::flow::unasked)
     }
     pub(super) fn fire_hooks(&mut self, event: TurnEvent) -> Result<(), Interrupt> {
@@ -1817,6 +2040,7 @@ impl World {
         let expired = |h: &ExpiryHook| {
             effects::hook_expires(h, &event)
                 || matches!(h,ExpiryHook::BeginningOfStep{player,..}
+                    | ExpiryHook::BeginningOfLaterStep{player,..}
                     | ExpiryHook::CleanupOfNextTurnOf{player,..} if Some(*player)==absent)
         };
         self.expire_grants_and_shields(expired);
@@ -1837,6 +2061,7 @@ impl World {
     }
     pub(super) fn expire_grants_and_shields(&mut self, expired: impl Fn(&ExpiryHook) -> bool) {
         self.play.hooks.grants.retain(|(_, h)| !expired(h));
+        self.play.hooks.open_zones.retain(|(_, h)| !expired(h));
         self.play.hooks.shields.retain(|(id, h)| {
             if expired(h) {
                 self.replacements.remove(*id);
@@ -1910,7 +2135,12 @@ impl World {
         let Some(active) = self.active_player() else {
             return Ok(());
         };
-        for player in crate::format::paired::members(&self.game, active) {
+        let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+        for player in team {
+            // Nothing untapped in this step, so nothing has returned these yet.
+            for id in self.untap_returns(player) {
+                self.move_card(id, ZoneKind::Hand, None, ZoneChangeCause::Other)?;
+            }
             self.clear_untap_restrictions(player)?;
         }
         Ok(())
@@ -1926,6 +2156,19 @@ impl World {
                     .is_some_and(|p| p.designation(label).is_some())
                     && (label != "skipUntap" || self.live_controller(id) == Some(player))
                 {
+                    use crate::state::DesignationValue as Mark;
+                    let left = self.permanents.get(id).and_then(|p| p.designation(label));
+                    if let Some(Mark::Int(n @ 2..)) = left {
+                        let mark = if *n == 2 {
+                            Mark::Flag
+                        } else {
+                            Mark::Int(n - 1)
+                        };
+                        self.permanents
+                            .set_designation(id, label, mark)
+                            .map_err(|e| failure(format!("{e:?}")))?;
+                        continue;
+                    }
                     self.permanents
                         .clear_designation(id, label)
                         .map_err(|e| failure(format!("{e:?}")))?;
@@ -1978,11 +2221,17 @@ impl World {
             _ => return Ok(()),
         };
         if let Some(active_player) = self.active_player() {
+            let turn = self.game.turn().turn_number();
             // CR 805.4. It is the step of every member of the team.
             for active_player in crate::format::paired::members(&self.game, active_player) {
                 self.fire_hooks(TurnEvent::StepBegins {
                     step,
                     active_player,
+                })?;
+                self.fire_hooks(TurnEvent::TurnStepBegins {
+                    step,
+                    active_player,
+                    turn,
                 })?;
             }
             self.return_exiled_unprompted()?;
@@ -2040,6 +2289,7 @@ impl World {
         )?;
         let mut inherited = fixed.clone();
         let batch = self.multiply_tokens(choices, batch, &mut inherited)?;
+        let batch = self.without_exiled_tokens(batch)?;
         let batch = self.token_entry_prices(choices, batch)?;
         let fixed = &inherited;
         let mut attachments = Vec::new();
@@ -2135,6 +2385,7 @@ impl World {
             registry.remove(id);
         }
         let mut regenerated = std::collections::BTreeSet::new();
+        let mut instead = vec![];
         for (id, saved) in destruction {
             registry.remove(id);
             if report.applications.contains(&id) {
@@ -2142,10 +2393,12 @@ impl World {
                     self.events.markers_mut().heal(object);
                 }
                 regenerated.extend(saved.regenerated);
+                instead.extend(saved.instead);
             }
         }
         for (id, group) in &registry.live_prevention {
             registry.damage_targets.remove(id);
+            registry.redirects.remove(id);
             if group.source.is_some() {
                 registry.damage_sources.remove(id);
             }
@@ -2157,6 +2410,7 @@ impl World {
         registry.counter_ceiling = None;
         registry.blocked_regeneration.clear();
         registry.unpreventable.clear();
+        registry.firm_recipients.clear();
         self.replacements = registry;
         for object in regenerated {
             self.clear_damage_and_remove_from_combat(object)?;
@@ -2241,8 +2495,10 @@ impl World {
         // CR 701.24c. Shuffle after all simultaneous movers arrive and
         // after observation has recorded the previously visible cards.
         let mut more = Vec::new();
+        let mut counted = Vec::new();
         for after in shuffles {
             match after {
+                AfterMove::Count(done) => counted.push(done),
                 AfterMove::Shuffle(owner) => self.shuffle_library(owner)?,
                 AfterMove::Do(done) => more.push(done),
             }
@@ -2267,9 +2523,17 @@ impl World {
         for done in more {
             self.after_move(choices, &done)?;
         }
+        self.after_entries(choices)?;
+        for done in instead {
+            self.instead_of_destruction(choices, &done)?;
+        }
+        for done in counted {
+            self.after_count(choices, &done)?;
+        }
         for id in attached {
             self.as_becomes(choices, id, fineprint_dsl::ability::EventKind::Attached)?;
         }
+        self.damage_was_prevented(&report.prevented_by_target)?;
         Ok(report)
     }
 }
@@ -2401,6 +2665,98 @@ impl World {
     }
 }
 
+impl World {
+    /// CR 608.2h. The source of the resolving spell or ability remembers `ids` under `key`, one of
+    /// the names above, if a card of the match asks for it. They replace what was there.
+    pub(super) fn note_action_objects(
+        &mut self,
+        key: &str,
+        ids: &[ObjectId],
+    ) -> Result<(), ChoiceError> {
+        let source = self.play.hooks.current.as_ref().and_then(|ctx| ctx.source);
+        self.note_objects_for(source, key, ids)
+    }
+
+    /// The same for the memory of `source`.
+    pub(super) fn note_objects_for(
+        &mut self,
+        source: Option<ObjectId>,
+        key: &str,
+        ids: &[ObjectId],
+    ) -> Result<(), ChoiceError> {
+        if source.is_none() || !self.uses_turn_fact(key) {
+            return Ok(());
+        }
+        let mut ids: Vec<_> = (ids.iter().copied())
+            .filter(|id| self.zones.object(*id).is_some())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        effects::FlowHost::remember(
+            self,
+            source,
+            key,
+            fineprint_dsl::effect::MemoryStore::Memory,
+            effects::Remembered::Objects(ids),
+        )
+    }
+
+    /// CR 602.2b. `objects` were tapped to pay for an ability of `source`.
+    pub(super) fn note_tapped_for(
+        &mut self,
+        source: ObjectId,
+        objects: &[ObjectId],
+    ) -> Result<(), ChoiceError> {
+        if !self.uses_turn_fact(TAPPED_FOR_ABILITIES) {
+            return Ok(());
+        }
+        let mut before = EvalContext::new(PlayerId::new(0));
+        self.install_links_of(&mut before, source);
+        let mut ids = objects.to_vec();
+        for one in before
+            .linked
+            .get(TAPPED_FOR_ABILITIES)
+            .into_iter()
+            .flatten()
+        {
+            if let interp::Referent::Object(id) = one {
+                ids.push(*id);
+            }
+        }
+        self.note_objects_for(Some(source), TAPPED_FOR_ABILITIES, &ids)
+    }
+
+    /// A new turn begins, so nothing was tapped in it yet.
+    pub(super) fn forget_tapped_for(&mut self) -> Result<(), ChoiceError> {
+        let links = self.play.hooks.flow.links.iter();
+        let noted: Vec<ObjectId> = links
+            .filter(|(_, names)| names.contains_key(TAPPED_FOR_ABILITIES))
+            .map(|(source, _)| *source)
+            .collect();
+        for source in noted {
+            self.note_objects_for(Some(source), TAPPED_FOR_ABILITIES, &[])?;
+        }
+        Ok(())
+    }
+
+    /// CR 701.34a. The permanents that got a counter since `mark`, when a proliferation began.
+    fn note_proliferated(&mut self, mark: u64) -> Result<(), ChoiceError> {
+        let mut given = Vec::new();
+        for batch in self.events.log().batches_since(mark) {
+            for entry in &batch.events {
+                if let GameEvent::AddCounters {
+                    target: crate::events::CounterTarget::Object(id),
+                    ..
+                } = entry.instance.event()
+                {
+                    given.push(*id);
+                }
+            }
+        }
+        self.note_action_objects(PROLIFERATED, &given)
+    }
+}
+
 impl EffectHost for World {
     fn note_deeds(
         &mut self,
@@ -2426,6 +2782,20 @@ impl EffectHost for World {
     fn ante_card(&mut self, card: ObjectId) -> Result<(), Interrupt> {
         self.ante_from_library(card)
     }
+    fn radiation_gives_life(&self, player: PlayerId) -> bool {
+        self.life_rule(player, super::rules::RADIATION_GIVES_LIFE)
+    }
+    fn combat_ahead(&self, player: PlayerId) -> bool {
+        use crate::events::Phase;
+        !self.play.first_combat_finished
+            && self.events.phase() < Some(Phase::Combat)
+            && crate::format::paired::members(
+                &self.game,
+                crate::combat::attack::AttackHost::attacking_player(self),
+            )
+            .any(|p| p == player)
+    }
+
     fn supports_live_prevention(&self) -> bool {
         true
     }
@@ -2486,6 +2856,15 @@ impl EffectHost for World {
             amount,
         ))
     }
+    fn record_excess_moved(&mut self, amount: i64) {
+        if self.uses_turn_fact(EXCESS_MOVED)
+            && let Some(source) = self.play.hooks.current.as_ref().and_then(|ctx| ctx.source)
+        {
+            self.memories
+                .get_mut_or_default(source)
+                .set_choice(EXCESS_MOVED, crate::memory::ChoiceValue::Number(amount));
+        }
+    }
     fn record_life_lost(&mut self, amount: i64) {
         self.play.hooks.flow.life_lost = amount;
     }
@@ -2494,6 +2873,14 @@ impl EffectHost for World {
     }
     fn knowledge(&self) -> &Knowledge {
         &self.play.knowledge
+    }
+    fn exile_found(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        searcher: PlayerId,
+        found: &[ObjectId],
+    ) -> Result<bool, Interrupt> {
+        self.exile_found_cards(choices, searcher, found)
     }
     fn searched_library(&mut self, searcher: PlayerId, owner: PlayerId) -> Result<(), Interrupt> {
         use crate::triggers::{EventField, TriggerEvent};
@@ -2552,6 +2939,14 @@ impl EffectHost for World {
     fn cards_to_draw(&mut self, player: PlayerId, count: usize) -> usize {
         self.whole_draw(player, count)
     }
+    fn whole_draw_replaced(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        n: usize,
+    ) -> Result<bool, Interrupt> {
+        self.whole_draw_instead(choices, player, n)
+    }
     fn cards_to_mill(&mut self, player: PlayerId, count: usize) -> usize {
         self.whole_mill(player, count)
     }
@@ -2600,11 +2995,25 @@ impl EffectHost for World {
     fn cant_search(&self, player: PlayerId) -> bool {
         self.search_prohibited(player)
     }
+    fn aura_could_go_on(&self, aura: ObjectId, host: ObjectId) -> bool {
+        self.aura_could_have_enchanted(aura, host)
+    }
     fn search_master(&self, searcher: PlayerId) -> Option<PlayerId> {
         self.controls_searches(searcher)
     }
+    fn search_depth(&self, searcher: PlayerId) -> Option<usize> {
+        self.searched_top(searcher)
+    }
     fn can_put_counter(&self, object: ObjectId, kind: &str) -> bool {
         self.counter_placement_allowed(crate::events::CounterTarget::Object(object), kind)
+    }
+    fn replace_countering(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        spells: Vec<ObjectId>,
+    ) -> Result<Vec<ObjectId>, Interrupt> {
+        self.exile_instead_of_countering(choices, player, spells)
     }
     fn prohibited(&self, what: &Prohibited) -> bool {
         match *what {
@@ -2627,7 +3036,14 @@ impl EffectHost for World {
                                 || self.play.cast.iter().any(|(caster, view)| {
                                     view.id == id && entry.players.contains(caster)
                                 }))
-                            && self.combat_selects(entry, "objects", id)
+                            && (self.combat_selects(entry, "objects", id)
+                                // CR 701.6a. The activated and triggered abilities of `players`.
+                                || entry.modification.params.contains_key("abilities")
+                                    && self.play.stack.iter().any(|e| {
+                                        e.id == id
+                                            && !matches!(e.kind, crate::resolve::EntryKind::Spell(_))
+                                            && entry.players.contains(&e.controller)
+                                    }))
                             // CR 101.2. Only what these spells and abilities do is stopped.
                             && (!entry.modification.params.contains_key("by")
                                 || self
@@ -2685,7 +3101,15 @@ impl EffectHost for World {
         Ok(())
     }
     fn expire_effect(&mut self, e: EffectId, d: &DurationAST) -> Result<(), ChoiceError> {
-        let hook = self.hook(d)?;
+        // A shield isn't looked through when an event happens; the effects of layers and rules are.
+        let hook = match d {
+            DurationAST::UntilEvent { .. } if self.is_flow_effect(e) => {
+                let missing = || ChoiceError::Procedure("missing instruction context".into());
+                let ctx = self.play.hooks.current.clone().ok_or_else(missing)?;
+                effects::expiry_hook(self, &ctx, d).map_err(super::flow::unasked)?
+            }
+            _ => self.hook(d)?,
+        };
         if !self.expire_flow_effect(e, &hook)? {
             self.play.hooks.shields.push((e, hook));
         }
@@ -2698,6 +3122,10 @@ impl EffectHost for World {
                 .remove_from_combat(id)
                 .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
             self.events.markers_mut().heal(id);
+            if self.asks_for(&[crate::interp::REGENERATED]) {
+                let n = self.play.chronicle.regenerated.entry(id).or_default();
+                *n = n.saturating_add(1);
+            }
         }
         Ok(())
     }
@@ -2712,6 +3140,8 @@ impl EffectHost for World {
         let Some(source) = context.source else {
             return Ok(false);
         };
+        let echo = self.echo_options(payer, cost, context);
+        let cost = echo.as_deref().unwrap_or(cost);
         if let [CostAST::PayOneOf { options }] = cost {
             let Some(chosen) = self.choose_payment(choices, payer, source, options)? else {
                 return Ok(false);
@@ -2776,7 +3206,15 @@ impl EffectHost for World {
             self.pay_unless_cost(choices, payer, cost, Some(source))
         };
         self.play.hooks.current = enclosing;
+        if matches!(result, Ok(true)) {
+            self.upkeep_paid(payer)?;
+        }
         let capture = std::mem::replace(&mut self.play.hooks.paid_attributes, outer);
+        // CR 702.30a. Only the trigger of echo has this binding.
+        if matches!(result, Ok(true)) && context.bindings.contains_key("$echoController") {
+            let paid = fineprint_dsl::ability::EventKind::EchoPaid;
+            self.note_deeds(paid, &[(payer, Some(source))])?;
+        }
         if matches!(result, Ok(true))
             && let Some((_, attrs)) = capture
         {
@@ -2801,6 +3239,7 @@ impl EffectHost for World {
         let Some(source) = source else {
             return Ok(false);
         };
+        let items = &self.payable_with_life(p, items.to_vec())[..];
         // CR 118.12a. Resolve hybrid and LifePaid choices before
         // asking the player whether to pay the optional cost.
         let answers = super::symbols::ask_symbols(

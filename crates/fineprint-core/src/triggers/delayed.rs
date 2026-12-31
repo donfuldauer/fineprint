@@ -156,6 +156,10 @@ pub(crate) const AFTER_TURN: &str = "$timing.after";
 /// Marks one that is gone after a stated number of uses.
 pub(crate) const LIMITED_USES: &str = "$timing.uses";
 
+/// The first registration of one ability with several trigger events (CR 603.7b). As it is
+/// registered, the value is how many registrations came before it for the same ability.
+pub(crate) const ONE_OF: &str = "$timing.oneOf";
+
 /// Marks a boon of its controller (docs/EXT-DIGITAL.md).
 pub(crate) const BOON: &str = "$timing.boon";
 
@@ -165,6 +169,10 @@ impl Delayed {
         use fineprint_dsl::ability::FilterValue as F;
         matches!(self.captured.get(AFTER_TURN), Some(EventField::Value(F::Int(made)))
             if u64::try_from(*made).is_ok_and(|made| turn <= made))
+    }
+    /// The ability with several trigger events that this is a part of.
+    fn part_of(&self) -> Option<&EventField> {
+        self.captured.get(ONE_OF)
     }
     /// Whether every use of a limited number is spent, so that it can never trigger again.
     fn spent(&self) -> bool {
@@ -254,10 +262,15 @@ impl DelayedTriggers {
         source: ObjectId,
         controller: PlayerId,
         ability: TriggeredAbilityAST,
-        captured: BTreeMap<String, EventField>,
+        mut captured: BTreeMap<String, EventField>,
         one_shot: bool,
     ) -> DelayedTriggerId {
         let id = self.next;
+        if let Some(EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))) =
+            captured.get_mut(ONE_OF)
+        {
+            *n = i64::try_from(id).unwrap_or(i64::MAX).saturating_sub(*n);
+        }
         self.next = self.next.saturating_add(1);
         self.entries.insert(
             id,
@@ -395,6 +408,19 @@ impl DelayedTriggers {
             if !condition_ok(env, view, n, d, &bindings) {
                 continue;
             }
+            // CR 603.7b. Another of its events has already triggered it.
+            if d.one_shot
+                && d.part_of().is_some()
+                && fired_once.keys().any(|k| {
+                    *k != n
+                        && self
+                            .entries
+                            .get(k)
+                            .is_some_and(|o| o.part_of() == d.part_of())
+                })
+            {
+                continue;
+            }
             // CR 603.7b: alternatives of a single triggering spend no extra limit.
             if let Some(&index) = fired_once.get(&n) {
                 out[index].occurrences.push(bindings);
@@ -420,7 +446,10 @@ impl DelayedTriggers {
             out.push(pending);
         }
         for n in fired_once.into_keys() {
-            self.entries.remove(&n);
+            let gone = self.entries.remove(&n);
+            if let Some(whole) = gone.as_ref().and_then(Delayed::part_of) {
+                self.entries.retain(|_, d| d.part_of() != Some(whole));
+            }
         }
         self.entries.retain(|_, d| !d.spent());
         out
@@ -478,6 +507,21 @@ impl DelayedTriggers {
     /// Removes the delayed trigger `id`; true iff it was registered.
     pub fn cancel(&mut self, id: DelayedTriggerId) -> bool {
         self.entries.remove(&id.0).is_some()
+    }
+
+    /// Removes the delayed trigger with this raw number, if it is registered.
+    pub(crate) fn cancel_number(&mut self, id: u64) {
+        self.entries.remove(&id);
+    }
+
+    /// Whether the delayed trigger with this raw number is registered.
+    pub(crate) fn holds(&self, id: u64) -> bool {
+        self.entries.contains_key(&id)
+    }
+
+    /// The raw number of the last trigger that is registered.
+    pub(crate) fn newest(&self) -> Option<u64> {
+        self.entries.last_key_value().map(|(id, _)| *id)
     }
 
     /// Removes the delayed triggers `player` controls, who left the game (CR 800.4d).

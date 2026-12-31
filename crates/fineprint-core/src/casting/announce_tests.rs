@@ -1324,6 +1324,7 @@ fn req_cast_001_default_of_the_costs_follows_the_hint_of_the_host() {
                     default: Some(default),
                     additional: None,
                     symbols: None,
+                    payable: None,
                 };
                 announce_with(s, ctx, &spell(), &hints)
             };

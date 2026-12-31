@@ -84,10 +84,10 @@ fn req_cast_001_mandatory_additional_costs_of_a_spell() {
     }
 }
 
-/// REQ-CAST-001, REQ-API-002, CR 601.2h, 734.1: an optional additional cost is offered although it
-/// can't be paid now; announcing it reverses the casting. When some assignment pays it, it is paid.
+/// REQ-CAST-001, REQ-API-002, CR 601.2h, 734.1: an optional additional cost is offered only if some
+/// assignment pays it. When it is announced, it is paid.
 #[test]
-fn req_api_002_optional_costs_are_offered_and_checked_on_payment() {
+fn req_api_002_optional_costs_are_offered_if_they_can_be_paid() {
     let cost = json!([sacrifice(&creatures(), 1), sacrifice(&big(), 1)]);
     let abilities = [json!({"kind":"KEYWORD","abilityId":"a","keyword":"KICKER",
         "params":{"cost":cost}})];
@@ -100,10 +100,15 @@ fn req_api_002_optional_costs_are_offered_and_checked_on_payment() {
     ] {
         for announced in [true, false] {
             let (mut g, it) = table(spell(&abilities), &names);
-            let before = g.board_state();
             let cast = action(&g, it, false).expect("castable without the option");
             g.answer(cast);
             let r = g.request();
+            if !payable {
+                assert!(!matches!(r.payload, ChoicePayload::ChooseCostsAndX { .. }));
+                g.settle();
+                assert_eq!(g.life(), 21, "{names:?}");
+                continue;
+            }
             let ChoicePayload::ChooseCostsAndX {
                 additional_costs, ..
             } = &r.payload
@@ -119,16 +124,8 @@ fn req_api_002_optional_costs_are_offered_and_checked_on_payment() {
                 harmonize: None,
             });
             g.settle();
-            if announced && !payable {
-                assert_eq!(g.board_state(), before, "reversed: {names:?}");
-                assert!(action(&g, it, false).is_some(), "castable again");
-            } else {
-                assert_eq!(g.life(), 21, "{names:?} {announced}");
-                assert_eq!(
-                    g.board(LARGE).is_empty(),
-                    announced || !names.contains(&LARGE)
-                );
-            }
+            assert_eq!(g.life(), 21, "{names:?} {announced}");
+            assert_eq!(g.board(LARGE).is_empty(), announced);
         }
     }
 }

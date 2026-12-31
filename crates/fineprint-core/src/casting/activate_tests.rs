@@ -1110,6 +1110,7 @@ fn timings_in_and_out_of_window() {
 fn limits_boundaries() {
     let turn = |uses| ActivationFacts {
         limits: Some(ActivationLimit {
+            group: None,
             per_turn: Some(2),
             per_game: None,
         }),
@@ -1124,6 +1125,7 @@ fn limits_boundaries() {
     );
     let game = |uses| ActivationFacts {
         limits: Some(ActivationLimit {
+            group: None,
             per_turn: None,
             per_game: Some(3),
         }),
@@ -1207,6 +1209,7 @@ fn check_order() {
         controller: p(2),
         timing: Some(ActivationTiming::CombatOnly),
         limits: Some(ActivationLimit {
+            group: None,
             per_turn: Some(1),
             per_game: Some(1),
         }),
@@ -2475,6 +2478,7 @@ fn activate_success() {
     // CR 602.5b: the use is counted; a per-turn limit of 1 now refuses.
     let mut again = s.clone();
     again.facts.limits = Some(ActivationLimit {
+        group: None,
         per_turn: Some(1),
         per_game: None,
     });

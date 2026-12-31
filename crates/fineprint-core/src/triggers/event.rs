@@ -200,7 +200,7 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::BecameTarget => (PlayerSubject::Named, true),
         // EXT-DIGITAL. The player and the post-action object.
         K::Sought | K::Conjured | K::Specialized => (PlayerSubject::Named, true),
-        K::CardPlayed => (PlayerSubject::Named, true),
+        K::CardPlayed | K::EchoPaid => (PlayerSubject::Named, true),
         K::SearchedLibrary | K::Shuffled => (PlayerSubject::Named, false),
         K::DungeonCompleted
         | K::Proliferated
@@ -210,9 +210,21 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::ManifestedDread
         | K::Clashed
         | K::Voted
+        | K::GiftGiven
+        | K::Earthbend
+        | K::Firebend
+        | K::Airbend
+        | K::Investigated
+        | K::EmpoweredAlly
+        | K::ChanceDecided
+        | K::Learned
         | K::PlayerLost => (PlayerSubject::Named, false),
         // The player who may cast it, and the card in exile.
         K::Plotted => (PlayerSubject::Named, true),
+        // Who paid, and the permanent. The player or permanent that would have been damaged.
+        K::CumulativeUpkeepPaid | K::DamagePrevented => (PlayerSubject::Named, true),
+        // The creature, and the player who controls it.
+        K::EnteredAttacking => (PlayerSubject::Named, true),
         // CR 111.2: the creator of the token.
         K::TokenCreated => (PlayerSubject::Named, true),
         // CR 112.2: who cast the spell or activated the ability, or controlled the ability that

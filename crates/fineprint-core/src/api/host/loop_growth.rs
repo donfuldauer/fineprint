@@ -247,6 +247,7 @@ impl World {
             child_seed: _,
             inline_subgames: _,
             returned_children: _,
+            child_losers: _,
             resumed: _,
             reveal_offers: _,
             parent_cards: _,
@@ -294,10 +295,12 @@ impl World {
             cost_actions,
             items_ahead,
             previewed,
+            life_for_mana,
             activating,
             paying_on_resolution,
             paying_x,
             paying_kicker,
+            paying_alternative,
             protected_spells,
             announced_sacrifices,
             read_ahead,
@@ -313,6 +316,7 @@ impl World {
             track_previous_casts,
             cleanup_spells,
             stack_grave_exile,
+            stack_grave_library,
             stack_enters_tapped,
             attack_history,
             block_pairs,
@@ -348,6 +352,7 @@ impl World {
             died,
             entered,
             entered_last,
+            assailants,
             turns,
             lands,
             pools,
@@ -361,6 +366,7 @@ impl World {
             cycling,
             stack,
             nested_cost,
+            nested_price,
             nested_x_limit,
             spending,
             permission_price,
@@ -437,10 +443,15 @@ impl World {
                 (
                     cast,
                     died,
-                    (entered, entered_last, sacrificed),
+                    (entered, entered_last, assailants, sacrificed),
                     (
                         attacked,
-                        (cleanup_spells, stack_grave_exile, stack_enters_tapped),
+                        (
+                            cleanup_spells,
+                            stack_grave_exile,
+                            stack_grave_library,
+                            stack_enters_tapped,
+                        ),
                         attack_history,
                         combat_declarations,
                         combat_power,
@@ -480,7 +491,7 @@ impl World {
                     spending,
                     permission_price,
                 ),
-                (items_ahead, previewed),
+                (items_ahead, previewed, life_for_mana),
                 (
                     paying_on_resolution,
                     paying_x,
@@ -495,6 +506,9 @@ impl World {
         if !block_pairs.is_empty() {
             put("block_pairs", block_pairs);
         }
+        if nested_price.is_some() {
+            put("nested_price", nested_price);
+        }
         if nested_x_limit.is_some() {
             put("nested_x_limit", nested_x_limit);
         }
@@ -503,6 +517,9 @@ impl World {
         }
         if paying_kicker.is_some() {
             put("paying_kicker", paying_kicker);
+        }
+        if paying_alternative.is_some() {
+            put("paying_alternative", paying_alternative);
         }
         // Counts exactly what remains of shields, delayed triggers and scheduled returns.
         put("hooks", &hooks.lasting());

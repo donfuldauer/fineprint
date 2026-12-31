@@ -43,6 +43,7 @@ fn sample(id: &str, name: &str, params: &[ParamSpec]) -> String {
         "OFFERING" => return "Artifact offering".to_owned(),
         "PROTECTION" => "from red",
         "PROTOTYPE" => "{2} — 3/4",
+        "BUSHIDO" => "2",
         "SPLICE" => "onto instant {3}",
         "AIRBEND" | "ASSIMILATE" | "DETAIN" | "HEAL" | "SUSPECT" => "target creature",
         "DOUBLE" | "TRIPLE" => "the power of target creature",

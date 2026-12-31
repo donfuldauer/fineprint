@@ -69,6 +69,40 @@ fn keyword_spell_abilities(k: &KeywordInstanceAST, cast_mode: &str) -> Vec<Spell
         .collect()
 }
 
+/// The target slots that `value`, an ability as JSON, states, also those of its modes. What its
+/// effect creates has targets of its own.
+fn stated_slots(value: &serde_json::Value, out: &mut Vec<TargetSlotAST>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, inner) in map.iter().filter(|(key, _)| *key != "effect") {
+                match serde_json::from_value::<Vec<TargetSlotAST>>(inner.clone()) {
+                    Ok(slots) if key == "targets" => out.extend(slots),
+                    _ => stated_slots(inner, out),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|v| stated_slots(v, out)),
+        _ => {}
+    }
+}
+
+/// Whether everything that `selector` finds has the subtype `word`.
+fn needs_subtype(selector: &fineprint_dsl::expr::ObjectSelectorAST, word: &str) -> bool {
+    use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST};
+    fn needs(p: &PredicateAST, word: &str) -> bool {
+        match p {
+            PredicateAST::And(all) => all.iter().any(|p| needs(p, word)),
+            PredicateAST::Or(all) => !all.is_empty() && all.iter().all(|p| needs(p, word)),
+            PredicateAST::HasSubtype {
+                value: fineprint_dsl::expr::WordRef::Name(name),
+            } => name == word,
+            _ => false,
+        }
+    }
+    matches!(selector, ObjectSelectorAST::Filter(f)
+        if f.predicate.as_deref().is_some_and(|p| needs(p, word)))
+}
+
 /// `value` with every reference to target slot `n` made a reference to slot `n + by`.
 fn shift_target_slots(value: &mut serde_json::Value, by: u32) {
     match value {
@@ -261,6 +295,13 @@ impl Script {
                 Some((index, n))
             })
             .collect()
+    }
+    /// Whether the controller may divide less than the total among the targets at `index`.
+    pub(super) fn divides_up_to(&self, index: usize) -> bool {
+        self.effect.iter().any(|i| {
+            matches!(i, Instruction::PutCounters { up_to: true, .. })
+                && divided_slot(i, &self.slots) == Some(index)
+        })
     }
     fn uses_x_for(&self, i: &Instruction) -> bool {
         divided_slot(i, &self.slots).is_some()
@@ -528,6 +569,7 @@ impl World {
                 x_bound: None,
                 single_graveyard: None,
                 per_opponent: None,
+                per_player: None,
                 only_as_chosen: None,
                 group: None,
                 total: None,
@@ -569,6 +611,7 @@ impl World {
                 x_bound: None,
                 single_graveyard: None,
                 per_opponent: None,
+                per_player: None,
                 only_as_chosen: None,
                 group: None,
                 total: None,
@@ -602,6 +645,21 @@ impl World {
             .count()
     }
 
+    /// CR 601.2c. How many targets a slot with one for each opponent or player needs. A player
+    /// without anything to target is left out of `perPlayer`; `groups` counts those with some.
+    pub(super) fn seat_target_count(
+        &self,
+        slot: &TargetSlotAST,
+        player: PlayerId,
+        groups: usize,
+    ) -> usize {
+        if slot.per_player == Some(true) {
+            groups
+        } else {
+            self.opponent_target_count(player)
+        }
+    }
+
     // CR 608.2b, 707.10. Keep the opponent associated with each
     // target when copying or retaining targets, including illegal ones.
     pub(super) fn remember_target_controllers(
@@ -613,7 +671,7 @@ impl World {
         let mut previous = self.play.target_controllers.remove(&id).unwrap_or_default();
         let mut bindings = std::collections::BTreeMap::new();
         for (slot, objects) in slots.iter().zip(targets) {
-            if slot.per_opponent != Some(true) {
+            if !slot.per_seat() {
                 continue;
             }
             for target in objects {
@@ -824,7 +882,13 @@ impl World {
                         .map(|o| o.owner)
                         .or_else(|| self.lki(object).map(|o| o.owner))
                 } else {
-                    self.live_controller(object)
+                    // CR 404.1. A card in a graveyard is in "that player's graveyard".
+                    self.live_controller(object).or_else(|| {
+                        let card = self.zones.object(object)?;
+                        (link == PreviousTarget::SameController
+                            && card.zone == ZoneId::Graveyard(card.owner))
+                        .then_some(card.owner)
+                    })
                 };
                 if let Some(p) = player {
                     let bucket = groups
@@ -853,7 +917,7 @@ impl World {
         if let Some(PreviousTarget::Related { test, different }) = slot.previous {
             return self.related_groups(test, different, targets);
         }
-        if slot.per_opponent == Some(true) {
+        if slot.per_seat() {
             return self.controller_groups(targets, None);
         }
         if slot.single_graveyard != Some(true) {
@@ -925,7 +989,11 @@ impl World {
         let first = match first {
             ChoiceTarget::Object(first) => first,
             ChoiceTarget::Player(p) => {
-                return test == PreviousTest::SameController && self.live_controller(id) == Some(p);
+                return self.live_controller(id).is_some_and(|own| match test {
+                    PreviousTest::SameController => own == p,
+                    PreviousTest::OpponentControls => InterpEnv::opponents(self, p, own),
+                    _ => false,
+                });
             }
         };
         let view = |id| self.object(id).or_else(|| self.lki(id));
@@ -947,19 +1015,30 @@ impl World {
             }
             PreviousTest::Shares(what) => match what {
                 S::CardType => c.card_types.iter().any(|t| d.card_types.contains(t)),
+                S::ArtifactCreatureOrLand => ["Artifact", "Creature", "Land"]
+                    .iter()
+                    .any(|t| c.card_types.contains(*t) && d.card_types.contains(*t)),
                 S::CreatureType | S::NoCreatureType => {
                     let common = c.subtypes.iter().any(|t| {
                         d.subtypes.contains(t) && self.vocabulary.is_subtype_of("Creature", t)
                     });
                     common == (what == S::CreatureType)
                 }
+                S::ArtifactOrCreature => ["Artifact", "Creature"]
+                    .into_iter()
+                    .any(|t| c.card_types.contains(t) && d.card_types.contains(t)),
                 S::Color => c.colors.bits() & d.colors.bits() != 0,
                 S::Name => c.names.iter().any(|n| d.names.contains(n)),
             },
             PreviousTest::AttachedTo => self.attached_to(id) == Some(Referent::Object(first)),
+            PreviousTest::BlockedByIt => (self.play.block_pairs.iter())
+                .any(|(attacker, blocker)| attacker.id == id && blocker.id == first),
             PreviousTest::SameController => {
                 a.controller.is_some() && a.controller == self.live_controller(id)
             }
+            PreviousTest::OpponentControls => (a.controller)
+                .zip(self.live_controller(id))
+                .is_some_and(|(p, own)| InterpEnv::opponents(self, p, own)),
         }
     }
 
@@ -1337,9 +1416,9 @@ impl World {
         let fill = |ctx: &EvalContext, slot: &TargetSlotAST, effect: &[Instruction]| {
             let candidates = self.script_candidates(ctx, slot, effect, spell);
             let (min, _) = self.slot_bounds(ctx, slot);
-            if slot.per_opponent == Some(true) && min > 0 {
-                self.controller_groups(&candidates, None).len()
-                    == self.opponent_target_count(req.caster)
+            if slot.per_seat() && min > 0 {
+                let groups = self.controller_groups(&candidates, None).len();
+                groups == self.seat_target_count(slot, req.caster, groups)
             } else if slot.group.is_some() && min > 0 {
                 let groups = self.target_partitions(slot, &candidates);
                 if slot.distinct_groups() {
@@ -1485,15 +1564,12 @@ impl World {
             return false;
         };
         !self.play.chosen_modes.is_empty()
-            && self
-                .script(req)
-                .modes
-                .is_some_and(|set| set.once_per.is_some())
-            && self.play.chosen_modes.contains_key(&(
-                req.object,
-                self.limit_key(req.object, ability_id),
-                mode,
-            ))
+            && (self.script(req).modes)
+                .filter(|set| set.once_per.is_some())
+                .is_some_and(|set| {
+                    let key = self.mode_key(req.object, ability_id, Some(&set));
+                    (self.play.chosen_modes).contains_key(&(req.object, key, mode))
+                })
     }
 
     /// CR 700.2. Keeps the modes that the ability `id` on the stack was activated with, if they
@@ -1502,10 +1578,13 @@ impl World {
         let CastKind::Ability { ability_id } = &req.kind else {
             return;
         };
-        let Some(period) = self.script(req).modes.and_then(|set| set.once_per) else {
+        let Some(set) = self.script(req).modes else {
             return;
         };
-        let key = self.limit_key(req.object, ability_id);
+        let Some(period) = set.once_per else {
+            return;
+        };
+        let key = self.mode_key(req.object, ability_id, Some(&set));
         let modes = self.play.proposals.get(&id).map(|p| p.modes.clone());
         for mode in modes.unwrap_or_default() {
             self.play.chosen_modes.insert(
@@ -1596,7 +1675,7 @@ impl World {
         }
         let mut checked = false;
         let mut refused: Option<Vec<u32>> = None;
-        for x in lo..=hi {
+        for x in (lo..=hi).filter(|x| law.values.is_empty() || law.values.contains(x)) {
             let Announce::Legal(modes) = legal(Some(x)) else {
                 continue;
             };
@@ -2255,16 +2334,15 @@ impl World {
     pub(super) fn pop_entry(&mut self, id: ObjectId) {
         self.play.cleanup_spells.remove(&id);
         self.play.stack_grave_exile.remove(&id);
+        self.play.stack_grave_library.remove(&id);
         self.play.stack_enters_tapped.remove(&id);
         self.play.sneak.remove(&id);
         self.play.awaken.remove(&id);
         self.play.links.entry_left(id);
         self.end_stack_reveal(id);
-        let mut triggered = false;
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
             && let EntryKind::Triggered(t) = &e.kind
         {
-            triggered = true;
             // CR 603.8, 113.2c. The copy that triggered can trigger again, whatever copies the
             // source has now. A copy of the triggered ability itself has no key.
             if let Some(source) = t.source
@@ -2274,7 +2352,7 @@ impl World {
             }
         }
         self.play.stack.retain(|e| e.id != id);
-        if triggered && !self.play.hooks.storm.is_empty() {
+        if !self.play.hooks.storm.is_empty() {
             let mut storm = std::mem::take(&mut self.play.hooks.storm);
             storm.retain(|&spell, _| self.has_copy_trigger(spell) || self.copied_later(spell));
             self.play.hooks.storm = storm;
@@ -2287,6 +2365,15 @@ impl World {
         self.play.flip_snapshot.remove(&id);
         self.play.proposals.remove(&id);
     }
+}
+
+/// Whether the number of targets of `slot` is a value about the targets of an earlier slot.
+fn counts_targets(slot: &TargetSlotAST) -> bool {
+    use fineprint_dsl::ability::XBound;
+    slot.chooser.is_none()
+        && slot.slot > 0
+        && matches!(&slot.x_bound, Some(XBound::UpToValue(value))
+            if serde_json::to_string(value).is_ok_and(|raw| raw.contains("\"ref\":\"TARGET\"")))
 }
 
 impl CastState for World {
@@ -2339,6 +2426,9 @@ impl CastState for World {
             mode_costs,
         })
     }
+    fn x_values(&self, req: &CastRequest) -> Vec<u64> {
+        self.x_law(req).values
+    }
     fn mode_spent(&self, req: &CastRequest, mode: u32) -> bool {
         self.mode_used_up(req, mode)
     }
@@ -2375,8 +2465,11 @@ impl CastState for World {
         costs: &CostChoice,
     ) -> Vec<Vec<String>> {
         let mut nodes = self.cost_nodes(req, costs.alternative);
+        let split = self.x_split_slot(req, &nodes);
         nodes.extend(self.extra_nodes(req, modes, costs));
-        super::symbols::labels(&nodes, false)
+        let mut slots: Vec<_> = split.into_iter().collect();
+        slots.extend(super::symbols::labels(&nodes, false));
+        slots
     }
     fn target_slots(
         &self,
@@ -2386,15 +2479,22 @@ impl CastState for World {
     ) -> Vec<TargetSlotSpec> {
         self.slot_specs(req, modes, costs, None)
     }
+    fn draws_targets(&self, req: &CastRequest) -> bool {
+        matches!(req.kind, CastKind::Ability { .. })
+            && (self.script(req).slots.iter()).any(|s| s.random == Some(true))
+    }
+    fn draw_below(&mut self, n: u64) -> u64 {
+        crate::effects::EffectHost::random_below(self, n)
+    }
     fn slot_chosen_by(
         &self,
         req: &CastRequest,
         modes: &[u32],
         costs: &CostChoice,
         slot: usize,
-        chooser: PlayerId,
+        (chooser, chosen): (PlayerId, &[Vec<ChoiceTarget>]),
     ) -> TargetSlotSpec {
-        self.slot_specs(req, modes, costs, Some((slot, chooser)))
+        self.slot_specs(req, modes, costs, Some((slot, chooser, chosen)))
             .swap_remove(slot)
     }
     fn slot_choosers(
@@ -2407,12 +2507,23 @@ impl CastState for World {
     ) -> Option<Vec<PlayerId>> {
         let awaken = self.awaken_instance(req, costs.alternative);
         let script = self.script_with(req, awaken.as_deref()).select(modes);
-        let ast = script.slots.get(slot).filter(|s| s.chooser.is_some())?;
+        let ast = script.slots.get(slot)?;
+        if counts_targets(ast) {
+            return Some(vec![req.caster]);
+        }
+        ast.chooser.as_ref()?;
         let ctx = self.linked_context(req.caster, req.object);
         let ctx = self.with_chosen_targets(ctx, &script.slots, chosen);
         Some(self.slot_players(&ctx, ast))
     }
     fn settle_chooser(&mut self, stack_object: ObjectId, slot: usize, chooser: PlayerId) {
+        let counted = self.play.slots.get(&stack_object);
+        if counted
+            .and_then(|all| all.get(slot))
+            .is_some_and(counts_targets)
+        {
+            return;
+        }
         if let Ok(slot) = u32::try_from(slot) {
             let settled = self.play.target_choosers.entry(stack_object).or_default();
             settled.insert(slot, chooser);
@@ -2469,6 +2580,39 @@ impl CastState for World {
             req.object
         })
     }
+    fn targets_only(&self, req: &CastRequest, word: &str) -> bool {
+        let object = match &req.kind {
+            CastKind::Spell {
+                face_index,
+                cast_mode,
+            } => self.proposed_view(req.caster, req.object, *face_index, cast_mode),
+            CastKind::Ability { .. } => self.object(req.object).or_else(|| self.lki(req.object)),
+        };
+        let mut slots = Vec::new();
+        for ability in object.iter().flat_map(|o| &o.characteristics.abilities) {
+            let asked = match &req.kind {
+                CastKind::Spell { .. } => matches!(ability, AbilityAST::Spell(_)),
+                CastKind::Ability { ability_id } => &ability.base().ability_id == ability_id,
+            };
+            if asked && let Ok(value) = serde_json::to_value(ability) {
+                stated_slots(&value, &mut slots);
+            }
+        }
+        !slots.is_empty() && slots.iter().all(|slot| needs_subtype(&slot.selector, word))
+    }
+    fn is_activation(&self, req: &CastRequest) -> bool {
+        let CastKind::Ability { ability_id } = &req.kind else {
+            return false;
+        };
+        if self.object(req.object).is_some() {
+            return self.activation(req.object, ability_id).is_some();
+        }
+        // CR 113.7a. The source is gone, but its ability is still on the stack.
+        let mut stack = self.play.stack.iter();
+        stack.any(|e| {
+            e.source == Some(req.object) && matches!(e.kind, crate::resolve::EntryKind::Activated)
+        })
+    }
     fn source_has_quality(&self, req: &CastRequest, stack: ObjectId, q: &str) -> bool {
         if let Ok(selector) = serde_json::from_str::<ObjectSelectorAST>(q) {
             let id = if matches!(req.kind, CastKind::Ability { .. })
@@ -2516,7 +2660,7 @@ impl World {
         req: &CastRequest,
         modes: &[u32],
         costs: &CostChoice,
-        settled: Option<(usize, PlayerId)>,
+        settled: Option<(usize, PlayerId, &[Vec<ChoiceTarget>])>,
     ) -> Vec<TargetSlotSpec> {
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="OVERLOAD") {
             return vec![];
@@ -2528,10 +2672,13 @@ impl World {
         for slot in &mut script.slots {
             self.count_announced_costs(req, modes, costs, slot);
         }
-        if let Some((slot, chooser)) = settled
-            && let Some(slot) = script.slots.get_mut(slot)
-        {
-            slot.settle_chooser(chooser.get());
+        if let Some((slot, chooser, chosen)) = settled {
+            if script.slots.get(slot).is_some_and(counts_targets) {
+                // CR 107.3i, 601.2c. The number is worked out once the earlier targets are known.
+                ctx = self.with_chosen_targets(ctx, &script.slots, chosen);
+            } else if let Some(slot) = script.slots.get_mut(slot) {
+                slot.settle_chooser(chooser.get());
+            }
         }
         let spell = matches!(req.kind, CastKind::Spell { .. });
         let selected = script
@@ -2568,8 +2715,9 @@ impl World {
                     constraint: self.slot_constraint(s, candidates.iter().copied(), ctx.x),
                     previous: s.previous,
                     groups: self.target_partitions(s, &candidates),
-                    min: if s.per_opponent == Some(true) && min > 0 {
-                        self.opponent_target_count(req.caster) as u64
+                    min: if s.per_seat() && min > 0 {
+                        let groups = self.controller_groups(&candidates, None).len();
+                        self.seat_target_count(s, req.caster, groups) as u64
                     } else {
                         min.into()
                     },
@@ -2790,6 +2938,24 @@ impl World {
                 crate::mana::COLORS_SPENT.into(),
                 interp::ChosenValue::Number(i64::try_from(colors.len()).unwrap_or(0)),
             );
+            for (name, letter) in [
+                (crate::mana::ManaType::White, 'W'),
+                (crate::mana::ManaType::Blue, 'U'),
+                (crate::mana::ManaType::Black, 'B'),
+                (crate::mana::ManaType::Red, 'R'),
+                (crate::mana::ManaType::Green, 'G'),
+                (crate::mana::ManaType::Colorless, 'C'),
+            ] {
+                let units = history.mana_spent.iter();
+                let units = units.filter(|((kind, _), _)| kind == name.as_str());
+                let spent: i64 = units.map(|(_, n)| *n).sum();
+                if spent > 0 {
+                    ctx.chosen.insert(
+                        format!("{}{letter}", crate::mana::TYPE_SPENT),
+                        interp::ChosenValue::Number(spent),
+                    );
+                }
+            }
             for key in crate::mana::MANA_FROM {
                 let count = crate::keywords::paid_times(history, key);
                 if count > 0 {
@@ -3021,6 +3187,7 @@ impl World {
         use fineprint_dsl::expr::ValueExpressionAST;
         if let Instruction::PutCounters {
             maximum_total: None,
+            up_to: false,
             divided: None | Some(false),
             objects,
             kind,
@@ -3038,6 +3205,7 @@ impl World {
                 &ctx,
                 &Instruction::PutCounters {
                     maximum_total: None,
+                    up_to: false,
                     divided: None,
                     objects: objects.clone(),
                     kind: kind.clone(),
@@ -3157,7 +3325,7 @@ impl ResolveState for World {
                         }
                         self.target_partitions(s,&[t.target]).iter().any(|g|g.first()==Some(&first.target))
                     })
-                    && (s.per_opponent != Some(true)
+                    && (!s.per_seat()
                         || matches!(t.target, ChoiceTarget::Object(object)
                             if self.play.target_controllers.get(&e.id)
                                 .and_then(|m| m.get(&object))

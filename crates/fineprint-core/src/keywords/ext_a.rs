@@ -614,6 +614,7 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
 fn put_one_on_self(kind: &str) -> Instruction {
     Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects: self_ref(),
         kind: kind.to_owned(),
@@ -669,6 +670,9 @@ fn search_to_hand(selector: ObjectSelectorAST) -> Vec<Instruction> {
             different_names: None,
             shares: None,
             max_total_mana_value: None,
+            one_of_each: None,
+            named_as_each: None,
+            aura_for: None,
             remainder_zone: None,
             split_chooser: None,
             split_count: None,
@@ -720,6 +724,7 @@ fn one_target(selector: ObjectSelectorAST) -> Option<Vec<TargetSlotAST>> {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        per_player: None,
         only_as_chosen: None,
         group: None,
         total: None,
@@ -926,6 +931,7 @@ fn expand_amplify(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             hidden: None,
             random: None,
             reveal_to: Some(PlayerSelectorAST::Players(PlayerGroup::AllPlayers)),
+            total: None,
         }),
         store: AMPLIFY_REVEALED.to_owned(),
     };
@@ -1308,6 +1314,7 @@ fn expand_forecast(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     act.base = base;
     act.timing = Some(ActivationTiming::YourTurn);
     let once = ActivationLimit {
+        group: None,
         per_turn: Some(1),
         per_game: None,
     };
@@ -1750,6 +1757,8 @@ fn expand_suspend(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: self_ref(),
             without_paying: Some(true),
             alt_cost: None,
+            alt_cost_keyword: None,
+            additional_cost: None,
             transformed: None,
         }],
     );
@@ -2054,6 +2063,8 @@ fn expand_ripple(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: revealed_in_library(),
             without_paying: Some(true),
             alt_cost: None,
+            alt_cost_keyword: None,
+            additional_cost: None,
             transformed: None,
         },
         Instruction::Move {

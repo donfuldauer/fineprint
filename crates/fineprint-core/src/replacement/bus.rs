@@ -67,6 +67,8 @@ pub struct BusReport {
     pub applications: Vec<EffectId>,
     /// The total damage prevented (CR 615.6).
     pub prevented: i64,
+    /// The same for each recipient (CR 615.13).
+    pub prevented_by_target: BTreeMap<crate::events::DamageTarget, i64>,
     /// The work limits that made the bus leave out an effect, in the order they were hit, each
     /// naming its effect. Always empty from [`process_batch`], which returns the error instead.
     pub left_out: Vec<WorkLimit>,
@@ -513,6 +515,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 executed: Vec::new(),
                 applications: Vec::new(),
                 prevented: 0,
+                prevented_by_target: BTreeMap::new(),
                 left_out: Vec::new(),
             },
             work: 0,
@@ -1149,6 +1152,11 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 // CR 614.9: discard invalid redirections before asking for
                 // replacement order. Recheck both ends on every rewrite.
                 if let Action::Modify(Modification::SetDamageTarget(to)) = e.action {
+                    if matches!(event, GameEvent::Damage { target: DamageTarget::Object(id), .. }
+                        if self.registry.firm_recipients.contains(id))
+                    {
+                        return false;
+                    }
                     let valid = |target| match target {
                         DamageTarget::Player(p) => self.ctx.game.player(p)
                             .is_some_and(|player| player.designation(crate::sba::LOST_THE_GAME).is_none()),
@@ -1227,6 +1235,11 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                         .is_none_or(|allowed| source.is_some_and(|id| allowed.contains(&id)))
                     && self
                         .registry
+                        .damage_pairs
+                        .get(&e.id)
+                        .is_none_or(|pairs| source.is_some_and(|id| pairs.contains(&(id, *target))))
+                    && self
+                        .registry
                         .per_event
                         .get(&e.id)
                         .is_none_or(|limit| limit.prevented(*amount) > 0)
@@ -1245,18 +1258,21 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         found
     }
 
-    /// CR 614.5, 616.1: whether the chooser of `event` declines the optional live ability
+    /// CR 614.5, 616.1: whether the chooser of `event`, or the player the ability asks, declines the optional live ability
     /// `chosen`. `false` for an effect that isn't optional.
     fn declines(&mut self, chosen: EffectId, event: &GameEvent) -> Result<bool, BusInterrupt> {
-        let Some((source, description)) = self
+        let Some((source, description, asks)) = self
             .registry
             .redirects
             .get(&chosen)
-            .and_then(|r| Some((r.source, r.optional.clone()?)))
+            .and_then(|r| Some((r.source, r.optional.clone()?, r.asks)))
         else {
             return Ok(false);
         };
-        let chooser = self.chooser(event)?;
+        let chooser = match asks {
+            Some(player) => player,
+            None => self.chooser(event)?,
+        };
         let answer = self.ask_yes_no(chooser, "CR 616.1", Some(source), description)?;
         Ok(answer != ChoiceResponse::Yes)
     }
@@ -1737,8 +1753,10 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
     }
 
     fn unpreventable(&self, event: &GameEvent) -> bool {
-        matches!(event,GameEvent::Damage{source,combat,..}
-            if self.registry.initial_unpreventable || self.registry.unpreventable.contains(&(*source,*combat)))
+        matches!(event,GameEvent::Damage{source,combat,target,..}
+            if self.registry.initial_unpreventable
+                || matches!(target, DamageTarget::Object(id) if self.registry.firm_recipients.contains(id))
+                || self.registry.unpreventable.contains(&(*source,*combat)))
     }
 
     /// Applies `effect` to `member`, consumes its shield and records the application.
@@ -1990,6 +2008,10 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                     }
                     *amount -= prevented;
                     self.report.prevented = self.report.prevented.saturating_add(prevented);
+                    if prevented > 0 {
+                        let sum = self.report.prevented_by_target.entry(*target).or_default();
+                        *sum = sum.saturating_add(prevented);
+                    }
                     if *amount <= 0 {
                         member.event = None;
                     }
@@ -2274,6 +2296,11 @@ fn modify(event: &mut GameEvent, m: Modification) -> bool {
             if !matches!(z, ZoneKind::Battlefield | ZoneKind::Stack) {
                 request.controller = None;
             }
+        }
+        (GameEvent::ZoneChange { request, .. }, Modification::ToLibraryBottom) => {
+            request.to = ZoneKind::Library;
+            request.position = crate::zones::Position::Bottom;
+            request.controller = None;
         }
         (GameEvent::ZoneChange { request, .. }, Modification::SetController(p)) => {
             request.controller = Some(p);

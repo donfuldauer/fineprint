@@ -442,6 +442,7 @@ fn activated(
 /// "Activate only once": `[{"perGame": 1}]`.
 fn once() -> Option<Vec<ActivationLimit>> {
     Some(vec![ActivationLimit {
+        group: None,
         per_turn: None,
         per_game: Some(1),
     }])
@@ -703,6 +704,7 @@ fn expand_station(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     };
     let counters = Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects: self_ref(),
         kind: CHARGE.to_owned(),
@@ -1113,6 +1115,9 @@ fn expand_sneak(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     checked(a, vec![k0, k1])
 }
 
+/// The designation of a permanent that can't be returned for a beam me up cost.
+pub(crate) const CANT_BE_BEAMED_UP: &str = "cantBeBeamedUp";
+
 // CR 702.196
 // CR 702.196a
 // CR 702.196b
@@ -1139,7 +1144,13 @@ fn expand_beam_me_up(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let creature = filter_in(
         Zone::Battlefield,
         Some(1),
-        PredicateAST::And(vec![PredicateAST::IsCreature, yours()]),
+        PredicateAST::And(vec![
+            PredicateAST::IsCreature,
+            yours(),
+            PredicateAST::Not(Box::new(PredicateAST::HasDesignation {
+                kind: CANT_BE_BEAMED_UP.into(),
+            })),
+        ]),
     );
     let costs = vec![cost, CostAST::ReturnToHand { selector: creature }];
     let rule = keyword_rule(
@@ -1372,6 +1383,8 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: remembered_in(Zone::Exile, PARADIGM_COPY_KEY),
             without_paying: Some(true),
             alt_cost: None,
+            alt_cost_keyword: None,
+            additional_cost: None,
             transformed: None,
         }],
     };
