@@ -2026,6 +2026,10 @@ impl TurnHost for World {
         crate::effects::EffectHost::emit(self, choices, EventBatch::from_events(events)).map(|_| ())
     }
 
+    fn skip_untap_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
+        self.skips_step(active, "UNTAP")
+    }
+
     fn skip_upkeep_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
         self.skips_step(active, "UPKEEP")
     }
