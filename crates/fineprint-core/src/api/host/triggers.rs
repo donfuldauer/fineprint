@@ -121,6 +121,8 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
 #[derive(Clone, Copy)]
 enum TriggerKeyword {
     Exploit,
+    Champion,
+    CumulativeUpkeep,
     Storm,
     Gravestorm,
     Cascade,
@@ -234,6 +236,8 @@ impl TriggerScan {
                         // can have exactly the same instructions as a macro.
                         let op = match k.keyword.as_str() {
                             "EXPLOIT" => TriggerKeyword::Exploit,
+                            "CHAMPION" => TriggerKeyword::Champion,
+                            "CUMULATIVE_UPKEEP" => TriggerKeyword::CumulativeUpkeep,
                             "STORM" => TriggerKeyword::Storm,
                             "GRAVESTORM" => TriggerKeyword::Gravestorm,
                             "CASCADE" => TriggerKeyword::Cascade,
@@ -321,6 +325,16 @@ pub(super) fn trigger_modifiers(
                 let combat = event.fields.get("combat");
                 !matches!(combat, Some(EventField::Value(fineprint_dsl::ability::FilterValue::Bool(b)))
                     if wanted == b)
+            })
+            // CR 603.2d. Whose event it is.
+            || params.get("eventPlayers").is_some_and(|raw| {
+                let ctx = context(rule.controller, rule.source.unwrap_or(registration.source));
+                let named = serde_json::from_value(raw.clone())
+                    .ok()
+                    .and_then(|s| interp::resolve_players(world, &ctx, &s).ok());
+                !named.is_some_and(|named| {
+                    event.subject_player.is_some_and(|p| named.items.contains(&p))
+                })
             })
             || params.contains_key("toPlayer")
                 && !matches!(event.fields.get("recipient"), Some(EventField::Player(_)))
@@ -1534,9 +1548,13 @@ impl World {
     // order for some cards on top or bottom is a separate action.
     pub(super) fn library_shuffled(&mut self, player: PlayerId) -> Result<(), Interrupt> {
         self.note_library_touched();
+        let own = self.play.hooks.current.as_ref();
+        let own = own.is_some_and(|ctx| ctx.controller == player);
+        let own = fineprint_dsl::ability::FilterValue::Bool(own);
         self.detect_events(&[
             TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Shuffled])
-                .with_player(player),
+                .with_player(player)
+                .with_field("ownEffect", EventField::Value(own)),
         ])
     }
 
@@ -1865,6 +1883,16 @@ impl World {
                 } else if matches!(op, Some(TriggerKeyword::Exploit)) {
                     t.bindings
                         .insert("$exploit".into(), EventField::Object(t.source));
+                } else if matches!(op, Some(TriggerKeyword::Champion)) {
+                    if self.asks_for(&["championedWith"]) {
+                        t.bindings
+                            .insert("$champion".into(), EventField::Object(t.source));
+                    }
+                } else if matches!(op, Some(TriggerKeyword::CumulativeUpkeep)) {
+                    if self.asks_for(&["unpaidUpkeep"]) {
+                        t.bindings
+                            .insert("$cumulative".into(), EventField::Object(t.source));
+                    }
                 } else if matches!(op, Some(TriggerKeyword::Cascade)) {
                     t.bindings
                         .insert("$cascade".into(), EventField::Object(t.source));
@@ -1876,6 +1904,32 @@ impl World {
         }
         Ok(())
     }
+    /// CR 702.24a, 702.72c. Marks the permanent that is championed, and the sacrifice of a permanent
+    /// whose cumulative upkeep isn't paid, while the keyword's own ability resolves.
+    fn mark_keyword_event(&self, event: &mut TriggerEvent) {
+        use fineprint_dsl::ability::EventKind;
+        let Some(ctx) = &self.play.hooks.current else {
+            return;
+        };
+        let bound = |name: &str| match ctx.bindings.get(name).map(Vec::as_slice) {
+            Some([Referent::Object(source)]) if ctx.source == Some(*source) => Some(*source),
+            _ => None,
+        };
+        if event.kinds.contains(&EventKind::Exiled)
+            && let Some(source) = bound("$champion")
+        {
+            let with = EventField::Object(source);
+            event.fields.insert("championedWith".into(), with);
+        }
+        if event.kinds.contains(&EventKind::Sacrificed)
+            && let Some(source) = bound("$cumulative")
+            && event.subject_pre == Some(source)
+        {
+            let unpaid = EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true));
+            event.fields.insert("unpaidUpkeep".into(), unpaid);
+        }
+    }
+
     // CR 603.6a, 603.10. Nested counter/copy batches must not advance the
     // cursor until every simultaneous entrant has its initial state.
     pub(super) fn assemble_entry<T>(
@@ -2415,6 +2469,13 @@ impl World {
                     e.fields
                         .insert("byPlayer".into(), EventField::Player(ctx.controller));
                 }
+                // CR 608.2. The player whose spell or ability exiles the card as it resolves.
+                if e.kinds.contains(&EventKind::Exiled)
+                    && let Some(ctx) = &self.play.hooks.current
+                {
+                    e.fields
+                        .insert("byPlayer".into(), EventField::Player(ctx.controller));
+                }
                 if e.kinds.contains(&EventKind::Discarded)
                     && let Some(actor) = before.play.hooks.discard_actor
                 {
@@ -2453,7 +2514,12 @@ impl World {
                 {
                     e.fields
                         .insert("exploitSource".into(), EventField::Object(*source));
+                    let source = *source;
+                    if let Some(victim) = e.subject_pre {
+                        self.record_exploit(source, victim);
+                    }
                 }
+                self.mark_keyword_event(e);
                 // CR 601.2a. The announced caster and the owner of the hand are
                 // facts of that spell, independent of control of the permanent.
                 // A copied spell lacks a cast record for its stack identity.

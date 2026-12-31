@@ -908,13 +908,13 @@ fn validate_affected(value: &Value) -> Result<(), String> {
                         .filter(|query| v["HISTORY"][**query]["player"]["ref"] == "AFFECTED")
                         .count()
                     + m.values()
-                        .filter(|v| v["pred"] != "COMPARE")
+                        .filter(|v| v["pred"] != "COMPARE" && v["pred"] != "HAS_MOST")
                         .map(player)
                         .sum::<usize>()
             }
             Value::Array(a) => a
                 .iter()
-                .filter(|v| v["pred"] != "COMPARE")
+                .filter(|v| v["pred"] != "COMPARE" && v["pred"] != "HAS_MOST")
                 .map(player)
                 .sum(),
             _ => 0,
@@ -954,6 +954,8 @@ fn validate_affected(value: &Value) -> Result<(), String> {
                         m.get("value").map_or(0, |v| number(v, true))
                     } else if v["pred"] == "COMPARE" {
                         player(&v["lhs"]) + player(&v["rhs"])
+                    } else if v["pred"] == "HAS_MOST" {
+                        player(&v["value"])
                     } else {
                         0
                     };

@@ -22,9 +22,9 @@ use fineprint_dsl::expr::{
 
 use super::continuous::ContinuousHost;
 use super::{
-    Prohibited, above_limit, apnap, broken, effective_spec, env, failure, first_player, interp_err,
-    objects_of, players_of, random_index, reveal_to_of, u64_of, unsupported, value_of,
-    wrong_family,
+    Prohibited, above_limit, apnap, broken, effective_spec, env, failure, first_player,
+    in_apnap_order, interp_err, objects_of, players_of, random_index, reveal_to_of, u64_of,
+    unsupported, value_of, wrong_family,
 };
 use crate::choice::definition_errors;
 use crate::choice::{
@@ -149,6 +149,10 @@ pub trait FlowHost: ContinuousHost {
     fn extra_coins(&self, _player: PlayerId) -> usize {
         0
     }
+    /// CR 120.8. The players to whom positive damage was dealt since `mark`.
+    fn damaged_players(&self, _mark: u64) -> Vec<PlayerId> {
+        Vec::new()
+    }
     /// CR 120.8. Distinct permanent recipients of positive damage
     /// actually dealt since this action began, after replacements.
     fn damage_recipients(&self, _mark: u64) -> Option<Vec<ObjectId>> {
@@ -239,7 +243,8 @@ fn dispatch<H: FlowHost>(
                 (controller_bind.as_deref(), previous_bind.as_deref()),
             )
         }
-        Instruction::FollowMove { bind, body, .. } | Instruction::FollowDamage { bind, body } => {
+        Instruction::FollowMove { bind, body, .. }
+        | Instruction::FollowDamage { bind, body, .. } => {
             let (action, rest) = body
                 .split_first()
                 .ok_or_else(|| unsupported("missing action"))?;
@@ -258,6 +263,14 @@ fn dispatch<H: FlowHost>(
             host.execute_nested(choices, ctx, action)?;
             if host.work_exhausted() {
                 return Ok(());
+            }
+            if matches!(instruction, Instruction::FollowDamage { players: true, .. }) {
+                let hit = host.damaged_players(mark);
+                let hit = in_apnap_order(env(host), &hit);
+                let mut scope = ctx.clone();
+                let hit = hit.into_iter().map(Referent::Player).collect();
+                scope.bindings.insert(bind.clone(), hit);
+                return run_body(host, choices, &scope, rest);
             }
             let mut moved = None;
             let objects = if matches!(instruction, Instruction::FollowDamage { .. }) {
@@ -2253,6 +2266,9 @@ fn remember<H: FlowHost>(
         RememberSource::Value(v) => Remembered::Value(value_of(host, ctx, v)?),
         RememberSource::Objects(sel) => Remembered::Objects(sorted_objects(host, ctx, sel)?),
     };
+    // A number for each player has a key of its own.
+    let own = crate::interp::key_of_player(ctx, key).filter(|_| into == MemoryStore::Memory);
+    let key = own.as_deref().unwrap_or(key);
     host.remember(ctx.source, key, into, value)
         .map_err(Interrupt::Error)
 }

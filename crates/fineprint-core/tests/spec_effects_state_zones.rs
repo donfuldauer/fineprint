@@ -178,6 +178,7 @@ fn manifest_kinds() -> [(Instruction, &'static str, bool); 2] {
         ),
         (
             Instruction::Cloak {
+                player: None,
                 shuffled: false,
                 tapped: false,
                 objects: x(),

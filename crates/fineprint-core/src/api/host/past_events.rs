@@ -18,9 +18,13 @@ pub(super) const FIRST_THIS_TURN: &str = "firstThisTurn";
 /// The start of the memory key for a completed dungeon, before its name.
 const COMPLETED: &str = "controller.completedDungeon.";
 
+/// The start of the memory key for the spells with one name that the player cast this game.
+const CAST_NAMED: &str = "controller.spellsCastThisGame.";
+
 /// What is counted for each player, with the memory key. One that doesn't end in `ThisTurn` counts
 /// over the whole match.
-const DEEDS: [(EventKind, &str); 4] = [
+const DEEDS: [(EventKind, &str); 5] = [
+    (EventKind::TurnedFaceUp, "controller.turnedFaceUpThisTurn"),
     (EventKind::Cast, "controller.spellsCastThisGame"),
     (EventKind::Cycled, "controller.cyclesThisTurn"),
     (EventKind::Explore, "controller.exploresThisTurn"),
@@ -36,7 +40,7 @@ fn truth(b: bool) -> EventField {
 
 impl World {
     /// Whether a card of the match has one of `keys` in an ability.
-    fn asks_for(&self, keys: &[&str]) -> bool {
+    pub(super) fn asks_for(&self, keys: &[&str]) -> bool {
         let quoted: Vec<String> = keys.iter().map(|key| format!("\"{key}\"")).collect();
         self.uses_text(&quoted.iter().map(String::as_str).collect::<Vec<_>>())
     }
@@ -44,6 +48,10 @@ impl World {
     /// CR 608.2i. The turn ends: keep the attacks of its players for their next turn.
     pub(super) fn end_chronicle_turn(&mut self) {
         self.play.chronicle.begin_turn();
+        if self.asks_for(&["LIFE_AT_TURN_START"]) {
+            let life = self.game.players().map(|p| (p.id(), p.life())).collect();
+            self.play.chronicle.life = life;
+        }
         if !self.asks_for(&["attackedLastTurn", "ATTACKED_LAST_TURN"]) {
             return;
         }
@@ -100,6 +108,20 @@ impl World {
                     .attacks_now
                     .insert((id, by, (p, indirect)));
             }
+        }
+    }
+
+    /// CR 119. The life total of `player` as this turn began. During the first turn it is the
+    /// starting life total.
+    pub(super) fn life_at_turn_start(&self, player: PlayerId) -> Option<i64> {
+        let kept = self.play.chronicle.life.get(&player).copied();
+        kept.or_else(|| InterpEnv::condition_fact(self, player, "controller.startingLife"))
+    }
+
+    /// CR 702.110b. `source` exploited `victim`.
+    pub(super) fn record_exploit(&mut self, source: ObjectId, victim: ObjectId) {
+        if self.asks_for(&["EXPLOITED_BY"]) {
+            self.play.chronicle.exploited.insert((source, victim));
         }
     }
 
@@ -290,9 +312,17 @@ impl World {
     /// CR 608.2i. Counts what the players did in `events`, for the memory keys that ask for it.
     pub(super) fn count_deeds(&mut self, events: &[TriggerEvent]) {
         for event in events {
-            let Some(player) = event.subject_player else {
+            // CR 116.2b, 708.7. A permanent is turned face up by its controller.
+            let by = event.subject_player.or_else(|| {
+                let turned = event.kinds.contains(&EventKind::TurnedFaceUp);
+                self.live_controller(event.subject_post.filter(|_| turned)?)
+            });
+            let Some(player) = by else {
                 continue;
             };
+            if event.kinds.contains(&EventKind::Cast) && self.uses_fact_prefix(CAST_NAMED) {
+                self.count_cast_name(player, event.subject_post);
+            }
             for (kind, key) in DEEDS {
                 let counts = event.kinds.contains(&kind)
                     && (kind != EventKind::Activated
@@ -307,6 +337,21 @@ impl World {
                     let n = all.entry((player, key.to_owned())).or_default();
                     *n = n.saturating_add(1);
                 }
+            }
+        }
+    }
+
+    /// CR 201.2, 601.2i. Counts the spell for the keys that name one of its names.
+    fn count_cast_name(&mut self, player: PlayerId, spell: Option<ObjectId>) {
+        let Some(view) = spell.and_then(|id| InterpEnv::object(self, id)) else {
+            return;
+        };
+        for name in view.characteristics.names {
+            let key = format!("{CAST_NAMED}{name}");
+            if self.uses_turn_fact(&key) {
+                let n = self.play.chronicle.deeds_ever.entry((player, key));
+                let n = n.or_default();
+                *n = n.saturating_add(1);
             }
         }
     }
@@ -330,7 +375,8 @@ impl World {
 
     /// The number that [`World::count_deeds`] or [`World::record_dungeon`] keeps under `key`.
     pub(super) fn deed_count(&self, player: PlayerId, key: &str) -> Option<i64> {
-        if !key.starts_with(COMPLETED) && DEEDS.iter().all(|(_, known)| *known != key) {
+        let named = key.starts_with(COMPLETED) || key.starts_with(CAST_NAMED);
+        if !named && DEEDS.iter().all(|(_, known)| *known != key) {
             return None;
         }
         let record = &self.play.chronicle;
@@ -503,6 +549,9 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         }
         "duringStep" => !matches!(value, FilterValue::Name(name) if step_named(name).is_some()),
         "duringUntapStep" => !truth(value) || matcher.kind != K::Untapped,
+        "ownEffect" => !truth(value) || matcher.kind != K::Shuffled,
+        "unpaidUpkeep" => value != &FilterValue::Bool(true) || matcher.kind != K::Sacrificed,
+        "championedWith" => matcher.kind != K::Exiled,
         "paid" => value != &FilterValue::Bool(true) || matcher.kind != K::LifeLost,
         "gained" => value != &FilterValue::Bool(true) || matcher.kind != K::ControlChanged,
         "declaringAttack" => !truth(value) || matcher.kind != K::Tapped,

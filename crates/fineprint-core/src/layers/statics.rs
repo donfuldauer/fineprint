@@ -344,6 +344,33 @@ fn settled_players(sel: &ObjectSelectorAST) -> bool {
     crate::interp::counted_players(sel).is_some_and(test)
 }
 
+/// Whether a test of the controller of an object reads nothing but what [`settled_players`] allows.
+fn of_players(test: &PredicateAST) -> bool {
+    settled_players(&ObjectSelectorAST::Filter(
+        fineprint_dsl::expr::SelectorFilter {
+            zones: None,
+            predicate: Some(Box::new(PredicateAST::And(vec![
+                PredicateAST::IsPlayer,
+                test.clone(),
+            ]))),
+            count: None,
+            ordering: None,
+        },
+    ))
+}
+
+/// Whether the selector tests the controllers of its objects, which counts what they control.
+fn asks_for_controller(sel: &ObjectSelectorAST) -> bool {
+    fn asks(p: &PredicateAST) -> bool {
+        match p {
+            PredicateAST::And(ps) | PredicateAST::Or(ps) => ps.iter().any(asks),
+            PredicateAST::Not(p) => asks(p),
+            p => matches!(p, PredicateAST::ControllerMatches { .. }),
+        }
+    }
+    matches!(sel, ObjectSelectorAST::Filter(f) if f.predicate.as_deref().is_some_and(asks))
+}
+
 fn supported(p: &PredicateAST) -> bool {
     use PredicateAST as P;
     match p {
@@ -387,6 +414,7 @@ fn supported(p: &PredicateAST) -> bool {
             true
         }
         P::Not(inner) => supported(inner),
+        P::ControllerMatches { matches } => of_players(matches),
         // CR 301.5, 303.4. The other side of the attachment is read from the evaluated board.
         P::AttachedTo { to: other } | P::HasAttached { selector: other } => match other.as_ref() {
             ObjectSelectorAST::Ref(r) => matches!(
@@ -1003,6 +1031,7 @@ impl InterpEnv for StaticEnv<'_> {
                 .board
                 .starting
                 .map(|facts| facts.unspent_mana(player, kind.as_deref())),
+            PlayerStat::CommandCasts => self.condition_fact(player, "controller.commandCasts"),
             _ => None,
         }
     }
@@ -1051,6 +1080,7 @@ impl InterpEnv for StaticEnv<'_> {
             | "controller.dungeonsCompleted"
             | "controller.diceRolledThisTurn"
             | "controller.energyLostThisTurn"
+            | "controller.venuesVisitedThisTurn"
             | "game.playersLost" => {
                 return self.board.starting?.noted_fact(player, key);
             }
@@ -1472,6 +1502,7 @@ fn expression(
                     | "controller.unlockedDoors"
                     | "controller.diceRolledThisTurn"
                     | "controller.energyLostThisTurn"
+                    | "controller.venuesVisitedThisTurn"
                     | "game.playersLost"
                     | "game.minCreatures"
                     | "opponent.minCreatures"
@@ -3165,6 +3196,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | "controller.unlockedDoors"
                 | "controller.diceRolledThisTurn"
                 | "controller.energyLostThisTurn"
+                | "controller.venuesVisitedThisTurn"
                 | "game.playersLost"
                 | "game.minCreatures"
                 | "opponent.minCreatures"
@@ -4512,13 +4544,15 @@ fn group_parts<'a>(
                 {
                     return Err(unsupported("STATIC NO_ABILITIES before layer 7"));
                 }
-                if asks_for_ability_kind(&resolved)
+                if (asks_for_ability_kind(&resolved) || asks_for_controller(&resolved))
                     && !matches!(
                         c.layer,
                         Layer::L6 | Layer::L7a | Layer::L7b | Layer::L7c | Layer::L7d
                     )
                 {
-                    return Err(unsupported("STATIC HAS_ABILITY before layer 6"));
+                    return Err(unsupported(
+                        "STATIC HAS_ABILITY or CONTROLLER_MATCHES before layer 6",
+                    ));
                 }
                 if how.text_pass == Some(true) && &resolved != sel {
                     return Err(unsupported("text-dependent STATIC layer 3 selector"));

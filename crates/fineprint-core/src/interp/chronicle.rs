@@ -47,13 +47,17 @@ pub struct Chronicle {
     pub(crate) dice: BTreeMap<PlayerId, i64>,
     /// CR 701.26. The permanents that became tapped this turn.
     pub(crate) tapped: BTreeSet<ObjectId>,
+    /// CR 702.110. This turn's creatures with exploit, with the creatures that they exploited.
+    pub(crate) exploited: BTreeSet<(ObjectId, ObjectId)>,
+    /// The life total of each player as the last turn ended.
+    pub(crate) life: BTreeMap<PlayerId, i64>,
     /// How often each player did what a memory key counts, in this turn.
     pub(crate) deeds: BTreeMap<(PlayerId, String), i64>,
     /// The same for the whole match.
     pub(crate) deeds_ever: BTreeMap<(PlayerId, String), i64>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped } keep { looks, searches, steps, venues, led, dice, deeds, deeds_ever });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, exploited } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -75,6 +79,7 @@ impl Chronicle {
         self.led.clear();
         self.dice.clear();
         self.tapped.clear();
+        self.exploited.clear();
         self.deeds.clear();
     }
 
@@ -167,6 +172,14 @@ impl CanonicalEncode for Chronicle {
         if !self.tapped.is_empty() {
             out.extend_from_slice(b"TAPPED");
             self.tapped.encode_canonical(out);
+        }
+        if !self.exploited.is_empty() {
+            out.extend_from_slice(b"EXPLOITED");
+            self.exploited.encode_canonical(out);
+        }
+        if !self.life.is_empty() {
+            out.extend_from_slice(b"LIFE");
+            self.life.encode_canonical(out);
         }
         if !self.deeds.is_empty() {
             out.extend_from_slice(b"DEEDS");

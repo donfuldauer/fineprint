@@ -394,7 +394,11 @@ impl InterpEnv for Host {
             PlayerStat::HandSize => len(ZoneId::Hand(player)),
             PlayerStat::LibrarySize => len(ZoneId::Library(player)),
             PlayerStat::GraveyardSize => len(ZoneId::Graveyard(player)),
-            PlayerStat::Speed | PlayerStat::Counters(_) | PlayerStat::UnspentMana(_) => 0,
+            PlayerStat::Speed
+            | PlayerStat::Counters(_)
+            | PlayerStat::UnspentMana(_)
+            | PlayerStat::CommandCasts
+            | PlayerStat::LifeAtTurnStart => 0,
         })
     }
     fn devotion(&self, _player: PlayerId, _colors: &[String]) -> i64 {

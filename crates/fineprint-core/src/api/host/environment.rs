@@ -278,10 +278,15 @@ impl InterpEnv for World {
             )),
             _ if key.starts_with("controller.attackedWith.") => self.attack_fact(player, key),
             "controller.spellsCastThisGame"
+            | "controller.turnedFaceUpThisTurn"
             | "controller.cyclesThisTurn"
             | "controller.exploresThisTurn"
             | "controller.loyaltyActivationsThisTurn" => self.deed_count(player, key),
-            _ if key.starts_with("controller.completedDungeon.") => self.deed_count(player, key),
+            _ if key.starts_with("controller.completedDungeon.")
+                || key.starts_with("controller.spellsCastThisGame.") =>
+            {
+                self.deed_count(player, key)
+            }
             "turn.attackers"
             | "combat.attackers"
             | "controller.declaredAttackers"
@@ -573,6 +578,12 @@ impl InterpEnv for World {
         if let PlayerStat::UnspentMana(kind) = stat {
             return Some(self.unspent_mana(p, kind.as_deref()));
         }
+        if *stat == PlayerStat::CommandCasts {
+            return Some(self.leader_cast_count(p));
+        }
+        if *stat == PlayerStat::LifeAtTurnStart {
+            return self.life_at_turn_start(p);
+        }
         if let Some(info) = self.play.last_players.get(&p) {
             match stat {
                 PlayerStat::HandSize => return i64::try_from(info.hand).ok(),
@@ -767,6 +778,17 @@ impl InterpEnv for World {
         self.permanents.get(id).is_some_and(|p| {
             p.controlled_continuously_since_start_of(self.game.turn().turn_number())
         })
+    }
+    fn controlled_since_turn(&self, id: ObjectId, turn: u64) -> bool {
+        let permanent = self.permanents.get(id);
+        permanent.is_some_and(|p| p.controlled_continuously_since_start_of(turn))
+    }
+    fn battle_protector(&self, battle: ObjectId) -> Option<PlayerId> {
+        crate::sba::SbaEnvironment::battle_protector(&self.sba_env, battle)
+    }
+    fn banded_with(&self, attacker: ObjectId) -> Vec<ObjectId> {
+        let band = crate::combat::BlockState::attacking_band(self, attacker);
+        band.into_iter().filter(|id| *id != attacker).collect()
     }
     fn entered_turn(&self, id: ObjectId) -> Option<u64> {
         self.permanents.get(id).map(|p| p.entered_turn())

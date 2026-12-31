@@ -182,6 +182,8 @@ impl Fixing<'_> {
             | PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player }
+            | PredicateAST::ProtectedBy { player }
+            | PredicateAST::DrawnThisTurn { player }
             | PredicateAST::AttackedLastTurn { defender: player }
             | PredicateAST::AttackedThisTurn {
                 defender: player, ..
@@ -192,7 +194,9 @@ impl Fixing<'_> {
             PredicateAST::BlockPairThisTurn {
                 with: Some(with), ..
             } => self.predicate(with),
-            PredicateAST::Targets { matches } => self.predicate(matches),
+            PredicateAST::Targets { matches } | PredicateAST::ControllerMatches { matches } => {
+                self.predicate(matches);
+            }
             PredicateAST::CastFromZone {
                 player: Some(player),
                 ..
@@ -200,6 +204,8 @@ impl Fixing<'_> {
             PredicateAST::SameAs { reference }
             | PredicateAST::CouldBeTargetOf { reference }
             | PredicateAST::CouldBeEnchantedBy { reference }
+            | PredicateAST::BandedWith { reference }
+            | PredicateAST::ExploitedBy { reference }
             | PredicateAST::CrewedThisTurn { reference } => self.reference(reference),
             PredicateAST::Shares {
                 with: reference, ..

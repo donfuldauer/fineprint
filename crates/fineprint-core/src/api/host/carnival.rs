@@ -236,6 +236,7 @@ impl World {
         if visited > 0 && self.uses_turn_fact("controller.venuesVisitedThisTurn") {
             let n = self.play.chronicle.venues.entry(p).or_default();
             *n = n.saturating_add(visited);
+            self.refresh_counts()?;
         }
         // One roll, however many venues it visits.
         if let Some(roll) = events.first_mut() {

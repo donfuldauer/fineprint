@@ -85,7 +85,11 @@ fn dispatch<H: DesignationHost>(
                 None => 1,
             };
             for p in players {
-                increase_speed(host, p, amount);
+                if amount < 0 {
+                    super::speed::reduce_speed(host, p, amount.saturating_neg());
+                } else {
+                    increase_speed(host, p, amount);
+                }
             }
             Ok(())
         }

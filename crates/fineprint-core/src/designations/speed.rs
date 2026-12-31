@@ -40,6 +40,24 @@ pub fn increase_speed<H: DesignationHost>(
     changed
 }
 
+/// Takes `amount` off the speed of `player`, but never brings it below 1 (CR 702.179). A player
+/// without a speed keeps none.
+pub(crate) fn reduce_speed<H: DesignationHost>(host: &mut H, player: PlayerId, amount: i64) {
+    if let Some(from) = host.speed(player)
+        && from > 1
+        && amount > 0
+    {
+        let to = from.saturating_sub(amount).max(1);
+        host.set_speed(player, Some(to));
+        host.record(DesignationChange::SpeedChanged {
+            player,
+            from: Some(from),
+            to,
+        });
+    }
+    sync_speed_registration(host, player);
+}
+
 /// Keeps the sourceless speed registration in step with the speed (CR 702.179d: the inherent
 /// ability exists while a player has 1 or more speed): registered iff speed >= 1.
 pub fn sync_speed_registration<H: DesignationHost>(host: &mut H, player: PlayerId) {

@@ -591,6 +591,89 @@ fn block_pair(
     Ok(false)
 }
 
+/// The number of the turn that `player` or their team began last, the current one included.
+fn latest_turn_of(env: &dyn InterpEnv, player: PlayerId) -> Option<u64> {
+    use crate::events::{GameEvent, Outcome};
+    let batches = env.event_log()?.batches().iter().rev();
+    batches
+        .flat_map(|batch| batch.events.iter().rev())
+        .find_map(|record| match (record.instance.event(), &record.outcome) {
+            (GameEvent::TurnBegins { player: whose }, Outcome::TurnBegan { turn })
+                if !env.opponents(*whose, player) =>
+            {
+                Some(*turn)
+            }
+            _ => None,
+        })
+}
+
+/// CR 121.1. The player who drew this turn the card that is the object `id`, or that was cast as it.
+fn drawn_by(env: &dyn InterpEnv, id: ObjectId) -> Option<PlayerId> {
+    use crate::events::{GameEvent, Outcome};
+    let turn = env.turn_number();
+    let mut id = id;
+    let batches = env.event_log()?.batches().iter().rev();
+    for record in batches
+        .take_while(|batch| batch.turn == turn)
+        .flat_map(|batch| batch.events.iter().rev())
+    {
+        let Outcome::ZoneChange(moved) = record.outcome else {
+            continue;
+        };
+        if moved.new != id {
+            continue;
+        }
+        if let GameEvent::Draw { player } = record.instance.event() {
+            return Some(*player);
+        }
+        if moved.to != crate::zones::ZoneId::Stack {
+            return None;
+        }
+        id = moved.old;
+    }
+    None
+}
+
+/// The key under which a number is kept for the player bound to the variable at the end of `key`,
+/// as in `paid.$payer`. `None` for a key that doesn't end in a variable for one player.
+pub(crate) fn key_of_player(ctx: &EvalContext, key: &str) -> Option<String> {
+    let (start, _) = key.rsplit_once(".$")?;
+    if start.ends_with(".received") || start == "resolution.number" {
+        return None;
+    }
+    match ctx.bindings.get(&key[start.len() + 1..])?.as_slice() {
+        [Referent::Player(p)] => Some(format!("{start}.player.{}", p.get())),
+        _ => None,
+    }
+}
+
+/// CR 702.5a. Whether the keyword lets the Aura enchant only objects of the card type `kind`.
+fn enchants(k: &fineprint_dsl::ability::KeywordInstanceAST, kind: &str) -> bool {
+    fn asks(p: &PredicateAST, kind: &str) -> bool {
+        match p {
+            PredicateAST::And(all) => all.iter().any(|p| asks(p, kind)),
+            PredicateAST::Or(any) => any.iter().all(|p| asks(p, kind)),
+            PredicateAST::IsCreature => kind == "Creature",
+            PredicateAST::IsLand => kind == "Land",
+            PredicateAST::HasCardType {
+                value: fineprint_dsl::expr::WordRef::Name(name),
+            } => name == kind,
+            _ => false,
+        }
+    }
+    if !k.keyword.eq_ignore_ascii_case("ENCHANT") {
+        return false;
+    }
+    let k = crate::keywords::normalized(k);
+    k.params
+        .as_ref()
+        .and_then(|p| p.get("object"))
+        .is_some_and(|object| {
+            matches!(serde_json::from_value(object.clone()), Ok(ObjectSelectorAST::Filter(f))
+            if f.predicate.as_deref().is_some_and(|p| asks(p, kind)))
+        })
+}
+
 /// The designation of an object without a name.
 pub(crate) const NAMELESS: &str = "NAMELESS";
 
@@ -883,6 +966,75 @@ fn eval_pred(
                 .any(|r| matches!(r, Referent::Object(aura) if env.could_enchant(aura, candidate)))
         }
         PredicateAST::ControlledSinceTurnBegan => obj(&|s| env.controlled_since_turn_began(s.id)),
+        // CR 302.6. The turn that is now, or the last one that the player began before it.
+        PredicateAST::ControlledSinceYourTurnBegan => {
+            let turn = latest_turn_of(env, ctx.controller);
+            obj(&|s| turn.is_some_and(|turn| env.controlled_since_turn(s.id, turn)))
+        }
+        // CR 310.9.
+        PredicateAST::ProtectedBy { player } => {
+            let who = players_of(env, ctx, player)?;
+            obj(&|s| {
+                s.zone == Zone::Battlefield
+                    && s.characteristics.card_types.contains("Battle")
+                    && env.battle_protector(s.id).is_some_and(|p| who.contains(&p))
+            })
+        }
+        PredicateAST::ControllerMatches { matches } => match subject {
+            Subject::Object(s) => match s.controller {
+                Some(p) => eval_predicate_player(env, ctx, matches, p)?,
+                None => false,
+            },
+            Subject::Player(_) => false,
+        },
+        PredicateAST::HasMost { value } => {
+            let Subject::Player(player) = subject else {
+                return Ok(false);
+            };
+            let number = |p: PlayerId| {
+                let mut own = ctx.clone();
+                let tested = vec![Referent::Player(p)];
+                own.bindings
+                    .insert(super::resolve::AFFECTED_PLAYER.into(), tested);
+                eval_value(env, &own, value)
+            };
+            let most = number(player)?;
+            for other in env.players() {
+                if other != player && number(other)? >= most {
+                    return Ok(false);
+                }
+            }
+            true
+        }
+        // CR 702.5a.
+        PredicateAST::Enchants { value } => {
+            let kind = resolve_word(env, ctx, value)?;
+            obj(&|s| {
+                let mut abilities = s.characteristics.abilities.iter();
+                abilities.any(|a| matches!(a, AbilityAST::Keyword(k) if enchants(k, &kind)))
+            })
+        }
+        // CR 702.22c.
+        PredicateAST::BandedWith { reference } => {
+            let Subject::Object(s) = subject else {
+                return Ok(false);
+            };
+            let band = env.banded_with(s.id);
+            information_sources(env, ctx, reference)?
+                .iter()
+                .any(|r| matches!(r, Referent::Object(id) if band.contains(id)))
+        }
+        // CR 702.110b.
+        PredicateAST::ExploitedBy { reference } => match (subject, env.chronicle()) {
+            (Subject::Object(s), Some(record)) => information_sources(env, ctx, reference)?
+                .iter()
+                .any(|r| matches!(r, Referent::Object(id) if record.exploited.contains(&(*id, s.id)))),
+            _ => false,
+        },
+        PredicateAST::DrawnThisTurn { player } => {
+            let who = players_of(env, ctx, player)?;
+            obj(&|s| drawn_by(env, s.id).is_some_and(|p| who.contains(&p)))
+        }
         // CR 601.2a, 400.7d.
         PredicateAST::CastFromZone { zone, player } => match subject {
             Subject::Object(s) => match env.spell_origin(s.id) {
@@ -1241,9 +1393,13 @@ pub fn eval_value(
             })))
         }
         ValueExpressionAST::PlayerAttr { reference, attr } => {
-            let players: Vec<PlayerId> = resolve_reference(env, ctx, reference)?
-                .items
-                .into_iter()
+            let named = resolve_reference(env, ctx, reference)?;
+            // CR 800.4h. A number of the past is known of a player who has left, too.
+            let gone = named.ignored.into_iter().filter_map(|i| match i {
+                super::Ignored::Gone(r) if *attr == PlayerAttr::LifeAtTurnStart => Some(r),
+                _ => None,
+            });
+            let players: Vec<PlayerId> = (named.items.into_iter().chain(gone))
                 .filter_map(|r| match r {
                     Referent::Player(p) => Some(p),
                     Referent::Object(_) => None,
@@ -1255,6 +1411,8 @@ pub fn eval_value(
                 PlayerAttr::HandSize => PlayerStat::HandSize,
                 PlayerAttr::LibrarySize => PlayerStat::LibrarySize,
                 PlayerAttr::GraveyardSize => PlayerStat::GraveyardSize,
+                PlayerAttr::CommandCasts => PlayerStat::CommandCasts,
+                PlayerAttr::LifeAtTurnStart => PlayerStat::LifeAtTurnStart,
                 PlayerAttr::Counters(kind) => PlayerStat::Counters(kind.clone()),
                 PlayerAttr::UnspentMana(kind) => PlayerStat::UnspentMana(kind.clone()),
                 PlayerAttr::Devotion(words) => {
@@ -1378,6 +1536,14 @@ pub fn eval_value(
             Ok(distinct(*attr, &views))
         }
         ValueExpressionAST::History(q) => eval_history(env, ctx, q),
+        ValueExpressionAST::Memory(key) if key_of_player(ctx, key).is_some() => {
+            let own = key_of_player(ctx, key).unwrap_or_default();
+            let memory = ctx.source.and_then(|id| env.memory(id));
+            Ok(match memory.and_then(|m| m.choice(&own)) {
+                Some(ChoiceValue::Number(n)) => *n,
+                _ => 0,
+            })
+        }
         // The ability has its own controller, even after the permanent
         // changes hands or leaves play. Read the current turn at each check.
         ValueExpressionAST::Memory(key) if key == "intensity" => {
@@ -1733,10 +1899,12 @@ pub fn eval_value(
                     | "controller.attackedWithLeader"
                     | "turn.blockersDeclared"
                     | "controller.spellsCastThisGame"
+                    | "controller.turnedFaceUpThisTurn"
                     | "controller.cyclesThisTurn"
                     | "controller.exploresThisTurn"
                     | "controller.loyaltyActivationsThisTurn"
             ) || key.starts_with("controller.attackedWith.")
+                || key.starts_with("controller.spellsCastThisGame.")
                 || key.starts_with("controller.completedDungeon.") =>
         {
             env.condition_fact(ctx.controller, key)

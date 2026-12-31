@@ -1390,6 +1390,7 @@ fn cloak_and_prohibited_and_empty() {
     let card = h.card(2, ZoneKind::Graveyard, &["Creature"], 0);
     let cid = h.card_of(card);
     let ins = Instruction::Cloak {
+        player: None,
         shuffled: false,
         tapped: false,
         objects: objs(),

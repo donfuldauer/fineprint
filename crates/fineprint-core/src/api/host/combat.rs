@@ -62,7 +62,7 @@ pub(super) struct Combat {
     /// types ([`World::leave_combat_by_type`]). Never encoded or hashed: every decision follows a
     /// check, so there it equals the types that the permanent has.
     attacked_types: BTreeMap<ObjectId, (bool, bool)>,
-    bands: Vec<BTreeSet<ObjectId>>,
+    pub(super) bands: Vec<BTreeSet<ObjectId>>,
     first: Option<DamageStart>,
     pub(super) rules: RuleSet,
     triggers: Vec<TriggerEvent>,

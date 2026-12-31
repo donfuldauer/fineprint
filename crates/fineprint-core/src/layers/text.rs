@@ -261,6 +261,11 @@ pub fn resolve_predicate_words(
             most_common: *most_common,
             with_any: Box::new(resolve_selector_words(with_any, stream)?),
         },
+        PredicateAST::ControllerMatches { matches } => PredicateAST::ControllerMatches {
+            matches: Box::new(resolve_predicate_words(matches, stream)?),
+        },
+        PredicateAST::HasMost { value: v } => PredicateAST::HasMost { value: value(v)? },
+        PredicateAST::Enchants { value: w } => PredicateAST::Enchants { value: word(w)? },
         PredicateAST::Targets { matches } => PredicateAST::Targets {
             matches: Box::new(resolve_predicate_words(matches, stream)?),
         },

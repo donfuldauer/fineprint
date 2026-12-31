@@ -644,7 +644,9 @@ impl Reads<'_> {
     fn predicate(&self, p: &PredicateAST) -> bool {
         match p {
             PredicateAST::And(all) | PredicateAST::Or(all) => all.iter().any(|p| self.predicate(p)),
-            PredicateAST::Not(p) => self.predicate(p),
+            PredicateAST::Not(p) | PredicateAST::ControllerMatches { matches: p } => {
+                self.predicate(p)
+            }
             PredicateAST::IsCreature
             | PredicateAST::IsLand
             | PredicateAST::IsPermanent
@@ -689,6 +691,13 @@ impl Reads<'_> {
             | PredicateAST::AttackedThisTurn { .. }
             | PredicateAST::CouldBeEnchantedBy { .. }
             | PredicateAST::ControlledSinceTurnBegan
+            | PredicateAST::ControlledSinceYourTurnBegan
+            | PredicateAST::ProtectedBy { .. }
+            | PredicateAST::HasMost { .. }
+            | PredicateAST::Enchants { .. }
+            | PredicateAST::BandedWith { .. }
+            | PredicateAST::ExploitedBy { .. }
+            | PredicateAST::DrawnThisTurn { .. }
             | PredicateAST::EnteredSinceYourLastTurn
             | PredicateAST::CastFromZone { .. }
             | PredicateAST::CouldBeTargetOf { .. }
@@ -761,7 +770,9 @@ impl Reads<'_> {
                         // Counters put on a player are no growth, so only its name can match.
                         PlayerAttr::Counters(kind) => self.kind(kind),
                         // Mana is no part of the growth that a loop is measured by.
-                        PlayerAttr::UnspentMana(_) => true,
+                        PlayerAttr::UnspentMana(_)
+                        | PlayerAttr::CommandCasts
+                        | PlayerAttr::LifeAtTurnStart => true,
                         PlayerAttr::Speed
                         | PlayerAttr::HandSize
                         | PlayerAttr::LibrarySize
