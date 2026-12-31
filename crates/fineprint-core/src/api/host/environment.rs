@@ -97,6 +97,9 @@ impl World {
         if self.play.attacked.contains(&view.id) {
             view.designations.insert(ATTACKED_THIS_TURN.into());
         }
+        for key in self.play.chronicle.designations(view.id, view.controller) {
+            view.designations.insert(key.into());
+        }
         for (role, ids) in &self.play.combat_declarations {
             if ids.contains(&view.id) {
                 view.designations.insert(role.clone());
@@ -275,6 +278,7 @@ impl InterpEnv for World {
                     .is_some(),
             )),
             "controller.commandCasts" => Some(self.leader_cast_count(player)),
+            "controller.landsPlayed" => Some(self.play.lands.get(&player).copied().unwrap_or(0)),
             "controller.crimeThisTurn" => Some(i64::from(self.play.crimes.contains(&player))),
             "controller.completedDungeon" => Some(i64::from(
                 self.game
@@ -584,6 +588,17 @@ impl InterpEnv for World {
                 _ => None,
             })
             .fold(0, i64::saturating_add)
+    }
+    fn chronicle(&self) -> Option<&crate::interp::Chronicle> {
+        Some(&self.play.chronicle)
+    }
+    fn controlled_since_turn_began(&self, id: ObjectId) -> bool {
+        self.permanents.get(id).is_some_and(|p| {
+            p.controlled_continuously_since_start_of(self.game.turn().turn_number())
+        })
+    }
+    fn goaded(&self, id: ObjectId) -> bool {
+        self.permanents.get(id).is_some() && self.goaded_by_anybody(id)
     }
     fn block_pairs_this_turn(&self) -> &[(ObjectView, ObjectView)] {
         &self.play.block_pairs

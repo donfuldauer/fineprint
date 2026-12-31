@@ -722,6 +722,9 @@ pub enum Instruction {
         objects: ObjectSelectorAST,
         /// "… unless its controller pays …" (non-empty when present).
         unless: Option<Vec<CostAST>>,
+        /// Key under which the permanents whose abilities this counters are remembered; only with
+        /// `abilities`.
+        remember_sources: Option<String>,
     },
 
     // --- Counters and tokens ---

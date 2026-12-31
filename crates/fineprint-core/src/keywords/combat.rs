@@ -364,6 +364,7 @@ fn event(
         bind,
         batch,
         batch_by: None,
+        or_kinds: None,
     })
 }
 

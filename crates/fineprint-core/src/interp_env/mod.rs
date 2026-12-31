@@ -342,7 +342,8 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
         // word that nothing matches.
         if matches!(key, "chosenType" | "chosenColor" | "chosenName") {
             use crate::memory::ChoiceValue as Stored;
-            return Some(match self.memories.get(id).and_then(|m| m.choice(key)) {
+            // CR 608.2h. A source that has left keeps the word it had.
+            return Some(match self.memory(id).and_then(|m| m.choice(key)) {
                 Some(
                     Stored::Color(word)
                     | Stored::CreatureType(word)

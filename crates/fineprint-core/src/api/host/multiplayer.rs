@@ -271,6 +271,7 @@ impl World {
             }
         }
         let mut left = Vec::new();
+        let mut losers = Vec::new();
         let mut unattached = Vec::new();
         for &p in &seats {
             if !self.has_lost(p) || !self.play.departed.insert(p) {
@@ -278,6 +279,7 @@ impl World {
             }
             if !self.play.drawn.contains(&p) {
                 self.publish_loss(p);
+                losers.push(p);
             }
             let active = self.game.turn().active_player().unwrap_or(p);
             let at = seats.iter().position(|&x| x == active).unwrap_or_default();
@@ -369,6 +371,11 @@ impl World {
             .map(|&(id, _)| left_the_game(id))
             // CR 603.10c, 701.3d.
             .chain(unattached.iter().map(crate::triggers::unattached_event))
+            // CR 603.10f, 104.3a. Conceding is a loss too.
+            .chain(losers.into_iter().map(|p| {
+                let kind = fineprint_dsl::ability::EventKind::PlayerLost;
+                crate::triggers::TriggerEvent::new(vec![kind]).with_player(p)
+            }))
             .collect();
         if !events.is_empty() && !self.play.suppress_triggers {
             self.observe(&before, &events)?;

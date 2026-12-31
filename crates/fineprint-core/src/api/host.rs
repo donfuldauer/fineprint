@@ -64,6 +64,7 @@ mod melding;
 mod multiplayer;
 mod opening;
 mod outside;
+mod past_events;
 pub(crate) use layouts::room_base;
 pub(crate) use undefined_x_limits::check_chosen_x;
 #[path = "../turn/control_host.rs"]
@@ -234,6 +235,9 @@ impl crate::layers::statics::StaticFacts for World {
     }
     fn declared_attacker(&self, id: ObjectId) -> bool {
         self.play.attacked.contains(&id)
+    }
+    fn chronicle(&self) -> &crate::interp::Chronicle {
+        &self.play.chronicle
     }
     fn sacrifices(&self) -> &[crate::interp::ObjectView] {
         &self.play.sacrificed
@@ -1567,6 +1571,7 @@ impl TurnHost for World {
         }
         self.play.track_previous_casts =
             !self.play.previous_casts.is_empty() && self.uses_turn_fact("turn.lastMaxSpells");
+        self.end_chronicle_turn();
         self.play.attack_history.clear();
         self.play.block_pairs.clear();
         self.play.combat_power.clear();
@@ -2174,6 +2179,8 @@ mod transformed_tests;
 
 #[cfg(test)]
 mod back_face_entry_tests;
+#[cfg(test)]
+mod feat_12_tests;
 #[cfg(test)]
 mod feat_1_tests;
 #[cfg(test)]

@@ -935,6 +935,7 @@ fn counter(unless: Option<Vec<CostAST>>) -> Instruction {
         generic_unless: None,
         objects: objs(),
         unless,
+        remember_sources: None,
     }
 }
 

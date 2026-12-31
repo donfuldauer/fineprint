@@ -448,6 +448,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             generic_unless: None,
             objects: sel(rng),
             unless: maybe(rng, gen_costs),
+            remember_sources: None,
         },
         22 => {
             let divided = flag(rng);

@@ -7165,6 +7165,8 @@ impl World {
             Err(e) => return Ok(Err(e)),
         };
         if !batch.is_empty() {
+            let tapping = (*action == CostAction::Tap).then_some((payer, false));
+            let tap_actor = std::mem::replace(&mut self.play.hooks.tap_actor, tapping);
             if let Some(ctx) = choices {
                 let cycled = self.begin_cycled_discard(action, objects);
                 let actor = matches!(
@@ -7178,12 +7180,17 @@ impl World {
                     crate::effects::EffectHost::emit(self, ctx, EventBatch::from_events(batch));
                 self.play.hooks.counter_cost = cost;
                 self.play.hooks.counter_actor = previous;
+                self.play.hooks.tap_actor = tap_actor;
                 result?;
                 if let Some(card) = cycled {
                     self.end_cycled_discard(card)?;
                 }
-            } else if self.execute(batch).is_err() {
-                return Ok(Err(PayError::Unpayable));
+            } else {
+                let result = self.execute(batch);
+                self.play.hooks.tap_actor = tap_actor;
+                if result.is_err() {
+                    return Ok(Err(PayError::Unpayable));
+                }
             }
         }
         Ok(Ok(ManaActivation::default()))

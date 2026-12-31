@@ -607,6 +607,7 @@ impl Reads<'_> {
             | ReferenceAST::Controller
             | ReferenceAST::Owner
             | ReferenceAST::ActivePlayer
+            | ReferenceAST::DesignatedPlayer { kind: _ }
             | ReferenceAST::DefendingPlayer
             | ReferenceAST::Enchanted
             | ReferenceAST::Equipped
@@ -666,6 +667,10 @@ impl Reads<'_> {
             PredicateAST::DamageThisTurn { .. }
             | PredicateAST::PutIntoZoneThisTurn { .. }
             | PredicateAST::BlockPairThisTurn { .. }
+            | PredicateAST::CrewedThisTurn { .. }
+            | PredicateAST::CountersPutThisTurn { .. }
+            | PredicateAST::AttackedLastTurn { .. }
+            | PredicateAST::ControlledSinceTurnBegan
             | PredicateAST::CastFromZone { .. }
             | PredicateAST::WasCast => true,
             PredicateAST::HasCounter { kind, compare } => {

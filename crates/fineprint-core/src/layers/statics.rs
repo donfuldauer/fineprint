@@ -38,6 +38,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 /// A position without that metadata cannot invent a starting total.
 pub(crate) trait StaticFacts {
     fn sacrifices(&self) -> &[ObjectView];
+    fn chronicle(&self) -> &crate::interp::Chronicle;
     /// The spells cast this turn, as they were cast.
     fn spells_cast(&self) -> &[(PlayerId, ObjectView)];
     fn turn_events(&self) -> &crate::events::EventLog;
@@ -151,9 +152,23 @@ fn supported(p: &PredicateAST) -> bool {
     match p {
         P::And(ps) | P::Or(ps) => ps.iter().all(supported),
         P::HasDesignation { kind } if matches!(kind.as_str(), "HAS_COUNTERS" | "LEADER" | "STICKERED") => true,
-        P::HasDesignation { kind } => {
-            matches!(kind.as_str(), "EQUIPPED" | "ENCHANTED" | "MODIFIED")
-        }
+        P::HasDesignation { kind } => matches!(
+            kind.as_str(),
+            "EQUIPPED"
+                | "ENCHANTED"
+                | "MODIFIED"
+                | "attackedLastTurn"
+                | "dealtDamage"
+                | "dealtCombatDamage"
+        ),
+        P::CrewedThisTurn { reference } => *reference == ReferenceAST::SelfRef,
+        P::CountersPutThisTurn { by, .. } => matches!(
+            by,
+            None | Some(
+                PlayerSelectorAST::Players(_)
+                    | PlayerSelectorAST::Ref(ReferenceAST::Controller | ReferenceAST::EachOpponent)
+            )
+        ),
         P::SameAs {
             reference: ReferenceAST::Linked { link_id },
         } => link_id == "PAIRED",
@@ -458,6 +473,11 @@ fn populate(board: &Board<'_>, subject: &mut ObjectView) {
         .and_then(|memories| memories.get(id))
         .and_then(|m| m.spell_history())
         .is_some();
+    if let Some(facts) = board.starting {
+        for key in facts.chronicle().designations(id, subject.controller) {
+            subject.designations.insert(key.into());
+        }
+    }
     if let Some(p) = board.permanents.get(id) {
         // CR 701.37b, 701.64b, 702.112b. These designations do not depend
         // on retaining the counters that accompanied them.
@@ -662,6 +682,9 @@ impl InterpEnv for StaticEnv<'_> {
     }
     fn permanents_entered_this_turn(&self) -> &[ObjectView] {
         self.board.entered
+    }
+    fn chronicle(&self) -> Option<&crate::interp::Chronicle> {
+        self.board.starting.map(|facts| facts.chronicle())
     }
     fn event_log(&self) -> Option<&crate::events::EventLog> {
         self.board.starting.map(|facts| facts.turn_events())
@@ -2199,7 +2222,14 @@ fn gate_selector(sel: &ObjectSelectorAST) -> bool {
             PredicateAST::Not(inner) => before_grants(inner),
             PredicateAST::HasKeyword { .. } => false,
             PredicateAST::WasCast => true,
-            PredicateAST::HasDesignation { kind } if kind == "attackedThisTurn" => true,
+            PredicateAST::HasDesignation { kind }
+                if matches!(
+                    kind.as_str(),
+                    "attackedThisTurn" | "attackedLastTurn" | "dealtDamage" | "dealtCombatDamage"
+                ) =>
+            {
+                true
+            }
             PredicateAST::SameAs {
                 reference:
                     ReferenceAST::Equipped | ReferenceAST::Enchanted | ReferenceAST::AttachedTo,
@@ -2329,6 +2359,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | HistoryQuery::PermanentsSacrificedThisTurn { .. }
                 | HistoryQuery::PermanentsEnteredThisTurn { .. }
                 | HistoryQuery::CardsDrawnThisTurn { .. }
+                | HistoryQuery::ScriedOrSurveilledThisTurn { .. }
                 // What left the battlefield is frozen, and no layer changes a card in a graveyard.
                 | HistoryQuery::ZoneChangesThisTurn {
                     from: Some(Zone::Battlefield),

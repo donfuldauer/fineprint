@@ -510,6 +510,10 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::AttackingLuminary { .. }
         | PredicateAST::DamageThisTurn { .. }
         | PredicateAST::BlockPairThisTurn { .. }
+        | PredicateAST::CrewedThisTurn { .. }
+        | PredicateAST::CountersPutThisTurn { .. }
+        | PredicateAST::AttackedLastTurn { .. }
+        | PredicateAST::ControlledSinceTurnBegan
         | PredicateAST::CastFromZone { .. }
         | PredicateAST::ZonePosition { .. }
         | PredicateAST::Shares { .. }

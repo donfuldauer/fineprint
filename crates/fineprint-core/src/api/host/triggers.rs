@@ -63,6 +63,13 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                 );
                 continue;
             }
+            EventField::Players(players) => {
+                ctx.bindings.insert(
+                    k.clone(),
+                    players.iter().copied().map(Referent::Player).collect(),
+                );
+                continue;
+            }
             EventField::Player(p) => {
                 if k == STEP_PLAYER || k == BATCH_PLAYER {
                     ctx.that_player = Some(*p);
@@ -662,6 +669,12 @@ impl TriggerEnv for Views<'_> {
         interp::resolve_players(w, &matcher_context(w, r), &selector)
             .is_ok_and(|s| s.items.contains(&p))
     }
+    fn former_host(&self, source: ObjectId) -> Option<ObjectId> {
+        match self.at(StateView::PreEvent).attached_to(source) {
+            Some(Referent::Object(host)) => Some(host),
+            _ => None,
+        }
+    }
     fn damaged_by_this_turn(&self, view: StateView, source: ObjectId, object: ObjectId) -> bool {
         self.at(view).source_damaged_this_turn(source, object)
     }
@@ -685,6 +698,11 @@ impl TriggerEnv for Views<'_> {
                         interp::eval_predicate_object(w, &ctx, pred, &o) == Ok(true)
                     })
                 });
+            }
+            Some(EventField::Players(players)) => {
+                return players
+                    .iter()
+                    .any(|p| interp::eval_predicate_player(w, &ctx, pred, *p) == Ok(true));
             }
             // Missing fields cannot witness a match against the source.
             None | Some(EventField::Value(_)) => return false,
@@ -1214,6 +1232,7 @@ impl World {
                     EventField::Value(FilterValue::Bool(spell)),
                 );
             }
+            self.first_target(target, &mut event);
             if track {
                 let first = self
                     .play
@@ -1625,6 +1644,7 @@ impl World {
                                     objects.iter().copied().all(visible)
                                 }
                                 EventField::Player(p) => inside(*p),
+                                EventField::Players(players) => players.iter().copied().all(inside),
                                 EventField::Value(_) => true,
                             }));
                 if !in_range || interruption.is_some() {
@@ -2010,6 +2030,7 @@ impl World {
         for (id, p) in transfers {
             self.grant_suspend_haste(id, p)?;
         }
+        self.record_dealt_damage(self.play.cursor);
         if refresh {
             self.rebuild_statics()?;
         } else if !attached.is_empty() {
@@ -2018,6 +2039,7 @@ impl World {
             self.refresh_counts()?;
         }
         self.check_ascend()?;
+        let mut counters_recorded = false;
         let mut draw_totals = BTreeMap::new();
         let mut first_creation = BTreeMap::new();
         let mut gained = std::collections::BTreeSet::new();
@@ -2194,6 +2216,7 @@ impl World {
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
                 self.mark_cycled(e);
+                self.note_who_tapped(e);
                 if e.kinds.contains(&EventKind::Discarded)
                     && let Some(actor) = before.play.hooks.discard_actor
                 {
@@ -2363,6 +2386,7 @@ impl World {
                             .insert("byPlayer".into(), EventField::Player(actor));
                     }
                 }
+                counters_recorded |= self.record_counters(e);
                 if (put || e.kinds.contains(&EventKind::CountersRemoved))
                     && let Some(id) = e.subject_post
                     && let Some(EventField::Value(FilterValue::Name(kind))) = e.fields.get("kind")
@@ -2401,6 +2425,9 @@ impl World {
                 {
                     self.play.died.push(o);
                 }
+            }
+            if std::mem::take(&mut counters_recorded) {
+                self.refresh_counts()?;
             }
             // CR 122.1c, 122.1d, 122.1h. These counters work however they were put on.
             for (id, kind) in placed {

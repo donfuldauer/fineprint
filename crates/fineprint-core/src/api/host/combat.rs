@@ -147,6 +147,8 @@ impl World {
             "turn.attackers",
             "controller.declaredAttackers",
             "controller.attackedOpponents",
+            "attackedLastTurn",
+            "ATTACKED_LAST_TURN",
         ]
         .iter()
         .any(|key| self.uses_turn_fact(key));
@@ -2712,8 +2714,11 @@ fn lock_combat_cost(
 
 impl AttackState for World {
     fn tap_creature(&mut self, id: ObjectId) -> Result<(), PayError> {
-        self.execute_one(GameEvent::Tap { object: id })
-            .map_err(|e| PayError::Illegal(format!("tap: {e}")))
+        let attacker = self.live_controller(id).map(|p| (p, true));
+        let previous = std::mem::replace(&mut self.play.hooks.tap_actor, attacker);
+        let result = self.execute_one(GameEvent::Tap { object: id });
+        self.play.hooks.tap_actor = previous;
+        result.map_err(|e| PayError::Illegal(format!("tap: {e}")))
     }
 
     fn offer_optional_cost(

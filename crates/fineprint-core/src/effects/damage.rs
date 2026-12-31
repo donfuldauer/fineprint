@@ -1285,6 +1285,7 @@ fn counter_spell<H: EffectHost>(
         abilities,
         destination,
         generic_unless,
+        remember_sources: _,
     } = instruction
     else {
         return Err(wrong_family("counter", instruction.name()));

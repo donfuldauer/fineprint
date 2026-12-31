@@ -44,6 +44,8 @@ pub(super) struct Hooks {
     // The actor currently putting or removing counters. A recipient
     // can belong to anyone. Never retained across choices.
     pub(super) counter_actor: Option<PlayerId>,
+    /// Who taps permanents now to pay a cost or, with `true`, to declare attackers.
+    pub(super) tap_actor: Option<(PlayerId, bool)>,
     /// The counters being put now pay a cost, so no effect puts them (CR 614.16).
     pub(super) counter_cost: bool,
     // CR 701.9. Only a DISCARD instruction supplies a causal actor.
@@ -104,7 +106,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
+crate::rename::rename_ids!(Hooks { storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
 
 pub(super) use crate::interp::moved_key;
 
@@ -117,6 +119,7 @@ impl Hooks {
         out.current = None;
         out.entering = None;
         out.counter_actor = None;
+        out.tap_actor = None;
         out.counter_cost = false;
         out.discard_actor = None;
         out.paid_attributes = None;
@@ -666,7 +669,27 @@ impl World {
             | Regenerate { .. }
             | Destroy { .. }
             | Sacrifice { .. }
-            | CounterSpell { .. } => effects::execute_damage_instruction(self, choices, ctx, i)?,
+            | CounterSpell {
+                remember_sources: None,
+                ..
+            } => effects::execute_damage_instruction(self, choices, ctx, i)?,
+            // CR 608.2c, 701.6a. "Destroy that permanent": the source of what it countered.
+            CounterSpell {
+                remember_sources: Some(key),
+                ..
+            } => {
+                let before = self.ability_sources();
+                effects::execute_damage_instruction(self, choices, ctx, i)?;
+                let sources = self.countered_sources(&before);
+                effects::FlowHost::remember(
+                    self,
+                    ctx.source,
+                    key,
+                    fineprint_dsl::effect::MemoryStore::Memory,
+                    effects::Remembered::Objects(sources),
+                )
+                .map_err(Interrupt::Error)?;
+            }
             CreateEmblem { player, abilities } => {
                 let recipients = effects::players_of(self, ctx, player)?;
                 self.give_emblems(&recipients, abilities)?;

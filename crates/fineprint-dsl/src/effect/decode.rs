@@ -503,6 +503,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             generic_unless: opt(o, "genericUnless")?,
             objects: req(o, "objects")?,
             unless: opt_costs(o, "unless")?,
+            remember_sources: opt_string(o, "rememberSources")?,
         },
         // Counters and tokens
         "PUT_COUNTERS" => I::PutCounters {

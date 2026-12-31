@@ -175,6 +175,13 @@ fn resolve_slots(
                 }
             }
         }
+        ReferenceAST::DesignatedPlayer { kind } => {
+            let holds = |p: &PlayerId| super::expr::holds_designation(env, *p, kind);
+            match env.players().into_iter().find(holds) {
+                Some(p) => push_player(env, &mut out, p),
+                None => unresolved(&mut out),
+            }
+        }
         ReferenceAST::ActivePlayer => match env.active_player() {
             Some(p) => push_player(env, &mut out, p),
             None => unresolved(&mut out),

@@ -527,6 +527,9 @@ impl StateHost for World {
         Ok(onto)
     }
     fn note_keyword_action(&mut self, action: KeywordAction) -> Result<(), ChoiceError> {
+        if let KeywordAction::Mutated { object } = action {
+            self.record_mutation(object);
+        }
         let event = match action {
             // CR 702.140d: observe the resulting creature after the merge.
             KeywordAction::Mutated { object } => TriggerEvent::new(vec![EventKind::Mutated])
@@ -537,6 +540,12 @@ impl StateHost for World {
                 .with_object(Some(object), Some(object)),
             KeywordAction::Explored { object, controller } => {
                 TriggerEvent::new(vec![EventKind::Explore])
+                    .with_player(controller)
+                    .with_object(Some(object), Some(object))
+            }
+            // CR 701.50f. Also if the permanent has left.
+            KeywordAction::Connived { object, controller } => {
+                TriggerEvent::new(vec![EventKind::Connived])
                     .with_player(controller)
                     .with_object(Some(object), Some(object))
             }
