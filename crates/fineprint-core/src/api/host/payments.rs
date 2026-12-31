@@ -4910,6 +4910,13 @@ impl World {
                     PlayerSelectorAST::Ref(ReferenceAST::Controller | ReferenceAST::EachOpponent),
                 amount: ValueExpressionAST::Literal(1..),
             } => true,
+            // CR 502.3. It only arranges the return in the next untap step.
+            Instruction::NativeEffect(call) => {
+                call.id == "native.zone.return_in_untap_step"
+                    && call.version == 1
+                    && call.params.len() == 1
+                    && call.params.get("objects") == Some(&serde_json::json!({"ref":"SELF"}))
+            }
             // A roll or flip with nothing of its own after it.
             Instruction::RandomTrial { body, .. } => body.is_empty(),
             // CR 603.7a. Nothing is chosen as the ability is created, so it needs no announcement.

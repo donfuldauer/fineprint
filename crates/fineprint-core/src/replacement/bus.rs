@@ -1258,18 +1258,21 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         found
     }
 
-    /// CR 614.5, 616.1: whether the chooser of `event` declines the optional live ability
+    /// CR 614.5, 616.1: whether the chooser of `event`, or the player the ability asks, declines the optional live ability
     /// `chosen`. `false` for an effect that isn't optional.
     fn declines(&mut self, chosen: EffectId, event: &GameEvent) -> Result<bool, BusInterrupt> {
-        let Some((source, description)) = self
+        let Some((source, description, asks)) = self
             .registry
             .redirects
             .get(&chosen)
-            .and_then(|r| Some((r.source, r.optional.clone()?)))
+            .and_then(|r| Some((r.source, r.optional.clone()?, r.asks)))
         else {
             return Ok(false);
         };
-        let chooser = self.chooser(event)?;
+        let chooser = match asks {
+            Some(player) => player,
+            None => self.chooser(event)?,
+        };
         let answer = self.ask_yes_no(chooser, "CR 616.1", Some(source), description)?;
         Ok(answer != ChoiceResponse::Yes)
     }

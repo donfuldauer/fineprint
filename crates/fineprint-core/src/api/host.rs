@@ -243,6 +243,10 @@ impl crate::layers::statics::StaticFacts for World {
     fn unspent_mana(&self, player: PlayerId, kind: Option<&str>) -> i64 {
         World::unspent_mana(self, player, kind)
     }
+    fn greatest_noted(&self, source: ObjectId, key: &str) -> i64 {
+        let noted = self.play.used_turn.get(&(source, key.to_owned()));
+        i64::from(noted.copied().unwrap_or_default())
+    }
     fn noted_fact(&self, player: PlayerId, key: &str) -> Option<i64> {
         match key {
             "controller.boons" => Some(self.play.hooks.flow.delayed.boons(player)),
@@ -2620,6 +2624,8 @@ mod feat_67_tests;
 mod feat_68_tests;
 #[cfg(test)]
 mod feat_6_tests;
+#[cfg(test)]
+mod feat_71_tests;
 #[cfg(test)]
 mod feat_7_tests;
 #[cfg(test)]

@@ -718,7 +718,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/rules.rs", "night_banned" | "counters_locked" | "note_locked_counters") => {
             kind == "Prohibition"
         }
-        ("api/host/rules.rs", "exile_found_cards") => kind == "ZoneRule",
+        ("api/host/rules.rs", "exile_found_cards" | "note_exiled") => kind == "ZoneRule",
         ("api/host/damage_rules.rs", "holds_damage" | "firm_recipients") => kind == "DamageRule",
         ("api/host/entry_ban.rs", "without_banned_exiles") => kind == "Prohibition",
         // Only refuses definitions.

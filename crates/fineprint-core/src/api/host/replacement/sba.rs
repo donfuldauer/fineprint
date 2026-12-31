@@ -200,6 +200,7 @@ impl PassReplacements for LiveRedirects<'_> {
                 Redirect {
                     source: rule.source,
                     optional: (rule.ability.optional == Some(true)).then_some(ability),
+                    asks: None,
                     reoffer: rule.ability.overrides_614_5 == Some(true),
                 },
             );

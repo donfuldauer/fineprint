@@ -283,7 +283,13 @@ impl Names {
                     // Conjuring is also printed on cards that the card data doesn't flag.
                     let conjures = matches!(
                         params["kind"].as_str(),
-                        Some("CONJURE" | "CONJURE_FROM_BOOK" | "CONJURE_RANDOM" | "DUPLICATE")
+                        Some(
+                            "CONJURE"
+                                | "CONJURE_FROM_BOOK"
+                                | "CONJURE_RANDOM"
+                                | "DUPLICATE"
+                                | "DUPLICATE_OUTSIDE"
+                        )
                     );
                     if !record.digital_only && (!conjures || params.get("thenEdit").is_some()) {
                         return None;
@@ -309,7 +315,7 @@ impl Names {
                             params["variants"] = json!(self.2.get(&record.card_def_id)?);
                             "specialize"
                         }
-                        "DUPLICATE" => "conjure",
+                        "DUPLICATE" | "DUPLICATE_OUTSIDE" => "conjure",
                         "CONJURE" => {
                             let name = params.as_object_mut()?.remove("name")?;
                             let id = match name.as_str()? {

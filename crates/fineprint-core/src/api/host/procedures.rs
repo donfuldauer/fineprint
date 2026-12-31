@@ -297,6 +297,10 @@ impl World {
         let (false, Some(guesser)) = (left.is_empty(), guesser) else {
             return Ok(());
         };
+        // Read later like the high bidder: `{"ref":"REMEMBERED","key":"chosenPlayer"}`.
+        self.memories
+            .get_mut_or_default(source)
+            .set_choice("chosenPlayer", Stored::Player(guesser));
         let secret = Self::ask_number(choices, (you, source), &left, true)?;
         // Which numbers are left is known to everyone, and any number can be guessed.
         let every: Vec<u32> = (*min..=*max).collect();

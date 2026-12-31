@@ -247,6 +247,7 @@ impl ParsedAbility {
                     | "native.action.time_travel"
                     | "native.action.heal"
                     | "native.turn.extra_phase"
+                    | "native.turn.restart_game"
                     | "native.turn.extra_step"
                     | "native.turn.extra_turn"
                     | "native.turn.skip"
@@ -281,6 +282,7 @@ impl ParsedAbility {
                     | "native.choice.numbers"
                     | "native.attach.return_auras"
                     | "native.choice.bid"
+                    | "native.choice.each"
                     | "native.choice.guess"
                     | "native.choice.offer"
                     | "native.combat.exchange_blocks"
@@ -334,7 +336,7 @@ impl ParsedAbility {
             || (self
             .required_native
             .iter()
-            .all(|id| matches!(id.as_str(), "native.mana.add" | "native.digital"))
+            .all(|id| matches!(id.as_str(), "native.mana.add" | "native.digital" | "native.zone.return_in_untap_step"))
             && self.ast.iter().all(|node| match node {
                 // CR 605.1a. A disqualifying cost, effect or target means
                 // production resolves like the same instruction on a spell.

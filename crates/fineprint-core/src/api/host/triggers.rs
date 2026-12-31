@@ -2280,6 +2280,7 @@ impl World {
         let mut refresh = false;
         let mut attached = Vec::new();
         let mut digital_entries = Vec::new();
+        let mut exiled = Vec::new();
         for batch in self.events.log().batches_since(self.play.cursor as u64) {
             for event in &batch.events {
                 // Snapshot evaluated subtypes before lethal damage removes the source.
@@ -2324,6 +2325,9 @@ impl World {
                     }
                     if m.from == ZoneId::Battlefield && m.to.kind() == ZoneKind::Graveyard {
                         self.play.grave_count = self.play.grave_count.saturating_add(1);
+                    }
+                    if m.to == ZoneId::Exile && m.from != ZoneId::Exile {
+                        exiled.push(m.new);
                     }
                     if m.old != m.new {
                         if self.format.digital_extensions.enabled {
@@ -2442,6 +2446,7 @@ impl World {
             self.grant_suspend_haste(id, p)?;
         }
         self.record_dealt_damage(self.play.cursor);
+        self.note_exiled(&exiled)?;
         if refresh {
             self.rebuild_statics()?;
         } else if !attached.is_empty() {

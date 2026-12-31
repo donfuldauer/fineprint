@@ -886,6 +886,45 @@ const LIVE_NUMBERS: [&str; 3] = [
 /// (CR 603.7c, CR 400.7). Capture naming: the first one under `name`, the k-th (k >= 1) under
 /// `name#k`, players after objects and by ascending id (DECISIONS "#63 FP-061 - Delayed-trigger
 /// capture naming" and "#407").
+/// CR 603.7c, 608.2h. A word chosen for the source is, in a delayed trigger, what it is as the
+/// trigger is created: the source can leave, or get another choice, before the event.
+fn fix_chosen_words<H: ContinuousHost>(
+    host: &H,
+    source: ObjectId,
+    ability: TriggeredAbilityAST,
+) -> TriggeredAbilityAST {
+    use serde_json::Value;
+    fn fix(node: &mut Value, word: &dyn Fn(&str) -> Option<String>) -> bool {
+        match node {
+            Value::Object(fields) => {
+                let key = fields.get("textToken").and_then(Value::as_str);
+                if let Some(now) = key.filter(|_| fields.len() == 1).and_then(word) {
+                    *node = serde_json::json!({"name": now});
+                    return true;
+                }
+                let parts = fields.values_mut();
+                parts.fold(false, |fixed, part| fix(part, word) | fixed)
+            }
+            Value::Array(parts) => {
+                let parts = parts.iter_mut();
+                parts.fold(false, |fixed, part| fix(part, word) | fixed)
+            }
+            _ => false,
+        }
+    }
+    let word = |key: &str| {
+        let chosen = key.starts_with("chosen");
+        chosen.then(|| env(host).text_token_value(source, key))?
+    };
+    let Ok(mut node) = serde_json::to_value(&ability) else {
+        return ability;
+    };
+    if !fix(&mut node, &word) {
+        return ability;
+    }
+    serde_json::from_value(node).unwrap_or(ability)
+}
+
 fn create_delayed<H: ContinuousHost>(
     host: &mut H,
     ctx: &EvalContext,
@@ -969,7 +1008,7 @@ fn create_delayed<H: ContinuousHost>(
             EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true)),
         );
     }
-    let mut ability = delayed_ability(trigger, effect, targets);
+    let mut ability = fix_chosen_words(host, source, delayed_ability(trigger, effect, targets));
     // CR 603.7c, 608.2h. A number of this resolution is what it is now, also if the trigger
     // resolves much later. Without such a number the trigger keeps its recorded form.
     if let Ok(text) = serde_json::to_string(&ability)

@@ -51,21 +51,22 @@ pub(in crate::api::host) fn own_mana_fault(rule: &RuleModification) -> Option<St
     if rule.kind != RuleKind::ManaRule {
         return None;
     }
+    let own = rule.params.keys().filter(|key| *key != "players").count();
     let sound = match param("action")?.as_str()? {
         TAP_FOR_MANA => {
-            rule.params.len() == 2
+            own == 2
                 && param("objects").is_some_and(|raw| {
                     serde_json::from_value::<ObjectSelectorAST>(raw.clone()).is_ok()
                 })
         }
-        PAY_WITH_LIFE => rule.params.len() == 2 && param("mana").and_then(color_of).is_some(),
-        LOST_COSTS_LIFE => rule.params.len() == 1,
+        PAY_WITH_LIFE => own == 2 && param("mana").and_then(color_of).is_some(),
+        LOST_COSTS_LIFE => own == 1,
         _ => return None,
     };
     (!sound || rule.cost.is_some()).then(|| {
         format!(
             "MANA_RULE {TAP_FOR_MANA} needs objects, {PAY_WITH_LIFE} needs mana with one color, \
-             {LOST_COSTS_LIFE} needs nothing, and none has more"
+             {LOST_COSTS_LIFE} needs nothing, and none has more but players"
         )
     })
 }

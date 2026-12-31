@@ -1945,13 +1945,14 @@ impl World {
                 .with_source(id)
                 .with_description(rule.base.ability_id.clone());
             registry.add(effect).map_err(|e| failure(e.to_string()))?;
-            // CR 616.1. "You may prevent": the player who would be damaged can decline.
+            // CR 615.1. "You may prevent": the controller of the ability can decline.
             if rule.optional == Some(true) {
                 registry.redirects.insert(
                     key,
                     crate::replacement::Redirect {
                         source: id,
                         optional: Some(rule.base.ability_id.clone()),
+                        asks: Some(ctx.controller),
                         reoffer: false,
                     },
                 );

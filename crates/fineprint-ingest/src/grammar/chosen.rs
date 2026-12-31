@@ -252,12 +252,20 @@ pub(super) fn link(lines: &mut [ParsedAbility]) -> Vec<usize> {
             }
         }
     }
-    let kinds: Vec<_> = lines
+    let mut kinds: Vec<_> = lines
         .iter()
         .filter_map(choice_of)
         .filter(|(store, _)| *store == TYPE)
         .map(|(_, kind)| kind)
         .collect();
+    // A noted creature type is kept like a chosen one.
+    let notes = |line: &ParsedAbility| {
+        let id = "native.choice.note_type";
+        line.required_native.iter().any(|native| native == id)
+    };
+    if kinds.is_empty() && lines.iter().any(notes) {
+        kinds.push(ChoiceKind::CreatureType);
+    }
     // A choice of two types keeps the second under a key of its own.
     let two = Some(fineprint_dsl::expr::ValueExpressionAST::Literal(2));
     let second = lines.iter().flat_map(|line| &line.ast).any(|a| {

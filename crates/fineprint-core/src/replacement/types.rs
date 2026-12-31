@@ -898,11 +898,13 @@ pub(crate) struct Redirect {
     pub(crate) source: ObjectId,
     /// The question of an optional ability, which its chooser may decline.
     pub(crate) optional: Option<String>,
+    /// Who decides about an optional ability, if that isn't the chooser of the event.
+    pub(crate) asks: Option<PlayerId>,
     /// CR 903.9b: a declined offer is made again once the destination has changed.
     pub(crate) reoffer: bool,
 }
 
-crate::rename::rename_ids!(Redirect { source } keep { optional, reoffer });
+crate::rename::rename_ids!(Redirect { source } keep { optional, asks, reoffer });
 
 impl ReplacementRegistry {
     /// An empty registry.

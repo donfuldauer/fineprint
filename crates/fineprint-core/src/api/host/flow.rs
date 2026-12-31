@@ -1289,7 +1289,8 @@ impl FlowHost for World {
             let noted = &mut self.play.used_turn;
             let noted = noted.entry((source, key.to_owned())).or_default();
             *noted = n.max(*noted);
-            return Ok(());
+            // A size can be such a number.
+            return self.refresh_counts().map_err(unasked);
         }
         let mut entries = Vec::new();
         // CR 113.7a, 607.2a. A source that has left still has what it noted before.

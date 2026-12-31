@@ -1068,6 +1068,12 @@ pub(super) fn check_paid_references(
         {
             kicked.extend_from_slice(costs);
         }
+        // CR 702.119a. Emerge has the sacrifice of one creature.
+        if let fineprint_dsl::ability::AbilityAST::Keyword(k) = item
+            && k.keyword == "EMERGE"
+        {
+            kicked.push(json!({"cost":"SACRIFICE","count":{"LITERAL":1}}));
+        }
         if !matches!(item, fineprint_dsl::ability::AbilityAST::Static(_)) {
             continue;
         }

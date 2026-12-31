@@ -239,9 +239,27 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
             && param("linkId")
                 .and_then(Value::as_str)
                 .is_some_and(|link| !link.is_empty())
+            && param("permission").is_none_or(|name| {
+                let name = name.as_str().filter(|name| name.starts_with("PLAY"));
+                name.is_some_and(|name| super::play::grant_mode_fault(name).is_none())
+            })
+            && rule.cost.is_none()
+            && rule.params.len() == 3 + usize::from(param("permission").is_some());
+        let why = "EXILE_FOUND_CARDS: a ZONE_RULE with players, linkId and perhaps a permission";
+        return (!sound).then(|| why.into());
+    }
+    if param("action").is_some_and(|a| a == super::rules::NOTE_EXILED) {
+        let key = param("key").and_then(Value::as_str);
+        let sound = rule.kind == RuleKind::ZoneRule
+            && param("players").is_some()
+            && key.is_some_and(|key| {
+                key.strip_prefix(crate::interp::GREATEST_THIS_TURN)
+                    .is_some_and(|name| !name.is_empty())
+            })
             && rule.cost.is_none()
             && rule.params.len() == 3;
-        return (!sound).then(|| "EXILE_FOUND_CARDS: a ZONE_RULE with players and linkId".into());
+        return (!sound)
+            .then(|| "NOTE_EXILED: a ZONE_RULE with players and a turn.greatest key".into());
     }
     if param("action").is_some_and(|a| a == "CONTROL_SEARCHES") {
         let sound = rule.kind == RuleKind::ZoneRule
@@ -451,13 +469,15 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
                 .then(|| "ATTACK_AS_THOUGH TAPPING: it needs attackers, and nothing else".into())
         }
         RuleKind::DamageAssignment => {
-            const KNOWN: [&str; 10] = [
+            const KNOWN: [&str; 12] = [
                 "AS_POSITIVE",
                 "AS_UNBLOCKED",
                 "BANDING",
                 "BANDS_WITH_OTHER",
                 "BY_DEFENDER",
                 "MAY_AS_UNBLOCKED",
+                "MAY_DIVIDE_AMONG_DEFENDERS",
+                "MAY_TO_CREATURE",
                 "NONE",
                 "TOUGHNESS",
                 "TRAMPLE",

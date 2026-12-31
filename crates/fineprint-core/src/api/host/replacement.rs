@@ -427,7 +427,7 @@ fn replacing_rule(
         _ => return None,
     };
     let event = match action {
-        "ENTER_WITH_COUNTERS" => EventKind::Enters,
+        "ENTER_WITH_COUNTERS" | "ENTER_UNDER_YOUR_CONTROL" => EventKind::Enters,
         "COUNTERS_PUT" => EventKind::CountersPut,
         "TOKEN_CREATED" => EventKind::TokenCreated,
         "PLAYER_LOST" => EventKind::PlayerLost,
@@ -970,8 +970,8 @@ pub(super) fn has_limited_uses(a: &ReplacementAbilityAST) -> bool {
     a.shield.is_some()
 }
 
-/// CR 615.1, 616.1. Whether the optional rule `a` only prevents damage: the player who would be
-/// dealt it (or who controls the permanent) can decline.
+/// CR 615.1, 616.1. Whether the optional rule `a` only prevents damage: the controller of the
+/// ability can decline.
 pub(super) fn may_prevent(a: &ReplacementAbilityAST) -> bool {
     matches!(
         a.replace_with.as_slice(),

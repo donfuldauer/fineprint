@@ -55,6 +55,10 @@ pub(crate) trait StaticFacts {
     fn noted_fact(&self, _player: PlayerId, _key: &str) -> Option<i64> {
         None
     }
+    /// The greatest number that `source` noted under `key` this turn (`turn.greatest.<name>`).
+    fn greatest_noted(&self, _source: ObjectId, _key: &str) -> i64 {
+        0
+    }
     /// What the match knows about an object besides its permanent state: `MARKED_DAMAGE`, and
     /// `STARTING_DECK` for a card from the starting deck of its controller or, without one, owner.
     fn marks(&self, _id: ObjectId) -> Vec<&'static str> {
@@ -546,6 +550,17 @@ fn count_predicate(p: &PredicateAST) -> bool {
     }
 }
 
+/// Whether `p` is `supported`, or also asks for a fixed place in a library ("the top card").
+fn placed(p: &PredicateAST) -> bool {
+    match p {
+        PredicateAST::And(ps) => ps.iter().all(placed),
+        PredicateAST::ZonePosition { value, .. } => {
+            matches!(value.as_ref(), ValueExpressionAST::Literal(_))
+        }
+        _ => supported(p),
+    }
+}
+
 fn selector(
     sel: &ObjectSelectorAST,
     zone: Zone,
@@ -561,7 +576,9 @@ fn selector(
             if f.count.is_none()
                 && f.ordering.is_none()
                 && f.zones.as_deref().unwrap_or(&[Zone::Battlefield]) == [zone]
-                && f.predicate.as_deref().is_none_or(supported) => {}
+                && f.predicate
+                    .as_deref()
+                    .is_none_or(|p| supported(p) || zone == Zone::Library && placed(p)) => {}
         _ => return Err(unsupported("STATIC selector")),
     }
     resolve_selector_words(sel, text).map_err(|e| unsupported(format!("STATIC selector: {e}")))
@@ -664,6 +681,13 @@ pub(crate) fn matches(
                 .candidate_view
                 .mana_value(crate::objects::ManaValueContext::OffStack);
             subject.counters = board.world.counters(id);
+            if record.zone.kind() == ZoneKind::Library {
+                let place = board.zones.contents(record.zone);
+                let place = place.iter().position(|&other| other == id);
+                subject.zone_position = place
+                    .and_then(|i| u32::try_from(i).ok())
+                    .unwrap_or(u32::MAX);
+            }
             populate(board, &mut subject);
             if !ctx.candidate_view.characteristics.abilities.is_empty() {
                 subject
@@ -882,6 +906,10 @@ impl StaticEnv<'_> {
 }
 
 impl InterpEnv for StaticEnv<'_> {
+    // Only the greatest numbers noted this turn: `expression` admits no key of an ability.
+    fn activations_this_turn(&self, source: ObjectId, key: &str) -> i64 {
+        (self.board.starting).map_or(0, |facts| facts.greatest_noted(source, key))
+    }
     // CR 107.2. A static ability has no X that anyone chose.
     fn undetermined(&self) -> Option<i64> {
         Some(0)
@@ -1539,6 +1567,7 @@ fn expression(
         },
         V::Memory(key)
             if key.starts_with("stored.")
+                || key.starts_with(crate::interp::GREATEST_THIS_TURN)
                 || matches!(
                     key.as_str(),
                     "controller.partySize"
@@ -5206,16 +5235,19 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification, sel: &ObjectSelector
             Zone::Stack
         }
         // CR 601.3. A card can be cast for these costs from wherever its player may cast it.
-        Some("PROWL" | "FREERUNNING" | "SPECTACLE" | "SURGE" | "BLITZ" | "EMERGE")
-            if stated.is_some_and(|zone| {
-                matches!(
-                    zone,
-                    Zone::Graveyard | Zone::Library | Zone::Exile | Zone::Command
-                )
-            }) =>
+        Some(
+            "PROWL" | "FREERUNNING" | "SPECTACLE" | "SURGE" | "BLITZ" | "EMERGE" | "WEB_SLINGING",
+        ) if stated.is_some_and(|zone| {
+            matches!(
+                zone,
+                Zone::Graveyard | Zone::Library | Zone::Exile | Zone::Command
+            )
+        }) =>
         {
             stated.unwrap_or(Zone::Hand)
         }
+        // CR 702.170. Another rule lets a player plot the top card of their library.
+        Some("PLOT") if stated == Some(Zone::Library) => Zone::Library,
         // CR 702.49a. The activated ability works from the hand.
         Some("NINJUTSU") if stated == Some(Zone::Hand) => Zone::Hand,
         Some("CYCLING" | "MORPH" | "SUSPEND" | "MIRACLE" | "MADNESS") => Zone::Hand,

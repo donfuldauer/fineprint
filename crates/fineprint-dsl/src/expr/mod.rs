@@ -1348,6 +1348,15 @@ impl ReferenceAST {
         }
     }
 
+    /// The object that a relation is about: "its controller" can also be that of the object that a
+    /// test is about.
+    fn related_name(relation: &str, name: &str) -> JResult<()> {
+        if relation == "CONTROLLER_OF" && name == "AFFECTED" {
+            return Ok(());
+        }
+        Self::object_name(name)
+    }
+
     /// Consumes `ref` and the variant's parameter member from `o` (the flat style).
     fn take_from(o: &mut Obj<'_>) -> JResult<Self> {
         let name = str_of(o.req("ref")?, "ref")?;
@@ -1382,7 +1391,7 @@ impl ReferenceAST {
             "CONTROLLER_OF" | "OWNER_OF" | "ATTACK_TARGET_OF" | "DEFENDING_PLAYER_OF" => {
                 let value = o.req("of")?;
                 // Reject nested relations before descending.
-                Self::object_name(str_of(&value["ref"], "ref")?)?;
+                Self::related_name(name, str_of(&value["ref"], "ref")?)?;
                 let of = Box::new(Self::from_json(value)?);
                 match name {
                     "CONTROLLER_OF" => Self::ControllerOf { of },
@@ -1438,7 +1447,7 @@ impl Members for ReferenceAST {
             | ReferenceAST::OwnerOf { of }
             | ReferenceAST::DefendingPlayerOf { of }
             | ReferenceAST::AttackTargetOf { of } => {
-                ser_check(Self::object_name(of.name()))?;
+                ser_check(Self::related_name(self.name(), of.name()))?;
                 m.serialize_entry("of", of)
             }
             ReferenceAST::Chosen { key } | ReferenceAST::Remembered { key } => {

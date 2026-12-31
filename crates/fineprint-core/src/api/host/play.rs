@@ -1573,7 +1573,11 @@ impl World {
         else {
             return None;
         };
-        if a.cost != [CostAST::TapSource] || modes.len() != 5 {
+        let tapped = matches!(
+            a.cost.as_slice(),
+            [CostAST::TapSource] | [CostAST::PayMana { .. }, CostAST::TapSource]
+        );
+        if !tapped || modes.len() != 5 {
             return None;
         }
         // CR 106.6. One benefit for every color.
@@ -1899,6 +1903,13 @@ impl World {
         if (verb, field) == ("revealed", "count") {
             let counted = |c: &&CostAST| matches!(c, CostAST::Grouped { cost, .. } if matches!(cost.as_ref(), CostAST::RevealMany { .. }));
             return (items.iter().filter(counted).count() == 1).then_some((key, bonus));
+        }
+        // CR 107.3a. The payment notes how many were tapped of "up to" that many.
+        if (verb, field) == ("tapped", "count") {
+            let counted = |c: &&CostAST| matches!(c, CostAST::Grouped { group: fineprint_dsl::ability::CostGroup::UpTo, cost } if matches!(cost.as_ref(), CostAST::TapObjects { .. }));
+            if items.iter().any(|c| counted(&c)) {
+                return (items.iter().filter(counted).count() == 1).then_some((key, bonus));
+            }
         }
         let mut paid = items
             .iter()
@@ -4034,7 +4045,11 @@ pub(super) fn follow_up_fault(rule: &fineprint_dsl::ability::RuleModification) -
     let limited = match rule.kind {
         RuleKind::CastPermission => once,
         RuleKind::PlayPermission => {
-            once && rule.params.get("zone").is_some_and(|z| z == "GRAVEYARD")
+            let zones = ["GRAVEYARD", "EXILE", "LIBRARY"];
+            once && rule
+                .params
+                .get("zone")
+                .is_some_and(|z| zones.iter().any(|zone| z == zone))
                 && rule.params.contains_key("objects")
         }
         _ => return None,
@@ -4049,7 +4064,10 @@ pub(super) fn follow_up_fault(rule: &fineprint_dsl::ability::RuleModification) -
     (rule.kind == RuleKind::PlayPermission
         && rule.params.contains_key("onceOnYourTurn")
         && !limited)
-        .then(|| "PLAY_PERMISSION: onceOnYourTurn needs the zone GRAVEYARD and objects".to_owned())
+        .then(|| {
+            "PLAY_PERMISSION: onceOnYourTurn needs objects and the zone GRAVEYARD, EXILE or LIBRARY"
+                .to_owned()
+        })
 }
 
 /// After the colon of an `alsoAs`: the spell has undaunted (CR 702.125a).

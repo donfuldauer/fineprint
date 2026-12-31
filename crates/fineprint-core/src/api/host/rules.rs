@@ -138,6 +138,9 @@ pub(super) const EXTRA_VILLAINOUS_CHOICE: &str = "EXTRA_VILLAINOUS_CHOICE";
 /// The action of a rule by which searching players exile the cards that they find in their library.
 /// Its `linkId` files them under the source of the rule.
 pub(super) const EXILE_FOUND_CARDS: &str = "EXILE_FOUND_CARDS";
+/// The action of a `ZONE_RULE` that notes the greatest mana value of the cards of its `players` that
+/// were put into exile this turn, for its source under `key` (`turn.greatest.<name>`).
+pub(super) const NOTE_EXILED: &str = "NOTE_EXILED";
 /// The value of `causes` for what the triggered abilities of the player themself do.
 pub(super) const OWN_TRIGGERS: &str = "OWN_TRIGGERS";
 /// The action of a rule about lands among the cards exiled by cascade (CR 702.85a).
@@ -506,10 +509,19 @@ impl World {
         else {
             return Ok(false);
         };
-        let body = serde_json::json!([{"op":"FOLLOW_MOVE","bind":"$exiled","body":[
+        let exiled = serde_json::json!({"ref":"BOUND","var":"$exiled"});
+        let mut body = serde_json::json!([{"op":"FOLLOW_MOVE","bind":"$exiled","body":[
             {"op":"MOVE","objects":{"ref":"BOUND","var":"$found"},"toZone":"EXILE"},
-            {"op":"REMEMBER","into":"LINKED","key":link,
-                "objects":{"ref":"BOUND","var":"$exiled"}}]}]);
+            {"op":"REMEMBER","into":"LINKED","key":link,"objects":exiled}]}]);
+        // CR 611.2b. The permission lasts as long as the card is exiled, also without the source.
+        if let Some(permission) = rule.modification.params.get("permission")
+            && let Some(steps) = body[0]["body"].as_array_mut()
+        {
+            steps.push(
+                serde_json::json!({"op":"PLAY_PERMISSION_GRANT","objects":exiled,
+                "duration":{"kind":"PERMANENT"},"who":{"ref":"CONTROLLER"},"alsoAs":permission}),
+            );
+        }
         let body: Vec<Instruction> =
             serde_json::from_value(body).map_err(|e| failure(e.to_string()))?;
         let mut ctx = self.linked_context(rule.controller, source);
@@ -518,6 +530,42 @@ impl World {
         ctx.bindings.insert("$found".into(), found.collect());
         self.perform_replacement(choices, ctx, "rule.found", &body)?;
         Ok(true)
+    }
+
+    /// CR 202.3, 607.2. Notes the mana values of `exiled` for each permanent with a rule that says
+    /// so ([`NOTE_EXILED`]). A face-down card has none.
+    pub(super) fn note_exiled(&mut self, exiled: &[ObjectId]) -> Result<(), Interrupt> {
+        if exiled.is_empty() || !self.asks_for(&[NOTE_EXILED]) {
+            return Ok(());
+        }
+        let mut cards = Vec::new();
+        for &id in exiled {
+            let Some(record) = self.zones.object(id) else {
+                continue;
+            };
+            let markers = self.events.markers();
+            if !markers.is_token(record.card)
+                && !markers.is_copy(record.card)
+                && let Some(view) = InterpEnv::object(self, id)
+            {
+                cards.push((record.owner, view.mana_value));
+            }
+        }
+        let rules = self.live_rules()?;
+        for (owner, n) in cards {
+            let n = u32::try_from(n.max(0)).unwrap_or(u32::MAX);
+            for rule in rules.applying(RuleKind::ZoneRule, owner) {
+                let key = rule.modification.params.get("key").and_then(|k| k.as_str());
+                if rule.action() == Some(NOTE_EXILED)
+                    && let (Some(source), Some(key)) = (rule.source, key)
+                {
+                    let noted = self.play.used_turn.entry((source, key.to_owned()));
+                    let noted = noted.or_default();
+                    *noted = n.max(*noted);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// CR 504.1, 101.3. The draws that a `DRAW_RULE` with the action `OPPONENTS_DRAW_STEP` gives the

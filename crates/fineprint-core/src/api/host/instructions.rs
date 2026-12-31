@@ -3006,8 +3006,12 @@ impl EffectHost for World {
         Ok(())
     }
     fn expire_effect(&mut self, e: EffectId, d: &DurationAST) -> Result<(), ChoiceError> {
-        let hook = self.hook(d)?;
-        if !self.expire_flow_effect(e, &hook)? {
+        let ctx = self.play.hooks.current.as_ref();
+        let ctx =
+            ctx.ok_or_else(|| ChoiceError::Procedure("missing instruction context".into()))?;
+        let event = effects::expiry_hook(self, ctx, d).map_err(super::flow::unasked)?;
+        if !self.expire_flow_effect(e, &event)? {
+            let hook = self.hook(d)?;
             self.play.hooks.shields.push((e, hook));
         }
         Ok(())
