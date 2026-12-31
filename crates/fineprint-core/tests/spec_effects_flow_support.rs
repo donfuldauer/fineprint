@@ -110,6 +110,7 @@ pub fn pay_life(n: i64) -> CostAST {
 pub fn mode(id: &str, effect: Vec<Instruction>) -> InstructionMode {
     InstructionMode {
         id: id.to_owned(),
+        condition: None,
         targets: None,
         effect,
     }
@@ -123,6 +124,7 @@ pub fn choose_mode(
     modes: Vec<InstructionMode>,
 ) -> Instruction {
     Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser,
         min,

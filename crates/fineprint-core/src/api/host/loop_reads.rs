@@ -302,7 +302,12 @@ impl Reads<'_> {
         let upper = word.to_ascii_uppercase();
         if matches!(
             upper.as_str(),
-            "CANT_GAIN_LIFE" | "CANT_LOSE_LIFE" | "LIFELINK" | "LIFE_GAINED" | "LIFE_LOST"
+            "CANT_GAIN_LIFE"
+                | "CANT_LOSE_LIFE"
+                | "DAMAGE_COSTS_NO_LIFE"
+                | "LIFELINK"
+                | "LIFE_GAINED"
+                | "LIFE_LOST"
         ) {
             return false;
         }
@@ -618,6 +623,7 @@ impl Reads<'_> {
             | ReferenceAST::Controller
             | ReferenceAST::Owner
             | ReferenceAST::ActivePlayer
+            | ReferenceAST::LeftOpponent
             | ReferenceAST::DesignatedPlayer { kind: _ }
             | ReferenceAST::DefendingPlayer
             | ReferenceAST::Enchanted

@@ -1318,6 +1318,7 @@ impl World {
         if targets.is_empty() && players.is_empty() {
             return Ok(());
         }
+        self.record_aims(caster, by, &targets);
         let track = self.uses_turn_fact("firstByController");
         // CR 115.1. The object or player that is every target of the spell or ability.
         let all: Vec<ChoiceTarget> = match self.play.proposals.get(&by) {

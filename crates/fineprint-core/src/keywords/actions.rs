@@ -650,6 +650,7 @@ fn create_one(token: TokenSource) -> Instruction {
 /// A `CHOOSE_MODE{chooser, min:1, max:1, modes}` over `(id, effect)` modes.
 fn choose_one(chooser: PlayerSelectorAST, modes: Vec<(&str, Vec<Instruction>)>) -> Instruction {
     Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser,
         min: 1,
@@ -658,6 +659,7 @@ fn choose_one(chooser: PlayerSelectorAST, modes: Vec<(&str, Vec<Instruction>)>) 
             .into_iter()
             .map(|(id, effect)| InstructionMode {
                 id: id.to_owned(),
+                condition: None,
                 targets: None,
                 effect,
             })

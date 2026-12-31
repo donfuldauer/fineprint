@@ -149,6 +149,11 @@ pub trait FlowHost: ContinuousHost {
     fn extra_coins(&self, _player: PlayerId) -> usize {
         0
     }
+    /// CR 614.1a. `_player` begins to flip coins. Whether an effect makes all coins of this
+    /// instruction come up heads and be won.
+    fn coins_are_heads(&mut self, _player: PlayerId) -> bool {
+        false
+    }
     /// CR 120.8. Distinct permanent recipients of positive damage
     /// actually dealt since this action began, after replacements.
     fn damage_recipients(&self, _mark: u64) -> Option<Vec<ObjectId>> {
@@ -484,9 +489,10 @@ fn dispatch<H: FlowHost>(
             max,
             modes,
             hidden,
+            random,
         } => {
-            let secret = *hidden == Some(true);
-            choose_mode(host, choices, ctx, (chooser, secret), *min, *max, modes)
+            let how = (*hidden == Some(true), *random == Some(true));
+            choose_mode(host, choices, ctx, (chooser, how), (*min, *max), modes)
         }
         Instruction::Vote {
             voters,
@@ -1132,14 +1138,17 @@ fn flip<H: FlowHost>(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     who: PlayerId,
-    called: bool,
+    (called, sure): (bool, bool),
 ) -> Result<Throw, Interrupt> {
     use crate::triggers::{EventField, TriggerEvent};
     use fineprint_dsl::ability::{EventKind, FilterValue};
-    let call = called.then(|| coin_call(choices, ctx, who)).transpose()?;
-    let mut heads = host.random_below(2) == 0;
+    // Coins that are sure to come up heads are won whatever the call.
+    let call = (called && !sure)
+        .then(|| coin_call(choices, ctx, who))
+        .transpose()?;
+    let mut heads = sure || host.random_below(2) == 0;
     // "Instead flip two coins and ignore one": the player keeps either side that came up.
-    let extra = host.extra_coins(who);
+    let extra = if sure { 0 } else { host.extra_coins(who) };
     let sides: Vec<bool> = (0..extra).map(|_| host.random_below(2) == 0).collect();
     if sides.iter().any(|side| *side != heads) {
         let offered = vec!["HEADS".to_owned(), "TAILS".to_owned()];
@@ -1290,6 +1299,7 @@ fn random_trial<H: FlowHost>(
         }
         let mut other = None;
         let mut throws = Vec::new();
+        let sure = matches!(action, TrialAction::FlipCoin) && host.coins_are_heads(who);
         match action {
             TrialAction::RollDie => {
                 let faces = sides.map_or(6, std::num::NonZeroU32::get);
@@ -1297,7 +1307,7 @@ fn random_trial<H: FlowHost>(
                 (throws, other) = roll(host, choices, ctx, who, faces, how)?;
             }
             TrialAction::FlipCoin if *until_loss == Some(true) => loop {
-                let one = flip(host, choices, ctx, who, true)?;
+                let one = flip(host, choices, ctx, who, (true, sure && throws.is_empty()))?;
                 let lost = one.result == 0;
                 throws.push(one);
                 if lost || throws.len() >= MOST_THROWS || host.work_exhausted() {
@@ -1306,7 +1316,13 @@ fn random_trial<H: FlowHost>(
             },
             TrialAction::FlipCoin => {
                 for _ in 0..many.unwrap_or(1) {
-                    throws.push(flip(host, choices, ctx, who, *uncalled != Some(true))?);
+                    throws.push(flip(
+                        host,
+                        choices,
+                        ctx,
+                        who,
+                        (*uncalled != Some(true), sure),
+                    )?);
                 }
             }
         }
@@ -1898,16 +1914,26 @@ fn may<H: FlowHost>(
 /// CHOOSE_MODE (CR 608.2d; DECISIONS "#63 FP-061 - CHOOSE_MODE as a resolution-time choice"):
 /// the chooser picks `min..=max` distinct modes (indices into the listed order); the chosen
 /// modes' effects run in ascending listed order, each once. Nothing is asked when every mode
-/// must be chosen or none can be.
+/// must be chosen or none can be. A mode whose `condition` fails can't be chosen, and at random
+/// the host's PRNG picks as many modes as could be chosen at least (R3).
 fn choose_mode<H: FlowHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
-    (chooser, secret): (&PlayerSelectorAST, bool),
-    min: u32,
-    max: u32,
+    (chooser, (secret, random)): (&PlayerSelectorAST, (bool, bool)),
+    (min, max): (u32, u32),
     modes: &[InstructionMode],
 ) -> Result<(), Interrupt> {
+    let mut open: Vec<&InstructionMode> = Vec::with_capacity(modes.len());
+    for mode in modes {
+        let fits = mode.condition.as_ref().map(|c| holds(host, ctx, c));
+        if fits.transpose()? != Some(false) {
+            open.push(mode);
+        }
+    }
+    let modes = open;
+    let most = u32::try_from(modes.len()).unwrap_or(u32::MAX);
+    let (min, max) = (min.min(most), max.min(most));
     // CR 101.4. All affected players choose in APNAP order
     // before the first selected branch can change the available game state.
     let mut players = players_of(host, ctx, chooser)?;
@@ -1922,6 +1948,14 @@ fn choose_mode<H: FlowHost>(
             Vec::new()
         } else if usize::try_from(min).is_ok_and(|m| m == n) && min == max {
             (0..n).collect()
+        } else if random {
+            let mut left: Vec<usize> = (0..n).collect();
+            let mut out = Vec::new();
+            for _ in 0..min.max(1) {
+                out.push(left.remove(random_index(host, left.len())));
+            }
+            out.sort_unstable();
+            out
         } else {
             let labels: Vec<String> = modes.iter().map(|m| m.id.clone()).collect();
             let mut spec = default_spec(ChoiceKind::Mode);

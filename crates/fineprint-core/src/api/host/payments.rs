@@ -571,6 +571,8 @@ struct Probes {
     offer: bool,
 }
 
+/// The number of creatures that convoked a spell, which it can remember (`REMEMBER_AT_CAST`).
+pub(super) const CONVOKED: &str = "cast.convoked";
 /// The link from a spell to the creatures that convoked it.
 const CONVOKERS: &str = "cast.convokers";
 
@@ -1158,7 +1160,13 @@ impl World {
                     && r.params.contains_key("costFromManaValue")
                 {
                     let known = |key: &String| {
-                        let known = ["keyword", "players", "objects", "costFromManaValue"];
+                        let known = [
+                            "keyword",
+                            "players",
+                            "objects",
+                            "costFromManaValue",
+                            "timing",
+                        ];
                         known.contains(&key.as_str())
                     };
                     if !r.params.contains_key("objects") || !r.params.keys().all(known) {
@@ -1184,6 +1192,7 @@ impl World {
                                 | "spells"
                                 | "usageKey"
                                 | "useManaValue"
+                                | "timing"
                         )
                     })
                     || !r.params.contains_key("spells")
@@ -1407,7 +1416,7 @@ impl World {
         }
     }
 
-    fn announcement_rules(
+    pub(super) fn announcement_rules(
         &self,
         req: &CastRequest,
         index: u32,
@@ -2760,6 +2769,32 @@ impl World {
             .map_or(0, u64::from)
     }
 
+    /// Whether the spell or ability `by` was announced this turn with a target that the
+    /// `ifTargetMatches` of `entry` describes, seen as it is or as it last was (CR 608.2h).
+    fn aimed_at(&self, entry: &RuleEntry, by: ObjectId) -> bool {
+        let Some(raw) = entry.modification.params.get("ifTargetMatches") else {
+            return false;
+        };
+        let ctx = Self::rule_context(entry);
+        let aims = self.play.chronicle.aims.iter();
+        aims.filter(|(id, _, _)| *id == by).any(|(_, _, target)| {
+            let view = self.object(*target).or_else(|| self.lki(*target));
+            view.is_some_and(|view| self.view_matches(&ctx, raw, &view))
+        })
+    }
+
+    /// How many abilities `player` has activated this turn with such a target.
+    fn aimed_activations(&self, entry: &RuleEntry, player: PlayerId) -> u64 {
+        let aims = self.play.chronicle.aims.iter();
+        let made: std::collections::BTreeSet<ObjectId> = aims
+            .filter(|(_, by, _)| *by == (player, false))
+            .map(|(id, _, _)| *id)
+            .collect();
+        made.into_iter()
+            .filter(|&id| self.aimed_at(entry, id))
+            .count() as u64
+    }
+
     /// CR 118.9, 602.2b. The costs that `req` can be activated for instead of its printed cost, by
     /// optional `COST_SET` rules. An ability with a choice of costs of its own gets none.
     fn activation_prices(&self, req: &CastRequest) -> Vec<Vec<CostAST>> {
@@ -2862,8 +2897,12 @@ impl World {
                     {
                         return false;
                     }
-                } else if entry.modification.params.contains_key(ORDINAL) {
-                    return false;
+                } else if let Some(ordinal) = entry.modification.params.get(ORDINAL) {
+                    // CR 602.2. Without a kind the activations with a matching target count.
+                    let nth = self.aimed_activations(entry, req.caster) + 1;
+                    if !target_dependent(entry) || ordinal.as_u64() != Some(nth) {
+                        return false;
+                    }
                 }
                 // CR 118.9. An alternative cost is offered with the announcement instead.
                 if alternative_price(&entry.modification) {
@@ -2960,6 +2999,8 @@ impl World {
                             let paid = entry.modification.params.get("ifAdditional");
                             *caster == req.caster
                                 && self.covers(entry, spell)
+                                // CR 115.1. A price for a target counts the spells with one.
+                                && (!target_dependent(entry) || self.aimed_at(entry, spell.id))
                                 && paid.and_then(|k| k.as_str()).is_none_or(|k| {
                                     self.memories
                                         .get(spell.id)
@@ -7223,13 +7264,13 @@ impl World {
             return;
         }
         self.link_convokers(id, objects);
-        if !self.uses_turn_fact("CREATURES_CONVOKED") {
+        if !self.uses_turn_fact("CREATURES_CONVOKED") && !self.uses_turn_fact(CONVOKED) {
             return;
         }
         let n = self.convoker_count(id).saturating_add(objects.len() as i64);
         self.memories
             .get_mut_or_default(id)
-            .set_choice("cast.convoked", crate::memory::ChoiceValue::Number(n));
+            .set_choice(CONVOKED, crate::memory::ChoiceValue::Number(n));
     }
 
     /// CR 400.7d, 702.51. The creatures tapped for the convoke of the spell `id`, or of the spell
@@ -7345,11 +7386,7 @@ impl World {
     }
 
     pub(super) fn convoker_count(&self, id: ObjectId) -> i64 {
-        match self
-            .memories
-            .get(id)
-            .and_then(|m| m.choice("cast.convoked"))
-        {
+        match self.memories.get(id).and_then(|m| m.choice(CONVOKED)) {
             Some(crate::memory::ChoiceValue::Number(n)) => *n,
             _ => 0,
         }

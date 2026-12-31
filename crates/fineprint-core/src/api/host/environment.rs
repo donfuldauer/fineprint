@@ -278,6 +278,8 @@ impl InterpEnv for World {
             )),
             _ if key.starts_with("controller.attackedWith.") => self.attack_fact(player, key),
             "controller.spellsCastThisGame"
+            | "controller.wasMonarchAtTurnStart"
+            | "controller.venturesThisTurn"
             | "controller.cyclesThisTurn"
             | "controller.exploresThisTurn"
             | "controller.loyaltyActivationsThisTurn" => self.deed_count(player, key),

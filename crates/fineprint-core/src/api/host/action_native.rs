@@ -243,6 +243,36 @@ impl World {
                     });
                 }
             }
+            // CR 103.1, 101.4. The turns go the other way around the table from now on.
+            "native.game.reverse_turn_order" if call.params.is_empty() => {
+                let mut order = self.game.turn_order().to_vec();
+                order.reverse();
+                self.game
+                    .set_turn_order(order)
+                    .map_err(|e| failure(format!("{e:?}")))?;
+                self.refresh_rules()?;
+            }
+            // CR 107.3a. The X of a spell on the stack, wherever the spell reads it, is doubled.
+            "native.spell.double_x" if call.params.len() == 1 => {
+                for id in objects(self, "objects")? {
+                    let spell = (self.zones.object(id)).is_some_and(|o| o.zone == ZoneId::Stack);
+                    let old = (self.memories.get(id)).and_then(|m| m.spell_history().cloned());
+                    if spell && let Some(mut history) = old {
+                        history.x_value = history.x_value.map(|x| x.saturating_mul(2));
+                        self.memories
+                            .get_mut_or_default(id)
+                            .set_spell_history(history);
+                    }
+                }
+            }
+            // CR 702.26. Permanents phase in and others phase out in one event.
+            "native.action.phase" if call.params.len() == 2 => {
+                let side = |key: &str| {
+                    let raw = call.params.get(key).ok_or_else(invalid)?;
+                    serde_json::from_value(raw.clone()).map_err(|_| invalid())
+                };
+                self.phase_by_effect(&ctx, &side("phaseIn")?, &side("phaseOut")?)?;
+            }
             // CR 709.5f, 709.5g. The player chooses a half that can be unlocked or locked.
             "native.action.door"
                 if call

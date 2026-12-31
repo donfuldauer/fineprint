@@ -623,6 +623,7 @@ fn draw() -> Instruction {
 fn mode(id: &str) -> InstructionMode {
     InstructionMode {
         id: id.into(),
+        condition: None,
         targets: None,
         effect: vec![draw()],
     }
@@ -667,6 +668,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
             lock_affected_set: None,
         },
         Instruction::ChooseMode {
+            random: None,
             hidden: None,
             chooser: plr(),
             min: 2,
@@ -674,6 +676,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
             modes: vec![mode("m1"), mode("m2")],
         },
         Instruction::ChooseMode {
+            random: None,
             hidden: None,
             chooser: plr(),
             min: 0,
@@ -681,6 +684,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
             modes: vec![mode("m1")],
         },
         Instruction::ChooseMode {
+            random: None,
             hidden: None,
             chooser: plr(),
             min: 1,
@@ -688,6 +692,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
             modes: vec![],
         },
         Instruction::ChooseMode {
+            random: None,
             hidden: None,
             chooser: plr(),
             min: 1,
@@ -695,6 +700,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
             modes: vec![mode("m1"), mode("m1")],
         },
         Instruction::ChooseMode {
+            random: None,
             hidden: None,
             chooser: plr(),
             min: 1,
@@ -702,23 +708,27 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
             modes: vec![mode("")],
         },
         Instruction::ChooseMode {
+            random: None,
             hidden: None,
             chooser: plr(),
             min: 1,
             max: 1,
             modes: vec![InstructionMode {
                 id: "m1".into(),
+                condition: None,
                 targets: None,
                 effect: vec![],
             }],
         },
         Instruction::ChooseMode {
+            random: None,
             hidden: None,
             chooser: plr(),
             min: 1,
             max: 1,
             modes: vec![InstructionMode {
                 id: "m1".into(),
+                condition: None,
                 targets: Some(vec![]),
                 effect: vec![draw()],
             }],
@@ -793,6 +803,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
         ),
         (
             Instruction::ChooseMode {
+                random: None,
                 hidden: None,
                 chooser: plr(),
                 min: 1,

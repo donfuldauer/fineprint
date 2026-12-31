@@ -1003,6 +1003,7 @@ fn expand_fabricate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let n = count_n(a)?;
     let servo = inline_token(&["Artifact", "Creature"], &["Servo"], &[], &[]);
     let choose = Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser: controller(),
         min: 1,
@@ -1010,11 +1011,13 @@ fn expand_fabricate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         modes: vec![
             InstructionMode {
                 id: "counters".to_owned(),
+                condition: None,
                 targets: None,
                 effect: vec![plus_counters(self_ref(), literal(n))],
             },
             InstructionMode {
                 id: "servos".to_owned(),
+                condition: None,
                 targets: None,
                 effect: vec![create_tokens(servo, literal(n))],
             },

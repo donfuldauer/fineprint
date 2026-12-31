@@ -226,9 +226,13 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             let runs = match (event, only_change(a)) {
                 (EventKind::Scry, Some(("add", Field::Int(1..=64)))) => true,
                 (EventKind::Milled, Some(("add", Field::Int(1..=64))))
-                | (EventKind::FlippedCoin, Some(("extraCoins", Field::Int(1..=16)))) => {
-                    a.optional != Some(true)
-                }
+                | (
+                    EventKind::FlippedCoin,
+                    Some(
+                        ("extraCoins", Field::Int(1..=16))
+                        | ("firstComeUpHeads", Field::Bool(true)),
+                    ),
+                ) => a.optional != Some(true),
                 (EventKind::Scry | EventKind::Proliferated, None) => instead,
                 _ => false,
             };

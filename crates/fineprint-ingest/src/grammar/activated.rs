@@ -2737,6 +2737,7 @@ pub(super) fn mana_branches(
                 };
                 Some(InstructionMode {
                     id: base.ability_id.rsplit('.').next()?.to_ascii_uppercase(),
+                    condition: None,
                     targets: None,
                     effect,
                 })
@@ -2759,6 +2760,7 @@ pub(super) fn mana_branches(
             }
         }
         *effects = vec![Instruction::ChooseMode {
+            random: None,
             hidden: None,
             chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
             min: 1,

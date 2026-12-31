@@ -52,6 +52,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.action.learn",
             "native.action.meld",
             "native.action.open_a_venue",
+            "native.action.phase",
             "native.action.plot",
             "native.action.roll_to_visit_your_venues",
             "native.action.set_in_motion",
@@ -64,6 +65,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.damage.remove_all",
             "native.digital",
             "native.game.result",
+            "native.game.reverse_turn_order",
             "native.mana.add",
             "native.mana.lose",
             "native.outside.cast",
@@ -72,6 +74,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.permanent.become_copy",
             "native.permanent.flip",
             "native.permanent.unattach",
+            "native.spell.double_x",
             "native.subgame.start",
             "native.zone.reorder_graveyard",
         ]

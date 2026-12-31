@@ -747,6 +747,10 @@ impl FlowHost for World {
         self.coins_added(player)
     }
 
+    fn coins_are_heads(&mut self, player: PlayerId) -> bool {
+        self.first_flip_is_heads(player)
+    }
+
     fn departures(
         &self,
         mark: u64,
@@ -1153,6 +1157,7 @@ impl ContinuousHost for World {
                 .insert("target_player".into(), player.into());
         }
         self.bind_rule_references(ctx, &mut effect.modification);
+        self.fix_further_spells(effect.controller, &mut effect.modification);
         self.play
             .hooks
             .flow

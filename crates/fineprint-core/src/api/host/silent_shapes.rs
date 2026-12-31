@@ -75,6 +75,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                     .or_else(|| super::play::use_limit_fault(rule, true))
                     .or_else(|| super::payments::keyword_price_fault(rule))
                     .or_else(|| super::cost_laws::cost_law_fault(rule))
+                    .or_else(|| super::rules::further_spells_fault(rule, true))
                     .or_else(|| ban_fault(rule))
                     .or_else(|| cause_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
@@ -181,6 +182,16 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
     if action == "BECOME_MONARCH" {
         let sound = param("players").is_some() && rule.params.len() == 2 && rule.cost.is_none();
         return (!sound).then(|| "PROHIBITION BECOME_MONARCH: it needs players alone".into());
+    }
+    if action == "VENTURE" {
+        let sound = param("players").is_some()
+            && rule.cost.is_none()
+            && param("maxVenturesPerTurn").is_none_or(|n| n.as_u64().is_some_and(|n| n > 0))
+            && (rule.params.keys())
+                .all(|k| matches!(k.as_str(), "action" | "players" | "maxVenturesPerTurn"));
+        return (!sound).then(|| {
+            "PROHIBITION VENTURE: it needs players, and maxVenturesPerTurn at most".into()
+        });
     }
     if action == "BECOME_NIGHT" {
         let sound = rule.cost.is_none() && rule.params.len() == 1;
@@ -439,6 +450,8 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::play::free_exile_fault(rule))
                         .or_else(|| super::play::land_ban_fault(rule))
                         .or_else(|| super::rules::life_floor_fault(rule))
+                        .or_else(|| super::rules::further_spells_fault(rule, false))
+                        .or_else(|| super::play::alternative_timing_fault(rule))
                         .or_else(|| ban_fault(rule))
                         .or_else(|| crate::combat::attack::requirement_fault(rule))
                         .or_else(|| cause_fault(rule)),

@@ -263,6 +263,7 @@ fn gen_choose_mode(rng: &mut Pcg64Dxsm, depth: u32) -> Instruction {
     let modes: Vec<InstructionMode> = (0..n)
         .map(|i| InstructionMode {
             id: format!("m{i}"),
+            condition: None,
             targets: maybe(rng, |rng| {
                 (0..1 + pick(rng, 2))
                     .map(|j| TargetSlotAST {
@@ -291,6 +292,7 @@ fn gen_choose_mode(rng: &mut Pcg64Dxsm, depth: u32) -> Instruction {
     let max = pick(rng, n + 1);
     let min = pick(rng, max + 1);
     Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser: gen_player(rng),
         min: u32::try_from(min).expect("small"),

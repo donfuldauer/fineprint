@@ -51,9 +51,12 @@ pub struct Chronicle {
     pub(crate) deeds: BTreeMap<(PlayerId, String), i64>,
     /// The same for the whole match.
     pub(crate) deeds_ever: BTreeMap<(PlayerId, String), i64>,
+    /// CR 115.1. This turn's announced targets: the spell or activated ability, who announced it,
+    /// whether it is a spell, and the object.
+    pub(crate) aims: BTreeSet<(ObjectId, (PlayerId, bool), ObjectId)>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped } keep { looks, searches, steps, venues, led, dice, deeds, deeds_ever });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, aims } keep { looks, searches, steps, venues, led, dice, deeds, deeds_ever });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -76,6 +79,7 @@ impl Chronicle {
         self.dice.clear();
         self.tapped.clear();
         self.deeds.clear();
+        self.aims.clear();
     }
 
     /// The number of counters put on `object` this turn, of `kind` and by one of `by` if given.
@@ -175,6 +179,10 @@ impl CanonicalEncode for Chronicle {
         if !self.deeds_ever.is_empty() {
             out.extend_from_slice(b"EVER");
             self.deeds_ever.encode_canonical(out);
+        }
+        if !self.aims.is_empty() {
+            out.extend_from_slice(b"AIMS");
+            self.aims.encode_canonical(out);
         }
     }
 }

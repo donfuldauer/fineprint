@@ -215,6 +215,22 @@ pub(crate) fn most_common_types(
     counts.into_keys().collect()
 }
 
+/// The colors that the most of the objects have (CR 105.2), several with a tie, as the bits of a
+/// color set.
+fn most_common_colors(env: &dyn InterpEnv, ids: &[ObjectId]) -> u8 {
+    let sets: Vec<u8> = (ids.iter().filter_map(|&id| env.object(id)))
+        .map(|view| view.characteristics.colors.bits())
+        .collect();
+    let counted = (0..5).map(|n| {
+        let bit = 1u8 << n;
+        (bit, sets.iter().filter(|set| **set & bit != 0).count())
+    });
+    let most = counted.clone().map(|(_, n)| n).max().unwrap_or(0);
+    counted
+        .filter(|(_, n)| *n > 0 && *n == most)
+        .fold(0, |all, (bit, _)| all | bit)
+}
+
 fn shares(a: &ObjectView, b: &ObjectView, attr: fineprint_dsl::expr::SharedAttr) -> bool {
     use fineprint_dsl::expr::SharedAttr as A;
     let x = &a.characteristics;
@@ -1074,6 +1090,10 @@ fn eval_pred(
             };
             if *most_common {
                 let ids = select_objects(env, ctx, with_any)?.items;
+                if *attr == fineprint_dsl::expr::SharedAttr::Color {
+                    let colors = most_common_colors(env, &ids);
+                    return Ok(colors & candidate.characteristics.colors.bits() != 0);
+                }
                 let types = most_common_types(env, &ids);
                 return Ok(!types.is_disjoint(&candidate.characteristics.subtypes));
             }
@@ -1420,6 +1440,7 @@ pub fn eval_value(
             if key.starts_with("trial.")
                 || key.starts_with("ability.resolutionThisTurn.")
                 || key.starts_with("cost.object.")
+                || key == "cast.convoked"
                 || key == "resolution.movedCount"
                 || key.starts_with("resolution.number.$")
                 || key.starts_with("resolution.action.") =>
@@ -1733,6 +1754,8 @@ pub fn eval_value(
                     | "controller.attackedWithLeader"
                     | "turn.blockersDeclared"
                     | "controller.spellsCastThisGame"
+                    | "controller.wasMonarchAtTurnStart"
+                    | "controller.venturesThisTurn"
                     | "controller.cyclesThisTurn"
                     | "controller.exploresThisTurn"
                     | "controller.loyaltyActivationsThisTurn"

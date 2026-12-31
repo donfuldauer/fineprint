@@ -121,6 +121,8 @@ const RULE: &str = "rule";
 const HOST: &str = "host";
 /// `"attachments"`: the Auras and Equipment a protection attachment rule bars.
 const ATTACHMENTS: &str = "attachments";
+/// `"keepAttached"`: what a protection doesn't remove once it is attached (CR 702.16c, 702.16n).
+const KEEP_ATTACHED: &str = "keepAttached";
 /// `"attachment"`: the Aura an enchant rule restricts.
 const ATTACHMENT: &str = "attachment";
 /// `"object"`: the enchant parameter and the enchant rule's object selector.
@@ -765,11 +767,18 @@ const PROTECTION: KeywordMacro = KeywordMacro {
         "702.16a", "702.16b", "702.16c", "702.16d", "702.16e", "702.16f", "702.16g", "702.16h",
         "702.16i", "702.16j", "702.16k", "702.16m",
     ],
-    params: &[ParamSpec {
-        name: FROM,
-        kind: ParamKind::QualityList,
-        required: true,
-    }],
+    params: &[
+        ParamSpec {
+            name: FROM,
+            kind: ParamKind::QualityList,
+            required: true,
+        },
+        ParamSpec {
+            name: KEEP_ATTACHED,
+            kind: ParamKind::Selector,
+            required: false,
+        },
+    ],
     multiplicity: Multiplicity::Redundant,
     expand: expand_protection,
 };
@@ -887,6 +896,12 @@ fn protection_bundle(
     if let Some(s) = &sources {
         blocking.push((BLOCKERS, json(a, FROM, s)?));
         attach.push((ATTACHMENTS, json(a, FROM, s)?));
+    }
+    if let Some(kept) = a.selector(KEEP_ATTACHED)? {
+        if sources.is_none() {
+            return Err(a.bad(KEEP_ATTACHED, "needs protection from a quality or a player"));
+        }
+        attach.push((KEEP_ATTACHED, json(a, KEEP_ATTACHED, &kept)?));
     }
     let statics = static_rules(
         a,

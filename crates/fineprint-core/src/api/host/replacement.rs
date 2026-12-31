@@ -2204,6 +2204,18 @@ impl World {
             .fold(0, usize::saturating_add)
     }
 
+    /// CR 614.1a. Whether a replacement makes the first coins that `player` flips in a turn come up
+    /// heads.
+    pub(super) fn first_coins_are_heads(&self, player: PlayerId) -> bool {
+        self.rules_for(EventKind::FlippedCoin).iter().any(|rule| {
+            matches!(
+                rule.field(super::past_events::FIRST_HEADS),
+                Some(Field::Bool(true))
+            ) && rule.matches_player(self, player)
+                && self.rule_condition_holds(rule)
+        })
+    }
+
     fn replace_draw(
         &mut self,
         p: PlayerId,
@@ -2583,6 +2595,10 @@ impl World {
     /// the order with the smallest loss: multiplied before anything is added.
     pub(super) fn loss_from_damage(&self, player: PlayerId, amount: i64) -> i64 {
         use crate::replacement::AmountOp;
+        // CR 101.2, 120.3a. "Damage doesn't cause you to lose life."
+        if self.life_rule(player, super::rules::NO_LOSS_FROM_DAMAGE) {
+            return 0;
+        }
         let mut changes: Vec<_> = self
             .life_adjustments(EventKind::LifeLost)
             .into_iter()

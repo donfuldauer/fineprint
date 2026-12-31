@@ -1386,7 +1386,8 @@ impl World {
                         crate::choice::TargetSlot::minimum_answer(&chain).is_some()
                     };
                     if !chain_fits
-                        || !self
+                        // CR 115.3. The slot before can stay empty in a longer chain.
+                        || start + 1 >= i && !self
                             .script_candidates(ctx, anchor, effect, spell)
                             .into_iter()
                             .any(|a| {
