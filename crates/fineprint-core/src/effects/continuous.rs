@@ -82,6 +82,11 @@ pub enum ExpiryHook {
         /// Turn on which the effect began.
         after_turn: u64,
     },
+    /// At cleanup of the next turn, whoever takes it.
+    CleanupOfNextTurn {
+        /// Turn on which the effect began.
+        after_turn: u64,
+    },
     /// At the end of the first combat phase of the first subsequent turn this player takes, or at
     /// its cleanup if it had no combat phase.
     CombatOfNextTurnOf {
@@ -102,6 +107,14 @@ pub enum ExpiryHook {
         /// The controlled object (the effect's source).
         object: ObjectId,
     },
+    /// UNTIL_EVENT{event, orEndOfTurn}: the host ends the effect when such an event happens;
+    /// [`hook_expires`] knows only the end of the turn.
+    EventHappens {
+        /// The event, read for the source and the controller of the effect.
+        event: Box<fineprint_dsl::ability::EventMatcher>,
+        /// Ends at the cleanup step too.
+        or_end_of_turn: bool,
+    },
     /// PERMANENT and PERPETUAL: never ends (CR 611.2a for "no duration stated"; PERPETUAL is an
     /// extension, docs/DECISIONS.md "#63 FP-061 - PERPETUAL never expires").
     Never,
@@ -117,6 +130,8 @@ impl crate::rename::Rename for ExpiryHook {
                 object.rename(to);
             }
             Self::EndOfTurnCleanup
+            | Self::CleanupOfNextTurn { after_turn: _ }
+            | Self::EventHappens { .. }
             | Self::EndOfCombatPhase
             | Self::BeginningOfStep { step: _, player: _ }
             | Self::BeginningOfLaterStep {
@@ -236,6 +251,9 @@ fn hook_of<H: EffectHost>(
             player: ctx.controller,
             after_turn: host.turn_number(),
         },
+        DurationAST::UntilEndOfNextTurn => ExpiryHook::CleanupOfNextTurn {
+            after_turn: host.turn_number(),
+        },
         DurationAST::UntilEndOfNextTurnOf {
             player,
             ends_with_combat: true,
@@ -295,6 +313,13 @@ fn hook_of<H: EffectHost>(
             ExpiryHook::PlayerStopsControlling { player, object }
         }
         // CR 611.2a: no stated end lasts until the end of the game; PERPETUAL is an extension.
+        DurationAST::UntilEvent {
+            event,
+            or_end_of_turn,
+        } => ExpiryHook::EventHappens {
+            event: event.clone(),
+            or_end_of_turn: *or_end_of_turn,
+        },
         DurationAST::Permanent | DurationAST::Perpetual => ExpiryHook::Never,
     })
 }
@@ -312,13 +337,20 @@ pub fn hook_expires(hook: &ExpiryHook, event: &TurnEvent) -> bool {
     match (hook, event) {
         // CR 514.2.
         (
-            ExpiryHook::EndOfTurnCleanup,
+            ExpiryHook::EndOfTurnCleanup
+            | ExpiryHook::EventHappens {
+                or_end_of_turn: true,
+                ..
+            },
             TurnEvent::CleanupStep | TurnEvent::PlayerCleanup { .. },
         ) => true,
         (
             ExpiryHook::CleanupOfNextTurnOf { player, after_turn },
             TurnEvent::PlayerCleanup { active, turn },
         ) => turn > after_turn && active.contains(player),
+        (ExpiryHook::CleanupOfNextTurn { after_turn }, TurnEvent::PlayerCleanup { turn, .. }) => {
+            turn > after_turn
+        }
         (
             ExpiryHook::CombatOfNextTurnOf { player, after_turn },
             TurnEvent::PlayerCombatEnds { active, turn }
@@ -988,15 +1020,17 @@ fn reflexive_placeholder() -> Trigger {
 }
 
 /// One reflexive trigger of `source` for something that has already happened (CR 603.12), with
-/// the object it refers to as `$copied`.
+/// the object it refers to as `$copied` and the player as `$player`.
 pub(crate) fn reflexive_on(
     source: ObjectId,
     controller: PlayerId,
     effect: &[Instruction],
     object: ObjectId,
+    player: Option<PlayerId>,
 ) -> Vec<PendingTrigger> {
     let ability = delayed_ability(&reflexive_placeholder(), effect, None);
-    let captured = BTreeMap::from([("$copied".to_owned(), EventField::Object(object))]);
+    let mut captured = BTreeMap::from([("$copied".to_owned(), EventField::Object(object))]);
+    captured.extend(player.map(|p| ("$player".to_owned(), EventField::Player(p))));
     reflexive_triggers(source, controller, &ability, captured, 1, false)
 }
 

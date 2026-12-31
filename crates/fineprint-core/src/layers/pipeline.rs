@@ -1128,6 +1128,18 @@ pub(super) fn apply_effect(
                 c.subtypes.insert(to.clone());
             }
         }
+        // CR 612.1, 613.1c. No effect of a later layer has given an ability yet.
+        LayerModification::SetTextBox {
+            rules_text,
+            abilities,
+        } => {
+            c.rules_text = rules_text.clone();
+            c.abilities.clone_from(abilities);
+        }
+        LayerModification::SetFullText(v) => {
+            *c = (**v).clone();
+            state.mana_value_provenance = ManaValueProvenance::plain();
+        }
         // CR 613.1d
         LayerModification::AddTypes {
             supertypes,
@@ -1261,6 +1273,17 @@ pub(super) fn apply_effect(
             if let Some((p, t)) = pt.as_mut() {
                 *p = p.saturating_add(*power);
                 *t = t.saturating_add(*toughness);
+            }
+            update_pt(state, *pt);
+        }
+        LayerModification::ShrinkPt {
+            power,
+            toughness,
+            least,
+        } => {
+            if let Some((p, t)) = pt.as_mut() {
+                *p = p.saturating_add(*power);
+                *t = t.saturating_add(*toughness).max((*t).min(*least));
             }
             update_pt(state, *pt);
         }

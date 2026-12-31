@@ -315,6 +315,35 @@ fn names_player(
         && env.player_reference_matches(view, reg, player, reference)
 }
 
+/// Whether `event` is one that `matcher` names for an effect of `source` and `controller`, read as
+/// for a triggered ability (CR 603.2, 611.2a).
+pub(crate) fn is_event(
+    env: &dyn TriggerEnv,
+    source: ObjectId,
+    controller: PlayerId,
+    matcher: &EventMatcher,
+    event: &TriggerEvent,
+) -> bool {
+    let kinds = matcher.or_kinds.iter().flatten().chain([&matcher.kind]);
+    let reg = TriggerRegistration {
+        source,
+        controller,
+        ability: TriggeredAbilityAST {
+            base: fineprint_dsl::ability::AbilityBase::new("until"),
+            trigger: Trigger::Event(matcher.clone()),
+            intervening_if: None,
+            optional: None,
+            limit: None,
+            targets: None,
+            modes: None,
+            effect: vec![],
+        },
+    };
+    let view = view_for(env, look_back_kind(matcher), event);
+    kinds.into_iter().any(|kind| event.kinds.contains(kind))
+        && matches(env, view, &reg, matcher, event, false, 0)
+}
+
 /// Whether `event` matches `matcher`'s subject and filters in `view` (CR 603.2).
 fn matches(
     env: &dyn TriggerEnv,

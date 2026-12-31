@@ -181,6 +181,15 @@ impl PostLayerEnvironment for World {
 /// The variable that `blockedOnlyBy` of an EVASION rule can name the attacker by.
 pub(super) const ATTACKER: &str = "$attacker";
 
+/// The card types of which each player chooses one in the untap step (`chosenCardType` of an
+/// UNTAP_RULE); only permanents of that type untap in it.
+pub(super) fn chosen_card_types(rule: &RuleModification) -> Option<Vec<String>> {
+    let types: Vec<String> =
+        serde_json::from_value(rule.params.get("chosenCardType")?.clone()).ok()?;
+    let vocab = fineprint_dsl::vocab::RulesVocabulary::bundled().ok()?;
+    (types.len() > 1 && types.iter().all(|t| vocab.card_types.contains(t))).then_some(types)
+}
+
 impl World {
     // CR 508.1, 508.4, 608.2i. A declaration counts, putting a creature
     // into combat already attacking does not. Capture before attack triggers.
@@ -657,7 +666,20 @@ impl World {
                 })
             })
             .collect();
-        for id in ids.into_iter().chain(commands) {
+        // CR 113.6b, 401.5. An ability can function while its card is the top card of a library.
+        let tops: Vec<ObjectId> = (self.zones.players().into_iter())
+            .filter_map(|p| {
+                (self.zones.contents(crate::zones::ZoneId::Library(p)))
+                    .first()
+                    .copied()
+            })
+            .filter(|&id| {
+                crate::state::ObjectWorld::base(&board, id).is_some_and(|b| {
+                    super::open_zones::works_in_library(&b.characteristics.abilities)
+                })
+            })
+            .collect();
+        for id in ids.into_iter().chain(commands).chain(tops.iter().copied()) {
             let permanent = self.permanents.get(id);
             if permanent.is_some_and(|p| p.status().phased_out) {
                 continue;
@@ -669,7 +691,13 @@ impl World {
             else {
                 continue;
             };
-            let Some(controller) = card.controller else {
+            let on_library = tops.contains(&id);
+            let owner = self
+                .zones
+                .object(id)
+                .filter(|_| on_library)
+                .map(|o| o.owner);
+            let Some(controller) = card.controller.or(owner) else {
                 continue;
             };
             if self
@@ -709,7 +737,9 @@ impl World {
             }
             for ability in &card.characteristics.abilities {
                 // A supplementary card's ability that names no zone functions in this one.
-                let zone = if permanent.is_some()
+                let zone = if on_library {
+                    Zone::Library
+                } else if permanent.is_some()
                     || matches!(ability, AbilityAST::Static(s) if s.base.functions_in.is_none())
                 {
                     Zone::Battlefield
@@ -722,6 +752,13 @@ impl World {
                 let mut bound = Vec::new();
                 let mut described_for: Vec<(PlayerId, RuleModification)> = Vec::new();
                 for mut m in rules {
+                    // CR 611.3a. Only as long as the top card of the library is such a card.
+                    if m.params.contains_key(super::open_zones::TOP_CARD) {
+                        if !self.top_card_meets(&m, controller, id) {
+                            continue;
+                        }
+                        m.params.remove(super::open_zones::TOP_CARD);
+                    }
                     // CR 118.9a, 400.7. A single-use alternative is a
                     // payment route, independent of zone permissions.
                     if m.kind == RuleKind::AltCostGrant {
@@ -932,7 +969,7 @@ impl World {
                                 };
                                 of_type
                             }
-                            ("chosenName", Some(ChoiceValue::CardName(name))) => {
+                            ("chosenName" | "chosenName2", Some(ChoiceValue::CardName(name))) => {
                                 PredicateAST::HasName {
                                     value: WordRef::Name(name.clone()),
                                 }
@@ -1169,6 +1206,35 @@ impl World {
                         Some(p) => PlayerAffected::Fixed([p].into()),
                         None => players,
                     };
+                    // CR 116.2d. A player who paid for it ignores the ability this turn.
+                    let (mut players, mut modification) = (players, modification);
+                    if modification
+                        .params
+                        .contains_key(super::specials::IGNORE_COST)
+                    {
+                        let key = format!("turn.ignored.{}", ability.base().ability_id);
+                        let affected = |p: &PlayerId| match &players {
+                            PlayerAffected::Fixed(all) => all.contains(p),
+                            PlayerAffected::Selector(sel) => {
+                                self.matches_player(sel, controller, Some(id), *p)
+                            }
+                        };
+                        let ignores = |p: &PlayerId| {
+                            let key = super::specials::ignored_by(&key, *p);
+                            self.play.used_turn.contains_key(&(id, key))
+                        };
+                        players = PlayerAffected::Fixed(
+                            self.game
+                                .turn_order()
+                                .iter()
+                                .copied()
+                                .filter(|p| affected(p) && !ignores(p))
+                                .collect(),
+                        );
+                        modification
+                            .params
+                            .insert(super::specials::IGNORED_KEY.into(), key.into());
+                    }
                     let effect = RuleEffect {
                         source: Some(id),
                         controller,
@@ -1274,6 +1340,23 @@ impl World {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<Vec<ObjectId>, Interrupt> {
         let rules = self.live_rules()?;
+        let mut permanents = permanents.to_vec();
+        for rule in rules.applying(RuleKind::UntapRule, active) {
+            let Some(types) = chosen_card_types(&rule.modification) else {
+                continue;
+            };
+            if let (false, Some(source)) = (permanents.is_empty(), rule.source) {
+                let chosen =
+                    super::replacement::text(choices, active, source, "ANCHOR_WORD", types)?;
+                permanents.retain(|&id| {
+                    self.live_controller(id) != Some(active)
+                        || self
+                            .combat_object(id)
+                            .is_some_and(|o| o.characteristics.card_types.contains(&chosen))
+                });
+            }
+        }
+        let permanents = permanents.as_slice();
         let mut limits = Vec::new();
         for rule in rules.applying(RuleKind::UntapRule, active) {
             let Some(max) = rule

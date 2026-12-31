@@ -161,6 +161,11 @@ pub trait CastState: Transactional {
     /// Whether `a` and `b` are opponents.
     fn are_opponents(&self, a: PlayerId, b: PlayerId) -> bool;
 
+    /// Whether an ability of `req` is an activated one, not a triggered one.
+    fn is_activation(&self, _req: &CastRequest) -> bool {
+        true
+    }
+
     /// The controller of a target candidate; for a player target, that player.
     fn target_controller(&self, t: ChoiceTarget) -> PlayerId;
 
@@ -827,6 +832,8 @@ fn filter_admits<S: CastState>(
         Ok(None) => (),
         Ok(Some("SPELL")) if matches!(req.kind, CastKind::Spell { .. }) => (),
         Ok(Some("ABILITY")) if matches!(req.kind, CastKind::Ability { .. }) => (),
+        Ok(Some("SPELL_OR_ACTIVATED_ABILITY"))
+            if matches!(req.kind, CastKind::Spell { .. }) || state.is_activation(req) => {}
         _ => return false,
     }
     // CR 702.11b-c: hexproof applies only to spells and abilities an opponent controls.

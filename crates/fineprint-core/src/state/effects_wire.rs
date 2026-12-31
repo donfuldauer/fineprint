@@ -179,6 +179,16 @@ pub(super) enum ModificationWire {
         from: String,
         to: String,
     },
+    SetTextBox {
+        rules_text: TextTokenStream,
+        abilities: Vec<AbilityAST>,
+    },
+    SetFullText(CharacteristicsWire),
+    ShrinkPt {
+        power: i64,
+        toughness: i64,
+        least: i64,
+    },
     RemoveKeyword(String),
     ForbidKeyword(String),
     RemoveAbility {
@@ -501,6 +511,23 @@ impl From<CopyExceptionWire> for CopyException {
 fn modification_to_wire(m: &LayerModification) -> ModificationWire {
     match m {
         LayerModification::CopyValues(c) => ModificationWire::CopyValues((&**c).into()),
+        LayerModification::SetTextBox {
+            rules_text,
+            abilities,
+        } => ModificationWire::SetTextBox {
+            rules_text: rules_text.clone(),
+            abilities: abilities.clone(),
+        },
+        LayerModification::SetFullText(c) => ModificationWire::SetFullText((&**c).into()),
+        LayerModification::ShrinkPt {
+            power,
+            toughness,
+            least,
+        } => ModificationWire::ShrinkPt {
+            power: *power,
+            toughness: *toughness,
+            least: *least,
+        },
         LayerModification::CopyValuesWithProvenance {
             characteristics,
             provenance,
@@ -758,6 +785,23 @@ fn strictly_ascending<K: Ord>(
 fn modification_from_wire(m: ModificationWire) -> Result<LayerModification, StateError> {
     Ok(match m {
         ModificationWire::CopyValues(c) => LayerModification::CopyValues(Box::new(c.into())),
+        ModificationWire::SetTextBox {
+            rules_text,
+            abilities,
+        } => LayerModification::SetTextBox {
+            rules_text,
+            abilities,
+        },
+        ModificationWire::SetFullText(c) => LayerModification::SetFullText(Box::new(c.into())),
+        ModificationWire::ShrinkPt {
+            power,
+            toughness,
+            least,
+        } => LayerModification::ShrinkPt {
+            power,
+            toughness,
+            least,
+        },
         ModificationWire::CopyValuesWithProvenance {
             characteristics,
             provenance,

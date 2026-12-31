@@ -138,6 +138,24 @@ impl Flow {
         self.expiry.values().map(|(hook, _)| hook)
     }
 
+    /// The effects that last until an event, with that event and the context they came from.
+    pub(super) fn until_events(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            EffectId,
+            &fineprint_dsl::ability::EventMatcher,
+            &EvalContext,
+        ),
+    > {
+        self.expiry
+            .iter()
+            .filter_map(|(id, (hook, ctx))| match hook {
+                ExpiryHook::EventHappens { event, .. } => Some((*id, event.as_ref(), ctx)),
+                _ => None,
+            })
+    }
+
     /// REQ-CORE-006, REQ-NFR-006. When resolved effects end (CR 611.2a), the delayed triggers
     /// (CR 603.7), the resolved effects on players and rules (CR 611.2c, 613.10, 613.11), the
     /// controllers behind changes of control and the names of links (CR 607.1) change how the

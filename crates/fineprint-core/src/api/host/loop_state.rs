@@ -538,6 +538,7 @@ impl World {
                 key.extend_from_slice(b"regenerationThen");
                 rank(then.source).encode_canonical(&mut key);
                 then.controller.encode_canonical(&mut key);
+                then.player.encode_canonical(&mut key);
                 crate::layers::put_typed(&mut key, &then.effect);
             }
             if let Some(group) = self.replacements.live_prevention.get(&id) {

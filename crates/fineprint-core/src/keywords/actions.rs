@@ -2214,6 +2214,9 @@ fn forage() -> Vec<Instruction> {
 // CR 701.55
 // CR 701.55a
 // CR 701.55b
+/// The id of the first mode of a villainous choice, by which play knows one.
+pub(crate) const VILLAINOUS_A: &str = "villainous.A";
+
 /// FACE_A_VILLAINOUS_CHOICE (CR 701.55a, 701.55b): `optionA`, `optionB` (non-empty instruction
 /// arrays), `player` (default CONTROLLER): `CHOOSE_MODE{chooser: player, min:1, max:1, modes:
 /// [A, B]}`. 701.55b (an impossible option may be chosen) is the interpreter's
@@ -2256,7 +2259,8 @@ fn expand_villainous_choice(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Key
     } else {
         p
     };
-    let mut body = vec![choose_one(chooser, vec![("A", option_a), ("B", option_b)])];
+    let options = vec![(VILLAINOUS_A, option_a), ("B", option_b)];
+    let mut body = vec![choose_one(chooser, options)];
     if a.raw(N).is_some() {
         body = vec![Instruction::Repeat {
             with_x: None,

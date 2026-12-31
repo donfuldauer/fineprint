@@ -37,7 +37,11 @@ pub(super) fn keeps(spec: &ChoiceSpec, store: &str) -> bool {
         (ChoiceKind::Color, "chosenColor") | (ChoiceKind::CreatureType, "chosenType") => {
             spec.max.is_some() || spec.chooser != own
         }
-        (ChoiceKind::CardName, "chosenName") => named_objects(spec).is_some(),
+        (ChoiceKind::CardName, "chosenName") => {
+            named_objects(spec).is_some() || spec.chooser != own
+        }
+        // CR 607.2d. The name that a second player chooses.
+        (ChoiceKind::CardName, "chosenName2") => true,
         _ => false,
     }
 }
@@ -124,7 +128,7 @@ pub(super) fn fault(spec: &ChoiceSpec, store: &str) -> Option<&'static str> {
         }
         (ChoiceKind::CreatureType, "chosenType") => words && !random && how_many(spec).is_some(),
         (ChoiceKind::CardType, "chosenType") => words && !random && one,
-        (ChoiceKind::CardName, "chosenName") => {
+        (ChoiceKind::CardName, "chosenName" | "chosenName2") => {
             (named_objects(spec).is_some()
                 || spec.candidates.is_none()
                 || spec.card_name_type().is_some())

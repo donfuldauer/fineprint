@@ -1468,6 +1468,7 @@ impl World {
                     then.controller,
                     &then.effect,
                     then.object,
+                    then.player,
                 );
                 self.queue_triggers(pending)?;
             }

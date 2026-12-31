@@ -2501,6 +2501,19 @@ impl CastState for World {
             req.object
         })
     }
+    fn is_activation(&self, req: &CastRequest) -> bool {
+        let CastKind::Ability { ability_id } = &req.kind else {
+            return false;
+        };
+        if self.object(req.object).is_some() {
+            return self.activation(req.object, ability_id).is_some();
+        }
+        // CR 113.7a. The source is gone, but its ability is still on the stack.
+        let mut stack = self.play.stack.iter();
+        stack.any(|e| {
+            e.source == Some(req.object) && matches!(e.kind, crate::resolve::EntryKind::Activated)
+        })
+    }
     fn source_has_quality(&self, req: &CastRequest, stack: ObjectId, q: &str) -> bool {
         if let Ok(selector) = serde_json::from_str::<ObjectSelectorAST>(q) {
             let id = if matches!(req.kind, CastKind::Ability { .. })

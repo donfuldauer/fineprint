@@ -274,6 +274,8 @@ pub(crate) struct Play {
     pub(in crate::api) announced: BTreeMap<ObjectId, crate::view::Announcement>,
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: std::collections::VecDeque<BTreeSet<CardId>>,
+    /// The players who didn't win each of `returned_children`.
+    pub(crate) child_losers: std::collections::VecDeque<BTreeSet<PlayerId>>,
     /// How much of the log and of `domain` precedes the last child that returned in this
     /// chunk. Only used to report the events after it: never encoded or hashed.
     pub(in crate::api) resumed: Option<crate::api::domain::Reported>,
@@ -480,7 +482,7 @@ pub(crate) struct Play {
     pub(super) links: super::keyword_links::KeywordLinks,
 }
 
-crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, paying_alternative, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, entered_last, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, permission_price, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, paying_alternative, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, entered_last, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, permission_price, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error, child_losers });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -862,6 +864,14 @@ impl Play {
                 encode_expiry(expiry, out);
             }
         }
+        if !self.hooks.open_zones.is_empty() {
+            out.extend_from_slice(b"open-zones");
+            (self.hooks.open_zones.len() as u64).encode_canonical(out);
+            for (zone, expiry) in &self.hooks.open_zones {
+                zone.encode(out);
+                encode_expiry(expiry, out);
+            }
+        }
         // REQ-CORE-005. Permissions to cast exiled cards change the legal plays.
         if !self.exiled.is_empty() {
             out.extend_from_slice(b"exile-permissions");
@@ -920,6 +930,13 @@ impl Play {
             (self.returned_children.len() as u64).encode_canonical(out);
             for excluded in &self.returned_children {
                 excluded.encode_canonical(out);
+            }
+        }
+        if !self.child_losers.is_empty() {
+            out.extend_from_slice(b"child-losers");
+            (self.child_losers.len() as u64).encode_canonical(out);
+            for losers in &self.child_losers {
+                losers.encode_canonical(out);
             }
         }
         if let Some(injections) = &self.told_injections {
@@ -1053,6 +1070,16 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
             player.encode_canonical(out);
             after_turn.encode_canonical(out);
         }
+        ExpiryHook::EventHappens {
+            event,
+            or_end_of_turn,
+        } => {
+            out.push(11);
+            fineprint_dsl::canonical::to_canonical_vec(event)
+                .unwrap_or_else(|_| serde_json::to_vec(event).unwrap_or_default())
+                .encode_canonical(out);
+            or_end_of_turn.encode_canonical(out);
+        }
         ExpiryHook::WhilePredicateHolds(pred) => {
             out.push(4);
             fineprint_dsl::canonical::to_canonical_vec(pred)
@@ -1072,6 +1099,10 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
         ExpiryHook::CleanupOfNextTurnOf { player, after_turn } => {
             out.push(8);
             player.encode_canonical(out);
+            after_turn.encode_canonical(out);
+        }
+        ExpiryHook::CleanupOfNextTurn { after_turn } => {
+            out.push(12);
             after_turn.encode_canonical(out);
         }
         ExpiryHook::CombatOfNextTurnOf { player, after_turn } => {
@@ -1299,6 +1330,8 @@ impl World {
                     | M::RemoveAllAbilities
                     | M::RemoveNonmanaAbilities
                     | M::RewriteText { .. }
+                    | M::SetTextBox { .. }
+                    | M::SetFullText(_)
                     | M::RemoveAbility { .. } => true,
                     M::AddAbility(AbilityAST::Keyword(k)) => {
                         activated_keywords::names_activated_keyword(&k.keyword)
@@ -2987,6 +3020,7 @@ impl World {
                     .map_err(|e| failure(format!("face-down permanent: {e:?}")))?;
             }
         }
+        self.follow_open_zones()?;
         // CR 611.3a. A permanent can have the activated abilities of a revealed top card.
         if tops(self) != before
             && self.uses_text(&["GAIN_ACTIVATIONS", crate::layers::statics::REVEALED_TOP])
@@ -2999,7 +3033,9 @@ impl World {
     /// [`World::refresh_rules`], only if some player may look at the top of their library.
     pub(super) fn refresh_library_look(&mut self) -> Result<(), Interrupt> {
         let mut players = self.zones.players().into_iter();
-        if players.any(|p| Self::looks_at_library_top(&self.play.rules, p)) {
+        if !self.play.hooks.open_zones.is_empty()
+            || players.any(|p| Self::looks_at_library_top(&self.play.rules, p))
+        {
             self.refresh_rules()?;
         }
         Ok(())
@@ -5518,14 +5554,12 @@ impl World {
                 });
             }
         }
-        let ignorable = self.ignore_routes(p).into_iter().map(|(id, _)| id);
-        for object in ignorable.collect::<BTreeSet<_>>() {
-            if !self
-                .payable_routes(p, object, super::specials::IGNORE)
-                .is_empty()
-            {
+        let ignoring = super::specials::IGNORE;
+        let sources = self.ignore_routes(p).into_iter().map(|(id, _)| id);
+        for object in sources.collect::<BTreeSet<_>>() {
+            if !self.payable_routes(p, object, ignoring).is_empty() {
                 out.push(SpecialCandidate {
-                    kind: super::specials::IGNORE.into(),
+                    kind: ignoring.into(),
                     object,
                     could_begin_to_cast: false,
                     available: true,
@@ -5619,6 +5653,9 @@ impl World {
         let Some(route) = self.pay_special(p, id, action_kind, choices)? else {
             return Ok(());
         };
+        if self.ignore_paid(p, id, &route)? {
+            return Ok(());
+        }
         if let Some(stamp) = route.end_group {
             return self.end_resolved_group(id, p, stamp);
         }

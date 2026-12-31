@@ -879,10 +879,12 @@ pub(crate) struct RegenerationThen {
     /// What the shield protects.
     pub(crate) object: ObjectId,
     pub(crate) controller: PlayerId,
+    /// The first player among the targets of the ability that made the shield: `$player`.
+    pub(crate) player: Option<PlayerId>,
     pub(crate) effect: Vec<fineprint_dsl::effect::Instruction>,
 }
 
-crate::rename::rename_ids!(RegenerationThen { source, object } keep { controller, effect });
+crate::rename::rename_ids!(RegenerationThen { source, object } keep { controller, player, effect });
 
 /// What the bus needs to know of a live zone-change ability besides its effect.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1062,6 +1064,10 @@ impl CanonicalEncode for ReplacementRegistry {
                 then.source.encode_canonical(out);
                 then.object.encode_canonical(out);
                 then.controller.encode_canonical(out);
+                if let Some(player) = then.player {
+                    out.extend_from_slice(b"player");
+                    player.encode_canonical(out);
+                }
                 crate::layers::put_typed(out, &then.effect);
             }
         }

@@ -1396,6 +1396,10 @@ fn regenerate<H: EffectHost>(
                     source,
                     object,
                     controller: ctx.controller,
+                    player: ctx.targets.iter().flatten().find_map(|t| match t {
+                        crate::interp::Referent::Player(p) => Some(*p),
+                        crate::interp::Referent::Object(_) => None,
+                    }),
                     effect: then.to_vec(),
                 },
             );

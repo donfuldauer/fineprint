@@ -58,6 +58,24 @@ impl Route {
     }
 }
 
+/// The member of a PROHIBITION with the costs for which a player ignores it until end of turn.
+pub(super) const IGNORE_COST: &str = "ignoreCost";
+/// The member of a live rule that names the ability which is ignored.
+pub(super) const IGNORED_KEY: &str = "ignoredKey";
+/// The special action of ignoring the effect of a static ability (CR 116.2d).
+
+/// The costs of [`IGNORE_COST`], if they can be paid for a special action.
+pub(super) fn ignore_cost(rule: &fineprint_dsl::ability::RuleModification) -> Option<Vec<CostAST>> {
+    let raw = rule.params.get(IGNORE_COST)?.clone();
+    let costs = flat(serde_json::from_value(raw).ok()?);
+    (!costs.is_empty() && fault_in(&costs, false).is_none()).then_some(costs)
+}
+
+/// The key under which the turn remembers that `p` ignores the ability `key`.
+pub(super) fn ignored_by(key: &str, p: PlayerId) -> String {
+    format!("{key}.{}", p.get())
+}
+
 /// The keywords whose cost is that of a special action, or of the cast that one allows.
 const SPECIAL: [&str; 5] = ["MORPH", "DISGUISE", "SUSPEND", "PLOT", "FORETELL"];
 
@@ -252,9 +270,16 @@ impl World {
             })
     }
 
+    /// CR 116.2d. The abilities that `p` can pay to ignore, one route for each.
+    pub(super) fn ignore_routes(&self, p: PlayerId) -> Vec<(ObjectId, Route)> {
+        let mut routes = self.named_routes(p);
+        routes.extend(self.ban_routes(p));
+        routes
+    }
+
     /// CR 116.2d. The static abilities that `p` can pay to ignore for the rest of the turn, each
     /// with the object that has it.
-    pub(super) fn ignore_routes(&self, p: PlayerId) -> Vec<(ObjectId, Route)> {
+    fn named_routes(&self, p: PlayerId) -> Vec<(ObjectId, Route)> {
         let rules = &self.play.rules;
         let offers = rules
             .applying(fineprint_dsl::ability::RuleKind::ZoneRule, p)
@@ -293,11 +318,60 @@ impl World {
         self.refresh_rules()
     }
 
+    // CR 116.2d. The bans that `p` can pay to ignore, one route for each.
+    fn ban_routes(&self, p: PlayerId) -> Vec<(ObjectId, Route)> {
+        use fineprint_dsl::ability::RuleKind;
+        let mut routes: Vec<(ObjectId, Route)> = Vec::new();
+        for entry in self.play.rules.applying(RuleKind::Prohibition, p) {
+            let rule = &entry.modification;
+            let (Some(source), Some(costs), Some(key)) = (
+                entry.source,
+                ignore_cost(rule),
+                rule.params.get(IGNORED_KEY).and_then(|k| k.as_str()),
+            ) else {
+                continue;
+            };
+            let route_kind = format!("{IGNORE}.{key}");
+            // One ability can forbid several things.
+            if routes
+                .iter()
+                .any(|(id, r)| *id == source && r.route_kind == route_kind)
+            {
+                continue;
+            }
+            let route = Route {
+                route_kind,
+                costs,
+                mega: false,
+                end_group: None,
+                counters: None,
+                minimum_x: None,
+            };
+            routes.push((source, route));
+        }
+        routes
+    }
+
+    /// CR 116.2d. `p` paid by `route` to ignore an ability of `id`. `false` for another route.
+    pub(super) fn ignore_paid(
+        &mut self,
+        p: PlayerId,
+        id: ObjectId,
+        route: &Route,
+    ) -> Result<bool, Interrupt> {
+        let key = route.route_kind.strip_prefix(IGNORE);
+        let Some(key) = key.and_then(|k| k.strip_prefix('.')) else {
+            return Ok(false);
+        };
+        self.play.used_turn.insert((id, ignored_by(key, p)), 1);
+        self.refresh_rules()?;
+        Ok(true)
+    }
+
     fn action_routes(&self, p: PlayerId, id: ObjectId, kind: &str) -> Vec<Route> {
         if kind == IGNORE {
-            return self
-                .ignore_routes(p)
-                .into_iter()
+            let routes = self.ignore_routes(p).into_iter();
+            return routes
                 .filter_map(|(object, route)| (id == object).then_some(route))
                 .collect();
         }

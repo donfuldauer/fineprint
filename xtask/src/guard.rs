@@ -817,8 +817,15 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             kind == "ZoneRule"
         }
         ("api/host/rules.rs", "action_only_fault") => matches!(kind, "DrawRule" | "ZoneRule"),
-        ("api/host/rules.rs", "controls_searches" | "note_bottom_draws" | "token_taker") => {
-            kind == "ZoneRule"
+        (
+            "api/host/rules.rs",
+            "controls_searches" | "note_bottom_draws" | "token_taker" | "more_villainous_choices",
+        ) => kind == "ZoneRule",
+        // The bans that a player can pay to ignore (CR 116.2d).
+        ("api/host/specials.rs", "ignore_routes") => kind == "Prohibition",
+        // Checks the parameters of a definition; it reads no RuleSet.
+        ("api/host/open_zones.rs", "top_card_test") => {
+            matches!(kind, "CastPermission" | "PlayPermission" | "ZoneRule")
         }
         ("api/host/trigger_keywords.rs", "cascade_lands") => kind == "ZoneRule",
         // The number of copies that a card allows in a deck; it reads no RuleSet.

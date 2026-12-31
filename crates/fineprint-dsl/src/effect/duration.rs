@@ -9,7 +9,7 @@ use serde::ser::{SerializeMap, Serializer};
 use serde_json::Value;
 
 use super::util::req;
-use crate::ability::StepId;
+use crate::ability::{EventMatcher, StepId};
 use crate::expr::json::{
     AsMap, FromJson, JResult, Members, Obj, deserialize_via_from_json, str_of,
 };
@@ -59,6 +59,8 @@ pub enum DurationAST {
     Perpetual,
     /// `UNTIL_END_OF_YOUR_NEXT_TURN`: through the following turn of the controller.
     UntilEndOfYourNextTurn,
+    /// `UNTIL_END_OF_NEXT_TURN`: through the turn after this one, whoever takes it.
+    UntilEndOfNextTurn,
     /// `UNTIL_END_OF_NEXT_TURN_OF{player, fromTurnStart?}`: through the following turn of the
     /// player, who is fixed as the effect begins.
     UntilEndOfNextTurnOf {
@@ -73,11 +75,19 @@ pub enum DurationAST {
         /// combat phase is still to come (JSON `orThisTurn`, `true` when given).
         or_this_turn: bool,
     },
+    /// `UNTIL_EVENT{event, orEndOfTurn?}`: until an event that `event` matches happens, whose
+    /// subject and filters are read like those of a triggered ability.
+    UntilEvent {
+        /// The event that ends the effect. It binds nothing and has no batch.
+        event: Box<EventMatcher>,
+        /// The effect ends with the turn at the latest (JSON `orEndOfTurn`, `true` when given).
+        or_end_of_turn: bool,
+    },
 }
 
 impl DurationAST {
     /// Every `kind` string, in declaration order (REQ-DSL-010).
-    pub const KINDS: [&'static str; 11] = [
+    pub const KINDS: [&'static str; 13] = [
         "UNTIL_END_OF_TURN",
         "UNTIL_YOUR_NEXT_TURN",
         "UNTIL_END_OF_COMBAT",
@@ -89,6 +99,8 @@ impl DurationAST {
         "PERPETUAL",
         "UNTIL_END_OF_YOUR_NEXT_TURN",
         "UNTIL_END_OF_NEXT_TURN_OF",
+        "UNTIL_EVENT",
+        "UNTIL_END_OF_NEXT_TURN",
     ];
 
     /// The `kind` string of this duration, e.g. `"UNTIL_END_OF_TURN"` (REQ-DSL-010).
@@ -105,7 +117,9 @@ impl DurationAST {
             DurationAST::Permanent => "PERMANENT",
             DurationAST::Perpetual => "PERPETUAL",
             DurationAST::UntilEndOfYourNextTurn => "UNTIL_END_OF_YOUR_NEXT_TURN",
+            DurationAST::UntilEndOfNextTurn => "UNTIL_END_OF_NEXT_TURN",
             DurationAST::UntilEndOfNextTurnOf { .. } => "UNTIL_END_OF_NEXT_TURN_OF",
+            DurationAST::UntilEvent { .. } => "UNTIL_EVENT",
         }
     }
 
@@ -148,6 +162,7 @@ impl FromJson for DurationAST {
             "PERMANENT" => DurationAST::Permanent,
             "PERPETUAL" => DurationAST::Perpetual,
             "UNTIL_END_OF_YOUR_NEXT_TURN" => DurationAST::UntilEndOfYourNextTurn,
+            "UNTIL_END_OF_NEXT_TURN" => DurationAST::UntilEndOfNextTurn,
             "UNTIL_END_OF_NEXT_TURN_OF" => DurationAST::UntilEndOfNextTurnOf {
                 player: req(&mut o, "player")?,
                 from_turn_start: match o.opt("fromTurnStart")? {
@@ -174,6 +189,20 @@ impl FromJson for DurationAST {
                     }
                 },
             },
+            "UNTIL_EVENT" => {
+                let event: EventMatcher = req(&mut o, "event")?;
+                if event.bind.is_some() || event.batch.is_some() || event.batch_by.is_some() {
+                    return Err("the event of a duration has no bind and no batch".to_owned());
+                }
+                DurationAST::UntilEvent {
+                    event: Box::new(event),
+                    or_end_of_turn: match o.opt("orEndOfTurn")? {
+                        None => false,
+                        Some(Value::Bool(true)) => true,
+                        Some(_) => return Err("orEndOfTurn must be true".to_owned()),
+                    },
+                }
+            }
             other => return Err(format!("unknown duration kind {other:?}")),
         };
         o.finish()?;
@@ -196,6 +225,16 @@ impl Members for DurationAST {
             }
             DurationAST::ForAsLongAs { predicate } => m.serialize_entry("predicate", predicate),
             DurationAST::WhileControlledBy { player } => m.serialize_entry("player", player),
+            DurationAST::UntilEvent {
+                event,
+                or_end_of_turn,
+            } => {
+                m.serialize_entry("event", event)?;
+                if *or_end_of_turn {
+                    m.serialize_entry("orEndOfTurn", or_end_of_turn)?;
+                }
+                Ok(())
+            }
             DurationAST::UntilEndOfNextTurnOf {
                 player,
                 from_turn_start,
@@ -220,6 +259,7 @@ impl Members for DurationAST {
             | DurationAST::WhileSourceOnBattlefield
             | DurationAST::Permanent
             | DurationAST::UntilEndOfYourNextTurn
+            | DurationAST::UntilEndOfNextTurn
             | DurationAST::Perpetual => Ok(()),
         }
     }

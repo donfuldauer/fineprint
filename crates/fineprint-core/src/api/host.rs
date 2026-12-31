@@ -91,6 +91,7 @@ mod player_subjects;
 mod prevention;
 pub(super) use play::Intervention;
 pub(crate) use player_subjects::check_event_subjects;
+mod open_zones;
 mod puzzle;
 mod replacement;
 #[cfg(test)]
@@ -112,6 +113,7 @@ mod stack;
 mod state;
 mod stickers;
 mod symbols;
+mod table_natives;
 mod tokens;
 mod top_reveals;
 mod trigger_keywords;
@@ -2528,6 +2530,8 @@ mod feat_5_tests;
 mod feat_61_tests;
 #[cfg(test)]
 mod feat_62_tests;
+#[cfg(test)]
+mod feat_63_tests;
 #[cfg(test)]
 mod feat_6_tests;
 #[cfg(test)]

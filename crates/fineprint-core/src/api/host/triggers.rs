@@ -1869,6 +1869,32 @@ impl World {
             Ok(())
         })
     }
+    // CR 611.2a. The effects that last until an event like one of these.
+    fn end_at_events(&mut self, before: &World, events: &[TriggerEvent]) -> Result<(), Interrupt> {
+        let mut over = Vec::new();
+        {
+            let views = Views {
+                before,
+                after: self,
+            };
+            for (id, event, ctx) in self.play.hooks.flow.until_events() {
+                // CR 609.7. The effect doesn't need its source any more.
+                let source = ctx.source.unwrap_or(ObjectId::new(0));
+                if events
+                    .iter()
+                    .any(|e| crate::triggers::is_event(&views, source, ctx.controller, event, e))
+                {
+                    over.push(id);
+                }
+            }
+        }
+        if over.is_empty() {
+            return Ok(());
+        }
+        self.expire_flow_with(None, over)?;
+        self.refresh_statics(&[])
+    }
+
     // CR 603.2c, 400.7. `counted` holds the uses of limited triggers, also of
     // sources that have left, over every batch observed against one `before`.
     fn observe_counted(
@@ -1886,6 +1912,7 @@ impl World {
                 self.control_history(id, player);
             }
         }
+        self.end_at_events(before, events)?;
         self.count_deeds(events);
         if self.count_turn_deeds(events) {
             self.refresh_counts()?;
