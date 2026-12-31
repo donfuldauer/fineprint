@@ -1042,13 +1042,6 @@ fn eval_pred(
                     && env.battle_protector(s.id).is_some_and(|p| who.contains(&p))
             })
         }
-        PredicateAST::ControllerMatches { matches } => match subject {
-            Subject::Object(s) => match s.controller {
-                Some(p) => eval_predicate_player(env, ctx, matches, p)?,
-                None => false,
-            },
-            Subject::Player(_) => false,
-        },
         PredicateAST::HasMost { value } => {
             let Subject::Player(player) = subject else {
                 return Ok(false);

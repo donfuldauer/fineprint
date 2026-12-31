@@ -543,7 +543,6 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::ControlledSinceTurnBegan
         | PredicateAST::ControlledSinceYourTurnBegan
         | PredicateAST::ProtectedBy { .. }
-        | PredicateAST::ControllerMatches { .. }
         | PredicateAST::HasMost { .. }
         | PredicateAST::Enchants { .. }
         | PredicateAST::BandedWith { .. }

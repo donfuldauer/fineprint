@@ -800,11 +800,6 @@ pub enum PredicateAST {
         /// Who protects it.
         player: PlayerSelectorAST,
     },
-    /// `CONTROLLER_MATCHES`: the test holds for the player who controls the object.
-    ControllerMatches {
-        /// The test of a player.
-        matches: Box<PredicateAST>,
-    },
     /// `HAS_MOST`: the value, worked out with the tested player as `AFFECTED`, is greater than for
     /// each other player.
     HasMost {
@@ -1617,7 +1612,6 @@ impl PredicateAST {
             PredicateAST::BaseToughness { .. } => "BASE_TOUGHNESS",
             PredicateAST::NoAbilities => "NO_ABILITIES",
             PredicateAST::ProtectedBy { .. } => "PROTECTED_BY",
-            PredicateAST::ControllerMatches { .. } => "CONTROLLER_MATCHES",
             PredicateAST::HasMost { .. } => "HAS_MOST",
             PredicateAST::Enchants { .. } => "ENCHANTS",
             PredicateAST::BandedWith { .. } => "BANDED_WITH",
@@ -1691,9 +1685,6 @@ impl PredicateAST {
             },
             "NO_ABILITIES" => PredicateAST::NoAbilities,
             "PROTECTED_BY" => PredicateAST::ProtectedBy { player: player(o)? },
-            "CONTROLLER_MATCHES" => PredicateAST::ControllerMatches {
-                matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
-            },
             "HAS_MOST" => PredicateAST::HasMost { value: value(o)? },
             "ENCHANTS" => PredicateAST::Enchants { value: word(o)? },
             link @ ("BANDED_WITH" | "EXPLOITED_BY") => {
@@ -1986,7 +1977,6 @@ impl Members for PredicateAST {
             | PredicateAST::Enchants { value }
             | PredicateAST::HasColor { value } => m.serialize_entry("value", value),
             PredicateAST::HasMost { value } => m.serialize_entry("value", value),
-            PredicateAST::ControllerMatches { matches } => m.serialize_entry("matches", matches),
             PredicateAST::HasAbility { kind } => m.serialize_entry("kind", kind),
             PredicateAST::HasKeyword { keyword } => {
                 ser_check(check_free_str(keyword, "keyword"))?;
