@@ -154,7 +154,7 @@ fn native(id: &str, params: Value) -> Value {
 
 /// The abilities of an activated ability with `effect`.
 fn does(effect: Value) -> Value {
-    json!([{"kind":"ACTIVATED","abilityId":"test.does","cost":{"cost":"PAY_MANA","mana":"{0}"},
+    json!([{"kind":"ACTIVATED","abilityId":"test.does","cost":[{"cost":"PAY_MANA","mana":"{0}"}],
         "effect":effect}])
 }
 
@@ -226,7 +226,8 @@ fn req_dsl_010_control_of_spells() {
 fn req_dsl_010_ability_for_a_spell() {
     let give = native(
         "native.spell.give_ability",
-        json!({"objects":all_spells(),"ability":{"kind":"KEYWORD","keyword":"FLYING"}}),
+        json!({"objects":all_spells(),"ability":{"kind":"KEYWORD",
+            "abilityId":"test.flying","keyword":"FLYING"}}),
     );
     let (mut w, source) = main_phase();
     let spell = on_stack(&mut w, P1, "Creature");
@@ -262,7 +263,7 @@ fn req_dsl_010_sacrifice_one_of_each() {
 fn req_dsl_010_chosen_pile() {
     let piles = native(
         "native.zone.chosen_pile",
-        json!({"players":{"players":"OPPONENTS"},
+        json!({"players":{"ref":"EACH_OPPONENT"},
             "objects":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}),
     );
     assert!(!refused("Sorcery", spell(json!([piles.clone()]))));
@@ -341,7 +342,7 @@ fn req_dsl_010_shared_keywords() {
     set(
         &mut w,
         source,
-        json!([{"kind":"KEYWORD","keyword":"FLYING"}]),
+        json!([{"kind":"KEYWORD","abilityId":"test.flying","keyword":"FLYING"}]),
     );
     run(&mut w, source, share);
     live(&mut w);
@@ -387,11 +388,12 @@ fn req_dsl_010_trigger_unless_paid() {
         "native.trigger.unless_paid",
         json!({"player":me(),"costs":[{"cost":"PAY_LIFE","amount":{"LITERAL":2}}],
             "trigger":{"op":"CREATE_DELAYED_TRIGGER","oneShot":true,
-                "trigger":{"mode":"PHASE_STEP","step":"UPKEEP","player":me()},
+                "trigger":{"mode":"PHASE_STEP","step":"UPKEEP","whose":me()},
                 "effect":[gain(json!({"LITERAL":1}))]}}),
     );
     let (mut w, source) = main_phase();
     run(&mut w, source, delay);
+    live(&mut w);
     let (_, route) = w.offered_payments(P1).remove(0);
     let offer = route.offer.unwrap();
     let id = offer.delayed.unwrap();
@@ -417,7 +419,7 @@ fn req_dsl_010_offers_after_dice() {
 fn req_cast_001_target_that_a_rule_requires() {
     let demand = rule(
         json!({"type":"RULE","kind":"TARGETING_RULE","effect":"REQUIRE",
-        "objects":{"ref":"SELF"},"players":{"players":"OPPONENTS"}}),
+        "objects":{"ref":"SELF"},"players":{"ref":"EACH_OPPONENT"}}),
     );
     assert!(!refused("Creature", demand));
     let [a, b, c] = [1, 2, 3].map(|n| ChoiceTarget::Object(ObjectId::new(n)));
@@ -439,7 +441,7 @@ fn req_cast_001_target_that_a_rule_requires() {
 #[test]
 fn req_dsl_010_activators_granter() {
     let ability = json!({"kind":"ACTIVATED","abilityId":"test.given","activators":"GRANTER",
-        "cost":{"cost":"PAY_MANA","mana":"{0}"},"effect":[gain(json!({"LITERAL":1}))]});
+        "cost":[{"cost":"PAY_MANA","mana":"{0}"}],"effect":[gain(json!({"LITERAL":1}))]});
     let give = json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"PERMANENT"},"effects":[
         {"type":"CHAR","layer":"6","affected":{"ref":"SELF"},
             "modification":{"op":"ADD_ABILITY","ability":ability}}]});
@@ -455,7 +457,7 @@ fn req_dsl_010_activators_granter() {
         &mut w,
         source,
         json!({"op":"GAIN_CONTROL","objects":{"ref":"SELF"},
-        "duration":{"kind":"PERMANENT"},"player":{"players":"OPPONENTS"}}),
+        "duration":{"kind":"PERMANENT"},"player":{"ref":"EACH_OPPONENT"}}),
     );
     live(&mut w);
     assert!(!offered(&w));
@@ -516,7 +518,7 @@ fn req_cast_001_shapes_of_abilities() {
         }
         out
     };
-    let damage = json!({"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"targets":target(),
+    let damage = json!({"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":target(),
         "amount":{"LITERAL":2}});
     let mut random = does(json!([damage.clone()]));
     random[0]["targets"] = json!([slot(0, json!({"random":true}))]);
