@@ -67,11 +67,12 @@ func area(seat: String) -> Area:
 func pile(seat: String, zone: String) -> CardPose:
 	var a := area(seat)
 	var depth := ["library", "graveyard", "exile", "command"].find(zone)
-	var side := 1.05 if zone == "exile" else 0.0
 	# A tall table has no room at the sides, so piles lie in the corners behind the lands.
 	if tall and (a.near or far.size() == 1): return CardPose.new(Vector3((-3.75 if a.near else -4.1) + depth * 0.85, 0.08, 5.55 if a.near else -5.5), CardPose.flat(0.0 if a.near else PI), 0.7)
-	if a.near: return CardPose.new(Vector3(7.75 + side, 0.08, -0.1 if zone == "command" else 3.45 - mini(depth, 1) * 1.45), CardPose.flat(), 0.82)
-	if far.size() == 1: return CardPose.new(Vector3(-7.75 - side, 0.08, 0.35 if zone == "command" else -3.1 + mini(depth, 1) * 1.45), CardPose.flat(PI), 0.82)
+	# One column between the rows and the raised edge of the table. A second one would lie under the edge.
+	# The library stands tall and needs a wider gap, or it hides a part of the graveyard.
+	if a.near: return CardPose.new(Vector3(7.75, 0.08, 3.42 - depth * 1.22 + (0.13 if depth == 0 else 0.0)), CardPose.flat(), 0.82)
+	if far.size() == 1: return CardPose.new(Vector3(-7.75, 0.08, -3.3 + depth * 1.22), CardPose.flat(PI), 0.82)
 	return CardPose.new(Vector3(a.x - a.half + 0.35 + depth * 0.62, 0.08, -5.2 if tall else -4.55), CardPose.flat(PI), 0.42)
 
 ## Where a seat's hand is held, for cards that come and go unseen.
