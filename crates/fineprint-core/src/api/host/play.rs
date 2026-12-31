@@ -2703,6 +2703,7 @@ impl World {
     pub(super) fn refresh_rules(&mut self) -> Result<(), Interrupt> {
         self.play.rules = self.live_rules()?;
         self.note_wither();
+        self.note_bottom_draws();
         let players = self.zones.players();
         let tops = |w: &World| -> Vec<_> {
             let players = w.zones.players().into_iter();
@@ -2766,6 +2767,13 @@ impl World {
                                 .is_some_and(|v| *v == true)
                 })
                 .any(|e| {
+                    if e.modification
+                        .params
+                        .get("objects")
+                        .is_some_and(names_owned_links)
+                    {
+                        return self.combat_selects(e, "objects", id);
+                    }
                     let mut ctx = Self::rule_context(e);
                     self.install_links(&mut ctx);
                     e.modification
@@ -3733,6 +3741,21 @@ pub(super) fn exile_look_fault(rule: &fineprint_dsl::ability::RuleModification) 
     (!read).then(|| "LOOK_AT_EXILED needs players and a LINKED reference".to_owned())
 }
 
+/// Whether `raw` names cards of a link that a player owns: a filter with these two tests alone, which
+/// tells nothing about the face of a card.
+fn names_owned_links(raw: &serde_json::Value) -> bool {
+    let tests = raw.get("conditions").and_then(serde_json::Value::as_array);
+    let Some([one, other]) = tests.map(Vec::as_slice) else {
+        return false;
+    };
+    let is = |v: &serde_json::Value, pred: &str| v.get("pred").is_some_and(|p| p == pred);
+    let linked =
+        |v: &serde_json::Value| is(v, "SAME_AS") && v.get("ref").is_some_and(|r| r == "LINKED");
+    raw.get("op").is_some_and(|op| op == "AND")
+        && raw.get("count").is_none()
+        && (linked(one) && is(other, "OWNED_BY") || linked(other) && is(one, "OWNED_BY"))
+}
+
 /// REQ-ING-008. What keeps `faceDown` of a permission from being read.
 pub(super) fn look_permission_fault(
     rule: &fineprint_dsl::ability::RuleModification,
@@ -3747,8 +3770,7 @@ pub(super) fn look_permission_fault(
     let linked = rule
         .params
         .get("objects")
-        .and_then(|o| o.get("ref"))
-        .is_some_and(|r| r == "LINKED");
+        .is_some_and(|o| o.get("ref").is_some_and(|r| r == "LINKED") || names_owned_links(o));
     let read = *value == true && linked && rule.params.get("zone").is_some_and(|z| z == "EXILE");
     (!read).then(|| "faceDown is true, with the zone EXILE and a LINKED reference".to_owned())
 }

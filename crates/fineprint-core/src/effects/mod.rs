@@ -718,6 +718,16 @@ pub(crate) fn choose_objects<H: EffectHost>(
     let mut cands = c.candidates;
     cands.sort_unstable();
     cands.dedup();
+    if let Some(total) = c.spec.and_then(|s| s.total.as_ref()) {
+        return choose_within(
+            host,
+            choices,
+            ctx,
+            c.spec.cloned(),
+            total,
+            (cands, c.max, c.cr),
+        );
+    }
     let n = cands.len();
     // CR 609.3: an effect does only as much as possible.
     let max = c.max.min(n);
@@ -769,6 +779,61 @@ pub(crate) fn choose_objects<H: EffectHost>(
             _ => Err(failure("expected an object selection")),
         },
     }
+}
+
+/// CR 608.2d. Objects that together have at most a total. Each question offers what still fits, so
+/// that every answer is legal; an empty one ends the choice.
+fn choose_within<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    mut spec: Option<ChoiceSpec>,
+    total: &fineprint_dsl::choice::ChoiceTotal,
+    (candidates, max, cr): (Vec<ObjectId>, usize, &'static str),
+) -> Result<Vec<ObjectId>, Interrupt> {
+    if let Some(s) = &mut spec {
+        s.total = None;
+    }
+    let mut left = value_of(host, ctx, &total.max)?;
+    let mut open: Vec<(ObjectId, i64)> = candidates
+        .into_iter()
+        .filter_map(|id| {
+            let o = host.object(id)?;
+            let n = match total.metric.as_str() {
+                "POWER" => o.power.unwrap_or_default(),
+                "TOUGHNESS" => o.toughness.unwrap_or_default(),
+                _ => o.mana_value,
+            };
+            Some((id, n))
+        })
+        .collect();
+    let mut out = Vec::new();
+    while out.len() < max {
+        let picked = choose_objects(
+            host,
+            choices,
+            ctx,
+            ObjectChoice {
+                spec: spec.as_ref(),
+                default_chooser: ctx.controller,
+                candidates: (open.iter().filter(|(_, n)| *n <= left))
+                    .map(|(id, _)| *id)
+                    .collect(),
+                min: 0,
+                max: 1,
+                cr,
+            },
+        )?;
+        let Some(&id) = picked.first() else {
+            break;
+        };
+        if let Some(at) = open.iter().position(|(o, _)| *o == id) {
+            left = left.saturating_sub(open.remove(at).1);
+        }
+        out.push(id);
+    }
+    out.sort_unstable();
+    Ok(out)
 }
 
 /// REQ-CORE-004, REQ-API-004. A question shows its answer to the players that `revealTo` names, so

@@ -425,6 +425,17 @@ impl World {
             let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
             *count = json!(n.clamp(0, MAX_LITERAL));
         }
+        // CR 608.2h, 614.1c. And a number of counters that something enters with.
+        if rule.kind == RuleKind::ZoneRule
+            && rule.params.get("action") == Some(&json!("ENTER_WITH_COUNTERS"))
+            && let Some(count) = rule.params.get_mut("count")
+            && !count.is_number()
+        {
+            let expr: ValueExpressionAST =
+                serde_json::from_value(count.clone()).map_err(|e| format!("{e:?}"))?;
+            let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
+            *count = json!(n.clamp(0, MAX_LITERAL));
+        }
         if matches!(rule.kind, RuleKind::MaxHandSize | RuleKind::BlockCapacity) {
             return self.fix_hand_size(ctx, rule);
         }

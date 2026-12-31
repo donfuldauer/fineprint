@@ -513,6 +513,7 @@ fn remember(key: &str, objects: ObjectSelectorAST) -> Instruction {
 fn put_counters(objects: ObjectSelectorAST, kind: &str, count: ValueExpressionAST) -> Instruction {
     Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects,
         kind: kind.to_owned(),

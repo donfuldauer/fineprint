@@ -89,6 +89,8 @@ pub(super) struct Hooks {
     // The card that is being played as a land (CR 116.2a), only while it enters. Never encoded or
     // hashed: a choice made meanwhile starts the action again.
     pub(super) playing_land: Option<ObjectId>,
+    /// CR 728.5. The cards that the restart of the game that is being carried out leaves in exile.
+    pub(super) restart_keeps: std::collections::BTreeSet<ObjectId>,
     // The entry of the stack whose instruction is being carried out: a spell that it casts lies
     // above it. Empty between two decisions, so it is never encoded or hashed.
     pub(super) resolving: Option<ObjectId>,
@@ -131,7 +133,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants, playing_land } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants, playing_land, restart_keeps } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
 
 pub(super) use crate::interp::moved_key;
 
@@ -708,6 +710,43 @@ impl World {
                 let registry = NativeRegistry::builtin();
                 let report = registry.invoke(self, &bound, ctx.controller, ctx.source, choices)?;
                 self.game.record_native(report.record);
+            }
+            // CR 728.4, 728.5. Cards in exile stay there, then enter under the controller's control.
+            NativeEffect(ast)
+                if ast.id == crate::native::RESTART_GAME_ID && !ast.params.is_empty() =>
+            {
+                let raw = ast
+                    .params
+                    .get("keepInExile")
+                    .filter(|_| ast.params.len() == 1);
+                let raw = raw.ok_or_else(|| broken("a restart takes keepInExile alone"))?;
+                let kept: fineprint_dsl::expr::ObjectSelectorAST =
+                    serde_json::from_value(raw.clone()).map_err(broken)?;
+                let ids = interp::select_objects(self, ctx, &kept)
+                    .map_err(broken)?
+                    .items;
+                let exiled = |id: &ObjectId| {
+                    self.zones
+                        .object(*id)
+                        .is_some_and(|o| o.zone == ZoneId::Exile)
+                };
+                self.play.hooks.restart_keeps = ids.into_iter().filter(exiled).collect();
+                let mut plain = ast.clone();
+                plain.params.clear();
+                let registry = NativeRegistry::builtin();
+                let report = registry.invoke(self, &plain, ctx.controller, ctx.source, choices)?;
+                self.game.record_native(report.record);
+                let ids = std::mem::take(&mut self.play.hooks.restart_keeps);
+                if let Some(&first) = ids.first() {
+                    let mut own = super::environment::context(ctx.controller, first);
+                    let ids = ids.into_iter().map(interp::Referent::Object).collect();
+                    own.bindings.insert("$kept".into(), ids);
+                    let step = serde_json::json!({"op":"MOVE","toZone":"BATTLEFIELD",
+                        "objects":{"ref":"BOUND","var":"$kept"},
+                        "underControlOf":{"ref":"CONTROLLER"}});
+                    let step = serde_json::from_value(step).map_err(broken)?;
+                    self.instruction(choices, &own, &step)?;
+                }
             }
             NativeEffect(ast) => {
                 let report = crate::native::NativeRegistry::builtin().invoke(

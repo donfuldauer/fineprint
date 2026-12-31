@@ -595,6 +595,7 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
 fn put_counters(objects: ObjectSelectorAST, kind: &str, count: ValueExpressionAST) -> Instruction {
     Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects,
         kind: kind.to_owned(),
@@ -883,6 +884,7 @@ fn expand_devour(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             hidden: None,
             random: None,
             reveal_to: None,
+            total: None,
         }),
         store: DEVOUR_KEY.to_owned(),
     };

@@ -250,6 +250,7 @@ impl World {
             },
             Instruction::PutCounters {
                 maximum_total: None,
+                up_to: false,
                 divided: None | Some(false),
                 objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
                 kind,
@@ -319,6 +320,39 @@ impl World {
         Ok(false)
     }
 
+    /// CR 702.85a. For each rule that lets `p` do so, one land card of the exiled ones may go to the
+    /// battlefield tapped, before the hit is cast.
+    pub(super) fn cascade_lands(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        source: ObjectId,
+        exiled: &[ObjectId],
+    ) -> Result<(), Interrupt> {
+        let times = (self.play.rules)
+            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, p)
+            .filter(|e| e.action() == Some(super::rules::CASCADE_LAND))
+            .count();
+        for _ in 0..times {
+            let mut ctx = super::environment::context(p, source);
+            let cards = exiled.iter().filter(|id| self.zones.object(**id).is_some());
+            let cards = cards
+                .copied()
+                .map(crate::interp::Referent::Object)
+                .collect();
+            ctx.bindings.insert("$exiled".into(), cards);
+            let step = serde_json::from_value(serde_json::json!({"op":"MOVE",
+                "objects":{"zones":["EXILE"],"op":"AND","conditions":[
+                    {"pred":"SAME_AS","ref":"BOUND","var":"$exiled"},{"pred":"IS_LAND"}]},
+                "toZone":"BATTLEFIELD","tapped":true,
+                "choice":{"chooser":{"ref":"CONTROLLER"},"kind":"OBJECTS",
+                    "max":{"LITERAL":1},"upTo":true}}))
+            .map_err(|e| failure(e.to_string()))?;
+            self.instruction(c, &ctx, &step)?;
+        }
+        Ok(())
+    }
+
     // CR 702.85a, 608.2g. Exile the prefix, offer the hit now, then randomize
     // only the untouched cards from this particular resolution.
     fn cascade(
@@ -364,6 +398,7 @@ impl World {
                 break;
             }
         }
+        self.cascade_lands(c, p, source, &rest)?;
         // CR 702.85b. This window exists even when there is no hit. Only
         // explicit permissions for these exiled cards create actions.
         let mut reversed = std::collections::BTreeSet::new();

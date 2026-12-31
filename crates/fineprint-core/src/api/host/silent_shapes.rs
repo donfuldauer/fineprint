@@ -147,6 +147,20 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
                 .all(|k| matches!(k.as_str(), "action" | "optional" | "players"));
         return (!sound).then(|| "EXTRA_VOTE: a ZONE_RULE with players and optional: true".into());
     }
+    if let Some(name) = param("action").and_then(Value::as_str)
+        && [
+            super::rules::DRAW_FROM_BOTTOM,
+            super::rules::TAKE_TOKENS,
+            super::rules::CASCADE_LAND,
+        ]
+        .contains(&name)
+    {
+        let sound = rule.kind == RuleKind::ZoneRule
+            && param("players").is_some()
+            && rule.cost.is_none()
+            && rule.params.len() == 2;
+        return (!sound).then(|| format!("{name}: a ZONE_RULE with players only"));
+    }
     if param("action").is_some_and(|a| a == "CONTROL_SEARCHES") {
         let sound = rule.kind == RuleKind::ZoneRule
             && param("players").is_some()

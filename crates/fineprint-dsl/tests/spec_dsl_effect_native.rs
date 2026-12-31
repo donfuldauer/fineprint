@@ -637,6 +637,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
     let bads = vec![
         Instruction::PutCounters {
             maximum_total: None,
+            up_to: false,
             divided: None,
             objects: objs(),
             kind: String::new(),
@@ -741,6 +742,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
                 cond: pred(),
                 then: vec![Instruction::PutCounters {
                     maximum_total: None,
+                    up_to: false,
                     divided: None,
                     objects: objs(),
                     kind: String::new(),
@@ -758,6 +760,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
         (
             Instruction::PutCounters {
                 maximum_total: None,
+                up_to: false,
                 divided: None,
                 objects: objs(),
                 kind: "test_counter".into(),

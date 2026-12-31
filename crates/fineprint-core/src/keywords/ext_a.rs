@@ -614,6 +614,7 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
 fn put_one_on_self(kind: &str) -> Instruction {
     Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects: self_ref(),
         kind: kind.to_owned(),
@@ -926,6 +927,7 @@ fn expand_amplify(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             hidden: None,
             random: None,
             reveal_to: Some(PlayerSelectorAST::Players(PlayerGroup::AllPlayers)),
+            total: None,
         }),
         store: AMPLIFY_REVEALED.to_owned(),
     };

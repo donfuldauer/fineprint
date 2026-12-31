@@ -90,6 +90,13 @@ pub(super) fn further_spells_fault(
     })
 }
 
+/// The action of a rule by which players draw from the bottom of their library (CR 121.1).
+pub(super) const DRAW_FROM_BOTTOM: &str = "DRAW_FROM_BOTTOM";
+/// The action of a rule by which its controller creates the tokens of other players (CR 111.2).
+pub(super) const TAKE_TOKENS: &str = "TAKE_TOKENS";
+/// The action of a rule about lands among the cards exiled by cascade (CR 702.85a).
+pub(super) const CASCADE_LAND: &str = "CASCADE_LAND";
+
 impl World {
     /// CR 611.2a. Fixes the ban of a resolving effect to the spells cast before it.
     pub(super) fn fix_further_spells(
@@ -278,6 +285,27 @@ impl World {
                 .applying(RuleKind::Prohibition, p)
                 .any(|e| e.action() == Some("SEARCH_LIBRARY") && self.cause_matches(e, p))
         })
+    }
+
+    /// CR 121.1. Tells the events who draws from the bottom of their library now.
+    pub(super) fn note_bottom_draws(&mut self) {
+        let players = self.zones.players().into_iter().filter(|&p| {
+            let mut own = self.play.rules.applying(RuleKind::ZoneRule, p);
+            own.any(|e| e.action() == Some(DRAW_FROM_BOTTOM))
+        });
+        let players = players.collect();
+        self.events.set_bottom_draws(players);
+    }
+
+    /// CR 111.2, 614.1. Who creates a token that `player` would create: the controller of the
+    /// newest effect that takes the tokens over.
+    pub(super) fn token_taker(&self, player: PlayerId) -> Option<PlayerId> {
+        let rules = self.live_rules().ok()?;
+        let newest = rules
+            .applying(RuleKind::ZoneRule, player)
+            .filter(|e| e.action() == Some(TAKE_TOKENS))
+            .last()?;
+        Some(newest.controller).filter(|&p| p != player)
     }
 
     /// Who makes the choices of `searcher` during a search: the controller of the newest effect.

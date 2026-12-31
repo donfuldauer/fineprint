@@ -885,6 +885,7 @@ impl Reads<'_> {
             }
             Instruction::PutCounters {
                 maximum_total: _,
+                up_to: _,
                 divided: _,
                 objects,
                 kind: _,

@@ -342,6 +342,7 @@ fn pump_until_end_of_turn(
 fn one_plus_one_counter(objects: ObjectSelectorAST) -> Instruction {
     Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects,
         kind: PLUS_ONE.to_owned(),

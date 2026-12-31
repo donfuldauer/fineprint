@@ -1632,6 +1632,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
         },
         Instruction::PutCounters {
             maximum_total: None,
+            up_to: false,
             divided: None,
             objects: self_sel(),
             kind: String::new(),

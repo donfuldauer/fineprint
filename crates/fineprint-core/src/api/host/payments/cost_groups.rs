@@ -73,6 +73,8 @@ impl World {
             .filter_map(|id| {
                 let keys: BTreeSet<String> = if group == CostGroup::SameGraveyard {
                     [self.zones.object(id)?.owner.get().to_string()].into()
+                } else if group == CostGroup::SharesCardType {
+                    self.object(id)?.characteristics.card_types
                 } else {
                     let object = self.object(id)?;
                     object.characteristics.names.iter().cloned().collect()

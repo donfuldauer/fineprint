@@ -697,12 +697,13 @@ impl EventContext<'_> {
         unattached: &mut Vec<UnattachRecord>,
     ) -> Result<Option<(Outcome, bool)>, EventError> {
         self.require_player(player)?;
-        let Some(top) = self
-            .zones
-            .contents(ZoneId::Library(player))
-            .first()
-            .copied()
-        else {
+        let library = self.zones.contents(ZoneId::Library(player));
+        let next = if self.events.draws_from_bottom(player) {
+            library.last()
+        } else {
+            library.first()
+        };
+        let Some(top) = next.copied() else {
             // CR 121.4, CR 704.5b
             self.events.flag_empty_library_draw(player);
             return Ok(None);

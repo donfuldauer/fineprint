@@ -96,6 +96,13 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                 ctx.x = Some(*n);
                 continue;
             }
+            // CR 122.6. A kind of counter that the event put.
+            EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true))
+                if k.contains(crate::triggers::EVENT_KIND) =>
+            {
+                ctx.chosen.insert(k.clone(), interp::ChosenValue::Number(1));
+                continue;
+            }
             EventField::Value(_) => continue,
         };
         ctx.bindings.insert(k.clone(), vec![item]);
@@ -3174,6 +3181,50 @@ impl World {
     }
     // CR 603.3d, 601.2d. Cap the request before the chooser sees it.
     // A cap below the minimum makes the slot unfillable in legal_targets.
+    /// CR 601.2d. How many counters are divided, when it is "up to" `most` among `least` targets.
+    fn divided_total(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        most: u64,
+        least: u64,
+    ) -> Result<u64, Interrupt> {
+        use crate::choice::{ChoiceValue, Generated, ResolvedCandidates, ResolvedChoice};
+        if least >= most {
+            return Ok(most);
+        }
+        let who = fineprint_dsl::expr::PlayerSelectorAST::Ref(
+            fineprint_dsl::expr::ReferenceAST::Controller,
+        );
+        let kind = fineprint_dsl::choice::ChoiceKind::Number;
+        let spec = fineprint_dsl::choice::ChoiceSpec::new(who, kind);
+        let resolved = ResolvedChoice {
+            chooser: ctx.controller,
+            candidates: ResolvedCandidates::None,
+            min: least,
+            max: most,
+            reveal_to: vec![],
+            division: None,
+            default: None,
+            reason: crate::choice::ChoiceReason {
+                cr: "CR 601.2d".into(),
+                source: ctx.source,
+            },
+        };
+        let id = choices.next_request_id();
+        let Generated::Ask(request) = crate::choice::generate_request(id, &spec, resolved)? else {
+            return Err(failure("expected a public number".into()));
+        };
+        match choices.ask(request)? {
+            ChoiceResponse::SubmitChoiceValue {
+                value: ChoiceValue::Number(n),
+            } => (u64::try_from(n).ok())
+                .filter(|n| (least..=most).contains(n))
+                .ok_or_else(|| failure("a number outside its bounds".into())),
+            _ => Err(failure("expected a number of counters".into())),
+        }
+    }
+
     pub(super) fn cap_trigger_divisions(
         &self,
         trigger: &mut PendingTrigger,
@@ -3492,15 +3543,22 @@ impl World {
                     fault = Some(DefinitionError::new("division needs one per recipient"));
                     break;
                 }
-                let chosen = crate::effects::choose_division(
-                    self,
-                    choices,
-                    &ctx,
-                    None,
-                    t.controller,
-                    total,
-                    targets,
-                );
+                let total = if script.divides_up_to(index) {
+                    self.divided_total(choices, &ctx, total, targets.len() as u64)
+                } else {
+                    Ok(total)
+                };
+                let chosen = total.and_then(|total| {
+                    crate::effects::choose_division(
+                        self,
+                        choices,
+                        &ctx,
+                        None,
+                        t.controller,
+                        total,
+                        targets,
+                    )
+                });
                 if matches!(chosen, Err(Interrupt::Pending(_))) {
                     // REQ-NFR-006. This one and the later ones aren't on the stack yet.
                     for s in &placement.stacked[n..] {

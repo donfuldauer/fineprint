@@ -235,6 +235,8 @@ wire_enum! {
         DifferentNames => "DIFFERENT_NAMES",
         /// All of them are in the graveyard of one player.
         SameGraveyard => "SAME_GRAVEYARD",
+        /// They share a card type.
+        SharesCardType => "SHARES_CARD_TYPE",
     }
 }
 

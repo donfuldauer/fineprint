@@ -75,7 +75,7 @@ impl RestartHost for World {
             .map_err(|e| failure(e.to_string()))
     }
     fn restart_exempt_cards(&self) -> BTreeSet<ObjectId> {
-        BTreeSet::new()
+        self.play.hooks.restart_keeps.clone()
     }
     // CR 728.2. The new game keeps seat order, shuffle stream and card
     // ownership. It discards tokens, abilities, designations and old memory.
@@ -91,6 +91,7 @@ impl RestartHost for World {
             .map_err(|e| failure(e.to_string()))?;
         let mut zones = Zones::new(seats, self.zones.config());
         let mut defs = BTreeMap::new();
+        let mut kept = BTreeSet::new();
         for old in self.zones.all_object_ids() {
             let obj = self
                 .zones
@@ -120,6 +121,9 @@ impl RestartHost for World {
                 .map_err(|e| failure(e.to_string()))?;
             game.stamp_object(id, crate::layers::StampReason::EntersZone)
                 .map_err(|e| failure(e.to_string()))?;
+            if destination == ZoneKind::Exile {
+                kept.insert(id);
+            }
         }
         // REQ-API-005. The replay header still pins the definitions that end here.
         self.note_definitions();
@@ -150,6 +154,7 @@ impl RestartHost for World {
             digital: self.play.digital.restarted(),
             ..Play::default()
         };
+        self.play.hooks.restart_keeps = kept;
         Ok(())
     }
     // CR 728.4. Further instructions continue on this world before untap.

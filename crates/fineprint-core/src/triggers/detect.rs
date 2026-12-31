@@ -976,6 +976,19 @@ pub(crate) fn detect_in_scope(
             attacked.dedup();
             binds.insert(var.clone(), EventField::Players(attacked));
         }
+        // CR 122.6, 603.2c. Each kind of counter of the grouped events, once.
+        if cand.reg.matcher.kind == EventKind::CountersPut
+            && let Some(var) = (cand.reg.matcher.bind.as_ref()).and_then(|b| b.get("kinds"))
+        {
+            for &index in &cand.indices {
+                if let Some(EventField::Value(FilterValue::Name(kind))) =
+                    events[index].fields.get("kind")
+                {
+                    let known = EventField::Value(FilterValue::Bool(true));
+                    binds.insert(super::event_kind_key(var, kind), known);
+                }
+            }
+        }
         // Simultaneous damage from several sources can be a single
         // occurrence for one recipient. Other named captures retain their
         // existing first-match or list semantics.
