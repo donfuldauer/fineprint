@@ -1229,6 +1229,15 @@ impl World {
         }
         if let Some((source, a, _)) = &self.play.activating
             && *source == id
+            && let Some(keyword) = self.activated_keyword(id, &a.base.ability_id)
+        {
+            event.fields.insert(
+                "keyword".into(),
+                EventField::Value(FilterValue::Name(keyword.into())),
+            );
+        }
+        if let Some((source, a, _)) = &self.play.activating
+            && *source == id
             && let Some(word) = &a.base.ability_word
             && let Some(tag) = ["boast", "exhaust"]
                 .into_iter()
@@ -1260,6 +1269,21 @@ impl World {
             }
         }
         event
+    }
+
+    /// The keyword that the activated ability `name` of `id` comes from. Its cost can have moved
+    /// the source to another zone (CR 602.2b).
+    fn activated_keyword(&self, id: ObjectId, name: &str) -> Option<&'static str> {
+        self.activation_keyword(id, name).or_else(|| {
+            let batches = self.events.log().batches().iter().rev();
+            let moved = batches
+                .flat_map(|b| &b.events)
+                .find_map(|e| match e.outcome {
+                    crate::events::Outcome::ZoneChange(m) if m.old == id => Some(m.new),
+                    _ => None,
+                })?;
+            self.activation_keyword(moved, name)
+        })
     }
 
     #[cfg(test)]
@@ -1606,9 +1630,16 @@ impl World {
         if events.is_empty() {
             return Ok(());
         }
+        let mut events = events.to_vec();
+        for event in &mut events {
+            if let Some(p) = event.subject_post.and_then(|id| former.get(&id)) {
+                let field = EventField::Player(*p);
+                event.fields.insert("formerController".into(), field);
+            }
+        }
         let mut before = self.clone();
         before.play.hooks.former_controllers = former;
-        self.observe(&before, events)
+        self.observe(&before, &events)
     }
     /// CR 116.2h. The player foretold the card, which is now the object `new` in exile.
     pub(super) fn special_action_taken(
@@ -1708,6 +1739,7 @@ impl World {
                 self.control_history(id, player);
             }
         }
+        self.count_deeds(events);
         let mut memory = self.memories.clone();
         crate::triggers::carry_limits(counted, &memory);
         self.designation_events(before, events);
@@ -2348,6 +2380,14 @@ impl World {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
                 self.mark_cycled(e);
                 self.note_who_tapped(e);
+                self.first_tap(e);
+                // CR 701.6a. Whose spell or ability countered the spell.
+                if e.kinds.contains(&EventKind::Countered)
+                    && let Some(ctx) = &self.play.hooks.current
+                {
+                    e.fields
+                        .insert("byPlayer".into(), EventField::Player(ctx.controller));
+                }
                 if e.kinds.contains(&EventKind::Discarded)
                     && let Some(actor) = before.play.hooks.discard_actor
                 {

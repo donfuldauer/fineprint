@@ -12,7 +12,8 @@ use crate::interp::{self, EvalContext, InterpEnv, Referent};
 use crate::layers::{RuleEntry, RuleSet};
 use crate::resolve::*;
 use fineprint_dsl::ability::{
-    AbilityAST, KeywordInstanceAST, ModeSetAST, SpellAbilityAST, TargetSlotAST,
+    AbilityAST, EventKind, KeywordInstanceAST, ModeSetAST, PreviousTest, SpellAbilityAST,
+    TargetSlotAST,
 };
 use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::effect::Instruction;
@@ -838,6 +839,9 @@ impl World {
             }
             return groups.into_values().collect();
         }
+        if let Some(PreviousTarget::Related { test, different }) = slot.previous {
+            return self.related_groups(test, different, targets);
+        }
         if slot.per_opponent == Some(true) {
             return self.controller_groups(targets, None);
         }
@@ -857,6 +861,92 @@ impl World {
             partitions.entry(owner).or_default().push(target);
         }
         partitions.into_values().collect()
+    }
+
+    /// CR 601.2c. For each object or player that can be the earlier target, it and those of
+    /// `targets` that go with it. An earlier target without any has no group.
+    fn related_groups(
+        &self,
+        test: PreviousTest,
+        different: bool,
+        targets: &[ChoiceTarget],
+    ) -> Vec<Vec<ChoiceTarget>> {
+        let mut zones = vec![ZoneId::Battlefield, ZoneId::Stack, ZoneId::Exile];
+        zones.extend(self.zones.players().into_iter().map(ZoneId::Graveyard));
+        let mut firsts: Vec<_> = zones
+            .into_iter()
+            .flat_map(|zone| self.zones.contents(zone))
+            .map(ChoiceTarget::Object)
+            .collect();
+        firsts.extend(self.zones.players().into_iter().map(ChoiceTarget::Player));
+        let mut out = Vec::new();
+        for first in firsts {
+            let mut group = vec![first];
+            group.extend(
+                targets
+                    .iter()
+                    .copied()
+                    .filter(|&t| self.goes_with(test, different, first, t)),
+            );
+            if group.len() > 1 {
+                out.push(group);
+            }
+        }
+        out
+    }
+
+    /// Whether `target` stands in the relation `test` to the earlier target `first`, which is seen
+    /// as it last was if it is gone (CR 608.2h).
+    fn goes_with(
+        &self,
+        test: PreviousTest,
+        different: bool,
+        first: ChoiceTarget,
+        target: ChoiceTarget,
+    ) -> bool {
+        use fineprint_dsl::ability::{PreviousShare as S, TargetMetric as M};
+        if different && first == target {
+            return false;
+        }
+        let ChoiceTarget::Object(id) = target else {
+            return false;
+        };
+        let first = match first {
+            ChoiceTarget::Object(first) => first,
+            ChoiceTarget::Player(p) => {
+                return test == PreviousTest::SameController && self.live_controller(id) == Some(p);
+            }
+        };
+        let view = |id| self.object(id).or_else(|| self.lki(id));
+        let (Some(a), Some(b)) = (view(first), view(id)) else {
+            return false;
+        };
+        let (c, d) = (&a.characteristics, &b.characteristics);
+        match test {
+            PreviousTest::Number(metric, cmp) => {
+                let number = |o: &crate::interp::ObjectView| match metric {
+                    M::ManaValue => Some(o.mana_value),
+                    M::Power => o.power,
+                    M::Toughness => o.toughness,
+                };
+                let (Some(earlier), Some(own)) = (number(&a), number(&b)) else {
+                    return false;
+                };
+                interp::compare(cmp, own, earlier)
+            }
+            PreviousTest::Shares(what) => match what {
+                S::CardType => c.card_types.iter().any(|t| d.card_types.contains(t)),
+                S::CreatureType => c.subtypes.iter().any(|t| {
+                    d.subtypes.contains(t) && self.vocabulary.is_subtype_of("Creature", t)
+                }),
+                S::Color => c.colors.bits() & d.colors.bits() != 0,
+                S::Name => c.names.iter().any(|n| d.names.contains(n)),
+            },
+            PreviousTest::AttachedTo => self.attached_to(id) == Some(Referent::Object(first)),
+            PreviousTest::SameController => {
+                a.controller.is_some() && a.controller == self.live_controller(id)
+            }
+        }
     }
 
     pub(super) fn controller_groups(
@@ -2501,8 +2591,9 @@ impl World {
         counters.get("+1/+1").copied().unwrap_or(0)
     }
 
-    /// The source of the resolving training ability `e`, with the +1/+1 counters on it.
-    fn training_source(&self, e: &StackEntry, index: usize) -> Option<(ObjectId, i64)> {
+    /// If `e` is a resolving training or evolve ability: what its source does with it, the source,
+    /// and the +1/+1 counters on it.
+    fn growing_source(&self, e: &StackEntry, index: usize) -> Option<(EventKind, ObjectId, i64)> {
         let EntryKind::Triggered(t) = &e.kind else {
             return None;
         };
@@ -2515,7 +2606,14 @@ impl World {
             .as_deref()
             .cloned()
             .or_else(|| self.triggered(source, &t.ability_id))?;
-        crate::keywords::is_training(&ability).then(|| (source, self.plus_counters(source)))
+        let kind = if crate::keywords::is_training(&ability) {
+            EventKind::Trained
+        } else if crate::keywords::is_evolve(&ability) {
+            EventKind::Evolved
+        } else {
+            return None;
+        };
+        Some((kind, source, self.plus_counters(source)))
     }
 
     /// Instruction `index` of the resolving object, special forms of it first.
@@ -2976,6 +3074,9 @@ impl ResolveState for World {
                         }
                         let Some(anchor)=i.checked_sub(1).and_then(|j|v.get(j)) else{return false;};
                         let Some(first)=e.targets.iter().find(|r|r.slot==anchor.slot) else{return false;};
+                        if let fineprint_dsl::ability::PreviousTarget::Related { test, different } = link {
+                            return self.goes_with(test, different, first.target, t.target);
+                        }
                         self.target_partitions(s,&[t.target]).iter().any(|g|g.first()==Some(&first.target))
                     })
                     && (s.per_opponent != Some(true)
@@ -3017,18 +3118,16 @@ impl ResolveState for World {
         let name = e.instructions[index].name();
         let source = e.source.or(Some(e.id));
         self.leaving_out(choices, Some(name), source, |w, choices| {
-            let trained = w.training_source(e, index);
+            let grown = w.growing_source(e, index);
             let outer = w.play.hooks.resolving.replace(e.id);
             let done = w.carry_out_step(choices, e, index, check);
             w.play.hooks.resolving = outer;
             done?;
-            match trained {
-                // CR 702.149. Only if at least one counter was put on it.
-                Some((id, n)) if w.plus_counters(id) > n => crate::effects::EffectHost::note_deeds(
-                    w,
-                    fineprint_dsl::ability::EventKind::Trained,
-                    &[(e.controller, Some(id))],
-                ),
+            match grown {
+                // CR 702.100b, 702.149. Only if at least one counter was put on it.
+                Some((kind, id, n)) if w.plus_counters(id) > n => {
+                    crate::effects::EffectHost::note_deeds(w, kind, &[(e.controller, Some(id))])
+                }
                 _ => Ok(()),
             }
         })

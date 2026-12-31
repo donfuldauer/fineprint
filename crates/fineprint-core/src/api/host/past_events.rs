@@ -14,6 +14,21 @@ use std::collections::BTreeSet;
 /// The filter for the first such event of an object in a turn.
 pub(super) const FIRST_THIS_TURN: &str = "firstThisTurn";
 
+/// The start of the memory key for a completed dungeon, before its name.
+const COMPLETED: &str = "controller.completedDungeon.";
+
+/// What is counted for each player, with the memory key. One that doesn't end in `ThisTurn` counts
+/// over the whole match.
+const DEEDS: [(EventKind, &str); 4] = [
+    (EventKind::Cast, "controller.spellsCastThisGame"),
+    (EventKind::Cycled, "controller.cyclesThisTurn"),
+    (EventKind::Explore, "controller.exploresThisTurn"),
+    (
+        EventKind::Activated,
+        "controller.loyaltyActivationsThisTurn",
+    ),
+];
+
 fn truth(b: bool) -> EventField {
     EventField::Value(FilterValue::Bool(b))
 }
@@ -134,6 +149,62 @@ impl World {
                 .fields
                 .insert("byPlayer".into(), EventField::Player(p));
         }
+    }
+
+    /// CR 701.26. Adds to `event` whether its permanent becomes tapped for the first time this turn.
+    pub(super) fn first_tap(&mut self, event: &mut TriggerEvent) {
+        if event.kinds.contains(&EventKind::Tapped)
+            && let Some(id) = event.subject_post
+            && self.uses_turn_fact(FIRST_THIS_TURN)
+        {
+            let first = self.play.chronicle.tapped.insert(id);
+            event.fields.insert(FIRST_THIS_TURN.into(), truth(first));
+        }
+    }
+
+    /// CR 608.2i. Counts what the players did in `events`, for the memory keys that ask for it.
+    pub(super) fn count_deeds(&mut self, events: &[TriggerEvent]) {
+        for event in events {
+            let Some(player) = event.subject_player else {
+                continue;
+            };
+            for (kind, key) in DEEDS {
+                let counts = event.kinds.contains(&kind)
+                    && (kind != EventKind::Activated
+                        || event.fields.get("loyalty") == Some(&truth(true)));
+                if counts && self.uses_turn_fact(key) {
+                    let record = &mut self.play.chronicle;
+                    let all = if key.ends_with("ThisTurn") {
+                        &mut record.deeds
+                    } else {
+                        &mut record.deeds_ever
+                    };
+                    let n = all.entry((player, key.to_owned())).or_default();
+                    *n = n.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    /// CR 309.7. `player` has completed the dungeon `name`.
+    pub(super) fn record_dungeon(&mut self, player: PlayerId, name: &str) {
+        let key = format!("{COMPLETED}{name}");
+        if self.uses_turn_fact(&key) {
+            let n = self.play.chronicle.deeds_ever.entry((player, key));
+            let n = n.or_default();
+            *n = n.saturating_add(1);
+        }
+    }
+
+    /// The number that [`World::count_deeds`] or [`World::record_dungeon`] keeps under `key`.
+    pub(super) fn deed_count(&self, player: PlayerId, key: &str) -> Option<i64> {
+        if !key.starts_with(COMPLETED) && DEEDS.iter().all(|(_, known)| *known != key) {
+            return None;
+        }
+        let record = &self.play.chronicle;
+        let at = (player, key.to_owned());
+        let n = record.deeds.get(&at).or_else(|| record.deeds_ever.get(&at));
+        Some(n.copied().unwrap_or(0))
     }
 
     /// CR 702.122, 702.171. `creatures` were tapped to crew or saddle `source`.
@@ -293,7 +364,7 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         FIRST_THIS_TURN => {
             !truth(value)
                 || match matcher.kind {
-                    K::CountersPut | K::BecameTarget => false,
+                    K::CountersPut | K::BecameTarget | K::Tapped => false,
                     K::Resolved => !filters.contains_key("keyword"),
                     _ => true,
                 }

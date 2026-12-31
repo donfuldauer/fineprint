@@ -1576,6 +1576,28 @@ fn check(
     ability_trials::check(d, catalog)
 }
 
+/// The definition without the comparisons of a target with an earlier one, which the few objects of
+/// a trial can seldom meet (CR 601.2c). Decoding has checked them.
+fn unrelated(d: &CardDefinitionDSL) -> CardDefinitionDSL {
+    use fineprint_dsl::ability::PreviousTarget;
+    let mut d = d.clone();
+    let abilities = d.faces.iter_mut().flat_map(|f| &mut f.abilities);
+    for ability in abilities {
+        let AbilityAST::Spell(spell) = ability else {
+            continue;
+        };
+        let modes = spell.modes.iter_mut().flat_map(|set| &mut set.modes);
+        let slots = modes.filter_map(|mode| mode.targets.as_mut());
+        for slot in slots.chain(spell.targets.as_mut()).flatten() {
+            if let Some(PreviousTarget::Related { different, .. }) = slot.previous {
+                slot.previous =
+                    (different && slot.x_bound.is_none()).then_some(PreviousTarget::Different);
+            }
+        }
+    }
+    d
+}
+
 fn check_face(
     d: &CardDefinitionDSL,
     face_index: u32,
@@ -1707,7 +1729,7 @@ fn check_face_with(
         }
     }
     plan.combat_setup(&mut permanents, &objects)?;
-    defs.insert(card, d.clone());
+    defs.insert(card, unrelated(d));
     let source = ability
         .map(|a| {
             let other = game.issue_card_id().map_err(|e| e.to_string())?;

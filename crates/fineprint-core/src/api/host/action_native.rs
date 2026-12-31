@@ -937,6 +937,51 @@ impl World {
 }
 
 impl World {
+    /// CR 614.6, 701.22. The first instruction of a scry, with the number of cards that
+    /// replacement effects make of it: none if something else happened instead.
+    pub(super) fn replaced_scry(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &fineprint_dsl::effect::Instruction,
+    ) -> Result<Option<fineprint_dsl::effect::Instruction>, Interrupt> {
+        use fineprint_dsl::effect::{Instruction, RememberSource};
+        use fineprint_dsl::expr::{PredicateAST, ValueExpressionAST};
+        let mut step = i.clone();
+        let Instruction::Remember {
+            key,
+            source: RememberSource::Objects(ObjectSelectorAST::Filter(filter)),
+            ..
+        } = &mut step
+        else {
+            return Ok(None);
+        };
+        if key != "action.scry.looked" {
+            return Ok(None);
+        }
+        self.play.hooks.scry_replaced = false;
+        let (Some(count), Some(PredicateAST::OwnedBy { player })) =
+            (&filter.count, filter.predicate.as_deref())
+        else {
+            return Ok(None);
+        };
+        let n = interp::eval_value(self, ctx, count).map_err(broken)?;
+        let who = interp::resolve_players(self, ctx, player)
+            .map_err(broken)?
+            .items;
+        // CR 701.22b. A scry of no cards is no event.
+        let ([player], 1..) = (who.as_slice(), n) else {
+            return Ok(None);
+        };
+        let left = self.scry_instead(choices, *player, n)?;
+        if left == Some(n) {
+            return Ok(None);
+        }
+        self.play.hooks.scry_replaced = left.is_none();
+        filter.count = Some(Box::new(ValueExpressionAST::Literal(left.unwrap_or(0))));
+        Ok(Some(step))
+    }
+
     // CR 400.7, 701.65a, 701.70a. Capture card identities immediately
     // before the move and link only the objects created in the expected zone.
     pub(super) fn zone_action(
@@ -970,6 +1015,9 @@ impl World {
                 .items;
             let looked = ctx.linked.get(key).map_or(0, Vec::len);
             effects::execute_zone_instruction(self, choices, ctx, i)?;
+            if kind == EventKind::Scry && std::mem::take(&mut self.play.hooks.scry_replaced) {
+                return Ok(());
+            }
             self.record_looks(&viewers, kind == EventKind::Surveil)?;
             let amount = crate::triggers::EventField::Value(
                 fineprint_dsl::ability::FilterValue::Int(i64::try_from(looked).unwrap_or(i64::MAX)),
@@ -983,6 +1031,32 @@ impl World {
                 })
                 .collect::<Vec<_>>();
             return self.detect_events(&events);
+        }
+        // CR 701.62. The last step of manifesting dread, even if no card is left to move.
+        if let Instruction::Move {
+            objects: ObjectSelectorAST::Filter(filter),
+            ..
+        } = i
+            && let Some(fineprint_dsl::expr::PredicateAST::SameAs {
+                reference: ReferenceAST::Remembered { key },
+            }) = filter.predicate.as_deref()
+            && key == "action.manifestDread.looked"
+        {
+            use crate::triggers::{EventField, TriggerEvent};
+            let graves = |w: &World| -> Vec<ObjectId> {
+                let players = w.zones.players().into_iter();
+                players
+                    .flat_map(|p| w.zones.contents(ZoneId::Graveyard(p)))
+                    .collect()
+            };
+            let before = graves(self);
+            effects::execute_zone_instruction(self, choices, ctx, i)?;
+            let mut put = graves(self);
+            put.retain(|id| !before.contains(id));
+            let kind = fineprint_dsl::ability::EventKind::ManifestedDread;
+            return self.detect_events(&[TriggerEvent::new(vec![kind])
+                .with_player(ctx.controller)
+                .with_field("cards", EventField::Objects(put))]);
         }
         // CR 607.2a. The cards that the search exiles are linked to its source.
         if let Instruction::SearchLibrary {

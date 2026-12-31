@@ -318,6 +318,39 @@ pub struct TargetSlot {
     pub previous: Option<fineprint_dsl::ability::PreviousTarget>,
 }
 
+/// The three numbers of a test against the earlier target: its kind and what it is about.
+fn encode_test(test: fineprint_dsl::ability::PreviousTest, out: &mut Vec<u8>) {
+    use fineprint_dsl::ability::PreviousTest as T;
+    let place = |found: Option<usize>| found.and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+    let parts: [u64; 3] = match test {
+        T::Number(metric, cmp) => {
+            let metrics = fineprint_dsl::ability::TargetMetric::ALL;
+            let operators = fineprint_dsl::expr::Cmp::ALL;
+            [
+                0,
+                place(metrics.iter().position(|m| *m == metric)),
+                place(operators.iter().position(|c| *c == cmp)),
+            ]
+        }
+        T::Shares(what) => {
+            let all = fineprint_dsl::ability::PreviousShare::ALL;
+            [1, place(all.iter().position(|w| *w == what)), 0]
+        }
+        T::AttachedTo => [2, 0, 0],
+        T::SameController => [3, 0, 0],
+    };
+    for part in parts {
+        part.encode_canonical(out);
+    }
+}
+
+/// Whether the groups of a slot with this relation begin with any earlier target, not only with
+/// players.
+fn led_by_target(link: fineprint_dsl::ability::PreviousTarget) -> bool {
+    use fineprint_dsl::ability::PreviousTarget as P;
+    matches!(link, P::SameController | P::Related { .. })
+}
+
 impl CanonicalEncode for TargetSlot {
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         self.min.encode_canonical(out);
@@ -340,6 +373,7 @@ impl CanonicalEncode for TargetSlot {
                 Some(PreviousTarget::OwnedBy) => 3,
                 Some(PreviousTarget::ControlledBy) => 4,
                 Some(PreviousTarget::SameController) => 6,
+                Some(PreviousTarget::Related { .. }) => 7,
             };
             if let Some(constraint) = &self.constraint {
                 // CR-337. Tag 5 extends the grouped slot header. Leave
@@ -348,6 +382,10 @@ impl CanonicalEncode for TargetSlot {
                 constraint.encode_canonical(out);
             }
             tag.encode_canonical(out);
+            if let Some(PreviousTarget::Related { test, different }) = self.previous {
+                encode_test(test, out);
+                different.encode_canonical(out);
+            }
             self.groups.encode_canonical(out);
         }
         self.legal.encode_canonical(out);
@@ -370,7 +408,7 @@ impl TargetSlot {
         let Some([first]) = prior else {
             return false;
         };
-        (matches!(first, ChoiceTarget::Player(_)) || link == PreviousTarget::SameController)
+        (matches!(first, ChoiceTarget::Player(_)) || led_by_target(link))
             && (chosen.is_empty()
                 || self
                     .groups
@@ -523,7 +561,7 @@ impl TargetSlot {
             let visible: BTreeSet<_> = self.legal.iter().chain(&self.current).copied().collect();
             values.retain(|key, _| visible.contains(key));
         }
-        if self.previous == Some(fineprint_dsl::ability::PreviousTarget::SameController) {
+        if self.previous.is_some_and(led_by_target) {
             // The first of a group is the earlier target.
             let visible: BTreeSet<_> = self.legal.iter().chain(&self.current).copied().collect();
             for group in &mut self.groups {

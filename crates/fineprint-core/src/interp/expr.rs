@@ -1593,7 +1593,12 @@ pub fn eval_value(
                     | "game.maxCreatures"
                     | "opponent.maxCreatures"
                     | "opponent.maxArtifacts"
-            ) || key.starts_with("controller.attackedWith.") =>
+                    | "controller.spellsCastThisGame"
+                    | "controller.cyclesThisTurn"
+                    | "controller.exploresThisTurn"
+                    | "controller.loyaltyActivationsThisTurn"
+            ) || key.starts_with("controller.attackedWith.")
+                || key.starts_with("controller.completedDungeon.") =>
         {
             env.condition_fact(ctx.controller, key)
                 .ok_or_else(|| InterpError::UnboundVariable(key.clone()))

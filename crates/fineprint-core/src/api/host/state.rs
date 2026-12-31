@@ -354,13 +354,14 @@ impl StateHost for World {
         };
         self.as_becomes(choices, object, event)
     }
-    fn replace_explore(
+    fn replace_action(
         &mut self,
         choices: &mut ChoiceContext<'_>,
-        explorer: ObjectId,
+        kind: EventKind,
+        actor: ObjectId,
         controller: PlayerId,
     ) -> Result<bool, Interrupt> {
-        self.explore_instead(choices, explorer, controller)
+        self.action_instead(choices, kind, Some(actor), controller)
     }
     fn is_phased_out(&self, id: ObjectId) -> bool {
         self.permanents

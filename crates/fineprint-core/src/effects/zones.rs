@@ -322,7 +322,7 @@ fn mill<H: EffectHost>(
     let counts = super::player_values(host, ctx, player, count)?;
     let mut events = Vec::new();
     for (p, amount) in counts {
-        let n = super::count_of(amount);
+        let n = host.cards_to_mill(p, super::count_of(amount));
         // CR 701.17b: as many as possible.
         let library = host.zones().contents(ZoneId::Library(p));
         events.extend(library.into_iter().take(n).map(|id| {

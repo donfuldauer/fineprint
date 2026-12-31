@@ -108,6 +108,9 @@ pub(super) struct Hooks {
     // Never encoded or hashed, as above.
     pub(super) special_object: Option<ObjectId>,
     pub(super) token_id: Option<String>,
+    // A scry was replaced (CR 614.6): what is left of its instructions does nothing. Never encoded
+    // or hashed, since they follow in the same resolution.
+    pub(super) scry_replaced: bool,
     pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::CopiableValues>, bool)>,
     pub(super) shields: Vec<(EffectId, ExpiryHook)>,
     pub(super) returns: Vec<(ExileReturn, ExpiryHook)>,
@@ -117,7 +120,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id, scry_replaced });
 
 pub(super) use crate::interp::moved_key;
 
@@ -593,7 +596,26 @@ impl World {
             | Connive { .. }
             | Discover { .. }
             | Blight { .. }
-            | Waterbend { .. } => crate::effects::execute_state_instruction(self, choices, ctx, i)?,
+            | Waterbend { .. } => {
+                // CR 608.2h, 701.57b. The number is determined once, before anything moves.
+                let amount = match i {
+                    Discover { n } => Some(interp::eval_value(self, ctx, n).map_err(broken)?),
+                    _ => None,
+                };
+                crate::effects::execute_state_instruction(self, choices, ctx, i)?;
+                if let Some(n) = amount {
+                    self.detect_events(&[crate::triggers::TriggerEvent::new(vec![
+                        fineprint_dsl::ability::EventKind::Discovered,
+                    ])
+                    .with_player(ctx.controller)
+                    .with_field(
+                        "amount",
+                        crate::triggers::EventField::Value(
+                            fineprint_dsl::ability::FilterValue::Int(n),
+                        ),
+                    )])?;
+                }
+            }
             Meld { objects } => self.meld_cards(choices, ctx, objects, false)?,
             CopySpellOrAbility { .. } | ChangeTargets { .. } | CastFrom { .. } => {
                 self.stack_instruction(choices, ctx, i)?
@@ -815,6 +837,8 @@ impl World {
             | ChooseMode { .. }
             | Vote { .. }
             | Remember { .. } => {
+                let changed = self.replaced_scry(choices, ctx, i)?;
+                let i = changed.as_ref().unwrap_or(i);
                 effects::execute_flow_instruction(self, choices, ctx, i)?;
             }
             Goad { objects } => {
@@ -911,6 +935,10 @@ impl World {
             | CopyCounters { .. }
             | MoveCounters { .. } => effects::execute_counter_instruction(self, choices, ctx, i)?,
             Proliferate { .. } => {
+                let kind = fineprint_dsl::ability::EventKind::Proliferated;
+                if self.action_instead(choices, kind, None, ctx.controller)? {
+                    return self.check_action();
+                }
                 // CR 701.34. Choosing nothing still completes the action.
                 effects::execute_counter_instruction(self, choices, ctx, i)?;
                 self.detect_events(&[crate::triggers::TriggerEvent::new(vec![
@@ -2378,6 +2406,9 @@ impl EffectHost for World {
     }
     fn cards_to_draw(&mut self, player: PlayerId, count: usize) -> usize {
         self.whole_draw(player, count)
+    }
+    fn cards_to_mill(&mut self, player: PlayerId, count: usize) -> usize {
+        self.whole_mill(player, count)
     }
     fn draw_could_be_replaced(&mut self, player: PlayerId) -> bool {
         World::draw_could_be_replaced(self, player)

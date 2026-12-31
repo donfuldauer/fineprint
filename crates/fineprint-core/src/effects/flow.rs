@@ -144,6 +144,11 @@ pub trait FlowHost: ContinuousHost {
     fn extra_dice(&self, _player: PlayerId) -> usize {
         0
     }
+    /// CR 614.1a. How many more coins `_player` flips for each flip, all but one of which the
+    /// player ignores.
+    fn extra_coins(&self, _player: PlayerId) -> usize {
+        0
+    }
     /// CR 120.8. Distinct permanent recipients of positive damage
     /// actually dealt since this action began, after replacements.
     fn damage_recipients(&self, _mark: u64) -> Option<Vec<ObjectId>> {
@@ -1082,6 +1087,33 @@ struct Throw {
     heads: bool,
 }
 
+/// CR 608.2d. Whether `who` takes the first of two results.
+fn pick_first(
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    who: PlayerId,
+    offered: Vec<String>,
+) -> Result<bool, Interrupt> {
+    let spec = default_spec(ChoiceKind::Mode);
+    let request = resolved(
+        ctx,
+        who,
+        ResolvedCandidates::Strings(offered),
+        1,
+        1,
+        Vec::new(),
+        "CR 608.2d",
+    );
+    let Generated::Ask(prompt) = generate_request(choices.next_request_id(), &spec, request)?
+    else {
+        return Err(failure("the player must choose a result"));
+    };
+    match choices.ask(prompt)? {
+        ChoiceResponse::SelectModes { modes } => Ok(modes.as_slice() == [0]),
+        _ => Err(failure("expected a result")),
+    }
+}
+
 /// CR 705.1. One flip. The player calls it unless only heads and tails matter.
 fn flip<H: FlowHost>(
     host: &mut H,
@@ -1093,7 +1125,14 @@ fn flip<H: FlowHost>(
     use crate::triggers::{EventField, TriggerEvent};
     use fineprint_dsl::ability::{EventKind, FilterValue};
     let call = called.then(|| coin_call(choices, ctx, who)).transpose()?;
-    let heads = host.random_below(2) == 0;
+    let mut heads = host.random_below(2) == 0;
+    // "Instead flip two coins and ignore one": the player keeps either side that came up.
+    let extra = host.extra_coins(who);
+    let sides: Vec<bool> = (0..extra).map(|_| host.random_below(2) == 0).collect();
+    if sides.iter().any(|side| *side != heads) {
+        let offered = vec!["HEADS".to_owned(), "TAILS".to_owned()];
+        heads = pick_first(choices, ctx, who, offered)?;
+    }
     let good = call.is_none_or(|call| call == heads) && (called || heads);
     let mut event = TriggerEvent::new(vec![EventKind::FlippedCoin])
         .with_field("heads", EventField::Value(FilterValue::Bool(heads)));
@@ -1160,26 +1199,12 @@ fn roll<H: FlowHost>(
                 return Err(unsupported("a chosen result needs two dice"));
             };
             let picked = first == second || {
-                let spec = default_spec(ChoiceKind::Mode);
-                let offered = vec![first.to_string(), second.to_string()];
-                let request = resolved(
+                pick_first(
+                    choices,
                     ctx,
                     who,
-                    ResolvedCandidates::Strings(offered),
-                    1,
-                    1,
-                    Vec::new(),
-                    "CR 608.2d",
-                );
-                let Generated::Ask(prompt) =
-                    generate_request(choices.next_request_id(), &spec, request)?
-                else {
-                    return Err(failure("the player must choose a result"));
-                };
-                match choices.ask(prompt)? {
-                    ChoiceResponse::SelectModes { modes } => modes.as_slice() == [0],
-                    _ => return Err(failure("expected a result")),
-                }
+                    vec![first.to_string(), second.to_string()],
+                )?
             };
             if !picked {
                 naturals.swap(0, 1);
