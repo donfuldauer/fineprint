@@ -17,6 +17,11 @@ func fill(r: UiTypes.GameOver) -> void:
 	title.text = r.title
 	title.set_instance_shader_parameter(&"cold", 1.0 if r.result < 0 else 0.0)
 	(%Reason as Label).text = r.reason
+	(%Score as Label).text = r.score
+	(%Score as Control).visible = r.score != ""
+	if r.goes_on:
+		(%Again as PrimaryButton).title = "Next game"
+		(%Leave as Button).text = "Leave the match"
 	(%Seal as Control).theme_type_variation = &"SealLost" if r.result < 0 else &"Seal"
 	(%Icon as UiIcon).symbol = "trophy" if r.result > 0 else "moon" if r.result < 0 else "table"
 	(%Rays as Control).set_instance_shader_parameter(&"cold", 1.0 if r.result < 0 else 0.0)

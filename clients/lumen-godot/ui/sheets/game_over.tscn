@@ -95,6 +95,12 @@ theme_type_variation = &"Triumph"
 horizontal_alignment = 1
 material = ExtResource("5_metal_text")
 
+[node name="Score" type="Label" parent="Scroll/Center/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"SheetName"
+horizontal_alignment = 1
+autowrap_mode = 3
+
 [node name="Reason" type="Label" parent="Scroll/Center/Column"]
 unique_name_in_owner = true
 theme_type_variation = &"Prose"

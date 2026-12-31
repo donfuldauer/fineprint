@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 import type { BattlefieldId, CardFace, CardStyle, ManaColor, Rarity } from "../contracts";
-import type { DeckListing, Difficulty, ImportProgress, Loadout, MatchSetup, MenuHandlers, Menus, MenuScreen, MenuState, SeatSetup, Settings, UiDeps } from "./contract";
+import type { BestOf, DeckListing, Difficulty, ImportProgress, Loadout, MatchSetup, MenuHandlers, Menus, MenuScreen, MenuState, SeatSetup, Settings, UiDeps } from "./contract";
 import { artwork, attrs, button, colorName, divider, el, hue, iconButton, picture, plural, rich, segmented, sounds, tilt, toggle, type Child } from "./dom";
 import { icon, type IconName } from "./icons";
 import { buildDeck } from "./deckBuilder";
@@ -223,11 +223,12 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
       const people = plan.seats.filter((s) => s.human).length;
       (start.lastElementChild as HTMLElement).textContent = !people ? "Watch the bots play" : people > 1 ? "Shared device: hands stay hidden between turns" : decks[own.deck]?.name ?? "";
       start.disabled = !decks.length;
+      length.hidden = plan.seats.length !== 2;
       warn();
     }
     function begin() {
       const { format: id, seats: s, seed, field } = plan;
-      const match: MatchSetup = { format: id, seed, seats: s.map((x) => ({ ...x })), battlefield: field };
+      const match: MatchSetup = { format: id, seed, seats: s.map((x) => ({ ...x })), battlefield: field, bestOf: s.length === 2 ? state.loadout.bestOf : 1 };
       // A fresh table next time, unless the player typed a seed on purpose.
       if (!pinned) plan.seed = roll();
       on.start(match);
@@ -258,6 +259,9 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     const mark = () => [...places.children].forEach((b, i) => { const yes = fields[i].id === plan.field; b.setAttribute("aria-checked", String(yes)); (b as HTMLElement).tabIndex = yes ? 0 : -1; });
     mark();
 
+    const length = el("div", "field", el("span", "", "Match"),
+      segmented<BestOf>("Match length", [{ value: 1, text: "Best of 1" }, { value: 3, text: "Best of 3" }], state.loadout.bestOf, (bestOf) => saveLoadout({ bestOf })),
+      el("p", "lx-hint blurb", "Best of 3 goes to the first with two wins. Between games you can swap cards with your sideboard."));
     const rulesBox = el("section", "options", divider("Table"),
       state.formats.length > 1 ? el("div", "field", el("span", "", "Format"), segmented("Format", state.formats.map((f) => ({ value: f.id, text: f.name })), format.id, (id) => changeFormat(id), "wrap"), el("p", "lx-hint blurb", format.blurb)) : el("p", "lx-hint", format.blurb),
       format.max > format.min ? el("div", "field", el("span", "", "Players"), segmented("Players", Array.from({ length: format.max - format.min + 1 }, (_, i) => ({ value: format.min + i, text: String(format.min + i) })), plan.seats.length, (n) => {
@@ -265,7 +269,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
         while (plan.seats.length < n) plan.seats.push(seat(plan.seats.length));
         paint();
       }, "wrap")) : null,
-      places,
+      length, places,
       el("div", "field", el("span", "", "Seed"), el("label", "lx-input seed", seedInput), shuffle));
     paint();
     return { node: shell("play", "Play", editorButton(), [lead, el("div", "lower", seats, rulesBox)], el("div", "go", warning, start)) };

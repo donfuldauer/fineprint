@@ -42,6 +42,7 @@ func _read_loadout(l: Dictionary) -> void:
 	loadout.styles = _entries(l.get("styles"), func(v: Variant) -> bool: return v is String and v in STYLES)
 	loadout.foils = _entries(l.get("foils"), func(v: Variant) -> bool: return v is bool)
 	loadout.deck = int(_number(l.get("deck"), 0, 99, 0))
+	loadout.best_of = 3 if l.get("best_of") is float and l.best_of == 3.0 else 1
 
 func _read_settings(s: Dictionary) -> void:
 	var v: Dictionary = s.get("volumes") if s.get("volumes") is Dictionary else {}

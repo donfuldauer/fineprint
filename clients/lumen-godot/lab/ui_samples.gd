@@ -159,3 +159,18 @@ static func menu() -> UiTypes.MenuState:
 	m.settings = UiTypes.Settings.new()
 	m.settings.volumes = {"master": 0.8, "music": 0.6, "effects": 0.8, "ambience": 0.5}
 	return m
+
+static func sideboard(cover := false) -> UiTypes.SideboardRequest:
+	var rows := func(slugs: Array, count: int) -> Array: return slugs.map(func(slug: String) -> Dictionary: return {"cardDefId": slug, "count": count})
+	var out := UiTypes.SideboardRequest.new()
+	out.player = "Wren"
+	out.cover = cover
+	out.title = "Before game 2"
+	out.score = "Countess leads 1–0"
+	out.action = "Start game 2"
+	out.deck = {"main": rows.call(["sanguine_courtier", "vesper_duelist", "mourning_moth", "rite_of_ashen_roses", "duskfen"], 4), "sideboard": rows.call(["countess_orsolya", "kaida_nine"], 2)}
+	out.original = out.deck
+	out.face = face
+	out.check = func(_deck: Dictionary) -> Dictionary: return {"valid": true, "errors": []}
+	out.opponent = "Countess"
+	return out

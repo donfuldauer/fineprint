@@ -88,6 +88,8 @@ pub struct MatchRequest {
     /// As the engine takes them, one per seat.
     pub decks: Vec<Value>,
     pub seats: Vec<Seat>,
+    /// Seat that starts, from 0. Left to chance without it.
+    pub first: Option<u64>,
     pub preferences: Preferences,
 }
 
@@ -636,7 +638,8 @@ impl MatchHost {
         if request.seats.len() != request.decks.len() {
             return Err("Every deck needs a seat.".into());
         }
-        let config = json!({ "format": format, "decks": request.decks, "startingPlayer": null });
+        let first = request.first.map(|seat| seat + 1);
+        let config = json!({ "format": format, "decks": request.decks, "startingPlayer": first });
         self.session = self
             .call("createMatch", json!([config, request.seed]))?
             .as_u64()
