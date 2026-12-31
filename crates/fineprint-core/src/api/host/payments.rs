@@ -6760,10 +6760,8 @@ impl World {
                 // The type of a discarded card is known only where every player can see the card.
                 let seen = match verb {
                     "sacrificed" => actually_sacrificed,
-                    "tapped" | "beheld" => true,
-                    "discarded" | "exiled" => self
                     "tapped" | "beheld" | "returned" => true,
-                    "discarded" => self
+                    "discarded" | "exiled" => self
                         .zones
                         .object_of_card(card)
                         .and_then(|now| self.zones.object(now))

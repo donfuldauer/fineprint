@@ -62,8 +62,7 @@ pub struct Chronicle {
     pub(crate) deeds_ever: BTreeMap<(PlayerId, String), i64>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled } keep { looks, searches, steps, venues, led, dice, deeds, deeds_ever });
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, exploited } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -183,6 +182,7 @@ impl CanonicalEncode for Chronicle {
         if !self.surveilled.is_empty() {
             out.extend_from_slice(b"SURVEILLED");
             self.surveilled.encode_canonical(out);
+        }
         if !self.exploited.is_empty() {
             out.extend_from_slice(b"EXPLOITED");
             self.exploited.encode_canonical(out);

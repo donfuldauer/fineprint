@@ -1240,12 +1240,11 @@ impl World {
             _ => mana,
         };
         event = event.with_field("tapInCost", EventField::Value(FilterValue::Bool(taps)));
-        if !mana && let Some((life, sacrificed, removed)) = self.play.hooks.activation_paid {
         // CR 107.3. The basic land types' own abilities have no {X}.
         let has_x = matches!(&self.play.activating, Some((source, a, _))
             if *source == id && super::symbols::has_x(&a.cost));
         event = event.with_field("costHasX", EventField::Value(FilterValue::Bool(has_x)));
-        if !mana && let Some((life, sacrificed)) = self.play.hooks.activation_paid {
+        if !mana && let Some((life, sacrificed, removed)) = self.play.hooks.activation_paid {
             event = event
                 .with_field(
                     "loyaltyRemoved",
