@@ -305,6 +305,10 @@ pub(super) fn trigger_modifiers(
     let mut additional = std::collections::BTreeSet::new();
     for rule in rules.entries(fineprint_dsl::ability::RuleKind::TriggerRule) {
         let params = &rule.modification.params;
+        // Rules about ward and about rooms have readers of their own.
+        if params.contains_key("keyword") || params.contains_key("rooms") {
+            continue;
+        }
         if params.get("kinds").is_some_and(|raw| {
             !raw.as_array().is_some_and(|kinds| {
                 event
@@ -324,13 +328,21 @@ pub(super) fn trigger_modifiers(
             })
             || params.contains_key("toPlayer")
                 && !matches!(event.fields.get("recipient"), Some(EventField::Player(_)))
+            // CR 120.1. Damage to one of these permanents.
+            || params.contains_key("recipients")
+                && !matches!(event.fields.get("recipient"), Some(EventField::Object(id))
+                    if world.combat_selects(rule, "recipients", *id))
         {
             continue;
         }
         match rule.action() {
             Some("SUPPRESS") => return None,
             Some("ADDITIONAL")
-                if world.permanents.get(registration.source).is_some()
+                if (world.permanents.get(registration.source).is_some()
+                    // CR 603.2d. A spell on the stack that the rule names has triggered abilities too.
+                    || params.contains_key("objects")
+                        && (world.zones.object(registration.source))
+                            .is_some_and(|o| o.zone == ZoneId::Stack))
                     && world
                         .play
                         .hooks
@@ -788,6 +800,21 @@ impl TriggerEnv for Views<'_> {
         w.object(id)
             .is_some_and(|o| interp::eval_predicate_object(w, &ctx, pred, &o) == Ok(true))
     }
+    fn played_card(
+        &self,
+        v: StateView,
+        r: &TriggerRegistration,
+        test: Result<&PredicateAST, &str>,
+        (old, new): (ObjectId, ObjectId),
+    ) -> bool {
+        let w = self.at(v);
+        match test {
+            Ok(pred) => w.card_as_played(old, new).is_some_and(|o| {
+                interp::eval_predicate_object(w, &matcher_context(w, r), pred, &o) == Ok(true)
+            }),
+            Err(link) => w.linked_to(r.source, link).contains(&old),
+        }
+    }
     fn condition_holds(
         &self,
         v: StateView,
@@ -1129,6 +1156,7 @@ impl World {
                 EventField::Value(FilterValue::Bool(from == ZoneId::Graveyard(p))),
             );
         self.note_played_card(&mut event, new);
+        self.note_card_before(&mut event);
         self.detect_events(&[event])
     }
 
@@ -1319,6 +1347,7 @@ impl World {
             return Ok(());
         }
         let track = self.uses_turn_fact("firstByController");
+        let ability = self.targeting_ability(by);
         // CR 115.1. The object or player that is every target of the spell or ability.
         let all: Vec<ChoiceTarget> = match self.play.proposals.get(&by) {
             Some(proposal) if !proposal.targets.is_empty() => {
@@ -1354,6 +1383,7 @@ impl World {
                     .fields
                     .insert("onlyTarget".into(), EventField::Object(target));
             }
+            event.fields.extend(ability.iter().cloned());
             self.first_target(target, &mut event);
             if track {
                 let first = self
@@ -1395,6 +1425,9 @@ impl World {
             return;
         };
         if !crate::casting::CastState::are_opponents(self, caster, controller) {
+            return;
+        }
+        if self.ward_silenced(target) {
             return;
         }
         let Some(f) = self.combat_object(target) else {
@@ -1621,7 +1654,9 @@ impl World {
             );
             if let Some(id) = event.subject_post {
                 self.announcement_fields(&mut cast, id);
+                self.cast_details(&mut cast, id);
             }
+            self.note_card_before(&mut cast);
             return self.observe(&snap, &[cast]);
         }
         // CR 508.5. Block events refer to the attacker in each individual
@@ -1688,7 +1723,7 @@ impl World {
         self.recorded_cast_move(stack).map(|(from, _)| from)
     }
 
-    fn recorded_cast_move(&self, stack: ObjectId) -> Option<(ZoneId, ObjectId)> {
+    pub(super) fn recorded_cast_move(&self, stack: ObjectId) -> Option<(ZoneId, ObjectId)> {
         self.events
             .log()
             .batches()
@@ -1766,6 +1801,10 @@ impl World {
             }
         }
         self.count_deeds(events);
+        if self.count_turn_deeds(events) {
+            self.refresh_counts()?;
+        }
+        self.use_up_entry_rules(events)?;
         let mut memory = self.memories.clone();
         crate::triggers::carry_limits(counted, &memory);
         self.designation_events(before, events);
@@ -2406,6 +2445,7 @@ impl World {
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
                 self.mark_cycled(e);
+                self.note_causes(before, e);
                 self.note_who_tapped(e);
                 self.first_tap(e);
                 // CR 701.6a. Whose spell or ability countered the spell.
@@ -2645,7 +2685,9 @@ impl World {
                 let waiting = self.waiting_triggers();
                 self.observe_counted(before, &mut counted, &events)?;
                 for (id, old, new) in crossings {
-                    self.crossed(id, old, new);
+                    if self.crossed(id, old, new) {
+                        self.final_chapter_triggers(id)?;
+                    }
                 }
                 self.judge_triggers(waiting);
             }
@@ -2802,7 +2844,9 @@ impl World {
                     .set_spell_history(history.clone());
                 self.cost_layer(id, controller, "IMPENDING")?;
             }
-            if !matches!(k.keyword.as_str(), "DASH" | "BLITZ" | "WARP") {
+            // CR 702.74a. The permanent has no printed ability that sacrifices it.
+            let lent = k.keyword == "EVOKE" && grant.as_ref() == Some(a);
+            if !lent && !matches!(k.keyword.as_str(), "DASH" | "BLITZ" | "WARP") {
                 continue;
             }
             let expansion = match crate::keywords::ALL_KEYWORDS.expand(k) {
@@ -2813,6 +2857,23 @@ impl World {
                 }
             };
             for t in expansion.triggered() {
+                if lent {
+                    let mut kept = t.clone();
+                    kept.intervening_if = None;
+                    kept.base.condition = None;
+                    let waiting = WaitingTrigger {
+                        source: id,
+                        controller,
+                        ability_id: t.base.ability_id.clone(),
+                        look_back: None,
+                        event_indices: vec![],
+                        bindings: BTreeMap::new(),
+                    };
+                    let pending =
+                        PendingTrigger::from_waiting(waiting, &kept, TriggerOrigin::Event);
+                    self.play.waiting.push((pending, kept));
+                    continue;
+                }
                 if let [
                     fineprint_dsl::effect::Instruction::CreateDelayedTrigger {
                         trigger,

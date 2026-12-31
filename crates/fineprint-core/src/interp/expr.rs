@@ -1736,7 +1736,9 @@ pub fn eval_value(
                     | "controller.cyclesThisTurn"
                     | "controller.exploresThisTurn"
                     | "controller.loyaltyActivationsThisTurn"
-            ) || key.starts_with("controller.attackedWith.")
+                    | "opponent.maxNonbasicLands"
+            ) || crate::api::TURN_DEEDS.contains(&key.as_str())
+                || key.starts_with("controller.attackedWith.")
                 || key.starts_with("controller.completedDungeon.") =>
         {
             env.condition_fact(ctx.controller, key)

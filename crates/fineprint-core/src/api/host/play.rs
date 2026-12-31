@@ -2398,7 +2398,9 @@ impl World {
             self.play.play_back = Some(object);
         }
         let origin = self.zones.object(object).map(|o| (o.card, o.zone));
+        let outer = self.play.hooks.playing_land.replace(object);
         let entered = self.put_onto_battlefield(choices, p, object);
+        self.play.hooks.playing_land = outer;
         self.play.play_back = None;
         if entered? {
             *self.play.lands.entry(p).or_default() += 1;

@@ -37,6 +37,8 @@ pub(crate) use keyword_grants::{conditional_ability, unplayable_keyword};
 pub(crate) use payments::check_cost_sizes;
 pub(crate) use silent_shapes::check_mode_counts;
 mod awaken;
+mod event_details;
+pub(crate) use event_details::TURN_DEEDS;
 mod carnival;
 mod cast_grants;
 mod casual;
@@ -243,6 +245,7 @@ impl crate::layers::statics::StaticFacts for World {
                 Some(rolled.get(&player).copied().unwrap_or(0))
             }
             "controller.energyLostThisTurn" => Some(self.energy_lost(player)),
+            _ if TURN_DEEDS.contains(&key) => self.deed_count(player, key),
             // CR 104.3. Everyone who has lost, also those who have left the game.
             "game.playersLost" => {
                 let lost = |p: &&crate::state::PlayerState| p.designation(LOST_THE_GAME).is_some();
@@ -2360,6 +2363,8 @@ mod feat_37_tests;
 mod feat_38_tests;
 #[cfg(test)]
 mod feat_3_tests;
+#[cfg(test)]
+mod feat_45_tests;
 #[cfg(test)]
 mod feat_4_tests;
 #[cfg(test)]

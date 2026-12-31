@@ -3123,6 +3123,9 @@ impl ResolveState for World {
             let done = w.carry_out_step(choices, e, index, check);
             w.play.hooks.resolving = outer;
             done?;
+            if index + 1 == e.instructions.len() {
+                w.trigger_resolved(e)?;
+            }
             match grown {
                 // CR 702.100b, 702.149. Only if at least one counter was put on it.
                 Some((kind, id, n)) if w.plus_counters(id) > n => {

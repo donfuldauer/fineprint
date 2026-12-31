@@ -197,10 +197,11 @@ impl World {
             event_indices: vec![],
             bindings: BTreeMap::new(),
         };
-        self.play.waiting.push((
-            PendingTrigger::from_waiting(waiting, &a, TriggerOrigin::Event),
-            a,
-        ));
+        let pending = PendingTrigger::from_waiting(waiting, &a, TriggerOrigin::Event);
+        // CR 603.2d. It triggers once more for each rule that says so.
+        for _ in 0..=self.extra_rooms(player) {
+            self.play.waiting.push((pending.clone(), a.clone()));
+        }
     }
     fn holder(&self, key: &str) -> Option<PlayerId> {
         self.game
