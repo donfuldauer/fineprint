@@ -798,6 +798,29 @@ impl World {
                 let report = registry.invoke(self, &bound, ctx.controller, ctx.source, choices)?;
                 self.game.record_native(report.record);
             }
+            // CR 611.2c. The creatures that attack in the added combat are fixed now.
+            NativeEffect(ast)
+                if ast.id == "native.turn.extra_phase"
+                    && ast.params.contains_key(crate::native::ATTACK_OTHERS) =>
+            {
+                let raw = ast.params[crate::native::ATTACK_OTHERS].clone();
+                let these: fineprint_dsl::expr::ObjectSelectorAST =
+                    serde_json::from_value(raw).map_err(broken)?;
+                let ids: Vec<u64> = interp::select_objects(self, ctx, &these)
+                    .map_err(broken)?
+                    .items
+                    .iter()
+                    .map(|id| id.get())
+                    .collect();
+                let mut bound = ast.clone();
+                bound.params.insert(
+                    crate::native::ATTACK_OTHERS.into(),
+                    serde_json::json!({ "ids": ids }),
+                );
+                let registry = NativeRegistry::builtin();
+                let report = registry.invoke(self, &bound, ctx.controller, ctx.source, choices)?;
+                self.game.record_native(report.record);
+            }
             // CR 728.4, 728.5. Cards in exile stay there, then enter under the controller's control.
             NativeEffect(ast)
                 if ast.id == crate::native::RESTART_GAME_ID && !ast.params.is_empty() =>

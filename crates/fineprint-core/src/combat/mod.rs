@@ -22,6 +22,7 @@ pub use attack::{
     check_declaration, declare_attackers, declare_attackers_payload, max_requirements,
     requirements_obeyed, total_attack_cost,
 };
+pub(crate) use block::could_block_all;
 pub use block::{
     BlockCandidate, BlockDeclaration, BlockEvents, BlockHost, BlockIllegal, BlockOptions,
     BlockOutcome, BlockState, apply_blocks, block_costs, block_options, block_requirements_obeyed,

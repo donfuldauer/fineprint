@@ -818,8 +818,62 @@ impl World {
                     created.extend(cards.into_iter().map(|card| (who, card)));
                 }
             }
+            Action::DuplicateOutside {
+                filter,
+                count,
+                zone,
+            } => {
+                let count = quantity(self, count)?;
+                let to = with(self, zone, None)?;
+                // Chosen even if the count is 0, as the text says.
+                let Some(definition) = self.choose_outside(c, ctx, &filter)? else {
+                    return Ok(());
+                };
+                let def = self.catalog.get(&definition).cloned().ok_or_else(invalid)?;
+                self.reserve_objects(count)?;
+                let defs = std::iter::repeat_n(def, count);
+                let cards = self.conjure_group(out, c, p, defs, to)?;
+                created.extend(cards.into_iter().map(|card| (p, card)));
+            }
             Action::ConjureRandom {
                 objects,
+                token: true,
+                count,
+                player: None,
+                zone: None,
+                entry_counters: None,
+                then_edit: None,
+            } => {
+                let count = quantity(self, count)?;
+                let pool = self.registered_matching(ctx, &objects, self.random_cards())?;
+                if pool.is_empty() || count == 0 {
+                    return Ok(());
+                }
+                self.reserve_objects(count)?;
+                let mut events = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let at = self.random_below(pool.len() as u64) as usize;
+                    let def = self.catalog[&pool[at]].clone();
+                    let card = self.game.issue_card_id().map_err(|_| invalid())?;
+                    Arc::make_mut(&mut self.defs).insert(card, def);
+                    events.push(GameEvent::CreateToken {
+                        owner: p,
+                        card,
+                        controller: None,
+                    });
+                }
+                let before = self.clone();
+                let batch = EventBatch::from_events(events);
+                let report =
+                    self.assemble_entry(&before, |w| w.work_scope(|w| w.emit(c, batch)))?;
+                out.bus.push(report);
+                return Ok(());
+            }
+            // Tokens have no zone, player, counters or edit to name.
+            Action::ConjureRandom { token: true, .. } => return Err(invalid()),
+            Action::ConjureRandom {
+                objects,
+                token: false,
                 zone,
                 count,
                 player,

@@ -853,7 +853,9 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             "Evasion" | "BlockRestriction" | "BlockRequirement" | "BlockCost" | "BlockCapacity"
         ),
         ("api/host/combat.rs", "candidates") => matches!(kind, "HasteAsThough" | "Evasion"),
-        ("api/host/combat.rs", "banding_right" | "announce_bands") => kind == "DamageAssignment",
+        ("api/host/combat.rs", "banding_right" | "announce_bands" | "assigned_by_defender") => {
+            kind == "DamageAssignment"
+        }
         // Bind source and recipient metadata, without consulting a RuleSet.
         ("api/host/action_native.rs", "action_parts") => matches!(
             kind,
@@ -903,6 +905,9 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             kind == "CastPermission"
         }
         ("api/host/play.rs", "land_candidates" | "limited_land") => kind == "PlayPermission",
+        ("api/host/play.rs", "follow_up_fault" | "follow_up_of") => {
+            matches!(kind, "CastPermission" | "PlayPermission")
+        }
         ("api/host/play.rs", "looks_at_library_top") => {
             matches!(kind, "CastPermission" | "PlayPermission" | "ZoneRule")
         }

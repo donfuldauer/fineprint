@@ -1016,6 +1016,62 @@ const NO_POWER: &str = "NO_POWER";
 
 /// `SEARCH_LIBRARY.shares`: the search finds the whole number of cards or none.
 const ALL_OR_NONE: &str = "ALL_OR_NONE";
+/// The `shares` of a search that finds at most one card for each object with the same name.
+const ONE_PER_NAMESAKE: &str = "ONE_PER_NAMESAKE";
+
+/// CR 201.2, 701.23b. One card at a time, at most one for each of the objects that the selector
+/// compares names with. An object has one card at most, and a card serves one object only.
+fn find_namesakes<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    pick: ObjectChoice<'_>,
+    selector: &ObjectSelectorAST,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    use fineprint_dsl::expr::PredicateAST;
+    let ObjectSelectorAST::Filter(f) = selector else {
+        return Err(unsupported("ONE_PER_NAMESAKE needs a filter"));
+    };
+    let Some(PredicateAST::SharesAny { with_any, .. }) = f.predicate.as_deref() else {
+        return Err(unsupported(
+            "ONE_PER_NAMESAKE needs SHARES of a name with withAny",
+        ));
+    };
+    let names_of = |host: &H, id: ObjectId| {
+        (super::env(host).object(id)).map(|view| view.characteristics.names)
+    };
+    let mut wanted = Vec::new();
+    for id in objects_of(host, ctx, with_any)? {
+        wanted.extend(names_of(host, id).filter(|names| !names.is_empty()));
+    }
+    let mut left = pick.candidates;
+    let mut found = Vec::new();
+    loop {
+        left.retain(|&id| {
+            names_of(host, id).is_some_and(|own| wanted.iter().any(|w| !w.is_disjoint(&own)))
+        });
+        if left.is_empty() || found.len() >= pick.max {
+            return Ok(found);
+        }
+        let one = ObjectChoice {
+            candidates: left.clone(),
+            spec: pick.spec,
+            default_chooser: pick.default_chooser,
+            cr: pick.cr,
+            min: 0,
+            max: 1,
+        };
+        let Some(&id) = choose_objects(host, choices, ctx, one)?.first() else {
+            return Ok(found);
+        };
+        let own = names_of(host, id).unwrap_or_default();
+        if let Some(at) = wanted.iter().position(|w| !w.is_disjoint(&own)) {
+            wanted.remove(at);
+        }
+        left.retain(|other| *other != id);
+        found.push(id);
+    }
+}
 
 /// CR 208.1, 701.23b. One card at a time, each with a power that no card before it has.
 fn find_powers<H: EffectHost>(
@@ -1267,6 +1323,8 @@ fn search_library<H: EffectHost>(
             find_slots(host, choices, ctx, &pick, slots)?
         } else if s.shares == Some(NO_POWER) {
             find_powers(host, choices, ctx, pick)?
+        } else if s.shares == Some(ONE_PER_NAMESAKE) {
+            find_namesakes(host, choices, ctx, pick, s.selector)?
         } else if let Some(kind) = s.shares.filter(|kind| *kind != ALL_OR_NONE) {
             find_sharing(host, choices, ctx, pick, kind)?
         } else if let Some(most) = s.most {

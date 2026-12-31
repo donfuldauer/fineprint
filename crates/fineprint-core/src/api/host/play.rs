@@ -2624,34 +2624,6 @@ impl World {
         Ok(())
     }
 
-    /// CR 305.1, 601.3. The use that playing the land `object` takes from a permission with a
-    /// limit, if no permission without one allows it.
-    fn limited_land(
-        &self,
-        p: PlayerId,
-        object: ObjectId,
-        face_index: u32,
-    ) -> Option<(ObjectId, String)> {
-        let zone = self.zones.object(object)?.zone.kind();
-        if zone == ZoneKind::Hand {
-            return None;
-        }
-        let zone = super::environment::zone(zone);
-        let rules = self.play.rules.applying(RuleKind::PlayPermission, p);
-        let mut uses = rules
-            .filter(|e| {
-                e.action() == Some(crate::actions::ACTION_PLAY_LAND)
-                    && crate::actions::reaches(e, zone)
-                    && self.permission_covers(e, p, object, face_index, None)
-            })
-            .map(|e| {
-                let key = e.modification.params.get("usageKey")?.as_str()?;
-                Some((e.source?, key.to_owned()))
-            });
-        let first = uses.next()??;
-        uses.all(|other| other.is_some()).then_some(first)
-    }
-
     fn perform_action(
         &mut self,
         p: PlayerId,
@@ -2663,10 +2635,12 @@ impl World {
             ChoiceResponse::PlayLand { object, face_index } => {
                 let spent = self.spent_grant(p, *object, None);
                 let limited = if spent.is_none() {
-                    self.limited_land(p, *object, *face_index)
+                    self.limited_land(p, *object)
                 } else {
                     None
                 };
+                let then = (limited.as_ref()).and_then(|key| self.follow_up_of(key));
+                let card = self.zones.object(*object).map(|o| o.card);
                 let played = self.play.lands.get(&p).copied();
                 if self.tapped_by_grant(p, *object, None) {
                     self.with_tapped_entries(BTreeSet::from([*object]), |w| {
@@ -2676,10 +2650,15 @@ impl World {
                     self.play_land(choices, p, *object, *face_index)?;
                 }
                 self.spend_grant(p, spent);
-                if let Some(key) = limited
+                if let Some(key) = &limited
                     && self.play.lands.get(&p).copied() != played
                 {
-                    self.play.use_cast_permission(&key);
+                    self.play.use_cast_permission(key);
+                    self.refresh_rules()?;
+                    let land = card.and_then(|card| self.zones.object_of_card(card));
+                    if let Some(land) = land.filter(|id| self.permanents.get(*id).is_some()) {
+                        self.after_limited_play(choices, then, land)?;
+                    }
                 }
             }
             ChoiceResponse::InitiateCast {
@@ -3819,7 +3798,9 @@ impl World {
             if let Some(key) = price_use {
                 self.play.used_turn.insert(key, 1);
             }
+            let mut then = None;
             if let Some((key, _)) = &limited {
+                then = self.follow_up_of(key);
                 self.play.use_cast_permission(key);
             }
             self.spend_grant(req.caster, spent_grant);
@@ -3832,6 +3813,7 @@ impl World {
             self.enter_with(stack_object, req.caster, counters)?;
             self.gain_until_end_of_turn(ctx, req.caster, stack_object, &gained)?;
             self.keep_subtypes(ctx, req.caster, stack_object, &subtypes)?;
+            self.after_limited_play(ctx, then, stack_object)?;
             // CR 601.2i. Keep mana abilities live throughout payment.
             if matches!(req.kind, CastKind::Spell { .. }) {
                 self.expire_cast_grants(req.object)?;
@@ -4040,6 +4022,34 @@ pub(super) fn look_permission_fault(
         .is_some_and(|o| o.get("ref").is_some_and(|r| r == "LINKED") || names_owned_links(o));
     let read = *value == true && linked && rule.params.get("zone").is_some_and(|z| z == "EXILE");
     (!read).then(|| "faceDown is true, with the zone EXILE and a LINKED reference".to_owned())
+}
+
+/// The member of a permission for one play each turn with what happens to the object that is played.
+const THEN: &str = "then";
+
+/// REQ-ING-008. What keeps [`THEN`] of a permission, or the limit of a permission for lands, from
+/// being read.
+pub(super) fn follow_up_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let once = rule.params.get("onceOnYourTurn").is_some_and(|v| v == true);
+    let limited = match rule.kind {
+        RuleKind::CastPermission => once,
+        RuleKind::PlayPermission => {
+            once && rule.params.get("zone").is_some_and(|z| z == "GRAVEYARD")
+                && rule.params.contains_key("objects")
+        }
+        _ => return None,
+    };
+    if let Some(steps) = rule.params.get(THEN) {
+        let steps =
+            serde_json::from_value::<Vec<fineprint_dsl::effect::Instruction>>(steps.clone());
+        if !limited || !steps.is_ok_and(|steps| !steps.is_empty()) {
+            return Some("then: instructions, in a permission with onceOnYourTurn".into());
+        }
+    }
+    (rule.kind == RuleKind::PlayPermission
+        && rule.params.contains_key("onceOnYourTurn")
+        && !limited)
+        .then(|| "PLAY_PERMISSION: onceOnYourTurn needs the zone GRAVEYARD and objects".to_owned())
 }
 
 /// After the colon of an `alsoAs`: the spell has undaunted (CR 702.125a).
@@ -4408,6 +4418,74 @@ impl World {
             && rules
                 .filter(|e| super::cost_laws::as_yours(e))
                 .any(|e| (0..=1).any(|f| self.permission_covers(e, p, object, f, Some("NORMAL"))))
+    }
+
+    /// The permission of a permanent for one land each turn that `p` needs to play `object`, if no
+    /// other permission allows it. The oldest permanent serves first.
+    fn limited_land(&self, p: PlayerId, object: ObjectId) -> Option<(ObjectId, String)> {
+        let keys = |w: &World| -> Vec<(ObjectId, String)> {
+            let rules = w.play.rules.applying(RuleKind::PlayPermission, p);
+            rules
+                .filter_map(|entry| {
+                    let key = entry.modification.params.get("usageKey")?.as_str()?;
+                    Some((entry.source?, key.to_owned()))
+                })
+                .collect()
+        };
+        let mut other = self.clone();
+        let mut last = None;
+        for key in keys(self) {
+            if !other.play_allowed(p, object, None) {
+                break;
+            }
+            other.play.use_cast_permission(&key);
+            other.refresh_rules().ok()?;
+            last = Some(key);
+        }
+        last.filter(|_| !other.play_allowed(p, object, None))
+    }
+
+    /// CR 608.2c. Carries out `steps` of a limited permission for `played`, the spell that was cast
+    /// or the land that was played with it. They were read before the play.
+    fn after_limited_play(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        steps: Option<(ObjectId, PlayerId, serde_json::Value)>,
+        played: ObjectId,
+    ) -> Result<(), Interrupt> {
+        let Some((source, controller, steps)) = steps else {
+            return Ok(());
+        };
+        let steps: Vec<fineprint_dsl::effect::Instruction> =
+            serde_json::from_value(steps).map_err(broken)?;
+        let mut ctx = super::environment::context(controller, source);
+        ctx.bindings.insert(
+            "$played".into(),
+            vec![crate::interp::Referent::Object(played)],
+        );
+        for step in &steps {
+            self.instruction(choices, &ctx, step)?;
+        }
+        Ok(())
+    }
+
+    /// The instructions of [`THEN`] of the limited permission `key`, with its source and controller.
+    fn follow_up_of(
+        &self,
+        key: &(ObjectId, String),
+    ) -> Option<(ObjectId, PlayerId, serde_json::Value)> {
+        let of = |kind| self.play.rules.entries(kind).iter();
+        let mut entries = of(RuleKind::CastPermission).chain(of(RuleKind::PlayPermission));
+        entries.find_map(|entry| {
+            let params = &entry.modification.params;
+            let own = entry.source == Some(key.0)
+                && params.get("usageKey").and_then(|k| k.as_str()) == Some(&key.1);
+            Some((
+                key.0,
+                entry.controller,
+                params.get(THEN).filter(|_| own)?.clone(),
+            ))
+        })
     }
 
     /// Takes one play of `p` from the limited permission `group`, which ends with the last one.

@@ -1996,6 +1996,16 @@ pub fn eval_value(
             .map_or(0, |id| env.activations_this_turn(id, key))),
         // CR 107.3. The X that was announced, 0 if the costs that were paid have none.
         ValueExpressionAST::Memory(key) if key == "announced.x" => Ok(ctx.x.unwrap_or(0)),
+        // CR 508.1, 608.2h. 1 if the controller of the effect attacked with its source this turn,
+        // also after the source has left.
+        ValueExpressionAST::Memory(key) if key == "source.attackedForYouThisTurn" => {
+            Ok(env.chronicle().map_or(0, |record| {
+                let own = |(id, by): &(ObjectId, PlayerId)| {
+                    Some(*id) == ctx.source && *by == ctx.controller
+                };
+                i64::from(record.attacked_for.iter().any(own))
+            }))
+        }
         ValueExpressionAST::Memory(key) if key == "event.amount" => {
             let key = crate::triggers::EVENT_AMOUNT;
             match ctx.chosen.get(key) {

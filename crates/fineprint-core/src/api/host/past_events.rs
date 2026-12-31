@@ -202,6 +202,13 @@ impl World {
             self.asks_for(&["ATTACKED_THIS_TURN", "ATTACKED_BY"]),
             self.asks_for(&["controller.attackedWithLeader"]),
         );
+        if self.asks_for(&["source.attackedForYouThisTurn"]) {
+            for &id in declaration.keys() {
+                if let Some(by) = self.live_controller(id) {
+                    self.play.chronicle.attacked_for.insert((id, by));
+                }
+            }
+        }
         if self.asks_for(&["attackedBattleThisTurn"]) {
             let of_battles = declaration.iter().filter(|(_, target)| {
                 matches!(target, AttackTarget::Permanent(o)

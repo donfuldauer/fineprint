@@ -285,7 +285,7 @@ impl Instruction {
                 ..
             } if !matches!(
                 shared.as_str(),
-                "LAND_TYPE" | "CREATURE_TYPE" | "NO_POWER" | "ALL_OR_NONE"
+                "LAND_TYPE" | "CREATURE_TYPE" | "NO_POWER" | "ALL_OR_NONE" | "ONE_PER_NAMESAKE"
             ) || *different_names == Some(true) && shared != "ALL_OR_NONE"
                 || remainder_zone.is_some()
                     && !matches!(shared.as_str(), "NO_POWER" | "ALL_OR_NONE")
@@ -295,7 +295,7 @@ impl Instruction {
                 || choice.as_ref().is_some_and(|s| s.random == Some(true)) =>
             {
                 Err(
-                    "shares is LAND_TYPE, CREATURE_TYPE, NO_POWER or ALL_OR_NONE, in one library"
+                    "shares is LAND_TYPE, CREATURE_TYPE, NO_POWER, ALL_OR_NONE or ONE_PER_NAMESAKE, in one library"
                         .into(),
                 )
             }

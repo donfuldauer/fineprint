@@ -63,6 +63,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
         "NATIVE_EFFECT" => super::become_copy::copy_call_fault(map)
             .or_else(|| super::cost_laws::copy_price_fault(map))
             .or_else(|| super::action_native::each_choice_fault(map))
+            .or_else(|| super::procedures::procedure_fault(map))
             .or_else(|| crate::native::phase_opening_fault(map)),
         "CREATE_DELAYED_TRIGGER" => {
             let mode = map.get("trigger")?.get("mode")?;
@@ -423,11 +424,12 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
                 .then(|| "ATTACK_AS_THOUGH TAPPING: it needs attackers, and nothing else".into())
         }
         RuleKind::DamageAssignment => {
-            const KNOWN: [&str; 9] = [
+            const KNOWN: [&str; 10] = [
                 "AS_POSITIVE",
                 "AS_UNBLOCKED",
                 "BANDING",
                 "BANDS_WITH_OTHER",
+                "BY_DEFENDER",
                 "MAY_AS_UNBLOCKED",
                 "NONE",
                 "TOUGHNESS",
@@ -666,6 +668,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::cast_grants::next_cast_fault(rule, false))
                         .or_else(|| super::play::cast_zone_fault(rule))
                         .or_else(|| super::play::tapped_permission_fault(rule))
+                        .or_else(|| super::play::follow_up_fault(rule))
                         .or_else(|| super::play::free_exile_fault(rule))
                         .or_else(|| super::play::land_ban_fault(rule))
                         .or_else(|| super::play::plot_rule_fault(rule))

@@ -388,6 +388,26 @@ impl World {
         Ok(at.checked_sub(usize::from(may_decline)))
     }
 
+    /// CR 400.11a. The definition of the card outside the game that matches `filter` and that the
+    /// controller of `ctx` chooses. The card stays where it is.
+    pub(super) fn choose_outside(
+        &self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        filter: &Map<String, Value>,
+    ) -> Result<Option<String>, Interrupt> {
+        let player = ctx.controller;
+        let all = self.outside_candidates(player);
+        let fitting = self.matching(ctx, Some(filter), all)?;
+        if fitting.is_empty() {
+            return Ok(None);
+        }
+        let asked = ("OUTSIDE_CARD", "CR 400.11a");
+        // Whether the player owns such a card is secret, so declining is always possible.
+        let at = Self::ask_outside(choices, ctx, player, &fitting, asked, (true, true))?;
+        Ok(at.map(|at| fitting[at].def.clone()))
+    }
+
     /// `native.outside.take`: a player puts cards they own from outside the game into their hand
     /// or library (CR 400.11a, 608.2d).
     pub(super) fn take_outside(

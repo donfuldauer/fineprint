@@ -32,6 +32,9 @@ pub(crate) enum Action {
         then_edit: Option<Box<CardChange>>,
         /// Predicates as in a selector without zones.
         objects: serde_json::Map<String, serde_json::Value>,
+        /// The player creates tokens that are copies of the cards instead of the cards.
+        #[serde(default)]
+        token: bool,
         count: Option<fineprint_dsl::expr::ValueExpressionAST>,
         zone: Option<Destination>,
         player: Option<PlayerSelectorAST>,
@@ -49,6 +52,13 @@ pub(crate) enum Action {
         /// The link that names the cards which are exiled (CR 607.2a).
         #[serde(rename = "linkId")]
         link_id: Option<String>,
+    },
+    /// Duplicates of one card that the player owns outside the game and chooses.
+    DuplicateOutside {
+        /// Predicates as in a selector without zones.
+        filter: serde_json::Map<String, serde_json::Value>,
+        count: Option<fineprint_dsl::expr::ValueExpressionAST>,
+        zone: Option<Destination>,
     },
     Seek {
         #[serde(rename = "thenEdit")]
