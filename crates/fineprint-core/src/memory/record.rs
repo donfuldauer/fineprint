@@ -167,9 +167,11 @@ pub struct Memory {
     /// Who knows each ordinary choice that was made in secret. A choice without an entry here is
     /// public.
     private: BTreeMap<String, BTreeSet<PlayerId>>,
+    /// The spell history is that of the spell this object is a copy of (CR 707.10).
+    copied: bool,
 }
 
-crate::rename::rename_ids!(Memory { spell_history, linked, link_sources } keep { choices, persistent_choices, private });
+crate::rename::rename_ids!(Memory { spell_history, linked, link_sources } keep { choices, persistent_choices, private, copied });
 
 impl Memory {
     /// An empty Memory: no choice, no spell history, no link (CR 400.7).
@@ -259,6 +261,19 @@ impl Memory {
     /// Sets the spell history the permanent can see (CR 400.7d).
     pub fn set_spell_history(&mut self, h: SpellHistory) {
         self.spell_history = Some(h);
+        self.copied = false;
+    }
+
+    /// Records that this Memory was copied with a spell: the copy has the decisions and costs of
+    /// the original, but it was not cast (CR 707.10).
+    pub(crate) fn set_copied(&mut self) {
+        self.copied = self.spell_history.is_some();
+    }
+
+    /// Whether the object, or the spell it was, was cast (CR 601.2i, 707.10).
+    #[must_use]
+    pub(crate) fn was_cast(&self) -> bool {
+        self.spell_history.is_some() && !self.copied
     }
 
     /// The spell history, if the object has one (CR 400.7d).
@@ -306,15 +321,18 @@ impl CanonicalEncode for Memory {
     /// The ordinary choices, the persistent choices (each a count and ascending key/value
     /// pairs), the spell history (`Option`), the Linked Store and the link sources (a count
     /// and ascending link/reference pairs), then who knows the choices made in secret, if there
-    /// are any (REQ-NFR-006).
+    /// are any or the spell history is a copied one, and then that it is (REQ-NFR-006).
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         self.choices.encode_canonical(out);
         self.persistent_choices.encode_canonical(out);
         self.spell_history.encode_canonical(out);
         self.linked.encode_canonical(out);
         self.link_sources.encode_canonical(out);
-        if !self.private.is_empty() {
+        if !self.private.is_empty() || self.copied {
             self.private.encode_canonical(out);
+        }
+        if self.copied {
+            self.copied.encode_canonical(out);
         }
     }
 }
@@ -459,6 +477,7 @@ impl MemoryTable {
                 }
             }
             fresh.spell_history = old.spell_history;
+            fresh.copied = old.copied;
         }
         memories.insert(moved.new, fresh);
         true
