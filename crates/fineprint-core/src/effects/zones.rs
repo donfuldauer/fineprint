@@ -185,6 +185,7 @@ fn dispatch<H: EffectHost>(
             limit,
             until_next_grant,
             enters_tapped,
+            only_if,
         } => play_permission_grant(
             host,
             ctx,
@@ -196,6 +197,7 @@ fn dispatch<H: EffectHost>(
             limit.map(std::num::NonZeroU32::get),
             *until_next_grant == Some(true),
             *enters_tapped == Some(true),
+            only_if.as_deref(),
         ),
         other => Err(wrong_family("zone", other.name())),
     }
@@ -1442,6 +1444,7 @@ fn play_permission_grant<H: EffectHost>(
     limit: Option<u32>,
     until_next_grant: bool,
     enters_tapped: bool,
+    only_if: Option<&fineprint_dsl::expr::PredicateAST>,
 ) -> Result<(), Interrupt> {
     let ids = objects_of(host, ctx, objects)?;
     let players = players_of(host, ctx, who)?;
@@ -1462,6 +1465,7 @@ fn play_permission_grant<H: EffectHost>(
                     limit: limit.map(|n| (group, n)),
                     until_next_grant,
                     enters_tapped,
+                    only_if: only_if.cloned(),
                 },
                 duration,
             )

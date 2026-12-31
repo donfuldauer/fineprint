@@ -2651,18 +2651,18 @@ impl World {
         source: ObjectId,
         controller: PlayerId,
     ) -> Result<(), Interrupt> {
-        let Some(keyword) = self.face(source).and_then(|f| {
-            f.abilities.iter().find_map(|a| match a {
-                AbilityAST::Keyword(k) if k.keyword == "MADNESS" => Some(k),
-                _ => None,
-            })
-        }) else {
+        let given = self.granted_keywords(source, &["MADNESS"]);
+        let printed = self.face(source).into_iter().flat_map(|f| &f.abilities);
+        let found = printed.chain(&given).find_map(|a| match a {
+            AbilityAST::Keyword(k) if k.keyword == "MADNESS" => Some(k.clone()),
+            _ => None,
+        });
+        let Some(keyword) = found else {
             return Ok(());
         };
-        let expansion = match crate::keywords::ALL_KEYWORDS.expand(keyword) {
+        let expansion = match crate::keywords::ALL_KEYWORDS.expand(&keyword) {
             Ok(expansion) => expansion,
             Err(e) => {
-                let keyword = keyword.clone();
                 self.report_keyword(source, &keyword, &e.to_string());
                 return Ok(());
             }

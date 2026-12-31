@@ -554,7 +554,7 @@ pub enum Instruction {
         face_down: Option<bool>,
     },
     /// `PLAY_PERMISSION_GRANT{objects, duration, who, alsoAs?, exileOnGraveyard?, limit?,
-    /// untilNextGrant?, entersTapped?}`.
+    /// untilNextGrant?, entersTapped?, onlyIf?}`.
     PlayPermissionGrant {
         /// How many of the objects each player may play in all; without it, any number.
         limit: Option<NonZeroU32>,
@@ -562,6 +562,8 @@ pub enum Instruction {
         until_next_grant: Option<bool>,
         /// `Some(true)`: a permanent played with this permission enters tapped.
         enters_tapped: Option<bool>,
+        /// The permission can be used only while this is true of its player (JSON `onlyIf`).
+        only_if: Option<Box<PredicateAST>>,
         /// Replace stack-to-graveyard moves only for spells cast using this permission.
         exile_on_graveyard: Option<bool>,
         /// What may be played.
@@ -1121,6 +1123,8 @@ pub enum Instruction {
         first_payer: Option<String>,
         /// X defined by the payment instruction, scoped to this cost and either outcome.
         cost_x: Option<ValueExpressionAST>,
+        /// The whole cost is paid this many times, all at once or not at all (CR 702.24a).
+        cost_times: Option<ValueExpressionAST>,
         /// The cost is the mana cost of this object (CR 118.6); `cost` is then empty.
         mana_cost_of: Option<crate::expr::ReferenceAST>,
         /// Who pays.

@@ -1308,9 +1308,10 @@ impl World {
             };
             let madness = matches!(record.zone, ZoneId::Hand(_))
                 && *cause == ZoneChangeCause::Discard
-                && self
+                && (self
                     .face(*object)
-                    .is_some_and(|f| super::play::keyword(f, "MADNESS"));
+                    .is_some_and(|f| super::play::keyword(f, "MADNESS"))
+                    || !self.granted_keywords(*object, &["MADNESS"]).is_empty());
             let leaves = record.zone == ZoneId::Stack
                 && self
                     .memories
@@ -1836,6 +1837,9 @@ impl World {
                     .object(new)
                     .is_some_and(|r| r.zone == ZoneId::Exile)
             {
+                // CR 400.7k, 702.35a. A given madness is used from exile by the same card.
+                let given = before.granted_keywords(old, &["MADNESS"]);
+                self.keep_granted_abilities(new, record.owner, given)?;
                 self.madness_trigger(new, record.owner)?;
             }
         }
@@ -2370,6 +2374,20 @@ impl EffectHost for World {
                 mandatory,
                 context,
             );
+        }
+        // CR 702.24a. The choice is made for each repetition, before the whole cost is paid.
+        if cost.len() > 1 && cost.iter().all(|c| matches!(c, CostAST::PayOneOf { .. })) {
+            let mut whole = Vec::new();
+            for item in cost {
+                let CostAST::PayOneOf { options } = item else {
+                    return Ok(false);
+                };
+                let Some(chosen) = self.choose_payment(choices, payer, source, options)? else {
+                    return Ok(false);
+                };
+                whole.push(chosen.clone());
+            }
+            return self.pay_resolution_cost(choices, payer, &whole, mandatory, context);
         }
         // CR 118.12, 603.3. The offer and its actual payment share
         // this occurrence's amount, even when a choice suspends execution.

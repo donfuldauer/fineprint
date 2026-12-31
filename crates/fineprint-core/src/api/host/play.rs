@@ -827,6 +827,11 @@ impl Play {
                 if g.enters_tapped {
                     out.extend_from_slice(b"enters-tapped");
                 }
+                if let Some(condition) = &g.only_if {
+                    out.extend_from_slice(b"only-if");
+                    let text = serde_json::to_string(condition).unwrap_or_default();
+                    text.encode_canonical(out);
+                }
                 encode_expiry(expiry, out);
             }
         }
@@ -3158,6 +3163,11 @@ impl World {
                 || limited
                     .as_ref()
                     .is_some_and(|((source, key), _)| self.tapped_by_rule(*source, key)));
+        let counters = if during_resolution {
+            vec![]
+        } else {
+            self.permission_counters(req, limited.as_ref().map(|(key, _)| key))
+        };
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
@@ -3427,6 +3437,7 @@ impl World {
             if tapped {
                 self.play.stack_enters_tapped.insert(stack_object);
             }
+            self.enter_with(stack_object, req.caster, counters)?;
             // CR 601.2i. Keep mana abilities live throughout payment.
             if matches!(req.kind, CastKind::Spell { .. }) {
                 self.expire_cast_grants(req.object)?;
@@ -3749,7 +3760,12 @@ impl World {
     }
 
     /// Whether `p` may play the land `object`, or cast it as `cast` says.
-    fn play_allowed(&self, p: PlayerId, object: ObjectId, cast: Option<&CastRequest>) -> bool {
+    pub(super) fn play_allowed(
+        &self,
+        p: PlayerId,
+        object: ObjectId,
+        cast: Option<&CastRequest>,
+    ) -> bool {
         match cast.map(|req| &req.kind) {
             Some(CastKind::Spell {
                 face_index,
@@ -4069,6 +4085,17 @@ impl World {
                 }
             }
         }
+        if best != Some(SpendAs::AnyType)
+            && let Some(spending) = self.permission_spending(req)
+        {
+            best = Some(best.unwrap_or(spending)).map(|b| {
+                if spending == SpendAs::AnyType {
+                    spending
+                } else {
+                    b
+                }
+            });
+        }
         best
     }
 
@@ -4095,6 +4122,16 @@ impl World {
                 != Ok(true)
         {
             return false;
+        }
+        // CR 601.3. A permission with a condition holds whenever the condition does.
+        if let Some(condition) = &grant.only_if {
+            let mut ctx = crate::interp::EvalContext::new(grant.who);
+            ctx.source = grant.source;
+            if !crate::interp::eval_predicate_player(self, &ctx, condition, grant.who)
+                .unwrap_or(false)
+            {
+                return false;
+            }
         }
         let mode = Self::grant_terms(grant).0;
         if land
@@ -5001,6 +5038,12 @@ impl World {
             .object(id)
             .ok_or_else(|| failure("missing special action object".into()))?
             .card;
+        // CR 702.143a. The foretell cost of a given ability is paid once the card is in exile.
+        let given = if action_kind == "FORETELL" {
+            self.granted_keywords(id, &["FORETELL"])
+        } else {
+            vec![]
+        };
         crate::effects::EffectHost::emit(
             self,
             choices,
@@ -5029,6 +5072,7 @@ impl World {
             })?;
             return Ok(());
         }
+        self.keep_granted_abilities(new, p, given)?;
         if action_kind == "FORETELL" {
             self.play
                 .knowledge

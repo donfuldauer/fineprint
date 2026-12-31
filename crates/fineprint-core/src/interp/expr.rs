@@ -1493,7 +1493,7 @@ pub fn eval_value(
                     | "game.maxCreatures"
                     | "opponent.maxCreatures"
                     | "opponent.maxArtifacts"
-            ) =>
+            ) || key.starts_with("controller.attackedWith.") =>
         {
             env.condition_fact(ctx.controller, key)
                 .ok_or_else(|| InterpError::UnboundVariable(key.clone()))

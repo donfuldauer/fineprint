@@ -274,6 +274,7 @@ fn req_api_002_instructions_and_cleanup() {
         let grant = Instruction::PlayPermissionGrant {
             until_next_grant: None,
             enters_tapped: None,
+            only_if: None,
             limit: None,
             exile_on_graveyard: None,
             objects: serde_json::from_value(json!({"zones":["EXILE"]})).expect("selector"),

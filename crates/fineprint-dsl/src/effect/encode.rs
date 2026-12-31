@@ -718,10 +718,20 @@ impl Instruction {
                 unpaid_bind,
                 first_payer,
                 cost_x,
+                cost_times,
                 mana_cost_of,
                 payer,
             } => {
                 use crate::ability::CostAST as C;
+                if cost_times.is_some()
+                    && (first_payer.is_some()
+                        || unpaid_bind.is_some()
+                        || cost_x.is_some()
+                        || mana_cost_of.is_some()
+                        || *mandatory == Some(true))
+                {
+                    return Err("costTimes needs a written, optional cost of one payer".into());
+                }
                 if let Some(var) = first_payer {
                     check_bound_var(var)?;
                     if unpaid_bind.is_some()
@@ -1065,11 +1075,13 @@ impl Instruction {
                 unpaid_bind,
                 first_payer,
                 cost_x,
+                cost_times,
                 mana_cost_of,
             } => {
                 put_opt(m, "manaCostOf", mana_cost_of.as_ref())?;
                 put_opt(m, "firstPayer", first_payer.as_ref())?;
                 put_opt(m, "costX", cost_x.as_ref())?;
+                put_opt(m, "costTimes", cost_times.as_ref())?;
                 put_opt(m, "unpaidBind", unpaid_bind.as_ref())?;
                 put_opt(m, "mandatory", mandatory.as_ref())?;
                 put_opt(m, "ifPaid", if_paid.as_ref())?;
@@ -1224,6 +1236,7 @@ impl Instruction {
                 limit,
                 until_next_grant,
                 enters_tapped,
+                only_if,
             } => {
                 m.serialize_entry("objects", objects)?;
                 m.serialize_entry("duration", duration)?;
@@ -1232,6 +1245,7 @@ impl Instruction {
                 put_opt(m, "limit", limit.as_ref())?;
                 put_opt(m, "untilNextGrant", until_next_grant.as_ref())?;
                 put_opt(m, "entersTapped", enters_tapped.as_ref())?;
+                put_opt(m, "onlyIf", only_if.as_ref())?;
                 put_opt(m, "alsoAs", also_as.as_ref())
             }
             I::DealDamage {

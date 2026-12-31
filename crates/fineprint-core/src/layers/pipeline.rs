@@ -1154,7 +1154,10 @@ pub(super) fn apply_effect(
             c.colors = ColorBitmask::new(c.colors.bits() | m.bits()).unwrap_or(c.colors);
         }
         // CR 613.1f
-        LayerModification::AddAbility(a) => c.abilities.push(a.clone()),
+        LayerModification::AddAbility(a) => {
+            let ability = crate::keywords::with_card_cost(a, c.mana_cost.as_ref());
+            c.abilities.extend(ability);
+        }
         LayerModification::GrantScavengeAtManaCost => {
             // CR 118.6, 702.97a. A missing mana cost is unpayable.
             // The layer-1 result, including an explicit {0}, supplies the cost.

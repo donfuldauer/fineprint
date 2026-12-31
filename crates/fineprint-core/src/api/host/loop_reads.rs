@@ -799,6 +799,7 @@ impl Reads<'_> {
             | CostAST::Forage => false,
             CostAST::Detach { object } => self.reference(object),
             CostAST::TapObjects { selector, count }
+            | CostAST::UntapObjects { selector, count }
             | CostAST::ReturnManyToHand { selector, count }
             | CostAST::Sacrifice { selector, count } => self.objects(selector) || self.value(count),
             CostAST::PutInLibrary { selector, .. }

@@ -1461,6 +1461,7 @@ fn expand_champion(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             mandatory: None,
             first_payer: None,
             cost_x: None,
+            cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
             if_paid: None,

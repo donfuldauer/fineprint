@@ -100,6 +100,9 @@ impl World {
 }
 
 impl CopyState for World {
+    fn can_be_copied(&self, id: ObjectId) -> bool {
+        !self.copy_banned(id)
+    }
     fn stack_object(&self, id: ObjectId) -> Option<StackObjectView> {
         let entry = self.copy_entry(id)?;
         let targets = self
@@ -1343,6 +1346,16 @@ impl World {
             .map(|v| serde_json::from_value(v.clone()))
             .transpose()
             .map_err(broken)?;
+        // CR 118.9. "You may cast the copy for ..." instead of its mana cost.
+        let alt_cost: Option<Vec<CostAST>> = call
+            .params
+            .get("altCost")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()
+            .map_err(broken)?;
+        if free && alt_cost.is_some() {
+            return Err(broken("a copy cast without paying has no other cost"));
+        }
         if max_mana_value.is_some() && offer.is_none() {
             return Err(broken("a total mana value without an offer"));
         }
@@ -1392,7 +1405,7 @@ impl World {
                     spell_filter: None,
                     objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                     without_paying: Some(free),
-                    alt_cost: None,
+                    alt_cost: alt_cost.clone(),
                     transformed: None,
                     exile_on_graveyard: None,
                     spend_as: None,
@@ -1404,7 +1417,8 @@ impl World {
                     continue;
                 }
             }
-            self.cast_nested(choices, call.controller, copy, free.then(Vec::new))?;
+            let cost = nested_cost(Some(free), &alt_cost);
+            self.cast_nested(choices, call.controller, copy, cost)?;
         }
         if offer.is_some() {
             // CR 707.12, 704.5e. Every copy exists before the first cast. One that is not cast
@@ -1417,7 +1431,7 @@ impl World {
                 spell_filter: None,
                 objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                 without_paying: Some(free),
-                alt_cost: None,
+                alt_cost: alt_cost.clone(),
                 transformed: None,
                 exile_on_graveyard: None,
                 spend_as: None,

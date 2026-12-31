@@ -246,13 +246,36 @@ impl World {
         spell: ObjectId,
         ability: AbilityAST,
     ) -> Result<(), Interrupt> {
+        self.keep_granted_abilities(spell, req.caster, vec![ability])
+    }
+
+    /// The object `id` has `abilities`, which effects gave its card in the zone it comes from, for
+    /// as long as it is this object (CR 400.7).
+    pub(in crate::api::host) fn keep_granted_abilities(
+        &mut self,
+        id: ObjectId,
+        controller: PlayerId,
+        abilities: Vec<AbilityAST>,
+    ) -> Result<(), Interrupt> {
+        for ability in abilities {
+            self.keep_granted_ability(id, controller, ability)?;
+        }
+        Ok(())
+    }
+
+    fn keep_granted_ability(
+        &mut self,
+        spell: ObjectId,
+        controller: PlayerId,
+        ability: AbilityAST,
+    ) -> Result<(), Interrupt> {
         let timestamp = self
             .game
             .stamp_resolved_effect()
             .map_err(|e| failure(e.to_string()))?;
         let effect = ContinuousEffect {
             source: Some(spell),
-            controller: req.caster,
+            controller,
             timestamp,
             origin: EffectOrigin::Resolved,
             layer: fineprint_dsl::ability::Layer::L6,

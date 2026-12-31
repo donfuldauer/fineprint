@@ -150,6 +150,7 @@ fn nodes() -> Vec<(&'static str, Vec<Member>)> {
         ("UNTAP_SOURCE", vec![]),
         (
             "TAP_OBJECTS",
+            "UNTAP_OBJECTS",
             vec![
                 ("selector", sel(), Ty::Selector, true),
                 ("count", val(), Ty::Value, true),

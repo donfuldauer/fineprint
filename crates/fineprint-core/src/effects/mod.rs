@@ -153,9 +153,11 @@ pub struct PlayPermission {
     pub until_next_grant: bool,
     /// CR 614.1c. A permanent played with this permission enters tapped.
     pub enters_tapped: bool,
+    /// CR 601.3. A condition about the player of the permission, tested whenever it is used.
+    pub only_if: Option<fineprint_dsl::expr::PredicateAST>,
 }
 
-crate::rename::rename_ids!(PlayPermission { object, source } keep { who, also_as, exile_on_graveyard, granted_by, limit, until_next_grant, enters_tapped });
+crate::rename::rename_ids!(PlayPermission { object, source } keep { who, also_as, exile_on_graveyard, granted_by, limit, until_next_grant, enters_tapped, only_if });
 
 /// A return an `EXILE_UNTIL` instruction scheduled (REQ-DSL-010; CR 610.3, CR 610.3c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

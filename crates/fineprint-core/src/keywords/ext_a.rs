@@ -635,6 +635,7 @@ fn unless_you_pay(cost: CostAST, body: Vec<Instruction>) -> Instruction {
         mandatory: None,
         first_payer: None,
         cost_x: None,
+        cost_times: None,
         unpaid_bind: None,
         mana_cost_of: None,
         if_paid: None,
@@ -740,8 +741,8 @@ fn one_target(selector: ObjectSelectorAST) -> Option<Vec<TargetSlotAST>> {
 /// CUMULATIVE UPKEEP [cost] (CR 702.24), parameter `cost` (required): k0 TRIGGERED at the
 /// beginning of your upkeep, intervening if (CR 603.4) "this permanent is on the battlefield"
 /// (`COMPARE GE COUNT({"zones":["BATTLEFIELD"]} SAME_AS SELF) 1`). Effect: `PUT_COUNTERS{S,
-/// "age", 1}`, then `UNLESS{payer: CONTROLLER, cost: [cost], body: [SACRIFICE S]}` (the cost
-/// once per age counter is seam gap 1). Each instance triggers separately and counts the total
+/// "age", 1}`, then `UNLESS{payer: CONTROLLER, cost: [cost], costTimes: age counters on S,
+/// body: [SACRIFICE S]}`. Each instance triggers separately and counts the total
 /// age counters (CR 702.24b): Independent.
 const CUMULATIVE_UPKEEP: KeywordMacro = KeywordMacro {
     id: "CUMULATIVE_UPKEEP",
@@ -756,14 +757,15 @@ const CUMULATIVE_UPKEEP: KeywordMacro = KeywordMacro {
 /// CR 702.24a.
 fn expand_cumulative_upkeep(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let cost = cost_param(a)?;
+    let mut for_each_counter = unless_you_pay(cost, vec![sacrifice_self()]);
+    if let Instruction::Unless { cost_times, .. } = &mut for_each_counter {
+        *cost_times = Some(self_counters(AGE));
+    }
     let t = triggered(
         a.base(0),
         your_upkeep(),
         Some(self_in(Zone::Battlefield)),
-        vec![
-            put_one_on_self(AGE),
-            unless_you_pay(cost, vec![sacrifice_self()]),
-        ],
+        vec![put_one_on_self(AGE), for_each_counter],
     );
     Ok(expansion(vec![AbilityAST::Triggered(t)]))
 }
