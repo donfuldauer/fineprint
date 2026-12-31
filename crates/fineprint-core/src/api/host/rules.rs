@@ -387,8 +387,18 @@ impl World {
         Ok(())
     }
 
+    /// How many cards `player` drew in the batches of the log from number `from` on.
+    pub(super) fn draws_from(&self, from: usize, player: PlayerId) -> i64 {
+        let events = (self.events.log().batches()[from..].iter()).flat_map(|b| &b.events);
+        let drawn = events.filter(|e| {
+            matches!(e.instance.event(), GameEvent::Draw { player: p } if *p == player)
+                && matches!(e.outcome, crate::events::Outcome::ZoneChange(_))
+        });
+        drawn.count() as i64
+    }
+
     /// How many cards `player` has drawn this turn.
-    fn drawn_this_turn(&self, player: PlayerId) -> i64 {
+    pub(super) fn drawn_this_turn(&self, player: PlayerId) -> i64 {
         self.events.history().query(&HistoryQuery {
             stat: HistoryStat::CardsDrawn,
             player: Some(player),
@@ -403,11 +413,13 @@ impl World {
     }
 
     /// CR 701.20a. Reveals the drawn card `id` if a rule lets `player` reveal every card drawn.
-    pub(super) fn show_draw(&mut self, player: PlayerId, id: ObjectId) -> Result<(), Interrupt> {
-        let shown = (self.play.rules.applying(RuleKind::ZoneRule, player))
-            .any(|r| r.action() == Some(REVEAL_DRAWS));
     /// `first` is whether it is the first card that the player draws this turn.
-    fn show_draw(&mut self, player: PlayerId, id: ObjectId, first: bool) -> Result<(), Interrupt> {
+    pub(super) fn show_draw(
+        &mut self,
+        player: PlayerId,
+        id: ObjectId,
+        first: bool,
+    ) -> Result<(), Interrupt> {
         let shown = (self.play.rules.applying(RuleKind::ZoneRule, player)).any(|r| {
             let action = r.action();
             action == Some(REVEAL_DRAWS) || first && action == Some(REVEAL_FIRST_DRAW)
@@ -441,12 +453,6 @@ impl World {
                 _ => None,
             })
             .collect();
-        let mut drawn = std::collections::BTreeSet::new();
-        for &(player, id) in &draws {
-            let here = draws.iter().filter(|(p, _)| *p == player).count() as i64;
-            let first = drawn.insert(player) && self.drawn_this_turn(player) == here;
-            self.show_draw(player, id, first)?;
-        }
         let mut seen = std::collections::BTreeSet::new();
         for &(player, id) in &draws {
             if !seen.insert(player) {

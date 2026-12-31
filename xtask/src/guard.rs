@@ -908,10 +908,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             "api/host/combat.rs",
             "untaps_on_other_step" | "can_untap_in_step" | "limit_untaps" | "may_skip_untap",
         )
-        | ("api/host/payments.rs", "mana_instructions") => kind == "UntapRule",
-        ("api/host/combat.rs", "combat_selects_in")
         | ("api/host/payments.rs", "mana_instructions" | "stays_tapped") => kind == "UntapRule",
-        ("api/host/combat.rs", "combat_selects")
+        ("api/host/combat.rs", "combat_selects_in")
         | ("api/host/spell_keywords.rs", "check_ascend") => kind == "SbaRule",
         ("api/host/combat.rs", "protection_effects")
         | ("api/host/play.rs", "cast_window")

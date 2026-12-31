@@ -2513,8 +2513,11 @@ impl World {
             let mut events = events_from_batch_with_lki(batch, &self.lki);
             events.extend(self.other_arrivals(batch));
             // CR 701.20a. The move of a hidden card is known now, so a reveal is kept.
-            for (player, id) in std::mem::take(&mut drawn) {
-                self.show_draw(player, id)?;
+            let shown = std::mem::take(&mut drawn);
+            for (n, &(player, id)) in shown.iter().enumerate() {
+                let earlier = shown[..n].iter().filter(|(p, _)| *p == player).count() as i64;
+                let first = self.draws_from(i, player) - earlier == self.drawn_this_turn(player);
+                self.show_draw(player, id, first)?;
             }
             // CR 603.6a, 603.10. Freeze the complete batch before checking
             // intervening conditions, even when a listener just entered.
@@ -2642,6 +2645,7 @@ impl World {
                             EventField::Objects(others),
                         );
                     }
+                }
                 // CR 702.119a. Sacrificed to pay the emerge cost of a spell.
                 if e.kinds.contains(&EventKind::Sacrificed)
                     && e.subject_pre.is_some()

@@ -1891,7 +1891,12 @@ struct Live<'a> {
     values: Option<&'a CountValues>,
 }
 
-fn collect_activations(id: ObjectId, abilities: &[AbilityAST], out: &mut Vec<LayerModification>) {
+/// The activated abilities among `abilities`, of the object `id`, as additions to another object.
+pub(crate) fn collect_activations(
+    id: ObjectId,
+    abilities: &[AbilityAST],
+    out: &mut Vec<LayerModification>,
+) {
     collect_abilities(id, abilities, false, out);
 }
 
@@ -1900,10 +1905,6 @@ fn collect_abilities(
     id: ObjectId,
     abilities: &[AbilityAST],
     triggered: bool,
-/// The activated abilities among `abilities`, of the object `id`, as additions to another object.
-pub(crate) fn collect_activations(
-    id: ObjectId,
-    abilities: &[AbilityAST],
     out: &mut Vec<LayerModification>,
 ) {
     for ability in abilities {
