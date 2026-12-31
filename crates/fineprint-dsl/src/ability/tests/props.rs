@@ -122,6 +122,7 @@ fn gen_targets(rng: &mut Pcg64Dxsm) -> Option<Vec<TargetSlotAST>> {
                     chooser: None,
                     stack_targets: None,
                     if_cost: None,
+                    random: None,
                     slot: u32::try_from(i * 3 + pick(rng, 3)).expect("small"),
                     selector: gen_selector(rng, 1),
                     min,

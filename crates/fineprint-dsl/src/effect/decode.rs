@@ -350,7 +350,8 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "MOVE" => I::Move {
             attached_to: opt(o, "attachedTo")?,
             entry_counters: entry_counters(o)?,
-            attacking: opt_bool(o, "attacking")?,
+            attacking: opt(o, "attacking")?,
+            face_down_as: opt(o, "faceDownAs")?,
             objects: req(o, "objects")?,
             to_zone: req(o, "toZone")?,
             position: opt(o, "position")?,
@@ -585,6 +586,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "COPY_SPELL_OR_ABILITY" => I::CopySpellOrAbility {
             objects: req(o, "objects")?,
             new_targets: opt_bool(o, "newTargets")?,
+            for_each_target: opt(o, "forEachTarget")?,
             copier: opt(o, "copier")?,
             except: opt_opaque(o, "except")?,
         },
@@ -623,7 +625,17 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "TURN_FACE_DOWN" => I::TurnFaceDown {
             objects: req(o, "objects")?,
-            profile: opt_string(o, "profile")?,
+            profile: {
+                let listed: Option<super::FaceDownAs> = opt(o, "faceDownAs")?;
+                match (opt_string(o, "profile")?, listed) {
+                    (None, Some(listed)) => Some(listed.text()?),
+                    (Some(_), Some(_)) => return Err("faceDownAs excludes profile".into()),
+                    (Some(p), None) if p.starts_with('{') => {
+                        return Err("profile is a name; faceDownAs lists characteristics".into());
+                    }
+                    (named, None) => named,
+                }
+            },
         },
         "PHASE_OUT" => I::PhaseOut {
             objects: req(o, "objects")?,

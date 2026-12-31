@@ -14,6 +14,8 @@ use fineprint_dsl::expr::PredicateAST;
 
 /// The designation of a triggered ability on the stack in a mixed stack selector (CR 113.9).
 const TRIGGERED: &str = "TRIGGERED_ABILITY";
+/// The same for an activated ability.
+const ACTIVATED: &str = "ACTIVATED_ABILITY";
 /// The replacement field: how many cards an instruction draws beyond its own number.
 const DRAW_EXTRA: &str = "drawExtra";
 
@@ -37,6 +39,9 @@ impl World {
             }),
             PredicateAST::HasDesignation { kind } if kind == TRIGGERED => {
                 Some(matches!(entry.kind, EntryKind::Triggered(_)))
+            }
+            PredicateAST::HasDesignation { kind } if kind == ACTIVATED => {
+                Some(matches!(entry.kind, EntryKind::Activated))
             }
             PredicateAST::ControlledBy { player } => interp::resolve_players(self, ctx, player)
                 .ok()
@@ -147,7 +152,7 @@ impl World {
 /// The member of MODIFY_EVENT for "look at an opponent's hand" as a permanent enters.
 pub(super) const LOOK_AT_HAND: &str = "lookAtHand";
 
-/// The scope of a stack-only selector that names triggered abilities as one of its
+/// The scope of a stack-only selector that names triggered or activated abilities as one of its
 /// alternatives. Such a selector states its own kinds, so its slot has no `stackKind`.
 pub(super) fn mixed_scope(
     selector: &fineprint_dsl::expr::ObjectSelectorAST,
@@ -162,9 +167,10 @@ pub(super) fn mixed_scope(
     (f.zones.as_deref() == Some(&[Zone::Stack])
         && f.count.is_none()
         && f.ordering.is_none()
-        && parts
-            .iter()
-            .any(|p| matches!(p, PredicateAST::HasDesignation { kind } if kind == TRIGGERED)))
+        && parts.iter().any(|p| {
+            matches!(p, PredicateAST::HasDesignation { kind }
+if kind == TRIGGERED || kind == ACTIVATED)
+        }))
     .then_some(fineprint_dsl::ability::StackTargetKind::SpellOrAbility)
 }
 
@@ -174,6 +180,12 @@ pub(super) fn land_type_domain(choice: &ChoiceSpec) -> Option<&[String]> {
         Some(ChoiceCandidates::Enum(names)) => Some(names),
         _ => None,
     }
+}
+
+/// CR 614.12. Whether the permanent enters under the control of an opponent whom the controller of
+/// the rule chooses.
+pub(super) fn chosen_opponent(set: &std::collections::BTreeMap<String, Field>) -> bool {
+    matches!(set.get("controller"), Some(Field::Name(n)) if n == "CHOSEN_OPPONENT")
 }
 
 /// The dice a rule adds to a roll. As many of the lowest rolls are ignored.

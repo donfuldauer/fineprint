@@ -908,6 +908,7 @@ pub(crate) static SIEGE_DEFEAT: LazyLock<TriggeredAbilityAST> = LazyLock::new(||
                 attached_to: None,
                 entry_counters: None,
                 attacking: None,
+                face_down_as: None,
                 objects: this(),
                 to_zone: DslZone::Exile,
                 position: None,

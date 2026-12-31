@@ -186,6 +186,11 @@ fn hook_of<H: EffectHost>(
             player: ctx.controller,
             after_turn: host.turn_number(),
         },
+        DurationAST::UntilEndOfNextTurnOf { whose } => ExpiryHook::CleanupOfNextTurnOf {
+            player: first_player(host, ctx, whose)?
+                .ok_or_else(|| broken("UNTIL_END_OF_YOUR_NEXT_TURN names no player"))?,
+            after_turn: host.turn_number(),
+        },
         DurationAST::UntilYourNextTurn => ExpiryHook::BeginningOfNextTurnOf {
             player: ctx.controller,
             after_turn: host.turn_number(),

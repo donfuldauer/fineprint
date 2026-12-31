@@ -111,6 +111,7 @@ fn mv(objects: ObjectSelectorAST, to: Zone) -> Instruction {
         attached_to: None,
         entry_counters: None,
         attacking: None,
+        face_down_as: None,
         objects,
         to_zone: to,
         position: None,

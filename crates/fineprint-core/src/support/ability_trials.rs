@@ -271,6 +271,9 @@ impl Judge {
         if paid.contains("sacrificed") {
             bound.insert("$costSacrificed".into());
         }
+        if paid.contains("exiled") {
+            bound.insert("$costExiled".into());
+        }
         Judge {
             lenient,
             bound,

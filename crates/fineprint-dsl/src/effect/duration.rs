@@ -51,6 +51,11 @@ pub enum DurationAST {
     Perpetual,
     /// `UNTIL_END_OF_YOUR_NEXT_TURN`: through the following turn of the controller.
     UntilEndOfYourNextTurn,
+    /// `UNTIL_END_OF_YOUR_NEXT_TURN{whose}`: the same for the player that `whose` names.
+    UntilEndOfNextTurnOf {
+        /// Whose next turn.
+        whose: PlayerSelectorAST,
+    },
 }
 
 impl DurationAST {
@@ -81,7 +86,9 @@ impl DurationAST {
             DurationAST::WhileControlledBy { .. } => "WHILE_CONTROLLED_BY",
             DurationAST::Permanent => "PERMANENT",
             DurationAST::Perpetual => "PERPETUAL",
-            DurationAST::UntilEndOfYourNextTurn => "UNTIL_END_OF_YOUR_NEXT_TURN",
+            DurationAST::UntilEndOfYourNextTurn | DurationAST::UntilEndOfNextTurnOf { .. } => {
+                "UNTIL_END_OF_YOUR_NEXT_TURN"
+            }
         }
     }
 }
@@ -107,7 +114,12 @@ impl FromJson for DurationAST {
             },
             "PERMANENT" => DurationAST::Permanent,
             "PERPETUAL" => DurationAST::Perpetual,
-            "UNTIL_END_OF_YOUR_NEXT_TURN" => DurationAST::UntilEndOfYourNextTurn,
+            "UNTIL_END_OF_YOUR_NEXT_TURN" => match o.opt("whose")? {
+                None => DurationAST::UntilEndOfYourNextTurn,
+                Some(whose) => DurationAST::UntilEndOfNextTurnOf {
+                    whose: PlayerSelectorAST::from_json(whose)?,
+                },
+            },
             other => return Err(format!("unknown duration kind {other:?}")),
         };
         o.finish()?;
@@ -125,6 +137,7 @@ impl Members for DurationAST {
             }
             DurationAST::ForAsLongAs { predicate } => m.serialize_entry("predicate", predicate),
             DurationAST::WhileControlledBy { player } => m.serialize_entry("player", player),
+            DurationAST::UntilEndOfNextTurnOf { whose } => m.serialize_entry("whose", whose),
             DurationAST::UntilEndOfTurn
             | DurationAST::UntilYourNextTurn
             | DurationAST::UntilEndOfCombat

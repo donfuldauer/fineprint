@@ -358,7 +358,7 @@ impl StateHost for World {
         let values = if matches!(profile, "CLOAK" | "DISGUISE") {
             crate::layouts::FaceDownProfile::with_ward_2()
         } else {
-            crate::layouts::FaceDownProfile::default_2_2()
+            super::tokens::listed_profile(profile)
         };
         let layer = crate::layers::face_down_effect(
             &values,

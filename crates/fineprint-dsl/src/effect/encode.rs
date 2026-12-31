@@ -48,9 +48,20 @@ impl Instruction {
                 entry_counters,
                 attacking,
                 to_zone,
+                face_down,
+                face_down_as,
                 ..
             } => {
-                if attached_to.is_some() || entry_counters.is_some() || *attacking == Some(true) {
+                if face_down_as.is_some() && *face_down != Some(true) {
+                    return Err("faceDownAs requires faceDown".to_owned());
+                }
+                if attached_to.is_some()
+                    || entry_counters.is_some()
+                    || face_down_as.is_some()
+                    || attacking
+                        .as_ref()
+                        .is_some_and(super::EnterAttacking::attacks)
+                {
                     if *to_zone != crate::expr::Zone::Battlefield {
                         return Err("entry modifiers require BATTLEFIELD".to_owned());
                     }
@@ -289,6 +300,11 @@ impl Instruction {
                 }
                 Ok(())
             }
+            I::CopySpellOrAbility {
+                for_each_target: Some(_),
+                new_targets: Some(_),
+                ..
+            } => Err("forEachTarget excludes newTargets".into()),
             I::CreateCopyToken {
                 except: Some(e), ..
             }
@@ -1026,6 +1042,7 @@ impl Instruction {
                 to_zone,
                 position,
                 face_down,
+                face_down_as,
                 tapped,
                 under_control_of,
                 transformed,
@@ -1035,6 +1052,7 @@ impl Instruction {
                 m.serialize_entry("toZone", to_zone)?;
                 put_opt(m, "position", position.as_ref())?;
                 put_opt(m, "faceDown", face_down.as_ref())?;
+                put_opt(m, "faceDownAs", face_down_as.as_ref())?;
                 put_opt(m, "tapped", tapped.as_ref())?;
                 put_opt(m, "underControlOf", under_control_of.as_ref())?;
                 put_opt(m, "transformed", transformed.as_ref())?;
@@ -1357,11 +1375,13 @@ impl Instruction {
             I::CopySpellOrAbility {
                 objects,
                 new_targets,
+                for_each_target,
                 copier,
                 except,
             } => {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "newTargets", new_targets.as_ref())?;
+                put_opt(m, "forEachTarget", for_each_target.as_ref())?;
                 put_opt(m, "copier", copier.as_ref())?;
                 put_opt(m, "except", except.as_ref())
             }
@@ -1402,6 +1422,9 @@ impl Instruction {
             }
             I::TurnFaceUp { objects, profile } | I::TurnFaceDown { objects, profile } => {
                 m.serialize_entry("objects", objects)?;
+                if let Some(listed) = profile.as_deref().and_then(super::FaceDownAs::of_text) {
+                    return m.serialize_entry("faceDownAs", &listed);
+                }
                 put_opt(m, "profile", profile.as_ref())
             }
             I::Attach { objects, to } => {

@@ -841,6 +841,18 @@ fn eval_pred(
             !who.is_empty() && who.iter().all(|pl| env.has_max_speed(*pl))
         }
         PredicateAST::Compare { cmp, lhs, rhs } => {
+            let tested;
+            let ctx = if let Subject::Player(player) = subject {
+                let mut own = ctx.clone();
+                own.bindings.insert(
+                    super::resolve::AFFECTED_PLAYER.into(),
+                    vec![Referent::Player(player)],
+                );
+                tested = own;
+                &tested
+            } else {
+                ctx
+            };
             let l = eval_value(env, ctx, lhs)?;
             let r = eval_value(env, ctx, rhs)?;
             compare(*cmp, l, r)
@@ -983,7 +995,11 @@ pub fn eval_value(
                 AggregateOp::Min => values.min().unwrap_or(0),
             })
         }
-        ValueExpressionAST::Distinct { attr, selector } => {
+        ValueExpressionAST::Distinct {
+            attr,
+            selector,
+            largest,
+        } => {
             // The same lookup policy as ATTR: a SOURCE_LKI selector reads the captured view of
             // the source (CR 608.2h, CR 113.7a, CR 608.2b).
             let source_lki = matches!(&**selector, ObjectSelectorAST::Ref(ReferenceAST::SourceLki));
@@ -992,6 +1008,17 @@ pub fn eval_value(
                 .into_iter()
                 .filter_map(|id| reference_view(env, ctx, source_lki, id))
                 .collect();
+            if largest.is_some() {
+                // Each object has the value once, however often it is counted for others.
+                let mut seen: std::collections::BTreeMap<String, i64> = Default::default();
+                for view in &views {
+                    for value in distinct_values(*attr, view) {
+                        let n = seen.entry(value).or_default();
+                        *n = n.saturating_add(1);
+                    }
+                }
+                return Ok(seen.into_values().max().unwrap_or(0));
+            }
             Ok(distinct(*attr, &views))
         }
         ValueExpressionAST::History(q) => eval_history(env, ctx, q),
@@ -1819,6 +1846,33 @@ fn math(op: MathOp, l: i64, r: i64) -> Result<i64, InterpError> {
         MathOp::Min => l.min(r),
         MathOp::Max => l.max(r),
     })
+}
+
+/// The values of `attr` that one object has, each once (CR 205.3m for creature types).
+fn distinct_values(attr: DistinctAttr, view: &ObjectView) -> BTreeSet<String> {
+    let c = &view.characteristics;
+    match attr {
+        DistinctAttr::CardType => c.card_types.iter().cloned().collect(),
+        DistinctAttr::Subtype => c.subtypes.iter().cloned().collect(),
+        DistinctAttr::Supertype => c.supertypes.iter().cloned().collect(),
+        DistinctAttr::Name => c.names.iter().cloned().collect(),
+        DistinctAttr::CreatureType => fineprint_dsl::vocab::RulesVocabulary::bundled()
+            .map(|vocab| {
+                let types = c.subtypes.iter();
+                types
+                    .filter(|name| vocab.is_subtype_of("Creature", name))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default(),
+        DistinctAttr::Color => (0..5u8)
+            .filter(|bit| c.colors.bits() & (1 << bit) != 0)
+            .map(|bit| bit.to_string())
+            .collect(),
+        DistinctAttr::ManaValue => BTreeSet::from([view.mana_value.to_string()]),
+        DistinctAttr::Power => view.power.iter().map(i64::to_string).collect(),
+        DistinctAttr::Toughness => view.toughness.iter().map(i64::to_string).collect(),
+    }
 }
 
 /// The number of distinct values of `attr` among the views.

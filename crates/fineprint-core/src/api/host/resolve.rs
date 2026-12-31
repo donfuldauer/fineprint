@@ -481,6 +481,7 @@ impl World {
                 chooser: None,
                 stack_targets: None,
                 if_cost: None,
+                random: None,
                 slot: 0,
                 min: 1,
                 max: 1,
@@ -520,6 +521,7 @@ impl World {
                 chooser: None,
                 stack_targets: None,
                 if_cost: None,
+                random: None,
                 slot: 0,
                 min: 1,
                 max: 1,
@@ -528,6 +530,15 @@ impl World {
         }
         out
     }
+    /// CR 601.2c. Which player's object this is for a slot with a target for each opponent: the
+    /// controller of a permanent, the owner of a card in a graveyard (CR 108.4a).
+    pub(super) fn seat_of_target(&self, id: ObjectId) -> Option<PlayerId> {
+        self.live_controller(id).or_else(|| {
+            let card = self.zones.object(id)?;
+            (card.zone.kind() == ZoneKind::Graveyard).then_some(card.owner)
+        })
+    }
+
     pub(super) fn opponent_target_count(&self, player: PlayerId) -> usize {
         InterpEnv::players(self)
             .into_iter()
@@ -553,7 +564,7 @@ impl World {
                 if let ChoiceTarget::Object(object) = *target
                     && let Some(player) = previous
                         .remove(&object)
-                        .or_else(|| self.live_controller(object))
+                        .or_else(|| self.seat_of_target(object))
                 {
                     bindings.insert(object, player);
                 }
@@ -795,7 +806,7 @@ impl World {
             if let ChoiceTarget::Object(id) = target
                 && let Some(player) = original
                     .and_then(|map| map.get(&id).copied())
-                    .or_else(|| self.live_controller(id))
+                    .or_else(|| self.seat_of_target(id))
             {
                 partitions.entry(player).or_default().push(target);
             }
@@ -1076,7 +1087,7 @@ impl World {
         let mut out = self.raw_candidates(ctx, slot);
         if slot.per_opponent == Some(true) {
             out.retain(|t| matches!(t, ChoiceTarget::Object(id)
-                if self.live_controller(*id).is_some_and(|player| CastState::are_opponents(self, ctx.controller, player))));
+                if self.seat_of_target(*id).is_some_and(|player| CastState::are_opponents(self, ctx.controller, player))));
         }
         out.retain(|&target| self.influence(ctx.controller, self.target_controller(target)));
         // CR 608.2b: use the same interpreted targeting rules at resolution
@@ -1199,19 +1210,42 @@ impl World {
                         legal,
                         current: vec![],
                     };
-                    if !self
-                        .script_candidates(ctx, anchor, effect, spell)
-                        .into_iter()
-                        .any(|a| {
-                            follower.follows(Some(&[a]), &[])
-                                && follower
-                                    .legal
-                                    .iter()
-                                    .filter(|&&t| follower.follows(Some(&[a]), &[t]))
-                                    .take(slot.min as usize)
-                                    .count()
-                                    >= slot.min as usize
-                        })
+                    let start = crate::choice::TargetSlot::related_from(
+                        |j| slots.get(j).and_then(|s| s.previous),
+                        i,
+                    );
+                    let chain_fits = start + 1 >= i || {
+                        // CR 115.3. Every slot of the chain needs its own target.
+                        let mut chain: Vec<_> = slots[start..i]
+                            .iter()
+                            .map(|slot| crate::choice::TargetSlot {
+                                min: u64::from(slot.min),
+                                max: u64::from(slot.max),
+                                previous: slot.previous,
+                                groups: vec![],
+                                distinct_groups: false,
+                                constraint: None,
+                                legal: self.script_candidates(ctx, slot, effect, spell),
+                                current: vec![],
+                            })
+                            .collect();
+                        chain.push(follower.clone());
+                        crate::choice::TargetSlot::minimum_answer(&chain).is_some()
+                    };
+                    if !chain_fits
+                        || !self
+                            .script_candidates(ctx, anchor, effect, spell)
+                            .into_iter()
+                            .any(|a| {
+                                follower.follows(Some(&[a]), &[])
+                                    && follower
+                                        .legal
+                                        .iter()
+                                        .filter(|&&t| follower.follows(Some(&[a]), &[t]))
+                                        .take(slot.min as usize)
+                                        .count()
+                                        >= slot.min as usize
+                            })
                     {
                         // CR 601.2b–c. A conditional follower only
                         // constrains the payment that calls for it.
@@ -2792,18 +2826,21 @@ impl ResolveState for World {
                 s.slot == t.slot
                     && self.target_group_matches(s,e,t.target,ctx.x)
                     && s.previous.is_none_or(|link| {
+                        if link == fineprint_dsl::ability::PreviousTarget::Different {
+                            let start = crate::choice::TargetSlot::related_from(
+                                |j| v.get(j).and_then(|s| s.previous), i);
+                            return i > 0 && v[start..i].iter().all(|a| e.targets.iter()
+                                .all(|r| r.slot != a.slot || r.target != t.target));
+                        }
                         let Some(anchor)=i.checked_sub(1).and_then(|j|v.get(j)) else{return false;};
                         let Some(first)=e.targets.iter().find(|r|r.slot==anchor.slot) else{return false;};
-                        if link==fineprint_dsl::ability::PreviousTarget::Different {
-                            return t.target!=first.target;
-                        }
                         self.target_partitions(s,&[t.target]).iter().any(|g|g.first()==Some(&first.target))
                     })
                     && (s.per_opponent != Some(true)
                         || matches!(t.target, ChoiceTarget::Object(object)
                             if self.play.target_controllers.get(&e.id)
                                 .and_then(|m| m.get(&object))
-                                .is_some_and(|player| self.live_controller(object) == Some(*player))))
+                                .is_some_and(|player| self.seat_of_target(object) == Some(*player))))
                     && self
                         .script_candidates(&ctx, s, &e.instructions, spell)
                         .contains(&t.target)

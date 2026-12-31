@@ -14,7 +14,7 @@ use crate::native::{NativeError, NativeRegistry};
 use crate::replacement::{BusError, BusReport, process_batch_leaving_out};
 use fineprint_base::ids::EffectId;
 use fineprint_dsl::ability::{CostAST, ModeSetAST, StepId};
-use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
+use fineprint_dsl::effect::{DurationAST, EnterAttacking, Instruction, TapAction};
 use fineprint_dsl::expr::{ReferenceAST, Zone};
 
 #[derive(Debug, Clone)]
@@ -996,6 +996,7 @@ impl World {
             entry_counters,
             attacking,
             tapped: step_tapped,
+            face_down_as,
             ..
         } = &mut step
         else {
@@ -1003,7 +1004,8 @@ impl World {
         };
         if *tapped != Some(true)
             && entry_counters.is_none()
-            && *attacking != Some(true)
+            && !attacking.as_ref().is_some_and(EnterAttacking::attacks)
+            && face_down_as.is_none()
             && attached_to.is_none()
         {
             return self.zone_action(choices, &local, i);
@@ -1012,7 +1014,17 @@ impl World {
         // before any of the recipients moves or a replacement can intervene.
         let counters = self.entry_amounts(&local, entry_counters.take())?;
         let requested = self.entry_hosts(&local, attached_to.take())?;
-        let attacking = attacking.take() == Some(true);
+        let listed = face_down_as.take().map(|listed| listed.profile());
+        let attacking = match attacking.take() {
+            None | Some(EnterAttacking::Any(false)) => None,
+            Some(EnterAttacking::Any(true)) => Some(None),
+            // CR 508.4a. Without a player to attack, it enters without attacking.
+            Some(EnterAttacking::Player(who)) => {
+                let players = fineprint_dsl::expr::PlayerSelectorAST::Ref(who);
+                let found = interp::resolve_players(self, &local, &players).map_err(broken)?;
+                found.items.first().map(|&p| Some(p))
+            }
+        };
         let tapped = step_tapped.take() == Some(true);
         let origins: std::collections::BTreeSet<_> = interp::select_objects(self, &local, objects)
             .map_err(broken)?
@@ -1057,6 +1069,10 @@ impl World {
             // explicit entry modifiers still belong to the move itself.
             for &id in &entered {
                 if w.zones.object(id).is_some_and(|record| record.face_down) {
+                    if let Some(profile) = &listed {
+                        crate::effects::StateHost::set_face_down_profile(w, id, profile)
+                            .map_err(Interrupt::Error)?;
+                    }
                     if tapped {
                         w.permanents
                             .set_tapped(id, true)
@@ -1074,8 +1090,8 @@ impl World {
                     }
                 }
             }
-            if attacking {
-                w.put_attacking(choices, &entered, None)?;
+            if let Some(player) = attacking {
+                w.put_attacking(choices, &entered, player)?;
             }
             Ok(())
         })?;

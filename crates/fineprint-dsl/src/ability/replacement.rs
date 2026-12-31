@@ -104,6 +104,8 @@ pub enum ReplacementOp {
         entry_counters: Option<BTreeMap<String, ValueExpressionAST>>,
         /// The copy enters tapped (CR 707.9e).
         tapped: Option<bool>,
+        /// What the copy also has if its values meet a condition (CR 707.9).
+        conditional: Vec<CopyCondition>,
     },
     /// `ENTER_AS{forms}` (CR 614.1c, 614.12): the controller chooses one of the forms as this
     /// permanent enters. What the form changes belongs to its copiable values.
@@ -141,6 +143,59 @@ pub enum ReplacementOp {
         /// Memory key the result is stored under (non-empty).
         store: String,
     },
+}
+
+/// One part of [`ReplacementOp::CopyEntry`] that depends on the copy:
+/// `{"if": predicate, "entryCounters"?, "grants"?}`, with one of the two.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopyCondition {
+    /// Tested on the values of the copy, with the unconditional exceptions (JSON `if`).
+    pub when: crate::expr::PredicateAST,
+    /// As the member of COPY_ENTRY.
+    pub entry_counters: Option<BTreeMap<String, ValueExpressionAST>>,
+    /// As the member of COPY_ENTRY.
+    pub grants: Vec<super::AbilityAST>,
+}
+
+impl FromJson for CopyCondition {
+    fn from_json(v: &Value) -> JResult<Self> {
+        let mut o = Obj::new(v, "COPY_ENTRY condition")?;
+        let out = CopyCondition {
+            when: crate::expr::PredicateAST::from_json(o.req("if")?)?,
+            entry_counters: o.opt("entryCounters")?.map(entry_amounts).transpose()?,
+            grants: match o.opt("grants")? {
+                Some(items) => entry_grants(items, "COPY_ENTRY grants")?,
+                None => Vec::new(),
+            },
+        };
+        o.finish()?;
+        Ok(out)
+    }
+}
+
+impl Members for CopyCondition {
+    fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
+        m.serialize_entry("if", &self.when)?;
+        put_opt(m, "entryCounters", self.entry_counters.as_ref())?;
+        if !self.grants.is_empty() {
+            m.serialize_entry("grants", &self.grants)?;
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for CopyCondition {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        AsMap(self).serialize(s)
+    }
+}
+
+/// The counters of an entry copy, by kind.
+fn entry_amounts(v: &Value) -> JResult<BTreeMap<String, ValueExpressionAST>> {
+    super::common::object_of(v, "COPY_ENTRY entryCounters")?
+        .iter()
+        .map(|(k, v)| Ok((k.clone(), ValueExpressionAST::from_json(v)?)))
+        .collect()
 }
 
 /// One form of [`ReplacementOp::EnterAs`]: `{"id","except"?,"grants"?}`.
@@ -264,26 +319,39 @@ impl ReplacementOp {
                 except,
                 grants,
                 entry_counters,
+                conditional,
                 ..
             } => {
                 use crate::expr::{ObjectSelectorAST, Zone};
-                if entry_counters.as_ref().is_some_and(|entries| {
-                    entries.is_empty()
-                        || entries.iter().any(|(name, value)| {
-                            name.trim().is_empty()
-                                || !matches!(
-                                    value,
-                                    ValueExpressionAST::Literal(1..) | ValueExpressionAST::X
-                                )
-                        })
-                }) {
+                if conditional
+                    .iter()
+                    .any(|c| c.entry_counters.is_none() && c.grants.is_empty())
+                {
+                    return Err("a COPY_ENTRY condition changes nothing".into());
+                }
+                let more = conditional.iter().map(|c| &c.entry_counters);
+                if std::iter::once(entry_counters)
+                    .chain(more)
+                    .flatten()
+                    .any(|entries| {
+                        entries.is_empty()
+                            || entries.iter().any(|(name, value)| {
+                                name.trim().is_empty()
+                                    || !matches!(
+                                        value,
+                                        ValueExpressionAST::Literal(1..) | ValueExpressionAST::X
+                                    )
+                            })
+                    })
+                {
                     return Err("COPY_ENTRY entryCounters requires counter kinds with positive amounts or X".into());
                 }
                 if !matches!(&**selector,ObjectSelectorAST::Filter(f) if f.count.is_none() && f.ordering.is_none() && matches!(f.zones.as_deref(),Some([Zone::Battlefield|Zone::Graveyard])))
                 {
                     return Err("COPY_ENTRY requires an unbounded public filter".into());
                 }
-                if grants.iter().any(|a| {
+                let more = conditional.iter().flat_map(|c| &c.grants);
+                if grants.iter().chain(more).any(|a| {
                     matches!(
                         a,
                         super::AbilityAST::Replacement(_) | super::AbilityAST::Spell(_)
@@ -371,6 +439,10 @@ impl FromJson for ReplacementOp {
                         })
                         .transpose()?,
                     tapped: opt_bool(&mut o, "tapped")?,
+                    conditional: match o.opt("conditional")? {
+                        Some(parts) => vec_of(parts, "COPY_ENTRY conditional", true)?,
+                        None => Vec::new(),
+                    },
                 }
             }
             "ENTER_AS" => ReplacementOp::EnterAs {
@@ -415,6 +487,7 @@ impl Members for ReplacementOp {
                 grants,
                 entry_counters,
                 tapped,
+                conditional,
             } => {
                 m.serialize_entry("selector", selector)?;
                 put_opt(m, "except", except.as_ref())?;
@@ -422,7 +495,11 @@ impl Members for ReplacementOp {
                     m.serialize_entry("grants", grants)?;
                 }
                 put_opt(m, "entryCounters", entry_counters.as_ref())?;
-                put_opt(m, "tapped", tapped.as_ref())
+                put_opt(m, "tapped", tapped.as_ref())?;
+                if !conditional.is_empty() {
+                    m.serialize_entry("conditional", conditional)?;
+                }
+                Ok(())
             }
             ReplacementOp::EnterAs { forms } => m.serialize_entry("forms", forms),
             ReplacementOp::ModifyEvent { set } => m.serialize_entry("set", set),

@@ -93,7 +93,7 @@ use fineprint_dsl::ability::{EventKind, EventMatcher};
 /// A compressed occurrence needs at most one additional item to signal it.
 pub(crate) const MAX_WAITING_TRIGGERS: usize = 4096;
 
-pub(crate) use place::{MODE_ROLL, mode_rolls};
+pub(crate) use place::{MODE_ROLL, TARGET_ROLL, TARGET_ROLLS, mode_rolls};
 
 pub(crate) use detect::{
     EVENT_AMOUNT, RESOLUTION_NUMBER, carry_limits, detect_in_scope, limited_counts,

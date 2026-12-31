@@ -2842,6 +2842,19 @@ impl World {
     /// stack. A copy keeps the chosen modes, so the condition isn't read again.
     fn settle_mode_bounds(&mut self, trigger: &mut PendingTrigger) {
         use fineprint_dsl::ability::XBound;
+        // CR 603.3d. Drawn now, so that the targets are the same if the placement starts again.
+        if trigger.targets.iter().any(|s| s.random == Some(true))
+            && !trigger.bindings.contains_key(crate::triggers::TARGET_ROLL)
+        {
+            let n = crate::triggers::TARGET_ROLLS.unsigned_abs();
+            let roll = crate::effects::EffectHost::random_below(self, n);
+            trigger.bindings.insert(
+                crate::triggers::TARGET_ROLL.into(),
+                EventField::Value(fineprint_dsl::ability::FilterValue::Int(
+                    i64::try_from(roll).unwrap_or(0),
+                )),
+            );
+        }
         if let Some(set) = &mut trigger.modes {
             // The number of modes is X (CR 107.3m, 603.3c).
             if let Some(bound) = set.x_bound.take() {

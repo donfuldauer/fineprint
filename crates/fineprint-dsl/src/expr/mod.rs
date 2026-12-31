@@ -223,7 +223,8 @@ pub enum ReferenceAST {
         object: Option<u64>,
     },
     /// `AFFECTED`: each object that a power or toughness change applies to, on its own. Only the
-    /// `power` and `toughness` of a `MODIFY_PT` or `SET_BASE_PT` can name it.
+    /// `power` and `toughness` of a `MODIFY_PT` or `SET_BASE_PT` can name it. In a COMPARE that
+    /// tests a player, it is that player.
     Affected,
     /// `SOURCE_LKI`: the source as it last existed.
     SourceLki,
@@ -883,12 +884,15 @@ pub enum ValueExpressionAST {
         /// Objects to examine.
         selector: Box<ObjectSelectorAST>,
     },
-    /// `{"DISTINCT": {"attr": DistinctAttr, "selector": selector}}`.
+    /// `{"DISTINCT": {"attr": DistinctAttr, "selector": selector, "largest": true?}}`.
     Distinct {
         /// What is counted.
         attr: DistinctAttr,
         /// Among which objects.
         selector: Box<ObjectSelectorAST>,
+        /// Instead of the values, count the objects of the most common one. Only `true`, and not
+        /// for POWER or TOUGHNESS.
+        largest: Option<bool>,
     },
     /// `{"HISTORY": HistoryQuery}`.
     History(Box<HistoryQuery>),
@@ -2089,8 +2093,21 @@ impl FromJson for ValueExpressionAST {
                 let mut o = Obj::new(body, "DISTINCT")?;
                 let attr = DistinctAttr::from_json(o.req("attr")?)?;
                 let selector = Box::new(ObjectSelectorAST::from_json(o.req("selector")?)?);
+                let largest = match o.opt("largest")? {
+                    None => None,
+                    Some(Value::Bool(true))
+                        if !matches!(attr, DistinctAttr::Power | DistinctAttr::Toughness) =>
+                    {
+                        Some(true)
+                    }
+                    Some(_) => return Err("largest is true or absent, for no number of P/T".into()),
+                };
                 o.finish()?;
-                ValueExpressionAST::Distinct { attr, selector }
+                ValueExpressionAST::Distinct {
+                    attr,
+                    selector,
+                    largest,
+                }
             }
             "HISTORY" => ValueExpressionAST::History(Box::new(HistoryQuery::from_json(body)?)),
             "MEMORY" => ValueExpressionAST::Memory(free_str(body, "MEMORY")?),
@@ -2142,9 +2159,17 @@ impl Members for ValueBody<'_> {
                 }
                 m.serialize_entry("selector", selector)
             }
-            ValueExpressionAST::Distinct { attr, selector } => {
+            ValueExpressionAST::Distinct {
+                attr,
+                selector,
+                largest,
+            } => {
                 m.serialize_entry("attr", attr)?;
-                m.serialize_entry("selector", selector)
+                m.serialize_entry("selector", selector)?;
+                if let Some(largest) = largest {
+                    m.serialize_entry("largest", largest)?;
+                }
+                Ok(())
             }
             _ => Ok(()),
         }

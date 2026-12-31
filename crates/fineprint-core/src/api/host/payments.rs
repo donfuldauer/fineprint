@@ -47,15 +47,25 @@ const COST_SACRIFICED: &str = "$costSacrificed";
 /// Where the payment stores the id of that card: 0 if no player can see it, or none was moved.
 pub(super) const SACRIFICED_CARD: &str = "cost.object.sacrificed.card";
 
-/// Binds [`COST_SACRIFICED`] if the payment behind `ctx` recorded one sacrificed object.
+/// The variable for the one card that was exiled for the cost, as it is in exile (CR 400.7, 608.2h).
+const COST_EXILED: &str = "$costExiled";
+/// Where the payment stores the id of that card.
+pub(super) const EXILED_CARD: &str = "cost.object.exiled.card";
+
+/// Binds [`COST_SACRIFICED`] and [`COST_EXILED`] if the payment behind `ctx` recorded one such
+/// object.
 pub(super) fn bind_sacrificed(ctx: &mut EvalContext) {
-    let Some(crate::interp::ChosenValue::Number(n)) = ctx.chosen.get(SACRIFICED_CARD) else {
-        return;
-    };
-    let card = u64::try_from(*n).ok().filter(|&n| n > 0);
-    let items = card.map(|n| Referent::Object(ObjectId::new(n)));
-    ctx.bindings
-        .insert(COST_SACRIFICED.into(), items.into_iter().collect());
+    for (var, key) in [
+        (COST_SACRIFICED, SACRIFICED_CARD),
+        (COST_EXILED, EXILED_CARD),
+    ] {
+        let Some(crate::interp::ChosenValue::Number(n)) = ctx.chosen.get(key) else {
+            continue;
+        };
+        let card = u64::try_from(*n).ok().filter(|&n| n > 0);
+        let items = card.map(|n| Referent::Object(ObjectId::new(n)));
+        ctx.bindings.insert(var.into(), items.into_iter().collect());
+    }
 }
 
 type PriceSet = std::collections::BTreeSet<usize>;
@@ -6109,18 +6119,29 @@ impl World {
                 }
             }
             if paid.is_ok()
-                && let (CostAction::Sacrifice, [object]) = (&action, objects.as_slice())
-                && self.uses_text(&[&format!("\"{COST_SACRIFICED}\"")])
+                && let Some((var, card_key)) = match (&action, item) {
+                    (CostAction::Sacrifice, _) => Some((COST_SACRIFICED, SACRIFICED_CARD)),
+                    (CostAction::Exile { .. }, CostAST::ExileFromZone { .. }) => {
+                        Some((COST_EXILED, EXILED_CARD))
+                    }
+                    _ => None,
+                }
+                && let [object] = objects.as_slice()
+                && self.uses_text(&[&format!("\"{var}\"")])
             {
-                let n = self.card_after_sacrifice(*object, before_payment as u64);
+                let n = self.card_after_payment(
+                    *object,
+                    before_payment as u64,
+                    (card_key == SACRIFICED_CARD).then_some(ZoneChangeCause::Sacrifice),
+                );
                 if local_payment {
                     if let Some((_, attrs)) = &mut self.play.hooks.paid_attributes {
-                        attrs.insert(SACRIFICED_CARD.into(), n);
+                        attrs.insert(card_key.into(), n);
                     }
                 } else {
                     self.memories
                         .get_mut_or_default(id)
-                        .set_choice(SACRIFICED_CARD, crate::memory::ChoiceValue::Number(n));
+                        .set_choice(card_key, crate::memory::ChoiceValue::Number(n));
                 }
             }
             match paid {
@@ -6130,9 +6151,14 @@ impl World {
         }
         Ok(Ok(done))
     }
-    /// CR 400.7. The object that `object` became as it was sacrificed in a batch of the log since
-    /// `since`, in a zone that every player sees. 0 if there is none.
-    fn card_after_sacrifice(&self, object: ObjectId, since: u64) -> i64 {
+    /// CR 400.7. The object that `object` became as it was moved (for `cause`, if given) in a batch
+    /// of the log since `since`, in a zone that every player sees. 0 if there is none.
+    fn card_after_payment(
+        &self,
+        object: ObjectId,
+        since: u64,
+        cause: Option<ZoneChangeCause>,
+    ) -> i64 {
         self.events
             .log()
             .batches_since(since)
@@ -6142,11 +6168,11 @@ impl World {
                 (
                     GameEvent::ZoneChange {
                         object: moved,
-                        cause: ZoneChangeCause::Sacrifice,
+                        cause: why,
                         ..
                     },
                     crate::events::Outcome::ZoneChange(m),
-                ) if *moved == object => Some(m),
+                ) if *moved == object && cause.is_none_or(|c| *why == c) => Some(m),
                 _ => None,
             })
             .filter(|m| {

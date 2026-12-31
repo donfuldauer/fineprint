@@ -363,18 +363,68 @@ impl TargetSlot {
         let Some(link) = self.previous else {
             return self.compatible(chosen);
         };
+        if link == PreviousTarget::Different {
+            return prior.is_some_and(|p| !p.is_empty() && chosen.iter().all(|t| !p.contains(t)));
+        }
         let Some([first]) = prior else {
             return false;
         };
-        if link == PreviousTarget::Different {
-            return !chosen.contains(first);
-        }
         matches!(first, ChoiceTarget::Player(_))
             && (chosen.is_empty()
                 || self
                     .groups
                     .iter()
                     .any(|g| g.first() == Some(first) && chosen.iter().all(|t| g[1..].contains(t))))
+    }
+
+    /// Where the slots begin that slot `i` is related to: the slot before it, or every slot of a
+    /// chain in which each differs from the ones before (CR 115.3).
+    pub(crate) fn related_from(
+        previous: impl Fn(usize) -> Option<fineprint_dsl::ability::PreviousTarget>,
+        i: usize,
+    ) -> usize {
+        use fineprint_dsl::ability::PreviousTarget::Different;
+        let mut start = i.saturating_sub(1);
+        if previous(i) == Some(Different) {
+            while start > 0 && previous(start) == Some(Different) {
+                start -= 1;
+            }
+        }
+        start
+    }
+
+    /// What was chosen for the slots that slot `i` is related to; `None` if it isn't related.
+    #[must_use]
+    pub fn prior(
+        slots: &[Self],
+        targets: &[Vec<ChoiceTarget>],
+        i: usize,
+    ) -> Option<Vec<ChoiceTarget>> {
+        slots.get(i)?.previous?;
+        let start = Self::related_from(|j| slots.get(j).and_then(|s| s.previous), i);
+        (i > 0).then(|| targets.get(start..i).unwrap_or_default().concat())
+    }
+
+    /// The first choice for `slots`, each a singleton but the last, in which no target repeats.
+    fn all_different(slots: &[Self], taken: &[ChoiceTarget]) -> Option<Vec<Vec<ChoiceTarget>>> {
+        let (slot, rest) = slots.split_first()?;
+        let free = || slot.legal.iter().copied().filter(|t| !taken.contains(t));
+        if rest.is_empty() {
+            let n = usize::try_from(slot.min).unwrap_or(usize::MAX);
+            let last: Vec<_> = free().take(n).collect();
+            return (last.len() == n).then(|| vec![last]);
+        }
+        // More candidates than there are targets in all can't make a difference.
+        let wanted = rest.iter().fold(1, |n: u64, s| n.saturating_add(s.min));
+        free()
+            .take(usize::try_from(wanted).unwrap_or(usize::MAX))
+            .find_map(|t| {
+                let mut taken = taken.to_vec();
+                taken.push(t);
+                let mut found = Self::all_different(rest, &taken)?;
+                found.insert(0, vec![t]);
+                Some(found)
+            })
     }
 
     /// Find a minimum joint choice. Dependent pairs never overlap,
@@ -388,6 +438,15 @@ impl TargetSlot {
                     return None;
                 }
                 answer.push(v);
+                continue;
+            }
+            let start = Self::related_from(|j| slots.get(j).and_then(|s| s.previous), i);
+            if start + 1 < i {
+                if slots[start..i].iter().any(|s| s.min != 1 || s.max != 1) {
+                    return None;
+                }
+                answer.truncate(start);
+                answer.extend(Self::all_different(&slots[start..=i], &[])?);
                 continue;
             }
             let anchor = slots.get(i.checked_sub(1)?)?;
@@ -1302,13 +1361,14 @@ impl PendingChoiceRequest {
                     if *may_keep_illegal {
                         allowed.extend(slot.current.iter().copied());
                     }
-                    let prior = i.checked_sub(1).map(|j| targets[j].as_slice());
+                    let prior = TargetSlot::prior(slots, targets, i);
                     let unchanged = *may_keep_illegal
                         && slot.previous.is_some()
                         && *chosen == slot.current
                         && i > 0
-                        && targets[i - 1] == slots[i - 1].current;
-                    if !unchanged && !slot.follows(prior, chosen) {
+                        && (TargetSlot::related_from(|j| slots[j].previous, i)..i)
+                            .all(|j| targets[j] == slots[j].current);
+                    if !unchanged && !slot.follows(prior.as_deref(), chosen) {
                         return Err(format!(
                             "slot {i}: the chosen targets do not belong to one group"
                         ));

@@ -150,7 +150,7 @@ fn supported(p: &PredicateAST) -> bool {
     use PredicateAST as P;
     match p {
         P::And(ps) | P::Or(ps) => ps.iter().all(supported),
-        P::HasDesignation { kind } if matches!(kind.as_str(), "HAS_COUNTERS" | "LEADER" | "STICKERED") => true,
+        P::HasDesignation { kind } if matches!(kind.as_str(), "HAS_COUNTERS" | "LEADER" | "STICKERED" | "TRANSFORMED") => true,
         P::HasDesignation { kind } => {
             matches!(kind.as_str(), "EQUIPPED" | "ENCHANTED" | "MODIFIED")
         }
@@ -432,6 +432,10 @@ fn populate(board: &Board<'_>, subject: &mut ObjectView) {
     let id = subject.id;
     if let Some(o) = board.zones.object(id) {
         subject.face_down = o.face_down;
+        // CR 701.27h. A double-faced permanent with its back face up.
+        if board.permanents.get(id).is_some_and(|p| p.transformed) {
+            subject.designations.insert("TRANSFORMED".into());
+        }
         if board.game.timestamps().stickered(id) {
             subject.designations.insert("STICKERED".into());
         }
@@ -979,8 +983,10 @@ fn expression(
                 | DistinctAttr::Name
                 | DistinctAttr::ManaValue),
             selector: s,
+            largest,
         } => V::Distinct {
             attr: *attr,
+            largest: *largest,
             selector: resolve(s)?,
         },
         V::Math {
@@ -2380,6 +2386,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | DistinctAttr::Name
                 | DistinctAttr::ManaValue,
             selector: sel,
+            ..
         } => gate_selector(sel),
         ValueExpressionAST::Memory(key) => matches!(
             key.as_str(),

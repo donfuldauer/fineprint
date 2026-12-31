@@ -323,6 +323,7 @@ pub(crate) fn gen_value(rng: &mut Pcg64Dxsm, depth: u32) -> ValueExpressionAST {
             rhs: Box::new(gen_value(rng, d)),
         },
         4 => ValueExpressionAST::Distinct {
+            largest: None,
             attr: DistinctAttr::ALL[pick(rng, DistinctAttr::ALL.len())],
             selector: Box::new(gen_selector(rng, d)),
         },

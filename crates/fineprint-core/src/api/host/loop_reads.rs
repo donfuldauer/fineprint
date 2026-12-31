@@ -757,7 +757,7 @@ impl Reads<'_> {
                         }
                     }
             }
-            ValueExpressionAST::Distinct { attr, selector } => {
+            ValueExpressionAST::Distinct { attr, selector, .. } => {
                 let hidden = self.finds_hidden(selector);
                 self.objects(selector)
                     || match attr {
@@ -844,6 +844,7 @@ impl Reads<'_> {
                 attached_to,
                 entry_counters,
                 attacking,
+                face_down_as,
                 objects,
                 to_zone: _,
                 position: _,
@@ -855,7 +856,10 @@ impl Reads<'_> {
             } => {
                 // A choice asks a player or draws a random number, and either ends the run.
                 choice.is_some()
-                    || *attacking == Some(true)
+                    || attacking
+                        .as_ref()
+                        .is_some_and(fineprint_dsl::effect::EnterAttacking::attacks)
+                    || face_down_as.is_some()
                     || attached_to.as_ref().is_some_and(|s| self.objects(s))
                     || entry_counters
                         .as_ref()

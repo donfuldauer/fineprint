@@ -673,6 +673,7 @@ impl World {
             chooser: None,
             stack_targets: None,
             if_cost: None,
+            random: None,
             slot: 0,
             min: 1,
             max: 1,
@@ -873,11 +874,13 @@ impl World {
             }
             let view = payment.object(object).ok_or("missing trial payment")?;
             let record = self.memories.get_mut_or_default(id);
-            if verb == "sacrificed" {
-                record.set_choice(
-                    super::payments::SACRIFICED_CARD,
-                    crate::memory::ChoiceValue::Number(0),
-                );
+            for (paid, key) in [
+                ("sacrificed", super::payments::SACRIFICED_CARD),
+                ("exiled", super::payments::EXILED_CARD),
+            ] {
+                if verb == paid {
+                    record.set_choice(key, crate::memory::ChoiceValue::Number(0));
+                }
             }
             for (stat, amount) in [
                 ("power", view.power.unwrap_or_default()),
@@ -1030,7 +1033,16 @@ impl World {
                     .flat_map(|mode| mode.targets.iter().flatten()),
             );
             let mut responses = BTreeMap::new();
-            for s in slots.filter(|s| {
+            // A number of targets that the cast settles is settled before the helpers are made.
+            let settled = environment::context(p, id);
+            let slots: Vec<_> = slots
+                .map(|slot| {
+                    let mut slot = slot.clone();
+                    self.settle_slot(&settled, &mut slot);
+                    slot
+                })
+                .collect();
+            for s in slots.iter().filter(|s| {
                 s.min > 0
                     && !s
                         .if_cost
@@ -1044,7 +1056,9 @@ impl World {
                 if zones.contains(&Zone::Battlefield) {
                     self.trial_block_pairs(id, face_index, f.predicate.as_deref())?;
                 }
-                let graveyard = !zones.contains(&Zone::Stack) && zones.contains(&Zone::Graveyard);
+                let exile = zones.as_slice() == [Zone::Exile];
+                let graveyard =
+                    exile || !zones.contains(&Zone::Stack) && zones.contains(&Zone::Graveyard);
                 if !graveyard && !zones.contains(&Zone::Stack) {
                     continue;
                 }
@@ -1066,7 +1080,7 @@ impl World {
                     .map_err(|e| e.to_string())?;
                 let kept = format!("{key:?} {origin:?}");
                 let (_, _, count) = responses
-                    .entry((wanted, own, graveyard, s.stack_kind, kept))
+                    .entry((wanted, own, (graveyard, exile), s.stack_kind, kept))
                     .or_insert((s.stack_targets.as_ref(), origin, 0u32));
                 *count = (*count).max(s.min);
             }
@@ -1078,7 +1092,8 @@ impl World {
             {
                 return Err("trial stack budget exhausted".into());
             }
-            for ((wanted, own, graveyard, stack_kind, _), (restriction, origin, count)) in responses
+            for ((wanted, own, (graveyard, exile), stack_kind, _), (restriction, origin, count)) in
+                responses
             {
                 let opponent = self
                     .game
@@ -1112,7 +1127,11 @@ impl World {
                                 &mut self.ids,
                                 card,
                                 caster,
-                                MoveRequest::new(ZoneKind::Graveyard),
+                                MoveRequest::new(if exile {
+                                    ZoneKind::Exile
+                                } else {
+                                    ZoneKind::Graveyard
+                                }),
                             )
                             .map_err(|e| e.to_string())?;
                         Arc::make_mut(&mut self.defs).insert(card, target.clone());
@@ -1196,6 +1215,39 @@ impl World {
                 let Some(i) = slot_index.checked_sub(1) else {
                     return Err("missing prior target".into());
                 };
+                let start = crate::choice::TargetSlot::related_from(
+                    |j| script.slots.get(j).and_then(|s| s.previous),
+                    slot_index,
+                );
+                if start < i {
+                    // CR 115.3. A chain of targets that all differ.
+                    let chain = |least: u32| -> Vec<_> {
+                        (start..=slot_index)
+                            .map(|j| {
+                                let slot = &script.slots[j];
+                                let (min, max) = self.slot_bounds(&ctx, slot);
+                                let min = if j == slot_index { least } else { min };
+                                crate::choice::TargetSlot {
+                                    min: u64::from(min),
+                                    max: u64::from(max),
+                                    legal: self.spell_candidates(&ctx, slot),
+                                    current: vec![],
+                                    groups: vec![],
+                                    previous: slot.previous.filter(|_| j > start),
+                                    distinct_groups: false,
+                                    constraint: None,
+                                }
+                            })
+                            .collect()
+                    };
+                    let found = [min.max(1).min(max), min]
+                        .into_iter()
+                        .find_map(|n| crate::choice::TargetSlot::minimum_answer(&chain(n)))
+                        .ok_or("no compatible targets")?;
+                    targets.truncate(start);
+                    targets.extend(found);
+                    continue;
+                }
                 let prior = &script.slots[i];
                 let s = crate::choice::TargetSlot {
                     min: u64::from(min),

@@ -754,6 +754,7 @@ fn req_dsl_010_typed_fields() {
             attached_to: None,
             entry_counters: None,
             attacking: None,
+            face_down_as: None,
             objects: self_sel(),
             to_zone: Zone::Library,
             position: Some(Position::Top),

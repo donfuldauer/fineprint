@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Resolve active replacement definitions at live event boundaries (REQ-EVENT-001).
+use super::event_clauses::chosen_opponent;
 use super::work_limits::Fault;
 use super::*;
 use crate::choice::{
@@ -3238,7 +3239,7 @@ impl World {
                     ReplacementOp::Choose { .. }
                         | ReplacementOp::CopyEntry { .. }
                         | ReplacementOp::EnterAs { .. }
-                ) || matches!(op, ReplacementOp::ModifyEvent { set } if set.contains_key("tapUnlessPayLife") || set.contains_key("tapUnlessReveal") || set.contains_key("tapUnlessBehold") || set.contains_key(super::event_clauses::LOOK_AT_HAND))
+                ) || matches!(op, ReplacementOp::ModifyEvent { set } if chosen_opponent(set) || set.contains_key("tapUnlessPayLife") || set.contains_key("tapUnlessReveal") || set.contains_key("tapUnlessBehold") || set.contains_key(super::event_clauses::LOOK_AT_HAND))
             };
             let guard = rule
                 .ability
@@ -3310,6 +3311,7 @@ impl World {
                             grants,
                             entry_counters,
                             tapped,
+                            conditional,
                         } => {
                             // CR 614.12, 616.1c, 707.5. The controller
                             // chooses before the move. Never include other
@@ -3365,12 +3367,47 @@ impl World {
                                     .cloned()
                                     .map(crate::layers::CopyException::GainAbility),
                             );
-                            let values = original.copy_with(&original.characteristics, &exceptions);
+                            let mut values =
+                                original.copy_with(&original.characteristics, &exceptions);
+                            // CR 707.9. What depends on the copy is judged by its values without it.
+                            let mut entry_counters: Vec<_> =
+                                entry_counters.iter().flatten().collect();
+                            if !conditional.is_empty() {
+                                let mut copy = crate::interp::InterpEnv::object(world, source)
+                                    .ok_or_else(|| broken("missing copied object"))?;
+                                let size = |v: &Option<fineprint_dsl::expr::ValueExpressionAST>| {
+                                    v.as_ref().and_then(crate::layers::literal_of)
+                                };
+                                copy.power = size(&values.characteristics.power);
+                                copy.toughness = size(&values.characteristics.toughness);
+                                copy.characteristics = values.characteristics.clone();
+                                let mut more = false;
+                                for part in conditional {
+                                    if crate::interp::eval_predicate_object(
+                                        world, &ctx, &part.when, &copy,
+                                    )
+                                    .map_err(|e| broken(format!("copy condition: {e:?}")))?
+                                    {
+                                        entry_counters.extend(part.entry_counters.iter().flatten());
+                                        exceptions.extend(
+                                            part.grants
+                                                .iter()
+                                                .cloned()
+                                                .map(crate::layers::CopyException::GainAbility),
+                                        );
+                                        more |= !part.grants.is_empty();
+                                    }
+                                }
+                                if more {
+                                    values =
+                                        original.copy_with(&original.characteristics, &exceptions);
+                                }
+                            }
                             // CR 707.9e. These changes belong to the chosen entry,
                             // never the donor or the resulting copiable values.
-                            if let Some(kinds) = entry_counters {
+                            {
                                 use fineprint_dsl::expr::ValueExpressionAST as Amount;
-                                for (kind, amount) in kinds {
+                                for (kind, amount) in entry_counters {
                                     let n = match amount {
                                         Amount::Literal(n) => *n,
                                         Amount::X => self
@@ -3437,6 +3474,45 @@ impl World {
                             {
                                 controller = rule.controller;
                                 plan.controller = Some(controller);
+                            }
+                            if chosen_opponent(set) {
+                                // CR 614.12a. The choice is made before the permanent enters.
+                                let mut players = self.game.turn_order().to_vec();
+                                players.retain(|&q| {
+                                    !self.has_lost(q)
+                                        && crate::casting::CastState::are_opponents(
+                                            self,
+                                            rule.controller,
+                                            q,
+                                        )
+                                });
+                                let picked = match players.as_slice() {
+                                    [] => None,
+                                    [only] => Some(*only),
+                                    _ => {
+                                        let default =
+                                            ChoiceResponse::SubmitPlayer { player: players[0] };
+                                        let payload = ChoicePayload::ChoosePlayer { players };
+                                        match ask(
+                                            c,
+                                            rule.controller,
+                                            rule.source,
+                                            payload,
+                                            default,
+                                        )? {
+                                            ChoiceResponse::SubmitPlayer { player } => Some(player),
+                                            _ => {
+                                                return Err(failure(
+                                                    "missing chosen opponent".into(),
+                                                ));
+                                            }
+                                        }
+                                    }
+                                };
+                                if let Some(picked) = picked {
+                                    controller = picked;
+                                    plan.controller = Some(picked);
+                                }
                             }
                             if let Some((key, value)) = set
                                 .get_key_value("tapUnlessReveal")

@@ -1202,6 +1202,7 @@ fn expand_equip(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             chooser: None,
             stack_targets: None,
             if_cost: None,
+            random: None,
             slot: 0,
             selector,
             min: 1,

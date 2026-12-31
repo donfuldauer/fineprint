@@ -1314,6 +1314,8 @@ impl Wanted {
                 return;
             }
             PredicateAST::ControlledBy { player } => {
+                // The caster is the active player of a trial.
+                self.controlled |= *player == PlayerSelectorAST::Ref(ReferenceAST::ActivePlayer);
                 self.opposing |= *player == PlayerSelectorAST::Ref(ReferenceAST::EachOpponent);
                 self.controlled |= *player == PlayerSelectorAST::Ref(ReferenceAST::Controller);
                 return;
@@ -1365,6 +1367,35 @@ const HELPER_TYPES: [&str; 8] = [
     "Sorcery",
 ];
 
+/// CR 601.2c. The least number of targets of an ordinary cast, for which nothing optional is paid.
+fn settled_minimum(slot: &fineprint_dsl::ability::TargetSlotAST) -> u32 {
+    fn plain(value: &ValueExpressionAST) -> Option<i64> {
+        use fineprint_dsl::expr::MathOp;
+        match value {
+            ValueExpressionAST::Literal(n) => Some(*n),
+            ValueExpressionAST::Memory(key) if key.starts_with("costPaid.") => Some(0),
+            ValueExpressionAST::Math { op, lhs, rhs } => {
+                let (l, r) = (plain(lhs)?, plain(rhs)?);
+                match op {
+                    MathOp::Add => l.checked_add(r),
+                    MathOp::Sub => l.checked_sub(r),
+                    MathOp::Mul => l.checked_mul(r),
+                    MathOp::Min => Some(l.min(r)),
+                    MathOp::Max => Some(l.max(r)),
+                    MathOp::DivFloor | MathOp::DivCeil => None,
+                }
+            }
+            _ => None,
+        }
+    }
+    match &slot.x_bound {
+        Some(fineprint_dsl::ability::XBound::ExactValue(value)) => plain(value)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(slot.min),
+        _ => slot.min,
+    }
+}
+
 // Supply the ordinary cast's required permanents even if an alternate cost
 // would remove targeting. Stack targets are provided by SpellTrial itself.
 fn required_permanents(
@@ -1398,7 +1429,8 @@ fn required_permanents(
                 .filter(|w| !w.types.is_empty())
                 .map(|w| (w, 1, false));
         }
-        if slot.min == 0
+        let min = settled_minimum(slot);
+        if min == 0
             || !matches!(&slot.selector, ObjectSelectorAST::Filter(f)
                     if f.zones.as_ref().is_none_or(|z| z.contains(&Zone::Battlefield)))
         {
@@ -1416,7 +1448,7 @@ fn required_permanents(
                 // They need one and the same controller.
                 wanted.opposing |=
                     slot.group == Some(fineprint_dsl::ability::TargetGroup::SameController);
-                (wanted, slot.min, apart)
+                (wanted, min, apart)
             })
     };
     let mut required = vec![];

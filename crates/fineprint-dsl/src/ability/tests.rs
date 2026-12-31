@@ -1871,6 +1871,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         chooser: None,
         stack_targets: None,
         if_cost: None,
+        random: None,
         slot: 0,
         selector: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
         min: 1,

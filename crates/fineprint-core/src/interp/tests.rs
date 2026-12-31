@@ -1618,6 +1618,7 @@ fn distinct_every_attr_and_card_type_check() {
     env.add(card(4, Zone::Battlefield, 1, &["Enchantment"]));
     let gy = || Box::new(sel(filter(Some(vec![Zone::Graveyard]), None)));
     let dis = |attr| ValueExpressionAST::Distinct {
+        largest: None,
         attr,
         selector: gy(),
     };
@@ -1648,6 +1649,7 @@ fn distinct_every_attr_and_card_type_check() {
     env.add(all);
     assert_eq!(val(&env, &c, &dis(DistinctAttr::Color)), 5);
     let empty = ValueExpressionAST::Distinct {
+        largest: None,
         attr: DistinctAttr::Color,
         selector: Box::new(sel(filter(Some(vec![Zone::Exile]), None))),
     };
@@ -1985,6 +1987,7 @@ fn property_sweep_determinism_and_no_panics() {
             assert_eq!(select_objects(&env, &c, &s), base, "round {round}");
         }
         let dv = ValueExpressionAST::Distinct {
+            largest: None,
             attr: DistinctAttr::Power,
             selector: Box::new(s),
         };
@@ -2287,6 +2290,7 @@ fn distinct_source_lki_agrees_with_attr_source_lki() {
         attr: ObjectAttr::Power,
     };
     let distinct_of = |a: DistinctAttr| ValueExpressionAST::Distinct {
+        largest: None,
         attr: a,
         selector: Box::new(ObjectSelectorAST::Ref(ReferenceAST::SourceLki)),
     };

@@ -345,8 +345,13 @@ pub fn resolve_value_words(
             counter_kind: counter_kind.clone(),
             selector: Box::new(resolve_selector_words(selector, stream)?),
         },
-        ValueExpressionAST::Distinct { attr, selector } => ValueExpressionAST::Distinct {
+        ValueExpressionAST::Distinct {
+            attr,
+            selector,
+            largest,
+        } => ValueExpressionAST::Distinct {
             attr: *attr,
+            largest: *largest,
             selector: Box::new(resolve_selector_words(selector, stream)?),
         },
         ValueExpressionAST::History(q) => ValueExpressionAST::History(Box::new(match &**q {

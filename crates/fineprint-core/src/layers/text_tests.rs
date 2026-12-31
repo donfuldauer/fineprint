@@ -449,6 +449,7 @@ fn deep_predicate(w: &WordRef) -> PredicateAST {
         PredicateAST::ManaValue {
             cmp: Cmp::Eq,
             value: Box::new(ValueExpressionAST::Distinct {
+                largest: None,
                 attr: DistinctAttr::Subtype,
                 selector: Box::new(inner(w)),
             }),
@@ -565,6 +566,7 @@ fn resolve_predicate_each_path_errors() {
                 op: MathOp::Mul,
                 lhs: lit_v(0),
                 rhs: Box::new(ValueExpressionAST::Distinct {
+                    largest: None,
                     attr: DistinctAttr::Color,
                     selector: Box::new(filter(PredicateAST::HasColor { value: bad() })),
                 }),

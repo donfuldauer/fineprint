@@ -1149,42 +1149,51 @@ impl World {
             match i {
                 Instruction::CopySpellOrAbility {
                     new_targets,
+                    for_each_target,
                     except,
                     ..
                 } => {
+                    // CR 707.10e. One copy for each other possible target.
+                    let requests: Vec<NewTargets> = match for_each_target {
+                        Some(wanted) => {
+                            let others = self.other_targets(ctx, id, wanted);
+                            self.reserve_objects(others.len())?;
+                            others.into_iter().map(NewTargets::Specified).collect()
+                        }
+                        None if *new_targets == Some(true) => vec![NewTargets::MayChoose],
+                        None => vec![NewTargets::Keep],
+                    };
                     let exceptions = except
                         .as_ref()
                         .map(spell_exceptions)
                         .transpose()?
                         .unwrap_or_default();
                     let epic = self.epic_original(ctx, objects);
-                    let previous = self.play.hooks.active_storm;
-                    self.play.hooks.active_storm = epic.or(previous);
-                    let result = copy_spell_or_ability(
-                        self,
-                        choices,
-                        &CopyRequest {
-                            original: id,
-                            copier,
-                            new_targets: if *new_targets == Some(true) {
-                                NewTargets::MayChoose
-                            } else {
-                                NewTargets::Keep
+                    for new_targets in requests {
+                        let previous = self.play.hooks.active_storm;
+                        self.play.hooks.active_storm = epic.or(previous);
+                        let result = copy_spell_or_ability(
+                            self,
+                            choices,
+                            &CopyRequest {
+                                original: id,
+                                copier,
+                                new_targets,
                             },
-                        },
-                    );
-                    self.play.hooks.active_storm = previous;
-                    if let CopyOutcome::Copied { copy, .. } = result? {
-                        // CR 707.9. An ability has no characteristics to change.
-                        if !exceptions.is_empty()
-                            && let Some(card) = self.zones.object(copy).map(|o| o.card)
-                            && let Some(def) = Arc::make_mut(&mut self.defs).get_mut(&card)
-                        {
-                            super::tokens::except_copy(def, &exceptions)
-                                .map_err(Interrupt::Error)?;
-                        }
-                        if epic.is_some() {
-                            self.remove_epic(copy)?;
+                        );
+                        self.play.hooks.active_storm = previous;
+                        if let CopyOutcome::Copied { copy, .. } = result? {
+                            // CR 707.9. An ability has no characteristics to change.
+                            if !exceptions.is_empty()
+                                && let Some(card) = self.zones.object(copy).map(|o| o.card)
+                                && let Some(def) = Arc::make_mut(&mut self.defs).get_mut(&card)
+                            {
+                                super::tokens::except_copy(def, &exceptions)
+                                    .map_err(Interrupt::Error)?;
+                            }
+                            if epic.is_some() {
+                                self.remove_epic(copy)?;
+                            }
                         }
                     }
                     self.check_action()?;
@@ -1255,6 +1264,39 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// CR 707.10e. The objects and players that `wanted` selects and that the stack object `id`
+    /// doesn't target. Whether it could target them is judged as each copy is made.
+    fn other_targets(
+        &self,
+        ctx: &EvalContext,
+        id: ObjectId,
+        wanted: &ObjectSelectorAST,
+    ) -> Vec<ChoiceTarget> {
+        let slot = fineprint_dsl::ability::TargetSlotAST {
+            slot: 0,
+            chooser: None,
+            selector: wanted.clone(),
+            min: 1,
+            max: 1,
+            x_bound: None,
+            single_graveyard: None,
+            per_opponent: None,
+            group: None,
+            total: None,
+            previous: None,
+            stack_kind: None,
+            stack_targets: None,
+            if_cost: None,
+            random: None,
+        };
+        let mut found = self.raw_candidates(ctx, &slot);
+        let entry = self.play.stack.iter().find(|e| e.id == id);
+        found.retain(|t| entry.is_some_and(|e| e.targets.iter().all(|r| r.target != *t)));
+        found.sort();
+        found.dedup();
+        found
     }
 
     // CR 707.12: the copy is a separate card in the original zone.
@@ -1438,6 +1480,7 @@ impl World {
                 chooser: None,
                 stack_targets: None,
                 if_cost: None,
+                random: None,
                 slot: 0,
                 min: 1,
                 max: 1,
