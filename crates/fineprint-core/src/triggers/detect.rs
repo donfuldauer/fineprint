@@ -204,6 +204,19 @@ pub trait TriggerEnv {
     }
 }
 
+/// The name in `bind` of the numbers of mana by color.
+pub(crate) const COLOR_NUMBERS: &str = "colorNumbers";
+
+/// The event field with how much mana of the type `t` a mana ability made.
+pub(crate) fn produced_key(t: crate::mana::ManaType) -> String {
+    format!("produced.{}", t.as_str())
+}
+
+/// The binding for `t` of the variable `var` of [`COLOR_NUMBERS`]. Values read it by this name.
+pub(crate) fn color_number_key(var: &str, t: crate::mana::ManaType) -> String {
+    format!("{RESOLUTION_NUMBER}number.{var}.{}", t.as_str())
+}
+
 /// The names in `bind` of numbers about all the matching events together.
 const BATCH_NUMBERS: [&str; 3] = ["totalPower", "totalToughness", "hurtPlayers"];
 
@@ -535,6 +548,11 @@ fn matches(
         FilterValue::Predicate(p) if key == "playedCard" => {
             played(event).is_some_and(|ids| env.played_card(view, reg, Ok(p), ids))
         }
+        // CR 400.7. What entered, as the object that it was before.
+        FilterValue::Predicate(p) if key == "formerObject" => event
+            .subject_pre
+            .zip(event.subject_post)
+            .is_some_and(|ids| env.played_card(view, reg, Ok(p), ids)),
         FilterValue::Name(link) if key == "exiledWith" => {
             played(event).is_some_and(|ids| env.played_card(view, reg, Err(link), ids))
         }
@@ -1115,6 +1133,15 @@ pub(crate) fn detect_in_scope(
                     let known = EventField::Value(FilterValue::Bool(true));
                     binds.insert(super::event_kind_key(var, kind), known);
                 }
+            }
+        }
+        // CR 106.12. How much mana of each color the activated mana ability made.
+        if let Some(var) = (cand.reg.matcher.bind.as_ref()).and_then(|b| b.get(COLOR_NUMBERS)) {
+            let made = cand.indices.first().map(|&index| &events[index].fields);
+            for color in crate::mana::ManaType::ALL {
+                let n = made.and_then(|fields| fields.get(&produced_key(color)));
+                let none = EventField::Value(FilterValue::Int(0));
+                binds.insert(color_number_key(var, color), n.cloned().unwrap_or(none));
             }
         }
         // CR 122.6, 603.2c. The same with how many counters of each kind were put.

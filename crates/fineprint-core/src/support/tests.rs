@@ -378,6 +378,7 @@ fn only_an_effect_specific_spell_scenario_promotes() {
         max_value: None,
         different_targets: None,
         or_none: None,
+        once_group: None,
         once_per: None,
         conditional: None,
         x_bound: None,

@@ -195,6 +195,14 @@ impl Fixing<'_> {
             PredicateAST::BlockPairThisTurn {
                 with: Some(with), ..
             } => self.predicate(with),
+            PredicateAST::Targets {
+                of: Some(reference),
+                matches,
+                ..
+            } => {
+                self.reference(reference);
+                self.predicate(matches);
+            }
             PredicateAST::Targets { matches, .. }
             | PredicateAST::HadAttached { matches }
             | PredicateAST::ControllerMatches { matches } => self.predicate(matches),

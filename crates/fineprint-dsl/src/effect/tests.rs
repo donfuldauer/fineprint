@@ -1594,12 +1594,14 @@ fn req_dsl_010_hand_built_invalid_not_written() {
         },
         Instruction::ReflexiveTrigger {
             payment: None,
+            modes: None,
             targets: None,
             if_action_taken: vec![],
             effect: body.clone(),
         },
         Instruction::ReflexiveTrigger {
             payment: None,
+            modes: None,
             targets: None,
             if_action_taken: body.clone(),
             effect: vec![],
@@ -2211,6 +2213,7 @@ fn req_dsl_010_hand_built_round_trip() {
             objects: self_sel(),
             duration: DurationAST::WhileSourceOnBattlefield,
             face_down: Some(true),
+            host: None,
         },
     ];
     for v in values {

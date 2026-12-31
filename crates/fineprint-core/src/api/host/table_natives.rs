@@ -226,6 +226,7 @@ impl World {
                 ctx,
                 &PlayerSelectorAST::Ref(ReferenceAST::EachOpponent),
             )?;
+            let mut copied = false;
             for player in others.into_iter().filter(|p| Some(*p) != behind) {
                 let mut legal: Option<Vec<ChoiceTarget>> = None;
                 for slot in CopyState::target_slots(self, id, ctx.controller) {
@@ -284,6 +285,10 @@ impl World {
                     new_targets: NewTargets::Specified(target),
                 };
                 copy_spell_or_ability(self, choices, &request)?;
+                copied = true;
+            }
+            if copied {
+                self.copy_once_more(choices, ctx.controller, id)?;
             }
             self.check_action()?;
         }

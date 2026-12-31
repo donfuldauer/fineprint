@@ -584,7 +584,7 @@ pub enum Instruction {
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
-    /// `EXILE_UNTIL{objects, duration, faceDown?}`.
+    /// `EXILE_UNTIL{objects, duration, faceDown?, whileOnBattlefield?}`.
     ExileUntil {
         /// What is exiled.
         objects: ObjectSelectorAST,
@@ -592,6 +592,9 @@ pub enum Instruction {
         duration: DurationAST,
         /// Exiled face down (JSON `faceDown`).
         face_down: Option<bool>,
+        /// With the duration `WHILE_SOURCE_ON_BATTLEFIELD`: the permanent that has to stay there
+        /// instead of the source (JSON `whileOnBattlefield`; CR 610.3).
+        host: Option<crate::expr::ReferenceAST>,
     },
     /// `PLAY_PERMISSION_GRANT{objects, duration, who, alsoAs?, exileOnGraveyard?, limit?,
     /// untilNextGrant?, entersTapped?, onlyIf?}`.
@@ -1156,8 +1159,10 @@ pub enum Instruction {
         /// The actions whose performance triggers it (JSON `ifActionTaken`).
         /// Empty internally, absent on the wire, only when `payment` is present.
         if_action_taken: Vec<Instruction>,
-        /// What it does (non-empty).
+        /// What it does: non-empty, or empty and absent on the wire when `modes` is present.
         effect: Vec<Instruction>,
+        /// The modes that are chosen as it goes onto the stack (CR 603.3c, 700.2b).
+        modes: Option<Box<crate::ability::ModeSetAST>>,
     },
 
     // --- Control flow ---

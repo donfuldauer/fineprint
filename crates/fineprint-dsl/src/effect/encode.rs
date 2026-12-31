@@ -87,6 +87,15 @@ impl Instruction {
         {
             return Err("fromTurnStart is for prohibitions only".to_owned());
         }
+        if let I::ExileUntil {
+            duration,
+            host: Some(_),
+            ..
+        } = self
+            && *duration != super::DurationAST::WhileSourceOnBattlefield
+        {
+            return Err("whileOnBattlefield needs WHILE_SOURCE_ON_BATTLEFIELD".to_owned());
+        }
         match self {
             I::Move {
                 attached_to,
@@ -625,7 +634,8 @@ impl Instruction {
                 if_action_taken,
                 payment,
                 effect,
-                ..
+                modes,
+                targets,
             } => {
                 match payment {
                     Some(cost) if if_action_taken.is_empty() => {
@@ -635,6 +645,12 @@ impl Instruction {
                         return Err("payment and ifActionTaken are mutually exclusive".into());
                     }
                     None => check_non_empty(if_action_taken, "ifActionTaken")?,
+                }
+                if modes.is_some() {
+                    if targets.is_some() || !effect.is_empty() {
+                        return Err("modes stand in place of targets and effect".into());
+                    }
+                    return Ok(());
                 }
                 check_non_empty(effect, "effect")
             }
@@ -1227,12 +1243,16 @@ impl Instruction {
                 payment,
                 if_action_taken,
                 effect,
+                modes,
             } => {
                 crate::ability::put_targets(m, targets.as_ref())?;
                 if let Some(cost) = payment {
                     m.serialize_entry("payment", cost)?;
                 } else {
                     m.serialize_entry("ifActionTaken", if_action_taken)?;
+                }
+                if let Some(modes) = modes {
+                    return m.serialize_entry("modes", modes);
                 }
                 m.serialize_entry("effect", effect)
             }
@@ -1537,10 +1557,12 @@ impl Instruction {
                 objects,
                 duration,
                 face_down,
+                host,
             } => {
                 m.serialize_entry("objects", objects)?;
                 m.serialize_entry("duration", duration)?;
-                put_opt(m, "faceDown", face_down.as_ref())
+                put_opt(m, "faceDown", face_down.as_ref())?;
+                put_opt(m, "whileOnBattlefield", host.as_ref())
             }
             I::PlayPermissionGrant {
                 objects,

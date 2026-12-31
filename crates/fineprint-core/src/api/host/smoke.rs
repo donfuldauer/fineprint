@@ -477,6 +477,7 @@ impl World {
             Trigger::PhaseStep { .. } | Trigger::State(_) => BTreeMap::new(),
         };
         let number = || EventField::Value(FilterValue::Int(1));
+        let colors = bound.get(crate::triggers::COLOR_NUMBERS).cloned();
         let mut bindings: BTreeMap<_, _> = bound
             .into_iter()
             .map(|(field, var)| {
@@ -508,6 +509,11 @@ impl World {
                 (var, value)
             })
             .collect();
+        if let Some(var) = colors {
+            for t in crate::mana::ManaType::ALL {
+                bindings.insert(crate::triggers::color_number_key(&var, t), number());
+            }
+        }
         // What the host captures for a step trigger of an attached object.
         if let Some(crate::permanent::AttachTarget::Permanent(host)) =
             self.permanents.attached_to(source)

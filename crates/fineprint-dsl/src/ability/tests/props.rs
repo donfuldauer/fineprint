@@ -153,6 +153,7 @@ fn gen_modes(rng: &mut Pcg64Dxsm) -> Option<ModeSetAST> {
             max_value: None,
             different_targets: None,
             or_none: None,
+            once_group: None,
             once_per: None,
             conditional: None,
             x_bound: None,
@@ -249,7 +250,7 @@ fn gen_cost(rng: &mut Pcg64Dxsm, depth: u32) -> CostAST {
             exile: pick(rng, 2) == 0,
         },
         24 => CostAST::Detach {
-            object: crate::expr::ReferenceAST::SelfRef,
+            object: crate::expr::ObjectSelectorAST::Ref(crate::expr::ReferenceAST::SelfRef),
         },
         23 => CostAST::PutInLibrary {
             selector: serde_json::from_str(r#"{"zones":["HAND"]}"#).unwrap(),

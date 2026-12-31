@@ -127,6 +127,8 @@ pub(super) struct Hooks {
     // A scry was replaced (CR 614.6): what is left of its instructions does nothing. Never encoded
     // or hashed, since they follow in the same resolution.
     pub(super) scry_replaced: bool,
+    /// More copies of the same instruction follow, so nothing adds one yet.
+    pub(super) copies_held: bool,
     pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::LayerModification>, bool)>,
     pub(super) shields: Vec<(EffectId, ExpiryHook)>,
     pub(super) returns: Vec<(ExileReturn, ExpiryHook)>,
@@ -138,7 +140,7 @@ pub(super) struct Hooks {
     pub(super) open_zones: Vec<(super::open_zones::OpenZone, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, open_zones, playing_land, restart_keeps } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, open_zones, playing_land, restart_keeps } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced, copies_held });
 
 pub(super) use crate::interp::moved_key;
 
@@ -308,8 +310,13 @@ fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
         ReflexiveTrigger {
             if_action_taken,
             effect,
+            modes,
             ..
-        } => first_unsupported(if_action_taken.iter().chain(effect)),
+        } => {
+            let chosen = modes.iter().flat_map(|set| &set.modes);
+            let steps = if_action_taken.iter().chain(effect);
+            first_unsupported(steps.chain(chosen.flat_map(|m| &m.effect)))
+        }
         CreateEmblem { abilities, .. } => abilities.iter().find_map(|a| match a {
             fineprint_dsl::ability::AbilityAST::Triggered(t) => {
                 unsupported_in_script(&t.effect, t.modes.as_ref())
@@ -538,7 +545,16 @@ impl World {
                 .len()
                 >= 3
                 || !crate::casting::CostHost::foods(self, local.controller).is_empty());
-        let mut result = self.dispatch(choices, &local, i);
+        let blind = matches!(i, Instruction::If { .. })
+            && crate::keywords::is_adapt(i)
+            && self.takes_blind_adapt(local.source);
+        let mut result = match i {
+            // CR 701.46a. It adapts as though it had no such counters.
+            Instruction::If { then, .. } if blind => then
+                .iter()
+                .try_for_each(|step| self.dispatch(choices, &local, step)),
+            _ => self.dispatch(choices, &local, i),
+        };
         // CR 701.55c. All of the chosen option happens before the choice is faced again.
         for _ in 0..self.more_villainous_choices(&local, i) {
             if result.is_ok() {
@@ -1739,7 +1755,14 @@ impl World {
             let Some(record) = self.zones.object(*object) else {
                 continue;
             };
-            let madness = matches!(record.zone, ZoneId::Hand(_))
+            // CR 614.1a. A permission can send the spell to the bottom of the library instead.
+            let to_bottom = record.zone == ZoneId::Stack
+                && self.memories.get(*object).is_some_and(|m| {
+                    m.choice(super::play::GRAVE_TO_BOTTOM)
+                        == Some(&crate::memory::ChoiceValue::Number(1))
+                });
+            let zone = record.zone;
+            let madness = matches!(zone, ZoneId::Hand(_))
                 && *cause == ZoneChangeCause::Discard
                 && (self
                     .face(*object)
@@ -1757,12 +1780,32 @@ impl World {
                     });
             let grave_only =
                 record.zone == ZoneId::Stack && self.play.stack_grave_exile.contains(object);
+            if to_bottom {
+                let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
+                matcher.affected_object = Some(*object);
+                matcher.from = Some(ZoneKind::Stack);
+                matcher.to = Some(ZoneKind::Graveyard);
+                let below = GameEvent::ZoneChange {
+                    object: *object,
+                    request: MoveRequest {
+                        position: crate::zones::Position::Bottom,
+                        ..MoveRequest::new(ZoneKind::Library)
+                    },
+                    cause: *cause,
+                };
+                let id = self.next_effect_id();
+                let effect = ReplacementEffect::new(id, matcher, Action::Instead(vec![below]));
+                registry
+                    .add(effect.with_source(*object))
+                    .map_err(|e| failure(e.to_string()))?;
+                ids.push((id, *object, false));
+            }
             if !madness && !leaves && !grave_only {
                 continue;
             }
             let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
             matcher.affected_object = Some(*object);
-            matcher.from = Some(record.zone.kind());
+            matcher.from = Some(zone.kind());
             if madness {
                 matcher.cause = Some(ZoneChangeCause::Discard)
             } else if grave_only && !leaves {

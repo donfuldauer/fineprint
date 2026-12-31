@@ -171,6 +171,7 @@ pub fn modeset(min: u32, max: u32, modes: Vec<ModeAST>) -> ModeSetAST {
         max_value: None,
         different_targets: None,
         or_none: None,
+        once_group: None,
         min,
         max,
         once_per: None,

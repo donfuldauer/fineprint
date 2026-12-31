@@ -109,7 +109,7 @@ fn payable_item(cost: &CostAST, zone: Zone) -> bool {
         CostAST::Detach { object } => {
             return matches!(
                 object,
-                ReferenceAST::SelfRef | ReferenceAST::GrantSource { .. }
+                ObjectSelectorAST::Ref(ReferenceAST::SelfRef | ReferenceAST::GrantSource { .. })
             );
         }
         CostAST::TapObjects { selector, count }
@@ -164,6 +164,7 @@ fn payable_item(cost: &CostAST, zone: Zone) -> bool {
             cost,
         } => return payable_item(cost, zone),
         CostAST::ExileFromZone { .. }
+        | CostAST::RevealChoice { .. }
         | CostAST::Grouped { .. }
         | CostAST::TapPower { .. }
         | CostAST::BeholdMany { .. }

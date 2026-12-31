@@ -1812,6 +1812,7 @@ fn exile_until() -> Instruction {
         objects: objs(),
         duration: DurationAST::WhileSourceOnBattlefield,
         face_down: None,
+        host: None,
     }
 }
 

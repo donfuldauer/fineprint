@@ -517,6 +517,23 @@ pub trait CostHost {
         Err(PayError::Unpayable)
     }
 
+    /// Whether something is chosen for `source` under `store`.
+    fn has_kept_choice(&self, _source: ObjectId, _store: &str) -> bool {
+        false
+    }
+
+    /// Makes what is chosen for `source` under `store` public (CR 701.20a).
+    ///
+    /// # Errors
+    /// Refuse if there is no such choice.
+    fn reveal_kept_choice(
+        &mut self,
+        _source: ObjectId,
+        _store: &str,
+    ) -> Result<ManaActivation, PayError> {
+        Err(PayError::Unpayable)
+    }
+
     /// Remove a chosen combination of counters as one cost (CR 122.1).
     ///
     /// # Errors
@@ -1823,12 +1840,13 @@ pub(super) fn pay_node<S: CostHost + PayState>(
         }
         // CR 701.61a: exile three cards from the graveyard or sacrifice a Food.
         CostAST::ExertSource => state.exert_source(player, source),
+        CostAST::RevealChoice { store } => state.reveal_kept_choice(source, store),
         CostAST::Detach { object } => pick_and_apply(
             state,
             player,
             source,
             &CostAction::Detach,
-            &ObjectSelectorAST::Ref(object.clone()),
+            object,
             1,
             planned,
             own,

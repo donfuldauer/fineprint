@@ -980,6 +980,23 @@ impl FlowHost for World {
         self.exchange_die(choices, player, faces, results)
     }
 
+    fn take_ignoring(&mut self, player: PlayerId) -> Result<Vec<(PlayerId, ObjectId)>, Interrupt> {
+        self.next_roll_choosers(player)
+    }
+
+    fn hold_more_copies(&mut self, held: bool) {
+        self.play.hooks.copies_held = held;
+    }
+
+    fn ignored_die(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        chooser: (PlayerId, ObjectId),
+        results: &[i64],
+    ) -> Result<usize, Interrupt> {
+        super::offers::ignored_die(choices, chooser, results)
+    }
+
     fn extra_coins(&self, player: PlayerId) -> usize {
         self.coins_added(player)
     }

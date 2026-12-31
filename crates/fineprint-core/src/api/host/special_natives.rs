@@ -220,6 +220,7 @@ impl World {
                 let made = crate::casting::copy_spell_or_ability(self, choices, &request)?;
                 if let crate::casting::CopyOutcome::Copied { copy, .. } = made {
                     ids.push(copy);
+                    self.copy_once_more(choices, ctx.controller, original)?;
                 }
             }
         }
@@ -229,6 +230,7 @@ impl World {
             };
             let mut targets = object.proposal.targets.clone();
             let specs = CopyState::target_slots(self, id, object.controller);
+            let mut by_chance = false;
             for (spec, current) in specs.into_iter().zip(&mut targets) {
                 // A target that depends on another one can't be drawn by itself.
                 let joint = spec.constraint.is_some() || !spec.groups.is_empty();
@@ -266,10 +268,15 @@ impl World {
                 }
                 drawn.sort_unstable();
                 *current = drawn;
+                by_chance = true;
             }
             if targets != object.proposal.targets {
                 self.retarget(id, &targets);
                 self.check_action()?;
+            }
+            if by_chance {
+                let kind = fineprint_dsl::ability::EventKind::ChanceDecided;
+                effects::EffectHost::note_deeds(self, kind, &[(ctx.controller, None)])?;
             }
         }
         Ok(())

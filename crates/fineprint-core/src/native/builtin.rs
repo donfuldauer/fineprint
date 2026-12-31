@@ -87,6 +87,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.copy.abilities",
             "native.copy.each_other_opponent",
             "native.counters.each_kind",
+            "native.counters.ignore_to_adapt",
             "native.counters.move",
             "native.counters.remove_all",
             "native.damage.last_source",

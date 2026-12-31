@@ -103,7 +103,8 @@ fn value_zone(cost: &CostAST) -> Option<Zone> {
         CostAST::Sacrifice {
             selector,
             count: V::Literal(1),
-        } => (Zone::Battlefield, selector),
+        }
+        | CostAST::Detach { object: selector } => (Zone::Battlefield, selector),
         _ => return None,
     };
     let ObjectSelectorAST::Filter(filter) = selector else {
@@ -154,6 +155,7 @@ fn lock_amounts(nodes: &mut [CostAST], x: Option<u64>) -> Option<()> {
         if value_zone(node).is_some() {
             let (CostAST::Discard { selector, .. }
             | CostAST::Sacrifice { selector, .. }
+            | CostAST::Detach { object: selector }
             | CostAST::ExileFromZone { selector, .. }) = node
             else {
                 return None;

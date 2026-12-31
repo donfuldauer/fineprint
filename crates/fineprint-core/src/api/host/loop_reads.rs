@@ -859,8 +859,9 @@ impl Reads<'_> {
             | CostAST::TapSource
             | CostAST::UntapSource
             | CostAST::ExertSource
+            | CostAST::RevealChoice { .. }
             | CostAST::Forage => false,
-            CostAST::Detach { object } => self.reference(object),
+            CostAST::Detach { object } => self.objects(object),
             CostAST::TapObjects { selector, count }
             | CostAST::UntapObjects { selector, count }
             | CostAST::ReturnManyToHand { selector, count }

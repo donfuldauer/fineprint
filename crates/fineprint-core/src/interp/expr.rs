@@ -968,17 +968,32 @@ fn eval_pred(
                 |r| matches!(r, Referent::Object(spell) if env.could_target(spell, candidate.id)),
             )
         }
-        PredicateAST::Targets { matches, only } => {
-            let Subject::Object(spell) = subject else {
-                return Ok(false);
+        PredicateAST::Targets { matches, only, of } => {
+            let named;
+            let spell = match (of, subject) {
+                (None, Subject::Object(spell)) => spell.id,
+                (None, Subject::Player(_)) => return Ok(false),
+                // CR 113.9. An ability on the stack has no characteristics of an object.
+                (Some(reference), _) => {
+                    let found = resolve_reference(env, ctx, reference)?;
+                    let gone = found.ignored.into_iter().filter_map(|i| match i {
+                        Ignored::Gone(item) => Some(item),
+                        _ => None,
+                    });
+                    named = found.items.into_iter().chain(gone).collect::<Vec<_>>();
+                    match named.as_slice() {
+                        [Referent::Object(id)] => *id,
+                        _ => return Ok(false),
+                    }
+                }
             };
-            let mut all = env.targets_on_stack(spell.id).into_iter();
+            let mut all = env.targets_on_stack(spell).into_iter();
             if let (true, Some(first)) = (*only, all.next())
                 && all.any(|other| other != first)
             {
                 return Ok(false);
             }
-            for target in env.targets_on_stack(spell.id) {
+            for target in env.targets_on_stack(spell) {
                 let holds = match target {
                     Referent::Player(p) => eval_predicate_player(env, ctx, matches, p)?,
                     Referent::Object(id) => match view_of(env, id) {

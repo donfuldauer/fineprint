@@ -938,6 +938,7 @@ fn fl1_wrong_family_req_dsl_010() {
         cce(vec![rule_fx()], DurationAST::Permanent, None),
         Instruction::ReflexiveTrigger {
             payment: None,
+            modes: None,
             targets: None,
             if_action_taken: vec![gain(1)],
             effect: vec![gain(1)],

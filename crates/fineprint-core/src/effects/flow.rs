@@ -192,6 +192,29 @@ pub trait FlowHost: ContinuousHost {
     ) -> Result<(), Interrupt> {
         Ok(())
     }
+    /// CR 614.1a. Uses up what makes the next roll of `_player` one of one die more, and gives the
+    /// players who choose which of the dice to ignore, each with the source of the effect.
+    ///
+    /// # Errors
+    /// Failures of a live match.
+    fn take_ignoring(&mut self, _player: PlayerId) -> Result<Vec<(PlayerId, ObjectId)>, Interrupt> {
+        Ok(vec![])
+    }
+    /// The place of the die among `_results` that `_chooser` ignores.
+    ///
+    /// # Errors
+    /// Suspension for the choice.
+    fn ignored_die(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _chooser: (PlayerId, ObjectId),
+        _results: &[i64],
+    ) -> Result<usize, Interrupt> {
+        Ok(0)
+    }
+    /// CR 614.1a. While `_held`, a copy is one of several of the same instruction, so an effect that
+    /// adds one more copy waits for the last of them.
+    fn hold_more_copies(&mut self, _held: bool) {}
     /// CR 614.1a. How many more coins `_player` flips for each flip, all but one of which the
     /// player ignores.
     fn extra_coins(&self, _player: PlayerId) -> usize {
@@ -1326,8 +1349,10 @@ fn roll<H: FlowHost>(
     }
     // "Instead roll that many dice plus one and ignore the lowest roll", once for each source.
     let extra = host.extra_dice(who);
+    // "The next time that player would roll": one more die for each, and someone ignores one.
+    let ignoring = host.take_ignoring(who)?;
     let mut naturals = Vec::new();
-    for _ in 0..count.saturating_add(extra) {
+    for _ in 0..count.saturating_add(extra).saturating_add(ignoring.len()) {
         let raw = i64::try_from(host.random_below(u64::from(faces)))
             .map_err(|_| broken("invalid die face"))?;
         naturals.push(raw + 1);
@@ -1335,6 +1360,12 @@ fn roll<H: FlowHost>(
     for _ in 0..extra {
         let lowest = (0..naturals.len()).min_by_key(|&i| naturals[i]);
         naturals.remove(lowest.unwrap_or_default());
+    }
+    for chooser in ignoring {
+        let ignored = host.ignored_die(choices, chooser, &naturals)?;
+        if ignored < naturals.len() {
+            naturals.remove(ignored);
+        }
     }
     let mut other = None;
     match keep {
@@ -1395,6 +1426,7 @@ fn roll<H: FlowHost>(
             heads: false,
         });
     }
+    host.note_deeds(EventKind::ChanceDecided, &[(who, None)])?;
     Ok((throws, other))
 }
 
@@ -1432,6 +1464,7 @@ fn random_trial<H: FlowHost>(
     step: &Instruction,
 ) -> Result<(), Interrupt> {
     use crate::interp::ChosenValue;
+    use fineprint_dsl::ability::EventKind;
     use fineprint_dsl::effect::TrialAction;
     let Instruction::RandomTrial {
         player,
@@ -1478,6 +1511,7 @@ fn random_trial<H: FlowHost>(
                 let one = flip(host, choices, ctx, who, (true, sure && throws.is_empty()))?;
                 let lost = one.result == 0;
                 throws.push(one);
+                host.note_deeds(EventKind::ChanceDecided, &[(who, None)])?;
                 if lost || throws.len() >= MOST_THROWS || host.work_exhausted() {
                     break;
                 }
@@ -1491,6 +1525,9 @@ fn random_trial<H: FlowHost>(
                         who,
                         (*uncalled != Some(true), sure),
                     )?);
+                }
+                if !throws.is_empty() {
+                    host.note_deeds(EventKind::ChanceDecided, &[(who, None)])?;
                 }
             }
         }
@@ -1995,11 +2032,20 @@ fn repeat<H: FlowHost>(
     } else {
         ctx
     };
-    for _ in 0..n.max(0) {
+    // CR 614.1a, 707.10. "Copy it twice" is one action.
+    let copying = matches!(body, [Instruction::CopySpellOrAbility { .. }]);
+    for left in (0..n.max(0)).rev() {
         if host.work_exhausted() {
             break;
         }
-        run_body(host, choices, ctx, body)?;
+        if copying {
+            host.hold_more_copies(left > 0);
+        }
+        let done = run_body(host, choices, ctx, body);
+        if copying {
+            host.hold_more_copies(false);
+        }
+        done?;
     }
     Ok(())
 }

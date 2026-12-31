@@ -1810,6 +1810,7 @@ fn z9_put_on_top_or_bottom_choice_protocol() {
 
 fn exile_until(var: &str, duration: DurationAST, face_down: Option<bool>) -> Instruction {
     Instruction::ExileUntil {
+        host: None,
         objects: sel(var),
         duration,
         face_down,

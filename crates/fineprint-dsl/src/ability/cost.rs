@@ -341,10 +341,17 @@ pub enum CostAST {
     UntapSource,
     /// `EXERT_SOURCE`. Exert the activating source for its payer.
     ExertSource,
+    /// `REVEAL_CHOICE{store}`: what was chosen in secret for the source under this name becomes
+    /// public (CR 701.20a). It can't be paid if nothing was chosen.
+    RevealChoice {
+        /// The name of the choice, such as `chosenType`.
+        store: String,
+    },
     /// `DETACH{object}`: unattach the specified permanent as a cost.
     Detach {
-        /// The source or the attachment which granted this ability.
-        object: crate::expr::ReferenceAST,
+        /// The source, the attachment which granted this ability, or a filter for one attachment
+        /// of the source that the player chooses (CR 701.3d).
+        object: ObjectSelectorAST,
     },
     /// `TAP_OBJECTS{selector,count}`.
     TapObjects {
@@ -548,7 +555,7 @@ impl CostAST {
     }
 
     /// Every cost node name, in declaration order (REQ-DSL-007).
-    pub const NAMES: [&'static str; 29] = [
+    pub const NAMES: [&'static str; 30] = [
         "PAY_MANA",
         "PAY_LIFE",
         "TAP_SOURCE",
@@ -572,6 +579,7 @@ impl CostAST {
         "LOYALTY",
         "COMPOSITE",
         "EXERT_SOURCE",
+        "REVEAL_CHOICE",
         "PAY_ONE_OF",
         "BEHOLD",
         "PUT_IN_LIBRARY",
@@ -589,6 +597,7 @@ impl CostAST {
             CostAST::TapSource => "TAP_SOURCE",
             CostAST::UntapSource => "UNTAP_SOURCE",
             CostAST::ExertSource => "EXERT_SOURCE",
+            CostAST::RevealChoice { .. } => "REVEAL_CHOICE",
             CostAST::Detach { .. } => "DETACH",
             CostAST::PayOneOf { .. } => "PAY_ONE_OF",
             CostAST::Grouped { cost, .. } => cost.name(),
@@ -704,11 +713,13 @@ impl CostAST {
             CostAST::Detach { object }
                 if !matches!(
                     object,
-                    crate::expr::ReferenceAST::SelfRef
-                        | crate::expr::ReferenceAST::GrantSource { .. }
+                    ObjectSelectorAST::Ref(
+                        crate::expr::ReferenceAST::SelfRef
+                            | crate::expr::ReferenceAST::GrantSource { .. }
+                    ) | ObjectSelectorAST::Filter(_)
                 ) =>
             {
-                Err("DETACH must name SELF or GRANT_SOURCE".into())
+                Err("DETACH must name SELF or GRANT_SOURCE, or filter attachments".into())
             }
             CostAST::Grouped { group, cost } => {
                 cost.check()?;
@@ -859,8 +870,17 @@ impl FromJson for CostAST {
             "TAP_SOURCE" => CostAST::TapSource,
             "UNTAP_SOURCE" => CostAST::UntapSource,
             "EXERT_SOURCE" => CostAST::ExertSource,
+            "REVEAL_CHOICE" => {
+                let store = str_of(o.req("store")?, "store")?;
+                if store.trim().is_empty() {
+                    return Err("REVEAL_CHOICE needs the name of a choice".into());
+                }
+                CostAST::RevealChoice {
+                    store: store.to_owned(),
+                }
+            }
             "DETACH" => CostAST::Detach {
-                object: crate::expr::ReferenceAST::from_json(o.req("object")?)?,
+                object: sel_req(&mut o, "object")?,
             },
             "PAY_ONE_OF" => CostAST::PayOneOf {
                 options: vec_of(o.req("options")?, "PAY_ONE_OF options", true)?,
@@ -1113,6 +1133,7 @@ impl Members for CostAST {
                 m.serialize_entry("amount", amount)
             }
             CostAST::CollectEvidence { n } => m.serialize_entry("n", n),
+            CostAST::RevealChoice { store } => m.serialize_entry("store", store),
             CostAST::Loyalty { delta } => m.serialize_entry("delta", delta),
             CostAST::Composite { costs } => m.serialize_entry("costs", costs),
             CostAST::PayOneOf { options } => m.serialize_entry("options", options),

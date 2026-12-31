@@ -978,8 +978,13 @@ fn effect_conditions<'a>(effect: &'a [Instruction], out: &mut Vec<&'a PredicateA
                 if_action_taken,
                 effect,
                 targets,
+                modes,
                 ..
             } => {
+                for mode in modes.iter().flat_map(|set| &set.modes) {
+                    target_conditions(mode.targets.as_deref(), out);
+                    effect_conditions(&mode.effect, out);
+                }
                 effect_conditions(if_action_taken, out);
                 target_conditions(targets.as_deref(), out);
                 effect_conditions(effect, out);

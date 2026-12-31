@@ -1080,7 +1080,10 @@ fn put_one<E: PlacementEnv + ?Sized>(
                     || env.mode_already_chosen(&trigger, index)
                     || placement.stacked.iter().any(|prior| {
                         prior.trigger.source == trigger.source
-                            && prior.trigger.ability_id == trigger.ability_id
+                            && (prior.trigger.ability_id == trigger.ability_id
+                                || set.once_group.is_some()
+                                    && (prior.trigger.modes.as_ref())
+                                        .is_some_and(|m| m.once_group == set.once_group))
                             && prior.modes.contains(&index)
                     })
                 {

@@ -590,6 +590,9 @@ pub enum PredicateAST {
         matches: Box<PredicateAST>,
         /// Every target is the same player or object (JSON `only`, true or absent; CR 115.9b).
         only: bool,
+        /// The spell or ability on the stack that is asked about instead of the tested object, for
+        /// a condition of an effect.
+        of: Option<ReferenceAST>,
     },
     /// `CONTROLLER_MATCHES` with `matches`: the predicate holds for the player who controls the
     /// object. `AFFECTED` names that player in a comparison.
@@ -1791,6 +1794,7 @@ impl PredicateAST {
                     Some(only) if *only == true => true,
                     Some(_) => return Err("`only` of TARGETS is true or absent".into()),
                 },
+                of: o.opt("of")?.map(ReferenceAST::from_json).transpose()?,
             },
             "CONTROLLER_MATCHES" => PredicateAST::ControllerMatches {
                 matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
@@ -2172,12 +2176,15 @@ impl Members for PredicateAST {
                 Ok(())
             }
             PredicateAST::AttackedLastTurn { defender } => m.serialize_entry("defender", defender),
-            PredicateAST::Targets { matches, only } => {
+            PredicateAST::Targets { matches, only, of } => {
                 m.serialize_entry("matches", matches)?;
                 if *only {
                     m.serialize_entry("only", only)?;
                 }
-                Ok(())
+                match of {
+                    Some(of) => m.serialize_entry("of", of),
+                    None => Ok(()),
+                }
             }
             PredicateAST::ControllerMatches { matches } => m.serialize_entry("matches", matches),
             PredicateAST::AttackedThisTurn {

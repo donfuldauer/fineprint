@@ -180,12 +180,13 @@ fn dispatch<H: EffectHost>(
             objects,
             duration,
             face_down,
+            host: stays,
         } => exile_until(
             host,
             choices,
             ctx,
             objects,
-            duration,
+            (duration, stays.as_ref()),
             *face_down == Some(true),
         ),
         Instruction::PlayPermissionGrant {
@@ -425,6 +426,12 @@ fn discard<H: EffectHost>(
         )?;
         chosen.push((p, picked));
     }
+    // CR 701.9b. The players who discard at random.
+    let by_chance: Vec<(PlayerId, Option<ObjectId>)> = chosen
+        .iter()
+        .filter(|(_, cards)| spec.is_some_and(|s| s.random == Some(true)) && !cards.is_empty())
+        .map(|(p, _)| (*p, None))
+        .collect();
     let mut events = Vec::new();
     for (p, cards) in chosen {
         // CR 101.3: a card that left the hand meanwhile is ignored.
@@ -442,6 +449,9 @@ fn discard<H: EffectHost>(
         );
     }
     emit_all(host, choices, events)?;
+    if !by_chance.is_empty() {
+        host.note_deeds(fineprint_dsl::ability::EventKind::ChanceDecided, &by_chance)?;
+    }
     Ok(())
 }
 
@@ -1769,11 +1779,17 @@ fn exile_until<H: EffectHost>(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
-    duration: &DurationAST,
+    (duration, stays): (&DurationAST, Option<&fineprint_dsl::expr::ReferenceAST>),
     face_down: bool,
 ) -> Result<(), Interrupt> {
+    let source = match stays {
+        None => ctx.source,
+        Some(reference) => objects_of(host, ctx, &ObjectSelectorAST::Ref(reference.clone()))?
+            .first()
+            .copied(),
+    };
     // CR 610.3a, CR 610.3b: the event already occurred: the object doesn't move.
-    if host.duration_already_ended(duration, ctx.source) {
+    if host.duration_already_ended(duration, source) {
         return Ok(());
     }
     let ids = objects_of(host, ctx, objects)?;
@@ -1827,7 +1843,7 @@ fn exile_until<H: EffectHost>(
                         object,
                         owner: *owner,
                         return_to: moved.from.kind(),
-                        source: ctx.source,
+                        source,
                         face_down,
                     },
                     duration,

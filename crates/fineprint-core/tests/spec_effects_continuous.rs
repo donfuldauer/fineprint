@@ -1272,6 +1272,7 @@ fn dt4_capture_keeps_old_id_after_zone_change_req_dsl_010_req_event_002_cr_603_7
 fn reflexive(if_taken: Vec<Instruction>, effect: Vec<Instruction>) -> Instruction {
     Instruction::ReflexiveTrigger {
         payment: None,
+        modes: None,
         targets: None,
         if_action_taken: if_taken,
         effect,

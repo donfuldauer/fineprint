@@ -230,6 +230,12 @@ impl World {
                 result?;
                 self.check_action()?;
             }
+            if *n > 0 {
+                let previous = self.play.hooks.active_storm.replace(source);
+                let result = self.copy_once_more(c, e.controller, source);
+                self.play.hooks.active_storm = previous;
+                result?;
+            }
             return Ok(true);
         }
         if t.bindings.get("$cascade") == Some(&EventField::Object(source)) {

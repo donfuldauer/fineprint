@@ -653,6 +653,7 @@ for_each_target: None,
         }},
         61 => I::ReflexiveTrigger {
             payment: None,
+            modes: None,
             targets: None,
             if_action_taken: gen_instrs(rng, d),
             effect: gen_instrs(rng, d),
