@@ -926,14 +926,30 @@ impl FlowHost for World {
                 // a replacement sent it to another public zone. Exiling
                 // requires actual arrival in exile. Only this incarnation
                 // can be seen, even if the card has already moved again.
-                if *cause == expected && (m.old != m.new || stays) && arrival(m.to) {
-                    let public = (stays || self.zones.is_public_info(m.new) == Some(true))
-                        && self.object(m.new).is_some_and(|o| !o.is_token);
-                    ids.insert(m.old, public.then_some(m.new));
+                if *cause != expected || (m.old == m.new && !stays) {
+                    continue;
+                }
+                let public = |id: ObjectId| {
+                    (stays || self.zones.is_public_info(id) == Some(true))
+                        && self.object(id).is_some_and(|o| !o.is_token)
+                };
+                let mut found = Vec::new();
+                if arrival(m.to) {
+                    found.push(public(m.new).then_some(m.new));
+                }
+                // CR 731.3a. The other cards of a melded or merged permanent, one entry each.
+                for &id in self.events.other_cards(m.new) {
+                    if self.zones.object(id).is_some_and(|o| arrival(o.zone)) && public(id) {
+                        found.push(Some(id));
+                    }
+                }
+                if !found.is_empty() {
+                    ids.insert(m.old, found);
                 }
             }
         }
-        Some(ids.into_iter().collect())
+        let each = |(old, found): (ObjectId, Vec<_>)| found.into_iter().map(move |new| (old, new));
+        Some(ids.into_iter().flat_map(each).collect())
     }
     fn damage_recipients(&self, mark: u64) -> Option<Vec<ObjectId>> {
         use crate::events::DamageTarget;
@@ -1088,6 +1104,12 @@ impl FlowHost for World {
             return Ok(());
         }
         let mut entries = Vec::new();
+        // CR 113.7a, 607.2a. A source that has left still has what it noted before.
+        if self.memories.get(source).is_none()
+            && let Some(last) = self.lki.get(source)
+        {
+            *self.memories.get_mut_or_default(source) = last.memory().clone();
+        }
         let memory = self.memories.get_mut_or_default(source);
         match value {
             Remembered::Value(n) if into == MemoryStore::Memory => {

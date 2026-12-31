@@ -2117,6 +2117,9 @@ impl EffectHost for World {
     fn referenced_damage_sources(&self) -> Vec<ObjectId> {
         self.damage_references()
     }
+    fn other_cards(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.events.other_cards(id).to_vec()
+    }
     fn stack_ability_controller(&self, id: ObjectId) -> Option<PlayerId> {
         self.play
             .stack
@@ -2140,12 +2143,12 @@ impl EffectHost for World {
             .collect()
     }
     fn counter_stack_ability(&mut self, id: ObjectId) {
-        self.pop_entry(id);
-    }
-
         if let Some(player) = self.stack_ability_controller(id) {
             self.play.hooks.flow.countered.insert(id, player);
         }
+        self.pop_entry(id);
+    }
+
     fn excess_of(&self, source: ObjectId, target: ObjectId, amount: i64) -> Option<i64> {
         let markers = self.events.markers();
         let deathtouch = self
@@ -2336,6 +2339,11 @@ impl EffectHost for World {
         r: ExileReturn,
         d: &DurationAST,
     ) -> Result<(), ChoiceError> {
+        // CR 610.3. The source was among the exiled objects: the "until" event has happened too.
+        if self.duration_already_ended(d, r.source) {
+            self.play.hooks.due.push((self.play.cursor, r));
+            return Ok(());
+        }
         let hook = self.hook(d)?;
         self.play.hooks.returns.push((r, hook));
         Ok(())
