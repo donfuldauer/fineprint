@@ -382,12 +382,15 @@ pub fn resolve_value_words(
                     condition: pred(condition)?,
                 }
             }
-            HistoryQuery::PermanentsEnteredThisTurn { condition, per } => {
-                HistoryQuery::PermanentsEnteredThisTurn {
-                    condition: pred(condition)?,
-                    per: *per,
-                }
-            }
+            HistoryQuery::PermanentsEnteredThisTurn {
+                condition,
+                per,
+                turns,
+            } => HistoryQuery::PermanentsEnteredThisTurn {
+                condition: pred(condition)?,
+                per: *per,
+                turns: *turns,
+            },
             HistoryQuery::CountersPutThisTurn {
                 kind,
                 by,

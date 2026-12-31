@@ -4001,6 +4001,19 @@ pub(super) fn apply(
             json!({"type":"RULE","kind":"ZONE_RULE","action":"LOOK_AT_TOP","zone":"LIBRARY","players":{"ref":"CONTROLLER"}}),
         ],
         Rule::offboard_activation => vec![offboard_activation(rule)?],
+        // CR 100.2a. Only the check of a deck reads this.
+        Rule::deck_limit => {
+            let most = match rule.into_inner().next() {
+                Some(most) => super::clauses::number(most.as_str())?
+                    .get("LITERAL")?
+                    .clone(),
+                None => json!("ANY"),
+            };
+            vec![
+                json!({"type":"RULE","kind":"ZONE_RULE","action":"DECK_LIMIT",
+                "max":most}),
+            ]
+        }
         Rule::linked_name => {
             let (who, _) = rule.as_str().split_once(" can't cast")?;
             let link = format!("action.linked.exiled.{id}");

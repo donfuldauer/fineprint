@@ -984,6 +984,8 @@ pub enum HistoryQuery {
         condition: Option<PredicateAST>,
         /// The greatest number under one player's control instead of the sum.
         per: Option<HistoryPer>,
+        /// The turn before this one instead of this one (only `LAST_TURN`).
+        turns: Option<DamageTurns>,
     },
     /// `COUNTERS_PUT_THIS_TURN` with optional `kind`, `by` and `where`: the number of counters.
     CountersPutThisTurn {
@@ -2212,6 +2214,12 @@ impl FromJson for HistoryQuery {
             "PERMANENTS_ENTERED_THIS_TURN" => HistoryQuery::PermanentsEnteredThisTurn {
                 condition: condition(&mut o)?,
                 per: o.opt("per")?.map(HistoryPer::from_json).transpose()?,
+                turns: match o.opt("turns")?.map(DamageTurns::from_json).transpose()? {
+                    Some(DamageTurns::SinceYourLastTurn) => {
+                        return Err("PERMANENTS_ENTERED_THIS_TURN turns is LAST_TURN".to_owned());
+                    }
+                    turns => turns,
+                },
             },
             "COUNTERS_PUT_THIS_TURN" => HistoryQuery::CountersPutThisTurn {
                 kind: o.opt("kind")?.map(|v| free_str(v, "kind")).transpose()?,
@@ -2328,9 +2336,16 @@ impl Members for HistoryBody<'_> {
             | HistoryQuery::CardsDiscardedThisTurn { player } => {
                 m.serialize_entry("player", player)
             }
-            HistoryQuery::PermanentsEnteredThisTurn { condition, per } => {
+            HistoryQuery::PermanentsEnteredThisTurn {
+                condition,
+                per,
+                turns,
+            } => {
                 if let Some(c) = condition {
                     m.serialize_entry("where", c)?;
+                }
+                if let Some(turns) = turns {
+                    m.serialize_entry("turns", turns)?;
                 }
                 if let Some(per) = per {
                     m.serialize_entry("per", per)?;

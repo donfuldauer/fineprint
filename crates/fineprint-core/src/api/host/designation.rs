@@ -288,6 +288,9 @@ impl DesignationHost for World {
     fn day_night(&self) -> DayNight {
         self.play.day_night.unwrap_or(DayNight::Neither)
     }
+    fn day_night_prohibited(&self, to: DayNight) -> bool {
+        to == DayNight::Night && self.night_banned()
+    }
     fn set_day_night(&mut self, to: DayNight) {
         self.play.day_night = Some(to);
     }

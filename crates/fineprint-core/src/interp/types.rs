@@ -393,6 +393,10 @@ pub trait InterpEnv {
     fn permanents_entered_this_turn(&self) -> &[ObjectView] {
         &[]
     }
+    /// The same for the turn before this one.
+    fn permanents_entered_last_turn(&self) -> &[ObjectView] {
+        &[]
+    }
     /// Snapshots of actual sacrifices, in event order for this turn.
     fn permanents_sacrificed_this_turn(&self) -> &[ObjectView] {
         &[]

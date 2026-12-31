@@ -628,11 +628,18 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
                 .map(|v| non_empty_vec(v, "grants"))
                 .transpose()?,
         },
-        "CHANGE_TARGETS" => I::ChangeTargets {
-            objects: req(o, "objects")?,
-            choice: opt(o, "choice")?,
-            new_target: opt(o, "newTarget")?.map(Box::new),
-        },
+        "CHANGE_TARGETS" => {
+            let (new_target, to) = (opt(o, "newTarget")?.map(Box::new), opt(o, "to")?);
+            if new_target.is_some() && to.is_some() {
+                return Err("CHANGE_TARGETS has newTarget or `to`, not both".into());
+            }
+            I::ChangeTargets {
+                objects: req(o, "objects")?,
+                choice: opt(o, "choice")?,
+                new_target,
+                to,
+            }
+        }
         "CAST_FROM" => I::CastFrom {
             caster: opt(o, "caster")?,
             lands: opt_bool(o, "lands")?,
@@ -708,6 +715,11 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "GOAD" => I::Goad {
             objects: req(o, "objects")?,
+            ends: match opt_bool(o, "ends")? {
+                None => false,
+                Some(true) => true,
+                Some(false) => return Err("GOAD ends is true or left out".into()),
+            },
         },
         "SET_DESIGNATION" => I::SetDesignation {
             kind: string(o, "kind")?,

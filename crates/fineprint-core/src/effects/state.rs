@@ -139,6 +139,10 @@ pub trait StateHost: TokenHost {
             "this host can't hold a phased-out permanent".into(),
         ))
     }
+    /// Whether an effect says that `object` can't be turned face up (CR 101.2). The default is no.
+    fn face_up_prohibited(&self, _object: ObjectId) -> bool {
+        false
+    }
     /// Whether an effect says that `object` can't transform (CR 101.2, CR 701.28g). The default is no.
     fn flip_prohibited(&self, _object: ObjectId) -> bool {
         false
@@ -385,7 +389,7 @@ fn dispatch<H: StateHost>(
         Instruction::ExchangeControl { first, second } => {
             exchange_control(host, ctx, first, second)
         }
-        Instruction::Goad { objects } => goad(host, ctx, objects),
+        Instruction::Goad { objects, .. } => goad(host, ctx, objects),
         Instruction::Meld { objects } => meld(host, ctx, objects),
         Instruction::MutateMerge { objects, onto } => {
             mutate_merge(host, choices, ctx, objects, onto)
@@ -745,6 +749,7 @@ fn turn_face_up<H: StateHost>(
         .filter(|id| host.object(*id).is_some_and(|v| v.face_down))
         // CR 701.40g, CR 701.58g: an instant or sorcery card is left face down.
         .filter(|id| !host.face_down_is_instant_or_sorcery(*id))
+        .filter(|id| !host.face_up_prohibited(*id))
         .map(|object| GameEvent::TurnFaceUp { object })
         .collect();
     let turned: Vec<ObjectId> = events

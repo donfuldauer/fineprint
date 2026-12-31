@@ -150,11 +150,6 @@ fn creatures() -> Value {
 /// REQ-DSL-014. Rules that a match would pass over in silence are refused.
 #[test]
 fn req_dsl_014_malformed_rules_are_refused() {
-    let deck = |limit: Value| {
-        rule(json!({"type":"RULE","kind":"ZONE_RULE","action":"DECK_COPIES","limit":limit}))
-    };
-    assert!(!refused("Creature", deck(json!(7))));
-    assert!(refused("Creature", deck(json!(0))));
     let keep = |objects: Value| {
         rule(json!({"type":"RULE","kind":"ZONE_RULE","action":"KEEP_COUNTERS","objects":objects}))
     };

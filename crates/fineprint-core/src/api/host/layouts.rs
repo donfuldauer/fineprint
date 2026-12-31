@@ -20,6 +20,14 @@ fn doors(p: Option<&Permanent>) -> RoomDoors {
     }
 }
 
+impl World {
+    /// CR 709.5c. How many halves of the permanent `id` are unlocked.
+    pub(super) fn open_doors(&self, id: ObjectId) -> usize {
+        let open = doors(self.permanents.get(id));
+        usize::from(open.left_unlocked) + usize::from(open.right_unlocked)
+    }
+}
+
 // CR 709.5: the controlled door designations determine the visible base.
 pub(crate) fn room_base(
     def: &CardDefinitionDSL,

@@ -220,6 +220,7 @@ impl InterpEnv for World {
             "controller.boons"
             | "controller.spellsCastNotFromStartingDeck"
             | "controller.unlockedDoors"
+            | "controller.dungeonsCompleted"
             | "controller.diceRolledThisTurn"
             | "controller.energyLostThisTurn"
             | "game.playersLost" => {
@@ -281,6 +282,7 @@ impl InterpEnv for World {
             | "controller.loyaltyActivationsThisTurn" => self.deed_count(player, key),
             _ if key.starts_with("controller.completedDungeon.") => self.deed_count(player, key),
             "turn.attackers"
+            | "combat.attackers"
             | "controller.declaredAttackers"
             | "controller.attackedOpponents"
             | "combat.attackedPower"
@@ -364,6 +366,14 @@ impl InterpEnv for World {
                     .designation("completedDungeon")
                     .is_some(),
             )),
+            "controller.lifeGainedThisGame" => {
+                use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
+                Some(self.events.history().query(&HistoryQuery {
+                    stat: HistoryStat::LifeGained,
+                    player: Some(player),
+                    scope: HistoryScope::Game,
+                }))
+            }
             "controller.citysBlessing" => Some(i64::from(self.has_citys_blessing(player))),
             // CR 702.185. An alternative cost must actually have been paid.
             // The cast record identifies the original spell, even after it moves.
@@ -686,6 +696,9 @@ impl InterpEnv for World {
     }
     fn permanents_entered_this_turn(&self) -> &[ObjectView] {
         &self.play.entered
+    }
+    fn permanents_entered_last_turn(&self) -> &[ObjectView] {
+        &self.play.entered_last
     }
     fn creatures_died_this_turn(&self) -> Vec<ObjectView> {
         self.interp_env().creatures_died_this_turn()

@@ -314,11 +314,18 @@ impl World {
     /// CR 309.7. `player` has completed the dungeon `name`.
     pub(super) fn record_dungeon(&mut self, player: PlayerId, name: &str) {
         let key = format!("{COMPLETED}{name}");
-        if self.uses_turn_fact(&key) {
+        if self.uses_turn_fact(&key) || self.uses_turn_fact("controller.dungeonsCompleted") {
             let n = self.play.chronicle.deeds_ever.entry((player, key));
             let n = n.or_default();
             *n = n.saturating_add(1);
         }
+    }
+
+    /// CR 309.7. How many dungeons with different names `player` has completed.
+    pub(super) fn dungeons_completed(&self, player: PlayerId) -> i64 {
+        let done = self.play.chronicle.deeds_ever.keys();
+        let named = done.filter(|(p, key)| *p == player && key.starts_with(COMPLETED));
+        i64::try_from(named.count()).unwrap_or(i64::MAX)
     }
 
     /// The number that [`World::count_deeds`] or [`World::record_dungeon`] keeps under `key`.
@@ -514,7 +521,17 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
 
 /// CR 701.15b. A static ability is itself read to find out what is goaded, so it can't ask.
 pub(super) fn goaded_fault(ability: &fineprint_dsl::ability::StaticAbilityAST) -> Option<String> {
-    serde_json::to_string(ability)
+    // The creatures that a restriction on blocks names are looked up only as blockers are declared.
+    let mut ability = ability.clone();
+    for effect in &mut ability.effects {
+        if let fineprint_dsl::ability::StaticEffect::Rule(rule) = effect
+            && rule.kind == RuleKind::BlockRestriction
+        {
+            rule.params.remove("blockers");
+            rule.params.remove("attackers");
+        }
+    }
+    serde_json::to_string(&ability)
         .is_ok_and(|text| text.contains("\"GOADED\""))
         .then(|| "a static ability can't ask for goaded creatures".into())
 }

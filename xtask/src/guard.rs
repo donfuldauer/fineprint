@@ -710,7 +710,20 @@ fn allowed_by_marker(raw: &str) -> bool {
 fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
     match (path, function) {
         ("layers/post/rules.rs", "procedure") => true,
-        ("api/host.rs", "skip_draw_step") => kind == "Skip",
+        ("api/host/extra_turns.rs", "skips_step") => kind == "Skip",
+        // Deck construction (CR 100.2a), which no match reads.
+        ("format/validate.rs", "stated_copy_limit") => kind == "ZoneRule",
+        ("api/host/rules.rs", "night_banned") => kind == "Prohibition",
+        // Only refuses definitions.
+        ("api/host/silent_shapes.rs", "combat_number_fault") => matches!(
+            kind,
+            "BlockCapacity"
+                | "BlockRestriction"
+                | "BlockRequirement"
+                | "AttackRequirement"
+                | "TriggerRule"
+        ),
+        ("api/host/past_events.rs", "goaded_fault") => kind == "BlockRestriction",
         // The permanents that the legend rule doesn't apply to (CR 704.5j).
         ("api/host.rs", "run_sba_pass") => kind == "SbaRule",
         // A land played while an instruction resolves (CR 305.2, 608.2g).
@@ -773,7 +786,6 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // The additional votes of a player (CR 701.38d).
         ("api/host/flow.rs", "extra_votes") => kind == "ZoneRule",
         // The number of copies that a card allows in a deck; it reads no RuleSet.
-        ("format/validate.rs", "copies_allowed") => kind == "ZoneRule",
         // A limit on counters is read by the checks themselves (CR 704.5r).
         ("api/host/loop_reads.rs", "growth_is_read") => kind == "SbaRule",
         // Only refuses definitions.
@@ -817,6 +829,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "TimingPermission"
                 | "AdditionalLandPlay"
                 | "MaxHandSize"
+                | "BlockCapacity"
                 | "AltCostGrant"
                 | "PaymentMethod"
                 | "CostReduction"
@@ -980,10 +993,11 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             kind == "Prohibition"
         }
         ("api/host/extra_turns.rs", "skipped_turn_fault" | "skips_extra_turns") => kind == "Skip",
+        ("api/host/fixed_refs.rs", "fix_hand_size") => kind == "BlockCapacity",
         ("api/host/fixed_refs.rs", "fix_generic_amount") => {
             matches!(
                 kind,
-                "AttackCost" | "BlockCost" | "AdditionalLandPlay" | "MaxHandSize"
+                "AttackCost" | "BlockCost" | "AdditionalLandPlay" | "MaxHandSize" | "BlockCapacity"
             )
         }
         (

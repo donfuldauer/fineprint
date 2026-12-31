@@ -334,6 +334,9 @@ impl World {
 }
 
 impl StateHost for World {
+    fn face_up_prohibited(&self, object: ObjectId) -> bool {
+        self.banned_for(&self.play.rules, "TURN_FACE_UP", object)
+    }
     fn as_turned_face_up(
         &mut self,
         choices: &mut ChoiceContext<'_>,

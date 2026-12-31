@@ -210,8 +210,8 @@ fn a_card_lifts_its_own_copy_limit() {
         serde_json::to_value(&d.faces[0].abilities).unwrap()[0]["effects"][0].clone()
     };
     let any = rule("A deck can have any number of cards named Synthetic Reader.");
-    assert_eq!(any["action"], "DECK_COPIES");
-    assert!(any.get("limit").is_none());
+    assert_eq!(any["action"], "DECK_LIMIT");
+    assert!(any["max"] == "ANY");
     let some = rule("A deck can have up to seven cards named Synthetic Reader.");
-    assert_eq!(some["limit"], 7);
+    assert_eq!(some["max"], 7);
 }

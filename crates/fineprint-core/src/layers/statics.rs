@@ -1043,6 +1043,7 @@ impl InterpEnv for StaticEnv<'_> {
             "controller.boons"
             | "controller.spellsCastNotFromStartingDeck"
             | "controller.unlockedDoors"
+            | "controller.dungeonsCompleted"
             | "controller.diceRolledThisTurn"
             | "controller.energyLostThisTurn"
             | "game.playersLost" => {
@@ -1471,6 +1472,7 @@ fn expression(
                     | "opponent.minCreatures"
                     | "turn.controllerActive"
                     | "controller.opponents"
+                    | "controller.dungeonsCompleted"
                     | "game.handTotal"
                     | "opponent.highestLife"
                     | "game.minLife"
@@ -3171,6 +3173,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | "controller.commandCasts"
                 | "controller.crimeThisTurn"
                 | "controller.completedDungeon"
+                | "controller.dungeonsCompleted"
                 | "controller.discardsThisTurn"
                 | "controller.tokensCreatedThisTurn"
                 | "controller.lifeLostLastTurn"

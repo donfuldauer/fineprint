@@ -518,6 +518,8 @@ for_each_target: None,
         33 => I::ChangeTargets {
             objects: sel(rng),
             choice: opt_choice(rng),
+            new_target: None,
+            to: None,
         },
         34 => I::CastFrom {
             caster: maybe(rng, gen_player),
@@ -565,7 +567,10 @@ for_each_target: None,
             first: sel(rng),
             second: sel(rng),
         },
-        44 => I::Goad { objects: sel(rng) },
+        44 => I::Goad {
+            objects: sel(rng),
+            ends: false,
+        },
         45 => I::SetDesignation {
             kind: s(rng),
             value: match pick(rng, 3) {

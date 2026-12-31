@@ -264,6 +264,7 @@ pub(crate) fn gen_history(rng: &mut Pcg64Dxsm, depth: u32) -> HistoryQuery {
         5 => HistoryQuery::PermanentsEnteredThisTurn {
             condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, d)),
             per: None,
+            turns: None,
         },
         6 => HistoryQuery::PermanentsSacrificedThisTurn {
             condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, d)),

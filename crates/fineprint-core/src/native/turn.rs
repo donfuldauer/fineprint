@@ -364,6 +364,18 @@ pub(super) fn drive_native(
                 Ok(())
             })?;
         }
+        // CR 614.10. Every such phase of the next turn, also one that an effect adds.
+        "native.turn.skip" if has(&["player", "phase", "allOfNextTurn"]) && follow_up.is_none() => {
+            let p = player()?;
+            let phase = serde_json::from_value(params["phase"].clone()).map_err(|_| invalid())?;
+            if params["allOfNextTurn"] != serde_json::Value::Bool(true) {
+                return Err(invalid());
+            }
+            choices.edit_turn(|plan, _| {
+                plan.add_whole_turn_skip(p, phase);
+                Ok(())
+            })?;
+        }
         "native.turn.skip" => {
             let p = player()?;
             let window = if has(&["player", "phase"]) {

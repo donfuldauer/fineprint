@@ -344,7 +344,11 @@ fn catalogue() -> Vec<Case> {
             vec![("first", obj()), ("second", obj())],
             vec![],
         ),
-        case("GOAD", vec![("objects", obj())], vec![]),
+        case(
+            "GOAD",
+            vec![("objects", obj())],
+            vec![("ends", json!(true))],
+        ),
         case(
             "SET_DESIGNATION",
             vec![("kind", json!("test.designation")), ("value", json!(true))],

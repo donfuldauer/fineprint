@@ -347,6 +347,7 @@ impl World {
             sacrificed,
             died,
             entered,
+            entered_last,
             turns,
             lands,
             pools,
@@ -436,7 +437,7 @@ impl World {
                 (
                     cast,
                     died,
-                    (entered, sacrificed),
+                    (entered, entered_last, sacrificed),
                     (
                         attacked,
                         (cleanup_spells, stack_grave_exile, stack_enters_tapped),

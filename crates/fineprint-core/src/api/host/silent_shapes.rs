@@ -101,7 +101,13 @@ fn targeting_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<St
 }
 
 /// The actions on permanents that a prohibition bans whatever causes them.
-const BANS: [&str; 4] = ["SACRIFICE", "UNTAP", "PHASE_IN", "PHASE_OUT"];
+const BANS: [&str; 5] = [
+    "SACRIFICE",
+    "UNTAP",
+    "PHASE_IN",
+    "PHASE_OUT",
+    "TURN_FACE_UP",
+];
 
 /// REQ-ING-008. What keeps a ban on an action of permanents, on a kind of ability or on more spells
 /// of one kind, or a maximum hand size, from being carried out.
@@ -121,6 +127,13 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
             })
         });
         return (!sound).then(|| "MAX_HAND_SIZE has a value that a match can't read".into());
+    }
+    if param("action").is_some_and(|a| a == DECK_LIMIT) {
+        let sound = crate::format::stated_copy_limit(rule).is_some();
+        return (!sound).then(|| "DECK_LIMIT: a ZONE_RULE with max, a number or ANY".into());
+    }
+    if let Some(why) = combat_number_fault(rule) {
+        return Some(why);
     }
     if param("action").is_some_and(|a| a == "EXTRA_VOTE") {
         let sound = rule.kind == RuleKind::ZoneRule
@@ -168,6 +181,10 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
         let sound = param("players").is_some() && rule.params.len() == 2 && rule.cost.is_none();
         return (!sound).then(|| "PROHIBITION BECOME_MONARCH: it needs players alone".into());
     }
+    if action == "BECOME_NIGHT" {
+        let sound = rule.cost.is_none() && rule.params.len() == 1;
+        return (!sound).then(|| "PROHIBITION BECOME_NIGHT: it has no other member".into());
+    }
     if action == "COPY" {
         let itself = param("objects") == Some(&serde_json::json!({"ref":"SELF"}));
         let sound = itself && rule.cost.is_none() && rule.params.len() == 2;
@@ -182,7 +199,7 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
         .then(|| "PROHIBITION maxSpellsPerTurn: its objects are a filter of the STACK".into())
 }
 
-/// REQ-ING-008. What keeps a rule about copies in a deck, counters that stay or have a ceiling,
+/// REQ-ING-008. What keeps a rule about counters that stay or have a ceiling,
 /// luminaries without loyalty, or what a spell can be countered by, from being carried out.
 fn object_law_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
     use fineprint_dsl::expr::ObjectSelectorAST;
@@ -197,10 +214,6 @@ fn object_law_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<S
     let checks = rule.kind == RuleKind::SbaRule;
     let law = param("action").or_else(|| param("rule"))?.as_str()?;
     let sound = match law {
-        "DECK_COPIES" => {
-            zone && only(&["action", "limit"])
-                && param("limit").is_none_or(|n| n.as_u64().is_some_and(|n| n > 0))
-        }
         "KEEP_COUNTERS" => {
             zone && only(&["action", "objects"])
                 && param("objects") == Some(&serde_json::json!({"ref":"SELF"}))
@@ -217,6 +230,64 @@ fn object_law_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<S
         _ => return None,
     };
     (!sound).then(|| format!("{law}: a wrong kind of rule, or a member that no match reads"))
+}
+
+/// The action of the rule about the number of copies in a deck, which no match reads.
+const DECK_LIMIT: &str = "DECK_LIMIT";
+
+/// REQ-ING-008. What keeps a number of blockers, a requirement that waits for an attacker or a
+/// filter of a TRIGGER_RULE from being carried out.
+fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST};
+    let param = |key: &str| rule.params.get(key);
+    let selector = |key: &str| {
+        param(key).is_none_or(|v| serde_json::from_value::<ObjectSelectorAST>(v.clone()).is_ok())
+    };
+    let only = |keys: &[&str]| rule.params.keys().all(|k| keys.contains(&k.as_str()));
+    let whole = |key: &str| param(key).is_none_or(Value::is_u64);
+    match rule.kind {
+        RuleKind::BlockCapacity => {
+            let sound = param("additional").is_none_or(|v| {
+                v.is_u64() || serde_json::from_value::<ValueExpressionAST>(v.clone()).is_ok()
+            });
+            (!sound).then(|| "BLOCK_CAPACITY: additional is a number".into())
+        }
+        RuleKind::BlockRestriction if param("maxBlockers").is_some() => {
+            let sound = whole("maxBlockers")
+                && selector("blockers")
+                && only(&["maxBlockers", "blockers", "players"]);
+            (!sound).then(|| "BLOCK_RESTRICTION maxBlockers: a number, with blockers only".into())
+        }
+        RuleKind::BlockRequirement
+            if param("minBlockers").is_some() || param("maxBlockers").is_some() =>
+        {
+            let least = param("minBlockers").and_then(Value::as_u64).unwrap_or(1);
+            let most = param("maxBlockers").and_then(Value::as_u64);
+            let sound = whole("minBlockers")
+                && whole("maxBlockers")
+                && least > 0
+                && most.is_none_or(|most| most >= least)
+                && param("perAttacker").is_some_and(|v| v == true)
+                && param("attackers").is_some();
+            (!sound).then(|| {
+                "BLOCK_REQUIREMENT: minBlockers and maxBlockers are a range, with perAttacker and \
+                 attackers"
+                    .into()
+            })
+        }
+        RuleKind::AttackRequirement if param("ifAttacking").is_some() => {
+            crate::combat::attack::requirement_fault(rule)
+        }
+        RuleKind::TriggerRule if param("combat").is_some() || param("toPlayer").is_some() => {
+            let sound = param("combat").is_none_or(Value::is_boolean)
+                && param("toPlayer").is_none_or(|v| v == true)
+                && param("kinds").is_some_and(|k| *k == serde_json::json!(["DAMAGE_DEALT"]));
+            (!sound).then(|| {
+                "TRIGGER_RULE: combat and toPlayer belong to the kinds [DAMAGE_DEALT] alone".into()
+            })
+        }
+        _ => None,
+    }
 }
 
 /// CR 611.2b. Why the duration FOR_AS_LONG_AS `v` would be over before it starts: its predicate is

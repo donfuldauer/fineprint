@@ -1533,9 +1533,12 @@ impl Instruction {
                 put_opt(m, "until", until_source_leaves.then_some(&"SOURCE_LEAVES"))?;
                 put_opt(m, "tapOnPhaseIn", tap_on_phase_in.then_some(&true))
             }
+            I::Goad { objects, ends } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "ends", ends.then_some(&true))
+            }
             I::Transform { objects }
             | I::Convert { objects }
-            | I::Goad { objects }
             | I::Meld { objects }
             | I::Explore { objects } => m.serialize_entry("objects", objects),
             I::Connive { objects, n } => {
@@ -1694,10 +1697,12 @@ impl Instruction {
                 objects,
                 choice,
                 new_target,
+                to,
             } => {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "choice", choice.as_ref())?;
-                put_opt(m, "newTarget", new_target.as_ref())
+                put_opt(m, "newTarget", new_target.as_ref())?;
+                put_opt(m, "to", to.as_ref())
             }
             I::CastFrom {
                 max_spells,

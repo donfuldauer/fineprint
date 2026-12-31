@@ -60,6 +60,14 @@ impl World {
         })
     }
 
+    /// CR 101.2, 732.1. Whether an effect says that it can't become night.
+    pub(super) fn night_banned(&self) -> bool {
+        self.live_rules().is_ok_and(|rules| {
+            let bans = rules.entries(RuleKind::Prohibition);
+            bans.iter().any(|e| e.action() == Some("BECOME_NIGHT"))
+        })
+    }
+
     /// CR 101.2, 702.26a. Whether the phased-out permanent `id` can't phase in. Nothing selects it
     /// while it is phased out (CR 702.26b), so a filter reads it as if it were there.
     pub(super) fn stays_phased_out(&self, rules: &RuleSet, id: ObjectId) -> bool {

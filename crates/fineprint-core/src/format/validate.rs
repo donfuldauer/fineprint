@@ -14,34 +14,6 @@ use serde::{Deserialize, Serialize};
 use super::banlist::{BanListRef, BanListSource, CardCatalog};
 use super::config::{FormatConfig, PolicyAction};
 
-/// The number of copies that a deck can have by the card's own rule (`ZONE_RULE` `DECK_COPIES`),
-/// without its member `limit` any number.
-fn copies_allowed(def: &fineprint_dsl::card::CardDefinitionDSL) -> Option<u64> {
-    use fineprint_dsl::ability::{RuleKind, StaticEffect};
-    use fineprint_dsl::card::AbilityAST;
-    let rules = def.faces.iter().flat_map(|f| &f.abilities).flat_map(|a| {
-        let effects = match a {
-            AbilityAST::Static(a) => a.effects.as_slice(),
-            _ => &[],
-        };
-        effects.iter()
-    });
-    rules
-        .filter_map(|e| match e {
-            StaticEffect::Rule(r)
-                if r.kind == RuleKind::ZoneRule
-                    && r.params.get("action").is_some_and(|a| a == "DECK_COPIES") =>
-            {
-                Some(match r.params.get("limit") {
-                    None => u64::MAX,
-                    Some(n) => n.as_u64().unwrap_or(0),
-                })
-            }
-            _ => None,
-        })
-        .max()
-}
-
 // CR 701.31a, 701.32a, 701.33a, 701.45a. Check nested scripts too,
 // including command objects that do not appear in the regular deck.
 fn collect_variants(value: &serde_json::Value, variants: &mut BTreeSet<&'static str>) {
@@ -91,6 +63,39 @@ pub(crate) fn required_variants(
         }
     }
     variants
+}
+
+/// CR 100.2a, 113.6n. How many copies of its card the rule `rule` allows in a deck, if it is one
+/// about that: a `ZONE_RULE` with the action `DECK_LIMIT` and `max`, a number or `ANY`
+/// (`u64::MAX`). No match reads it.
+pub(crate) fn stated_copy_limit(rule: &fineprint_dsl::ability::RuleModification) -> Option<u64> {
+    let max = rule.params.get("max")?;
+    let sound = rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
+        && rule.params.get("action")? == "DECK_LIMIT"
+        && rule.cost.is_none()
+        && rule.params.len() == 2;
+    let limit = if max == "ANY" {
+        u64::MAX
+    } else {
+        max.as_u64().filter(|n| *n > 0)?
+    };
+    sound.then_some(limit)
+}
+
+/// What the card says about the number of its copies in a deck. It never lowers the limit of the
+/// format.
+fn own_copy_limit(card: &fineprint_dsl::card::CardDefinitionDSL) -> Option<u64> {
+    use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+    let abilities = card.faces.iter().flat_map(|f| &f.abilities);
+    let effects = abilities.filter_map(|a| match a {
+        AbilityAST::Static(a) => Some(&a.effects),
+        _ => None,
+    });
+    let limits = effects.flatten().filter_map(|e| match e {
+        StaticEffect::Rule(rule) => stated_copy_limit(rule),
+        _ => None,
+    });
+    limits.max()
 }
 
 /// One line of a deck list.
@@ -509,17 +514,15 @@ pub fn validate_deck(
         let limit = if restricted {
             1
         } else {
-            u64::from(format.deck.max_copies)
+            catalog
+                .definition(id)
+                .and_then(own_copy_limit)
+                .unwrap_or(0)
+                .max(u64::from(format.deck.max_copies))
         };
         // CR 100.2a, CR 205.4c (basic land = basic supertype). Restricted cards are never exempt.
         let exempt =
             !restricted && format.deck.basic_land_exempt && facts.is_some_and(|f| f.is_basic_land);
-        // CR 100.2a, 101.1. What the card itself says about its copies; a restricted card keeps its
-        // limit.
-        let limit = match catalog.definition(id).and_then(copies_allowed) {
-            Some(own) if !restricted => own,
-            _ => limit,
-        };
         if !exempt && total > limit {
             all.push(issue(
                 DeckIssueCode::TooManyCopies,

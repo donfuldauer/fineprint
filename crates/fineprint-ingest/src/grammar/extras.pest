@@ -30,7 +30,7 @@ further_condition = _{ linked_types_test | joined_condition }
 linked_types_test = { "there are " ~ guard_amount ~ " card types among cards exiled with ~" }
 
 // Static abilities.
-further_static = _{ legend_law | ward_law | output_law | split_discount | producer_discount | entry_ban | deck_copies | permission_run }
+further_static = _{ legend_law | ward_law | output_law | split_discount | producer_discount | entry_ban | permission_run }
 // CR 101.2, 704.5j.
 legend_group = @{ (!("." | EOI) ~ ANY)+ }
 legend_law = { "the " ~ ("\"" | "“") ~ "legend rule" ~ ("\"" | "”") ~ " doesn't apply to " ~ legend_group }
@@ -46,7 +46,6 @@ producer_discount = { "~ costs {" ~ integer ~ "} less to cast for each land your
 ban_zone = { "graveyards" | "libraries" }
 entry_ban = { spell_kind ~ " cards in " ~ ban_zone ~ (" and " ~ ban_zone)? ~ " can't enter the battlefield" }
 // CR 100.2a.
-deck_copies = { "a deck can have " ~ ("any number of" | "up to " ~ number) ~ " cards named ~" }
 
 // Replacement effects.
 further_replacement = _{ behold_entry }
