@@ -1681,6 +1681,17 @@ impl TurnHost for World {
                 .turns
                 .insert(active, self.game.turn().turn_number());
         }
+        // CR 800.4m. What lasts until the next turn of a member who left ends as the team's begins.
+        let seats = self.game.turn_order().to_vec();
+        for player in seats {
+            if self.has_lost(player) && crate::format::paired::allied(&self.game, active, player) {
+                self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
+                    player,
+                    turn: self.game.turn().turn_number(),
+                })?;
+                self.return_exiled_unprompted()?;
+            }
+        }
         Ok(())
     }
 
@@ -1888,8 +1899,10 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return None;
         }
-        self.play
-            .rules
+        // CR 402.2, 514.1. A turn that an effect ended comes here without another refresh.
+        let live = self.live_rules().ok();
+        live.as_ref()
+            .unwrap_or(&self.play.rules)
             .hand_limit_from(player, 7 + i64::from(self.persona_modifiers(player).0))
             .and_then(|n| u64::try_from(n).ok())
     }
@@ -1929,16 +1942,15 @@ impl TurnHost for World {
             }
         }
         self.events.markers_mut().clear_all_damage();
+        let turn_of = self.game.turn().active_player();
         let active = self
             .game
             .turn_order()
             .iter()
             .copied()
-            // CR 800.4j. The turn of a player who left during it is still that player's.
-            .filter(|&p| {
-                crate::interp::InterpEnv::is_active(self, p)
-                    || self.game.turn().active_player() == Some(p)
-            })
+            // CR 800.4j, 805.4. The turn of a player who left during it is still that player's,
+            // and the team's.
+            .filter(|&p| turn_of.is_some_and(|t| crate::format::paired::allied(&self.game, t, p)))
             .collect();
         self.fire_hooks(crate::effects::TurnEvent::PlayerCleanup {
             active,

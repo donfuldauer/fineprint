@@ -20694,3 +20694,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** REQ-NET-004, REQ-CORE-004. Events are redacted against the state after the call, where the entry is gone, so the id was always `null`. Everybody saw the entry with its id on the stack. For a face-down spell the event holds the id only.
 
 **Alternatives:** redacting against the state before the call (it lacks entries that were put on the stack and resolved in the same call).
+
+## Bug hunt D023 — rules that skip a step
+
+**Decision:** a static `SKIP` rule is reported as a fault at registration unless it names the step `DRAW` or the turn `EXTRA`.
+
+**Rationale:** REQ-ING-008. Only those two are carried out. Any other step registered without a fault and did nothing.
+
+**Alternatives:** carrying out every step (new behaviour that no parsed text asks for); leaving the definition silent (the bug).
