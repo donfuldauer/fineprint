@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use fineprint_base::ids::ObjectId;
 use fineprint_dsl::ability::Trigger;
 
-use super::detect::{TriggerEnv, WaitingTrigger};
+use super::detect::{TriggerEnv, TriggerRegistration, WaitingTrigger};
 use super::event::EventField;
 use super::lookback::StateView;
 use crate::memory::MemoryTable;
@@ -70,6 +70,18 @@ impl StateTriggers {
         memory: &mut MemoryTable,
         turn: u64,
     ) -> Vec<WaitingTrigger> {
+        self.check_allowed(env, memory, turn, |_| true)
+    }
+
+    /// [`StateTriggers::check_with_memory`] without the abilities that `allowed` keeps from
+    /// triggering: those are not outstanding and use up no limit (CR 603.2h, 603.8).
+    pub(crate) fn check_allowed<E: TriggerEnv + ?Sized>(
+        &mut self,
+        env: &E,
+        memory: &mut MemoryTable,
+        turn: u64,
+        mut allowed: impl FnMut(&TriggerRegistration) -> bool,
+    ) -> Vec<WaitingTrigger> {
         let mut regs = env.registrations(StateView::PostEvent);
         regs.sort_by(|a, b| {
             (a.source, &a.ability.base.ability_id).cmp(&(b.source, &b.ability.base.ability_id))
@@ -97,7 +109,7 @@ impl StateTriggers {
             {
                 continue;
             }
-            if !reg.count_if_allowed(memory, &key.1, turn) {
+            if !allowed(reg) || !reg.count_if_allowed(memory, &key.1, turn) {
                 continue;
             }
             self.outstanding.insert(key);

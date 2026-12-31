@@ -285,25 +285,25 @@ pub(super) const MAX_DEFAULT_PROBES: usize = 64;
 
 /// For the outputs of a mana ability that an offer lists for choices of triggered mana: the output
 /// to pick, and the modes to choose for its triggers in order.
-type TriggerAnswers = BTreeMap<(ObjectId, String), Vec<(usize, Vec<u32>)>>;
+pub(super) type TriggerAnswers = BTreeMap<(ObjectId, String), Vec<(usize, Vec<u32>)>>;
 
 /// What [`World::can_pay_as_it_is`] makes mana with.
-struct OfferSources {
-    sources: Vec<ManaSource>,
-    answers: TriggerAnswers,
+pub(super) struct OfferSources {
+    pub(super) sources: Vec<ManaSource>,
+    pub(super) answers: TriggerAnswers,
     /// Whether the sources of [`OfferSources::is_unsettled`] are used too.
     unsettled: bool,
 }
 
 impl OfferSources {
-    fn is_unsettled(&self, w: &World, s: &ManaSource) -> bool {
+    pub(super) fn is_unsettled(&self, w: &World, s: &ManaSource) -> bool {
         self.answers.contains_key(&(s.source, s.ability_id.clone())) || w.is_unsettled(s)
     }
-    fn usable(&self, w: &World) -> Vec<ManaSource> {
+    pub(super) fn usable(&self, w: &World) -> Vec<ManaSource> {
         let used = |s: &&ManaSource| self.unsettled || !self.is_unsettled(w, s);
         self.sources.iter().filter(used).cloned().collect()
     }
-    fn all(self) -> OfferSources {
+    pub(super) fn all(self) -> OfferSources {
         OfferSources {
             unsettled: true,
             ..self
@@ -3297,18 +3297,7 @@ impl World {
         activations
             .sort_by_key(|a| self.mana_ability_uses_up_source(player, a.source, &a.ability_id));
         for a in activations {
-            let mut ctx = ChoiceContext::auto_default();
-            let mut output = a.output;
-            if let Some(picks) = answers.get(&(a.source, a.ability_id.clone())) {
-                let (pick, modes) = picks.get(a.output)?;
-                output = *pick;
-                let answer = |&mode: &u32| ChoiceResponse::SelectModes { modes: vec![mode] };
-                ctx.resume_interrupted(modes.iter().map(answer).collect(), &[]);
-            }
-            scratch
-                .activate_mana_with_choices(&mut ctx, player, a.source, &a.ability_id, output)
-                .ok()?
-                .ok()?;
+            scratch.activate_planned(player, a, answers)?;
         }
         for &(method, id) in selected {
             let action = if method == Method::Delve {
@@ -3324,6 +3313,27 @@ impl World {
         scratch.pay_life(player, total.life_payment()).ok()?;
         crate::mana::spend(scratch.mana_pool_mut(player), &payment);
         Some((scratch, request))
+    }
+
+    /// Carries out `a` of a plan on a scratch board, with the choices that `answers` has for it.
+    pub(super) fn activate_planned(
+        &mut self,
+        player: PlayerId,
+        a: &crate::mana::AutoTapActivation,
+        answers: &TriggerAnswers,
+    ) -> Option<()> {
+        let mut ctx = ChoiceContext::auto_default();
+        let mut output = a.output;
+        if let Some(picks) = answers.get(&(a.source, a.ability_id.clone())) {
+            let (pick, modes) = picks.get(a.output)?;
+            output = *pick;
+            let answer = |&mode: &u32| ChoiceResponse::SelectModes { modes: vec![mode] };
+            ctx.resume_interrupted(modes.iter().map(answer).collect(), &[]);
+        }
+        self.activate_mana_with_choices(&mut ctx, player, a.source, &a.ability_id, output)
+            .ok()?
+            .ok()?;
+        Some(())
     }
 
     /// Whether `total` can be paid, with whatever mana abilities the player activates first. If the
@@ -3343,7 +3353,7 @@ impl World {
     }
 
     /// The mana sources that an offer looks at.
-    fn offer_sources(&self, p: PlayerId) -> OfferSources {
+    pub(super) fn offer_sources(&self, p: PlayerId) -> OfferSources {
         let mut answers = TriggerAnswers::new();
         OfferSources {
             sources: self.listed_sources(p, Some(&mut answers)),
