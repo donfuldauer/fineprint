@@ -979,6 +979,12 @@ impl InterpEnv for StaticEnv<'_> {
             "controller.crimeThisTurn" => {
                 return Some(i64::from(self.board.starting?.crime_this_turn(player)));
             }
+            // CR 309.7. Dungeons with different names.
+            "controller.dungeonsCompleted" => {
+                let marks = self.board.game.player(player)?.designations();
+                let named = marks.keys().filter(|k| k.starts_with("completedDungeon:"));
+                return i64::try_from(named.count()).ok();
+            }
             "controller.monarch"
             | "controller.initiative"
             | "controller.citysBlessing"
@@ -1282,6 +1288,7 @@ fn expression(
                     | "controller.boons"
                     | "controller.spellsCastNotFromStartingDeck"
                     | "controller.opponents"
+                    | "controller.dungeonsCompleted"
                     | "game.handTotal"
                     | "opponent.highestLife"
                     | "game.minLife"
@@ -2813,6 +2820,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | "controller.commandCasts"
                 | "controller.crimeThisTurn"
                 | "controller.completedDungeon"
+                | "controller.dungeonsCompleted"
                 | "controller.discardsThisTurn"
                 | "controller.tokensCreatedThisTurn"
                 | "controller.lifeLostLastTurn"

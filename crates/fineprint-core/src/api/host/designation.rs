@@ -288,6 +288,9 @@ impl DesignationHost for World {
     fn day_night(&self) -> DayNight {
         self.play.day_night.unwrap_or(DayNight::Neither)
     }
+    fn day_night_prohibited(&self, to: DayNight) -> bool {
+        to == DayNight::Night && self.night_banned()
+    }
     fn set_day_night(&mut self, to: DayNight) {
         self.play.day_night = Some(to);
     }
@@ -542,7 +545,11 @@ impl DesignationHost for World {
                 self.room_trigger(player, &room);
                 return;
             }
-            DungeonCompleted { player, .. } => {
+            DungeonCompleted { player, dungeon } => {
+                if self.uses_turn_fact("controller.dungeonsCompleted") {
+                    let key = format!("completedDungeon:{dungeon}");
+                    self.set_player_designation(player, &key, Some(Flag));
+                }
                 self.set_player_designation(player, "completedDungeon", Some(Flag));
                 // CR 309. A second completion is its own event even
                 // though the persistent designation was already set.

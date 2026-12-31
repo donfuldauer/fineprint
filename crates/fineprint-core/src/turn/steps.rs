@@ -263,6 +263,14 @@ pub trait TurnHost: HeartbeatHost + AsDynTurnHost {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt>;
 
+    /// CR 614.10. Live effects may skip an upkeep step before it starts.
+    ///
+    /// # Errors
+    /// Whatever the host returns.
+    fn skip_upkeep_step(&self, _active: PlayerId) -> Result<bool, Interrupt> {
+        Ok(false)
+    }
+
     /// CR 614.10. Live effects may skip a draw step before it starts.
     ///
     /// # Errors
@@ -760,7 +768,9 @@ pub fn run_segment<H: TurnHost + ?Sized>(
             cleanup_steps: 0,
         });
     }
-    if step == Step::Draw && host.skip_draw_step(active)? {
+    if step == Step::Draw && host.skip_draw_step(active)?
+        || step == Step::Upkeep && host.skip_upkeep_step(active)?
+    {
         return Ok(SegmentReport {
             segment,
             heartbeat_ran: false,

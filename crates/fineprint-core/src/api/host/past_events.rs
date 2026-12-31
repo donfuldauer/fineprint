@@ -317,7 +317,17 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
 
 /// CR 701.15b. A static ability is itself read to find out what is goaded, so it can't ask.
 pub(super) fn goaded_fault(ability: &fineprint_dsl::ability::StaticAbilityAST) -> Option<String> {
-    serde_json::to_string(ability)
+    // The creatures that a restriction on blocks names are looked up only as blockers are declared.
+    let mut ability = ability.clone();
+    for effect in &mut ability.effects {
+        if let fineprint_dsl::ability::StaticEffect::Rule(rule) = effect
+            && rule.kind == RuleKind::BlockRestriction
+        {
+            rule.params.remove("blockers");
+            rule.params.remove("attackers");
+        }
+    }
+    serde_json::to_string(&ability)
         .is_ok_and(|text| text.contains("\"GOADED\""))
         .then(|| "a static ability can't ask for goaded creatures".into())
 }

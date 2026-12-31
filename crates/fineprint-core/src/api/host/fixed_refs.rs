@@ -410,7 +410,7 @@ impl World {
             let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
             *count = json!(n.clamp(0, MAX_LITERAL));
         }
-        if rule.kind == RuleKind::MaxHandSize {
+        if matches!(rule.kind, RuleKind::MaxHandSize | RuleKind::BlockCapacity) {
             return self.fix_hand_size(ctx, rule);
         }
         if rule.params.contains_key("amountFor") {
@@ -438,7 +438,8 @@ impl World {
         Ok(())
     }
 
-    /// CR 402.2. Writes the number that the value of a MAX_HAND_SIZE rule has now.
+    /// CR 402.2, 509.1a. Writes the number that the value of a MAX_HAND_SIZE or BLOCK_CAPACITY
+    /// rule has now.
     ///
     /// # Errors
     /// The value is malformed or can't be evaluated.
@@ -447,14 +448,21 @@ impl World {
         ctx: &EvalContext,
         rule: &mut RuleModification,
     ) -> Result<(), String> {
-        for key in ["set", "delta"] {
-            if let Some(value) = rule.params.get_mut(key)
+        let blocks = rule.kind == RuleKind::BlockCapacity;
+        let keys: &[&str] = if blocks {
+            &["additional"]
+        } else {
+            &["set", "delta"]
+        };
+        for key in keys {
+            if let Some(value) = rule.params.get_mut(*key)
                 && !value.is_number()
             {
                 let expr: ValueExpressionAST =
                     serde_json::from_value(value.clone()).map_err(|e| format!("{e:?}"))?;
                 let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
-                *value = json!(n.clamp(-MAX_LITERAL, MAX_LITERAL));
+                let least = if blocks { 0 } else { -MAX_LITERAL };
+                *value = json!(n.clamp(least, MAX_LITERAL));
             }
         }
         Ok(())

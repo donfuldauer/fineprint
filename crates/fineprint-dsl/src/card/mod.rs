@@ -864,7 +864,7 @@ fn validate_affected(value: &Value) -> Result<(), String> {
             || match read["attr"].as_str() {
                 Some("MANA_VALUE") => true,
                 Some("COLOR_COUNT") => !tested,
-                Some("POWER" | "TOUGHNESS") => tested,
+                Some("POWER" | "TOUGHNESS" | "BASE_POWER" | "BASE_TOUGHNESS") => tested,
                 _ => false,
             };
         usize::from(read["ref"] == "AFFECTED" && settled)
@@ -904,6 +904,9 @@ fn validate_affected(value: &Value) -> Result<(), String> {
                 let here =
                     if v["type"] == "RULE" && v["kind"] == "PROHIBITION" && v["action"] == "CAST" {
                         caster(&v["objects"])
+                    } else if v["type"] == "RULE" && v["kind"] == "ATTACK_COST" {
+                        // CR 508.1h. Each attacker in the amount that is asked for it.
+                        count(&v["genericAmount"]).saturating_sub(player(&v["genericAmount"]))
                     } else if m
                         .get("op")
                         .is_some_and(|op| op == "MODIFY_PT" || op == "SET_BASE_PT")
@@ -936,6 +939,7 @@ fn validate_affected(value: &Value) -> Result<(), String> {
             "AFFECTED is only the object of a COUNTERS, MANA_VALUE or COLOR_COUNT attribute in \
              the power or toughness of MODIFY_PT or SET_BASE_PT, or of a POWER, TOUGHNESS, \
              MANA_VALUE or COUNTERS attribute in the value of a POWER or TOUGHNESS test, or the \
+             object in the genericAmount of an ATTACK_COST, or the \
              player of a CONTROLLED_BY or OWNED_BY test or of a PLAYER_ATTR in a COMPARE or in \
              the value of a MANA_VALUE test of a PROHIBITION of CAST"
                 .into(),

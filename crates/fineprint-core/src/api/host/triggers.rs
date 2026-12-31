@@ -316,6 +316,14 @@ pub(super) fn trigger_modifiers(
             && !cause.is_some_and(|id| world.combat_selects(rule, "causes", id))
             || params.contains_key("objects")
                 && !world.combat_selects(rule, "objects", registration.source)
+            // CR 120.1. Which damage: combat damage or not, and to a player.
+            || params.get("combat").is_some_and(|wanted| {
+                let combat = event.fields.get("combat");
+                !matches!(combat, Some(EventField::Value(fineprint_dsl::ability::FilterValue::Bool(b)))
+                    if wanted == b)
+            })
+            || params.contains_key("toPlayer")
+                && !matches!(event.fields.get("recipient"), Some(EventField::Player(_)))
         {
             continue;
         }
@@ -1287,6 +1295,18 @@ impl World {
             return Ok(());
         }
         let track = self.uses_turn_fact("firstByController");
+        // CR 115.1. The object or player that is every target of the spell or ability.
+        let all: Vec<ChoiceTarget> = match self.play.proposals.get(&by) {
+            Some(proposal) if !proposal.targets.is_empty() => {
+                proposal.targets.iter().flatten().copied().collect()
+            }
+            _ => {
+                let entry = self.play.stack.iter().find(|e| e.id == by);
+                let targets = entry.into_iter().flat_map(|e| &e.targets);
+                targets.map(|t| t.target).collect()
+            }
+        };
+        let only = all.first().filter(|first| all.iter().all(|t| t == *first));
         let spell = self
             .play
             .stack
@@ -1304,6 +1324,11 @@ impl World {
                     "bySpell".into(),
                     EventField::Value(FilterValue::Bool(spell)),
                 );
+            }
+            if only == Some(&ChoiceTarget::Object(target)) {
+                event
+                    .fields
+                    .insert("onlyTarget".into(), EventField::Object(target));
             }
             self.first_target(target, &mut event);
             if track {

@@ -743,6 +743,7 @@ fn malformed_selector_is_interpreter_failure() {
     for ins in [
         Instruction::Goad {
             objects: unbound.clone(),
+            ends: false,
         },
         Instruction::Explore { objects: unbound },
     ] {
@@ -1222,7 +1223,10 @@ fn goad_by_one_and_two_players() {
     let y = h.creature(2);
     let art = h.perm(2, &["Artifact"]);
     h.goads.insert(y, BTreeSet::from([p(2)]));
-    let ins = Instruction::Goad { objects: objs() };
+    let ins = Instruction::Goad {
+        objects: objs(),
+        ends: false,
+    };
     let out = run(&h, &cx(1, &[art, y, x], &[]), &ins, &[]).done();
     assert_eq!(out.goad_calls, vec![(x, p(1)), (y, p(1))]);
     assert_eq!(out.goaded_by(y), BTreeSet::from([p(1), p(2)]));

@@ -252,6 +252,7 @@ impl InterpEnv for World {
             )),
             _ if key.starts_with("controller.attackedWith.") => self.attack_fact(player, key),
             "turn.attackers"
+            | "combat.attackers"
             | "controller.declaredAttackers"
             | "controller.attackedOpponents"
             | "combat.attackedPower"
@@ -312,6 +313,29 @@ impl InterpEnv for World {
                     .designation("completedDungeon")
                     .is_some(),
             )),
+            // CR 309.7. Dungeons with different names.
+            "controller.dungeonsCompleted" => {
+                let marks = self.game.player(player)?.designations();
+                let named = marks.keys().filter(|k| k.starts_with("completedDungeon:"));
+                i64::try_from(named.count()).ok()
+            }
+            // CR 709.5c. A Room has a door for each half.
+            "controller.unlockedDoors" => {
+                let mine = self.permanents.ids().into_iter().filter(|&id| {
+                    InterpEnv::object(self, id).is_some_and(|o| {
+                        o.controller == Some(player) && o.characteristics.subtypes.contains("Room")
+                    })
+                });
+                i64::try_from(mine.map(|id| self.open_doors(id)).sum::<usize>()).ok()
+            }
+            "controller.lifeGainedThisGame" => {
+                use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
+                Some(self.events.history().query(&HistoryQuery {
+                    stat: HistoryStat::LifeGained,
+                    player: Some(player),
+                    scope: HistoryScope::Game,
+                }))
+            }
             "controller.citysBlessing" => Some(i64::from(self.has_citys_blessing(player))),
             // CR 702.185. An alternative cost must actually have been paid.
             // The cast record identifies the original spell, even after it moves.
@@ -594,6 +618,9 @@ impl InterpEnv for World {
     }
     fn permanents_entered_this_turn(&self) -> &[ObjectView] {
         &self.play.entered
+    }
+    fn permanents_entered_last_turn(&self) -> &[ObjectView] {
+        &self.play.entered_last
     }
     fn creatures_died_this_turn(&self) -> Vec<ObjectView> {
         self.interp_env().creatures_died_this_turn()

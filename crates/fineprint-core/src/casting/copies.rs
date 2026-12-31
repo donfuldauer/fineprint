@@ -478,6 +478,92 @@ pub(crate) fn change_targets_with_requirement<S: CopyState>(
     })
 }
 
+/// Changes one target of the stack object `id` to `to`, if there is a target for which that is
+/// legal (CR 115.7b). With several of them `chooser` says which one.
+///
+/// # Errors
+/// As [`change_targets`].
+pub(crate) fn change_target_to<S: CopyState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    id: ObjectId,
+    chooser: PlayerId,
+    to: ChoiceTarget,
+) -> Result<ChangeOutcome, Interrupt> {
+    const CR: &str = "CR 115.7b";
+    let Some(object) = state.stack_object(id) else {
+        return Ok(ChangeOutcome::NotOnStack);
+    };
+    let current = &object.proposal.targets;
+    let specs = state.target_slots(id, object.controller);
+    check_slot_count(&specs, current)?;
+    let slots: Vec<TargetSlot> = specs
+        .iter()
+        .zip(current)
+        .map(|(spec, cur)| {
+            let n = usize_to_u64(cur.len());
+            let fits = spec.candidates.contains(&to) && !cur.contains(&to);
+            TargetSlot {
+                distinct_groups: spec.distinct_groups,
+                constraint: spec.constraint.clone(),
+                previous: spec.previous,
+                groups: spec.groups.clone(),
+                min: n,
+                max: n,
+                legal: fits.then_some(to).into_iter().collect(),
+                current: cur.clone(),
+            }
+            .constrain()
+        })
+        .collect();
+    let request = |ctx: &ChoiceContext<'_>, default| {
+        targets_request(ctx, chooser, CR, id, slots.clone(), default, true)
+    };
+    let check = request(ctx, current.clone());
+    let mut found: Vec<Vec<Vec<ChoiceTarget>>> = Vec::new();
+    for (i, slot) in slots.iter().enumerate() {
+        if !slot.legal.contains(&to) {
+            continue;
+        }
+        for place in 0..slot.current.len() {
+            let mut targets = current.clone();
+            targets[i][place] = to;
+            let answer = ChoiceResponse::SelectTargets {
+                targets: targets.clone(),
+            };
+            if check.validate(&answer).is_ok()
+                && state.targets_change_legal(id, object.controller, &targets, &[(i, to)])
+            {
+                found.push(targets);
+            }
+        }
+    }
+    let targets = match found.as_slice() {
+        [] => return Ok(ChangeOutcome::Unchanged),
+        [one] => one.clone(),
+        [first, ..] => {
+            let request = request(ctx, first.clone());
+            let request_id = request.request_id;
+            let ChoiceResponse::SelectTargets { targets } = ctx.ask(request)? else {
+                return Err(procedure_error("expected targets".to_owned()));
+            };
+            if !found.contains(&targets) {
+                return Err(invalid(
+                    request_id,
+                    format!("exactly one target changes to {to} ({CR})"),
+                ));
+            }
+            targets
+        }
+    };
+    let mut txn = Transactions::new(state.clone());
+    let checkpoint = txn.checkpoint();
+    txn.state_mut().retarget(id, &targets);
+    txn.commit(checkpoint).map_err(txn_error)?;
+    *state = txn.into_state().map_err(txn_error)?;
+    Ok(ChangeOutcome::Changed { targets })
+}
+
 // ---------------------------------------------------------------------------------------------
 // Target decisions
 // ---------------------------------------------------------------------------------------------
@@ -799,15 +885,15 @@ fn ask_next_copy(
 
 /// Asks one `CHOOSE_TARGETS` request and validates the answer against it (R12). Returns the
 /// request id and one list per slot.
-fn ask_targets(
-    ctx: &mut ChoiceContext<'_>,
+fn targets_request(
+    ctx: &ChoiceContext<'_>,
     chooser: PlayerId,
     cr: &str,
     source: ObjectId,
     slots: Vec<TargetSlot>,
     default: Vec<Vec<ChoiceTarget>>,
     may_keep_illegal: bool,
-) -> Result<(RequestId, Vec<Vec<ChoiceTarget>>), Interrupt> {
+) -> PendingChoiceRequest {
     let min = slots.iter().fold(0u64, |acc, s| acc.saturating_add(s.min));
     let max = slots.iter().fold(0u64, |acc, s| acc.saturating_add(s.max));
     let options = if answers_capped(&slots, may_keep_illegal) < ENUMERATION_LIMIT {
@@ -823,7 +909,7 @@ fn ask_targets(
             rule: ValidatorRule::Payload,
         })
     };
-    let request = PendingChoiceRequest {
+    PendingChoiceRequest {
         request_id: ctx.next_request_id(),
         chooser,
         choice_type: ChoiceType::ChooseTargets,
@@ -841,7 +927,20 @@ fn ask_targets(
             slots,
             may_keep_illegal,
         },
-    };
+    }
+}
+
+/// Asks [`targets_request`] and gives the answer with the id of the request.
+fn ask_targets(
+    ctx: &mut ChoiceContext<'_>,
+    chooser: PlayerId,
+    cr: &str,
+    source: ObjectId,
+    slots: Vec<TargetSlot>,
+    default: Vec<Vec<ChoiceTarget>>,
+    may_keep_illegal: bool,
+) -> Result<(RequestId, Vec<Vec<ChoiceTarget>>), Interrupt> {
+    let request = targets_request(ctx, chooser, cr, source, slots, default, may_keep_illegal);
     let request_id = request.request_id;
     let check = request.clone();
     let answer = ctx.ask(request)?;

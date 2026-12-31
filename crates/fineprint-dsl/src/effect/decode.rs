@@ -626,6 +626,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "CHANGE_TARGETS" => I::ChangeTargets {
             objects: req(o, "objects")?,
             choice: opt(o, "choice")?,
+            to: opt(o, "to")?,
         },
         "CAST_FROM" => I::CastFrom {
             caster: opt(o, "caster")?,
@@ -702,6 +703,11 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "GOAD" => I::Goad {
             objects: req(o, "objects")?,
+            ends: match opt_bool(o, "ends")? {
+                None => false,
+                Some(true) => true,
+                Some(false) => return Err("GOAD ends is true or left out".into()),
+            },
         },
         "SET_DESIGNATION" => I::SetDesignation {
             kind: string(o, "kind")?,

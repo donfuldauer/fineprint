@@ -48,14 +48,17 @@
 //!   selected target when `"attackTarget"` is present). With `"perDeclaration":true`, one
 //!   requirement for the whole declaration, obeyed if at least one selected attacker
 //!   attacks a selected target. Incompatible with `"goaded"`.
+//!   With `"ifAttacking"`, a selector evaluated ONLY by [`AttackHost::attacker_sets_off`], the
+//!   entry is a requirement only for a declaration with an attacker that it selects.
 //! - `ATTACK_COST`: "the selected creatures can't attack [the selected targets] unless their
 //!   controller pays the cost": the cost list once per matching declared attacker. `"per"` is
 //!   `"EACH_ATTACKER"`, the only value; any other value or none is read as `"EACH_ATTACKER"`.
+//!   A `"genericAmount"` that is still there is asked of [`AttackHost::attacker_price`].
 //!   An entry without a cost list has no effect. With `"optional": true` the cost is offered to
 //!   the player instead (CR 508.1g) and never gates an attack; see
 //!   [`AttackState::offer_optional_cost`].
 //! - `ATTACK_AS_THOUGH`: `"ignore": "DEFENDER"` removes the CR 702.3b bar from the selected
-//!   creatures. `"ignore":"SUMMONING_SICKNESS"` removes the CR 302.6 bar only for
+//!   creatures, with `"attackTarget"` only for the selected targets. `"ignore":"SUMMONING_SICKNESS"` removes the CR 302.6 bar only for
 //!   this declaration. Other values do nothing.
 //!
 //! Unknown keys are ignored; nothing in a param ever panics.
@@ -129,10 +132,16 @@ pub(crate) const ONLY_NEAREST: &str = "onlyNearestOpponent";
 const EXCEPT_ATTACKERS: &str = "exceptAttackers";
 /// The `"ignore"` param of `ATTACK_AS_THOUGH`.
 const IGNORE: &str = "ignore";
+/// The `"ifAttacking"` param of `ATTACK_REQUIREMENT`.
+pub(crate) const IF_ATTACKING: &str = "ifAttacking";
+/// The param of `ATTACK_COST` that the host works out for each attacker.
+const GENERIC_AMOUNT: &str = "genericAmount";
 /// The `"optional"` param of `ATTACK_COST` (CR 508.1g).
 const OPTIONAL: &str = "optional";
-/// The only recognised `"ignore"` value.
+/// The `"ignore"` value for defender.
 const IGNORE_DEFENDER: &str = "DEFENDER";
+/// The `"ignore"` value for creatures that came under control this turn (CR 302.6).
+const IGNORE_SICKNESS: &str = "SUMMONING_SICKNESS";
 
 /// One creature the attacking player controls, with the facts only the state knows
 /// (REQ-TURN-002; CR 508.1a, 302.6, 702.3b, 702.20b).
@@ -196,6 +205,18 @@ pub trait AttackHost {
     /// is present; a selector the host can't read selects nothing.
     fn attacker_alongside(&self, _entry: &RuleEntry, _creature: ObjectId) -> bool {
         false
+    }
+
+    /// Whether the entry's `"ifAttacking"` selector selects `creature`. Called only when the param
+    /// is present; a selector the host can't read selects nothing.
+    fn attacker_sets_off(&self, _entry: &RuleEntry, _creature: ObjectId) -> bool {
+        false
+    }
+
+    /// The generic mana that an `ATTACK_COST` with an amount about each attacker asks for
+    /// `creature`, if any.
+    fn attacker_price(&self, _entry: &RuleEntry, _creature: ObjectId) -> Option<CostAST> {
+        None
     }
 }
 
@@ -307,6 +328,8 @@ pub(super) enum Company {
     Nobody,
     /// At least `n` other declared creatures that count as company.
     AtLeast(u32),
+    /// At most `n` selected creatures in all.
+    AtMost(u32),
 }
 
 impl Company {
@@ -346,6 +369,10 @@ impl Company {
                 (1 | 3, false) => Some(3),
                 _ => None,
             },
+            Company::AtMost(n) => {
+                let now = state.saturating_add(u32::from(selected));
+                (now <= n).then_some(now)
+            }
             // The company so far, at most `n + 1`, and how much of it is needed: 0 nothing, 1 `n`
             // for a selected creature that isn't company itself, 2 `n + 1` for one that is.
             Company::AtLeast(n) => {
@@ -365,7 +392,7 @@ impl Company {
     /// Whether a declaration that ends in `state` obeys the restriction.
     pub(super) fn legal(self, state: u32) -> bool {
         match self {
-            Company::Nobody => true,
+            Company::Nobody | Company::AtMost(_) => true,
             Company::AtLeast(n) => {
                 let (have, need) = (state % (n + 2), state / (n + 2));
                 need == 0 || have + 1 >= n + need
@@ -480,6 +507,10 @@ struct Model<'h> {
     requirements: Vec<&'h RuleEntry>,
     /// Requirements that reward the first qualifying attacker only.
     group_requirements: Vec<&'h RuleEntry>,
+    /// Requirements that wait for an attacker that their `"ifAttacking"` selects.
+    conditional: Vec<&'h RuleEntry>,
+    /// The bars that only some targets lift: creature, and what to ignore for it.
+    barred: Vec<(ObjectId, &'static str)>,
     /// The applicable attack costs with a cost list, in application order.
     costs: Vec<&'h RuleEntry>,
     /// The optional ones (CR 508.1g), which gate nothing.
@@ -530,12 +561,24 @@ impl<'h> Model<'h> {
         }
         let as_though: Vec<&RuleEntry> =
             rules.applying(RuleKind::AttackAsThough, attacker).collect();
-        let ignores = |id, restriction| {
+        let lifts = |id, restriction, everywhere: bool| {
             as_though.iter().any(|e| {
                 e.modification.params.get(IGNORE).and_then(Value::as_str) == Some(restriction)
+                    && !(everywhere && e.modification.params.contains_key(ATTACK_TARGET))
                     && selects_attacker(host, e, id)
             })
         };
+        let ignores = |id, restriction| lifts(id, restriction, false);
+        // CR 508.1b-c. A permission about some targets lifts the bar only there.
+        let mut barred = Vec::new();
+        for c in candidates.values() {
+            let sick = !c.has_haste && !c.controlled_since_turn_began;
+            for (bar, name) in [(sick, IGNORE_SICKNESS), (c.has_defender, IGNORE_DEFENDER)] {
+                if bar && ignores(c.id, name) && !lifts(c.id, name, true) {
+                    barred.push((c.id, name));
+                }
+            }
+        }
         let eligible = candidates
             .values()
             .filter(|c| {
@@ -544,7 +587,7 @@ impl<'h> Model<'h> {
                     && !c.is_battle
                     && (c.has_haste
                         || c.controlled_since_turn_began
-                        || ignores(c.id, "SUMMONING_SICKNESS"));
+                        || ignores(c.id, IGNORE_SICKNESS));
                 // CR 702.3b: defender can't attack, unless an effect lets it attack as though
                 // it didn't have defender.
                 let defender_ok = !c.has_defender || ignores(c.id, IGNORE_DEFENDER);
@@ -575,8 +618,11 @@ impl<'h> Model<'h> {
             .applying(RuleKind::AttackRestriction, attacker)
             .filter_map(Restriction::parse)
             .collect();
-        let (group_requirements, requirements) = rules
+        let (conditional, always): (Vec<_>, Vec<_>) = rules
             .applying(RuleKind::AttackRequirement, attacker)
+            .partition(|e| e.modification.params.contains_key(IF_ATTACKING));
+        let (group_requirements, requirements) = always
+            .into_iter()
             .filter(|e| {
                 let p = &e.modification.params;
                 p.get("perDeclaration")
@@ -588,6 +634,7 @@ impl<'h> Model<'h> {
             .filter(|e| {
                 let m = &e.modification;
                 m.cost.as_ref().is_some_and(|c| !c.is_empty())
+                    || m.params.contains_key(GENERIC_AMOUNT) && !m.params.contains_key(OPTIONAL)
                     || m.cost.is_none()
                         && m.params.get(OPTIONAL) == Some(&Value::Bool(true))
                         && m.params.get("keyword").is_some_and(|v| v == "EXERT")
@@ -606,9 +653,49 @@ impl<'h> Model<'h> {
             restrictions,
             requirements,
             group_requirements,
+            conditional,
+            barred,
             costs,
             optional_costs,
         }
+    }
+
+    /// CR 508.1d. The model for judging `declaration`: with the requirements that its attackers
+    /// set off.
+    fn set_off_by(mut self, declaration: &Declaration) -> Model<'h> {
+        let host = self.host;
+        let set_off = self.conditional.iter().filter(|e| {
+            let mut attackers = declaration.keys();
+            attackers.any(|&c| host.attacker_sets_off(e, c))
+        });
+        self.requirements.extend(set_off);
+        self
+    }
+
+    /// Whether `creature` can attack only some targets, and `target` isn't one of them.
+    fn barred_from(&self, creature: ObjectId, target: AttackTarget) -> bool {
+        self.barred.iter().any(|&(id, name)| {
+            let attacker = self.host.attacking_player();
+            let mut lifts = self
+                .host
+                .rule_set()
+                .applying(RuleKind::AttackAsThough, attacker);
+            id == creature
+                && !lifts.any(|e| {
+                    e.modification.params.get(IGNORE).and_then(Value::as_str) == Some(name)
+                        && selects_attacker(self.host, e, creature)
+                        && selects_target(self.host, e, creature, target)
+                })
+        })
+    }
+
+    /// The items that the attack cost `entry` asks for `creature` (CR 508.1h).
+    fn price(&self, entry: &RuleEntry, creature: ObjectId) -> Vec<CostAST> {
+        let mut items = entry.modification.cost.clone().unwrap_or_default();
+        if entry.modification.params.contains_key(GENERIC_AMOUNT) {
+            items.extend(self.host.attacker_price(entry, creature));
+        }
+        items
     }
 
     // CR 702.3b: ignore only the restriction generated by defender, never
@@ -643,6 +730,7 @@ impl<'h> Model<'h> {
         self.costs.iter().any(|e| {
             selects_attacker(self.host, e, creature)
                 && selects_target(self.host, e, creature, target)
+                && !self.price(e, creature).is_empty()
         })
     }
 
@@ -651,7 +739,7 @@ impl<'h> Model<'h> {
         self.targets
             .iter()
             .copied()
-            .filter(|&t| self.forbidding(creature, t).is_none())
+            .filter(|&t| self.forbidding(creature, t).is_none() && !self.barred_from(creature, t))
             .collect()
     }
 
@@ -978,13 +1066,16 @@ pub fn check_declaration(
     host: &dyn AttackHost,
     declaration: &Declaration,
 ) -> Result<u64, AttackIllegal> {
-    let model = Model::new(host);
+    let model = Model::new(host).set_off_by(declaration);
     // CR 508.1a.
     if let Some(&c) = declaration.keys().find(|c| !model.eligible.contains(c)) {
         return Err(AttackIllegal::NotEligible(c));
     }
     // CR 508.1b, 506.3.
-    if let Some((&c, &t)) = declaration.iter().find(|(_, t)| !model.targets.contains(t)) {
+    if let Some((&c, &t)) = declaration
+        .iter()
+        .find(|&(&c, t)| !model.targets.contains(t) || model.barred_from(c, *t))
+    {
         return Err(AttackIllegal::IllegalTarget(c, t));
     }
     // CR 508.1c.
@@ -1009,12 +1100,9 @@ pub fn attack_costs(host: &dyn AttackHost, declaration: &Declaration) -> Vec<Cos
     let model = Model::new(host);
     let mut out = Vec::new();
     for e in &model.costs {
-        let Some(items) = e.modification.cost.as_ref() else {
-            continue;
-        };
         for (&c, &t) in declaration {
             if selects_attacker(host, e, c) && selects_target(host, e, c, t) {
-                out.extend(items.iter().cloned());
+                out.extend(model.price(e, c));
             }
         }
     }

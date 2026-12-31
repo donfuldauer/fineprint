@@ -226,7 +226,8 @@ named_rule = { "spells with the chosen name can't be cast" | "your opponents can
     "activated abilities of sources with the chosen name can't be activated" ~ (" unless they're mana abilities")? |
     "activated abilities of sources with the chosen name cost {" ~ integer ~ "} " ~ direction ~ " to activate" ~ (" unless they're mana abilities")? |
     ("spells with the chosen name" ~ (" you cast")? | "spells your opponents cast with the chosen name") ~ " cost {" ~ integer ~ "} " ~ direction ~ " to cast" }
-player_static = _{ linked_name | named_rule | other_untap | contribution_power | ignore_landwalk | optional_exert | equip_timing | activation_haste | forbid_regeneration | no_prevention | untap_limit | no_get | no_put_group | reveal_zone | player_loss | cast_limit | optional_untap | shield_player | player_limit | limited_cast | zone_permit ~ trailing_gate? | top_visibility }
+deck_limit = { "a deck can have " ~ ("any number of" | "up to " ~ number) ~ " cards named ~" }
+player_static = _{ deck_limit | linked_name | named_rule | other_untap | contribution_power | ignore_landwalk | optional_exert | equip_timing | activation_haste | forbid_regeneration | no_prevention | untap_limit | no_get | no_put_group | reveal_zone | player_loss | cast_limit | optional_untap | shield_player | player_limit | limited_cast | zone_permit ~ trailing_gate? | top_visibility }
 optional_untap = { "you may choose not to untap ~ during your untap step" }
 shield_player = { "you have " ~ ("hexproof" | "shroud") }
 player_limit = { ("players" | "each player" | "your opponents" | "each opponent" | "you") ~ " can't " ~ ("play lands" | "gain life" | "lose life" | "draw cards" | "draw more than " ~ number ~ " card" ~ "s"? ~ " each turn") }

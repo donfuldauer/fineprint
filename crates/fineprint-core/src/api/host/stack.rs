@@ -1243,6 +1243,30 @@ impl World {
                     }
                     self.check_action()?;
                 }
+                // CR 115.7b. "Change a target of … to this creature."
+                Instruction::ChangeTargets {
+                    choice,
+                    to: Some(to),
+                    ..
+                } => {
+                    let new = interp::select_objects(self, ctx, to).map_err(broken)?.items;
+                    let &[new] = new.as_slice() else {
+                        continue;
+                    };
+                    let chooser = match choice {
+                        None => Some(ctx.controller),
+                        Some(choice) => interp::resolve_players(self, ctx, &choice.chooser)
+                            .map_err(broken)?
+                            .items
+                            .first()
+                            .copied(),
+                    };
+                    if let Some(chooser) = chooser {
+                        let target = ChoiceTarget::Object(new);
+                        crate::casting::change_target_to(self, choices, id, chooser, target)?;
+                        self.check_action()?;
+                    }
+                }
                 Instruction::ChangeTargets { choice, .. } => {
                     let (chooser, mode) = if let Some(choice) = choice {
                         let players =

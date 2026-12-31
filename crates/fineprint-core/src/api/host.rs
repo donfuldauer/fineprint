@@ -1657,7 +1657,13 @@ impl TurnHost for World {
         self.play.discarded.clear();
         self.play.died.clear();
         self.play.sacrificed.clear();
-        self.play.entered.clear();
+        self.play.entered_last = std::mem::take(&mut self.play.entered);
+        if !self.play.entered_last.is_empty()
+            && !(self.uses_turn_fact("PERMANENTS_ENTERED_THIS_TURN")
+                && self.uses_turn_fact("LAST_TURN"))
+        {
+            self.play.entered_last.clear();
+        }
         self.play.used_turn.clear();
         self.play.kind_uses.clear();
         self.play.attacked.clear();
@@ -1846,19 +1852,12 @@ impl TurnHost for World {
         crate::effects::EffectHost::emit(self, choices, EventBatch::from_events(events)).map(|_| ())
     }
 
+    fn skip_upkeep_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
+        self.skips_step(active, "UPKEEP")
+    }
+
     fn skip_draw_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
-        let rules = self.live_rules()?;
-        // CR 805.8. The team skips the step if any member does.
-        Ok(crate::format::paired::members(&self.game, active).any(|p| {
-            rules
-                .applying(fineprint_dsl::ability::RuleKind::Skip, p)
-                .any(|e| {
-                    e.modification
-                        .params
-                        .get("step")
-                        .is_some_and(|v| v == "DRAW")
-                })
-        }))
+        self.skips_step(active, "DRAW")
     }
 
     fn first_turn_draw_rule(&self) -> FirstTurnDrawRule {
@@ -2282,6 +2281,8 @@ mod feat_26_tests;
 mod feat_27_tests;
 #[cfg(test)]
 mod feat_2_tests;
+#[cfg(test)]
+mod feat_37_tests;
 #[cfg(test)]
 mod feat_3_tests;
 #[cfg(test)]

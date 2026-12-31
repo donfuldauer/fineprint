@@ -817,7 +817,28 @@ impl World {
             | Remember { .. } => {
                 effects::execute_flow_instruction(self, choices, ctx, i)?;
             }
-            Goad { objects } => {
+            // CR 701.15. The designations go, whoever gave them.
+            Goad {
+                objects,
+                ends: true,
+            } => {
+                let ids = interp::select_objects(self, ctx, objects)
+                    .map_err(broken)?
+                    .items;
+                let players = self.game.turn_order().to_vec();
+                for id in ids {
+                    if self.permanents.get(id).is_none() {
+                        continue;
+                    }
+                    let names = players.iter().map(|p| format!("goadedBy:{}", p.get()));
+                    for key in names.chain(["goadedBy".to_owned()]) {
+                        self.permanents
+                            .clear_designation(id, &key)
+                            .map_err(|e| failure(format!("goad: {e:?}")))?;
+                    }
+                }
+            }
+            Goad { objects, .. } => {
                 // CR 701.15: each goader is independent and repetition is redundant.
                 for id in interp::select_objects(self, ctx, objects)
                     .map_err(broken)?

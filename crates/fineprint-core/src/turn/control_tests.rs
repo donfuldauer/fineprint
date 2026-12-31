@@ -481,6 +481,20 @@ fn req_turn_003_cr_614_10_skips_apply_only_to_the_active_players_turn() {
 }
 
 #[test]
+fn req_turn_003_cr_614_10_every_phase_of_the_next_turn_is_skipped() {
+    // REQ-TURN-003, CR 614.10: every combat phase of one turn, and none of the turn after it.
+    let order = seats(1);
+    let mut s = TurnScheduler::new(p(1));
+    s.add_whole_turn_skip(p(1), Phase::Combat);
+    take(&mut s, &order);
+    advance_to(&mut s, PlanItem::BeginPhase(Phase::PrecombatMain));
+    s.add_extra_phase(Phase::PrecombatMain, Phase::Combat, None);
+    assert!(!drain(&mut s).contains(&PlanItem::BeginPhase(Phase::Combat)));
+    take(&mut s, &order);
+    assert!(drain(&mut s).contains(&PlanItem::BeginPhase(Phase::Combat)));
+}
+
+#[test]
 fn req_turn_003_cr_614_10_main_phase_skips_match_their_label() {
     // REQ-TURN-003, CR 614.10, CR 505.1a: skipping the precombat main phase leaves the
     // postcombat main phase a postcombat main phase (docs/DECISIONS.md "#50 FP-048 — Turn

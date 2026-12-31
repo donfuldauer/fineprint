@@ -1557,6 +1557,10 @@ pub fn eval_value(
                     | "controller.venuesVisitedThisTurn"
                     | "turn.controllerCombat"
                     | "turn.attackers"
+                    | "combat.attackers"
+                    | "controller.dungeonsCompleted"
+                    | "controller.unlockedDoors"
+                    | "controller.lifeGainedThisGame"
                     | "controller.declaredAttackers"
                     | "controller.attackedOpponents"
                     | "combat.attackedPower"
@@ -2413,10 +2417,19 @@ fn eval_history(
                 )
             }))
         }
-        HistoryAST::PermanentsEnteredThisTurn { condition, per } => {
+        HistoryAST::PermanentsEnteredThisTurn {
+            condition,
+            per,
+            turns,
+        } => {
             let mut players = BTreeMap::new();
             let mut count = 0_i64;
-            for view in env.permanents_entered_this_turn() {
+            let entered = if turns.is_some() {
+                env.permanents_entered_last_turn()
+            } else {
+                env.permanents_entered_this_turn()
+            };
+            for view in entered {
                 if let Some(pred) = condition
                     && !eval_predicate_object(env, ctx, pred, view)?
                 {

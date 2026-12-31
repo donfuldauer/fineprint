@@ -865,12 +865,14 @@ pub enum Instruction {
         /// values.
         grants: Option<Vec<crate::ability::AbilityAST>>,
     },
-    /// `CHANGE_TARGETS{objects, choice?}`.
+    /// `CHANGE_TARGETS{objects, choice?, to?}`.
     ChangeTargets {
         /// Whose targets change.
         objects: ObjectSelectorAST,
         /// The decision.
         choice: Option<ChoiceSpec>,
+        /// One target changes to this object, if that is legal (CR 115.7b).
+        to: Option<ObjectSelectorAST>,
     },
     /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?, caster?}`.
     CastFrom {
@@ -965,10 +967,12 @@ pub enum Instruction {
         /// The other side.
         second: ObjectSelectorAST,
     },
-    /// `GOAD{objects}`.
+    /// `GOAD{objects, ends?}`.
     Goad {
         /// What is goaded.
         objects: ObjectSelectorAST,
+        /// The objects are no longer goaded instead (JSON `ends`, only `true`).
+        ends: bool,
     },
     /// `SET_DESIGNATION{kind, value, to?}` (monarch, initiative, day/night, …).
     SetDesignation {

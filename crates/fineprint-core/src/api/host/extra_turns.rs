@@ -35,8 +35,14 @@ impl ExtraTurns {
     }
 }
 
-/// REQ-ING-008. What keeps a `SKIP` rule about turns from being carried out.
+/// REQ-ING-008. What keeps a `SKIP` rule about turns or steps from being carried out.
 pub(super) fn skipped_turn_fault(rule: &RuleModification) -> Option<String> {
+    if rule.kind == RuleKind::Skip
+        && let Some(step) = rule.params.get("step")
+    {
+        let known = step == "DRAW" || step == "UPKEEP";
+        return (!known).then(|| "SKIP: the step is DRAW or UPKEEP".into());
+    }
     let turn = rule
         .params
         .get(TURN)
@@ -54,6 +60,21 @@ impl World {
                 .applying(RuleKind::Skip, player)
                 .any(|e| e.modification.params.get(TURN).is_some_and(|t| t == EXTRA))
         })
+    }
+
+    /// CR 614.10. Whether an effect makes `active` skip each `step`. CR 805.8: the team skips it if
+    /// any member does.
+    pub(in crate::api) fn skips_step(
+        &self,
+        active: PlayerId,
+        step: &str,
+    ) -> Result<bool, Interrupt> {
+        let rules = self.live_rules()?;
+        Ok(crate::format::paired::members(&self.game, active).any(|p| {
+            rules
+                .applying(RuleKind::Skip, p)
+                .any(|e| e.modification.params.get("step").is_some_and(|v| v == step))
+        }))
     }
 
     /// Notes whether the turn that is about to begin is an extra turn.

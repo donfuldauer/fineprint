@@ -121,6 +121,32 @@ pub(super) fn names_affected(raw: &serde_json::Value) -> bool {
     }
 }
 
+/// Whether `raw` has a reference to `AFFECTED` anywhere.
+fn asks_affected(raw: &serde_json::Value) -> bool {
+    match raw {
+        serde_json::Value::Object(map) => {
+            map.get("ref").is_some_and(|r| r == "AFFECTED") || map.values().any(asks_affected)
+        }
+        serde_json::Value::Array(all) => all.iter().any(asks_affected),
+        _ => false,
+    }
+}
+
+/// Makes each reference to `AFFECTED` in `raw` one to the variable `$affected`.
+fn bind_affected(raw: &mut serde_json::Value) {
+    match raw {
+        serde_json::Value::Object(map) => {
+            if map.get("ref").is_some_and(|r| r == "AFFECTED") {
+                map.insert("ref".into(), "BOUND".into());
+                map.insert("var".into(), "$affected".into());
+            }
+            map.values_mut().for_each(bind_affected);
+        }
+        serde_json::Value::Array(all) => all.iter_mut().for_each(bind_affected),
+        _ => (),
+    }
+}
+
 impl PostLayerEnvironment for World {
     fn players(&self) -> Vec<PlayerId> {
         self.game.turn_order().to_vec()
@@ -155,7 +181,10 @@ impl World {
                     AttackTarget::Permanent(_) => None,
                 }));
         }
-        if self.uses_turn_fact("attackedThisCombat") {
+        if ["attackedThisCombat", "combat.attackers"]
+            .iter()
+            .any(|key| self.uses_turn_fact(key))
+        {
             self.play
                 .combat_declarations
                 .entry("attackedThisCombat".into())
@@ -210,6 +239,9 @@ impl World {
                 .filter(|&id| {
                     let view = self.object(id).or_else(|| self.lki(id));
                     view.is_some_and(|v| {
+                        if name == "token" {
+                            return v.is_token;
+                        }
                         let types = &v.characteristics.subtypes;
                         types.iter().any(|t| t.eq_ignore_ascii_case(name))
                     })
@@ -220,6 +252,7 @@ impl World {
         let count=match key{
             "turn.attackers"|"controller.declaredAttackers"=>history.iter().filter(|(_,p,_)|key=="turn.attackers" || *p==player).map(|(id,_,_)|id).collect::<BTreeSet<_>>().len(),
             "controller.attackedOpponents"=>history.iter().filter(|(_,p,_)|*p==player).filter_map(|(_,_,other)|*other).collect::<BTreeSet<_>>().len(),
+            "combat.attackers"=>self.play.combat_declarations.get("attackedThisCombat").map_or(0,BTreeSet::len),
             "combat.attackedPower"=>return self.play.combat_power.get(&player).copied().unwrap_or(Some(0)),
             "controller.attackedBy"=>self.permanents.ids().into_iter().filter(|&id|self.permanents.get(id).is_some_and(|p| matches!(p.combat().attack,Attacking::Attacking(Some(AttackTarget::Player(defender))) if defender==player))).count(),
             _=>return None,
@@ -705,6 +738,8 @@ impl World {
                     // block when constructing the rules for this declaration.
                     if matches!(m.kind, RuleKind::AttackCost | RuleKind::BlockCost)
                         && m.cost.is_none()
+                        // A price about each attacker is worked out for each of them.
+                        && !m.params.get("genericAmount").is_some_and(asks_affected)
                         && let Some(raw) = m.params.remove("genericAmount")
                     {
                         let expr = serde_json::from_value(raw)
@@ -723,7 +758,7 @@ impl World {
                         m.cost = Some(vec![CostAST::PayMana { mana }]);
                     }
                     // CR 402.2. The number is worked out again whenever the rules are read.
-                    if m.kind == RuleKind::MaxHandSize
+                    if matches!(m.kind, RuleKind::MaxHandSize | RuleKind::BlockCapacity)
                         && self
                             .fix_hand_size(&self.linked_context(controller, id), &mut m)
                             .is_err()
@@ -2852,6 +2887,13 @@ impl Combat {
         self.first.is_some()
     }
 
+    /// Uses `rules` for the declarations of a test, with `defender` as the defending player.
+    #[cfg(test)]
+    pub(super) fn prepare(&mut self, rules: RuleSet, defender: PlayerId) {
+        self.rules = rules;
+        self.defender = Some(defender);
+    }
+
     /// Sets or clears the damage steps marker for a test (CR 510.4).
     #[cfg(test)]
     pub(super) fn set_damage_begun(&mut self, begun: bool) {
@@ -3000,6 +3042,24 @@ impl AttackHost for World {
 
     fn attacker_alongside(&self, entry: &RuleEntry, creature: ObjectId) -> bool {
         self.combat_selects(entry, "alongside", creature)
+    }
+
+    fn attacker_sets_off(&self, entry: &RuleEntry, creature: ObjectId) -> bool {
+        self.combat_selects(entry, combat::attack::IF_ATTACKING, creature)
+    }
+
+    fn attacker_price(&self, entry: &RuleEntry, creature: ObjectId) -> Option<CostAST> {
+        let mut raw = entry.modification.params.get("genericAmount")?.clone();
+        bind_affected(&mut raw);
+        let amount = serde_json::from_value(raw).ok()?;
+        let mut ctx = Self::rule_context(entry);
+        ctx.bindings.insert(
+            "$affected".into(),
+            vec![crate::interp::Referent::Object(creature)],
+        );
+        let n = crate::interp::eval_value(self, &ctx, &amount).ok()?;
+        let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{n}}}")).ok()?;
+        (n > 0).then_some(CostAST::PayMana { mana })
     }
 
     fn target_matches(&self, entry: &RuleEntry, creature: ObjectId, target: AttackTarget) -> bool {
@@ -3349,6 +3409,21 @@ impl BlockHost for World {
     }
     fn blocker_alongside(&self, entry: &RuleEntry, blocker: ObjectId) -> bool {
         self.combat_selects(entry, "alongside", blocker)
+    }
+    fn blocking_already(&self, entry: &RuleEntry) -> u64 {
+        let mine: BTreeSet<ObjectId> = self
+            .combat_creatures(BlockHost::defending_player(self))
+            .map(|(id, _)| id)
+            .collect();
+        let all = entry.modification.params.get("blockers").is_none();
+        let ids = self.permanents.ids().into_iter().filter(|&id| {
+            let blocks = self
+                .permanents
+                .get(id)
+                .is_some_and(|p| !p.combat().blocking.is_empty());
+            blocks && !mine.contains(&id) && (all || self.combat_selects(entry, "blockers", id))
+        });
+        ids.count() as u64
     }
     fn blocker_matches(&self, entry: &RuleEntry, blocker: ObjectId) -> bool {
         self.combat_selects(entry, "blockers", blocker)

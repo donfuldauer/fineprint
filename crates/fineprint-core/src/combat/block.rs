@@ -33,7 +33,8 @@
 //!   can't be declared if it would be the only declared blocker" (a group restriction, CR 506.5);
 //!   `"attackers"` is ignored in this form. `"minOthers"`, `"alongside"` (asked with
 //!   [`BlockHost::blocker_alongside`]) and `"onlyAlone"` as for `ATTACK_RESTRICTION`. A `"notAlone"` that is not `true` makes the whole
-//!   entry ignored.
+//!   entry ignored. `"maxBlockers": n`: no more than `n` of the selected blockers can block in
+//!   the combat, those of every defending player together.
 //! - `EVASION` (an attacking creature's restriction, CR 509.1b; cumulative): `"attackers"`
 //!   selects the attacking creatures it restricts. `"blockedOnlyBy"`: a (blocker, attacker) pair
 //!   with the attacker selected is allowed only if the selector selects it, read in the context
@@ -47,7 +48,8 @@
 //!   absent). Duplicate entries count separately. A bare `"attackers"` selector preserves the
 //!   each-blocker interpretation of FP-066. With `"perAttacker": true` and `"attackers"` but
 //!   no `"blockers"`, one requirement per selected attacker is obeyed when at least one eligible
-//!   blocker blocks it; with `"blockers"` too, when at least one of those does. Malformed per-attacker entries are ignored.
+//!   blocker blocks it; with `"blockers"` too, when at least one of those does. `"minBlockers"` and
+//!   `"maxBlockers"` beside it: obeyed when the number of those that block it is in the range. Malformed per-attacker entries are ignored.
 //! - `BLOCK_COST`: the cost list is [`RuleModification::cost`](fineprint_dsl::ability::RuleModification)
 //!   (an entry without a non-empty cost list has no effect). `"per": "EACH_BLOCK"` charges it
 //!   once per declared (blocker, attacker) pair with both selected; `"EACH_BLOCKER"` (the
@@ -202,6 +204,12 @@ pub trait BlockHost {
     fn blocker_alongside(&self, _entry: &RuleEntry, _blocker: ObjectId) -> bool {
         false
     }
+
+    /// How many creatures of other defending players that the entry's `"blockers"` selector
+    /// selects (all if absent) are blocking already.
+    fn blocking_already(&self, _entry: &RuleEntry) -> u64 {
+        0
+    }
 }
 
 /// A proposed block declaration: each blocker with the attackers it blocks (SRS 5.2 step 1).
@@ -317,13 +325,20 @@ pub enum BlockOutcome {
 enum Restriction<'h> {
     /// "The selected blockers can't block the selected attackers" (CR 509.1b).
     Pair(&'h RuleEntry),
-    /// What a selected blocker needs of the other blockers (CR 506.5, 509.1b).
+    /// What a selected blocker needs of the other blockers, or the most selected blockers of the
+    /// combat (CR 506.5, 509.1b).
     Alone(&'h RuleEntry, Company),
 }
 
 impl<'h> Restriction<'h> {
     /// Parses `entry`; `None` when it is malformed (ignored, R12).
-    fn parse(entry: &'h RuleEntry) -> Option<Restriction<'h>> {
+    fn parse(host: &dyn BlockHost, entry: &'h RuleEntry) -> Option<Restriction<'h>> {
+        if let Some(most) = optional_u64(entry, MAX_BLOCKERS)? {
+            // The blockers that other defending players have declared count too (CR 802.4).
+            let left = most.saturating_sub(host.blocking_already(entry));
+            let left = u32::try_from(left).unwrap_or(u32::MAX);
+            return Some(Restriction::Alone(entry, Company::AtMost(left)));
+        }
         Some(match Company::parse(&entry.modification.params)? {
             None => Restriction::Pair(entry),
             Some(company) => Restriction::Alone(entry, company),
@@ -407,6 +422,20 @@ impl<'h> Capacity<'h> {
     }
 }
 
+/// The least and the greatest number of blockers with which a requirement is obeyed.
+type Range = (u64, Option<u64>);
+
+/// The range of a `"perAttacker"` requirement; `None` when it is malformed or empty.
+fn blocker_range(entry: &RuleEntry) -> Option<Range> {
+    let least = optional_u64(entry, MIN_BLOCKERS)?.unwrap_or(1);
+    let most = optional_u64(entry, MAX_BLOCKERS)?;
+    (least > 0 && most.is_none_or(|most| most >= least)).then_some((least, most))
+}
+
+fn in_range((least, most): Range, n: u64) -> bool {
+    n >= least && most.is_none_or(|most| n <= most)
+}
+
 /// Everything the solver reads from the host, gathered once.
 struct Model<'h> {
     host: &'h dyn BlockHost,
@@ -426,9 +455,9 @@ struct Model<'h> {
     requirements: Vec<&'h RuleEntry>,
     /// The number of requirements satisfied by blocking each attacker at least once.
     per_attacker: BTreeMap<ObjectId, u64>,
-    /// The requirements that name the blockers too: obeyed once by each attacker that at least
-    /// one of those creatures blocks.
-    by_quality: Vec<(ObjectId, &'h RuleEntry)>,
+    /// The requirements that name or count the blockers too: obeyed once by each attacker that
+    /// enough of those creatures block.
+    by_quality: Vec<(ObjectId, &'h RuleEntry, Range)>,
     /// The applying block costs with a cost list, in application order.
     costs: Vec<(&'h RuleEntry, Per)>,
     /// The applying well-formed capacity entries.
@@ -497,7 +526,7 @@ impl<'h> Model<'h> {
 
         let restrictions: Vec<Restriction<'h>> = rules
             .applying(RuleKind::BlockRestriction, defender)
-            .filter_map(Restriction::parse)
+            .filter_map(|e| Restriction::parse(host, e))
             .collect();
         // CR 509.1b, 609.4, 702.14. A permission to ignore one
         // landwalk leaves the keyword itself and other evasions intact.
@@ -553,12 +582,18 @@ impl<'h> Model<'h> {
             match params.get("perAttacker") {
                 None => requirements.push(entry),
                 Some(Value::Bool(true))
-                    if params.contains_key(ATTACKERS) && params.contains_key(BLOCKERS) =>
+                    if params.contains_key(ATTACKERS)
+                        && [BLOCKERS, MIN_BLOCKERS, MAX_BLOCKERS]
+                            .iter()
+                            .any(|key| params.contains_key(*key)) =>
                 {
+                    let Some(range) = blocker_range(entry) else {
+                        continue;
+                    };
                     let picked = attackers
                         .iter()
                         .filter(|&&id| selects_attacker(host, entry, id));
-                    by_quality.extend(picked.map(|&id| (id, entry)));
+                    by_quality.extend(picked.map(|&id| (id, entry, range)));
                 }
                 Some(Value::Bool(true)) if params.contains_key(ATTACKERS) => {
                     for &id in &attackers {
@@ -682,14 +717,13 @@ impl<'h> Model<'h> {
                 .any(|(b, set)| self.eligible.contains(&b) && set.contains(id))
                 .then_some(score)
         });
-        let by_quality = self.by_quality.iter().filter_map(|(id, entry)| {
-            declared(declaration)
-                .any(|(b, set)| {
-                    self.eligible.contains(&b)
-                        && set.contains(id)
-                        && selects_blocker(self.host, entry, b)
-                })
-                .then_some(1)
+        let by_quality = self.by_quality.iter().filter_map(|(id, entry, range)| {
+            let blocking = declared(declaration).filter(|(b, set)| {
+                self.eligible.contains(b)
+                    && set.contains(id)
+                    && selects_blocker(self.host, entry, *b)
+            });
+            in_range(*range, len64(blocking.count())).then_some(1)
         });
         declared(declaration)
             .map(|(b, set)| self.score(b, set))
@@ -867,7 +901,7 @@ fn solve_max(model: &Model<'_>) -> u64 {
         // A bound that no number of eligible blockers can reach never binds.
         let hi = hi.filter(|&h| h < blocker_count);
         let bonus = model.per_attacker.get(&a).copied().unwrap_or(0);
-        let named = model.by_quality.iter().any(|&(id, _)| id == a);
+        let named = model.by_quality.iter().any(|&(id, _, _)| id == a);
         if lo >= 2 || hi.is_some() || bonus != 0 || named {
             let cap = hi
                 .map_or(lo, |h| h.max(lo))
@@ -875,16 +909,18 @@ fn solve_max(model: &Model<'_>) -> u64 {
                 .min(blocker_count.saturating_add(1));
             constrained.insert(a, bounds.len());
             bounds.push((lo, hi, cap));
-            bonuses.push(bonus);
+            bonuses.push((bonus, (1, None)));
         }
     }
-    // Each requirement that names blockers has a place of its own, reached at most once.
+    // Each requirement that names or counts blockers has a place of its own.
     let mut qualities: Vec<(usize, usize, &RuleEntry)> = Vec::new();
-    for &(a, entry) in &model.by_quality {
+    for &(a, entry, range) in &model.by_quality {
         if let Some(&attacker) = constrained.get(&a) {
             qualities.push((attacker, bounds.len(), entry));
-            bounds.push((0, None, 1));
-            bonuses.push(1);
+            // One more than the range needs is enough to tell whether a number is in it.
+            let cap = range.1.map_or(range.0, |most| most.saturating_add(1));
+            bounds.push((0, None, cap.min(blocker_count.saturating_add(1))));
+            bonuses.push((1, range));
         }
     }
     let mut states: BTreeMap<(Vec<u64>, Alone), u64> = BTreeMap::new();
@@ -917,7 +953,7 @@ fn solve_max(model: &Model<'_>) -> u64 {
                 }
                 for &(attacker, place) in &fulfils {
                     if set.contains(&attacker) {
-                        c[place] = 1;
+                        c[place] = c[place].saturating_add(1).min(bounds[place].2);
                     }
                 }
                 let mut al = alone.clone();
@@ -954,7 +990,7 @@ fn solve_max(model: &Model<'_>) -> u64 {
             counts
                 .iter()
                 .zip(&bonuses)
-                .filter_map(|(&blocked, &score)| (blocked > 0).then_some(score))
+                .filter_map(|(&blocked, &(score, range))| in_range(range, blocked).then_some(score))
                 .fold(v, u64::saturating_add)
         })
         .max()
