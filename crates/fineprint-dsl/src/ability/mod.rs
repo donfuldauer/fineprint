@@ -398,10 +398,15 @@ fn check_activated_modes(set: Option<&ModeSetAST>) -> JResult<()> {
     check_unrepeated_modes(set)
 }
 
-fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
-    if set.is_some_and(|m| m.once_per.is_some()) {
-        return Err("oncePer requires a triggered ability".into());
+/// An activated ability remembers its modes for a turn or for good, not from combat to combat.
+fn check_mode_memory(set: Option<&ModeSetAST>) -> JResult<()> {
+    if set.is_some_and(|m| m.once_per == Some(ModePeriod::LastCombat)) {
+        return Err("oncePer LAST_COMBAT requires a triggered ability".into());
     }
+    Ok(())
+}
+
+fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
     if set.is_some_and(|m| m.random.is_some()) {
         return Err("random modes require a triggered ability".into());
     }
@@ -467,6 +472,7 @@ impl ActivatedAbilityAST {
             targets: opt_targets(o)?,
             modes: {
                 let set = ordinary_modes(o)?;
+                check_mode_memory(set.as_ref())?;
                 check_activated_modes(set.as_ref())?;
                 set
             },
@@ -771,6 +777,7 @@ impl Members for ActivatedAbilityAST {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         ser_check(self.check())?;
         ser_check(check_ordinary_modes(self.modes.as_ref()))?;
+        ser_check(check_mode_memory(self.modes.as_ref()))?;
         ser_check(check_activated_modes(self.modes.as_ref()))?;
         put_head(m, "ACTIVATED", &self.base)?;
         m.serialize_entry("cost", &self.cost)?;

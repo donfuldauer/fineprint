@@ -2408,8 +2408,9 @@ impl World {
                 self.mark_cycled(e);
                 self.note_who_tapped(e);
                 self.first_tap(e);
-                // CR 701.6a. Whose spell or ability countered the spell.
-                if e.kinds.contains(&EventKind::Countered)
+                // CR 701.6a, 701.8a. Whose spell or ability countered the spell, or destroyed the
+                // permanent. Lethal damage is the work of no spell or ability.
+                if (e.kinds.contains(&EventKind::Countered) || self.destroyed_by_effect(e))
                     && let Some(ctx) = &self.play.hooks.current
                 {
                     e.fields

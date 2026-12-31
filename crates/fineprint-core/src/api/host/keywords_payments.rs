@@ -147,13 +147,7 @@ impl World {
                 match params.get("action").and_then(|s| s.as_str()) {
                     Some("FORBID") => continue 'candidate,
                     Some("ADD_POWER") => {
-                        if let Some(n) = params
-                            .get("amount")
-                            .and_then(|v| v.as_u64())
-                            .and_then(|n| u32::try_from(n).ok())
-                        {
-                            bonus = bonus.saturating_add(i64::from(n));
-                        }
+                        bonus = bonus.saturating_add(self.added_power(rule));
                     }
                     Some("SUBSTITUTE")
                         if params

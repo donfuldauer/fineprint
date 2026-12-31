@@ -4527,6 +4527,15 @@ impl World {
                                     Some(Field::Name(key)) if chosen.contains_key(key) => {
                                         chosen[key]
                                     }
+                                    // CR 702.82a. N is itself the number of objects chosen.
+                                    Some(Field::Name(key))
+                                        if let Some(n) = chosen.iter().find_map(|(from, n)| {
+                                            (key.strip_suffix(".squared") == Some(from.as_str()))
+                                                .then_some(*n)
+                                        }) =>
+                                    {
+                                        n.saturating_mul(n)
+                                    }
                                     None => 1,
                                     _ => {
                                         return Err(unsupported(

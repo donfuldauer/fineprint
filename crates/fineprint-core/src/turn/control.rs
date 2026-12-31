@@ -797,6 +797,17 @@ impl TurnScheduler {
         }
     }
 
+    /// CR 614.10: "`player` skips each `phase` this turn", if it is a turn of theirs.
+    pub fn add_present_turn_skip(&mut self, player: PlayerId, phase: Phase) {
+        let mine = self
+            .active
+            .is_some_and(|active| self.shares_turns(player, active));
+        let skip = (player, phase, true);
+        if mine && !self.whole_turn_skips.contains(&skip) {
+            self.whole_turn_skips.push(skip);
+        }
+    }
+
     /// An extra turn that does not occur takes with it what would happen in it.
     fn forget(&mut self, turn: Option<ExtraTurn>) {
         if let Some(id) = turn.and_then(|t| t.then) {

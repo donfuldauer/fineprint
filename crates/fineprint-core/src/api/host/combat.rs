@@ -174,7 +174,9 @@ impl World {
         if declaration.is_empty() {
             return;
         }
-        if self.uses_turn_fact("ATTACKED_THIS_STEP") {
+        if self.uses_turn_fact("ATTACKED_THIS_STEP")
+            || self.uses_turn_fact("controller.attackedThisStep")
+        {
             self.play
                 .combat
                 .attacked_this_step
@@ -197,6 +199,7 @@ impl World {
             "firstAttack",
             "turn.attackers",
             "controller.declaredAttackers",
+            "affected.declaredAttackers",
             "controller.attackedOpponents",
             "controller.attackedWith.",
             "attackedLastTurn",
@@ -288,6 +291,26 @@ impl World {
                 values.remove(&id).map(|(v, _)| (id, v))
             })
             .collect()
+    }
+
+    /// Whether an SBA_RULE measures lethal damage to `id` by its power.
+    fn lethal_by_power(&self, id: ObjectId) -> bool {
+        let rules = self.play.combat.rules.entries(RuleKind::SbaRule);
+        rules.iter().any(|e| {
+            let named = e.modification.params.get("rule");
+            named.is_some_and(|r| r == super::sba_facts::LETHAL_BY_POWER)
+                && self.combat_selects(e, "objects", id)
+        })
+    }
+
+    /// CR 101.1, 508.1f. Whether an effect says that attacking doesn't cause `id` to tap.
+    fn attacks_untapped(&self, id: ObjectId) -> bool {
+        let rules = self.play.combat.rules.entries(RuleKind::AttackAsThough);
+        rules.iter().any(|e| {
+            let params = &e.modification.params;
+            params.get("ignore").is_some_and(|v| v == "TAPPING")
+                && self.combat_selects(e, "attackers", id)
+        })
     }
 
     fn combat_creatures(
@@ -382,7 +405,9 @@ impl World {
                 for modification in
                     self.functioning_rules(ability, entry.id, entry.controller, Zone::Stack)
                 {
-                    if modification.kind != RuleKind::Prohibition {
+                    if modification.kind != RuleKind::Prohibition
+                        && !super::cost_laws::prices_targeting_itself(&modification)
+                    {
                         continue;
                     }
                     let players = match modification.params.get("players") {
@@ -983,9 +1008,12 @@ impl World {
                 let bound: Vec<_> = bound.into_iter().map(|m| (None, m)).chain(own).collect();
                 for (only, modification) in bound {
                     // CR 611.3a. Players described by a predicate, tested again on every view.
-                    let described = (modification.kind == RuleKind::Prohibition)
-                        .then(|| Self::described_players(&modification))
-                        .flatten();
+                    let described = matches!(
+                        modification.kind,
+                        RuleKind::Prohibition | RuleKind::AttackRestriction
+                    )
+                    .then(|| Self::described_players(&modification))
+                    .flatten();
                     let players = if let Some(test) = described {
                         let ctx = self.linked_context(controller, id);
                         let fits = |p: &PlayerId| {
@@ -2051,6 +2079,7 @@ impl World {
         self.play.combat_power.clear();
         self.play.combat_declarations.remove("attackedThisCombat");
         self.play.combat_declarations.remove("blockedThisCombat");
+        self.play.combat_declarations.remove("hadToAttack");
         self.play.combat = Combat::default();
     }
 
@@ -2474,6 +2503,7 @@ impl World {
         choices: &mut ChoiceContext<'_>,
         chooser: PlayerId,
         id: ObjectId,
+        only_players: bool,
     ) -> Result<(), Interrupt> {
         if !DamageHost::attackers(self).contains(&id) {
             return Ok(());
@@ -2492,7 +2522,9 @@ impl World {
         legal.extend(
             permanents
                 .into_iter()
-                .filter(|(o, p)| defenders.contains(p) && self.live_controller(*o) != own)
+                .filter(|(o, p)| {
+                    !only_players && defenders.contains(p) && self.live_controller(*o) != own
+                })
                 .map(|(o, _)| ChoiceTarget::Object(o)),
         );
         let now = self.permanents.attack_target(id).map(|t| match t {
@@ -3009,7 +3041,7 @@ impl AttackHost for World {
                             .any(|e| self.combat_selects(e, "objects", id)),
                     controlled_since_turn_began: p.controlled_continuously_since_start_of(turn),
                     has_defender: key.defender,
-                    has_vigilance: key.vigilance,
+                    has_vigilance: key.vigilance || self.attacks_untapped(id),
                 })
             })
             .collect()
@@ -3664,12 +3696,15 @@ impl DamageHost for World {
                     number
                 }
             },
-            toughness: card
-                .characteristics
-                .toughness
-                .as_ref()
-                .and_then(literal_of)
-                .unwrap_or(0),
+            // CR 120.6, 702.19b. What lethal damage is measured by.
+            toughness: if self.lethal_by_power(creature) {
+                &card.characteristics.power
+            } else {
+                &card.characteristics.toughness
+            }
+            .as_ref()
+            .and_then(literal_of)
+            .unwrap_or(0),
             marked_damage: u64::try_from(self.events.markers().damage(creature)).unwrap_or(0),
             first_strike: key.first_strike,
             double_strike: key.double_strike,

@@ -122,6 +122,13 @@ fn is_value(raw: &Value) -> bool {
     serde_json::from_value::<ValueExpressionAST>(raw.clone()).is_ok()
 }
 
+/// CR 113.6b, 601.2f. Whether `rule` of a spell changes the cost of spells that target that spell.
+pub(super) fn prices_targeting_itself(rule: &RuleModification) -> bool {
+    matches!(rule.kind, RuleKind::CostReduction | RuleKind::CostIncrease)
+        && rule.params.get("ifTargetMatches")
+            == Some(&serde_json::json!({"zones":["STACK"],"pred":"SAME_AS","ref":"SELF"}))
+}
+
 fn is_filter(raw: &Value) -> bool {
     matches!(
         serde_json::from_value(raw.clone()),

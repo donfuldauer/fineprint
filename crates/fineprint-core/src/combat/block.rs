@@ -144,6 +144,9 @@ const MIN_BLOCKERS: &str = "minBlockers";
 /// The `"blockedByAll"` param of `EVASION`: it can't be blocked unless every creature that the
 /// defending player controls blocks it, tapped ones included.
 const BLOCKED_BY_ALL: &str = "blockedByAll";
+/// The `"ignoreLandwalk"` param of `EVASION`: a land type or `ALL`, with `"blockers"` only for the
+/// selected creatures.
+const IGNORE_LANDWALK: &str = "ignoreLandwalk";
 /// The `"maxBlockers"` param of `EVASION`.
 const MAX_BLOCKERS: &str = "maxBlockers";
 /// The `"per"` param of `BLOCK_COST`.
@@ -359,6 +362,8 @@ struct Evasion<'h> {
     min: Option<u64>,
     /// `"maxBlockers"`.
     max: Option<u64>,
+    /// Whether this is a landwalk that certain blockers ignore ([`Model::walked_past`]).
+    walk: Option<&'h str>,
 }
 
 /// An optional unsigned integer param: `Some(None)` when absent, `None` when malformed.
@@ -384,6 +389,23 @@ impl<'h> Evasion<'h> {
             only_by: entry.modification.params.contains_key(BLOCKED_ONLY_BY),
             min,
             max: optional_u64(entry, MAX_BLOCKERS)?,
+            walk: entry
+                .modification
+                .params
+                .get("landwalk")
+                .and_then(Value::as_str),
+        })
+    }
+
+    /// CR 509.1b, 609.4. Whether `blocker` can block as though the landwalk weren't there, by one
+    /// of the rules `lifts`.
+    fn walked_past(&self, host: &dyn BlockHost, lifts: &[&RuleEntry], blocker: ObjectId) -> bool {
+        self.walk.is_some_and(|land| {
+            lifts.iter().any(|e| {
+                let ignored = e.modification.params.get(IGNORE_LANDWALK);
+                ignored.is_some_and(|v| v == "ALL" || v == land)
+                    && selects_blocker(host, e, blocker)
+            })
         })
     }
 }
@@ -461,6 +483,8 @@ struct Model<'h> {
     alones: Vec<(&'h RuleEntry, Company)>,
     /// The evasion entries, in application order.
     evasions: Vec<Evasion<'h>>,
+    /// The rules that let certain blockers ignore a landwalk.
+    walk_lifts: Vec<&'h RuleEntry>,
     /// The applying requirements, in application order.
     requirements: Vec<&'h RuleEntry>,
     /// The number of requirements satisfied by blocking each attacker at least once.
@@ -543,7 +567,15 @@ impl<'h> Model<'h> {
         // landwalk leaves the keyword itself and other evasions intact.
         let ignored: BTreeSet<_> = rules
             .applying(RuleKind::Evasion, defender)
-            .filter_map(|e| e.modification.params.get("ignoreLandwalk")?.as_str())
+            .filter(|e| !e.modification.params.contains_key(BLOCKERS))
+            .filter_map(|e| e.modification.params.get(IGNORE_LANDWALK)?.as_str())
+            .collect();
+        let walk_lifts: Vec<&'h RuleEntry> = rules
+            .applying(RuleKind::Evasion, defender)
+            .filter(|e| {
+                let params = &e.modification.params;
+                params.contains_key(BLOCKERS) && params.contains_key(IGNORE_LANDWALK)
+            })
             .collect();
         // REQ-DSL-013. `players` names the defending players that evasion binds.
         let evasions: Vec<Evasion<'h>> = rules
@@ -643,6 +675,7 @@ impl<'h> Model<'h> {
             pairs,
             alones,
             evasions,
+            walk_lifts,
             requirements,
             per_attacker,
             by_quality,
@@ -687,6 +720,7 @@ impl<'h> Model<'h> {
                 v.only_by
                     && selects_attacker(host, v.entry, attacker)
                     && !host.pair_matches(v.entry, blocker, attacker)
+                    && !v.walked_past(host, &self.walk_lifts, blocker)
             })
             .map(|v| v.entry.id)
     }
@@ -769,7 +803,9 @@ impl<'h> Model<'h> {
             Check::Evasion(v) => {
                 let pair_broken = v.only_by
                     && blocks.iter().any(|&(b, a)| {
-                        selects_attacker(host, v.entry, a) && !host.pair_matches(v.entry, b, a)
+                        selects_attacker(host, v.entry, a)
+                            && !host.pair_matches(v.entry, b, a)
+                            && !v.walked_past(host, &self.walk_lifts, b)
                     });
                 // CR 702.111b and the like: bounds on the number of blockers.
                 let count_broken = (v.min.is_some() || v.max.is_some())

@@ -74,6 +74,32 @@ impl World {
             self.asks_for(&["ATTACKED_THIS_TURN"]),
             self.asks_for(&["controller.attackedWithLeader"]),
         );
+        if self.asks_for(&["attackedBattleThisTurn"]) {
+            let of_battles = declaration.iter().filter(|(_, target)| {
+                matches!(target, AttackTarget::Permanent(o)
+                    if self.sba_env.battle_protector(*o).is_some())
+            });
+            let of_battles: Vec<_> = of_battles.map(|(id, _)| *id).collect();
+            self.play.chronicle.attacked_battle.extend(of_battles);
+        }
+        if self.asks_for(&["source.attacksThisGame"]) {
+            for &id in declaration.keys() {
+                let n = self.play.chronicle.attacks_ever.entry(id).or_default();
+                *n = n.saturating_add(1);
+            }
+        }
+        if self.asks_for(&["hadToAttack"]) {
+            let forced: Vec<_> = declaration
+                .keys()
+                .copied()
+                .filter(|&id| self.had_to_attack(id))
+                .collect();
+            let marks = &mut self.play.combat_declarations;
+            marks
+                .entry("hadToAttack".into())
+                .or_default()
+                .extend(forced);
+        }
         if !defenders && !led {
             return;
         }
@@ -101,6 +127,49 @@ impl World {
                     .insert((id, by, (p, indirect)));
             }
         }
+    }
+
+    /// CR 508.1d, 701.15b. Whether a requirement asks the creature to attack.
+    fn had_to_attack(&self, id: ObjectId) -> bool {
+        !crate::combat::AttackHost::goaded_by(self, id).is_empty()
+            || self
+                .play
+                .combat
+                .rules
+                .entries(RuleKind::AttackRequirement)
+                .iter()
+                .any(|r| {
+                    let params = &r.modification.params;
+                    params.contains_key("attackers")
+                        && !params.contains_key("ifAttacking")
+                        && self.combat_selects(r, "attackers", id)
+                })
+    }
+
+    /// CR 701.8a. Whether `event` is a destruction by a spell or ability, and a card asks whose.
+    pub(super) fn destroyed_by_effect(&self, event: &TriggerEvent) -> bool {
+        event.kinds.contains(&EventKind::Destroyed)
+            && self.asks_for(&["byPlayer"])
+            && event.subject_pre.is_some_and(|id| {
+                let mut records = self.events.log().batches().iter().rev();
+                let moved = records.next().into_iter().flat_map(|batch| &batch.events);
+                !moved.into_iter().any(|record| {
+                    matches!(record.instance.event(), crate::events::GameEvent::ZoneChange {
+                        object, cause: crate::events::ZoneChangeCause::StateBasedDestroy, ..
+                    } if *object == id)
+                })
+            })
+    }
+
+    /// CR 502.3. The permanents that are untapped as the turn starts.
+    pub(super) fn record_untapped_start(&mut self) {
+        if !self.asks_for(&["startedTurnUntapped"]) {
+            return;
+        }
+        let mut untapped = self.permanents.ids();
+        untapped.retain(|id| self.permanents.get(*id).is_some_and(|p| !p.status().tapped));
+        let marks = &mut self.play.combat_declarations;
+        marks.insert("startedTurnUntapped".into(), untapped.into_iter().collect());
     }
 
     /// Lets the helper `id` of a trial have done this turn what the card on trial may ask for.

@@ -376,6 +376,18 @@ pub(super) fn drive_native(
                 Ok(())
             })?;
         }
+        // CR 614.10. Every such phase that is still to come in this turn.
+        "native.turn.skip" if has(&["player", "phase", "allOfThisTurn"]) && follow_up.is_none() => {
+            let p = player()?;
+            let phase = serde_json::from_value(params["phase"].clone()).map_err(|_| invalid())?;
+            if params["allOfThisTurn"] != serde_json::Value::Bool(true) {
+                return Err(invalid());
+            }
+            choices.edit_turn(|plan, _| {
+                plan.add_present_turn_skip(p, phase);
+                Ok(())
+            })?;
+        }
         "native.turn.skip" => {
             let p = player()?;
             let window = if has(&["player", "phase"]) {

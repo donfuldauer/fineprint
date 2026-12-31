@@ -360,6 +360,7 @@ fn supported(p: &PredicateAST) -> bool {
                 | "ENCHANTED"
                 | "MODIFIED"
                 | "attackedLastTurn"
+                | "attackedBattleThisTurn"
                 | "dealtDamage"
                 | "dealtCombatDamage"
         ),
@@ -1487,6 +1488,7 @@ fn expression(
                     | "opponent.totalPoison"
                     | "controller.basicLandTypes"
                     | "source.auras"
+                    | "source.attacksThisGame"
                     | "source.equipment"
                     | "source.modified"
                     | "attachment.modified"
@@ -2856,7 +2858,11 @@ fn gate_selector(sel: &ObjectSelectorAST) -> bool {
             PredicateAST::HasDesignation { kind }
                 if matches!(
                     kind.as_str(),
-                    "attackedThisTurn" | "attackedLastTurn" | "dealtDamage" | "dealtCombatDamage"
+                    "attackedThisTurn"
+                        | "attackedLastTurn"
+                        | "attackedBattleThisTurn"
+                        | "dealtDamage"
+                        | "dealtCombatDamage"
                 ) =>
             {
                 true
@@ -4436,10 +4442,13 @@ fn group_parts<'a>(
             if !shape
                 || rule.cost.is_some()
                 || rule.fallback_cost.is_some()
-                || !params
-                    .get("amount")
-                    .and_then(|n| n.as_u64())
-                    .is_some_and(|n| n > 0 && u32::try_from(n).is_ok())
+                || !params.get("amount").is_some_and(|raw| match raw.as_u64() {
+                    Some(n) => n > 0 && u32::try_from(n).is_ok(),
+                    None => {
+                        raw.is_object()
+                            && serde_json::from_value::<ValueExpressionAST>(raw.clone()).is_ok()
+                    }
+                })
                 || !params
                     .get("players")
                     .is_some_and(|s| serde_json::from_value::<PlayerSelectorAST>(s.clone()).is_ok())

@@ -336,6 +336,24 @@ fn turn_records<'a>(
         .flat_map(|batch| batch.events.iter().rev()))
 }
 
+// CR 506.1. Whether a combat phase is going on and the object came to its zone since it began.
+fn moved_this_combat(env: &dyn InterpEnv, id: ObjectId) -> Result<bool, InterpError> {
+    use crate::events::{GameEvent, Outcome, Phase};
+    let mut arrived = false;
+    for record in turn_records(env, "turn.moves")? {
+        if let Outcome::ZoneChange(m) = record.outcome
+            && m.new == id
+            && m.old != m.new
+        {
+            arrived = true;
+        }
+        if let GameEvent::PhaseBegins { phase } = record.instance.event() {
+            return Ok(arrived && *phase == Phase::Combat);
+        }
+    }
+    Ok(false)
+}
+
 // CR 400.7. The object is new in its zone, so exactly one move names it.
 fn put_this_turn(
     env: &dyn InterpEnv,
@@ -818,8 +836,12 @@ fn eval_pred(
             from,
             not_from,
             cause,
+            this_combat,
         } => match subject {
-            Subject::Object(s) => put_this_turn(env, s.id, *from, *not_from, *cause)?,
+            Subject::Object(s) => {
+                put_this_turn(env, s.id, *from, *not_from, *cause)?
+                    && (!this_combat || moved_this_combat(env, s.id)?)
+            }
             Subject::Player(_) => false,
         },
         PredicateAST::BlockPairThisTurn { role, with } => match subject {
@@ -1696,6 +1718,8 @@ pub fn eval_value(
                     | "controller.declaredAttackers"
                     | "controller.attackedOpponents"
                     | "controller.attackingOpponents"
+                    | "controller.unattackedOpponents"
+                    | "controller.attackedThisStep"
                     | "combat.attackedPower"
                     | "controller.attackedBy"
                     | "controller.citysBlessing"
@@ -1743,19 +1767,35 @@ pub fn eval_value(
                 .ok_or_else(|| InterpError::UnboundVariable(key.clone()))
         }
         // CR 103.4. The starting life total of the player that a comparison tests.
-        ValueExpressionAST::Memory(key) if key == "affected.startingLife" => match ctx
-            .bindings
-            .get(super::resolve::AFFECTED_PLAYER)
-            .map(Vec::as_slice)
+        ValueExpressionAST::Memory(key)
+            if matches!(
+                key.as_str(),
+                "affected.startingLife" | "affected.declaredAttackers"
+            ) =>
         {
-            Some([Referent::Player(p)]) => env.condition_fact(*p, "controller.startingLife"),
-            _ => None,
+            match ctx
+                .bindings
+                .get(super::resolve::AFFECTED_PLAYER)
+                .map(Vec::as_slice)
+            {
+                Some([Referent::Player(p)]) => {
+                    let fact = key.replace("affected.", "controller.");
+                    env.condition_fact(*p, &fact)
+                }
+                _ => None,
+            }
+            .ok_or_else(|| InterpError::UnboundVariable(key.clone()))
         }
-        .ok_or_else(|| InterpError::UnboundVariable(key.clone())),
-        ValueExpressionAST::Memory(key) if key == "thatPlayer.monarch" => ctx
-            .that_player
-            .and_then(|p| env.condition_fact(p, "controller.monarch"))
-            .ok_or_else(|| InterpError::UnboundVariable(key.clone())),
+        ValueExpressionAST::Memory(key)
+            if matches!(
+                key.as_str(),
+                "thatPlayer.monarch" | "thatPlayer.unattackedOpponents"
+            ) =>
+        {
+            ctx.that_player
+                .and_then(|p| env.condition_fact(p, &key.replace("thatPlayer.", "controller.")))
+                .ok_or_else(|| InterpError::UnboundVariable(key.clone()))
+        }
         ValueExpressionAST::Memory(key) if key == "turn.eventPlayerActive" => {
             match ctx.bindings.get("$eventPlayer").map(Vec::as_slice) {
                 Some([Referent::Player(player)]) => Ok(i64::from(env.is_active(*player))),
@@ -1830,6 +1870,14 @@ pub fn eval_value(
                 "controller.totalPower" => Ok(sat_sum(creatures.filter_map(|v| v.power))),
                 _ => Ok(creatures.filter_map(|v| v.power).max().unwrap_or(0)),
             }
+        }
+        // CR 508.1. How often this very object was declared as an attacker.
+        ValueExpressionAST::Memory(key) if key == "source.attacksThisGame" => {
+            let counts = env.chronicle().map(|record| &record.attacks_ever);
+            Ok(ctx
+                .source
+                .and_then(|id| counts?.get(&id).copied())
+                .unwrap_or(0))
         }
         // CR 702.140. The permanent keeps its count, also as it last was.
         ValueExpressionAST::Memory(key) if key == "source.mutations" => {

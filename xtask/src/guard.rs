@@ -717,7 +717,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // Only refuses definitions.
         ("api/host/silent_shapes.rs", "combat_number_fault") => matches!(
             kind,
-            "BlockCapacity"
+            "AttackAsThough"
+                | "BlockCapacity"
                 | "BlockRestriction"
                 | "BlockRequirement"
                 | "AttackRequirement"
@@ -740,7 +741,19 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/activated_keywords.rs", "attack_requirement") => kind == "AttackRequirement",
         ("api/host/rules.rs", "loss_immunity") => kind == "WinLoseRule",
         ("api/host/rules.rs", "damage_floor" | "life_floor_fault") => kind == "LifeRule",
-        ("api/host/loyalty_window.rs", "boasts_twice") => kind == "TimingPermission",
+        ("api/host/loyalty_window.rs", "boasts_twice" | "power_up_extras") => {
+            kind == "TimingPermission"
+        }
+        // What lethal damage is measured by (CR 120.6), attacking without tapping, whether a
+        // requirement asks a creature to attack, and the cards that a surveil looks at.
+        ("api/host/combat.rs", "lethal_by_power") => kind == "SbaRule",
+        ("api/host/combat.rs", "attacks_untapped") => kind == "AttackAsThough",
+        ("api/host/past_events.rs", "had_to_attack") => kind == "AttackRequirement",
+        ("api/host/action_native.rs", "surveil_extras") => kind == "ZoneRule",
+        // Prices a spell by what targets it (CR 113.6b).
+        ("api/host/cost_laws.rs", "prices_targeting_itself") => {
+            matches!(kind, "CostReduction" | "CostIncrease")
+        }
         ("api/host/play.rs", "exile_look_fault") => kind == "ZoneRule",
         ("api/host/rules.rs", "graveyard_abilities_lost")
         | ("layers/post/rules.rs", "removes_graveyard_abilities") => kind == "ZoneRule",
@@ -819,6 +832,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/combat.rs", "live_rules") => matches!(
             kind,
             "AttackCost"
+                | "AttackRestriction"
                 | "BlockCost"
                 | "CostIncrease"
                 | "Prohibition"
@@ -945,7 +959,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         | ("api/host/silent_shapes.rs", "cause_fault") => kind == "Prohibition",
         // Only refuses definitions.
         ("api/host/silent_shapes.rs", "ban_fault") => {
-            matches!(kind, "Evasion" | "MaxHandSize" | "Prohibition" | "ZoneRule")
+            matches!(
+                kind,
+                "AttackRestriction" | "Evasion" | "MaxHandSize" | "Prohibition" | "ZoneRule"
+            )
         }
         ("api/host/combat.rs", "targeting_parts")
         | ("api/host/silent_shapes.rs", "targeting_fault") => kind == "TargetingRule",

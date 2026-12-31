@@ -616,6 +616,8 @@ pub enum PredicateAST {
         not_from: Option<Zone>,
         /// Why it was put there.
         cause: Option<PutCause>,
+        /// Only during the present combat phase (JSON member `thisCombat`, always `true`).
+        this_combat: bool,
     },
     /// `BLOCK_PAIR_THIS_TURN`: the creature blocked or was blocked by another one this turn.
     BlockPairThisTurn {
@@ -1645,6 +1647,11 @@ impl PredicateAST {
                     from,
                     not_from,
                     cause: o.opt("cause")?.map(PutCause::from_json).transpose()?,
+                    this_combat: match o.opt("thisCombat")? {
+                        None => false,
+                        Some(Value::Bool(true)) => true,
+                        Some(_) => return Err("thisCombat is true or absent".to_owned()),
+                    },
                 }
             }
             "BLOCK_PAIR_THIS_TURN" => PredicateAST::BlockPairThisTurn {
@@ -1951,6 +1958,7 @@ impl Members for PredicateAST {
                 from,
                 not_from,
                 cause,
+                this_combat,
             } => {
                 ser_check(check_put_from(*from, *not_from))?;
                 if let Some(zone) = from {
@@ -1961,6 +1969,9 @@ impl Members for PredicateAST {
                 }
                 if let Some(cause) = cause {
                     m.serialize_entry("cause", cause)?;
+                }
+                if *this_combat {
+                    m.serialize_entry("thisCombat", &true)?;
                 }
                 Ok(())
             }

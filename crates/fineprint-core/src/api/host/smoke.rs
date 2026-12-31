@@ -481,6 +481,7 @@ impl World {
                     "player" | "controller" | "eventController" | "byPlayer" | "by" | "caster"
                     | "defendingPlayer" | "attackingPlayer" => EventField::Player(player),
                     "recipient" | "defender" | "causedBy" => EventField::Player(opponent),
+                    "defenders" => EventField::Players(vec![opponent]),
                     "amount" | "batchCount" | "castX" | "remaining" | "turnOrdinal" => number(),
                     _ => EventField::Object(subject),
                 };
@@ -1389,6 +1390,7 @@ fn put_from(predicate: &fineprint_dsl::expr::PredicateAST) -> Option<(ZoneKind, 
             from,
             not_from,
             cause,
+            ..
         } = p
         else {
             return None;
