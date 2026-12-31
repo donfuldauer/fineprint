@@ -14,7 +14,13 @@ on:
       - "clients/decklist/**"
       - "clients/lumen/**"
       - "bindings/wasm-js/**"
+      - "crates/fineprint-base/**"
       - "crates/fineprint-bindings/**"
+      - "crates/fineprint-bot/**"
+      - "crates/fineprint-core/**"
+      - "crates/fineprint-dsl/**"
+      - "crates/fineprint-ingest/**"
+      - "crates/fineprint-wasm/**"
       - "xtask/src/lumen_db.rs"
       - ".github/workflows/lumen.yml"
   workflow_dispatch:
