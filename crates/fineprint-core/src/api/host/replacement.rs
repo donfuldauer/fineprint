@@ -3846,7 +3846,7 @@ impl World {
                             plan.exile_copied =
                                 matches!(rule.filter("exileCopied"), Some(Field::Bool(true)));
                             let world = base.as_deref().unwrap_or(self);
-                            let board = Board::of(world);
+                            let board = Board::copying(world, source);
                             let env = GameEnvironment::new(&world.game, &board);
                             let original =
                                 crate::layers::copiable_values(world.game.effects(), &env, source)
@@ -4072,7 +4072,7 @@ impl World {
                                     _ if self.plays_back(rule.source) => (&projected, entrant),
                                     _ => (&*self, rule.source),
                                 };
-                                let board = Board::of(world);
+                                let board = Board::copying(world, source);
                                 let env = GameEnvironment::new(&world.game, &board);
                                 let values = crate::layers::copiable_values(
                                     world.game.effects(),

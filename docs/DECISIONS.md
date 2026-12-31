@@ -20551,6 +20551,14 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 
 **Alternatives:** keeping every departed spell, which would also let effects that name a target copy it.
 
+## Bug hunt C014 — colors of a two-faced token copy
+
+**Decision:** A color exception of a two-faced token is one layer 1a change over both faces: the added colors if that gives each face its colors, or else the set colors. If both faces have the same copiable values, because the original copies something else, the token gets those values whole, with their mana value (C015).
+
+**Rationale:** CR 202.3b, 707.8a, 707.9b. The faces of a definition hold only the colors of a mana cost and a color indicator.
+
+**Alternatives:** writing the colors to the color indicator, which can't remove those of the mana cost.
+
 ## Bug hunt C023 — whether the copy of a spell was cast
 
 **Decision:** The copy keeps the copied spell history, so costs, X and modes read as before, and its memory records that the history is a copied one. WAS_CAST is false for it, also after it became a token and after that left.
