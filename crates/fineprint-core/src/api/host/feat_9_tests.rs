@@ -559,7 +559,7 @@ fn req_dsl_014_some_lands_cannot_be_played() {
     let ban = |objects: Value| {
         rule(
             json!({"type":"RULE","kind":"PROHIBITION","action":"PLAY_LAND",
-            "players":"ALL_PLAYERS","objects":objects}),
+            "players":{"players":"ALL_PLAYERS"},"objects":objects}),
         )
     };
     let islands =
