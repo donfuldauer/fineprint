@@ -93,7 +93,13 @@ fn dispatch<H: TokenHost>(
             objects,
             kind,
             count,
-        } => remove_counters(host, choices, ctx, objects, kind, count),
+        } => {
+            // CR 608.2d. A kind that was not chosen removes no counter.
+            let Some(kind) = ctx.counter_kind(kind) else {
+                return Ok(());
+            };
+            remove_counters(host, choices, ctx, objects, kind, count)
+        }
         Instruction::RemoveSelectedCounters {
             objects,
             kind,
@@ -129,7 +135,12 @@ fn dispatch<H: TokenHost>(
             to,
             kind,
             count,
-        } => move_counters(host, choices, ctx, from, to, kind, count),
+        } => {
+            let Some(kind) = ctx.counter_kind(kind) else {
+                return Ok(());
+            };
+            move_counters(host, choices, ctx, from, to, kind, count)
+        }
         Instruction::Proliferate { choice } => proliferate(host, choices, ctx, choice.as_ref()),
         other => Err(wrong_family("counter", other.name())),
     }

@@ -51,16 +51,19 @@ pub enum DurationAST {
     Perpetual,
     /// `UNTIL_END_OF_YOUR_NEXT_TURN`: through the following turn of the controller.
     UntilEndOfYourNextTurn,
-    /// `UNTIL_END_OF_YOUR_NEXT_TURN{whose}`: the same for the player that `whose` names.
+    /// `UNTIL_END_OF_NEXT_TURN_OF{player, fromTurnStart?}`: through the following turn of the
+    /// player, who is fixed as the effect begins.
     UntilEndOfNextTurnOf {
-        /// Whose next turn.
-        whose: PlayerSelectorAST,
+        /// The player whose turn is counted.
+        player: PlayerSelectorAST,
+        /// The effect applies during that turn only (JSON `fromTurnStart`, `true` when given).
+        from_turn_start: bool,
     },
 }
 
 impl DurationAST {
     /// Every `kind` string, in declaration order (REQ-DSL-010).
-    pub const KINDS: [&'static str; 10] = [
+    pub const KINDS: [&'static str; 11] = [
         "UNTIL_END_OF_TURN",
         "UNTIL_YOUR_NEXT_TURN",
         "UNTIL_END_OF_COMBAT",
@@ -71,6 +74,7 @@ impl DurationAST {
         "PERMANENT",
         "PERPETUAL",
         "UNTIL_END_OF_YOUR_NEXT_TURN",
+        "UNTIL_END_OF_NEXT_TURN_OF",
     ];
 
     /// The `kind` string of this duration, e.g. `"UNTIL_END_OF_TURN"` (REQ-DSL-010).
@@ -86,10 +90,21 @@ impl DurationAST {
             DurationAST::WhileControlledBy { .. } => "WHILE_CONTROLLED_BY",
             DurationAST::Permanent => "PERMANENT",
             DurationAST::Perpetual => "PERPETUAL",
-            DurationAST::UntilEndOfYourNextTurn | DurationAST::UntilEndOfNextTurnOf { .. } => {
-                "UNTIL_END_OF_YOUR_NEXT_TURN"
-            }
+            DurationAST::UntilEndOfYourNextTurn => "UNTIL_END_OF_YOUR_NEXT_TURN",
+            DurationAST::UntilEndOfNextTurnOf { .. } => "UNTIL_END_OF_NEXT_TURN_OF",
         }
+    }
+
+    /// Whether the effect waits for a later turn to begin before it applies (`fromTurnStart`).
+    #[must_use]
+    pub const fn starts_later(&self) -> bool {
+        matches!(
+            self,
+            DurationAST::UntilEndOfNextTurnOf {
+                from_turn_start: true,
+                ..
+            }
+        )
     }
 }
 
@@ -114,10 +129,13 @@ impl FromJson for DurationAST {
             },
             "PERMANENT" => DurationAST::Permanent,
             "PERPETUAL" => DurationAST::Perpetual,
-            "UNTIL_END_OF_YOUR_NEXT_TURN" => match o.opt("whose")? {
-                None => DurationAST::UntilEndOfYourNextTurn,
-                Some(whose) => DurationAST::UntilEndOfNextTurnOf {
-                    whose: PlayerSelectorAST::from_json(whose)?,
+            "UNTIL_END_OF_YOUR_NEXT_TURN" => DurationAST::UntilEndOfYourNextTurn,
+            "UNTIL_END_OF_NEXT_TURN_OF" => DurationAST::UntilEndOfNextTurnOf {
+                player: req(&mut o, "player")?,
+                from_turn_start: match o.opt("fromTurnStart")? {
+                    None => false,
+                    Some(Value::Bool(true)) => true,
+                    Some(_) => return Err("fromTurnStart must be true".to_owned()),
                 },
             },
             other => return Err(format!("unknown duration kind {other:?}")),
@@ -137,7 +155,16 @@ impl Members for DurationAST {
             }
             DurationAST::ForAsLongAs { predicate } => m.serialize_entry("predicate", predicate),
             DurationAST::WhileControlledBy { player } => m.serialize_entry("player", player),
-            DurationAST::UntilEndOfNextTurnOf { whose } => m.serialize_entry("whose", whose),
+            DurationAST::UntilEndOfNextTurnOf {
+                player,
+                from_turn_start,
+            } => {
+                m.serialize_entry("player", player)?;
+                if *from_turn_start {
+                    m.serialize_entry("fromTurnStart", from_turn_start)?;
+                }
+                Ok(())
+            }
             DurationAST::UntilEndOfTurn
             | DurationAST::UntilYourNextTurn
             | DurationAST::UntilEndOfCombat

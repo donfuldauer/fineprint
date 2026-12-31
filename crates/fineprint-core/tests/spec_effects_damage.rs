@@ -143,6 +143,7 @@ fn prevent(amount: Option<i64>, combat_only: Option<bool>) -> Instruction {
         live_groups: None,
         include_controller: None,
         gain_prevented_life: None,
+        divided: None,
     }
 }
 
@@ -788,6 +789,7 @@ fn d6_prevent_with_source_only_blocks_named_object() {
         live_groups: None,
         include_controller: None,
         gain_prevented_life: None,
+        divided: None,
     };
     let other = h.add(ZoneKind::Battlefield, P2, Card::Creature(2, 2));
     let r = run(h, DAMAGE, &cx, &instr).ok();

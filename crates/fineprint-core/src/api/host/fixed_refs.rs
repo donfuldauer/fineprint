@@ -320,6 +320,9 @@ impl World {
             let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
             *count = json!(n.clamp(0, MAX_LITERAL));
         }
+        if rule.kind == RuleKind::MaxHandSize {
+            return self.fix_hand_size(ctx, rule);
+        }
         if rule.params.contains_key("amountFor") {
             return Ok(());
         }
@@ -341,6 +344,28 @@ impl World {
             }
         } else {
             *amount = json!({"LITERAL": value.clamp(0, MAX_LITERAL)});
+        }
+        Ok(())
+    }
+
+    /// CR 402.2. Writes the number that the value of a MAX_HAND_SIZE rule has now.
+    ///
+    /// # Errors
+    /// The value is malformed or can't be evaluated.
+    pub(super) fn fix_hand_size(
+        &self,
+        ctx: &EvalContext,
+        rule: &mut RuleModification,
+    ) -> Result<(), String> {
+        for key in ["set", "delta"] {
+            if let Some(value) = rule.params.get_mut(key)
+                && !value.is_number()
+            {
+                let expr: ValueExpressionAST =
+                    serde_json::from_value(value.clone()).map_err(|e| format!("{e:?}"))?;
+                let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
+                *value = json!(n.clamp(-MAX_LITERAL, MAX_LITERAL));
+            }
         }
         Ok(())
     }

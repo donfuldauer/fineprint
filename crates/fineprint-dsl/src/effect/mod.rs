@@ -651,6 +651,9 @@ pub enum Instruction {
         /// CR 615.5. The resolving ability's controller gains the
         /// amount actually prevented by this shield.
         gain_prevented_life: Option<bool>,
+        /// CR 601.2d. `amount` is divided among the targets as the spell or ability is
+        /// announced; each gets its own share.
+        divided: Option<bool>,
     },
     /// `DESTROY{objects, noRegeneration?}`.
     Destroy {

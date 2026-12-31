@@ -429,6 +429,7 @@ face_down_as: None,
             live_groups: flag(rng),
             include_controller: flag(rng),
             gain_prevented_life: flag(rng),
+            divided: None,
         },
         18 => I::Destroy {
             objects: sel(rng),

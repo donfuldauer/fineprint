@@ -2569,7 +2569,7 @@ impl World {
     }
 
     /// CR 702.6. Whether this activation has that keyword, or is a loyalty ability.
-    fn is_kind_of_activation(&self, id: ObjectId, name: &str, kind: &str) -> bool {
+    pub(super) fn is_kind_of_activation(&self, id: ObjectId, name: &str, kind: &str) -> bool {
         if kind == LOYALTY {
             return self
                 .activation(id, name)
@@ -5150,6 +5150,15 @@ impl CostHost for World {
                 let Some(obj) = self.object(*id) else {
                     return false;
                 };
+                // CR 101.2, 118.3. A cost that can't be paid.
+                let ban = match action {
+                    CostAction::Sacrifice => Some("SACRIFICE"),
+                    CostAction::Untap => Some("UNTAP"),
+                    _ => None,
+                };
+                if ban.is_some_and(|a| self.banned_for(&self.play.rules, a, *id)) {
+                    return false;
+                }
                 match action {
                     CostAction::Tap | CostAction::Untap => {
                         // CR 118.3, 303.4e,m. A cost naming the enchanted
@@ -6950,7 +6959,10 @@ impl World {
                         self.activation(*source, name)
                             .is_none_or(|a| a.cost.contains(&CostAST::TapSource))
                     },
-                    |e| self.prohibition_covers(e, p, *source, None),
+                    |e| {
+                        self.activation_is_of_kind(e, *source, name)
+                            && self.prohibition_covers(e, p, *source, None)
+                    },
                 )
                 .is_none()
             })

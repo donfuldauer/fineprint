@@ -247,6 +247,11 @@ impl World {
             "native.permanent.become_copy" => {
                 self.become_copy_native(&ctx, call.params)?;
             }
+            "native.combat.reselect_attack" if call.params.len() == 1 => {
+                for id in objects(self, "objects")? {
+                    self.reselect_attack(choices, controller, id)?;
+                }
+            }
             // CR 701.3. Name the old host so simultaneous reattachment cannot be undone.
             "native.permanent.unattach" if call.params.len() == 1 => {
                 for attachment in objects(self, "objects")? {

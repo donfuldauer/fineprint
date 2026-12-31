@@ -471,6 +471,7 @@ impl Reads<'_> {
             combat: _,
             counter_kind: _,
             amount_below: _,
+            amount_at_least: _,
             requires_counter,
         } = &e.matcher;
         requires_counter.as_ref().is_some_and(|(_, k)| self.kind(k))

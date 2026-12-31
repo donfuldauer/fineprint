@@ -48,10 +48,12 @@ impl World {
         let mut returning = BTreeSet::new();
         let mut leaving = BTreeSet::new();
         let mut indirect = BTreeSet::new();
+        let rules = self.live_rules()?;
         for id in self.permanents.ids() {
             if let Some(p) = self.permanents.get(id) {
                 if p.status().phased_out {
                     if p.designation("indirectPhasing").is_none()
+                        && !self.stays_phased_out(&rules, id)
                         && self
                             .play
                             .phased_under
@@ -64,7 +66,8 @@ impl World {
                     }
                 } else if self.combat_object(id).is_some_and(|card| {
                     card.controller == Some(active) && super::combat::has(&card, "PHASING")
-                }) {
+                }) && !self.banned_for(&rules, "PHASE_OUT", id)
+                {
                     leaving.insert(id);
                 }
             }
@@ -85,7 +88,10 @@ impl World {
         queue.extend(&leaving);
         while let Some(id) = queue.pop() {
             for a in self.attachments_of(id) {
-                if !self.is_phased_out(a) && indirect.insert(a) {
+                if !self.is_phased_out(a)
+                    && !self.banned_for(&rules, "PHASE_OUT", a)
+                    && indirect.insert(a)
+                {
                     queue.push(a);
                 }
             }
@@ -263,6 +269,21 @@ impl World {
 }
 
 impl StateHost for World {
+    fn as_turned_face_up(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        object: ObjectId,
+    ) -> Result<(), Interrupt> {
+        self.face_up_counters(choices, object)
+    }
+    fn replace_explore(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        explorer: ObjectId,
+        controller: PlayerId,
+    ) -> Result<bool, Interrupt> {
+        self.explore_instead(choices, explorer, controller)
+    }
     fn is_phased_out(&self, id: ObjectId) -> bool {
         self.permanents
             .get(id)
@@ -385,6 +406,10 @@ impl StateHost for World {
     }
     fn can_attach(&self, id: ObjectId, target: ObjectId) -> bool {
         self.legal_attachment(id, target)
+    }
+    fn phasing_out_prohibited(&self, id: ObjectId) -> bool {
+        self.live_rules()
+            .is_ok_and(|rules| self.banned_for(&rules, "PHASE_OUT", id))
     }
     fn phase_out(&mut self, id: ObjectId, indirect: bool) -> Result<(), ChoiceError> {
         let before = self.clone();

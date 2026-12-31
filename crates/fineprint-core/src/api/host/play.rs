@@ -4096,6 +4096,13 @@ impl ActionHost for World {
                 a.cost.contains(&CostAST::TapSource)
             })
     }
+    fn activation_is_of_kind(&self, entry: &RuleEntry, object: ObjectId, ability: &str) -> bool {
+        let kind = entry.modification.params.get("activationKeyword");
+        kind.is_none_or(|kind| {
+            kind.as_str()
+                .is_some_and(|kind| self.is_kind_of_activation(object, ability, kind))
+        })
+    }
     fn rule_set(&self) -> &RuleSet {
         &self.play.rules
     }
@@ -4930,6 +4937,7 @@ impl World {
         }
         if action_kind == "TURN_FACE_UP" {
             self.execute_one(GameEvent::TurnFaceUp { object: id })?;
+            self.face_up_counters(choices, id)?;
             if route.mega {
                 // CR 614.16, 702.37b.
                 crate::effects::EffectHost::emit(

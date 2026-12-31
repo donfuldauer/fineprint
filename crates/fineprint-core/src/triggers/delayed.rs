@@ -147,6 +147,9 @@ impl CanonicalEncode for DelayedTriggers {
 // contributes to loop equivalence only for turn-limited registrations.
 pub(crate) const TURN_SCOPE: &str = "$timing.thisTurn";
 
+/// The player whose turn ends the lifetime, if it isn't the controller.
+pub(crate) const TURN_PLAYER: &str = "$timing.player";
+
 impl DelayedTriggers {
     /// CR 603.7b. Only registrations expire, never queued triggers.
     pub(crate) fn expire_turn(&mut self) {
@@ -168,6 +171,10 @@ impl DelayedTriggers {
         use crate::effects::TurnEvent as T;
         use fineprint_dsl::ability::FilterValue as F;
         self.entries.retain(|_, d| {
+            let holder = match d.captured.get(TURN_PLAYER) {
+                Some(EventField::Player(player)) => *player,
+                _ => d.controller,
+            };
             let Some(EventField::Value(boundary)) = d.captured.get_mut(TURN_SCOPE) else {
                 return true;
             };
@@ -177,8 +184,9 @@ impl DelayedTriggers {
                 (F::Name(kind), T::PlayerCleanup { .. } | T::CleanupStep) => {
                     kind != "UNTIL_END_OF_TURN"
                 }
-                (F::Name(kind), T::TurnBegins { player, .. }) if *player == d.controller => {
-                    if kind == "UNTIL_END_OF_YOUR_NEXT_TURN" {
+                (F::Name(kind), T::TurnBegins { player, .. }) if *player == holder => {
+                    if kind == "UNTIL_END_OF_YOUR_NEXT_TURN" || kind == "UNTIL_END_OF_NEXT_TURN_OF"
+                    {
                         *kind = "UNTIL_END_OF_TURN".into();
                     }
                     kind != "UNTIL_YOUR_NEXT_TURN"

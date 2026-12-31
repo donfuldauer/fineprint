@@ -258,6 +258,7 @@ fn req_api_002_instructions_and_cleanup() {
             live_groups: None,
             include_controller: None,
             gain_prevented_life: None,
+            divided: None,
         };
         w.instruction(c, &ctx, &prevent).expect("prevent");
         assert_eq!(w.replacements.len(), 1);

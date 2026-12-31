@@ -672,7 +672,10 @@ fn check_activate(ctx: &Ctx<'_>, c: &AbilityCandidate) -> Legality {
         c.object,
         c.is_mana_ability,
         || ctx.host.activation_has_tap(c),
-        |e| ctx.host.prohibition_covers(e, ctx.player, c.object, None),
+        |e| {
+            ctx.host.activation_is_of_kind(e, c.object, &c.ability_id)
+                && ctx.host.prohibition_covers(e, ctx.player, c.object, None)
+        },
     ) {
         reasons.push(Reason::Prohibited { by });
     }

@@ -45,7 +45,7 @@ pub(super) fn copy_call_fault(call: &serde_json::Map<String, serde_json::Value>)
     let readable = known
         && read::<ObjectSelectorAST>(&params, "objects").is_ok()
         && read::<ObjectSelectorAST>(&params, "of").is_ok()
-        && read::<DurationAST>(&params, "duration").is_ok()
+        && read::<DurationAST>(&params, "duration").is_ok_and(|d| !d.starts_later())
         && params.get(KEEP_THIS).is_none_or(|v| *v == true);
     if !readable {
         return Some(

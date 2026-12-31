@@ -49,6 +49,29 @@ impl World {
         })
     }
 
+    /// CR 101.2. Whether a PROHIBITION with `action` is about the permanent `id`, whatever causes
+    /// the action. Its `players` name the controllers whose permanents it is about.
+    pub(super) fn banned_for(&self, rules: &RuleSet, action: &str, id: ObjectId) -> bool {
+        rules.entries(RuleKind::Prohibition).iter().any(|e| {
+            e.action() == Some(action)
+                && !e.modification.params.contains_key("causes")
+                && self.live_controller(id).is_none_or(|p| e.applies_to(p))
+                && self.combat_selects(e, "objects", id)
+        })
+    }
+
+    /// CR 101.2, 702.26a. Whether the phased-out permanent `id` can't phase in. Nothing selects it
+    /// while it is phased out (CR 702.26b), so a filter reads it as if it were there.
+    pub(super) fn stays_phased_out(&self, rules: &RuleSet, id: ObjectId) -> bool {
+        let bans = rules.entries(RuleKind::Prohibition);
+        if !bans.iter().any(|e| e.action() == Some("PHASE_IN")) {
+            return false;
+        }
+        let mut there = self.clone();
+        there.permanents.set_phased_out(id, false).is_ok()
+            && there.banned_for(rules, "PHASE_IN", id)
+    }
+
     pub(super) fn permits_counter_event(&self, event: &GameEvent) -> bool {
         match event {
             GameEvent::AddCounters {
@@ -56,6 +79,7 @@ impl World {
                 kind,
                 amount,
             } if *amount > 0 => self.counter_placement_allowed(*target, kind),
+            GameEvent::Untap { object } => !self.banned_for(&self.play.rules, "UNTAP", *object),
             _ => true,
         }
     }
@@ -141,7 +165,7 @@ impl World {
             .applying(RuleKind::Prohibition, player)
             .any(|e| {
                 e.action() == Some(action)
-                    && e.modification.params.contains_key("causes")
+                    && (e.modification.params.contains_key("causes") || action == "SACRIFICE")
                     && self.cause_matches(e, player)
                     && (!e.modification.params.contains_key("objects")
                         || object.is_some_and(|id| self.combat_selects(e, "objects", id)))
