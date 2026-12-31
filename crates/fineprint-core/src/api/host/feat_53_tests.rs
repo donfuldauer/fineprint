@@ -470,6 +470,21 @@ fn req_dsl_010_discard_or_sacrifice() {
     run(&mut w, source, step);
     assert!(w.zones.object(land).is_none());
     assert_eq!(number(&w, source, "lands"), 1);
+    // A test names the players too: here nobody, and then the one who has nothing left.
+    let mut some = |test: Value| {
+        let step = native(
+            "native.action.discard_or_sacrifice",
+            json!({"players":test,"counted":{"pred":"IS_LAND"},"store":"others"}),
+        );
+        run(&mut w, source, step);
+        number(&w, source, "others")
+    };
+    let you = json!({"pred":"SAME_AS","ref":"CONTROLLER"});
+    assert_eq!(
+        some(json!({"op":"NOT","condition":{"pred":"IS_PLAYER"}})),
+        0
+    );
+    assert_eq!(some(json!({"op":"NOT","condition":you})), 0);
 }
 
 /// REQ-DSL-005. CR 601.2c. One target for each player, and shapes that mean nothing.

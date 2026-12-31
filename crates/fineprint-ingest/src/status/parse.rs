@@ -250,6 +250,19 @@ pub(super) fn candidate(
                 }
             }
         }
+        // CR 107.3m, 306.5b. A printed loyalty of X is the X that was paid for the spell.
+        let paid_loyalty = face.loyalty.as_deref() == Some("X")
+            && face
+                .mana_cost_text
+                .as_deref()
+                .is_some_and(|c| c.contains("{X}"));
+        if paid_loyalty {
+            let entry = serde_json::json!({"kind":"REPLACEMENT","abilityId":format!("f{i}loyalty"),
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT",
+                    "set":{"counterCountFrom":"X","counterKind":"loyalty"}}]});
+            abilities.push(serde_json::from_value(entry).map_err(|e| e.to_string())?);
+        }
         // A characteristic-defining ability may supply printed star values.
         // Only the typed, unconditional base-stat rule on this face qualifies.
         let has_base_stats = defines_stats(&abilities);
@@ -260,7 +273,7 @@ pub(super) fn candidate(
                     "toughness" => has_base_stats || entry_sizes(&abilities, "baseToughness"),
                     _ => false,
                 };
-                if defined && v.contains('*') {
+                if (defined && v.contains('*')) || (label == "loyalty" && paid_loyalty) {
                     return None;
                 }
                 v.parse::<i64>()

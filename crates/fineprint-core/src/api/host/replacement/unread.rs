@@ -480,11 +480,15 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             let mut acted = false;
             let mut untallied = false;
             let mut missized = false;
+            let revealed = |n: &str| {
+                n == "entry.revealed"
+                    && ops.iter().any(|op| matches!(op, ReplacementOp::Choose { store, .. } if store.as_str() == n))
+            };
             // The names of the tallies begin alike, so that a misspelt one is found.
             let unknown = ops.iter().any(|op| {
                 matches!(op, ReplacementOp::ModifyEvent { set }
                     if matches!(set.get("counterMultiplier"), Some(Field::Name(n))
-                        if n.starts_with("entry.") && !is_entry_tally(n)))
+                        if n.starts_with("entry.") && !is_entry_tally(n) && !revealed(n)))
             });
             let unsound = |op: &ReplacementOp| matches!(op, ReplacementOp::ModifyEvent { set } if unsound_entry_changes(set));
             for op in ops {

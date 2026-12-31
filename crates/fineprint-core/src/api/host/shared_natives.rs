@@ -17,7 +17,7 @@ use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification}
 use crate::memory::ChoiceValue as Stored;
 use fineprint_dsl::ability::Layer;
 use fineprint_dsl::effect::DurationAST;
-use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, PredicateAST};
+use fineprint_dsl::expr::{ObjectSelectorAST, PlayerGroup, PlayerSelectorAST, PredicateAST};
 use fineprint_dsl::text::RewritableCategory;
 use serde::de::DeserializeOwned;
 
@@ -88,11 +88,24 @@ impl World {
             .items)
     }
 
+    /// The players a native effect names, in turn order: a selector, or a test of each player.
     pub(super) fn native_players(
         &self,
         ctx: &EvalContext,
         params: &Params,
     ) -> Result<Vec<PlayerId>, Interrupt> {
+        let named = params.get("players").ok_or_else(malformed)?;
+        if named.get("pred").or_else(|| named.get("op")).is_some() {
+            let test: PredicateAST = read(params, "players")?;
+            let everyone = PlayerSelectorAST::Players(PlayerGroup::AllPlayers);
+            let mut met = Vec::new();
+            for player in effects::players_of(self, ctx, &everyone)? {
+                if interp::eval_predicate_player(self, ctx, &test, player).map_err(|_| invalid())? {
+                    met.push(player);
+                }
+            }
+            return Ok(met);
+        }
         effects::players_of(self, ctx, &read::<PlayerSelectorAST>(params, "players")?)
     }
 
