@@ -10,10 +10,14 @@
 #![deny(unsafe_op_in_unsafe_fn, missing_docs)]
 
 use fineprint_bindings::Engine;
-use serde::Deserialize;
+use serde::{
+    Deserialize, Deserializer,
+    de::{Error as _, MapAccess, SeqAccess, Visitor},
+};
 use serde_json::Value;
 use std::{
     ffi::{CStr, c_char},
+    fmt,
     io::Cursor,
     panic::{AssertUnwindSafe, catch_unwind},
     ptr,
@@ -108,15 +112,76 @@ pub unsafe extern "C" fn fp_buffer_free(data: *mut u8, len: usize) {
     }
 }
 
+/// A value in which no object has two members of the same name. Decoding a plain [`Value`] keeps
+/// the last of them, so the strict loaders behind this boundary would never see the others (R12).
+struct Unique(Value);
+
+impl<'de> Deserialize<'de> for Unique {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        input.deserialize_any(UniqueVisitor).map(Unique)
+    }
+}
+
+struct UniqueVisitor;
+
+impl<'de> Visitor<'de> for UniqueVisitor {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a value without duplicate members")
+    }
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut items = Vec::new();
+        while let Some(Unique(item)) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(Value::Array(items))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut members = serde_json::Map::new();
+        while let Some(Unique(key)) = map.next_key()? {
+            let Value::String(key) = key else {
+                return Err(A::Error::custom("a member name must be a string"));
+            };
+            if members.contains_key(&key) {
+                return Err(A::Error::custom(format_args!("duplicate member {key:?}")));
+            }
+            let Unique(value) = map.next_value()?;
+            members.insert(key, value);
+        }
+        Ok(Value::Object(members))
+    }
+}
+
 fn decode(encoding: u32, bytes: &[u8]) -> Result<Value, FpResult> {
     match encoding {
         FP_JSON => {
-            serde_json::from_slice(bytes).map_err(|e| FpResult::error(FP_DECODE, &e.to_string()))
+            serde_json::from_slice(bytes)
+                .map(|Unique(value)| value)
+                .map_err(|e| FpResult::error(FP_DECODE, &e.to_string()))
         }
         FP_MSGPACK => {
             let mut reader = rmp_serde::Deserializer::new(Cursor::new(bytes));
             reader.set_max_depth(128);
-            let value = Value::deserialize(&mut reader)
+            let Unique(value) = Unique::deserialize(&mut reader)
                 .map_err(|e| FpResult::error(FP_DECODE, &e.to_string()))?;
             if reader.position() != bytes.len() as u64 {
                 return Err(FpResult::error(FP_DECODE, "trailing MessagePack data"));
