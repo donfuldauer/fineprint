@@ -20404,3 +20404,27 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** the lines that were left mostly lacked one of about eighty such things. A general member unlocks several cards and stays testable with invented ones.
 
 **Alternatives:** a native effect for each card (R4 forbids it, and nobody could check them all); wait for more grammar (it can't say what the engine can't do).
+
+## Bug hunt B007, B037 — Entry abilities come from the projected entrant
+
+**Decision:** the entry replacements of permanents are read after the layers. Those of the entrant itself apply only if it would still have them on the battlefield, and the entry keywords that an effect or its own static ability would give it are added. Each granted instance of a keyword gets its own identifier for this. An ability that is missing from the base characteristics of the entrant for another reason than an effect stays as before.
+
+**Rationale:** CR 614.12, 702.136b.
+
+**Alternatives:** read the printed abilities and skip them under known effects (misses new effects).
+
+## Bug hunt B005, B009 — Face-down cards enter with the replacements of other permanents
+
+**Decision:** the entry of a card that is cast or put face down is planned with the characteristics of a face-down permanent, without the entry abilities of its card. A card that an effect puts there face down is planned with the default profile, without ward.
+
+**Rationale:** CR 614.12, 708.2a, 708.3.
+
+**Alternatives:** pass the profile through the move request (a wider change for a filter on ward alone).
+
+## Bug hunt B008 — Counter rules of an entrant
+
+**Decision:** "that many plus one" and similar rules don't change the counters that a permanent enters with if they come from that permanent, unless they are about it alone, or from one that enters at the same time.
+
+**Rationale:** CR 614.12.
+
+**Alternatives:** apply them because the permanent is already on the battlefield when the engine places the counters (an artefact of the implementation).

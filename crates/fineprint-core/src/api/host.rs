@@ -634,15 +634,34 @@ impl World {
             _ => None,
         };
         let spell = matches!(top.kind, crate::resolve::EntryKind::Spell(_)).then_some(top.id);
+        let mut unattached = false;
         let entrant = match &top.kind {
-            crate::resolve::EntryKind::Spell(facts)
-                if facts.permanent.is_some()
-                    && !crate::resolve::recheck_targets(self, top).all_illegal() =>
-            {
-                self.zones.object(top.id).map(|r| (top.id, r.card))
+            crate::resolve::EntryKind::Spell(facts) => {
+                use crate::resolve::PermanentSpellKind as Kind;
+                let check = crate::resolve::recheck_targets(self, top);
+                // CR 608.3b, 702.103e, 702.140b. Without a legal target a bestowed or mutating
+                // spell enters as a creature. With one a mutating spell merges.
+                let enters = match facts.permanent {
+                    None => false,
+                    Some(Kind::Plain | Kind::Aura) => !check.all_illegal(),
+                    Some(Kind::BestowedAura) => {
+                        unattached = check.all_illegal();
+                        true
+                    }
+                    Some(Kind::Mutating) => check.legal.is_empty(),
+                };
+                let record = self.zones.object(top.id).filter(|_| enters);
+                record.map(|r| (top.id, r.card))
             }
             _ => None,
         };
+        if unattached
+            && let Some((id, _)) = entrant
+            && let Some((_, effect)) = self.play.cost_layers.remove(&id)
+        {
+            // CR 702.103e. It is no longer an Aura, also for what looks at how it enters.
+            self.game.remove_effect(effect);
+        }
         let named = match spell {
             Some(id) => self.begin_paradigm_name(id, controller),
             None => vec![],
@@ -661,8 +680,11 @@ impl World {
             let outcome = self.assemble_entry(&before, |w| {
                 let outcome = crate::resolve::resolve_top(w, choices)?;
                 let plan = std::mem::take(&mut w.play.entry);
+                let hidden = plan.enters_face_down();
                 if let Some(id) = w.zones.object_of_card(card)
-                    && w.permanents.get(id).is_some_and(|p| !p.status().face_down)
+                    && w.permanents
+                        .get(id)
+                        .is_some_and(|p| p.status().face_down == hidden)
                 {
                     w.complete_entry(choices, id, plan)?;
                 }
