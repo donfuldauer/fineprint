@@ -1063,8 +1063,19 @@ export class App {
     const z = match.frame.view.zones;
     if (zone === "library") return this.browseLibrary(player);
     const list: CardView[] = zone === "graveyard" ? z.graveyards[player] ?? [] : z[zone].filter((c) => c.ownerId === player);
-    const shown = list.map((c) => ({ face: faceOf(c, this.collection.pack), unread: unreadOf(c, match.unread) })).filter((c) => c.face !== null);
-    this.hud.zone(`${match.names.get(player)}: ${zone}`, shown.map((c) => c.face!), [], shown.map((c) => c.unread));
+    const shown = list.map((c) => ({ id: c.objectId, face: faceOf(c, this.collection.pack), unread: unreadOf(c, match.unread) })).filter((c) => c.face !== null);
+    this.hud.zone(`${match.names.get(player)}: ${zone}`, shown.map((c) => c.face!), [], shown.map((c) => c.unread), shown.map((c) => this.playFrom(c.id)));
+  }
+  /** Plays a card of an open pile, or null when it can't be played now. */
+  private playFrom(id: string): (() => void) | null {
+    const { decision } = this;
+    if (decision?.kind !== "PRIORITY_ACTION" || !decision.halos().has(id)) return null;
+    return () => {
+      // The moment may have passed while the pile was open.
+      if (this.decision !== decision) return this.hud.toast("That card cannot be played now.");
+      // Its ways to be played are on the panel already.
+      if (decision.halos().get(id) !== "selected") this.choose(id);
+    };
   }
   /** Library cards that the viewer knows. Those with a known place come first, from the top down. */
   private browseLibrary(player: string) {
@@ -1196,6 +1207,8 @@ export class App {
     const table = this.live?.table;
     if (id && table) {
       const pile = table.zoneOf(id);
+      // A pile opens even when its top card can be played, so the cards below stay in reach.
+      if (pile && this.decision?.kind === "PRIORITY_ACTION") return this.browse(pile.seat, pile.zone);
       if (this.decision?.halos().get(id) || table.isInHand(id)) return this.choose(id);
       if (pile) return this.browse(pile.seat, pile.zone);
       if (this.decision) this.decision.pick({ object: id });

@@ -61,6 +61,11 @@ files again. **Use the showcase set** deletes the copy.
 Lines that the engine can't read yet do nothing. Play counts the cards of the chosen decks that have such
 lines and lists them, and the enlarged card names them in the gallery and in a match.
 
+## Graveyards and exile
+
+Click a pile to see its cards. A pile glows when one of them can be played. In the open pile, click a
+glowing card to play it, or right click to read it.
+
 ## Best of 3
 
 With two players, *Play* offers best of 1 or best of 3. The first player with two wins takes the match,

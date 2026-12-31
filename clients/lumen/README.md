@@ -32,6 +32,7 @@ The [desktop app](desktop/README.md) wraps the same build for Linux, Windows and
 | Click a glowing card, or drag it onto the table | Play it, or choose it |
 | Right click, or hold on a touch screen | Full card with notes on its keywords |
 | Click a portrait | Choose that player, or look through a graveyard |
+| Click a graveyard or exile | See its cards. A glowing one can be played: click it, or right click to read it |
 | Click a library | See the cards in it that you know |
 | Space or Enter | Confirm the suggested answer |
 | Escape | Take back the spell you are announcing, or open the match menu |

@@ -343,7 +343,9 @@ func _explain(id: String) -> void:
 
 func click(id: String) -> void:
 	var pile := table.pile_of(id)
-	if table.is_in_hand(id) or (decision and decision.halos().get(id, "none") != "none"): choose(id)
+	# A pile opens even when its top card can be played, so the cards below stay in reach.
+	if pile and decision and decision.kind == "PRIORITY_ACTION": browse(pile[0], pile[1])
+	elif table.is_in_hand(id) or (decision and decision.halos().get(id, "none") != "none"): choose(id)
 	elif pile: browse(pile[0], pile[1])
 	elif decision: decision.pick(id)
 
@@ -360,12 +362,24 @@ func browse(player: String, zone: String) -> void:
 	var list: Array = state.view.graveyards.get(player, []) if zone == "graveyard" else state.view.exile_of(player) if zone == "exile" else state.view.command_of(player)
 	var faces: Array[CardFace] = []
 	var unread: Dictionary[CardFace, PackedStringArray] = {}
+	var plays: Array[Callable] = []
 	for c: Dictionary in list:
 		var face := state.pack.face_of(c)
 		if face == null: continue
 		faces.append(face)
 		unread[face] = state.unread(c)
-	_hud.zone("%s: %s" % [state.name_of(player), zone], faces, func(face: CardFace) -> PackedStringArray: return unread[face])
+		plays.append(_play_from(c.objectId))
+	_hud.zone("%s: %s" % [state.name_of(player), zone], faces, func(face: CardFace) -> PackedStringArray: return unread[face], plays)
+
+## Plays a card of an open pile. Not valid when it can't be played now.
+func _play_from(id: String) -> Callable:
+	var asked := decision
+	if asked == null or asked.kind != "PRIORITY_ACTION" or id not in asked.halos(): return Callable()
+	return func() -> void:
+		# The moment may have passed while the pile was open.
+		if decision == null or decision != asked: _hud.toast("That card cannot be played now.")
+		# Its ways to be played are on the panel already.
+		elif decision.halos().get(id) != "selected": choose(id)
 
 ## Shows the cards of a library that this viewer knows: those with a known place from the top, then the rest.
 func _browse_library(player: String) -> void:

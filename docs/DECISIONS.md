@@ -20712,6 +20712,14 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 
 **Alternatives:** a second trigger for the other card (the permanent died only once).
 
+## Lumen — a click on a graveyard or exile pile
+
+**Decision:** while a player has priority, a click on a graveyard or exile pile opens it, also when its top card can be played. Cards that can be played glow in the open pile and a click plays them. The pile glows on the table when any card in it can be played. While targets are chosen, a click on a glowing top card still chooses it.
+
+**Rationale:** REQ-NFR-003. The top card took every click, so the cards below could only be played from the list of actions, and nothing on the table told that they could be.
+
+**Alternatives:** a separate control to open the pile (the count beside the portrait already is one, and it was missed); one click to play the top card (it hides the pile again).
+
 ## Additional costs that can't be paid aren't asked for
 
 **Decision:** the question for the costs of a spell lists only the additional costs that the player could pay together with the rest of the price, a repeatable one as often as it can be paid. If nothing is left to ask, there is no question. The answer names a cost by its place in the list that was asked. Mana the player can still make counts, also from abilities that cost {T} and life. The question stays complete if a mana ability is available that only the player can decide on, if the search reaches its limit, or if not even the plain price looks payable. A cost with a fallback whose first branch can't be paid takes the fallback.
