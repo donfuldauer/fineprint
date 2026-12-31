@@ -1867,6 +1867,7 @@ impl World {
             }
         }
         for (id, group) in &registry.live_prevention {
+            registry.damage_targets.remove(id);
             if group.source.is_some() {
                 registry.damage_sources.remove(id);
             }
@@ -1874,7 +1875,6 @@ impl World {
         let rewards = std::mem::take(&mut registry.damage_results);
         let consequences = std::mem::take(&mut registry.consequences);
         let handled = std::mem::take(&mut registry.handled);
-        registry.damage_targets.clear();
         registry.initial_unpreventable = false;
         registry.counter_ceiling = None;
         registry.blocked_regeneration.clear();

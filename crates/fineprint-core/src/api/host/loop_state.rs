@@ -555,6 +555,19 @@ impl World {
                 relative.sort_unstable();
                 relative.encode_canonical(&mut key);
             }
+            if let Some(targets) = self.replacements.damage_targets.get(&id) {
+                use crate::events::DamageTarget;
+                key.extend_from_slice(b"damageTargets");
+                let mut relative: Vec<_> = targets
+                    .iter()
+                    .map(|target| match target {
+                        DamageTarget::Object(id) => DamageTarget::Object(ObjectId::new(rank(*id))),
+                        player => *player,
+                    })
+                    .collect();
+                relative.sort_unstable();
+                relative.encode_canonical(&mut key);
+            }
             effect.contained.encode_canonical(&mut key);
             let children = match &effect.action {
                 Action::Modify(change) => {

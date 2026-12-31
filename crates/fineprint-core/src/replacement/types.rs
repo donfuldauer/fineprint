@@ -847,6 +847,7 @@ pub struct ReplacementRegistry {
     pub(crate) initial_unpreventable: bool,
     /// Transient room per recipient for a capped PUT_COUNTERS proposal.
     pub(crate) counter_ceiling: Option<(String, BTreeMap<CounterTarget, i64>)>,
+    // The recipients that share a resolved shield, or a filter for a single batch.
     pub(crate) damage_targets: BTreeMap<EffectId, std::collections::BTreeSet<DamageTarget>>,
     // Transient, for one damage batch: what the effects do with the damage that they handled, how
     // much that was, and the rule effect behind each effect with a limit.
@@ -1044,6 +1045,10 @@ impl CanonicalEncode for ReplacementRegistry {
         if !self.damage_sources.is_empty() {
             out.extend_from_slice(b"damageSources");
             self.damage_sources.encode_canonical(out);
+        }
+        if !self.damage_targets.is_empty() {
+            out.extend_from_slice(b"damageTargets");
+            self.damage_targets.encode_canonical(out);
         }
         if !self.regeneration_then.is_empty() {
             out.extend_from_slice(b"regenerationThen");

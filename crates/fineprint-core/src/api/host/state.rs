@@ -454,8 +454,7 @@ impl StateHost for World {
     ) -> Result<(), ChoiceError> {
         let held = |w: &World, id| w.permanents.get(id).map(|p| p.controller());
         let before: Vec<_> = changes.iter().map(|&(id, _)| held(self, id)).collect();
-        self.change_controllers(changes, duration, source)?;
-        self.play.hooks.flow.noted |= !changes.is_empty();
+        self.play.hooks.flow.noted |= self.change_controllers(changes, duration, source)?;
         // An effect that gives a player what they already control is no control change.
         let events = changes
             .iter()
