@@ -166,6 +166,7 @@ pub fn mode(id: &str, targets: Vec<TargetSlotAST>) -> ModeAST {
 /// A mode set.
 pub fn modeset(min: u32, max: u32, modes: Vec<ModeAST>) -> ModeSetAST {
     ModeSetAST {
+        different_targets: None,
         min,
         max,
         once_per: None,

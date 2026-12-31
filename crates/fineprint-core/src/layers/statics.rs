@@ -988,6 +988,34 @@ fn expression(
                 attr: PlayerAttr::HandSize,
             }
         }
+        // CR 607.2a. The cards exiled with the source, as a condition can count them. No layer of
+        // the battlefield changes what they are.
+        V::Count(s) if linked_exile(s).is_some() => V::Count(linked_cards(s, text)?),
+        V::Aggregate {
+            op,
+            attr:
+                attr @ (fineprint_dsl::expr::AggregateAttr::Power
+                | fineprint_dsl::expr::AggregateAttr::Toughness
+                | fineprint_dsl::expr::AggregateAttr::ManaValue),
+            color: None,
+            counter_kind: None,
+            selector: s,
+        } if linked_exile(s).is_some() => V::Aggregate {
+            op: *op,
+            attr: *attr,
+            color: None,
+            counter_kind: None,
+            selector: linked_cards(s, text)?,
+        },
+        V::Distinct {
+            attr,
+            selector: s,
+            largest,
+        } if linked_exile(s).is_some() => V::Distinct {
+            attr: *attr,
+            largest: *largest,
+            selector: linked_cards(s, text)?,
+        },
         V::Count(s)
             if matches!(s.as_ref(),
                 ObjectSelectorAST::Filter(f) if f.zones.as_deref() == Some(&[Zone::Exile])
@@ -2346,6 +2374,16 @@ fn linked_exile(sel: &ObjectSelectorAST) -> Option<&str> {
     }
 }
 
+/// The selector of [`linked_exile`] with its words resolved.
+fn linked_cards(
+    sel: &ObjectSelectorAST,
+    text: &TextTokenStream,
+) -> Result<Box<ObjectSelectorAST>, String> {
+    resolve_selector_words(sel, text)
+        .map(Box::new)
+        .map_err(|e| unsupported(format!("STATIC linked cards: {e}")))
+}
+
 /// The links that a condition admitted by [`gate_predicate`] reads.
 fn gate_links<'a>(p: &'a PredicateAST, out: &mut Vec<&'a str>) {
     match p {
@@ -3256,9 +3294,21 @@ fn install(
                     .ok_or_else(|| unsupported("unstamped STATIC source"))?;
                 let origin = EffectOrigin::Static { granted_at };
                 let timestamp = super::static_effect_timestamp(timestamp, &origin);
+                // CR 607.2a. What the amounts of the ability count.
+                let mut linked = Cow::Borrowed(&ctx);
+                let links = a.base.link_ids.iter().flatten();
+                for link in links.filter(|l| l.starts_with("action.linked.exiled.")) {
+                    let found = board
+                        .starting
+                        .map_or_else(Vec::new, |facts| facts.linked_exiles(source, link));
+                    linked.to_mut().linked.insert(
+                        link.clone(),
+                        found.into_iter().map(Referent::Object).collect(),
+                    );
+                }
                 let live = Live {
                     board,
-                    ctx: &ctx,
+                    ctx: &linked,
                     text: &text,
                     values,
                 };

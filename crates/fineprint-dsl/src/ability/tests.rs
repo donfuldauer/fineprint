@@ -1899,6 +1899,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         effect: Vec::new(),
     };
     s.modes = Some(ModeSetAST {
+        different_targets: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1910,6 +1911,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        different_targets: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1921,6 +1923,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        different_targets: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1932,6 +1935,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        different_targets: None,
         once_per: None,
         conditional: None,
         x_bound: None,

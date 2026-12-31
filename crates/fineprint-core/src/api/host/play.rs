@@ -2676,30 +2676,34 @@ impl World {
                 continue;
             }
             for &p in &players {
-                let shown = [RuleKind::CastPermission, RuleKind::PlayPermission]
-                    .into_iter()
-                    .flat_map(|kind| self.play.rules.applying(kind, p))
-                    .filter(|e| {
-                        e.modification
-                            .params
-                            .get("faceDown")
-                            .is_some_and(|v| *v == true)
-                    })
-                    .any(|e| {
-                        let mut ctx = Self::rule_context(e);
-                        self.install_links(&mut ctx);
-                        e.modification
-                            .params
-                            .get("objects")
-                            .and_then(|raw| serde_json::from_value(raw.clone()).ok())
-                            .is_some_and(|r: fineprint_dsl::expr::ReferenceAST| {
-                                crate::interp::resolve_reference(self, &ctx, &r).is_ok_and(
-                                    |found| {
-                                        found.items.contains(&crate::interp::Referent::Object(id))
-                                    },
-                                )
+                let shown = [
+                    RuleKind::CastPermission,
+                    RuleKind::PlayPermission,
+                    RuleKind::ZoneRule,
+                ]
+                .into_iter()
+                .flat_map(|kind| self.play.rules.applying(kind, p))
+                .filter(|e| {
+                    looks_at_exiled(&e.modification)
+                        || e.modification.kind != RuleKind::ZoneRule
+                            && e.modification
+                                .params
+                                .get("faceDown")
+                                .is_some_and(|v| *v == true)
+                })
+                .any(|e| {
+                    let mut ctx = Self::rule_context(e);
+                    self.install_links(&mut ctx);
+                    e.modification
+                        .params
+                        .get("objects")
+                        .and_then(|raw| serde_json::from_value(raw.clone()).ok())
+                        .is_some_and(|r: fineprint_dsl::expr::ReferenceAST| {
+                            crate::interp::resolve_reference(self, &ctx, &r).is_ok_and(|found| {
+                                found.items.contains(&crate::interp::Referent::Object(id))
                             })
-                    });
+                        })
+                });
                 if shown && self.play.knowledge.can_identify(&self.zones, p, id) != Ok(true) {
                     looks.push((p, id));
                 }
@@ -3485,8 +3489,13 @@ pub(super) fn free_exile_fault(rule: &fineprint_dsl::ability::RuleModification) 
         && !rule.params.contains_key("onlyMode")
         && rule.cost.is_none()
         && has("action", crate::actions::ACTION_CAST);
+    // The same cards for what they cost: each source allows one of them each turn.
+    let paid = has("zone", "EXILE")
+        && !rule.params.contains_key("onlyMode")
+        && rule.cost.is_none()
+        && has("action", crate::actions::ACTION_CAST);
     let read = limit == "EACH"
-        && (library || has("zone", "EXILE") && has("onlyMode", "WITHOUT_PAYING"))
+        && (library || paid || has("zone", "EXILE") && has("onlyMode", "WITHOUT_PAYING"))
         && rule.params.contains_key("objects")
         && !rule.params.contains_key("onceOnYourTurn");
     (!read).then(|| {
@@ -3516,6 +3525,37 @@ pub(super) fn use_limit_fault(
     (!read).then(|| {
         "CAST_PERMISSION: limit is 1, in a resolved effect with a zone and objects".to_owned()
     })
+}
+
+/// CR 406.3. Whether `rule` lets a player look at cards in exile, as `ZONE_RULE` with the action
+/// `LOOK_AT_EXILED` does without a permission to play them.
+fn looks_at_exiled(rule: &fineprint_dsl::ability::RuleModification) -> bool {
+    rule.kind == RuleKind::ZoneRule
+        && rule
+            .params
+            .get("action")
+            .is_some_and(|v| v == "LOOK_AT_EXILED")
+}
+
+/// REQ-ING-008. What keeps a `LOOK_AT_EXILED` rule from being read: it has players and a LINKED
+/// reference, and nothing else.
+pub(super) fn exile_look_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    if !looks_at_exiled(rule) {
+        return None;
+    }
+    let linked = rule
+        .params
+        .get("objects")
+        .and_then(|o| o.get("ref"))
+        .is_some_and(|r| r == "LINKED");
+    let read = linked
+        && rule.params.contains_key("players")
+        && rule.cost.is_none()
+        && rule
+            .params
+            .keys()
+            .all(|k| matches!(k.as_str(), "action" | "objects" | "players"));
+    (!read).then(|| "LOOK_AT_EXILED needs players and a LINKED reference".to_owned())
 }
 
 /// REQ-ING-008. What keeps `faceDown` of a permission from being read.

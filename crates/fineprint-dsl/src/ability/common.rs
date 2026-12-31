@@ -934,6 +934,9 @@ pub struct ModeSetAST {
     pub x_bound: Option<XBound>,
     /// The modes are picked at random as the triggered ability is put onto the stack.
     pub random: Option<bool>,
+    /// Every chosen mode needs a target of its own that no other chosen mode has. Only `true`, for
+    /// a triggered ability whose modes each have one required target.
+    pub different_targets: Option<bool>,
     /// Each selection is an independent occurrence (CR 700.2d).
     pub repeats_allowed: Option<bool>,
     /// The modes, in printed order.
@@ -987,6 +990,17 @@ impl ModeSetAST {
         {
             return Err("random modes need random: true and one fixed number of modes".into());
         }
+        if self.different_targets.is_some()
+            && (self.different_targets != Some(true)
+                || self.max < 2
+                || self.repeats_allowed == Some(true)
+                || self.modes.iter().any(|m| {
+                    !matches!(m.targets.as_deref(), Some([slot])
+                        if slot.is_anchor() && slot.random.is_none())
+                }))
+        {
+            return Err("differentTargets needs modes with one required target each".into());
+        }
         if self.repeats_allowed == Some(true) {
             if self.max > 4096 || self.once_per.is_some() || self.conditional.is_some() {
                 return Err("invalid repeated mode bounds".into());
@@ -1030,6 +1044,7 @@ impl FromJson for ModeSetAST {
                 .transpose()?,
             x_bound: o.opt("xBound")?.map(XBound::from_json).transpose()?,
             random: opt_bool(&mut o, "random")?,
+            different_targets: opt_bool(&mut o, "differentTargets")?,
             modes: vec_of(o.req("modes")?, "modes", true)?,
         };
         o.finish()?;
@@ -1048,6 +1063,7 @@ impl Members for ModeSetAST {
         put_opt(m, "repeatsAllowed", self.repeats_allowed.as_ref())?;
         put_opt(m, "xBound", self.x_bound.as_ref())?;
         put_opt(m, "random", self.random.as_ref())?;
+        put_opt(m, "differentTargets", self.different_targets.as_ref())?;
         m.serialize_entry("modes", &self.modes)
     }
 }

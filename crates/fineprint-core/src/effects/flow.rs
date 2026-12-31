@@ -234,7 +234,9 @@ fn dispatch<H: FlowHost>(
                     objects,
                     to_zone: fineprint_dsl::expr::Zone::Battlefield,
                     ..
-                } => Some(objects_of(host, ctx, objects)?),
+                }
+                | Instruction::Manifest { objects, .. }
+                | Instruction::Cloak { objects } => Some(objects_of(host, ctx, objects)?),
                 _ => None,
             };
             let mark = host.event_mark();

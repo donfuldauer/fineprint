@@ -365,6 +365,7 @@ fn req_event_002_pending_from_waiting_and_description() {
     a.optional = Some(true);
     a.targets = Some(vec![tslot(0, 1, 1)]);
     a.modes = Some(ModeSetAST {
+        different_targets: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1281,6 +1282,7 @@ fn req_event_002_no_legal_target_removal() {
 fn modal(source: u64, id: &str, min: u32, max: u32, modes: Vec<ModeAST>) -> PendingTrigger {
     PendingTrigger {
         modes: Some(ModeSetAST {
+            different_targets: None,
             min,
             max,
             once_per: None,

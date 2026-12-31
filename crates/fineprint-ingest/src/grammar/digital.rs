@@ -210,9 +210,6 @@ impl Names {
         use fineprint_dsl::ability::{EventKind, Trigger};
         let mut linked = BTreeSet::new();
         if printed.to_ascii_lowercase().contains("one-time boon with ") && !line.ast.is_empty() {
-            if !record.digital_only {
-                return None;
-            }
             linked.insert("boon");
         }
         for ability in &line.ast {
@@ -1004,8 +1001,10 @@ mod tests {
             } else {
                 assert_eq!(delay["effect"][0]["op"], "UNLESS");
             }
+            // The boon itself isn't digital, but a perpetual change is.
             input.digital_only = false;
-            assert!(!parser.parse(&input).fully_parsed());
+            let paper = parser.parse(&input).fully_parsed();
+            assert_eq!(paper, !rule.contains("perpetually"), "{text}");
         }
         for t in [
             r#"You get a one-time boon with "Draw a card.""#,
