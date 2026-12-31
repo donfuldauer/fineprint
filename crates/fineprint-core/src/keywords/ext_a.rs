@@ -453,6 +453,7 @@ fn event(
         bind,
         batch: None,
         batch_by: None,
+        or_kinds: None,
     })
 }
 
@@ -596,6 +597,7 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
         attached_to: None,
         entry_counters: None,
         attacking: None,
+        face_down_as: None,
         objects,
         to_zone,
         position: None,
@@ -720,6 +722,7 @@ fn one_target(selector: ObjectSelectorAST) -> Option<Vec<TargetSlotAST>> {
         chooser: None,
         stack_targets: None,
         if_cost: None,
+        random: None,
         slot: 0,
         selector,
         min: 1,
@@ -1228,6 +1231,7 @@ fn expand_ninjutsu(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         attached_to: None,
         entry_counters: None,
         attacking: None,
+        face_down_as: None,
         objects: self_ref(),
         to_zone: Zone::Battlefield,
         position: None,
@@ -1631,6 +1635,7 @@ fn expand_epic(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         targets: None,
         trigger: your_upkeep(),
         effect: vec![Instruction::CopySpellOrAbility {
+            for_each_target: None,
             objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
                 var: EPIC_VAR.to_owned(),
             }),
@@ -2045,6 +2050,7 @@ fn expand_ripple(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             attached_to: None,
             entry_counters: None,
             attacking: None,
+            face_down_as: None,
             objects: revealed_in_library(),
             to_zone: Zone::Library,
             position: Some(Position::Bottom),

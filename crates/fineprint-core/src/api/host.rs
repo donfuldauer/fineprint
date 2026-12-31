@@ -64,6 +64,7 @@ mod melding;
 mod multiplayer;
 mod opening;
 mod outside;
+mod past_events;
 pub(crate) use layouts::room_base;
 pub(crate) use undefined_x_limits::check_chosen_x;
 #[path = "../turn/control_host.rs"]
@@ -234,6 +235,9 @@ impl crate::layers::statics::StaticFacts for World {
     }
     fn declared_attacker(&self, id: ObjectId) -> bool {
         self.play.attacked.contains(&id)
+    }
+    fn chronicle(&self) -> &crate::interp::Chronicle {
+        &self.play.chronicle
     }
     fn sacrifices(&self) -> &[crate::interp::ObjectView] {
         &self.play.sacrificed
@@ -426,6 +430,17 @@ pub(crate) fn mana_value_source(
 }
 
 impl ObjectWorld for Board<'_> {
+    fn has_adventure(&self, id: ObjectId) -> bool {
+        self.zones
+            .object(id)
+            .and_then(|o| self.defs.get(&o.card))
+            .is_some_and(|d| {
+                d.faces
+                    .iter()
+                    .any(|f| f.face_kind == fineprint_dsl::card::FaceKind::Adventure)
+            })
+    }
+
     fn layer_history(&self) -> Option<&crate::events::History> {
         Some(self.events.history())
     }
@@ -1567,6 +1582,7 @@ impl TurnHost for World {
         }
         self.play.track_previous_casts =
             !self.play.previous_casts.is_empty() && self.uses_turn_fact("turn.lastMaxSpells");
+        self.end_chronicle_turn();
         self.play.attack_history.clear();
         self.play.block_pairs.clear();
         self.play.combat_power.clear();
@@ -2174,6 +2190,16 @@ mod transformed_tests;
 
 #[cfg(test)]
 mod back_face_entry_tests;
+#[cfg(test)]
+mod feat_11_tests;
+#[cfg(test)]
+mod feat_12_tests;
+#[cfg(test)]
+mod feat_13_tests;
+#[cfg(test)]
+mod feat_14_tests;
+#[cfg(test)]
+mod feat_15_tests;
 #[cfg(test)]
 mod feat_1_tests;
 #[cfg(test)]

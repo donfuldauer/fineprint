@@ -97,6 +97,9 @@ impl World {
         if self.play.attacked.contains(&view.id) {
             view.designations.insert(ATTACKED_THIS_TURN.into());
         }
+        for key in self.play.chronicle.designations(view.id, view.controller) {
+            view.designations.insert(key.into());
+        }
         for (role, ids) in &self.play.combat_declarations {
             if ids.contains(&view.id) {
                 view.designations.insert(role.clone());
@@ -257,6 +260,13 @@ impl InterpEnv for World {
                     .into_iter()
                     .filter(|p| self.opponents(player, *p)),
             )),
+            "game.playerCounters" => Some(
+                InterpEnv::players(self)
+                    .into_iter()
+                    .filter_map(|p| self.game.player(p))
+                    .flat_map(|p| p.counters().values().copied())
+                    .fold(0i64, i64::saturating_add),
+            ),
             "opponent.maxPoison" => {
                 let poison = PlayerStat::Counters("poison".into());
                 Some(
@@ -275,6 +285,7 @@ impl InterpEnv for World {
                     .is_some(),
             )),
             "controller.commandCasts" => Some(self.leader_cast_count(player)),
+            "controller.landsPlayed" => Some(self.play.lands.get(&player).copied().unwrap_or(0)),
             "controller.crimeThisTurn" => Some(i64::from(self.play.crimes.contains(&player))),
             "controller.completedDungeon" => Some(i64::from(
                 self.game
@@ -500,6 +511,20 @@ impl InterpEnv for World {
     fn blocks(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
         self.permanents.blocks(blocker, attacker)
     }
+    fn has_adventure(&self, object: ObjectId) -> bool {
+        self.own_definition(object).is_some_and(|d| {
+            d.faces
+                .iter()
+                .any(|f| f.face_kind == fineprint_dsl::card::FaceKind::Adventure)
+        })
+    }
+    fn activations_this_turn(&self, source: ObjectId, ability_id: &str) -> i64 {
+        let key = self
+            .activation_with_key(source, ability_id)
+            .map_or_else(|| ability_id.to_owned(), |(_, _, key)| key);
+        let uses = self.play.used_turn.get(&(source, key));
+        i64::from(uses.copied().unwrap_or_default())
+    }
     fn unblocked(&self, attacker: ObjectId) -> bool {
         self.permanents.unblocked(attacker)
     }
@@ -511,6 +536,9 @@ impl InterpEnv for World {
     }
     fn defending_player(&self, id: ObjectId) -> Option<PlayerId> {
         self.interp_env().defending_player(id)
+    }
+    fn base_size(&self, id: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
+        self.interp_env().base_size(id)
     }
     fn memory(&self, id: ObjectId) -> Option<&Memory> {
         // CR 608.2h. What an object noted before it left is last known information.
@@ -584,6 +612,17 @@ impl InterpEnv for World {
                 _ => None,
             })
             .fold(0, i64::saturating_add)
+    }
+    fn chronicle(&self) -> Option<&crate::interp::Chronicle> {
+        Some(&self.play.chronicle)
+    }
+    fn controlled_since_turn_began(&self, id: ObjectId) -> bool {
+        self.permanents.get(id).is_some_and(|p| {
+            p.controlled_continuously_since_start_of(self.game.turn().turn_number())
+        })
+    }
+    fn goaded(&self, id: ObjectId) -> bool {
+        self.permanents.get(id).is_some() && self.goaded_by_anybody(id)
     }
     fn block_pairs_this_turn(&self) -> &[(ObjectView, ObjectView)] {
         &self.play.block_pairs

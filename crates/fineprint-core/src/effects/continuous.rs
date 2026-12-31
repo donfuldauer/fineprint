@@ -151,6 +151,10 @@ pub enum TurnEvent {
     },
 }
 
+/// The parameter of a resolved rule that applies only once this player's turn after this turn
+/// number has begun. An authored rule can't have it.
+pub(crate) const FROM_TURN: &str = "$fromTurnOf";
+
 /// The expiry hook of `duration` for an effect created now with `ctx` (CR 611.2a, 611.2b,
 /// 514.2, 500.4, 500.5a).
 ///
@@ -184,6 +188,11 @@ fn hook_of<H: EffectHost>(
         // point" (nearest: CR 724.1, CR 701.15a).
         DurationAST::UntilEndOfYourNextTurn => ExpiryHook::CleanupOfNextTurnOf {
             player: ctx.controller,
+            after_turn: host.turn_number(),
+        },
+        DurationAST::UntilEndOfNextTurnOf { player, .. } => ExpiryHook::CleanupOfNextTurnOf {
+            player: first_player(host, ctx, player)?
+                .ok_or_else(|| broken("UNTIL_END_OF_NEXT_TURN_OF names no player"))?,
             after_turn: host.turn_number(),
         },
         DurationAST::UntilYourNextTurn => ExpiryHook::BeginningOfNextTurnOf {
@@ -635,6 +644,15 @@ fn create_continuous<H: ContinuousHost>(
             StaticEffect::Rule(rm) => {
                 // CR 611.2c: a rules-modifying part is never locked.
                 let players = host.rule_effect_players(ctx, rm).map_err(host_err)?;
+                let mut modification = rm.clone();
+                if duration.starts_later()
+                    && let ExpiryHook::CleanupOfNextTurnOf { player, after_turn } = &hook
+                {
+                    modification.params.insert(
+                        FROM_TURN.into(),
+                        serde_json::json!([player.get(), after_turn]),
+                    );
+                }
                 post.push(PostPart::Rule(
                     id,
                     RuleEffect {
@@ -643,7 +661,7 @@ fn create_continuous<H: ContinuousHost>(
                         timestamp,
                         origin: EffectOrigin::Resolved,
                         players,
-                        modification: rm.clone(),
+                        modification,
                     },
                 ));
             }
@@ -772,6 +790,14 @@ fn create_delayed<H: ContinuousHost>(
                 lifetime.kind().into(),
             )),
         );
+        if let DurationAST::UntilEndOfNextTurnOf { player, .. } = lifetime {
+            let player = first_player(host, ctx, player)?
+                .ok_or_else(|| broken("UNTIL_END_OF_NEXT_TURN_OF names no player"))?;
+            captured.insert(
+                crate::triggers::TURN_PLAYER.into(),
+                EventField::Player(player),
+            );
+        }
     } else if this_turn {
         captured.insert(
             crate::triggers::TURN_SCOPE.into(),

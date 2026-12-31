@@ -276,6 +276,7 @@ fn gen_choose_mode(rng: &mut Pcg64Dxsm, depth: u32) -> Instruction {
                         chooser: None,
                         stack_targets: None,
                         if_cost: None,
+                        random: None,
                         slot: u32::try_from(j * 2 + pick(rng, 2)).expect("small"),
                         selector: sel(rng),
                         min: 0,
@@ -323,6 +324,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             attached_to: None,
             entry_counters: None,
             attacking: None,
+face_down_as: None,
             objects: sel(rng),
             to_zone: Zone::ALL[pick(rng, Zone::ALL.len())],
             position: maybe(rng, |rng| Position::ALL[pick(rng, 2)]),
@@ -427,6 +429,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             live_groups: flag(rng),
             include_controller: flag(rng),
             gain_prevented_life: flag(rng),
+            divided: None,
         },
         18 => I::Destroy {
             objects: sel(rng),
@@ -448,6 +451,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             generic_unless: None,
             objects: sel(rng),
             unless: maybe(rng, gen_costs),
+            remember_sources: None,
         },
         22 => {
             let divided = flag(rng);
@@ -499,6 +503,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
         },
         31 => I::Incubate { n: val(rng) },
         32 => I::CopySpellOrAbility {
+for_each_target: None,
             objects: sel(rng),
             new_targets: flag(rng),
             copier: maybe(rng, gen_player),

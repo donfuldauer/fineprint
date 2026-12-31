@@ -567,6 +567,11 @@ fn ask_modes(
 /// The binding of a random number for a choice of modes at random. It is drawn before placement,
 /// below [`mode_rolls`], and is gone once the modes are chosen.
 pub(crate) const MODE_ROLL: &str = "$modeRoll";
+/// The random number that names the random targets of a triggered ability, below
+/// [`TARGET_ROLLS`].
+pub(crate) const TARGET_ROLL: &str = "$targetRoll";
+/// Every number of legal targets up to 40 divides this, so that each is as likely as another.
+pub(crate) const TARGET_ROLLS: i64 = 5_342_931_457_063_200;
 
 /// How many equally likely rolls the choice among up to `modes` modes needs: `modes!`, which every
 /// smaller number of legal modes divides evenly. `None` if that is too large.
@@ -719,7 +724,12 @@ fn ask_targets(
             .iter()
             .zip(&candidate)
             .enumerate()
-            .all(|(i, (s, ts))| s.follows(i.checked_sub(1).map(|j| candidate[j].as_slice()), ts))
+            .all(|(i, (s, ts))| {
+                s.follows(
+                    TargetSlot::prior(&request_slots, &candidate, i).as_deref(),
+                    ts,
+                )
+            })
             && valid(&candidate)
         {
             break candidate;
@@ -1083,6 +1093,20 @@ fn put_one<E: PlacementEnv + ?Sized>(
             return remove(placement, trigger);
         };
         answer
+    } else if let ([slot], Some(EventField::Value(FilterValue::Int(roll)))) =
+        (slots.as_slice(), trigger.bindings.get(TARGET_ROLL))
+    {
+        let n = to_usize(slot.ast.min);
+        if slot.legal.len() < n {
+            return remove(placement, trigger);
+        }
+        let drawn = roll_modes(*roll, (0..slot.legal.len()).collect(), n);
+        let targets = vec![drawn.into_iter().map(|i| slot.legal[i]).collect()];
+        if !env.target_combination_legal(&trigger, &chosen_modes, &targets, &placement.stacked) {
+            return remove(placement, trigger);
+        }
+        trigger.bindings.remove(TARGET_ROLL);
+        targets
     } else {
         let Some(answer) = ask_targets(ctx, &trigger, trigger.controller, &slots, |targets| {
             env.target_combination_legal(&trigger, &chosen_modes, targets, &placement.stacked)

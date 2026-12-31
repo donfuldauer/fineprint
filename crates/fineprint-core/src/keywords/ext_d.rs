@@ -482,6 +482,7 @@ fn event(
         bind,
         batch: None,
         batch_by: None,
+        or_kinds: None,
     })
 }
 
@@ -1117,6 +1118,7 @@ fn expand_reconfigure(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         chooser: None,
         stack_targets: None,
         if_cost: None,
+        random: None,
         slot: 0,
         selector: on_battlefield(PredicateAST::And(vec![
             PredicateAST::IsCreature,
@@ -1247,6 +1249,7 @@ fn expand_craft(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         attached_to: None,
         entry_counters: None,
         attacking: None,
+        face_down_as: None,
         objects: self_ref(),
         to_zone: Zone::Battlefield,
         position: None,
@@ -1339,6 +1342,7 @@ const DEMONSTRATE: KeywordMacro = KeywordMacro {
 fn expand_demonstrate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     const OPPONENT: &str = "$demonstrate";
     let copy = |copier| Instruction::CopySpellOrAbility {
+        for_each_target: None,
         objects: self_ref(),
         new_targets: Some(true),
         copier,
@@ -1511,6 +1515,7 @@ fn expand_backup(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         chooser: None,
         stack_targets: None,
         if_cost: None,
+        random: None,
         slot: 0,
         selector: on_battlefield(PredicateAST::IsCreature),
         min: 1,

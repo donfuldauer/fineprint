@@ -277,6 +277,18 @@ pub trait InterpEnv {
     fn departed(&self, id: ObjectId) -> Option<ObjectView> {
         self.lki(id)
     }
+    /// The records of past events that the log doesn't have, if the host keeps any.
+    fn chronicle(&self) -> Option<&super::chronicle::Chronicle> {
+        None
+    }
+    /// Whether the permanent has been under its controller's control since this turn began.
+    fn controlled_since_turn_began(&self, _object: ObjectId) -> bool {
+        false
+    }
+    /// CR 701.15b. Whether an effect that applies now goads the permanent.
+    fn goaded(&self, _object: ObjectId) -> bool {
+        false
+    }
     /// Each attacker and creature that blocked it this turn, as they were then.
     fn block_pairs_this_turn(&self) -> &[(ObjectView, ObjectView)] {
         &[]
@@ -318,6 +330,14 @@ pub trait InterpEnv {
     fn blocked(&self, _attacker: ObjectId) -> bool {
         false
     }
+    /// Whether the card of this object has an Adventure (CR 715.2a).
+    fn has_adventure(&self, _object: ObjectId) -> bool {
+        false
+    }
+    /// How often the ability of `source` with this id has been activated this turn.
+    fn activations_this_turn(&self, _source: ObjectId, _ability_id: &str) -> i64 {
+        0
+    }
     /// True once the attacker becomes unblocked (CR 509.1h).
     fn unblocked(&self, _attacker: ObjectId) -> bool {
         false
@@ -331,6 +351,11 @@ pub trait InterpEnv {
     /// combat damage assignment. Noncombat environments have no blockers.
     fn blocker_count(&self, _attacker: ObjectId) -> i64 {
         0
+    }
+    /// CR 613.4b. The base power and toughness of an object, or of one that has gone as it last
+    /// existed, if they can differ from its power and toughness.
+    fn base_size(&self, _object: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
+        None
     }
     /// The Memory record of an object, if any.
     fn memory(&self, object: ObjectId) -> Option<&Memory>;

@@ -510,6 +510,7 @@ pub fn pattr(r: ReferenceAST, a: PlayerAttr) -> ValueExpressionAST {
 
 pub fn distinct(a: DistinctAttr, sel: ObjectSelectorAST) -> ValueExpressionAST {
     ValueExpressionAST::Distinct {
+        largest: None,
         attr: a,
         selector: Box::new(sel),
     }

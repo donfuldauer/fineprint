@@ -100,6 +100,7 @@ impl<'a> SpendingTrigger<'a> {
                 crate::keywords::expand_action(&keyword).ok()
             }
             "copy" => Some(vec![Instruction::CopySpellOrAbility {
+                for_each_target: None,
                 objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
                     var: SPENT_ON.into(),
                 }),
@@ -210,17 +211,20 @@ impl World {
             "uncounterable"
             | "instant_or_sorcery_uncounterable"
             | "creature_haste"
-            | "creature_haste_turn" => {}
+            | "creature_haste_turn"
+            | "creature_counter" => {}
             _ if text.starts_with("trigger:") => {
                 SpendingTrigger::decode(text)?.effect()?;
             }
             _ => {
                 let (kind, subtype) = text.split_once(':')?;
-                if !matches!(kind, "creature_haste" | "creature_haste_turn")
-                    || !fineprint_dsl::vocab::RulesVocabulary::bundled()
-                        .ok()?
-                        .subtypes_of("Creature")
-                        .any(|name| name.to_ascii_lowercase() == subtype)
+                if !matches!(
+                    kind,
+                    "creature_haste" | "creature_haste_turn" | "creature_counter"
+                ) || !fineprint_dsl::vocab::RulesVocabulary::bundled()
+                    .ok()?
+                    .subtypes_of("Creature")
+                    .any(|name| name.to_ascii_lowercase() == subtype)
                 {
                     return None;
                 }
@@ -281,13 +285,26 @@ impl World {
                 let (kind, quality) = text
                     .split_once(':')
                     .map_or((text, None), |(k, s)| (k, Some(s)));
-                if !matches!(kind, "creature_haste" | "creature_haste_turn")
-                    || !c.card_types.contains("Creature")
+                if !matches!(
+                    kind,
+                    "creature_haste" | "creature_haste_turn" | "creature_counter"
+                ) || !c.card_types.contains("Creature")
                     || quality
                         .is_some_and(|ty| !c.subtypes.iter().any(|s| s.eq_ignore_ascii_case(ty)))
                 {
                     continue;
                 }
+                // CR 614.12. "That creature enters with an additional +1/+1 counter on it."
+                let grant = if kind == "creature_counter" {
+                    serde_json::from_value(serde_json::json!({
+                        "kind":"REPLACEMENT","abilityId":"mana.spend.counter",
+                        "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                        "replaceWith":[{"op":"MODIFY_EVENT",
+                            "set":{"counterKind":"+1/+1","counterCount":1}}]}))
+                    .map_err(|e| failure(e.to_string()))?
+                } else {
+                    crate::layers::keyword_counter_ability("haste")
+                };
                 let timestamp = self
                     .game
                     .stamp_resolved_effect()
@@ -303,9 +320,7 @@ impl World {
                             layer: fineprint_dsl::ability::Layer::L6,
                             is_cda: false,
                             affected: Affected::Objects([spell].into()),
-                            modification: LayerModification::AddAbility(
-                                crate::layers::keyword_counter_ability("haste"),
-                            ),
+                            modification: LayerModification::AddAbility(grant),
                         },
                         None,
                     )

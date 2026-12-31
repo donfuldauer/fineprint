@@ -474,8 +474,15 @@ pub(crate) fn prohibits_from(entry: &RuleEntry, zone: Zone) -> bool {
 pub(crate) fn prohibits_ability(
     entry: &RuleEntry,
     is_mana_ability: bool,
+    is_kind: impl FnOnce(&str) -> bool,
     has_tap: impl FnOnce() -> bool,
 ) -> bool {
+    // A ban of the abilities of one keyword, or of loyalty abilities.
+    if let Some(kind) = entry.modification.params.get("activationKeyword")
+        && !kind.as_str().is_some_and(is_kind)
+    {
+        return false;
+    }
     if let Some(flag) = entry.modification.params.get("tapSymbolOnly")
         && (flag.as_bool() != Some(true) || !has_tap())
     {
@@ -639,12 +646,14 @@ fn ability_key(c: &AbilityCandidate) -> AbilityKey<'_> {
 
 // Share the same prohibition test with the mana window, where the
 // player has no priority and cannot go through the priority menu.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn activation_prohibition(
     rules: &RuleSet,
     player: PlayerId,
     zone: Zone,
     object: ObjectId,
     is_mana_ability: bool,
+    is_kind: impl Fn(&str) -> bool,
     has_tap: impl Fn() -> bool,
     covers: impl Fn(&RuleEntry) -> bool,
 ) -> Option<EffectId> {
@@ -654,7 +663,7 @@ pub(crate) fn activation_prohibition(
             e.action() == Some(ACTION_ACTIVATE)
                 && zone_matches(e, zone)
                 && object_matches(e, object)
-                && prohibits_ability(e, is_mana_ability, &has_tap)
+                && prohibits_ability(e, is_mana_ability, &is_kind, &has_tap)
                 && covers(e)
         })
         .map(|e| e.id)
@@ -671,6 +680,7 @@ fn check_activate(ctx: &Ctx<'_>, c: &AbilityCandidate) -> Legality {
         c.zone,
         c.object,
         c.is_mana_ability,
+        |kind| ctx.host.activation_is_kind(c, kind),
         || ctx.host.activation_has_tap(c),
         |e| ctx.host.prohibition_covers(e, ctx.player, c.object, None),
     ) {

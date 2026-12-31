@@ -39,9 +39,12 @@ fn unmatched(
         R::SelfRef | R::SourceLki | R::Equipped | R::GrantSource { .. } => {
             (!object).then_some(NO_OBJECT)
         }
-        R::Controller | R::Owner | R::ActivePlayer | R::DefendingPlayer | R::EachOpponent => {
-            (!named).then_some("a player is not its subject")
-        }
+        R::Controller
+        | R::Owner
+        | R::ActivePlayer
+        | R::DesignatedPlayer { .. }
+        | R::DefendingPlayer
+        | R::EachOpponent => (!named).then_some("a player is not its subject"),
         R::OwnerOf { of } | R::ControllerOf { of } | R::AttackTargetOf { of } => {
             match of.as_ref() {
                 R::Target { .. } => Some("it names nothing before the ability triggers"),
@@ -81,6 +84,9 @@ fn check_trigger(trigger: &Map<String, Value>, captured: &Map<String, Value>) ->
         return None;
     }
     let matcher: EventMatcher = serde_json::from_value(trigger.get("event")?.clone()).ok()?;
+    if let Some(why) = super::past_events::filter_fault(&matcher) {
+        return Some(why);
+    }
     let subject = matcher.subject.as_ref()?;
     let shape = subject_shape(matcher.kind);
     let why = unmatched((shape.player, shape.object), subject, |var| {

@@ -17,7 +17,19 @@ use crate::expr::json::{JResult, Members, check_bound_var, check_free_str, ser_c
 fn movement(step: &Instruction) -> Option<&Instruction> {
     use Instruction as I;
     match step {
-        I::Mill { .. } | I::Discard { .. } | I::Sacrifice { .. } | I::Destroy { .. } => Some(step),
+        I::Mill { .. }
+        | I::Discard { .. }
+        | I::Sacrifice { .. }
+        | I::Destroy { .. }
+        | I::CounterSpell {
+            abilities: None, ..
+        }
+        | I::SearchLibrary {
+            face_down: None | Some(false),
+            remainder_zone: None,
+            shuffle_first: None | Some(false),
+            ..
+        } => Some(step),
         I::Move {
             face_down: None | Some(false),
             ..
@@ -42,15 +54,42 @@ impl Instruction {
     /// names, the `CHOOSE_MODE` bounds and distinct mode ids, and the `NATIVE_EFFECT` rules.
     pub(crate) fn check(&self) -> JResult<()> {
         use Instruction as I;
+        if let I::ExileUntil { duration, .. }
+        | I::PlayPermissionGrant { duration, .. }
+        | I::Prevent { duration, .. }
+        | I::RedirectDamage { duration, .. }
+        | I::GainControl { duration, .. }
+        | I::CreateDelayedTrigger {
+            duration: Some(duration),
+            ..
+        } = self
+            && duration.starts_later()
+        {
+            return Err("fromTurnStart is for prohibitions only".to_owned());
+        }
         match self {
             I::Move {
                 attached_to,
                 entry_counters,
                 attacking,
                 to_zone,
+                face_down,
+                face_down_as,
+                transformed,
                 ..
             } => {
-                if attached_to.is_some() || entry_counters.is_some() || *attacking == Some(true) {
+                if face_down_as.is_some()
+                    && (*face_down != Some(true) || *transformed == Some(true))
+                {
+                    return Err("faceDownAs requires faceDown and excludes transformed".to_owned());
+                }
+                if attached_to.is_some()
+                    || entry_counters.is_some()
+                    || face_down_as.is_some()
+                    || attacking
+                        .as_ref()
+                        .is_some_and(super::EnterAttacking::attacks)
+                {
                     if *to_zone != crate::expr::Zone::Battlefield {
                         return Err("entry modifiers require BATTLEFIELD".to_owned());
                     }
@@ -222,6 +261,15 @@ impl Instruction {
                 ..
             } => Err("choose only one counter payment".into()),
             I::CounterSpell {
+                abilities: None | Some(super::CounterAbilities::Also(false)),
+                remember_sources: Some(_),
+                ..
+            } => Err("rememberSources needs abilities".into()),
+            I::CounterSpell {
+                remember_sources: Some(key),
+                ..
+            } if key.is_empty() => Err("rememberSources is empty".into()),
+            I::CounterSpell {
                 abilities: Some(super::CounterAbilities::Also(true) | super::CounterAbilities::Only),
                 destination: Some(_),
                 ..
@@ -289,6 +337,11 @@ impl Instruction {
                 }
                 Ok(())
             }
+            I::CopySpellOrAbility {
+                for_each_target: Some(_),
+                new_targets: Some(_),
+                ..
+            } => Err("forEachTarget excludes newTargets".into()),
             I::CreateCopyToken {
                 except: Some(e), ..
             }
@@ -312,9 +365,17 @@ impl Instruction {
             I::CreateContinuousEffect {
                 effects,
                 lock_affected_set,
-                ..
+                duration,
             } => {
                 check_non_empty(effects, "effects")?;
+                if duration.starts_later()
+                    && !effects.iter().all(|e| {
+                        matches!(e, crate::ability::StaticEffect::Rule(rule)
+                            if rule.kind == crate::ability::RuleKind::Prohibition)
+                    })
+                {
+                    return Err("fromTurnStart is for prohibitions only".to_owned());
+                }
                 super::check_lock_in(effects, *lock_affected_set)
             }
             I::CreateDelayedTrigger {
@@ -334,6 +395,7 @@ impl Instruction {
                                     | D::UntilEndOfCombat
                                     | D::UntilYourNextTurn
                                     | D::UntilEndOfYourNextTurn
+                                    | D::UntilEndOfNextTurnOf { .. }
                             )
                         ))
                 {
@@ -347,6 +409,33 @@ impl Instruction {
                     c.keys().try_for_each(|k| check_bound_var(k))?;
                 }
                 Ok(())
+            }
+            I::Prevent {
+                divided,
+                recipients,
+                amount,
+                live_groups,
+                next_time,
+                ..
+            } if divided.is_some() => {
+                // CR 601.2d. The division is announced for the targets of one slot.
+                let sound = *divided == Some(true)
+                    && amount.is_some()
+                    && live_groups.is_none()
+                    && next_time.is_none()
+                    && matches!(
+                        recipients,
+                        Some(crate::ability::EventSubject::Object(
+                            crate::expr::ObjectSelectorAST::Ref(
+                                crate::expr::ReferenceAST::Target { .. }
+                            )
+                        ))
+                    );
+                if sound {
+                    Ok(())
+                } else {
+                    Err("a divided prevention needs an amount and target recipients".to_owned())
+                }
             }
             I::Regenerate {
                 then: Some(then), ..
@@ -596,6 +685,8 @@ impl Instruction {
                         Some(
                             I::Mill { .. }
                                 | I::Discard { .. }
+                                | I::CounterSpell { .. }
+                                | I::SearchLibrary { .. }
                                 | I::Move {
                                     to_zone: crate::expr::Zone::Battlefield,
                                     ..
@@ -1026,6 +1117,7 @@ impl Instruction {
                 to_zone,
                 position,
                 face_down,
+                face_down_as,
                 tapped,
                 under_control_of,
                 transformed,
@@ -1035,6 +1127,7 @@ impl Instruction {
                 m.serialize_entry("toZone", to_zone)?;
                 put_opt(m, "position", position.as_ref())?;
                 put_opt(m, "faceDown", face_down.as_ref())?;
+                put_opt(m, "faceDownAs", face_down_as.as_ref())?;
                 put_opt(m, "tapped", tapped.as_ref())?;
                 put_opt(m, "underControlOf", under_control_of.as_ref())?;
                 put_opt(m, "transformed", transformed.as_ref())?;
@@ -1200,6 +1293,7 @@ impl Instruction {
                 live_groups,
                 include_controller,
                 gain_prevented_life,
+                divided,
             } => {
                 m.serialize_entry("duration", duration)?;
                 put_opt(m, "source", source.as_ref())?;
@@ -1210,7 +1304,8 @@ impl Instruction {
                 put_opt(m, "nextTime", next_time.as_ref())?;
                 put_opt(m, "liveGroups", live_groups.as_ref())?;
                 put_opt(m, "includeController", include_controller.as_ref())?;
-                put_opt(m, "gainPreventedLife", gain_prevented_life.as_ref())
+                put_opt(m, "gainPreventedLife", gain_prevented_life.as_ref())?;
+                put_opt(m, "divided", divided.as_ref())
             }
             I::Destroy {
                 objects,
@@ -1258,12 +1353,14 @@ impl Instruction {
                 abilities,
                 destination,
                 generic_unless,
+                remember_sources,
             } => {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "abilities", abilities.as_ref())?;
                 put_opt(m, "destination", destination.as_ref())?;
                 put_opt(m, "genericUnless", generic_unless.as_ref())?;
-                put_opt(m, "unless", unless.as_ref())
+                put_opt(m, "unless", unless.as_ref())?;
+                put_opt(m, "rememberSources", remember_sources.as_ref())
             }
             I::PutCounters {
                 maximum_total,
@@ -1284,7 +1381,7 @@ impl Instruction {
                 count,
             } => {
                 m.serialize_entry("objects", objects)?;
-                m.serialize_entry("kind", kind)?;
+                crate::expr::put_counter_kind(m, kind)?;
                 m.serialize_entry("count", count)
             }
             I::RemoveSelectedCounters {
@@ -1319,7 +1416,7 @@ impl Instruction {
             } => {
                 m.serialize_entry("from", from)?;
                 m.serialize_entry("to", to)?;
-                m.serialize_entry("kind", kind)?;
+                crate::expr::put_counter_kind(m, kind)?;
                 m.serialize_entry("count", count)
             }
             I::Proliferate { choice } => put_opt(m, "choice", choice.as_ref()),
@@ -1357,11 +1454,13 @@ impl Instruction {
             I::CopySpellOrAbility {
                 objects,
                 new_targets,
+                for_each_target,
                 copier,
                 except,
             } => {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "newTargets", new_targets.as_ref())?;
+                put_opt(m, "forEachTarget", for_each_target.as_ref())?;
                 put_opt(m, "copier", copier.as_ref())?;
                 put_opt(m, "except", except.as_ref())
             }
@@ -1402,6 +1501,9 @@ impl Instruction {
             }
             I::TurnFaceUp { objects, profile } | I::TurnFaceDown { objects, profile } => {
                 m.serialize_entry("objects", objects)?;
+                if let Some(listed) = profile.as_deref().and_then(super::FaceDownAs::of_text) {
+                    return m.serialize_entry("faceDownAs", &listed);
+                }
                 put_opt(m, "profile", profile.as_ref())
             }
             I::Attach { objects, to } => {

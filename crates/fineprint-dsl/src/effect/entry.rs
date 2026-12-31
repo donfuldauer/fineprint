@@ -1,0 +1,142 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! How a card enters (REQ-DSL-010): whom it attacks and what it is face down.
+
+use serde::Serialize;
+use serde::ser::{SerializeMap, Serializer};
+use serde_json::Value;
+
+use crate::expr::ReferenceAST;
+use crate::expr::json::{
+    AsMap, FromJson, JResult, Members, Obj, deserialize_via_from_json, str_of,
+};
+
+/// `MOVE.attacking` (CR 508.4): `true`, or a reference to the player that it attacks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EnterAttacking {
+    /// Whether it enters attacking; its controller chooses whom.
+    Any(bool),
+    /// It attacks this player, or a planeswalker that the player controls.
+    Player(ReferenceAST),
+}
+
+impl EnterAttacking {
+    /// Whether the card enters attacking at all.
+    #[must_use]
+    pub fn attacks(&self) -> bool {
+        *self != EnterAttacking::Any(false)
+    }
+}
+
+impl FromJson for EnterAttacking {
+    fn from_json(v: &Value) -> JResult<Self> {
+        match v {
+            Value::Bool(attacking) => Ok(EnterAttacking::Any(*attacking)),
+            _ => Ok(EnterAttacking::Player(ReferenceAST::from_json(v)?)),
+        }
+    }
+}
+
+impl Serialize for EnterAttacking {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            EnterAttacking::Any(attacking) => s.serialize_bool(*attacking),
+            EnterAttacking::Player(player) => player.serialize(s),
+        }
+    }
+}
+
+/// The characteristics that an effect lists for a face-down permanent (CR 708.2):
+/// `{"power","toughness","cardTypes","subtypes"?}`. It has no others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FaceDownAs {
+    /// Power.
+    pub power: i64,
+    /// Toughness.
+    pub toughness: i64,
+    /// Its card types, with Creature (JSON `cardTypes`).
+    pub card_types: Vec<String>,
+    /// Its subtypes.
+    pub subtypes: Vec<String>,
+}
+
+impl FaceDownAs {
+    /// The JSON form as a text, which a profile name can't be.
+    pub(crate) fn text(&self) -> JResult<String> {
+        serde_json::to_string(self).map_err(|e| e.to_string())
+    }
+
+    /// The characteristics that a profile text lists, if it isn't a name.
+    #[must_use]
+    pub fn of_text(profile: &str) -> Option<Self> {
+        if !profile.starts_with('{') {
+            return None;
+        }
+        serde_json::from_str(profile).ok()
+    }
+
+    /// The text by which the state of a face-down permanent keeps these characteristics.
+    #[must_use]
+    pub fn profile(&self) -> String {
+        self.text().unwrap_or_default()
+    }
+}
+
+impl FromJson for FaceDownAs {
+    fn from_json(v: &Value) -> JResult<Self> {
+        let mut o = Obj::new(v, "faceDownAs")?;
+        let number = |v: &Value| {
+            v.as_i64()
+                .ok_or_else(|| "faceDownAs needs whole numbers".to_owned())
+        };
+        let words = |v: &Value| -> JResult<Vec<String>> {
+            let words = v.as_array().ok_or("faceDownAs needs lists of names")?;
+            let mut out = Vec::new();
+            for word in words {
+                let word = str_of(word, "faceDownAs name")?.to_owned();
+                if word.is_empty() || out.contains(&word) {
+                    return Err("faceDownAs needs distinct names".into());
+                }
+                out.push(word);
+            }
+            Ok(out)
+        };
+        let out = FaceDownAs {
+            power: number(o.req("power")?)?,
+            toughness: number(o.req("toughness")?)?,
+            card_types: words(o.req("cardTypes")?)?,
+            subtypes: o
+                .opt("subtypes")?
+                .map(words)
+                .transpose()?
+                .unwrap_or_default(),
+        };
+        o.finish()?;
+        if !out.card_types.iter().any(|t| t == "Creature") {
+            return Err("faceDownAs describes a creature".into());
+        }
+        Ok(out)
+    }
+}
+
+impl Members for FaceDownAs {
+    fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
+        m.serialize_entry("power", &self.power)?;
+        m.serialize_entry("toughness", &self.toughness)?;
+        m.serialize_entry("cardTypes", &self.card_types)?;
+        if !self.subtypes.is_empty() {
+            m.serialize_entry("subtypes", &self.subtypes)?;
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for FaceDownAs {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        AsMap(self).serialize(s)
+    }
+}
+
+deserialize_via_from_json!(EnterAttacking, FaceDownAs);

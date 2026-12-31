@@ -4,7 +4,7 @@
 
 //! Predicates and integer value expressions (REQ-DSL-003, REQ-CORE-006).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::expr::{
@@ -356,9 +356,11 @@ fn zone_changes_this_turn(
     (from, to): (Option<Zone>, Option<Zone>),
     arrived: bool,
     condition: Option<&PredicateAST>,
+    per: Option<fineprint_dsl::expr::HistoryPer>,
 ) -> Result<i64, InterpError> {
     use crate::zones::ZoneKind;
     let mut count = 0_i64;
+    let mut players = BTreeMap::new();
     for record in turn_records(env, "turn.moves")? {
         let crate::events::Outcome::ZoneChange(m) = record.outcome else {
             continue;
@@ -388,12 +390,77 @@ fn zone_changes_this_turn(
                 continue;
             }
         }
+        if per.is_some() {
+            // CR 608.2i. Whose permanent it was, else whose card or token it is. No view of the
+            // object in its new zone is needed for that, so nothing hidden is looked at.
+            let left = m.from.kind() == ZoneKind::Battlefield && !arrived;
+            let Some(view) = env.departed(m.old).or_else(|| known_view(env, m.new)) else {
+                continue;
+            };
+            let player = if left { view.controller } else { None };
+            let n: &mut i64 = players.entry(player.unwrap_or(view.owner)).or_default();
+            *n = n.saturating_add(1);
+        }
         count = count.saturating_add(1);
     }
-    Ok(count)
+    Ok(match per {
+        Some(per) => greatest(env, ctx, per, &players),
+        None => count,
+    })
 }
 
-// CR 120.1, 608.2i. The damage of this turn that the query describes.
+/// The greatest number of one of the players that `per` names.
+fn greatest(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    per: fineprint_dsl::expr::HistoryPer,
+    numbers: &BTreeMap<PlayerId, i64>,
+) -> i64 {
+    let fineprint_dsl::expr::HistoryPer::Opponent = per;
+    numbers
+        .iter()
+        .filter(|(p, _)| env.opponents(**p, ctx.controller))
+        .map(|(_, n)| *n)
+        .max()
+        .unwrap_or(0)
+}
+
+/// CR 608.2i. The first and the last turn whose damage `turns` asks for.
+fn damage_turns(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    log: &crate::events::EventLog,
+    turns: Option<fineprint_dsl::expr::DamageTurns>,
+) -> (u64, u64) {
+    use crate::events::GameEvent;
+    use fineprint_dsl::expr::DamageTurns;
+    let now = env.turn_number();
+    match turns {
+        None => (now, now),
+        Some(DamageTurns::LastTurn) => match now.checked_sub(1) {
+            Some(last) => (last, last),
+            None => (now.saturating_add(1), now),
+        },
+        Some(DamageTurns::SinceYourLastTurn) => {
+            // A batch that begins a turn holds the number of the turn in its outcome.
+            let own = log
+                .batches()
+                .iter()
+                .rev()
+                .flat_map(|batch| batch.events.iter().rev())
+                .find_map(|record| match (record.instance.event(), &record.outcome) {
+                    (
+                        GameEvent::TurnBegins { player },
+                        crate::events::Outcome::TurnBegan { turn },
+                    ) if *turn < now && !env.opponents(*player, ctx.controller) => Some(*turn),
+                    _ => None,
+                });
+            (own.map_or(0, |turn| turn.saturating_add(1)), now)
+        }
+    }
+}
+
+// CR 120.1, 608.2i. The damage of these turns that the query describes.
 fn damage_history(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
@@ -405,7 +472,18 @@ fn damage_history(
     let mut sources: std::collections::BTreeMap<ObjectId, i64> = std::collections::BTreeMap::new();
     let mut recipients: std::collections::BTreeMap<DamageTarget, i64> =
         std::collections::BTreeMap::new();
-    for record in turn_records(env, "turn.damage")? {
+    let log = env
+        .event_log()
+        .ok_or_else(|| InterpError::UnboundVariable("turn.damage".into()))?;
+    let (first, last) = damage_turns(env, ctx, log, q.turns);
+    let records = log
+        .batches()
+        .iter()
+        .rev()
+        .skip_while(|batch| batch.turn > last)
+        .take_while(|batch| batch.turn >= first)
+        .flat_map(|batch| batch.events.iter().rev());
+    for record in records {
         let GameEvent::Damage {
             source,
             source_controller,
@@ -491,9 +569,13 @@ fn block_pair(
     Ok(false)
 }
 
+/// The mark of a view that lists only some abilities of an object that has any.
+pub(crate) const HAS_ABILITIES: &str = "HAS_ABILITIES";
+
 /// CR 208.1, 208.3. `value`, the other side of a test of power or toughness, for the tested object
 /// itself: a number of `AFFECTED` is that object's own. `None` if it has no such number.
 fn of_candidate<'a>(
+    env: &dyn InterpEnv,
     value: &'a ValueExpressionAST,
     s: &ObjectView,
 ) -> Option<std::borrow::Cow<'a, ValueExpressionAST>> {
@@ -505,12 +587,14 @@ fn of_candidate<'a>(
         } => Cow::Owned(ValueExpressionAST::Literal(match attr {
             ObjectAttr::Power => s.power?,
             ObjectAttr::Toughness => s.toughness?,
+            ObjectAttr::BasePower => base_size(env, s).0?,
+            ObjectAttr::BaseToughness => base_size(env, s).1?,
             ObjectAttr::ManaValue => s.mana_value,
             ObjectAttr::Counters(kind) => s.counters.get(kind).copied().unwrap_or(0),
             _ => return None,
         })),
         ValueExpressionAST::Math { op, lhs, rhs } => {
-            match (of_candidate(lhs, s)?, of_candidate(rhs, s)?) {
+            match (of_candidate(env, lhs, s)?, of_candidate(env, rhs, s)?) {
                 (Cow::Borrowed(_), Cow::Borrowed(_)) => Cow::Borrowed(value),
                 (lhs, rhs) => Cow::Owned(ValueExpressionAST::Math {
                     op: *op,
@@ -561,7 +645,12 @@ fn eval_pred(
             obj(&|s| s.zone != Zone::Command || !s.characteristics.emblem_profile())
         }
         PredicateAST::IsToken => obj(&|s| s.is_token),
+        // The layers show an object without the bodies of its abilities and mark that it has some.
+        PredicateAST::NoAbilities => obj(&|s| {
+            s.characteristics.abilities.is_empty() && !s.designations.contains(HAS_ABILITIES)
+        }),
         PredicateAST::IsColorless => obj(&|s| s.characteristics.colors.bits() == 0),
+        PredicateAST::HasAdventure => obj(&|s| !s.face_down && env.has_adventure(s.id)),
         PredicateAST::IsMulticolored => obj(&|s| s.characteristics.colors.bits().count_ones() >= 2),
         // The environment supplies the status flags. FaceUp is simply "not face down": it is true
         // for any object without that flag. Tapped and Untapped hold only on the battlefield:
@@ -618,6 +707,36 @@ fn eval_pred(
             Subject::Object(s) => block_pair(env, ctx, s.id, *role, with.as_deref())?,
             Subject::Player(_) => false,
         },
+        PredicateAST::CrewedThisTurn { reference } => match (subject, env.chronicle()) {
+            (Subject::Object(s), Some(record)) => information_sources(env, ctx, reference)?
+                .iter()
+                .any(|r| matches!(r, Referent::Object(id) if record.crewed.contains(&(*id, s.id)))),
+            _ => false,
+        },
+        PredicateAST::CountersPutThisTurn { kind, by } => {
+            let by = match by {
+                Some(by) => Some(players_of(env, ctx, by)?),
+                None => None,
+            };
+            match (subject, env.chronicle()) {
+                (Subject::Object(s), Some(record)) => {
+                    record.counters_on(s.id, kind.as_deref(), by.as_deref()) > 0
+                }
+                _ => false,
+            }
+        }
+        // CR 508.1b. Attacking a permanent that the player controls or protects doesn't count.
+        PredicateAST::AttackedLastTurn { defender } => {
+            let who = players_of(env, ctx, defender)?;
+            match (subject, env.chronicle()) {
+                (Subject::Player(p), Some(record)) => record.attacks.get(&p).is_some_and(|all| {
+                    all.iter()
+                        .any(|(_, to)| to.is_some_and(|to| who.contains(&to)))
+                }),
+                _ => false,
+            }
+        }
+        PredicateAST::ControlledSinceTurnBegan => obj(&|s| env.controlled_since_turn_began(s.id)),
         // CR 601.2a, 400.7d.
         PredicateAST::CastFromZone { zone, player } => match subject {
             Subject::Object(s) => match env.spell_origin(s.id) {
@@ -691,7 +810,14 @@ fn eval_pred(
         PredicateAST::HasDesignation { kind } if kind == "HAS_COUNTERS" => {
             obj(&|s| s.counters.values().any(|&n| n > 0))
         }
-        PredicateAST::HasDesignation { kind } => obj(&|s| s.designations.contains(kind)),
+        // CR 701.15b. Goaded by anybody, or as it last was.
+        PredicateAST::HasDesignation { kind } if kind == "GOADED" => {
+            obj(&|s| s.designations.iter().any(|d| d.starts_with("goadedBy")) || env.goaded(s.id))
+        }
+        PredicateAST::HasDesignation { kind } => match subject {
+            Subject::Object(s) => s.designations.contains(kind),
+            Subject::Player(p) => holds_designation(env, p, kind),
+        },
         PredicateAST::HasCounter { kind, compare: c } => match subject {
             Subject::Object(s) => {
                 let n = ctx
@@ -749,23 +875,25 @@ fn eval_pred(
             Subject::Object(s) => compare(*cmp, s.mana_value, eval_value(env, ctx, value)?),
             Subject::Player(_) => false,
         },
-        PredicateAST::Power { cmp, value } | PredicateAST::Toughness { cmp, value } => {
-            match subject {
-                Subject::Object(s) => {
-                    let Some(value) = of_candidate(value, s) else {
-                        return Ok(false);
-                    };
-                    let rhs = eval_value(env, ctx, &value)?;
-                    let own = if matches!(p, PredicateAST::Power { .. }) {
-                        s.power
-                    } else {
-                        s.toughness
-                    };
-                    own.is_some_and(|n| compare(*cmp, n, rhs))
-                }
-                Subject::Player(_) => false,
+        PredicateAST::Power { cmp, value }
+        | PredicateAST::Toughness { cmp, value }
+        | PredicateAST::BasePower { cmp, value }
+        | PredicateAST::BaseToughness { cmp, value } => match subject {
+            Subject::Object(s) => {
+                let Some(value) = of_candidate(env, value, s) else {
+                    return Ok(false);
+                };
+                let rhs = eval_value(env, ctx, &value)?;
+                let own = match p {
+                    PredicateAST::Power { .. } => s.power,
+                    PredicateAST::Toughness { .. } => s.toughness,
+                    PredicateAST::BasePower { .. } => base_size(env, s).0,
+                    _ => base_size(env, s).1,
+                };
+                own.is_some_and(|n| compare(*cmp, n, rhs))
             }
-        }
+            Subject::Player(_) => false,
+        },
         PredicateAST::Shares { attr, with } => {
             let sources = information_sources(env, ctx, with)?;
             match (subject, sources.as_slice()) {
@@ -841,6 +969,18 @@ fn eval_pred(
             !who.is_empty() && who.iter().all(|pl| env.has_max_speed(*pl))
         }
         PredicateAST::Compare { cmp, lhs, rhs } => {
+            let tested;
+            let ctx = if let Subject::Player(player) = subject {
+                let mut own = ctx.clone();
+                own.bindings.insert(
+                    super::resolve::AFFECTED_PLAYER.into(),
+                    vec![Referent::Player(player)],
+                );
+                tested = own;
+                &tested
+            } else {
+                ctx
+            };
             let l = eval_value(env, ctx, lhs)?;
             let r = eval_value(env, ctx, rhs)?;
             compare(*cmp, l, r)
@@ -952,10 +1092,20 @@ pub fn eval_value(
                 .map(|word| resolve_word(env, ctx, word))
                 .transpose()?;
             let source_lki = matches!(&**selector, ObjectSelectorAST::Ref(ReferenceAST::SourceLki));
+            // CR 608.2h: a reference gives the same objects as ATTR, also those that have gone.
+            let ids: Vec<ObjectId> = match &**selector {
+                ObjectSelectorAST::Ref(reference) => information_sources(env, ctx, reference)?
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        Referent::Object(id) => Some(id),
+                        Referent::Player(_) => None,
+                    })
+                    .collect(),
+                ObjectSelectorAST::Filter(_) => select_objects(env, ctx, selector)?.items,
+            };
             // Absent power and toughness are not numeric observations. In particular,
             // a land does not raise the greatest negative power to zero.
-            let values = select_objects(env, ctx, selector)?
-                .items
+            let values = ids
                 .into_iter()
                 .filter_map(|id| reference_view(env, ctx, source_lki, id))
                 .filter_map(|v| match attr {
@@ -983,7 +1133,11 @@ pub fn eval_value(
                 AggregateOp::Min => values.min().unwrap_or(0),
             })
         }
-        ValueExpressionAST::Distinct { attr, selector } => {
+        ValueExpressionAST::Distinct {
+            attr,
+            selector,
+            largest,
+        } => {
             // The same lookup policy as ATTR: a SOURCE_LKI selector reads the captured view of
             // the source (CR 608.2h, CR 113.7a, CR 608.2b).
             let source_lki = matches!(&**selector, ObjectSelectorAST::Ref(ReferenceAST::SourceLki));
@@ -992,6 +1146,17 @@ pub fn eval_value(
                 .into_iter()
                 .filter_map(|id| reference_view(env, ctx, source_lki, id))
                 .collect();
+            if largest.is_some() {
+                // Each object has the value once, however often it is counted for others.
+                let mut seen: std::collections::BTreeMap<String, i64> = Default::default();
+                for view in &views {
+                    for value in distinct_values(*attr, view) {
+                        let n = seen.entry(value).or_default();
+                        *n = n.saturating_add(1);
+                    }
+                }
+                return Ok(seen.into_values().max().unwrap_or(0));
+            }
             Ok(distinct(*attr, &views))
         }
         ValueExpressionAST::History(q) => eval_history(env, ctx, q),
@@ -1014,6 +1179,12 @@ pub fn eval_value(
                 Some(ChoiceValue::Number(n)) => *n,
                 _ => 0,
             })
+        }
+        ValueExpressionAST::Memory(key) if key.starts_with("ability.activationThisTurn.") => {
+            let name = key.trim_start_matches("ability.activationThisTurn.");
+            Ok(ctx
+                .source
+                .map_or(0, |id| env.activations_this_turn(id, name)))
         }
         ValueExpressionAST::Memory(key) if paid_type_verb(key).is_some() => {
             // A non-match is distinct from an unbound payment.
@@ -1278,6 +1449,7 @@ pub fn eval_value(
                     | "controller.startingLife"
                     | "controller.permanentLeft"
                     | "controller.descended"
+                    | "controller.landsPlayed"
                     | "turn.firstCombat"
                     | "turn.controllerMain"
                     | "turn.controllerUpkeep"
@@ -1297,6 +1469,7 @@ pub fn eval_value(
                     | "game.hasMonarch"
                     | "opponent.maxPoison"
                     | "opponent.totalPoison"
+                    | "game.playerCounters"
                     | "controller.castFromHand"
                     | "controller.discardsThisTurn"
                     | "controller.cardLeftGraveyard"
@@ -1403,6 +1576,14 @@ pub fn eval_value(
                 "controller.totalPower" => Ok(sat_sum(creatures.filter_map(|v| v.power))),
                 _ => Ok(creatures.filter_map(|v| v.power).max().unwrap_or(0)),
             }
+        }
+        // CR 702.140. The permanent keeps its count, also as it last was.
+        ValueExpressionAST::Memory(key) if key == "source.mutations" => {
+            let counts = env.chronicle().map(|record| &record.mutations);
+            Ok(ctx
+                .source
+                .and_then(|id| counts?.get(&id).copied())
+                .unwrap_or(0))
         }
         // CR 613.1d, 613.5. Read current attachments and their evaluated
         // subtypes. A dual-typed object counts once in the union.
@@ -1776,6 +1957,12 @@ fn party_size(creatures: impl Iterator<Item = ObjectView>) -> i64 {
         .unwrap_or(0)
 }
 
+/// CR 613.4b. The base power and toughness of the object of `view`.
+fn base_size(env: &dyn InterpEnv, view: &ObjectView) -> (Option<i64>, Option<i64>) {
+    env.base_size(view.id)
+        .unwrap_or((view.power, view.toughness))
+}
+
 /// One characteristic of an object as an integer (a missing power or toughness counts as 0,
 /// CR 208.5).
 fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectAttr) -> i64 {
@@ -1783,6 +1970,8 @@ fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectAttr) -> i64
         // CR 208.5: a missing value counts as 0.
         ObjectAttr::Power => view.power.unwrap_or(0),
         ObjectAttr::Toughness => view.toughness.unwrap_or(0),
+        ObjectAttr::BasePower => base_size(env, view).0.unwrap_or(0),
+        ObjectAttr::BaseToughness => base_size(env, view).1.unwrap_or(0),
         ObjectAttr::Loyalty => view.loyalty.unwrap_or(0),
         ObjectAttr::Defense => view.defense.unwrap_or(0),
         ObjectAttr::ManaValue => view.mana_value,
@@ -1821,6 +2010,37 @@ fn math(op: MathOp, l: i64, r: i64) -> Result<i64, InterpError> {
     })
 }
 
+/// The values of `attr` that one object has, each once (CR 205.3m for creature types).
+fn distinct_values(attr: DistinctAttr, view: &ObjectView) -> BTreeSet<String> {
+    let c = &view.characteristics;
+    match attr {
+        DistinctAttr::CardType => c.card_types.iter().cloned().collect(),
+        DistinctAttr::Subtype => c.subtypes.iter().cloned().collect(),
+        DistinctAttr::Supertype => c.supertypes.iter().cloned().collect(),
+        DistinctAttr::Name => c.names.iter().cloned().collect(),
+        DistinctAttr::CreatureType => fineprint_dsl::vocab::RulesVocabulary::bundled()
+            .map(|vocab| {
+                let types = c.subtypes.iter();
+                types
+                    .filter(|name| vocab.is_subtype_of("Creature", name))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default(),
+        DistinctAttr::Color => (0..5u8)
+            .filter(|bit| c.colors.bits() & (1 << bit) != 0)
+            .map(|bit| bit.to_string())
+            .collect(),
+        DistinctAttr::ManaValue => BTreeSet::from([view.mana_value.to_string()]),
+        DistinctAttr::CounterKind => (view.counters.iter())
+            .filter(|(_, n)| **n > 0)
+            .map(|(kind, _)| kind.clone())
+            .collect(),
+        DistinctAttr::Power => view.power.iter().map(i64::to_string).collect(),
+        DistinctAttr::Toughness => view.toughness.iter().map(i64::to_string).collect(),
+    }
+}
+
 /// The number of distinct values of `attr` among the views.
 fn distinct(attr: DistinctAttr, views: &[ObjectView]) -> i64 {
     match attr {
@@ -1839,6 +2059,14 @@ fn distinct(attr: DistinctAttr, views: &[ObjectView]) -> i64 {
                         _ => &c.names,
                     }
                 })
+                .collect();
+            len_i64(set.len())
+        }
+        DistinctAttr::CounterKind => {
+            let set: BTreeSet<&String> = views
+                .iter()
+                .flat_map(|v| &v.counters)
+                .filter_map(|(kind, n)| (*n > 0).then_some(kind))
                 .collect();
             len_i64(set.len())
         }
@@ -1900,11 +2128,25 @@ fn players_of(
         .collect())
 }
 
+/// Whether the player is the monarch or has the initiative.
+pub(super) fn holds_designation(env: &dyn InterpEnv, player: PlayerId, kind: &str) -> bool {
+    let key = match kind {
+        "monarch" => "controller.monarch",
+        "initiative" => "controller.initiative",
+        _ => return false,
+    };
+    env.condition_fact(player, key).is_some_and(|n| n > 0)
+}
+
 /// The verb of `cost.object.<verb>.type.<name>`, for the payments that record a type.
 fn paid_type_verb(key: &str) -> Option<&str> {
     let (verb, rest) = key.strip_prefix("cost.object.")?.split_once('.')?;
-    (rest.starts_with("type.") && matches!(verb, "sacrificed" | "discarded" | "tapped"))
-        .then_some(verb)
+    let quality = rest.starts_with("type.")
+        || matches!(
+            rest,
+            "color.white" | "color.blue" | "color.black" | "color.red" | "color.green"
+        );
+    (quality && matches!(verb, "sacrificed" | "discarded" | "tapped")).then_some(verb)
 }
 
 /// `HISTORY(query)`, answered from the history ledger for the current turn and from the
@@ -1971,7 +2213,57 @@ fn eval_history(
             }
             Ok(count)
         }
-        HistoryAST::PermanentsEnteredThisTurn { condition } => {
+        HistoryAST::CountersPutThisTurn {
+            kind,
+            by,
+            condition,
+        } => {
+            let by = match by {
+                Some(by) => Some(players_of(env, ctx, by)?),
+                None => None,
+            };
+            let Some(record) = env.chronicle() else {
+                return Ok(0);
+            };
+            let objects: BTreeSet<ObjectId> =
+                record.counters.keys().map(|(id, _, _)| *id).collect();
+            let mut count = 0_i64;
+            for id in objects {
+                if let Some(pred) = condition {
+                    let Some(view) = known_view(env, id) else {
+                        continue;
+                    };
+                    if !eval_predicate_object(env, ctx, pred, &view)? {
+                        continue;
+                    }
+                }
+                count =
+                    count.saturating_add(record.counters_on(id, kind.as_deref(), by.as_deref()));
+            }
+            Ok(count)
+        }
+        HistoryAST::ScriedOrSurveilledThisTurn { player, action } => {
+            use fineprint_dsl::expr::LibraryLook;
+            let who = players_of(env, ctx, player)?;
+            Ok(env.chronicle().map_or(0, |record| {
+                sat_sum(
+                    record
+                        .looks
+                        .iter()
+                        .filter(|((p, surveil), _)| {
+                            who.contains(p)
+                                && match action {
+                                    None => true,
+                                    Some(LibraryLook::Scry) => !surveil,
+                                    Some(LibraryLook::Surveil) => *surveil,
+                                }
+                        })
+                        .map(|(_, n)| *n),
+                )
+            }))
+        }
+        HistoryAST::PermanentsEnteredThisTurn { condition, per } => {
+            let mut players = BTreeMap::new();
             let mut count = 0_i64;
             for view in env.permanents_entered_this_turn() {
                 if let Some(pred) = condition
@@ -1979,9 +2271,16 @@ fn eval_history(
                 {
                     continue;
                 }
+                if let Some(p) = view.controller {
+                    let n: &mut i64 = players.entry(p).or_default();
+                    *n = n.saturating_add(1);
+                }
                 count = count.saturating_add(1);
             }
-            Ok(count)
+            Ok(match per {
+                Some(per) => greatest(env, ctx, *per, &players),
+                None => count,
+            })
         }
         HistoryAST::CreaturesDiedThisTurn { condition } => {
             let mut n = 0_i64;
@@ -2001,7 +2300,8 @@ fn eval_history(
             to,
             arrived,
             condition,
-        } => zone_changes_this_turn(env, ctx, (*from, *to), *arrived, condition.as_ref()),
+            per,
+        } => zone_changes_this_turn(env, ctx, (*from, *to), *arrived, condition.as_ref(), *per),
         HistoryAST::DamageThisTurn(query) => damage_history(env, ctx, query),
         HistoryAST::ManaSpentToCast {
             reference,

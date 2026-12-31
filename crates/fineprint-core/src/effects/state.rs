@@ -151,6 +151,35 @@ pub trait StateHost: TokenHost {
     /// # Errors
     /// A host failure.
     fn phase_out(&mut self, object: ObjectId, indirect: bool) -> Result<(), ChoiceError>;
+    /// CR 614.1e. Puts on `object` what its own abilities put on it as it is turned face up. The
+    /// default is nothing.
+    ///
+    /// # Errors
+    /// A host failure, or an open choice.
+    fn as_turned_face_up(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _object: ObjectId,
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+    /// CR 614.6. Does what an effect puts in the place of an explore of `explorer`, and says
+    /// whether there was one. The default is none.
+    ///
+    /// # Errors
+    /// A host failure, or an open choice.
+    fn replace_explore(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _explorer: ObjectId,
+        _controller: PlayerId,
+    ) -> Result<bool, Interrupt> {
+        Ok(false)
+    }
+    /// Whether an effect says that `object` can't phase out (CR 101.2). The default is no.
+    fn phasing_out_prohibited(&self, _object: ObjectId) -> bool {
+        false
+    }
     /// One simultaneous layer-2 control change (CR 613.1b, CR 611.2c: the affected set is fixed now): each `(object, new controller)`; removes each from combat (CR 506.4); restarts each one's continuous-control turn number at the current turn (CR 302.6, REQ-ZONE-001); records the ControlChanged events for triggers.
     ///
     /// # Errors
@@ -603,7 +632,17 @@ fn turn_face_up<H: StateHost>(
         .filter(|id| !host.face_down_is_instant_or_sorcery(*id))
         .map(|object| GameEvent::TurnFaceUp { object })
         .collect();
+    let turned: Vec<ObjectId> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::TurnFaceUp { object } => Some(*object),
+            _ => None,
+        })
+        .collect();
     emit_events(host, choices, events)?;
+    for object in turned {
+        host.as_turned_face_up(choices, object)?;
+    }
     Ok(())
 }
 
@@ -616,13 +655,14 @@ fn phase_out<H: StateHost>(
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
 ) -> Result<(), Interrupt> {
-    let selected = permanents_of(host, ctx, objects)?;
+    let mut selected = permanents_of(host, ctx, objects)?;
+    selected.retain(|id| !host.phasing_out_prohibited(*id));
     // CR 702.26g: attachments phase out at the same time, indirectly (transitively).
     let mut indirect: BTreeSet<ObjectId> = BTreeSet::new();
     let mut frontier: Vec<ObjectId> = selected.clone();
     while let Some(x) = frontier.pop() {
         for a in host.attachments_of(x) {
-            if on_battlefield(host, a) && indirect.insert(a) {
+            if on_battlefield(host, a) && !host.phasing_out_prohibited(a) && indirect.insert(a) {
                 frontier.push(a);
             }
         }
@@ -985,6 +1025,9 @@ fn explore_one<H: StateHost>(
     explorer: ObjectId,
     controller: PlayerId,
 ) -> Result<(), Interrupt> {
+    if host.replace_explore(choices, explorer, controller)? {
+        return Ok(());
+    }
     let top = host
         .zones()
         .contents(ZoneId::Library(controller))

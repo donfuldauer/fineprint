@@ -69,12 +69,19 @@ fn dispatch<H: EffectHost>(
             to_zone,
             position,
             face_down,
+            face_down_as,
             tapped,
             under_control_of,
             transformed,
             choice,
         } => {
-            if attached_to.is_some() || entry_counters.is_some() || *attacking == Some(true) {
+            if attached_to.is_some()
+                || entry_counters.is_some()
+                || face_down_as.is_some()
+                || attacking
+                    .as_ref()
+                    .is_some_and(fineprint_dsl::effect::EnterAttacking::attacks)
+            {
                 return Err(unsupported("battlefield entry modifiers"));
             }
             let spec = MoveSpec {

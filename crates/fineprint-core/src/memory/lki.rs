@@ -43,6 +43,13 @@ pub trait CharacteristicsProvider {
     /// The fully evaluated characteristics of `id` as of now (CR 608.2h); `None` means unknown.
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics>;
 
+    /// The base power and toughness of `id`, if they can differ from its power and toughness
+    /// (CR 613.4b, 608.2h). Default: none.
+    fn base_size(&self, id: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
+        let _ = id;
+        None
+    }
+
     /// The counters on `id`: counter kind to amount, amounts at least 1 (CR 608.2h). Default:
     /// none.
     fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
@@ -85,11 +92,17 @@ pub struct LkiRecord {
     attached_here: Vec<ObjectId>,
     permanent: Option<Permanent>,
     memory: Memory,
+    base_size: Option<(Option<i64>, Option<i64>)>,
 }
 
-crate::rename::rename_ids!(LkiRecord { object, card, attached_here, permanent, memory } keep { owner, controller, zone, face_down, characteristics, counters });
+crate::rename::rename_ids!(LkiRecord { object, card, attached_here, permanent, memory } keep { base_size, owner, controller, zone, face_down, characteristics, counters });
 
 impl LkiRecord {
+    /// The base power and toughness it had, if they were not its power and toughness.
+    pub(crate) fn base_size(&self) -> Option<(Option<i64>, Option<i64>)> {
+        self.base_size
+    }
+
     /// The id the object had in the zone it left (CR 400.7).
     #[must_use]
     pub fn object(&self) -> ObjectId {
@@ -225,6 +238,11 @@ impl CanonicalEncode for LkiRecord {
         self.attached_here.encode_canonical(out);
         self.permanent.encode_canonical(out);
         self.memory.encode_canonical(out);
+        // Only where it differs, so other records keep their encoding.
+        if let Some((power, toughness)) = self.base_size {
+            power.encode_canonical(out);
+            toughness.encode_canonical(out);
+        }
     }
 }
 
@@ -370,6 +388,22 @@ pub fn capture_lki_on_move(
     let characteristics = provider
         .characteristics(id)
         .ok_or(MemoryError::NoCharacteristics(id))?;
+    let base_size = (record.zone == ZoneId::Battlefield)
+        .then(|| provider.base_size(id))
+        .flatten()
+        .filter(|(power, toughness)| {
+            use fineprint_dsl::expr::ValueExpressionAST::Literal;
+            *power
+                != characteristics.power.as_ref().and_then(|v| match v {
+                    Literal(n) => Some(*n),
+                    _ => None,
+                })
+                || *toughness
+                    != characteristics.toughness.as_ref().and_then(|v| match v {
+                        Literal(n) => Some(*n),
+                        _ => None,
+                    })
+        });
     let counters = provider
         .counters(id)
         .into_iter()
@@ -405,6 +439,7 @@ pub fn capture_lki_on_move(
         attached_here,
         permanent,
         memory: memories.get(id).cloned().unwrap_or_default(),
+        base_size,
     };
     Arc::make_mut(&mut lki.records).insert(id, Arc::new(lki_record));
     Ok(true)

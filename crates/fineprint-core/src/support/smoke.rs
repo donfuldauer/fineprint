@@ -999,9 +999,15 @@ fn permanent_helper(
     let mut helper = target_of(d, &types.into_iter().collect::<Vec<_>>())?;
     let keywords: BTreeSet<_> = wanted.iter().flat_map(|w| &w.keywords).collect();
     for keyword in keywords {
-        let a = crate::layers::keyword_counter_ability(keyword);
-        if let AbilityAST::Keyword(k) = &a {
-            ALL_KEYWORDS.expand(k).map_err(|e| e.to_string())?;
+        let mut a = crate::layers::keyword_counter_ability(keyword);
+        if let AbilityAST::Keyword(k) = &mut a
+            && let Err(bare) = ALL_KEYWORDS.expand(k)
+        {
+            // A keyword with a cost has one of its own on the helper.
+            let mut priced = serde_json::to_value(&*k).map_err(|e| e.to_string())?;
+            priced["params"] = serde_json::json!({"cost": [{"cost": "PAY_MANA", "mana": "{1}"}]});
+            *k = serde_json::from_value(priced).map_err(|e| e.to_string())?;
+            ALL_KEYWORDS.expand(k).map_err(|_| bare.to_string())?;
         }
         helper.faces[0].abilities.push(a);
     }
@@ -1039,6 +1045,20 @@ fn permanent_helper(
             face.toughness = Some(ValueExpressionAST::Literal(2));
         }
     }
+    if wanted.iter().any(|w| w.adventure) {
+        let mut side = face.clone();
+        side.name = format!("{} side", face.name);
+        side.face_kind = fineprint_dsl::card::FaceKind::Adventure;
+        side.card_types = vec!["Sorcery".into()];
+        side.subtypes = vec!["Adventure".into()];
+        side.supertypes.clear();
+        side.abilities.clear();
+        (side.power, side.toughness) = (None, None);
+        helper.layout = fineprint_dsl::card::LayoutBehavior::Adventurer;
+        helper.faces.truncate(1);
+        helper.faces.push(side);
+    }
+    let face = &mut helper.faces[0];
     if let Some(mana) = wanted.iter().find_map(|w| w.mana) {
         face.mana_cost = Some(
             fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{mana}}}"))
@@ -1090,6 +1110,8 @@ pub(crate) struct Wanted {
     keywords: Vec<String>,
     supertypes: Vec<String>,
     combat: Option<CombatRole>,
+    /// Whether the helper has an Adventure.
+    adventure: bool,
     /// The card types to put on the helper. Empty if the selector names none.
     pub(crate) types: Vec<&'static str>,
     /// Whether the player who chooses it has to control it.
@@ -1172,6 +1194,10 @@ impl Wanted {
             PredicateAST::DamageThisTurn { role, combat } => {
                 self.permanent = true;
                 self.damage = Some((*role, combat.unwrap_or(false)));
+                return;
+            }
+            PredicateAST::HasAdventure => {
+                self.adventure = true;
                 return;
             }
             PredicateAST::EnteredThisTurn => {
@@ -1314,6 +1340,8 @@ impl Wanted {
                 return;
             }
             PredicateAST::ControlledBy { player } => {
+                // The caster is the active player of a trial.
+                self.controlled |= *player == PlayerSelectorAST::Ref(ReferenceAST::ActivePlayer);
                 self.opposing |= *player == PlayerSelectorAST::Ref(ReferenceAST::EachOpponent);
                 self.controlled |= *player == PlayerSelectorAST::Ref(ReferenceAST::Controller);
                 return;
@@ -1365,6 +1393,35 @@ const HELPER_TYPES: [&str; 8] = [
     "Sorcery",
 ];
 
+/// CR 601.2c. The least number of targets of an ordinary cast, for which nothing optional is paid.
+fn settled_minimum(slot: &fineprint_dsl::ability::TargetSlotAST) -> u32 {
+    fn plain(value: &ValueExpressionAST) -> Option<i64> {
+        use fineprint_dsl::expr::MathOp;
+        match value {
+            ValueExpressionAST::Literal(n) => Some(*n),
+            ValueExpressionAST::Memory(key) if key.starts_with("costPaid.") => Some(0),
+            ValueExpressionAST::Math { op, lhs, rhs } => {
+                let (l, r) = (plain(lhs)?, plain(rhs)?);
+                match op {
+                    MathOp::Add => l.checked_add(r),
+                    MathOp::Sub => l.checked_sub(r),
+                    MathOp::Mul => l.checked_mul(r),
+                    MathOp::Min => Some(l.min(r)),
+                    MathOp::Max => Some(l.max(r)),
+                    MathOp::DivFloor | MathOp::DivCeil => None,
+                }
+            }
+            _ => None,
+        }
+    }
+    match &slot.x_bound {
+        Some(fineprint_dsl::ability::XBound::ExactValue(value)) => plain(value)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(slot.min),
+        _ => slot.min,
+    }
+}
+
 // Supply the ordinary cast's required permanents even if an alternate cost
 // would remove targeting. Stack targets are provided by SpellTrial itself.
 fn required_permanents(
@@ -1398,7 +1455,8 @@ fn required_permanents(
                 .filter(|w| !w.types.is_empty())
                 .map(|w| (w, 1, false));
         }
-        if slot.min == 0
+        let min = settled_minimum(slot);
+        if min == 0
             || !matches!(&slot.selector, ObjectSelectorAST::Filter(f)
                     if f.zones.as_ref().is_none_or(|z| z.contains(&Zone::Battlefield)))
         {
@@ -1416,7 +1474,7 @@ fn required_permanents(
                 // They need one and the same controller.
                 wanted.opposing |=
                     slot.group == Some(fineprint_dsl::ability::TargetGroup::SameController);
-                (wanted, slot.min, apart)
+                (wanted, min, apart)
             })
     };
     let mut required = vec![];

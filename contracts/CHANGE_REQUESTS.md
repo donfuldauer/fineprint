@@ -5707,3 +5707,101 @@ Behaviour of existing definitions that changes:
 - A trigger on casting the object itself functions on the stack without `functionsIn`.
 - A `PLAY_PERMISSION` or `CAST_PERMISSION` with `objects` reaches face-up cards of any owner in exile.
 - A `TARGETING_RULE` with an unknown `effect`, and a `PLAY_LAND` prohibition whose `objects` name no zone that lands are played from, are refused.
+
+## CR-401 — More shapes that single card lines need
+Requested by: parser (REQ-ING-007, REQ-DSL-003, REQ-DSL-010, REQ-DSL-014)   Kind: additive   Status: open
+Change:
+- **Targets, copies, faces:**
+  - Target slots of triggered abilities have `random`.
+  - DISTINCT has `largest`.
+  - COPY_SPELL_OR_ABILITY has `forEachTarget`.
+  - Binding `$costExiled`.
+  - COPY_ENTRY has `conditional`.
+  - DIFFERENT can be chained.
+  - Designation ACTIVATED_ABILITY.
+  - MODIFY_EVENT controller CHOSEN_OPPONENT.
+  - Static abilities read TRANSFORMED.
+  - PerOpponent works for graveyards.
+  - AFFECTED names the player that a COMPARE tests.
+  - `faceDownAs` in MOVE and TURN_FACE_DOWN.
+  - MOVE.attacking takes a player.
+- **What happened before:**
+  - Predicate CREWED_THIS_TURN.
+  - RESOLVED has filter firstThisTurn.
+  - Designation attackedLastTurn; DAMAGE_THIS_TURN has `turns`.
+  - Predicate ATTACKED_LAST_TURN.
+  - Predicate and history COUNTERS_PUT_THIS_TURN; COUNTERS_PUT has filter firstThisTurn.
+  - DIES filter damagedBySourceThisTurn takes ATTACHED.
+  - Predicate CONTROLLED_SINCE_TURN_BEGAN.
+  - Memory key controller.landsPlayed.
+  - Event VOTED.
+  - History SCRIED_OR_SURVEILLED_THIS_TURN.
+  - Event CONNIVED.
+  - SCRY and SURVEIL have field amount.
+  - COUNTER_SPELL has `rememberSources`.
+  - Event matchers have `orKinds`.
+  - Reference DESIGNATED_PLAYER.
+  - Memory key source.mutations.
+  - TAPPED has fields byPlayer and declaringAttack.
+  - Designation GOADED.
+  - PLAYER_LOST is published and has a player subject.
+  - Designations dealtDamage, dealtCombatDamage.
+  - BECAME_TARGET has filter firstThisTurn.
+  - Both histories have `per`.
+- **Costs, mana and permissions:**
+  - New predicate HAS_ADVENTURE.
+  - SpendOnly has five more tags.
+  - MEMORY key game.playerCounters.
+  - MEMORY key cost.object.countersRemoved.
+  - Keys cost.object.sacrificed.color.*; `type.*` also has supertypes.
+  - MEMORY key ability.activationThisTurn.<abilityId>.
+  - Mana abilities take delayed triggers, and a color change in a mode.
+  - SpellBenefit has creature_counter.
+  - COST_REDUCTION has costKeyword.
+  - PROHIBITION has xMin, xMax, xOnly.
+  - ACTIVATED has the filter tapInCost.
+  - A library permission can cost life equal to the mana value.
+  - AlsoAs has CAST_PAYING_LIFE and PLAY_PAYING_LIFE.
+  - AlsoAs has CAST_AS_ADVENTURE.
+  - DELVE takes linkIds.
+  - Resolved CAST_PERMISSION has limit 1.
+  - ESCAPE has costFromMana.
+  - TIMING_PERMISSION has nextCast.
+  - OncePerTurn also for the zone LIBRARY.
+  - GenericAmount can read $castSpell and LINKED.
+  - Exile permissions have faceDown.
+- **Movements, bans and replacements:**
+  - FOLLOW_MOVE accepts COUNTER_SPELL and SEARCH_LIBRARY as its movement.
+  - THAT_PLAYER is the drawing player in the INSTEAD of a DRAWN replacement.
+  - REPLACEMENT on EXPLORE with INSTEAD.
+  - Filter amountAtLeast on DAMAGE_DEALT.
+  - ZONE_RULE actions ENTER_WITH_COUNTERS, GRAVEYARD_TO_EXILE and COUNTERS_PUT.
+  - Filter discardCause on ZONE_CHANGE from HAND.
+  - `kind` of REMOVE_COUNTERS and MOVE_COUNTERS can be a chosen kind.
+  - INSTEAD in a replacement of the own ENTERS, multipliers entry.moved and entry.removed.
+  - `set` and `delta` of MAX_HAND_SIZE take a value.
+  - MaxSpellsPerTurn counts only the spells of `objects`.
+  - PROHIBITION actions UNTAP, PHASE_IN and PHASE_OUT; SACRIFICE without causes.
+  - Native.combat.reselect_attack v1.
+  - ActivationKeyword in a PROHIBITION of ACTIVATE.
+  - Duration UNTIL_END_OF_NEXT_TURN_OF.
+  - PREVENT has `divided`.
+  - REPLACEMENT on the own TURNED_FACE_UP with counters.
+- **Characteristics and durations:**
+  - Static ADD_KEYWORD works for RETRACE, JUMP_START, DREDGE, MIRACLE, for REBOUND, LIFELINK and DEATHTOUCH on the stack, and for PROWL and its kin beyond the hand.
+  - Predicates and attributes BASE_POWER and BASE_TOUGHNESS.
+  - Predicate NO_ABILITIES.
+  - SET_TYPES creatureTypes [].
+  - ADD_TYPES subtypes and cardTypes in one zone off the battlefield.
+  - DISTINCT attr COUNTER_KIND.
+  - PROHIBITION ACTIVATE activationKeyword.
+  - FOR_AS_LONG_AS has to name its object.
+  - SET_DESIGNATION prepared takes any object reference or selector.
+  - Native.turn.extra_step afterPhase.
+  - Memory key action.sticker.uniqueVowels.
+Behaviour of existing definitions that changes:
+- `FOR_EACH` runs for every player that its reference names, with any `bind`; before, a targeted player was passed over without an error.
+- `AGGREGATE` over a reference reads an object that has left as it last was, as `ATTR` does.
+- RETRACE offers its additional cost in play. Keywords given to a spell count for its damage.
+- With several targets, each announced share of a divided effect goes to its own target only.
+- A filter on an event that cannot have it is refused; before, it silently never held.

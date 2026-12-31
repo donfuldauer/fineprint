@@ -85,6 +85,12 @@ pub trait ObjectWorld {
         None
     }
 
+    /// Whether the card of `id` has an Adventure (CR 715.2a). Default: unknown, so no.
+    fn has_adventure(&self, id: ObjectId) -> bool {
+        let _ = id;
+        false
+    }
+
     /// Every object to evaluate, ascending [`ObjectId`].
     fn objects(&self) -> Vec<ObjectId>;
 

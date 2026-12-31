@@ -539,6 +539,25 @@ pub fn evaluate(
     evaluate_with_order(effects, env, id).map(|(evaluated, _)| evaluated)
 }
 
+/// The power and toughness of `id` after layer 7b, its base power and toughness (CR 613.4b).
+/// `None` if nothing in a later layer can change them, or the object is unknown.
+pub(crate) fn base_size(
+    effects: &ContinuousEffects,
+    env: &dyn LayerEnvironment,
+    id: ObjectId,
+) -> Option<(Option<i64>, Option<i64>)> {
+    let later = |layer: Layer| matches!(layer, Layer::L7c | Layer::L7d);
+    if env.counters(id).is_empty() && !effects.iter().any(|(_, e)| later(e.layer)) {
+        return None;
+    }
+    let layers: Vec<Layer> = Layer::ALL.iter().copied().filter(|l| !later(*l)).collect();
+    let universe = read_universe(effects, env, &[id], Some(id), None);
+    let (value, _) = run_board(effects, env, universe, &layers).remove(&id)?;
+    let c = value.characteristics;
+    let number = |v: &Option<ValueExpressionAST>| v.as_ref().and_then(literal_of);
+    Some((number(&c.power), number(&c.toughness)))
+}
+
 /// Whether the power or toughness of the object is defined by an expression that can read the
 /// whole post-layer-6 view (CR 604.3): printed, or set by an ability outside the battlefield.
 fn reads_board(base: &ObjectBase) -> bool {
@@ -908,6 +927,7 @@ pub(crate) static SIEGE_DEFEAT: LazyLock<TriggeredAbilityAST> = LazyLock::new(||
                 attached_to: None,
                 entry_counters: None,
                 attacking: None,
+                face_down_as: None,
                 objects: this(),
                 to_zone: DslZone::Exile,
                 position: None,

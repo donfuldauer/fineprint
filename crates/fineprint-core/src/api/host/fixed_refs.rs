@@ -10,7 +10,8 @@
 //! effect, and the numbers read through a reference or X become literals.
 use super::World;
 use crate::interp::{
-    EvalContext, InterpError, Referent, eval_value, resolve_players, resolve_reference,
+    EvalContext, InterpError, Referent, eval_value, information_sources, resolve_players,
+    resolve_reference,
 };
 use crate::layers::{PlayerAffected, RuleEntry};
 use fineprint_base::ids::{ObjectId, PlayerId};
@@ -73,6 +74,23 @@ struct Fixing<'a> {
 
 impl Fixing<'_> {
     fn reference(&mut self, r: &mut ReferenceAST) {
+        // A reference that names nothing now names nothing later: its list is empty.
+        let (world, ctx) = (self.world, self.ctx);
+        self.link(r, |r| {
+            resolve_reference(world, ctx, r).map_or(vec![], |found| found.items)
+        });
+    }
+
+    /// CR 608.2h. As [`Fixing::reference`], where only information about the object is asked for:
+    /// one that has gone still gives its last known information.
+    fn information(&mut self, r: &mut ReferenceAST) {
+        let (world, ctx) = (self.world, self.ctx);
+        self.link(r, |r| {
+            information_sources(world, ctx, r).unwrap_or_default()
+        });
+    }
+
+    fn link(&mut self, r: &mut ReferenceAST, named: impl FnOnce(&ReferenceAST) -> Vec<Referent>) {
         // The rule keeps its source and its controller, so these name the same ones later.
         if open_group(r)
             || matches!(
@@ -82,8 +100,7 @@ impl Fixing<'_> {
         {
             return;
         }
-        // A reference that names nothing now names nothing later: its list is empty.
-        let named = resolve_reference(self.world, self.ctx, r).map_or(vec![], |found| found.items);
+        let named = named(&*r);
         *r = ReferenceAST::Linked {
             link_id: format!("fixed:{}", self.lists.len()),
         };
@@ -149,12 +166,18 @@ impl Fixing<'_> {
             PredicateAST::ZonePosition { value, .. }
             | PredicateAST::ManaValue { value, .. }
             | PredicateAST::Power { value, .. }
-            | PredicateAST::Toughness { value, .. } => self.value(value),
+            | PredicateAST::Toughness { value, .. }
+            | PredicateAST::BasePower { value, .. }
+            | PredicateAST::BaseToughness { value, .. } => self.value(value),
             PredicateAST::AttackingPlayer { player }
             | PredicateAST::AttackingLuminary { player }
             | PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
-            | PredicateAST::PlayerHasMaxSpeed { player } => self.players(player),
+            | PredicateAST::PlayerHasMaxSpeed { player }
+            | PredicateAST::AttackedLastTurn { defender: player }
+            | PredicateAST::CountersPutThisTurn {
+                by: Some(player), ..
+            } => self.players(player),
             PredicateAST::BlockPairThisTurn {
                 with: Some(with), ..
             } => self.predicate(with),
@@ -162,10 +185,12 @@ impl Fixing<'_> {
                 player: Some(player),
                 ..
             } => self.players(player),
-            PredicateAST::SameAs { reference }
-            | PredicateAST::Shares {
+            PredicateAST::SameAs { reference } | PredicateAST::CrewedThisTurn { reference } => {
+                self.reference(reference)
+            }
+            PredicateAST::Shares {
                 with: reference, ..
-            } => self.reference(reference),
+            } => self.information(reference),
             PredicateAST::AttachedTo { to: selector }
             | PredicateAST::HasAttached { selector }
             | PredicateAST::SharesAny {
@@ -218,14 +243,24 @@ impl Fixing<'_> {
                 HistoryQuery::ManaSpentToCast { .. } => true,
                 HistoryQuery::LifeLostThisTurn { player }
                 | HistoryQuery::LifeGainedThisTurn { player }
-                | HistoryQuery::CardsDrawnThisTurn { player } => of_players(player),
+                | HistoryQuery::CardsDrawnThisTurn { player }
+                | HistoryQuery::ScriedOrSurveilledThisTurn { player, .. } => of_players(player),
+                HistoryQuery::CountersPutThisTurn { by, condition, .. } => {
+                    if let Some(by) = by {
+                        self.players(by);
+                    }
+                    if let Some(p) = condition {
+                        self.predicate(p);
+                    }
+                    false
+                }
                 HistoryQuery::SpellsCastThisTurn {
                     player: Some(player),
                     ..
                 } if of_players(player) => true,
                 HistoryQuery::SpellsCastThisTurn { condition, .. }
                 | HistoryQuery::PermanentsSacrificedThisTurn { condition }
-                | HistoryQuery::PermanentsEnteredThisTurn { condition }
+                | HistoryQuery::PermanentsEnteredThisTurn { condition, .. }
                 | HistoryQuery::ZoneChangesThisTurn { condition, .. }
                 | HistoryQuery::CreaturesDiedThisTurn { condition } => {
                     if let Some(p) = condition {
@@ -305,6 +340,9 @@ impl World {
             let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
             *count = json!(n.clamp(0, MAX_LITERAL));
         }
+        if rule.kind == RuleKind::MaxHandSize {
+            return self.fix_hand_size(ctx, rule);
+        }
         if rule.params.contains_key("amountFor") {
             return Ok(());
         }
@@ -326,6 +364,28 @@ impl World {
             }
         } else {
             *amount = json!({"LITERAL": value.clamp(0, MAX_LITERAL)});
+        }
+        Ok(())
+    }
+
+    /// CR 402.2. Writes the number that the value of a MAX_HAND_SIZE rule has now.
+    ///
+    /// # Errors
+    /// The value is malformed or can't be evaluated.
+    pub(super) fn fix_hand_size(
+        &self,
+        ctx: &EvalContext,
+        rule: &mut RuleModification,
+    ) -> Result<(), String> {
+        for key in ["set", "delta"] {
+            if let Some(value) = rule.params.get_mut(key)
+                && !value.is_number()
+            {
+                let expr: ValueExpressionAST =
+                    serde_json::from_value(value.clone()).map_err(|e| format!("{e:?}"))?;
+                let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
+                *value = json!(n.clamp(-MAX_LITERAL, MAX_LITERAL));
+            }
         }
         Ok(())
     }
@@ -461,7 +521,11 @@ impl World {
             .enumerate()
         {
             let items = list.as_array().into_iter().flatten().filter_map(item);
-            ctx.linked.insert(format!("fixed:{index}"), items.collect());
+            let link = format!("fixed:{index}");
+            // CR 608.2h. What the effect named keeps its last known information.
+            ctx.bindings
+                .insert(crate::interp::last_known_key(&link), vec![]);
+            ctx.linked.insert(link, items.collect());
         }
         ctx
     }

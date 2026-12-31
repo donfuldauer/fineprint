@@ -216,6 +216,12 @@ pub(super) fn next_cast_fault(rule: &RuleModification, resolved: bool) -> Option
     let action = rule.params.get("action").and_then(Value::as_str);
     let grant = rule.kind == RuleKind::ZoneRule && action == Some(GRANT)
         || rule.kind == RuleKind::PaymentMethod && action == Some("GRANT_SPELL_METHOD");
+    if rule.kind == RuleKind::TimingPermission {
+        let sound = resolved && *next == true && action == Some("CAST");
+        return (!sound).then(|| {
+            "nextCast: a TIMING_PERMISSION needs a resolved effect and the action CAST".into()
+        });
+    }
     let sound = !grant || resolved && *next == true && rule.params.contains_key("spells");
     (!sound).then(|| "nextCast: it needs a resolved effect with `spells`, and is `true`".into())
 }

@@ -102,6 +102,9 @@ pub fn resolve_reference(
     Ok(out)
 }
 
+/// The binding of the player that a comparison tests, for `AFFECTED`.
+pub(super) const AFFECTED_PLAYER: &str = "$affected";
+
 /// The referents of a reference in input order, each resolved or ignored (REQ-DSL-003,
 /// REQ-ARCH-002, CR 101.3): the ordered form behind [`resolve_reference`],
 /// [`resolve_players`] and [`select_objects`].
@@ -132,7 +135,11 @@ fn resolve_slots(
             _ => unresolved(&mut out),
         },
         // Its number is worked out for each object before the interpreter sees it.
-        ReferenceAST::Affected => unresolved(&mut out),
+        // A comparison that tests a player binds that player.
+        ReferenceAST::Affected => match ctx.bindings.get(AFFECTED_PLAYER).map(Vec::as_slice) {
+            Some([Referent::Player(p)]) => push_player(env, &mut out, *p),
+            _ => unresolved(&mut out),
+        },
         ReferenceAST::Controller => push_player(env, &mut out, ctx.controller),
         ReferenceAST::Owner => match ctx.source.and_then(|id| view_of(env, id)) {
             Some(view) => push_player(env, &mut out, view.owner),
@@ -173,6 +180,13 @@ fn resolve_slots(
                 } else {
                     unresolved(&mut out);
                 }
+            }
+        }
+        ReferenceAST::DesignatedPlayer { kind } => {
+            let holds = |p: &PlayerId| super::expr::holds_designation(env, *p, kind);
+            match env.players().into_iter().find(holds) {
+                Some(p) => push_player(env, &mut out, p),
+                None => unresolved(&mut out),
             }
         }
         ReferenceAST::ActivePlayer => match env.active_player() {

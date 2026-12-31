@@ -298,6 +298,7 @@ fn event(
         bind,
         batch: None,
         batch_by: None,
+        or_kinds: None,
     })
 }
 
@@ -388,6 +389,7 @@ pub(super) fn copy_self_times(times: ValueExpressionAST) -> Instruction {
         with_x: None,
         times,
         body: vec![Instruction::CopySpellOrAbility {
+            for_each_target: None,
             objects: self_ref(),
             new_targets: Some(true),
             copier: None,
@@ -412,6 +414,7 @@ fn return_with_counter(kind: &str) -> Vec<Instruction> {
             attached_to: None,
             entry_counters: None,
             attacking: None,
+            face_down_as: None,
             objects: self_ref(),
             to_zone: Zone::Battlefield,
             position: None,
@@ -569,6 +572,7 @@ fn expand_cascade(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         attached_to: None,
         entry_counters: None,
         attacking: None,
+        face_down_as: None,
         objects: filter_in(Some(vec![Zone::Exile]), exiled()),
         to_zone: Zone::Library,
         position: Some(Position::Bottom),
@@ -838,6 +842,7 @@ fn expand_modular(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         chooser: None,
         stack_targets: None,
         if_cost: None,
+        random: None,
         slot: 0,
         selector: on_battlefield(PredicateAST::And(vec![
             PredicateAST::IsCreature,

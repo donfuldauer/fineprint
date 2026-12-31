@@ -481,6 +481,7 @@ fn req_dsl_014_ward_trigger() {
             unless: Some(vec![CostAST::PayLife {
                 amount: ValueExpressionAST::X
             }]),
+            remember_sources: None,
         }]
     );
     assert_eq!(e.facts, KeywordFacts::default());

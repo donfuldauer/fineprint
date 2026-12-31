@@ -471,6 +471,7 @@ impl Reads<'_> {
             combat: _,
             counter_kind: _,
             amount_below: _,
+            amount_at_least: _,
             requires_counter,
         } = &e.matcher;
         requires_counter.as_ref().is_some_and(|(_, k)| self.kind(k))
@@ -607,6 +608,7 @@ impl Reads<'_> {
             | ReferenceAST::Controller
             | ReferenceAST::Owner
             | ReferenceAST::ActivePlayer
+            | ReferenceAST::DesignatedPlayer { kind: _ }
             | ReferenceAST::DefendingPlayer
             | ReferenceAST::Enchanted
             | ReferenceAST::Equipped
@@ -640,7 +642,9 @@ impl Reads<'_> {
             | PredicateAST::IsCardOrToken
             | PredicateAST::IsToken
             | PredicateAST::IsColorless
+            | PredicateAST::NoAbilities
             | PredicateAST::IsMulticolored
+            | PredicateAST::HasAdventure
             | PredicateAST::FaceUp
             | PredicateAST::FaceDown
             | PredicateAST::Tapped
@@ -666,6 +670,10 @@ impl Reads<'_> {
             PredicateAST::DamageThisTurn { .. }
             | PredicateAST::PutIntoZoneThisTurn { .. }
             | PredicateAST::BlockPairThisTurn { .. }
+            | PredicateAST::CrewedThisTurn { .. }
+            | PredicateAST::CountersPutThisTurn { .. }
+            | PredicateAST::AttackedLastTurn { .. }
+            | PredicateAST::ControlledSinceTurnBegan
             | PredicateAST::CastFromZone { .. }
             | PredicateAST::WasCast => true,
             PredicateAST::HasCounter { kind, compare } => {
@@ -680,9 +688,10 @@ impl Reads<'_> {
             | PredicateAST::ManaValue { cmp: _, value } => self.value(value),
             // What decides it is an ability or an effect that is looked at itself, except on a
             // hidden card.
-            PredicateAST::Power { cmp: _, value } | PredicateAST::Toughness { cmp: _, value } => {
-                self.hidden || self.value(value)
-            }
+            PredicateAST::Power { cmp: _, value }
+            | PredicateAST::Toughness { cmp: _, value }
+            | PredicateAST::BasePower { cmp: _, value }
+            | PredicateAST::BaseToughness { cmp: _, value } => self.hidden || self.value(value),
             PredicateAST::Blocks { reference }
             | PredicateAST::BlockedBy { reference }
             | PredicateAST::SameAs { reference }
@@ -711,7 +720,10 @@ impl Reads<'_> {
                 self.reference(reference)
                     || match attr {
                         // As for the predicates.
-                        ObjectAttr::Power | ObjectAttr::Toughness => self.hidden,
+                        ObjectAttr::Power
+                        | ObjectAttr::Toughness
+                        | ObjectAttr::BasePower
+                        | ObjectAttr::BaseToughness => self.hidden,
                         // Every card that a run puts on top changes it.
                         ObjectAttr::ZonePosition => true,
                         // What decides them is an effect or a counter that is looked at itself.
@@ -757,7 +769,7 @@ impl Reads<'_> {
                         }
                     }
             }
-            ValueExpressionAST::Distinct { attr, selector } => {
+            ValueExpressionAST::Distinct { attr, selector, .. } => {
                 let hidden = self.finds_hidden(selector);
                 self.objects(selector)
                     || match attr {
@@ -768,7 +780,8 @@ impl Reads<'_> {
                         | DistinctAttr::Supertype
                         | DistinctAttr::Color
                         | DistinctAttr::Name
-                        | DistinctAttr::ManaValue => false,
+                        | DistinctAttr::ManaValue
+                        | DistinctAttr::CounterKind => false,
                     }
             }
             ValueExpressionAST::History(_) | ValueExpressionAST::Memory(_) => true,
@@ -844,6 +857,7 @@ impl Reads<'_> {
                 attached_to,
                 entry_counters,
                 attacking,
+                face_down_as,
                 objects,
                 to_zone: _,
                 position: _,
@@ -855,7 +869,10 @@ impl Reads<'_> {
             } => {
                 // A choice asks a player or draws a random number, and either ends the run.
                 choice.is_some()
-                    || *attacking == Some(true)
+                    || attacking
+                        .as_ref()
+                        .is_some_and(fineprint_dsl::effect::EnterAttacking::attacks)
+                    || face_down_as.is_some()
                     || attached_to.as_ref().is_some_and(|s| self.objects(s))
                     || entry_counters
                         .as_ref()

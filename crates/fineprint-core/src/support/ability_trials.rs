@@ -225,6 +225,7 @@ fn paid_verb(cost: &CostAST) -> Option<&'static str> {
         CostAST::Discard { .. } => Some("discarded"),
         CostAST::TapObjects { .. } => Some("tapped"),
         CostAST::ExileFromZone { .. } => Some("exiled"),
+        CostAST::RemoveCounters { .. } => Some("countersRemoved"),
         _ => None,
     }
 }
@@ -271,6 +272,9 @@ impl Judge {
         if paid.contains("sacrificed") {
             bound.insert("$costSacrificed".into());
         }
+        if paid.contains("exiled") {
+            bound.insert("$costExiled".into());
+        }
         Judge {
             lenient,
             bound,
@@ -281,8 +285,8 @@ impl Judge {
     /// Whether `why` is about a quality of an object that the costs of the ability take.
     fn paid_with(&self, why: &str) -> bool {
         why.split_once("cost.object.")
-            .and_then(|(_, key)| key.split_once('.'))
-            .is_some_and(|(verb, _)| self.paid.contains(verb))
+            .and_then(|(_, key)| key.split(|c: char| !c.is_ascii_alphanumeric()).next())
+            .is_some_and(|verb| self.paid.contains(verb))
     }
 
     /// The name of the variable that `why` says is unbound.

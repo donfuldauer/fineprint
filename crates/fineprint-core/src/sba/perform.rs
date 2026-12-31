@@ -1613,6 +1613,11 @@ impl CharacteristicsProvider for CeasingLki<'_> {
         self.inner.controller(id)
     }
 
+    // CR 613.4b, 608.2h: and its base power and toughness.
+    fn base_size(&self, id: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
+        self.inner.base_size(id)
+    }
+
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
         self.inner.characteristics(id)
     }

@@ -236,8 +236,24 @@ pub(super) fn face_down_profile(
         {
             crate::layouts::FaceDownProfile::with_ward_2()
         }
+        Some(crate::state::DesignationValue::Text(t)) => listed_profile(t),
         _ => crate::layouts::FaceDownProfile::default_2_2(),
     }
+}
+
+/// CR 708.2. The characteristics that a profile text lists, or those of an ordinary one.
+pub(super) fn listed_profile(profile: &str) -> crate::layouts::FaceDownProfile {
+    use fineprint_dsl::expr::ValueExpressionAST::Literal;
+    let plain = crate::layouts::FaceDownProfile::default_2_2();
+    let Some(listed) = fineprint_dsl::effect::FaceDownAs::of_text(profile) else {
+        return plain;
+    };
+    let mut c = plain.characteristics().clone();
+    c.power = Some(Literal(listed.power));
+    c.toughness = Some(Literal(listed.toughness));
+    c.card_types = listed.card_types.into_iter().collect();
+    c.subtypes = listed.subtypes.into_iter().collect();
+    crate::layouts::FaceDownProfile::custom(c)
 }
 
 fn copy_face(v: &CopiableValues) -> CardFaceDSL {

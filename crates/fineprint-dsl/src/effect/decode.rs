@@ -350,7 +350,8 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "MOVE" => I::Move {
             attached_to: opt(o, "attachedTo")?,
             entry_counters: entry_counters(o)?,
-            attacking: opt_bool(o, "attacking")?,
+            attacking: opt(o, "attacking")?,
+            face_down_as: opt(o, "faceDownAs")?,
             objects: req(o, "objects")?,
             to_zone: req(o, "toZone")?,
             position: opt(o, "position")?,
@@ -459,6 +460,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             live_groups: opt_bool(o, "liveGroups")?,
             include_controller: opt_bool(o, "includeController")?,
             gain_prevented_life: opt_bool(o, "gainPreventedLife")?,
+            divided: opt_bool(o, "divided")?,
         },
         "DESTROY" => I::Destroy {
             objects: req(o, "objects")?,
@@ -503,6 +505,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             generic_unless: opt(o, "genericUnless")?,
             objects: req(o, "objects")?,
             unless: opt_costs(o, "unless")?,
+            remember_sources: opt_string(o, "rememberSources")?,
         },
         // Counters and tokens
         "PUT_COUNTERS" => I::PutCounters {
@@ -517,7 +520,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "REMOVE_COUNTERS" => I::RemoveCounters {
             objects: req(o, "objects")?,
-            kind: string(o, "kind")?,
+            kind: crate::expr::counter_kind(o.req("kind")?)?,
             count: req(o, "count")?,
         },
         "REMOVE_SELECTED_COUNTERS" => I::RemoveSelectedCounters {
@@ -550,7 +553,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "MOVE_COUNTERS" => I::MoveCounters {
             from: req(o, "from")?,
             to: req(o, "to")?,
-            kind: string(o, "kind")?,
+            kind: crate::expr::counter_kind(o.req("kind")?)?,
             count: req(o, "count")?,
         },
         "PROLIFERATE" => I::Proliferate {
@@ -585,6 +588,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "COPY_SPELL_OR_ABILITY" => I::CopySpellOrAbility {
             objects: req(o, "objects")?,
             new_targets: opt_bool(o, "newTargets")?,
+            for_each_target: opt(o, "forEachTarget")?,
             copier: opt(o, "copier")?,
             except: opt_opaque(o, "except")?,
         },
@@ -623,7 +627,17 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "TURN_FACE_DOWN" => I::TurnFaceDown {
             objects: req(o, "objects")?,
-            profile: opt_string(o, "profile")?,
+            profile: {
+                let listed: Option<super::FaceDownAs> = opt(o, "faceDownAs")?;
+                match (opt_string(o, "profile")?, listed) {
+                    (None, Some(listed)) => Some(listed.text()?),
+                    (Some(_), Some(_)) => return Err("faceDownAs excludes profile".into()),
+                    (Some(p), None) if p.starts_with('{') => {
+                        return Err("profile is a name; faceDownAs lists characteristics".into());
+                    }
+                    (named, None) => named,
+                }
+            },
         },
         "PHASE_OUT" => I::PhaseOut {
             objects: req(o, "objects")?,

@@ -598,6 +598,15 @@ pub(super) fn check(
                 // The host carries out the static abilities of a keyword itself. The abilities in
                 // its parameters are those of the definition, and the walk reaches them there.
                 let expanded = expansion(&map, seen).into_iter();
+                // `draw_rule_fault` judged whose draws a resolved DRAW_RULE replaces, which can be
+                // a player that only the resolving object names.
+                if map.get("kind").is_some_and(|k| k == "DRAW_RULE")
+                    && let Some(affected) = map
+                        .get_mut("ability")
+                        .and_then(|a| a.get_mut("match")?.get_mut("affected"))
+                {
+                    *affected = serde_json::json!({"ref":"CONTROLLER"});
+                }
                 todo.extend(expanded.map(|v| (v, depth + 1, false, None)));
                 todo.extend(map.into_iter().map(|(_, v)| (v, depth + 1, true, scope)));
             }

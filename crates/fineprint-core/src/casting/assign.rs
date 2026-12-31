@@ -488,7 +488,8 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::HasManaSymbol { .. }
         | PredicateAST::HasName { .. } => Some(Layer::L3),
         PredicateAST::ManaValue { value, .. } => fixed(value).then_some(Layer::L3),
-        PredicateAST::IsCreature
+        PredicateAST::HasAdventure
+        | PredicateAST::IsCreature
         | PredicateAST::IsLand
         | PredicateAST::IsPermanent
         | PredicateAST::HasCardType { .. }
@@ -497,10 +498,11 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         PredicateAST::IsColorless
         | PredicateAST::IsMulticolored
         | PredicateAST::HasColor { .. } => Some(Layer::L5),
-        PredicateAST::HasKeyword { .. } => Some(Layer::L6),
-        PredicateAST::Power { value, .. } | PredicateAST::Toughness { value, .. } => {
-            fixed(value).then_some(Layer::L7d)
-        }
+        PredicateAST::HasKeyword { .. } | PredicateAST::NoAbilities => Some(Layer::L6),
+        PredicateAST::Power { value, .. }
+        | PredicateAST::Toughness { value, .. }
+        | PredicateAST::BasePower { value, .. }
+        | PredicateAST::BaseToughness { value, .. } => fixed(value).then_some(Layer::L7d),
         PredicateAST::SameAs { .. }
         | PredicateAST::AttachedTo { .. }
         | PredicateAST::HasAttached { .. }
@@ -510,6 +512,10 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::AttackingLuminary { .. }
         | PredicateAST::DamageThisTurn { .. }
         | PredicateAST::BlockPairThisTurn { .. }
+        | PredicateAST::CrewedThisTurn { .. }
+        | PredicateAST::CountersPutThisTurn { .. }
+        | PredicateAST::AttackedLastTurn { .. }
+        | PredicateAST::ControlledSinceTurnBegan
         | PredicateAST::CastFromZone { .. }
         | PredicateAST::ZonePosition { .. }
         | PredicateAST::Shares { .. }

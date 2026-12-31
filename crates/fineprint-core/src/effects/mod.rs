@@ -85,7 +85,7 @@ pub use continuous::{
     ContinuousHost, ExpiryHook, TurnEvent, execute_continuous_instruction, expiry_hook,
     hook_expires,
 };
-pub(crate) use continuous::{for_as_long_as_window, reflexive_on};
+pub(crate) use continuous::{FROM_TURN, for_as_long_as_window, reflexive_on};
 pub(crate) use counters::announced_counters;
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
 pub(crate) use damage::announced_damage;

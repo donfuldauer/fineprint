@@ -147,6 +147,8 @@ impl World {
             "turn.attackers",
             "controller.declaredAttackers",
             "controller.attackedOpponents",
+            "attackedLastTurn",
+            "ATTACKED_LAST_TURN",
         ]
         .iter()
         .any(|key| self.uses_turn_fact(key));
@@ -422,6 +424,21 @@ impl World {
     }
 
     /// Rebuild from the layer-evaluated board at every declaration and priority window.
+    /// Whether it is the turn that a resolved rule waits for: the `[player, turn]` of
+    /// [`crate::effects::FROM_TURN`] name who takes it and the turn that it has to follow.
+    fn turn_has_come(&self, start: &serde_json::Value) -> bool {
+        let part = |i: usize| start.get(i).and_then(serde_json::Value::as_u64);
+        let (Some(player), Some(after)) = (part(0), part(1)) else {
+            return false;
+        };
+        let turn = self.game.turn();
+        turn.turn_number() > after
+            && turn.active_player().is_some_and(|active| {
+                self.zones.players().into_iter().any(|p| {
+                    p.get() == player && crate::format::paired::allied(&self.game, active, p)
+                })
+            })
+    }
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
         let mut effects = self.live_player_effects()?;
         for (origin, rule) in self.play.hooks.flow.post.rule_effects() {
@@ -429,6 +446,11 @@ impl World {
             // Keep the issuing effect's ID through cost lock so a one-use
             // price expires only its own registration after payment.
             let mut entry = rule.clone();
+            if let Some(start) = entry.modification.params.remove(crate::effects::FROM_TURN)
+                && !self.turn_has_come(&start)
+            {
+                continue;
+            }
             if entry
                 .modification
                 .params
@@ -440,6 +462,20 @@ impl World {
                     .modification
                     .params
                     .insert("resolvedPriceId".into(), origin.get().into());
+            }
+            // CR 601.3. One cast in all: the use belongs to this effect.
+            if entry.modification.kind == RuleKind::CastPermission
+                && let Some(limit) = entry.modification.params.remove("limit")
+                && let Some(source) = entry.source
+            {
+                let key = format!("turn.accepted.cast.resolved.{}", origin.get());
+                if limit != 1 || self.play.used_turn.contains_key(&(source, key.clone())) {
+                    continue;
+                }
+                entry
+                    .modification
+                    .params
+                    .insert("usageKey".into(), key.into());
             }
             for entry in self.targeting_parts(origin, entry) {
                 effects
@@ -616,6 +652,14 @@ impl World {
                         let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{n}}}"))
                             .map_err(|e| failure(format!("combat price: {e}")))?;
                         m.cost = Some(vec![CostAST::PayMana { mana }]);
+                    }
+                    // CR 402.2. The number is worked out again whenever the rules are read.
+                    if m.kind == RuleKind::MaxHandSize
+                        && self
+                            .fix_hand_size(&self.linked_context(controller, id), &mut m)
+                            .is_err()
+                    {
+                        continue;
                     }
                     // CR 607.2a, 607.3. Only public incarnations still
                     // in exile supply names. Do not store the names.
@@ -824,6 +868,36 @@ impl World {
                             use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
                             if let Some(raw) = modification.params.get("maxSpellsPerTurn") {
                                 let Some(limit) = raw.as_u64() else { continue };
+                                // With `objects` only the spells that match it count.
+                                let matching = match modification.params.get("objects") {
+                                    None => None,
+                                    Some(raw) => match serde_json::from_value(raw.clone()) {
+                                        Ok(ObjectSelectorAST::Filter(f)) => Some(f),
+                                        _ => continue,
+                                    },
+                                };
+                                let cast = |p: PlayerId| match &matching {
+                                    Some(f) => {
+                                        let ctx = self.linked_context(controller, id);
+                                        self.play
+                                            .cast
+                                            .iter()
+                                            .filter(|(caster, spell)| {
+                                                *caster == p
+                                                    && f.predicate.as_deref().is_none_or(|test| {
+                                                        crate::interp::eval_predicate_object(
+                                                            self, &ctx, test, spell,
+                                                        ) == Ok(true)
+                                                    })
+                                            })
+                                            .count() as u64
+                                    }
+                                    None => self.events.history().query(&HistoryQuery {
+                                        stat: HistoryStat::SpellsCast,
+                                        player: Some(p),
+                                        scope: HistoryScope::Turn(self.game.turn().turn_number()),
+                                    }) as u64,
+                                };
                                 let reached = self
                                     .game
                                     .turn_order()
@@ -831,14 +905,7 @@ impl World {
                                     .copied()
                                     .filter(|&p| {
                                         self.matches_player(&selector, controller, Some(id), p)
-                                            && self.events.history().query(&HistoryQuery {
-                                                stat: HistoryStat::SpellsCast,
-                                                player: Some(p),
-                                                scope: HistoryScope::Turn(
-                                                    self.game.turn().turn_number(),
-                                                ),
-                                            }) as u64
-                                                >= limit
+                                            && cast(p) >= limit
                                     })
                                     .collect();
                                 PlayerAffected::Fixed(reached)
@@ -918,6 +985,7 @@ impl World {
         use crate::format::paired;
         paired::primary(&self.game, active) == active
             && !paired::allied(&self.game, active, controller)
+            && !self.banned_for(rules, "UNTAP", id)
             && rules.entries(RuleKind::UntapRule).iter().any(|entry| {
                 let params = &entry.modification.params;
                 entry.controller == controller
@@ -932,16 +1000,17 @@ impl World {
     /// selector is live, so it follows the attachment and current controller.
     pub(super) fn can_untap_in_step(&self, rules: &RuleSet, id: ObjectId) -> bool {
         let player = self.live_controller(id);
-        !rules.entries(RuleKind::UntapRule).iter().any(|entry| {
-            player.is_none_or(|p| entry.applies_to(p))
-                && entry
-                    .modification
-                    .params
-                    .get("untaps")
-                    .and_then(|v| v.as_bool())
-                    == Some(false)
-                && self.combat_selects(entry, "objects", id)
-        })
+        !self.banned_for(rules, "UNTAP", id)
+            && !rules.entries(RuleKind::UntapRule).iter().any(|entry| {
+                player.is_none_or(|p| entry.applies_to(p))
+                    && entry
+                        .modification
+                        .params
+                        .get("untaps")
+                        .and_then(|v| v.as_bool())
+                        == Some(false)
+                    && self.combat_selects(entry, "objects", id)
+            })
     }
 
     // CR 502.3. The active player has already declined any optional
@@ -1305,6 +1374,9 @@ impl World {
                     }
                     ("amountBelow", FilterValue::Int(n)) if *n > 0 => {
                         matcher.amount_below = Some(*n)
+                    }
+                    ("amountAtLeast", FilterValue::Int(n)) if *n > 0 => {
+                        matcher.amount_at_least = Some(*n)
                     }
                     ("sourceZone", FilterValue::Zone(Zone::Stack | Zone::Battlefield))
                         if rule.matcher.filters.as_ref().is_some_and(|f| {
@@ -2096,46 +2168,7 @@ impl World {
             let target = if legal.len() == 1 {
                 first
             } else {
-                let request = PendingChoiceRequest {
-                    request_id: choices.next_request_id(),
-                    chooser,
-                    choice_type: ChoiceType::ChooseTargets,
-                    reason: ChoiceReason {
-                        cr: "CR 508.4".into(),
-                        source: Some(id),
-                    },
-                    min: 1,
-                    max: 1,
-                    hidden: false,
-                    reveal_to: vec![],
-                    default_on_timeout: ChoiceResponse::SelectTargets {
-                        targets: vec![vec![first]],
-                    },
-                    options: ChoiceOptions::Validator(ValidatorContract {
-                        min: 1,
-                        max: 1,
-                        rule: ValidatorRule::Payload,
-                    }),
-                    payload: ChoicePayload::ChooseTargets {
-                        slots: vec![TargetSlot {
-                            distinct_groups: false,
-                            constraint: None,
-                            previous: None,
-                            groups: Vec::new(),
-                            min: 1,
-                            max: 1,
-                            legal,
-                            current: vec![],
-                        }],
-                        may_keep_illegal: false,
-                    },
-                };
-                let answer = choices.ask(request.clone())?;
-                request.validate(&answer).map_err(failure)?;
-                let ChoiceResponse::SelectTargets { targets } = answer else {
-                    return Err(failure("expected what the creature attacks".into()));
-                };
-                targets[0][0]
+                Self::ask_attacked(choices, chooser, id, "CR 508.4", legal)?
             };
             self.set_attacking(
                 id,
@@ -2159,6 +2192,110 @@ impl World {
                     .map_err(|e| failure(e.to_string()))?;
             }
         }
+        Ok(())
+    }
+
+    /// What the attacker `id` attacks, as `chooser` says. `legal` holds at least one answer.
+    fn ask_attacked(
+        choices: &mut ChoiceContext<'_>,
+        chooser: PlayerId,
+        id: ObjectId,
+        cr: &str,
+        legal: Vec<ChoiceTarget>,
+    ) -> Result<ChoiceTarget, Interrupt> {
+        let request = PendingChoiceRequest {
+            request_id: choices.next_request_id(),
+            chooser,
+            choice_type: ChoiceType::ChooseTargets,
+            reason: ChoiceReason {
+                cr: cr.into(),
+                source: Some(id),
+            },
+            min: 1,
+            max: 1,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::SelectTargets {
+                targets: vec![vec![legal[0]]],
+            },
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 1,
+                max: 1,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::ChooseTargets {
+                slots: vec![TargetSlot {
+                    distinct_groups: false,
+                    constraint: None,
+                    previous: None,
+                    groups: Vec::new(),
+                    min: 1,
+                    max: 1,
+                    legal,
+                    current: vec![],
+                }],
+                may_keep_illegal: false,
+            },
+        };
+        let answer = choices.ask(request.clone())?;
+        request.validate(&answer).map_err(failure)?;
+        let ChoiceResponse::SelectTargets { targets } = answer else {
+            return Err(failure("expected what the creature attacks".into()));
+        };
+        Ok(targets[0][0])
+    }
+
+    /// CR 508.7a. `chooser` reselects which player or permanent the attacking creature `id` attacks,
+    /// among those that it could attack. It keeps attacking, and nothing triggers (CR 508.7a). What
+    /// it attacks now is the default.
+    pub(super) fn reselect_attack(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        chooser: PlayerId,
+        id: ObjectId,
+    ) -> Result<(), Interrupt> {
+        if !DamageHost::attackers(self).contains(&id) {
+            return Ok(());
+        }
+        let own = self.live_controller(id);
+        let defenders = AttackHost::defending_players(self);
+        let mut permanents = AttackHost::luminaries(self);
+        permanents.extend(self.battles());
+        permanents.sort_unstable();
+        let mut legal: Vec<ChoiceTarget> = defenders
+            .iter()
+            .copied()
+            .filter(|&p| !self.has_lost(p) && Some(p) != own)
+            .map(ChoiceTarget::Player)
+            .collect();
+        legal.extend(
+            permanents
+                .into_iter()
+                .filter(|(o, p)| defenders.contains(p) && self.live_controller(*o) != own)
+                .map(|(o, _)| ChoiceTarget::Object(o)),
+        );
+        let now = self.permanents.attack_target(id).map(|t| match t {
+            AttackTarget::Player(p) => ChoiceTarget::Player(p),
+            AttackTarget::Permanent(o) => ChoiceTarget::Object(o),
+        });
+        if let Some(at) = legal.iter().position(|t| Some(*t) == now) {
+            legal.swap(0, at);
+        }
+        if legal.is_empty() {
+            return Ok(());
+        }
+        let target = Self::ask_attacked(choices, chooser, id, "CR 508.7a", legal)?;
+        if Some(target) == now {
+            return Ok(());
+        }
+        self.play.combat.luminaries.remove(&id);
+        self.set_attacking(
+            id,
+            match target {
+                ChoiceTarget::Player(p) => AttackTarget::Player(p),
+                ChoiceTarget::Object(o) => AttackTarget::Permanent(o),
+            },
+        );
         Ok(())
     }
 
@@ -2712,8 +2849,11 @@ fn lock_combat_cost(
 
 impl AttackState for World {
     fn tap_creature(&mut self, id: ObjectId) -> Result<(), PayError> {
-        self.execute_one(GameEvent::Tap { object: id })
-            .map_err(|e| PayError::Illegal(format!("tap: {e}")))
+        let attacker = self.live_controller(id).map(|p| (p, true));
+        let previous = std::mem::replace(&mut self.play.hooks.tap_actor, attacker);
+        let result = self.execute_one(GameEvent::Tap { object: id });
+        self.play.hooks.tap_actor = previous;
+        result.map_err(|e| PayError::Illegal(format!("tap: {e}")))
     }
 
     fn offer_optional_cost(
@@ -3399,6 +3539,13 @@ impl World {
                 .and_then(|id| {
                     before
                         .combat_object(id)
+                        .or_else(|| {
+                            // CR 113.6. A spell has the keywords that effects give it.
+                            let record = before.zones.object(id)?;
+                            (record.zone == crate::zones::ZoneId::Stack)
+                                .then(|| Board::of(before).live_value(id))
+                                .flatten()
+                        })
                         .map(|c| facts(&c))
                         .or_else(|| {
                             before

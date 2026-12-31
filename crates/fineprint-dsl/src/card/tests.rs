@@ -2326,3 +2326,45 @@ fn req_dsl_003_grant_provenance_is_reserved_to_live_attachment_grants() {
     standalone.faces[0].abilities = vec![ability_of(make(template))];
     assert!(standalone.seal().is_err());
 }
+
+/// REQ-DSL-004, REQ-DSL-002 (CR 109.5): in a comparison AFFECTED can be the tested player, and
+/// nowhere else in a target.
+#[test]
+fn req_dsl_004_affected_names_the_tested_player_of_a_comparison() {
+    let sealed = |test: Value| {
+        let mut def = definition();
+        def.faces[0].abilities = vec![ability_of(json!({
+            "kind":"ACTIVATED","abilityId":"test.a","cost":[{"cost":"TAP_SOURCE"}],
+            "targets":[{"slot":0,"min":1,"max":1,"selector":{"op":"AND","conditions":[
+                {"pred":"IS_PLAYER"}, test]}}],
+            "effect":[{"op":"LOSE_LIFE","player":{"ref":"TARGET","slot":0},
+                "amount":{"LITERAL":1}}]
+        }))];
+        def.seal().expect("a definition")
+    };
+    let compare = |lhs: Value, rhs: Value| json!({"pred":"COMPARE","cmp":"GT","lhs":lhs,"rhs":rhs});
+    let owned = |who: &str| {
+        json!({"COUNT":{"zones":["GRAVEYARD"],"op":"AND","conditions":[
+            {"pred":"IS_CREATURE"},{"pred":"OWNED_BY","player":{"ref":who}}]}})
+    };
+    let hand = |who: &str| json!({"PLAYER_ATTR":{"ref":who,"attr":"HAND_SIZE"}});
+    for test in [
+        compare(owned("AFFECTED"), owned("CONTROLLER")),
+        compare(
+            hand("CONTROLLER"),
+            json!({"MATH":{"op":"ADD","lhs":hand("AFFECTED"),"rhs":{"LITERAL":1}}}),
+        ),
+    ] {
+        let def = sealed(test);
+        def.verify_for_registration().expect("a tested player");
+        let read = CardDefinitionDSL::from_json(&def.to_canonical_json().unwrap());
+        assert_eq!(read, Ok(def));
+    }
+    let size = json!({"ATTR":{"ref":"AFFECTED","attr":"POWER"}});
+    for test in [
+        compare(size, json!({"LITERAL":1})),
+        json!({"pred":"SAME_AS","ref":"AFFECTED"}),
+    ] {
+        assert!(sealed(test).verify_for_registration().is_err());
+    }
+}

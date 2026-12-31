@@ -12,7 +12,9 @@ use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
 use fineprint_dsl::ability::{CostAST, EventSubject};
 use fineprint_dsl::choice::ChoiceSpec;
 use fineprint_dsl::effect::{CounterAbilities, DurationAST, Instruction};
-use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ValueExpressionAST};
+use fineprint_dsl::expr::{
+    ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST,
+};
 
 use super::{
     EffectHost, ObjectChoice, Prohibited, broken, choose_division, choose_objects, chooser_of, env,
@@ -791,6 +793,67 @@ fn redirect_damage<H: EffectHost>(
     host.expire_effect(id, duration).map_err(host_err)
 }
 
+/// A divided PREVENT whose shares were not announced (the host hands on announced ones itself):
+/// the amount is divided here, each target getting at least 1, and each share is a shield of its
+/// own (CR 601.2d, CR 615.7).
+fn divided_prevention<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
+    let Instruction::Prevent {
+        recipients:
+            Some(
+                subject @ EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Target {
+                    slot,
+                })),
+            ),
+        amount: Some(amount),
+        ..
+    } = instruction
+    else {
+        return Err(broken("a divided prevention without an amount or targets"));
+    };
+    let total = u64::try_from(value_of(host, ctx, amount)?).unwrap_or(0);
+    let (players, objects) = subject_parts(host, ctx, subject)?;
+    let mut targets: Vec<ChoiceTarget> = players
+        .into_iter()
+        .map(ChoiceTarget::Player)
+        .chain(objects.into_iter().map(ChoiceTarget::Object))
+        .collect();
+    // CR 601.2d: each target receives at least 1, so at most `total` targets.
+    targets.truncate(usize::try_from(total).unwrap_or(usize::MAX));
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let shares = choose_division(host, choices, ctx, None, ctx.controller, total, &targets)?;
+    for (target, n) in shares {
+        let mut share = instruction.clone();
+        if let Instruction::Prevent {
+            amount, divided, ..
+        } = &mut share
+        {
+            *amount = Some(ValueExpressionAST::Literal(
+                i64::try_from(n).unwrap_or(i64::MAX),
+            ));
+            *divided = None;
+        }
+        let mut one = ctx.clone();
+        one.targets.clear();
+        one.bindings.remove(&format!("$target.rest.{slot}"));
+        one.add_target(
+            *slot as usize,
+            match target {
+                ChoiceTarget::Player(p) => Referent::Player(p),
+                ChoiceTarget::Object(o) => Referent::Object(o),
+            },
+        );
+        prevent(host, choices, &one, &share)?;
+    }
+    Ok(())
+}
+
 /// PREVENT (CR 615, CR 614.1): registers prevention effects that last for `duration`; one per
 /// named recipient (or one for all damage), each with its own pool when `amount` is given. No
 /// event is emitted.
@@ -812,10 +875,14 @@ fn prevent<H: EffectHost>(
         live_groups,
         include_controller,
         gain_prevented_life,
+        divided,
     } = instruction
     else {
         return Err(broken("not prevention"));
     };
+    if *divided == Some(true) {
+        return divided_prevention(host, choices, ctx, instruction);
+    }
     let combat_only = *combat_only == Some(true);
     let next = *next_time == Some(true);
     let chosen = *choose_source == Some(true);
@@ -889,6 +956,7 @@ fn prevent<H: EffectHost>(
                         p,
                         PredicateAST::HasColor { .. }
                             | PredicateAST::IsColorless
+                            | PredicateAST::HasAdventure
                             | PredicateAST::HasCardType { .. }
                     )
                 };
@@ -1285,6 +1353,7 @@ fn counter_spell<H: EffectHost>(
         abilities,
         destination,
         generic_unless,
+        remember_sources: _,
     } = instruction
     else {
         return Err(wrong_family("counter", instruction.name()));

@@ -850,6 +850,10 @@ fn put_bindings(
                 bytes.push(1);
                 id.encode_canonical(bytes);
             }
+            EventField::Players(ids) => {
+                bytes.push(4);
+                ids.encode_canonical(bytes);
+            }
             EventField::Value(value) => {
                 bytes.push(2);
                 crate::layers::put_typed(bytes, value);

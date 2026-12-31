@@ -50,6 +50,7 @@ use crate::expr::{ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ValueExpre
 mod decode;
 mod duration;
 mod encode;
+mod entry;
 mod native;
 mod util;
 
@@ -57,6 +58,7 @@ mod util;
 mod tests;
 
 pub use self::duration::DurationAST;
+pub use self::entry::{EnterAttacking, FaceDownAs};
 pub use self::native::{ManaProduction, NativeEffectAST};
 
 use self::util::{check_opaque_map, opaque_map, put_opt};
@@ -446,7 +448,7 @@ pub enum Instruction {
         /// Additional counters on entry, by nonempty kind (JSON `entryCounters`).
         entry_counters: Option<BTreeMap<String, ValueExpressionAST>>,
         /// Enter attacking without being declared as an attacker (CR 508.4).
-        attacking: Option<bool>,
+        attacking: Option<EnterAttacking>,
         /// What moves.
         objects: ObjectSelectorAST,
         /// Destination zone (JSON `toZone`).
@@ -455,6 +457,8 @@ pub enum Instruction {
         position: Option<Position>,
         /// Enters face down (JSON `faceDown`).
         face_down: Option<bool>,
+        /// The characteristics that it has face down (JSON `faceDownAs`, CR 708.2).
+        face_down_as: Option<FaceDownAs>,
         /// Enters tapped.
         tapped: Option<bool>,
         /// Enters under this player's control (JSON `underControlOf`).
@@ -647,6 +651,9 @@ pub enum Instruction {
         /// CR 615.5. The resolving ability's controller gains the
         /// amount actually prevented by this shield.
         gain_prevented_life: Option<bool>,
+        /// CR 601.2d. `amount` is divided among the targets as the spell or ability is
+        /// announced; each gets its own share.
+        divided: Option<bool>,
     },
     /// `DESTROY{objects, noRegeneration?}`.
     Destroy {
@@ -722,6 +729,9 @@ pub enum Instruction {
         objects: ObjectSelectorAST,
         /// "… unless its controller pays …" (non-empty when present).
         unless: Option<Vec<CostAST>>,
+        /// Key under which the permanents whose abilities this counters are remembered; only with
+        /// `abilities`.
+        remember_sources: Option<String>,
     },
 
     // --- Counters and tokens ---
@@ -813,12 +823,15 @@ pub enum Instruction {
     },
 
     // --- Stack ---
-    /// `COPY_SPELL_OR_ABILITY{objects, newTargets?, copier?, except?}`.
+    /// `COPY_SPELL_OR_ABILITY{objects, newTargets?, forEachTarget?, copier?, except?}`.
     CopySpellOrAbility {
         /// What is copied.
         objects: ObjectSelectorAST,
         /// "You may choose new targets" (JSON `newTargets`).
         new_targets: Option<bool>,
+        /// One copy for each of these objects and players that the original could target but
+        /// doesn't, with that target (CR 707.10e). Excludes `newTargets`.
+        for_each_target: Option<ObjectSelectorAST>,
         /// CR 707.10. Defaults to the controller of the instruction.
         copier: Option<PlayerSelectorAST>,
         /// CR 707.9. What the copy of a spell has different (a non-empty opaque object).

@@ -483,6 +483,9 @@ pub struct TargetSlotAST {
     pub stack_targets: Option<StackTargets>,
     /// Active only for this announcement of a spell's additional cost.
     pub if_cost: Option<TargetCostCondition>,
+    /// The game picks these targets at random as the triggered ability is put on the stack. Only
+    /// `true`, and only for the single slot of a triggered ability without modes.
+    pub random: Option<bool>,
 }
 
 /// The variable that names the player who chooses the targets of a slot. The engine writes the
@@ -555,6 +558,16 @@ impl TargetSlotAST {
             && self.chooser.is_none()
     }
 
+    /// Whether a slot with the relation `next` can follow this one. A slot that differs from its
+    /// predecessors can itself be a predecessor of another such slot (CR 115.3).
+    fn is_link(&self, next: PreviousTarget) -> bool {
+        let mut slot = self.clone();
+        if next == PreviousTarget::Different && self.previous == Some(PreviousTarget::Different) {
+            slot.previous = None;
+        }
+        slot.is_anchor()
+    }
+
     /// Target bounds at announcement, including spells cast without an X
     /// payment. Callers cap these bounds by candidates and divisions next.
     #[must_use]
@@ -571,6 +584,20 @@ impl TargetSlotAST {
     /// Checks the slot's structural bounds.
     fn check(&self) -> JResult<()> {
         self.check_chooser()?;
+        if self.random.is_some()
+            && (self.random != Some(true)
+                || self.min == 0
+                || self.min != self.max
+                || self.x_bound.is_some()
+                || self.chooser.is_some()
+                || self.group.is_some()
+                || self.previous.is_some()
+                || self.if_cost.is_some()
+                || self.per_opponent.is_some()
+                || self.single_graveyard.is_some())
+        {
+            return Err("random is true or absent and needs a fixed number of targets".into());
+        }
         if self.x_bound.is_some() && (self.min != 0 || self.max != u32::MAX) {
             return Err("xBound requires the full target range".into());
         }
@@ -648,9 +675,9 @@ impl TargetSlotAST {
                 || self.single_graveyard == Some(true)
                 || self.stack_kind.is_some()
                 || !matches!(&self.selector,
-                    ObjectSelectorAST::Filter(f) if f.zones.as_deref()==Some(&[crate::expr::Zone::Battlefield])))
+                    ObjectSelectorAST::Filter(f) if matches!(f.zones.as_deref(), Some([crate::expr::Zone::Battlefield | crate::expr::Zone::Graveyard]))))
         {
-            return Err("perOpponent requires a battlefield filter and a zero or one minimum with an unbounded maximum".into());
+            return Err("perOpponent requires a battlefield or graveyard filter and a zero or one minimum with an unbounded maximum".into());
         }
         if self.single_graveyard == Some(true)
             && !matches!(&self.selector,
@@ -675,6 +702,7 @@ impl FromJson for TargetSlotAST {
         let out = TargetSlotAST {
             x_bound: o.opt("xBound")?.map(XBound::from_json).transpose()?,
             single_graveyard: opt_bool(&mut o, "singleGraveyard")?,
+            random: opt_bool(&mut o, "random")?,
             per_opponent: opt_bool(&mut o, "perOpponent")?,
             group: o.opt("group")?.map(TargetGroup::from_json).transpose()?,
             total: o.opt("total")?.map(TargetTotal::from_json).transpose()?,
@@ -724,6 +752,7 @@ impl Members for TargetSlotAST {
         put_opt(m, "stackKind", self.stack_kind.as_ref())?;
         put_opt(m, "stackTargets", self.stack_targets.as_ref())?;
         put_opt(m, "ifCost", self.if_cost.as_ref())?;
+        put_opt(m, "random", self.random.as_ref())?;
         m.serialize_entry("min", &self.min)?;
         m.serialize_entry("max", &self.max)
     }
@@ -741,8 +770,13 @@ pub(crate) fn check_targets(targets: &[TargetSlotAST]) -> JResult<()> {
     let mut seen = BTreeSet::new();
     for (i, t) in targets.iter().enumerate() {
         t.check()?;
-        if t.previous.is_some() && (i == 0 || !targets[i - 1].is_anchor()) {
+        if let Some(link) = t.previous
+            && (i == 0 || !targets[i - 1].is_link(link))
+        {
             return Err("previous requires a preceding unconditional singleton slot".into());
+        }
+        if t.random.is_some() && targets.len() > 1 {
+            return Err("random requires a single target slot".into());
         }
         if !seen.insert(t.slot) {
             return Err(format!("target slot {} is listed twice", t.slot));
@@ -751,8 +785,17 @@ pub(crate) fn check_targets(targets: &[TargetSlotAST]) -> JResult<()> {
     Ok(())
 }
 
-/// Decodes the optional `targets` member.
+/// Decodes the optional `targets` member of what isn't a triggered ability of a card.
 pub(crate) fn opt_targets(o: &mut Obj<'_>) -> JResult<Option<Vec<TargetSlotAST>>> {
+    let targets = opt_trigger_targets(o)?;
+    if targets.iter().flatten().any(|slot| slot.random.is_some()) {
+        return Err("random targets need a triggered ability without modes".into());
+    }
+    Ok(targets)
+}
+
+/// Decodes the optional `targets` member of a triggered ability, whose targets can be random.
+pub(crate) fn opt_trigger_targets(o: &mut Obj<'_>) -> JResult<Option<Vec<TargetSlotAST>>> {
     o.opt("targets")?
         .map(|t| {
             let targets = vec_of::<TargetSlotAST>(t, "targets", true)?;
