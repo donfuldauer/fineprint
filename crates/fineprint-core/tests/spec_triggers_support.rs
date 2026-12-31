@@ -161,7 +161,11 @@ pub fn with_limit(
     per_turn: Option<u32>,
     per_game: Option<u32>,
 ) -> TriggeredAbilityAST {
-    a.limit = Some(ActivationLimit { per_turn, per_game });
+    a.limit = Some(ActivationLimit {
+        group: None,
+        per_turn,
+        per_game,
+    });
     a
 }
 

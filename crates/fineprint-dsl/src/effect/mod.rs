@@ -96,6 +96,8 @@ wire_enum! {
         AnyType => "ANY_TYPE",
         /// Colored requirements may use colorless mana.
         ColorlessAsAnyColor => "COLORLESS_AS_ANY_COLOR",
+        /// Colored requirements may use any mana from a snow source.
+        SnowAsAnyColor => "SNOW_AS_ANY_COLOR",
     }
 }
 
@@ -431,6 +433,9 @@ pub struct DelayedTerms {
     pub not_this_turn: Option<bool>,
     /// If true, it is a boon of its controller (docs/EXT-DIGITAL.md).
     pub boon: Option<bool>,
+    /// Other events that trigger it as well (JSON `orTriggers`): "when A or B happens". One with
+    /// `oneShot` triggers for the first of all of them only (CR 603.7b).
+    pub or_triggers: Option<Vec<crate::ability::Trigger>>,
 }
 
 /// One effect instruction (REQ-DSL-010, SRS §14.4.5): a closed set of 87 operations, one
@@ -510,6 +515,12 @@ pub enum Instruction {
         shares: Option<String>,
         /// The most that the mana values of the found cards add up to (JSON `maxTotalManaValue`).
         max_total_mana_value: Option<ValueExpressionAST>,
+        /// For each of these filters in order, up to one card that fits it (JSON `oneOfEach`).
+        one_of_each: Option<Vec<PredicateAST>>,
+        /// For each of these objects, up to one card with a name of it (JSON `namedAsEach`).
+        named_as_each: Option<ObjectSelectorAST>,
+        /// Only Auras that could enchant this object, also as it last existed (JSON `auraFor`).
+        aura_for: Option<ObjectSelectorAST>,
         /// Move one found card to toZone, the other found cards here.
         remainder_zone: Option<Zone>,
         /// Who decides which single card goes to toZone after revealing.
@@ -573,7 +584,7 @@ pub enum Instruction {
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
-    /// `EXILE_UNTIL{objects, duration, faceDown?}`.
+    /// `EXILE_UNTIL{objects, duration, faceDown?, whileOnBattlefield?}`.
     ExileUntil {
         /// What is exiled.
         objects: ObjectSelectorAST,
@@ -581,6 +592,9 @@ pub enum Instruction {
         duration: DurationAST,
         /// Exiled face down (JSON `faceDown`).
         face_down: Option<bool>,
+        /// With the duration `WHILE_SOURCE_ON_BATTLEFIELD`: the permanent that has to stay there
+        /// instead of the source (JSON `whileOnBattlefield`; CR 610.3).
+        host: Option<crate::expr::ReferenceAST>,
     },
     /// `PLAY_PERMISSION_GRANT{objects, duration, who, alsoAs?, exileOnGraveyard?, limit?,
     /// untilNextGrant?, entersTapped?, onlyIf?}`.
@@ -721,6 +735,12 @@ pub enum Instruction {
         duration: DurationAST,
         /// Total amount that can be redirected over its lifetime.
         amount: Option<ValueExpressionAST>,
+        /// `from` is a filter of permanents, read again for each damage (JSON `liveGroup`, `true`
+        /// when given).
+        live_group: bool,
+        /// The controller is asked for each damage (JSON `optional`, `true` when given). Only with
+        /// `liveGroup`.
+        optional: bool,
     },
     /// CR 506.4. Remove attackers or blockers without clearing damage.
     RemoveFromCombat {
@@ -776,6 +796,9 @@ pub enum Instruction {
         maximum_total: Option<u32>,
         /// Divide the total among recipients instead of giving it to each.
         divided: Option<bool>,
+        /// The controller may divide a smaller number (JSON `upTo`). Only when divided among
+        /// targets.
+        up_to: bool,
         /// Where the counters go.
         objects: ObjectSelectorAST,
         /// Counter kind (STR).
@@ -825,6 +848,12 @@ pub enum Instruction {
         player: PlayerSelectorAST,
         /// The emblem's own abilities, active in the command zone.
         abilities: Vec<crate::ability::AbilityAST>,
+        /// It is there only this turn (JSON `untilEndOfTurn`): an effect that lets a player do
+        /// something for that long.
+        until_end_of_turn: bool,
+        /// Its abilities also read the links of the source of the effect (JSON
+        /// `linkedToSource`, CR 607.2a), after that has left too.
+        linked_to_source: bool,
     },
     /// `CREATE_PREDEFINED_TOKEN{kind, count?}`.
     CreatePredefinedToken {
@@ -890,7 +919,7 @@ pub enum Instruction {
         /// One target changes to this object, if that is legal (CR 115.7b).
         to: Option<ObjectSelectorAST>,
     },
-    /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?, caster?}`.
+    /// `CAST_FROM{objects, withoutPaying?, altCost?, altCostKeyword?, additionalCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?, caster?}`.
     CastFrom {
         /// Who casts, if it isn't the controller of the effect.
         caster: Option<PlayerSelectorAST>,
@@ -914,6 +943,12 @@ pub enum Instruction {
         without_paying: Option<bool>,
         /// An alternative cost (JSON `altCost`, non-empty when present).
         alt_cost: Option<Vec<CostAST>>,
+        /// The cost of this keyword of the spell, rather than its mana cost (JSON
+        /// `altCostKeyword`). A spell without that keyword can't be cast this way.
+        alt_cost_keyword: Option<String>,
+        /// What is paid in addition to the other costs (JSON `additionalCost`, non-empty when
+        /// present).
+        additional_cost: Option<Vec<CostAST>>,
         /// Cast "transformed" or "converted", with the back face up (CR 712.8a). Absent means
         /// the front face, the default of CR 712.8.
         transformed: Option<bool>,
@@ -959,6 +994,9 @@ pub enum Instruction {
         until_source_leaves: bool,
         /// `"until":"SOURCE_LEAVES_OR_UNTAPS"`: they phase in also when the source becomes untapped.
         until_source_untaps: bool,
+        /// `"untilVisitRoll":n`, not with `until`: they phase in only when the controller rolls n or
+        /// less while rolling to visit venues.
+        until_visit_roll: Option<i64>,
         /// `"tapOnPhaseIn":true`, only with `until`: they phase in tapped.
         tap_on_phase_in: bool,
     },
@@ -1130,8 +1168,10 @@ pub enum Instruction {
         /// The actions whose performance triggers it (JSON `ifActionTaken`).
         /// Empty internally, absent on the wire, only when `payment` is present.
         if_action_taken: Vec<Instruction>,
-        /// What it does (non-empty).
+        /// What it does: non-empty, or empty and absent on the wire when `modes` is present.
         effect: Vec<Instruction>,
+        /// The modes that are chosen as it goes onto the stack (CR 603.3c, 700.2b).
+        modes: Option<Box<crate::ability::ModeSetAST>>,
     },
 
     // --- Control flow ---
@@ -1258,6 +1298,9 @@ pub enum Instruction {
         also_choose: Option<Vec<ObjectSelectorAST>>,
         /// Begin in the controller's seat instead of the active player's.
         start_with_controller: Option<bool>,
+        /// CR 122.1. Not one kind is chosen: the body runs once for each kind of counter (JSON
+        /// `each`). Only for COUNTER_KIND.
+        each: bool,
         /// A second player who chooses between the selected pile
         /// and its complement (CR 700.3). With hidden true only
         /// the selected subset becomes public before that decision.
@@ -1345,7 +1388,7 @@ pub enum Instruction {
         body: Vec<Instruction>,
     },
 
-    /// `FOLLOW_MOVE{bind, body, before?, controllerBind?, previousBind?}`. The first action moves cards, also inside a single choice, permission or condition. The
+    /// `FOLLOW_MOVE{bind, body, before?, controllerBind?, previousBind?, arrivedIn?, everyPlayer?}`. The first action moves cards, also inside a single choice, permission or condition. The
     /// rest of the sequence can use their new public identities.
     FollowMove {
         /// Test the permanent immediately before the movement.
@@ -1359,6 +1402,10 @@ pub enum Instruction {
         /// If true, bind also the cards that arrived in a hidden zone (JSON `bindHidden`). For
         /// changes that belong to the physical card, which only its owner sees there.
         bind_hidden: Option<bool>,
+        /// Only the departures that ended in this zone (JSON `arrivedIn`, CR 614.6).
+        arrived_in: Option<Zone>,
+        /// With `controller_bind`: also for the players without a departure (JSON `everyPlayer`).
+        every_player: bool,
         /// A movement followed by one or more instructions.
         body: Vec<Instruction>,
     },

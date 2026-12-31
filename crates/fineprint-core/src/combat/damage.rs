@@ -206,6 +206,12 @@ pub trait DamageHost {
     /// CR 702.22k: true if `blocker` is blocking a creature with banding, or both a "bands with
     /// other [quality]" creature and another [quality] creature.
     fn blocks_banding(&self, blocker: ObjectId) -> bool;
+    /// CR 510.1c. The recipients of `attacker`'s damage if its controller has chosen to divide it
+    /// among the defending player and the creatures that player controls, whether it is blocked
+    /// or not.
+    fn divided(&self, _attacker: ObjectId) -> Option<Vec<DamageTarget>> {
+        None
+    }
 }
 
 /// One damage that will be dealt (CR 510.2). `amount` > 0.
@@ -343,6 +349,13 @@ fn attack_view(host: &dyn DamageHost, attacker: ObjectId, f: &CombatantFacts) ->
         .into_iter()
         .filter(|&b| b != attacker)
         .collect();
+    if let Some(recipients) = host.divided(attacker) {
+        return AttackView {
+            kind: AttackKind::Free(f.controller),
+            blockers,
+            recipients,
+        };
+    }
     let attacked = host.attacked(attacker);
     let over = f.trample == Trample::OverLuminaries;
     // CR 509.1h: blocked stays true when the blockers are gone; a reported blocker also blocks.

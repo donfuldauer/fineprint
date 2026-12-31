@@ -224,7 +224,7 @@ impl Ctx<'_> {
 
 /// Whether the entry's optional `"zone"` filter admits `zone` (R12: any malformed value admits
 /// nothing).
-fn zone_matches(entry: &RuleEntry, zone: Zone) -> bool {
+pub(crate) fn zone_matches(entry: &RuleEntry, zone: Zone) -> bool {
     match entry.modification.params.get(PARAM_ZONE) {
         None => true,
         Some(v) => v.as_str().and_then(Zone::from_wire) == Some(zone),

@@ -1391,6 +1391,9 @@ fn continuation(
     let earlier = earlier.saturating_sub(returned.len());
     anchor.play.returned_children.truncate(earlier);
     anchor.play.returned_children.extend(returned);
+    anchor.play.child_losers.truncate(earlier);
+    let losers = sampled.play.child_losers;
+    anchor.play.child_losers.extend(losers);
     anchor.play.parent_cards = sampled.play.parent_cards;
     anchor.defs = sampled.defs;
     anchor.catalog = sampled.catalog;

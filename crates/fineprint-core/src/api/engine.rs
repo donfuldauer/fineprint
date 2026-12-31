@@ -871,7 +871,8 @@ impl Session {
                     if state.game_over.is_some() && !self.parents.is_empty() {
                         state.add_pins(&mut self.passed);
                         out.before.extend(seen.events(&state));
-                        seen = self.resume_parent(state.subgame_exclusions())?;
+                        seen = self
+                            .resume_parent(state.subgame_exclusions(), state.not_winners(None))?;
                         out.leave_game([]);
                         out.logged = seen.batches;
                         continue;
@@ -899,10 +900,12 @@ impl Session {
     fn resume_parent(
         &mut self,
         excluded: std::collections::BTreeSet<fineprint_base::ids::CardId>,
+        losers: std::collections::BTreeSet<PlayerId>,
     ) -> Result<Reported, ApiError> {
         let chunk = self.parents.pop().ok_or(ApiError::NoPendingChoice)?.chunk;
         let mut base = chunk.base().clone();
         base.play.returned_children.push_back(excluded);
+        base.play.child_losers.push_back(losers);
         let next = ChoiceSession::replay(base, procedure(Arc::clone(&self.tap)), chunk.answers())
             .map_err(internal)?;
         // A later choice of the same resolution shows the state before all of it: the
@@ -1112,7 +1115,8 @@ impl Session {
                 // CR 730.1b. A proposal in the child means nothing to the parent.
                 self.shortcut = None;
                 self.excluded = None;
-                let seen = self.resume_parent(self.live.subgame_exclusions())?;
+                let losers = self.live.not_winners(Some(player));
+                let seen = self.resume_parent(self.live.subgame_exclusions(), losers)?;
                 self.departures
                     .push((self.answers.len(), self.edits.len(), wire));
                 let settled = self.settle(seen)?;

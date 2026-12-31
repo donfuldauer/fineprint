@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 use serde_json::Value;
 
+use super::util::put_opt;
 use crate::expr::ReferenceAST;
 use crate::expr::json::{
     AsMap, FromJson, JResult, Members, Obj, deserialize_via_from_json, str_of,
@@ -55,9 +56,9 @@ impl Serialize for EnterAttacking {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FaceDownAs {
     /// Power.
-    pub power: i64,
+    pub power: Option<i64>,
     /// Toughness.
-    pub toughness: i64,
+    pub toughness: Option<i64>,
     /// Its card types, with Creature (JSON `cardTypes`).
     pub card_types: Vec<String>,
     /// Its subtypes.
@@ -106,8 +107,8 @@ impl FromJson for FaceDownAs {
             Ok(out)
         };
         let out = FaceDownAs {
-            power: number(o.req("power")?)?,
-            toughness: number(o.req("toughness")?)?,
+            power: o.opt("power")?.map(number).transpose()?,
+            toughness: o.opt("toughness")?.map(number).transpose()?,
             card_types: words(o.req("cardTypes")?)?,
             subtypes: o
                 .opt("subtypes")?
@@ -116,8 +117,13 @@ impl FromJson for FaceDownAs {
                 .unwrap_or_default(),
         };
         o.finish()?;
-        if !out.card_types.iter().any(|t| t == "Creature") {
-            return Err("faceDownAs describes a creature".into());
+        // CR 208.1. Only a creature has a size here.
+        let creature = out.card_types.iter().any(|t| t == "Creature");
+        if out.card_types.is_empty()
+            || out.power.is_some() != creature
+            || out.toughness.is_some() != creature
+        {
+            return Err("faceDownAs needs card types, and a size for a creature only".into());
         }
         Ok(out)
     }
@@ -125,8 +131,8 @@ impl FromJson for FaceDownAs {
 
 impl Members for FaceDownAs {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
-        m.serialize_entry("power", &self.power)?;
-        m.serialize_entry("toughness", &self.toughness)?;
+        put_opt(m, "power", self.power.as_ref())?;
+        put_opt(m, "toughness", self.toughness.as_ref())?;
         m.serialize_entry("cardTypes", &self.card_types)?;
         if !self.subtypes.is_empty() {
             m.serialize_entry("subtypes", &self.subtypes)?;

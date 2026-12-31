@@ -245,6 +245,8 @@ pub struct TurnScheduler {
     /// The follow-up actions (CR 614.10b) of the installed plan, in creation order, until
     /// [`run_planned_turn`] takes them (R4).
     follow_ups: Vec<FollowUpId>,
+    /// The one of them that belongs to the installed extra turn only.
+    own_follow_up: Option<FollowUpId>,
     deferred: Vec<FollowUpId>,
     effects: BTreeMap<
         FollowUpId,
@@ -266,7 +268,7 @@ pub struct TurnScheduler {
     plan_serial: u64,
 }
 
-crate::rename::rename_ids!(TurnScheduler { effects } keep { starting_player, teams, interrupted, last_normal, extra_turns, after_next, turn_skips, next_skip, phase_skips, whole_turn_skips, step_skips, active, first_strike, damage_begun, attack_steps_begun, follow_ups, deferred, plan, last_item, turn_over, main_seen, plan_serial });
+crate::rename::rename_ids!(TurnScheduler { effects } keep { starting_player, teams, interrupted, last_normal, extra_turns, after_next, turn_skips, next_skip, phase_skips, whole_turn_skips, step_skips, active, first_strike, damage_begun, attack_steps_begun, follow_ups, own_follow_up, deferred, plan, last_item, turn_over, main_seen, plan_serial });
 
 /// Whether `phase` is a main phase.
 fn is_main(phase: Phase) -> bool {
@@ -470,6 +472,7 @@ impl TurnScheduler {
             damage_begun: false,
             attack_steps_begun: false,
             follow_ups: Vec::new(),
+            own_follow_up: None,
             deferred: Vec::new(),
             effects: BTreeMap::new(),
             plan: Vec::new(),
@@ -762,6 +765,7 @@ impl TurnScheduler {
                 continue;
             }
             self.install_plan(player, first_strike_damage_step);
+            self.own_follow_up = special.as_ref().and_then(|turn| turn.then);
             if let Some(turn) = special {
                 for phase in &mut self.plan {
                     phase.segments.retain(
@@ -795,6 +799,22 @@ impl TurnScheduler {
                 plan_serial: self.plan_serial,
             }));
         }
+    }
+
+    /// CR 614.10. The turn that was just selected doesn't begin: its player skips it. What was to
+    /// happen first in the next turn waits for the turn that does begin.
+    pub(crate) fn forgo_turn(&mut self) {
+        let mut waiting = std::mem::take(&mut self.follow_ups);
+        if let Some(own) = self.own_follow_up.take() {
+            waiting.retain(|&f| f != own);
+            self.effects.remove(&own);
+        }
+        self.deferred = waiting;
+        for (_, _, begun) in &mut self.whole_turn_skips {
+            *begun = false;
+        }
+        self.plan.clear();
+        self.turn_over = true;
     }
 
     /// CR 614.10: "`player` skips each `phase` this turn", if it is a turn of theirs.
@@ -1546,6 +1566,10 @@ pub struct PlayerControl {
     /// The effect of the current turn: (controlled players, controller). Several players are
     /// controlled only in a shared team turn (CR 805.8).
     active: Option<(BTreeSet<PlayerId>, PlayerId)>,
+    /// Pending effects for the next combat phase of a player, as `pending`.
+    pending_combat: Vec<(PlayerId, PlayerId)>,
+    /// The effect of the current combat phase, which goes before the one of the turn.
+    combat: Option<(PlayerId, PlayerId)>,
 }
 
 /// A request routed to the player who decides it (CR 724.5).
@@ -1610,12 +1634,39 @@ impl PlayerControl {
     /// CR-098, REQ-NFR-006. The pending effects, oldest first, and the one of this turn. Writes
     /// nothing when there are none.
     pub(crate) fn encode(&self, out: &mut Vec<u8>) {
-        if self.pending.is_empty() && self.active.is_none() {
+        if !(self.pending.is_empty() && self.active.is_none()) {
+            out.extend_from_slice(b"player-control");
+            self.pending.encode_canonical(out);
+            self.active.encode_canonical(out);
+        }
+        if !(self.pending_combat.is_empty() && self.combat.is_none()) {
+            out.extend_from_slice(b"combat-control");
+            self.pending_combat.encode_canonical(out);
+            self.combat.encode_canonical(out);
+        }
+    }
+
+    /// CR 724.1, 724.1a. `controller` controls `controlled` during the next combat phase of a turn
+    /// of that player. The last such effect works.
+    pub(crate) fn add_combat_control(&mut self, controlled: PlayerId, controller: PlayerId) {
+        self.pending_combat.retain(|&(p, _)| p != controlled);
+        self.pending_combat.push((controlled, controller));
+    }
+
+    /// A phase of the turn of `members` begins: the control of the combat phase before it ends,
+    /// and if it is a combat phase, a pending effect on one of them starts.
+    pub(crate) fn begin_phase(&mut self, members: &[PlayerId], combat: bool) {
+        self.combat = None;
+        if !combat {
             return;
         }
-        out.extend_from_slice(b"player-control");
-        self.pending.encode_canonical(out);
-        self.active.encode_canonical(out);
+        let last = self
+            .pending_combat
+            .iter()
+            .rfind(|(p, _)| members.contains(p))
+            .copied();
+        self.pending_combat.retain(|(p, _)| !members.contains(p));
+        self.combat = last.filter(|(controlled, controller)| controlled != controller);
     }
 
     /// CR 724.1: "This effect applies to the next turn that the affected player actually
@@ -1640,6 +1691,7 @@ impl PlayerControl {
     /// them works (CR 724.1a). A controller who is a member keeps their own decisions.
     pub fn begin_team_turn(&mut self, members: &[PlayerId]) {
         self.active = None;
+        self.combat = None;
         let last = self
             .pending
             .iter()
@@ -1659,6 +1711,9 @@ impl PlayerControl {
     pub fn player_left(&mut self, player: PlayerId) {
         self.pending
             .retain(|&(controlled, controller)| controlled != player && controller != player);
+        self.pending_combat
+            .retain(|&(controlled, controller)| controlled != player && controller != player);
+        self.combat = (self.combat).filter(|&(of, by)| of != player && by != player);
         if let Some((controlled, controller)) = &mut self.active {
             controlled.remove(&player);
             if *controller == player || controlled.is_empty() {
@@ -1671,6 +1726,11 @@ impl PlayerControl {
     /// controlled, otherwise `player` (CR 724.5, CR 724.8, CR 724.9).
     #[must_use]
     pub fn controller_of(&self, player: PlayerId) -> PlayerId {
+        if let Some((controlled, controller)) = self.combat
+            && controlled == player
+        {
+            return controller;
+        }
         match &self.active {
             Some((controlled, controller)) if controlled.contains(&player) => *controller,
             _ => player,
@@ -1912,6 +1972,7 @@ pub fn run_planned_turn<H: TurnHost + ?Sized>(
     // CR 614.10b: "That action is considered to be the first thing that happens during the
     // next step, phase, or turn to actually occur." The scheduler's own follow-ups of its
     // installed plan, taken so they run once per plan (R4).
+    scheduler.own_follow_up = None;
     for follow_up in std::mem::take(&mut scheduler.follow_ups) {
         choices.in_plan(scheduler, |c| host.perform_follow_up(follow_up, c))?;
     }

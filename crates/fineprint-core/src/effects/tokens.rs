@@ -585,6 +585,14 @@ pub(crate) fn freeze_size(
             *value = Value::from(n);
         }
     }
+    // CR 608.2h. "With half that many counters on it".
+    if let Some(Value::Object(counters)) = map.get_mut("counters") {
+        for value in counters.values_mut().filter(|value| value.is_object()) {
+            let expression = serde_json::from_value::<ValueExpressionAST>(value.take())
+                .map_err(|_| bad(what, "counters", "integers or value expressions"))?;
+            *value = Value::from(evaluate(&expression)?.max(0));
+        }
+    }
     Ok(())
 }
 

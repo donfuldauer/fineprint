@@ -157,7 +157,9 @@ pub fn selector_matches(
         }
         PlayerSelectorAST::Ref(ReferenceAST::Controller) => candidate == controller,
         PlayerSelectorAST::Ref(ReferenceAST::EachOpponent) => candidate != controller,
-        PlayerSelectorAST::Ref(_) => false,
+        PlayerSelectorAST::Players(PlayerGroup::DefendingPlayers) | PlayerSelectorAST::Ref(_) => {
+            false
+        }
     }
 }
 

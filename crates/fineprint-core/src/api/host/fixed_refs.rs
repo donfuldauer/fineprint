@@ -180,6 +180,7 @@ impl Fixing<'_> {
             PredicateAST::AttackingPlayer { player }
             | PredicateAST::AttackingLuminary { player }
             | PredicateAST::ControlledBy { player }
+            | PredicateAST::ExiledBy { player, .. }
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player }
             | PredicateAST::ProtectedBy { player }
@@ -194,9 +195,23 @@ impl Fixing<'_> {
             PredicateAST::BlockPairThisTurn {
                 with: Some(with), ..
             } => self.predicate(with),
-            PredicateAST::Targets { matches } | PredicateAST::ControllerMatches { matches } => {
-                self.predicate(matches)
+            PredicateAST::Targets {
+                of: Some(reference),
+                matches,
+                ..
+            } => {
+                self.reference(reference);
+                self.predicate(matches);
             }
+            PredicateAST::Targets { matches, .. }
+            | PredicateAST::HadAttached { matches }
+            | PredicateAST::TargetedBy { matches }
+            | PredicateAST::ControllerMatches { matches } => self.predicate(matches),
+            // The source of the damage keeps its last known information.
+            PredicateAST::DamagedThisGame { by, .. } => match &mut **by {
+                PredicateAST::SameAs { reference } => self.information(reference),
+                by => self.predicate(by),
+            },
             PredicateAST::CastFromZone {
                 player: Some(player),
                 ..
@@ -205,11 +220,14 @@ impl Fixing<'_> {
             | PredicateAST::CouldBeTargetOf { reference }
             | PredicateAST::CouldBeEnchantedBy { reference }
             | PredicateAST::BandedWith { reference }
+            | PredicateAST::AttackedBy { reference, .. }
+            | PredicateAST::PairedWith { reference }
             | PredicateAST::ExploitedBy { reference }
             | PredicateAST::CrewedThisTurn { reference } => self.reference(reference),
             PredicateAST::Shares {
                 with: reference, ..
-            } => self.information(reference),
+            }
+            | PredicateAST::WasAttachedTo { reference } => self.information(reference),
             PredicateAST::AttachedTo { to: selector }
             | PredicateAST::HasAttached { selector }
             | PredicateAST::SharesAny {
@@ -280,6 +298,7 @@ impl Fixing<'_> {
                     player: Some(player),
                     ..
                 } if of_players(player) => true,
+                HistoryQuery::SpellsCastSinceYourLastTurn { .. } => true,
                 HistoryQuery::SpellsCastThisTurn { condition, .. }
                 | HistoryQuery::PermanentsSacrificedThisTurn { condition }
                 | HistoryQuery::PermanentsEnteredThisTurn { condition, .. }
@@ -425,6 +444,17 @@ impl World {
             let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
             *count = json!(n.clamp(0, MAX_LITERAL));
         }
+        // CR 608.2h, 614.1c. And a number of counters that something enters with.
+        if rule.kind == RuleKind::ZoneRule
+            && rule.params.get("action") == Some(&json!("ENTER_WITH_COUNTERS"))
+            && let Some(count) = rule.params.get_mut("count")
+            && !count.is_number()
+        {
+            let expr: ValueExpressionAST =
+                serde_json::from_value(count.clone()).map_err(|e| format!("{e:?}"))?;
+            let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
+            *count = json!(n.clamp(0, MAX_LITERAL));
+        }
         if matches!(rule.kind, RuleKind::MaxHandSize | RuleKind::BlockCapacity) {
             return self.fix_hand_size(ctx, rule);
         }
@@ -500,6 +530,7 @@ impl World {
                 ReferenceAST::Target { .. }
                 | ReferenceAST::ControllerOf { .. }
                 | ReferenceAST::AttackTargetOf { .. }
+                | ReferenceAST::DefendingPlayerOf { .. }
                 | ReferenceAST::GrantSource { .. }
                 | ReferenceAST::OwnerOf { .. }
                 | ReferenceAST::Bound { .. }

@@ -213,6 +213,7 @@ fn activated(act: &ActivatedAbilityAST, a: &AbilityFacts<'_>, fail: &mut impl Fn
             c,
             CostAST::Mill { .. }
                 | CostAST::PutInLibrary { .. }
+                | CostAST::PutManyInLibrary { .. }
                 | CostAST::ExileFromZone {
                     zone: Zone::Library,
                     ..

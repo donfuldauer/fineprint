@@ -105,7 +105,18 @@ fn dispatch<H: EffectHost>(
             to,
             duration,
             amount,
-        } => redirect_damage(host, ctx, from, to, duration, amount.as_ref()),
+            live_group,
+            optional,
+        } => {
+            if *live_group {
+                let how = (amount.is_some(), *optional);
+                return redirect_group(host, ctx, from, to, duration, how);
+            }
+            if *optional {
+                return Err(broken("an optional redirection needs liveGroup"));
+            }
+            redirect_damage(host, ctx, from, to, duration, amount.as_ref())
+        }
         Instruction::ExchangeLife { first, second } => {
             exchange_life(host, choices, ctx, first, second)
         }
@@ -353,6 +364,32 @@ fn deal_damage<H: EffectHost>(
     excess_to: Option<&EventSubject>,
     spec: Option<&ChoiceSpec>,
 ) -> Result<(), Interrupt> {
+    // CR 120.2b, 608.2f. "Each creature you control deals 1 damage": all of them at once.
+    if let ObjectSelectorAST::Filter(filter) = source
+        && filter.count.is_none()
+        && !divided
+        && excess_to.is_none()
+    {
+        let mut events = Vec::new();
+        for id in objects_of(host, ctx, source)? {
+            let Some(src) = view_of(host, id) else {
+                continue;
+            };
+            let controller = src.controller.unwrap_or(ctx.controller);
+            let targets = damage_recipients(host, ctx, recipients)?;
+            let shares = super::recipient_values(host, ctx, amount, targets, damage_referent)?;
+            events.extend(
+                (shares.into_iter().filter(|(_, n)| *n > 0))
+                    .map(|(target, n)| damage_event(&src, controller, target, n)),
+            );
+        }
+        if unpreventable && !events.is_empty() {
+            host.emit_unpreventable(choices, EventBatch::from_events(events))?;
+        } else {
+            emit_events(host, choices, events)?;
+        }
+        return Ok(());
+    }
     // CR 120.2b: the effect names the object that deals the damage; without one there is none.
     let Some(src) = first_view(host, ctx, source)? else {
         return Ok(());
@@ -419,7 +456,7 @@ fn deal_damage<H: EffectHost>(
 /// The excess of each share of a permanent is dealt to `other` instead, in the same batch
 /// (CR 120.6, 702.2c), before any replacement effect applies.
 fn move_excess<H: EffectHost>(
-    host: &H,
+    host: &mut H,
     source: ObjectId,
     shares: &mut Vec<(DamageTarget, i64)>,
     other: DamageTarget,
@@ -436,6 +473,7 @@ fn move_excess<H: EffectHost>(
             moved = moved.saturating_add(excess);
         }
     }
+    host.record_excess_moved(moved);
     if moved > 0 {
         match shares.iter_mut().find(|(target, _)| *target == other) {
             Some((_, n)) => *n = n.saturating_add(moved),
@@ -797,6 +835,67 @@ fn redirect_damage<H: EffectHost>(
     host.expire_effect(id, duration).map_err(host_err)
 }
 
+/// CR 611.2c, 614.9. All damage to the permanents that a filter selects at the time of the damage
+/// is dealt to `to` instead.
+fn redirect_group<H: EffectHost>(
+    host: &mut H,
+    ctx: &EvalContext,
+    from: &EventSubject,
+    to: &EventSubject,
+    duration: &DurationAST,
+    (pool, optional): (bool, bool),
+) -> Result<(), Interrupt> {
+    use crate::replacement::{LivePrevention, Modification};
+    use fineprint_dsl::expr::Zone;
+    let recipient = match from {
+        EventSubject::Object(ObjectSelectorAST::Filter(filter))
+            if filter.count.is_none()
+                && filter.ordering.is_none()
+                && filter
+                    .zones
+                    .as_deref()
+                    .is_none_or(|zones| zones == [Zone::Battlefield]) =>
+        {
+            filter.predicate.clone()
+        }
+        _ => None,
+    };
+    if recipient.is_none() || pool || !host.supports_live_prevention() {
+        return Err(broken(
+            "liveGroup needs a filter of permanents and no amount",
+        ));
+    }
+    let to = damage_recipients(host, ctx, to)?;
+    let [destination] = to.as_slice() else {
+        return Ok(());
+    };
+    let id = host.next_effect_id();
+    let mut effect = ReplacementEffect::new(
+        id,
+        EventMatcher::new(BusEventKind::Damage),
+        Action::Modify(Modification::SetDamageTarget(*destination)),
+    )
+    .with_description("damage redirection");
+    if let Some(source) = ctx.source {
+        effect = effect.with_source(source);
+    }
+    host.registry_mut()
+        .add(effect)
+        .map_err(|e| broken(format!("registering damage redirection: {e}")))?;
+    host.registry_mut().live_prevention.insert(
+        id,
+        LivePrevention {
+            controller: ctx.controller,
+            source: None,
+            source_zone: None,
+            recipient,
+            include_controller: false,
+            optional,
+        },
+    );
+    host.expire_effect(id, duration).map_err(host_err)
+}
+
 /// A divided PREVENT whose shares were not announced (the host hands on announced ones itself):
 /// the amount is divided here, each target getting at least 1, and each share is a shield of its
 /// own (CR 601.2d, CR 615.7).
@@ -932,6 +1031,7 @@ fn prevent<H: EffectHost>(
             source_zone,
             recipient,
             include_controller: controller,
+            optional: false,
         })
     } else {
         if controller {
@@ -1303,6 +1403,10 @@ fn regenerate<H: EffectHost>(
                     source,
                     object,
                     controller: ctx.controller,
+                    player: ctx.targets.iter().flatten().find_map(|t| match t {
+                        crate::interp::Referent::Player(p) => Some(*p),
+                        crate::interp::Referent::Object(_) => None,
+                    }),
                     effect: then.to_vec(),
                 },
             );
@@ -1452,6 +1556,10 @@ fn counter_spell<H: EffectHost>(
         }
         countered.push((id, ability));
     }
+    let spells = countered.iter().filter(|(_, ability)| !ability);
+    let spells: Vec<_> = spells.map(|(id, _)| *id).collect();
+    let left = host.replace_countering(choices, ctx.controller, spells)?;
+    countered.retain(|(id, ability)| *ability || left.contains(id));
     let mut events = Vec::new();
     for (id, ability) in countered {
         if ability {

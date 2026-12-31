@@ -311,7 +311,10 @@ impl World {
     /// CR 702.145b-g. What daybound and nightbound do as soon as it can happen, outside
     /// state-based actions: it becomes day or night while it is neither, and each permanent
     /// whose face belongs to the other designation transforms.
-    pub(super) fn apply_daybound(&mut self) -> Result<(), Interrupt> {
+    pub(super) fn apply_daybound(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
         use crate::effects::StateHost;
         const KEYWORD: &str = "DAYBOUND_AND_NIGHTBOUND";
         let printed = |d: &fineprint_dsl::card::CardDefinitionDSL| {
@@ -355,6 +358,8 @@ impl World {
                     .is_some_and(|d| !d.other_face_is_instant_or_sorcery)
             {
                 self.flip_face(id, false).map_err(Interrupt::Error)?;
+                // CR 614.1e. What it does as it transforms, however it does.
+                self.as_transformed(choices, id, false)?;
             }
         }
         self.check_action()
@@ -652,7 +657,13 @@ impl DesignationHost for World {
                 // though the persistent designation was already set.
                 TriggerEvent::new(vec![EventKind::DungeonCompleted]).with_player(player)
             }
-            Monarch { to, .. } => named("Monarch").with_player(to),
+            Monarch { to, .. } => {
+                // CR 610.3. What lasted until then ends now.
+                if let Err(e) = self.fire_hooks(crate::effects::TurnEvent::BecameMonarch(to)) {
+                    self.play.error = Some(e);
+                }
+                named("Monarch").with_player(to)
+            }
             InitiativeTaken { to, .. } => {
                 if let Some(t) = self.play.sourceless.fire(
                     to,

@@ -543,9 +543,15 @@ fn req_ing_008_malformed_chosen_outputs() {
         super::payments::land_output::output_law_fault(&rule)
     };
     assert_eq!(fault(output_rule(json!({"mana":"CHOSEN"}))), None);
-    let mut loose = output_rule(json!({"mana":"CHOSEN","atLeast":2}));
-    loose.as_object_mut().unwrap().remove("sameAmount");
-    assert!(fault(loose).is_some());
+    // Without `sameAmount` it is one mana, and the rule says how much there has to be.
+    let loose = |more: Value| {
+        let mut rule = output_rule(more);
+        rule.as_object_mut().unwrap().remove("sameAmount");
+        fault(rule)
+    };
+    assert_eq!(loose(json!({"mana":"CHOSEN","atLeast":2})), None);
+    assert!(loose(json!({"mana":"CHOSEN"})).is_some());
+    assert!(loose(json!({"mana":"CHOSEN","atLeast":0})).is_some());
     assert!(fault(output_rule(json!({"mana":"ANY"}))).is_some());
     assert!(fault(output_rule(json!({"mana":"{B}","onlyColored":false}))).is_some());
 }

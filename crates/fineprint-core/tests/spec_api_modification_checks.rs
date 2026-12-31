@@ -1258,11 +1258,13 @@ fn req_dsl_014_ing_008_control_registered_keywords() {
     const REFUSED_BY_TRIAL: &[(&str, &str)] = &[("READ_AHEAD", "missing chapter")];
     let mut tally = Tally::default();
     for keyword_id in names {
-        // Flashback requires one of two alternative price parameters. Exercise
-        // all five printed and granted cases with an explicit mana cost.
+        // Flashback requires one of two alternative price parameters, Bushido one of two for its
+        // number. Exercise all five printed and granted cases with an explicit one.
         let k = || {
             let params = if keyword_id == "FLASHBACK" {
                 json!({"cost":[{"cost":"PAY_MANA","mana":"{2}{U}"}]})
+            } else if keyword_id == "BUSHIDO" {
+                json!({"n": 1})
             } else {
                 Value::Null
             };

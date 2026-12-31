@@ -20,6 +20,8 @@ const COMPLETED: &str = "controller.completedDungeon.";
 
 /// The start of the memory key for the spells with one name that the player cast this game.
 const CAST_NAMED: &str = "controller.spellsCastThisGame.";
+/// The same for the cards with one name that the player cycled this game (CR 702.29a).
+const CYCLED_NAMED: &str = "controller.cyclesThisGame.";
 /// The memory key for the cards in a player's hand as the turn began.
 const HAND_AT_START: &str = "controller.handAtTurnStart";
 
@@ -64,6 +66,15 @@ pub(super) const FIRST_HEADS: &str = "firstComeUpHeads";
 /// Whether a player was the monarch as the turn began.
 const REIGNED: &str = "controller.wasMonarchAtTurnStart";
 
+/// How many spells a player cast during the last turn of their own.
+pub(super) const LAST_CAST: &str = "controller.spellsCastLastOwnTurn";
+/// How many permanents that aren't tokens entered under a player's control during the last turn of
+/// their own.
+pub(super) const LAST_ENTERED: &str = "controller.nontokensEnteredLastOwnTurn";
+
+/// The designation of a creature that could have been declared as an attacker this turn.
+const ABLE_TO_ATTACK: &str = "ableToAttackThisTurn";
+
 fn truth(b: bool) -> EventField {
     EventField::Value(FilterValue::Bool(b))
 }
@@ -75,6 +86,31 @@ impl World {
         self.uses_text(&quoted.iter().map(String::as_str).collect::<Vec<_>>())
     }
 
+    /// CR 608.2i. The turn ends: keep what its players did for the question about their last turn.
+    fn record_own_turn(&mut self) {
+        let asked = [
+            "affected.spellsCastLastOwnTurn",
+            "affected.nontokensEnteredLastOwnTurn",
+        ];
+        if !self.asks_for(&asked) {
+            return;
+        }
+        let Some(active) = self.game.turn().active_player() else {
+            return;
+        };
+        let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+        for p in team {
+            let cast = self.play.cast.iter().filter(|(by, _)| *by == p).count();
+            let entered = self.play.entered.iter();
+            let entered = entered.filter(|o| !o.is_token && o.controller == Some(p));
+            for (key, n) in [(LAST_CAST, cast), (LAST_ENTERED, entered.count())] {
+                let n = i64::try_from(n).unwrap_or(i64::MAX);
+                let ever = &mut self.play.chronicle.deeds_ever;
+                ever.insert((p, key.to_owned()), n);
+            }
+        }
+    }
+
     /// CR 608.2i. The turn ends: keep the attacks of its players for their next turn.
     pub(super) fn end_chronicle_turn(&mut self) {
         self.play.chronicle.begin_turn();
@@ -83,6 +119,7 @@ impl World {
             self.play.chronicle.life = life;
         }
         self.count_turn_start();
+        self.record_own_turn();
         if self.asks_for(&[REIGNED])
             && let Some(p) = crate::designations::DesignationHost::monarch(self)
         {
@@ -112,6 +149,34 @@ impl World {
         }
     }
 
+    /// CR 508.1. The players whose turn it is are about to declare attackers in a new combat.
+    fn forget_last_combat(&mut self) {
+        if !self.asks_for(&["lastCombat"]) {
+            return;
+        }
+        if let Some(active) = self.game.turn().active_player() {
+            let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+            let last = &mut self.play.chronicle.last_combat;
+            last.extend(team.into_iter().map(|p| (p, crate::interp::Attacks::new())));
+        }
+    }
+
+    /// CR 601.2i. `p` cast the spell `id`.
+    pub(super) fn record_late_cast(&mut self, p: PlayerId, id: ObjectId) {
+        if self.asks_for(&["SPELLS_CAST_SINCE_YOUR_LAST_TURN"]) {
+            let turn = self.game.turn().turn_number();
+            self.play.chronicle.casts.insert((turn, p, id));
+        }
+    }
+
+    /// CR 702.143. The card, now the object `id` in exile, was foretold.
+    pub(super) fn record_foretold(&mut self, id: ObjectId) {
+        if self.asks_for(&["source.turnsSinceForetold"]) {
+            let turn = self.game.turn().turn_number();
+            self.play.chronicle.foretold.insert(id, turn);
+        }
+    }
+
     /// CR 508.1. Who attacks whom by `declaration`, and who attacks with a leader.
     pub(super) fn record_attacks_now(&mut self, declaration: &crate::combat::Declaration) {
         use crate::permanent::AttackTarget;
@@ -124,10 +189,37 @@ impl World {
                 self.play.error = Some(e);
             }
         }
+        if self.asks_for(&["lastCombat"]) {
+            for (&id, &target) in declaration {
+                let to = match target {
+                    AttackTarget::Player(p) => Some(p),
+                    AttackTarget::Permanent(_) => None,
+                };
+                if let Some(by) = self.live_controller(id) {
+                    let last = &mut self.play.chronicle.last_combat;
+                    last.entry(by).or_default().insert((id, to));
+                }
+            }
+        }
+        if self.asks_for(&[crate::triggers::ATTACKED_BY]) {
+            for (&id, &target) in declaration {
+                if let (AttackTarget::Player(p), Some(view)) = (target, InterpEnv::object(self, id))
+                {
+                    self.play.assailants.push((p, view));
+                }
+            }
+        }
         let (defenders, led) = (
-            self.asks_for(&["ATTACKED_THIS_TURN"]),
+            self.asks_for(&["ATTACKED_THIS_TURN", "ATTACKED_BY"]),
             self.asks_for(&["controller.attackedWithLeader"]),
         );
+        if self.asks_for(&["source.attackedForYouThisTurn"]) {
+            for &id in declaration.keys() {
+                if let Some(by) = self.live_controller(id) {
+                    self.play.chronicle.attacked_for.insert((id, by));
+                }
+            }
+        }
         if self.asks_for(&["attackedBattleThisTurn"]) {
             let of_battles = declaration.iter().filter(|(_, target)| {
                 matches!(target, AttackTarget::Permanent(o)
@@ -181,6 +273,42 @@ impl World {
                     .insert((id, by, (p, indirect)));
             }
         }
+    }
+
+    /// CR 508.1a. The creatures that can be declared as attackers now are able to attack this turn.
+    pub(super) fn record_able_attackers(&mut self, ids: impl Iterator<Item = ObjectId>) {
+        if self.asks_for(&[ABLE_TO_ATTACK]) {
+            let ids: Vec<_> = ids.collect();
+            let marks = &mut self.play.combat_declarations;
+            marks.entry(ABLE_TO_ATTACK.into()).or_default().extend(ids);
+        }
+    }
+
+    /// CR 508.1. The total power of the creatures that each player attacks with by `declaration`,
+    /// after the greatest such total of an earlier combat of this turn (0 without one).
+    pub(super) fn attack_powers(
+        &mut self,
+        declaration: &crate::combat::Declaration,
+    ) -> std::collections::BTreeMap<PlayerId, (i64, i64)> {
+        use crate::triggers::{FIRST_ATTACK_POWER, MIN_ATTACK_POWER};
+        let mut out = std::collections::BTreeMap::<PlayerId, (i64, i64)>::new();
+        if !self.asks_for(&[FIRST_ATTACK_POWER, MIN_ATTACK_POWER]) {
+            return out;
+        }
+        for &id in declaration.keys() {
+            if let Some(by) = self.live_controller(id) {
+                let power = InterpEnv::object(self, id).and_then(|view| view.power);
+                let total = &mut out.entry(by).or_default().1;
+                *total = total.saturating_add(power.unwrap_or_default());
+            }
+        }
+        for (by, (before, now)) in &mut out {
+            let key = (*by, crate::triggers::ATTACK_POWER.to_owned());
+            let kept = self.play.chronicle.deeds.entry(key).or_default();
+            *before = *kept;
+            *kept = (*kept).max(*now);
+        }
+        out
     }
 
     /// CR 119. The life total of `player` as this turn began. During the first turn it is the
@@ -380,7 +508,7 @@ impl World {
             self.play.loyalty.insert(id);
         }
         if let Some(by) = self.live_controller(id)
-            && self.asks_for(&["ATTACKED_THIS_TURN"])
+            && self.asks_for(&["ATTACKED_THIS_TURN", "ATTACKED_BY"])
         {
             for p in self.zones.players() {
                 self.play.chronicle.attacks_now.insert((id, by, (p, false)));
@@ -436,6 +564,14 @@ impl World {
             let n = self.play.chronicle.deeds.entry(key).or_default();
             *n = n.saturating_add(1);
         }
+        if event.kinds.contains(&EventKind::RolledDie)
+            && self.asks_for(&[super::replacement::ENTRY_ROLLED])
+            && let Some(EventField::Value(FilterValue::Int(result))) = event.fields.get("result")
+        {
+            let key = (p, super::replacement::ENTRY_ROLLED.to_owned());
+            let sum = self.play.chronicle.deeds.entry(key).or_default();
+            *sum = sum.saturating_add(*result);
+        }
         let numbered = self.asks_for(&["turnOrdinal"]);
         if !event.kinds.contains(&EventKind::RolledDie) || !(numbered || self.reads_dice()) {
             return;
@@ -448,6 +584,12 @@ impl World {
         }
     }
 
+    /// The total of the dice that `player` rolled this turn, if something asks for it.
+    pub(super) fn rolled_total(&self, player: PlayerId) -> i64 {
+        let key = (player, super::replacement::ENTRY_ROLLED.to_owned());
+        self.play.chronicle.deeds.get(&key).copied().unwrap_or(0)
+    }
+
     /// Whether a card of the match asks how many dice its controller has rolled this turn.
     fn reads_dice(&self) -> bool {
         self.asks_for(&["controller.diceRolledThisTurn"])
@@ -457,6 +599,9 @@ impl World {
     pub(super) fn count_step(&mut self, step: crate::events::Step) {
         use crate::events::Step;
         let end = step == Step::End;
+        if step == Step::DeclareAttackers {
+            self.forget_last_combat();
+        }
         if step == Step::Upkeep
             && let Some(active) = self.game.turn().active_player()
         {
@@ -476,7 +621,7 @@ impl World {
         }
     }
 
-    /// CR 706.1. Works out again what depends on the number of dice, after [`World::count_die`].
+    /// CR 706. Works out again what depends on the number of dice, after [`World::count_die`].
     pub(super) fn refresh_dice(&mut self, events: &[TriggerEvent]) -> Result<(), Interrupt> {
         let rolled = |e: &TriggerEvent| e.kinds.contains(&EventKind::RolledDie);
         if events.iter().any(rolled) && (self.reads_dice() || self.uses_fact_prefix(ROLLED)) {
@@ -599,9 +744,38 @@ impl World {
         }
     }
 
+    /// CR 608.2. Remembers whose spell, ability or cost exiled the card of `event`.
+    fn record_exiler(&mut self, event: &TriggerEvent) {
+        let Some(id) = event.subject_post else {
+            return;
+        };
+        if !event.kinds.contains(&EventKind::Exiled) || !self.asks_for(&["EXILED_BY"]) {
+            return;
+        }
+        let by = if let Some(ctx) = &self.play.hooks.current {
+            let resolving = self.play.hooks.resolving;
+            let entry = self.play.stack.iter().find(|e| Some(e.id) == resolving);
+            let spell =
+                entry.is_some_and(|e| matches!(e.kind, crate::resolve::EntryKind::Spell(_)));
+            Some((ctx.controller, !spell))
+        } else {
+            // CR 118.3. The player who pays for the ability that is being activated.
+            let source = self.play.activating.as_ref().map(|(id, _, _)| *id);
+            let payer = source.and_then(|id| {
+                self.live_controller(id)
+                    .or_else(|| self.lki(id).map(|o| o.controller.unwrap_or(o.owner)))
+            });
+            payer.map(|p| (p, false))
+        };
+        if let Some(by) = by {
+            self.play.chronicle.exilers.insert(id, by);
+        }
+    }
+
     /// CR 608.2i. Counts what the players did in `events`, for the memory keys that ask for it.
     pub(super) fn count_deeds(&mut self, events: &[TriggerEvent]) {
         for event in events {
+            self.record_exiler(event);
             // CR 116.2b, 708.7. A permanent is turned face up by its controller.
             let by = event.subject_player.or_else(|| {
                 let turned = event.kinds.contains(&EventKind::TurnedFaceUp);
@@ -611,7 +785,11 @@ impl World {
                 continue;
             };
             if event.kinds.contains(&EventKind::Cast) && self.uses_fact_prefix(CAST_NAMED) {
-                self.count_cast_name(player, event.subject_post);
+                self.count_name(CAST_NAMED, player, event.subject_post);
+            }
+            if event.kinds.contains(&EventKind::Cycled) && self.uses_fact_prefix(CYCLED_NAMED) {
+                let card = event.subject_post.or(event.subject_pre);
+                self.count_name(CYCLED_NAMED, player, card);
             }
             for (kind, key) in DEEDS {
                 let counts =
@@ -634,13 +812,15 @@ impl World {
         }
     }
 
-    /// CR 201.2, 601.2i. Counts the spell for the keys that name one of its names.
-    fn count_cast_name(&mut self, player: PlayerId, spell: Option<ObjectId>) {
-        let Some(view) = spell.and_then(|id| InterpEnv::object(self, id)) else {
+    /// CR 201.2, 601.2i. Counts the card for the keys that begin with `prefix` and end with one of
+    /// its names.
+    fn count_name(&mut self, prefix: &str, player: PlayerId, card: Option<ObjectId>) {
+        let seen = |id| InterpEnv::object(self, id).or_else(|| self.lki(id));
+        let Some(view) = card.and_then(seen) else {
             return;
         };
         for name in view.characteristics.names {
-            let key = format!("{CAST_NAMED}{name}");
+            let key = format!("{prefix}{name}");
             if self.uses_turn_fact(&key) {
                 let n = self.play.chronicle.deeds_ever.entry((player, key));
                 let n = n.or_default();
@@ -701,11 +881,18 @@ impl World {
 
     /// The number that [`World::count_deeds`] or [`World::record_dungeon`] keeps under `key`.
     pub(super) fn deed_count(&self, player: PlayerId, key: &str) -> Option<i64> {
-        let named = key.starts_with(COMPLETED) || key.starts_with(CAST_NAMED);
+        let named = [
+            COMPLETED,
+            CAST_NAMED,
+            CYCLED_NAMED,
+            crate::interp::COUNTERS_REMOVED,
+        ]
+        .iter()
+        .any(|start| key.starts_with(start));
         if !named
             && DEEDS.iter().all(|(_, known)| *known != key)
             && !super::TURN_DEEDS.contains(&key)
-            && key != REIGNED
+            && !matches!(key, REIGNED | LAST_CAST | LAST_ENTERED)
         {
             return None;
         }
@@ -903,6 +1090,12 @@ pub(super) fn step_named(step: &str) -> Option<Step> {
 /// The cost that the filter `forCost` of TAPPED names (CR 702.194a).
 const TEAMWORK: &str = "TEAMWORK";
 
+/// The qualities of a source of mana that the event of an activated ability tells.
+pub(super) fn activation_quality(from: &str) -> bool {
+    from != fineprint_dsl::expr::SNOW_OF_ITS_COLORS
+        && fineprint_dsl::expr::MANA_SOURCES.contains(&from)
+}
+
 /// REQ-ING-008. Why a filter of `matcher` could never hold.
 pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
     use EventKind as K;
@@ -912,7 +1105,7 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         FIRST_THIS_TURN => {
             !truth(value)
                 || match matcher.kind {
-                    K::CountersPut | K::BecameTarget | K::Tapped => false,
+                    K::CountersPut | K::BecameTarget | K::Tapped | K::Investigated => false,
                     K::Resolved => !filters.contains_key("keyword"),
                     _ => true,
                 }
@@ -921,6 +1114,7 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         "duringUntapStep" => !truth(value) || matcher.kind != K::Untapped,
         "ownEffect" => !truth(value) || matcher.kind != K::Shuffled,
         "unpaidUpkeep" => value != &FilterValue::Bool(true) || matcher.kind != K::Sacrificed,
+        "revealed" => value != &FilterValue::Bool(true) || matcher.kind != K::Drawn,
         "championedWith" => matcher.kind != K::Exiled,
         "paid" => value != &FilterValue::Bool(true) || matcher.kind != K::LifeLost,
         "gained" => value != &FilterValue::Bool(true) || matcher.kind != K::ControlChanged,
@@ -931,6 +1125,19 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         }
         "sourceZone" => !matches!(value, FilterValue::Zone(_)) || matcher.kind != K::Activated,
         "costHasX" => !truth(value) || matcher.kind != K::Activated,
+        crate::triggers::MIN_ATTACK_POWER | crate::triggers::FIRST_ATTACK_POWER => {
+            !matches!(value, FilterValue::Int(1..)) || matcher.kind != K::Attacks
+        }
+        crate::triggers::ATTACKED_BY => {
+            !matches!(value, FilterValue::Predicate(_)) || matcher.kind != K::PlayerLost
+        }
+        "manaFrom" => {
+            !matches!(value, FilterValue::Name(from) if activation_quality(from))
+                || matcher.kind != K::Activated
+        }
+        super::keyword_links::EMERGE_COST => {
+            value != &FilterValue::Bool(true) || matcher.kind != K::Sacrificed
+        }
         "damagedBySourceThisTurn" => {
             matches!(value, FilterValue::Name(name) if name != "ATTACHED") // guard-allow: card-branch (a role)
                 || matcher.kind != K::Dies

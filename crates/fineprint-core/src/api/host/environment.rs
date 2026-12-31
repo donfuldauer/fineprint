@@ -68,7 +68,55 @@ impl World {
 
 use super::activated_keywords::ATTACKED_THIS_TURN;
 
+/// The designation of the card in a hand that its owner drew last this turn.
+const LAST_DRAWN: &str = "lastCardDrawnThisTurn";
+
 impl World {
+    /// CR 106.3, 107.4h. How much mana from snow sources was spent to cast `id` that was of a color
+    /// which `id` has.
+    fn snow_of_its_colors(&self, id: ObjectId) -> i64 {
+        let gone = self.lki.get(id).and_then(|r| r.memory().spell_history());
+        let history = gone.or_else(|| self.memories.get(id)?.spell_history());
+        let view = InterpEnv::object(self, id).or_else(|| InterpEnv::lki(self, id));
+        let (Some(history), Some(view)) = (history, view) else {
+            return 0;
+        };
+        let bits = view.characteristics.colors.bits();
+        let colors = ["white", "blue", "black", "red", "green"];
+        let of_color = |mana: &str| {
+            let found = colors.iter().position(|c| *c == mana);
+            found.is_some_and(|i| bits & (1 << i) != 0)
+        };
+        let spent = history.mana_spent.iter();
+        spent
+            .filter(|((mana, kind), _)| kind == "snow" && of_color(mana))
+            .map(|(_, n)| n)
+            .sum()
+    }
+    /// CR 121.1. The card that `player` drew last this turn, whether or not it is still in the hand.
+    fn last_drawn_this_turn(&self, player: PlayerId) -> Option<ObjectId> {
+        use crate::events::{GameEvent, HistoryQuery, HistoryScope, HistoryStat, Outcome};
+        let drawn = self.events.history().query(&HistoryQuery {
+            stat: HistoryStat::CardsDrawn,
+            player: Some(player),
+            scope: HistoryScope::Turn(self.game.turn().turn_number()),
+        });
+        if drawn <= 0 {
+            return None;
+        }
+        // The last draw of the match is then one of this turn.
+        let log = self.events.log().batches();
+        let mut draws = log.iter().flat_map(|b| &b.events).filter_map(|event| {
+            match (event.instance.event(), &event.outcome) {
+                (GameEvent::Draw { player: who }, Outcome::ZoneChange(moved)) if *who == player => {
+                    Some(moved.new)
+                }
+                _ => None,
+            }
+        });
+        draws.next_back()
+    }
+
     fn combat_designations(&self, view: &mut ObjectView) {
         if self.game.timestamps().stickered(view.id) {
             view.designations.insert("STICKERED".into());
@@ -92,6 +140,14 @@ impl World {
         {
             view.designations.insert("FORETOLD".into());
         }
+        // CR 702.185a. A card in exile that its warp ability put there and left castable.
+        if view.zone == Zone::Exile
+            && let Some((_, _, how)) = self.play.exiled.get(&view.id)
+            && how == "WARPED"
+        // guard-allow: card-branch (a keyword)
+        {
+            view.designations.insert("WARPED".into());
+        }
         // CR 903.3b-c. A merged permanent inherits this designation
         // from any component, even after control changes.
         if !self.play.command.leaders.is_empty()
@@ -104,6 +160,22 @@ impl World {
         }
         for key in crate::layers::statics::StaticFacts::marks(self, view.id) {
             view.designations.insert(key.into());
+        }
+        // CR 702.196b.
+        if view.zone == Zone::Battlefield
+            && (self.play.rules)
+                .entries(fineprint_dsl::ability::RuleKind::ZoneRule)
+                .iter()
+                .any(|e| e.source == Some(view.id) && e.action() == Some(super::offers::NO_BEAM))
+        {
+            view.designations
+                .insert(crate::keywords::CANT_BE_BEAMED_UP.into());
+        }
+        if view.zone == Zone::Hand
+            && self.uses_turn_fact(LAST_DRAWN)
+            && self.last_drawn_this_turn(view.owner) == Some(view.id)
+        {
+            view.designations.insert(LAST_DRAWN.into());
         }
         // CR 508.1b. A battle has a protector.
         if let Some(crate::permanent::AttackTarget::Permanent(target)) =
@@ -126,6 +198,13 @@ impl World {
         {
             let place = n.saturating_add(1);
             view.designations.insert(format!("spellOfTurn.{place}"));
+        }
+        // CR 106.6. A spell that mana from an artifact was spent on.
+        if view.zone == Zone::Stack
+            && self.uses_text(&["\"artifactManaSpent\""])
+            && crate::interp::InterpEnv::mana_spent_from(self, view.id, "artifact") > 0
+        {
+            view.designations.insert("artifactManaSpent".into());
         }
         // CR 400.7d, 702.185a. The permanent and the spell that it was know the cost paid for it.
         if self
@@ -263,6 +342,7 @@ impl InterpEnv for World {
             | "controller.spellsCastNotFromStartingDeck"
             | "controller.startingDeckSize"
             | "controller.unlockedDoors"
+            | "controller.greatestLeaderManaValue"
             | "controller.dungeonsCompleted"
             | "controller.diceRolledThisTurn"
             | "controller.energyLostThisTurn"
@@ -313,6 +393,7 @@ impl InterpEnv for World {
                 };
                 Some(i64::from(active && window))
             }
+            "turn.number" => i64::try_from(self.game.turn().turn_number()).ok(),
             "turn.controllerMain" => Some(i64::from(
                 matches!(
                     self.events.phase(),
@@ -345,18 +426,25 @@ impl InterpEnv for World {
                     && self.play.combat.attacked_this_step.contains(&player),
             )),
             _ if key.starts_with("controller.attackedWith.") => self.attack_fact(player, key),
+            _ if key.starts_with(crate::interp::COUNTERS_REMOVED) => self.deed_count(player, key),
+            crate::interp::PILES_AND_GUESSES => {
+                i64::try_from(self.play.chronicle.divisions.len()).ok()
+            }
             _ if key.starts_with(crate::interp::ROLLED) => {
                 crate::layers::statics::StaticFacts::noted_fact(self, player, key)
             }
             "controller.spellsCastThisGame"
             | "controller.turnedFaceUpThisTurn"
             | "controller.wasMonarchAtTurnStart"
+            | super::past_events::LAST_CAST
+            | super::past_events::LAST_ENTERED
             | "controller.venturesThisTurn"
             | "controller.cyclesThisTurn"
             | "controller.exploresThisTurn"
             | "controller.loyaltyActivationsThisTurn" => self.deed_count(player, key),
             _ if key.starts_with("controller.completedDungeon.")
-                || key.starts_with("controller.spellsCastThisGame.") =>
+                || key.starts_with("controller.spellsCastThisGame.")
+                || key.starts_with("controller.cyclesThisGame.") =>
             {
                 self.deed_count(player, key)
             }
@@ -470,6 +558,7 @@ impl InterpEnv for World {
             }))),
             "controller.monarch" => Some(i64::from(self.monarch() == Some(player))),
             "controller.initiative" => Some(i64::from(self.initiative() == Some(player))),
+            "controller.defending" => Some(i64::from(self.is_defending(player))),
             "controller.controlsOwnLeader" | "controller.controlsLeader" => {
                 let own = key == "controller.controlsOwnLeader";
                 Some(i64::from(
@@ -703,6 +792,9 @@ impl InterpEnv for World {
         crate::effects::EffectHost::stack_ability_controller(self, id)
             .or_else(|| self.play.hooks.flow.countered.get(&id).copied())
     }
+    fn last_attachments(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.interp_env().last_attachments(id)
+    }
     fn attack_target(&self, attacker: ObjectId) -> Option<Referent> {
         self.interp_env().attack_target(attacker)
     }
@@ -746,6 +838,13 @@ impl InterpEnv for World {
                 && crate::casting::could_be_every_target(self, spell, entry.controller, target)
         })
     }
+    fn abilities_targeting(&self, object: ObjectId) -> Vec<ObjectId> {
+        let target = crate::choice::ChoiceTarget::Object(object);
+        let abilities = (self.play.stack.iter())
+            .filter(|e| !matches!(e.kind, crate::resolve::EntryKind::Spell(_)))
+            .filter(|e| e.targets.iter().any(|t| t.target == target));
+        abilities.filter_map(|e| e.source).collect()
+    }
     fn targets_on_stack(&self, spell: ObjectId) -> Vec<Referent> {
         use crate::choice::ChoiceTarget;
         let entry = self.play.stack.iter().find(|entry| entry.id == spell);
@@ -757,12 +856,49 @@ impl InterpEnv for World {
             })
             .collect()
     }
+    fn counters_put_by_effect(&self, object: ObjectId, kind: &str) -> i64 {
+        use crate::events::CounterTarget;
+        let log = self.events.log();
+        let start = self.play.hooks.flow.effect_start.unwrap_or(log.len());
+        let batches = log.batches_since(start as u64).iter();
+        batches
+            .flat_map(|batch| &batch.events)
+            .map(|incident| match incident.instance.event() {
+                GameEvent::AddCounters {
+                    target: CounterTarget::Object(id),
+                    kind: put,
+                    amount,
+                } if *id == object && put == kind => *amount,
+                _ => 0,
+            })
+            .fold(0, i64::saturating_add)
+    }
     fn activations_this_turn(&self, source: ObjectId, ability_id: &str) -> i64 {
         let key = self
             .activation_with_key(source, ability_id)
             .map_or_else(|| ability_id.to_owned(), |(_, _, key)| key);
         let uses = self.play.used_turn.get(&(source, key));
         i64::from(uses.copied().unwrap_or_default())
+    }
+    fn colorless_source(&self, view: &ObjectView) -> bool {
+        self.is_colorless_source(view)
+    }
+    fn counts_as_named(&self, source: ObjectId, card: ObjectId, name: &str) -> bool {
+        self.counts_as_named_for(source, card, name)
+    }
+    fn offers_paid(&self, ctx: &EvalContext, name: &str, host: bool) -> i64 {
+        let Some(source) = ctx.source else {
+            return 0;
+        };
+        let player = if host {
+            match self.permanents.attached_to(source) {
+                Some(crate::permanent::AttachTarget::Permanent(id)) => self.live_controller(id),
+                _ => None,
+            }
+        } else {
+            Some(ctx.controller)
+        };
+        player.map_or(0, |p| i64::from(self.payments_this_turn(source, name, p)))
     }
     fn unblocked(&self, attacker: ObjectId) -> bool {
         self.permanents.unblocked(attacker)
@@ -821,6 +957,9 @@ impl InterpEnv for World {
             )
     }
     fn mana_spent_from(&self, id: ObjectId, source: &str) -> i64 {
+        if source == fineprint_dsl::expr::SNOW_OF_ITS_COLORS {
+            return self.snow_of_its_colors(id);
+        }
         self.lki
             .get(id)
             .and_then(|r| r.memory().spell_history())
@@ -877,6 +1016,9 @@ impl InterpEnv for World {
         let band = crate::combat::BlockState::attacking_band(self, attacker);
         band.into_iter().filter(|id| *id != attacker).collect()
     }
+    fn partner_of(&self, creature: ObjectId) -> Option<ObjectId> {
+        self.paired_with(creature)
+    }
     fn entered_turn(&self, id: ObjectId) -> Option<u64> {
         self.permanents.get(id).map(|p| p.entered_turn())
     }
@@ -885,6 +1027,13 @@ impl InterpEnv for World {
     }
     fn block_pairs_this_turn(&self) -> &[(ObjectView, ObjectView)] {
         &self.play.block_pairs
+    }
+    fn block_pairs_before_combat(&self) -> usize {
+        if self.events.phase() == Some(crate::events::Phase::Combat) {
+            self.play.chronicle.old_blocks
+        } else {
+            self.play.block_pairs.len()
+        }
     }
     fn left_during_effect(&self, id: ObjectId) -> bool {
         self.effect_moves().any(|m| m.old == id)

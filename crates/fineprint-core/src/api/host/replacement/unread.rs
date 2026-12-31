@@ -7,7 +7,8 @@
 //! know. [`unread`] tells registration about those shapes. It follows the readers one by one, so a
 //! change of what one of them takes belongs here too.
 use super::{
-    ENTRY_SIZES, ENTRY_TALLIES, Field, face_up_change, prevention_counter, valid_extra_tokens,
+    ENTRY_SIZES, Field, face_up_change, is_entry_tally, prevention_counter, unsound_entry_changes,
+    valid_extra_tokens,
 };
 use crate::api::host::entry_choices::settles;
 use fineprint_base::ids::PlayerId;
@@ -81,9 +82,25 @@ fn of_players(a: &ReplacementAbilityAST) -> bool {
     )
 }
 
+/// Whether `i` names the object of the replaced event.
+fn names_replaced(i: &Instruction) -> bool {
+    serde_json::to_string(i).is_ok_and(|text| text.contains("$replacedObject"))
+}
+
+/// Whether [`super::World::instead_of_destruction`] can carry out all of `instructions`. A
+/// regeneration belongs to the event itself.
+fn follows(instructions: &[Instruction]) -> bool {
+    !instructions.is_empty()
+        && instructions.iter().all(|i| {
+            !matches!(i, Instruction::Regenerate { .. }) && super::super::instructions::supported(i)
+        })
+}
+
 /// Whether [`super::World::destruction_effects`] can carry out all of `instructions`.
-fn saves(instructions: &[Instruction]) -> bool {
+pub(super) fn saves(instructions: &[Instruction]) -> bool {
     instructions.iter().all(|i| match i {
+        // One that names the permanent it saves follows the batch.
+        _ if names_replaced(i) => false,
         Instruction::Destroy {
             no_regeneration, ..
         } => *no_regeneration != Some(true),
@@ -94,6 +111,7 @@ fn saves(instructions: &[Instruction]) -> bool {
                     .is_some_and(|v| serde_json::from_value::<ObjectSelectorAST>(v.clone()).is_ok())
         }
         Instruction::Regenerate { then, .. } => then.is_none(),
+        Instruction::RemoveCounters { .. } => true,
         _ => false,
     })
 }
@@ -130,6 +148,10 @@ fn unknown_filter<'a>(
                     || matches!(v, Field::Name(to) if to == "HAND_OR_LIBRARY")
             }
             "resolving" => matches!(v, Field::Bool(_) | Field::Any),
+            "cycled" => {
+                matches!(v, Field::Bool(_))
+                    && matches!(filters.get("to"), Some(Field::Zone(Zone::Graveyard)))
+            }
             "opposingDiscard" => own && matches!(v, Field::Bool(true)),
             "discardCause" => {
                 matches!(v, Field::Name(by) if matches!(by.as_str(), "EFFECT" | "OPPONENT"))
@@ -148,12 +170,26 @@ fn unknown_filter<'a>(
             "player" => side(v),
             // The addition to a whole instruction doesn't look at the single draws.
             "exceptFirstDraw" => !extra && matches!(v, Field::Bool(_) | Field::Any),
+            // It looks at the whole instruction, so nothing about a single draw goes with it.
+            super::AT_LEAST => {
+                matches!(v, Field::Int(2..))
+                    && filters.keys().all(|k| k == key || k == "player")
+                    && matches!(a.replace_with.as_slice(), [ReplacementOp::Instead { .. }])
+            }
+            "firstThisTurn" => {
+                !extra
+                    && matches!(v, Field::Bool(true))
+                    && matches!(filters.get("exceptFirstDraw"), Some(Field::Bool(true)))
+            }
             _ => false,
         },
         EventKind::CountersPut => match key {
             "kind" => matches!(v, Field::Name(_) | Field::Any),
             "byPlayer" => matches!(v, Field::Predicate(_) | Field::Any),
             "effect" => matches!(v, Field::Bool(true)),
+            "keyword" => {
+                matches!(v, Field::Name(word) if crate::keywords::ALL_KEYWORDS.get(word).is_some())
+            }
             "player" => of_players(a) && side(v),
             "damagedBySourceThisTurn" => !of_players(a) && damaged(v),
             _ => false,
@@ -207,13 +243,13 @@ fn damage(a: &ReplacementAbilityAST, filters: &BTreeMap<String, Field>) -> Optio
     if !followed && !measured && !changes && prevents.is_none() && prevention_counter(a).is_none() {
         return Some("this change of damage");
     }
-    if a.optional == Some(true) {
+    if a.optional == Some(true) && !super::may_prevent(a) {
         return Some("an optional change of damage");
     }
     if a.base
         .functions_in
         .as_ref()
-        .is_some_and(|zones| !zones.contains(&Zone::Battlefield))
+        .is_some_and(|zones| !zones.contains(&Zone::Battlefield) && **zones != [Zone::Command])
     {
         return Some("a change of damage outside the battlefield");
     }
@@ -228,6 +264,8 @@ fn damage(a: &ReplacementAbilityAST, filters: &BTreeMap<String, Field>) -> Optio
             // It has a limit of its own.
             ("amountBelow", _) if matches!(change, Some(("raiseTo", _))) => false,
             ("amountBelow" | "amountAtLeast", Field::Int(1..)) => true,
+            (super::super::combat::SOURCE_OF_RECIPIENT, Field::Predicate(_))
+            | (super::super::combat::CAUSE_TARGETS_RECIPIENT, Field::Bool(true)) => true,
             ("sourceZone", Field::Zone(Zone::Stack | Zone::Battlefield)) => {
                 matches!(filters.get("source"), Some(Field::Predicate(_)))
             }
@@ -249,7 +287,12 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
     let ops = a.replace_with.as_slice();
     let what = match event {
         // World::scry_instead, whole_mill and coins_added (CR 614.1a, 614.6).
-        EventKind::Scry | EventKind::Milled | EventKind::FlippedCoin | EventKind::Proliferated => {
+        EventKind::Scry
+        | EventKind::Milled
+        | EventKind::FlippedCoin
+        | EventKind::Proliferated
+        | EventKind::EmpoweredAlly
+        | EventKind::Learned => {
             let instead = matches!(ops, [ReplacementOp::Instead { .. }]);
             let runs = match (event, only_change(a)) {
                 (EventKind::Scry, Some(("add", Field::Int(1..=64)))) => true,
@@ -264,7 +307,13 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
                         | ("firstComeUpHeads", Field::Bool(true)),
                     ),
                 ) => a.optional != Some(true),
-                (EventKind::Scry | EventKind::Proliferated, None) => instead,
+                (
+                    EventKind::Scry
+                    | EventKind::Proliferated
+                    | EventKind::EmpoweredAlly
+                    | EventKind::Learned,
+                    None,
+                ) => instead,
                 _ => false,
             };
             if !of_players(a) {
@@ -288,7 +337,9 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
         },
         // World::destruction_effects (CR 701.8b, 614.6).
         EventKind::Destroyed => match ops {
-            [ReplacementOp::Instead { instructions }] if saves(instructions) => {
+            [ReplacementOp::Instead { instructions }]
+                if saves(instructions) || follows(instructions) =>
+            {
                 if !matches!(a.matcher.affected, EventSubject::Object(_)) {
                     Some("a player")
                 } else if a.optional == Some(true) {
@@ -299,9 +350,24 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             }
             _ => Some("this change"),
         },
+        // World::untap (CR 502.3, 614.6). Only as the untap step untaps permanents.
+        EventKind::Untapped => {
+            let step = filters.len() == 1
+                && matches!(filters.get("duringUntapStep"), Some(Field::Bool(true)));
+            if !step {
+                Some("this filter")
+            } else if !matches!(a.matcher.affected, EventSubject::Object(_)) {
+                Some("a player")
+            } else {
+                (!matches!(ops, [ReplacementOp::Instead { .. }])).then_some("this change")
+            }
+        }
         // World::zone_rule_runs. Only the sandbox can make an object skip a move.
         EventKind::ZoneChange => {
-            if !matches!(a.matcher.affected, EventSubject::Object(_)) {
+            let unsound = |op: &ReplacementOp| matches!(op, ReplacementOp::ModifyEvent { set } if unsound_entry_changes(set));
+            if ops.iter().any(unsound) {
+                Some("an added type that is no word, or a base size that is not two numbers")
+            } else if !matches!(a.matcher.affected, EventSubject::Object(_)) {
                 Some("a player")
             } else {
                 let extra = ops.len() > 1
@@ -331,10 +397,10 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
         }
         // World::dice_added (CR 614.1a).
         EventKind::RolledDie => {
-            let runs = a.optional != Some(true)
-                && of_players(a)
+            let adds = a.optional != Some(true)
                 && filters.is_empty()
                 && super::super::event_clauses::dice_addition(ops).is_some();
+            let runs = of_players(a) && (adds || super::super::event_clauses::exchanges_result(a));
             (!runs).then_some("this change")
         }
         // World::multiply_tokens (CR 111.2, 614.5). A template has its own check.
@@ -395,7 +461,8 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             let runs = matches!(
                 (field(a, "multiply"), field(a, "add"), field(a, "divide")),
                 (Some(Field::Int(0..)), None, None) | (None, Some(Field::Int(_)), None)
-            ) || matches!(only_change(a), Some(("divide", Field::Int(2..))));
+            ) || matches!(only_change(a), Some(("divide", Field::Int(2..))))
+                || super::fixes_counters(a, of_players(a));
             (!runs).then_some("this change")
         }
         // World::advance_entry (CR 614.12).
@@ -413,19 +480,34 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             let mut acted = false;
             let mut untallied = false;
             let mut missized = false;
+            let revealed = |n: &str| {
+                n == "entry.revealed"
+                    && ops.iter().any(|op| matches!(op, ReplacementOp::Choose { store, .. } if store.as_str() == n))
+            };
+            // The names of the tallies begin alike, so that a misspelt one is found.
+            let unknown = ops.iter().any(|op| {
+                matches!(op, ReplacementOp::ModifyEvent { set }
+                    if matches!(set.get("counterMultiplier"), Some(Field::Name(n))
+                        if n.starts_with("entry.") && !is_entry_tally(n) && !revealed(n)))
+            });
+            let unsound = |op: &ReplacementOp| matches!(op, ReplacementOp::ModifyEvent { set } if unsound_entry_changes(set));
             for op in ops {
                 acted |= matches!(op, ReplacementOp::Instead { .. });
                 untallied |= !acted
                     && matches!(op, ReplacementOp::ModifyEvent { set }
                         if matches!(set.get("counterMultiplier"), Some(Field::Name(n))
-                            if ENTRY_TALLIES.contains(&n.as_str()))
+                            if is_entry_tally(n))
                             || ENTRY_SIZES.iter().any(|m| set.contains_key(*m)));
                 missized |= matches!(op, ReplacementOp::ModifyEvent { set }
                     if ENTRY_SIZES.iter().any(|m| set.get(*m).is_some_and(|v| !matches!(v, Field::Name(n)
-                        if own && ENTRY_TALLIES.contains(&n.as_str())))));
+                        if own && is_entry_tally(n)))));
             }
             if !matches!(a.matcher.affected, EventSubject::Object(_)) {
                 Some("a player")
+            } else if ops.iter().any(unsound) {
+                Some("an added type that is no word, or a base size that is not two numbers")
+            } else if unknown {
+                Some("a tally that no instruction leaves")
             } else if missized {
                 Some("a size that no tally gives")
             } else if untallied {
@@ -436,7 +518,12 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
                 ops.iter()
                     .any(|op| {
                         matches!(op, ReplacementOp::Skip | ReplacementOp::Prevent { .. })
-                            || (!own && matches!(op, ReplacementOp::Instead { .. }))
+                            || (!own
+                                && matches!(op, ReplacementOp::Instead { .. })
+                                && super::entered_and_more(a).is_none())
+                            || matches!(op, ReplacementOp::ModifyEvent { set }
+                                if set.contains_key("thenIf"))
+                                && (own || super::entered_and_more(a).is_none())
                     })
                     .then_some("this change")
             }

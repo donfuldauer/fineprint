@@ -367,8 +367,13 @@ pub enum PreviousTest {
     Shares(PreviousShare),
     /// `{"attachedTo":true}`: the chosen object is attached to the earlier target.
     AttachedTo,
+    /// `{"blockedByIt":true}`: the earlier target blocked the chosen object this turn (CR 509.1g).
+    BlockedByIt,
     /// `{"sameController":true}`, only with `different`: alone it is `SAME_CONTROLLER`.
     SameController,
+    /// `{"opponentControls":true}`: an opponent of the earlier target player, or of the controller
+    /// of the earlier target, controls the chosen object.
+    OpponentControls,
 }
 
 crate::expr::json::wire_enum! {
@@ -384,6 +389,10 @@ crate::expr::json::wire_enum! {
         Name => "NAME",
         /// The opposite of `CREATURE_TYPE`: no creature type is in both.
         NoCreatureType => "NO_CREATURE_TYPE",
+        /// One of the card types artifact and creature.
+        ArtifactOrCreature => "ARTIFACT_OR_CREATURE",
+        /// One of the card types artifact, creature and land.
+        ArtifactCreatureOrLand => "ARTIFACT_CREATURE_OR_LAND",
     }
 }
 
@@ -423,14 +432,18 @@ impl FromJson for PreviousTarget {
             tests.push(PreviousTest::Shares(PreviousShare::from_json(what)?));
         }
         let attached = opt_bool(&mut o, "attachedTo")?;
+        let blocked = opt_bool(&mut o, "blockedByIt")?;
         let controller = opt_bool(&mut o, "sameController")?;
+        let opponent = opt_bool(&mut o, "opponentControls")?;
         let different = opt_bool(&mut o, "different")?;
         o.finish()?;
-        if [attached, controller, different].contains(&Some(false)) {
+        if [attached, blocked, controller, opponent, different].contains(&Some(false)) {
             return Err("a member of `previous` is true or absent".into());
         }
         tests.extend(attached.map(|_| PreviousTest::AttachedTo));
+        tests.extend(blocked.map(|_| PreviousTest::BlockedByIt));
         tests.extend(controller.map(|_| PreviousTest::SameController));
+        tests.extend(opponent.map(|_| PreviousTest::OpponentControls));
         let [test] = tests[..] else {
             return Err("`previous` needs exactly one test".into());
         };
@@ -438,8 +451,12 @@ impl FromJson for PreviousTarget {
         if test == PreviousTest::SameController && !different {
             return Err("`sameController` alone is SAME_CONTROLLER".into());
         }
-        if test == PreviousTest::AttachedTo && different {
-            return Err("what is attached always differs".into());
+        if matches!(
+            test,
+            PreviousTest::AttachedTo | PreviousTest::BlockedByIt | PreviousTest::OpponentControls
+        ) && different
+        {
+            return Err("what is attached or blocked always differs".into());
         }
         Ok(Self::Related { test, different })
     }
@@ -463,7 +480,9 @@ impl Serialize for PreviousTarget {
             }
             PreviousTest::Shares(what) => m.serialize_entry("shares", what)?,
             PreviousTest::AttachedTo => m.serialize_entry("attachedTo", &true)?,
+            PreviousTest::BlockedByIt => m.serialize_entry("blockedByIt", &true)?,
             PreviousTest::SameController => m.serialize_entry("sameController", &true)?,
+            PreviousTest::OpponentControls => m.serialize_entry("opponentControls", &true)?,
         }
         if *different {
             m.serialize_entry("different", &true)?;
@@ -602,6 +621,9 @@ pub struct TargetSlotAST {
     pub single_graveyard: Option<bool>,
     /// One permanent per opponent (optional when min is zero).
     pub per_opponent: Option<bool>,
+    /// One permanent or card for each player who has one that can be targeted (optional when min
+    /// is zero). Only `true`, and not beside `perOpponent`.
+    pub per_player: Option<bool>,
     /// Shared or distinct characteristics within the selected set.
     pub group: Option<TargetGroup>,
     /// Upper limit on the sum of one characteristic.
@@ -614,8 +636,8 @@ pub struct TargetSlotAST {
     pub stack_targets: Option<StackTargets>,
     /// Active only for this announcement of a spell's additional cost.
     pub if_cost: Option<TargetCostCondition>,
-    /// The game picks these targets at random as the triggered ability is put on the stack. Only
-    /// `true`, and only for the single slot of a triggered ability without modes.
+    /// The game picks these targets at random as the ability is put on the stack. Only
+    /// `true`, and only for the single slot of a triggered or activated ability without modes.
     pub random: Option<bool>,
     /// What else a target has to be as it is chosen. It is not tested again as the spell or
     /// ability resolves.
@@ -664,16 +686,22 @@ impl TargetSlotAST {
         if !names_player {
             return Err("chooser needs a reference to a player other than CONTROLLER".into());
         }
-        if self.previous.is_some() || self.if_cost.is_some() || self.per_opponent == Some(true) {
+        if self.previous.is_some() || self.if_cost.is_some() || self.per_seat() {
             return Err("chooser excludes previous, ifCost and perOpponent".into());
         }
         Ok(())
     }
 
+    /// Whether each opponent or each player gets a target of their own.
+    #[must_use]
+    pub fn per_seat(&self) -> bool {
+        self.per_opponent == Some(true) || self.per_player == Some(true)
+    }
+
     /// Does a selection require distinct groups instead of a common group?
     #[must_use]
     pub fn distinct_groups(&self) -> bool {
-        self.per_opponent == Some(true)
+        self.per_seat()
             || matches!(
                 self.group,
                 Some(
@@ -692,7 +720,7 @@ impl TargetSlotAST {
             && self.max == 1
             && self.x_bound.is_none()
             && self.if_cost.is_none()
-            && self.per_opponent != Some(true)
+            && !self.per_seat()
             && self.chooser.is_none()
     }
 
@@ -724,6 +752,11 @@ impl TargetSlotAST {
     /// Checks the slot's structural bounds.
     fn check(&self) -> JResult<()> {
         self.check_chooser()?;
+        if self.per_player.is_some()
+            && (self.per_player != Some(true) || self.per_opponent.is_some())
+        {
+            return Err("perPlayer is true or absent and excludes perOpponent".into());
+        }
         if self.random.is_some()
             && (self.random != Some(true)
                 || self.min == 0
@@ -734,6 +767,7 @@ impl TargetSlotAST {
                 || self.previous.is_some()
                 || self.if_cost.is_some()
                 || self.per_opponent.is_some()
+                || self.per_player.is_some()
                 || self.single_graveyard.is_some())
         {
             return Err("random is true or absent and needs a fixed number of targets".into());
@@ -780,7 +814,8 @@ impl TargetSlotAST {
             use crate::expr::ValueExpressionAST as V;
             if self.min != 0
                 || self.group.is_some()
-                || self.x_bound.is_some()
+                // CR 601.2c. "Up to X target cards with total mana value X or less".
+                || self.x_bound.as_ref().is_some_and(|bound| *bound != XBound::UpTo)
                 || !matches!(total.max, V::Literal(0..) | V::X)
             {
                 return Err(
@@ -792,7 +827,7 @@ impl TargetSlotAST {
         if self.group.is_some() || self.total.is_some() {
             use crate::expr::Zone;
             if self.previous.is_some()
-                || self.per_opponent == Some(true)
+                || self.per_seat()
                 || self.single_graveyard == Some(true)
                 || self.max < 2
                 || !matches!(&self.selector, ObjectSelectorAST::Filter(f)
@@ -815,7 +850,7 @@ impl TargetSlotAST {
                         self.x_bound != Some(XBound::Exact)
                     }
                 || self.single_graveyard == Some(true)
-                || self.per_opponent == Some(true)
+                || self.per_seat()
                 || self.if_cost.is_some() && self.previous != Some(PreviousTarget::Different))
         {
             return Err(
@@ -824,7 +859,7 @@ impl TargetSlotAST {
                     .into(),
             );
         }
-        if self.per_opponent == Some(true)
+        if self.per_seat()
             && (self.min > 1
                 || self.max != u32::MAX
                 || self.x_bound.is_some()
@@ -861,6 +896,7 @@ impl FromJson for TargetSlotAST {
             single_graveyard: opt_bool(&mut o, "singleGraveyard")?,
             random: opt_bool(&mut o, "random")?,
             per_opponent: opt_bool(&mut o, "perOpponent")?,
+            per_player: opt_bool(&mut o, "perPlayer")?,
             only_as_chosen: o
                 .opt("onlyAsChosen")?
                 .map(PredicateAST::from_json)
@@ -907,6 +943,7 @@ impl Members for TargetSlotAST {
         put_opt(m, "xBound", self.x_bound.as_ref())?;
         put_opt(m, "singleGraveyard", self.single_graveyard.as_ref())?;
         put_opt(m, "perOpponent", self.per_opponent.as_ref())?;
+        put_opt(m, "perPlayer", self.per_player.as_ref())?;
         put_opt(m, "group", self.group.as_ref())?;
         put_opt(m, "total", self.total.as_ref())?;
         put_opt(m, "previous", self.previous.as_ref())?;
@@ -947,16 +984,17 @@ pub(crate) fn check_targets(targets: &[TargetSlotAST]) -> JResult<()> {
     Ok(())
 }
 
-/// Decodes the optional `targets` member of what isn't a triggered ability of a card.
+/// Decodes the optional `targets` member of what isn't a triggered or activated ability.
 pub(crate) fn opt_targets(o: &mut Obj<'_>) -> JResult<Option<Vec<TargetSlotAST>>> {
     let targets = opt_trigger_targets(o)?;
     if targets.iter().flatten().any(|slot| slot.random.is_some()) {
-        return Err("random targets need a triggered ability without modes".into());
+        return Err("random targets need a triggered or activated ability without modes".into());
     }
     Ok(targets)
 }
 
-/// Decodes the optional `targets` member of a triggered ability, whose targets can be random.
+/// Decodes the optional `targets` member of a triggered or activated ability, whose targets can be
+/// random.
 pub(crate) fn opt_trigger_targets(o: &mut Obj<'_>) -> JResult<Option<Vec<TargetSlotAST>>> {
     o.opt("targets")?
         .map(|t| {
@@ -1092,16 +1130,25 @@ pub struct ModeSetAST {
     pub max: u32,
     /// Once per mode, per source, per period. Only on triggered abilities.
     pub once_per: Option<ModePeriod>,
+    /// All mode sets of a source with this name share what `oncePer` remembers (JSON `onceGroup`):
+    /// "choose one that hasn't been chosen" of one ability with several trigger events.
+    pub once_group: Option<String>,
     /// Alternate bounds if the condition holds: as a spell is announced, or as a triggered ability
     /// is put onto the stack (CR 603.3c). Not on activated abilities.
     pub conditional: Option<ModeBounds>,
     /// `"EXACT"` or `"UP_TO"`: X modes, or up to X. `max` is then only a cap.
     pub x_bound: Option<XBound>,
+    /// Up to this many modes, worked out as the triggered ability is put onto the stack (JSON
+    /// `maxValue`); `max` is then only a cap. With `min` 0 and no other rule about the number.
+    pub max_value: Option<crate::expr::ValueExpressionAST>,
     /// The modes are picked at random as the triggered ability is put onto the stack.
     pub random: Option<bool>,
     /// Every chosen mode needs a target of its own that no other chosen mode has. Only `true`, for
     /// a triggered ability whose modes each have one required target.
     pub different_targets: Option<bool>,
+    /// "You may choose two": no mode at all, or from `min` to `max` of them. Only `true`, for a
+    /// triggered ability with a `min` of 2 or more (JSON `orNone`).
+    pub or_none: Option<bool>,
     /// Each selection is an independent occurrence (CR 700.2d).
     pub repeats_allowed: Option<bool>,
     /// The modes, in printed order.
@@ -1117,6 +1164,12 @@ impl ModeSetAST {
             check_free_str(&mode.id, "mode id")?;
             if !seen.insert(mode.id.as_str()) {
                 return Err(format!("mode id {:?} is listed twice", mode.id));
+            }
+        }
+        if let Some(group) = &self.once_group {
+            check_free_str(group, "onceGroup")?;
+            if self.once_per.is_none() {
+                return Err("onceGroup needs oncePer".into());
             }
         }
         if self.min > self.max {
@@ -1144,6 +1197,16 @@ impl ModeSetAST {
                 "xBound of modes is EXACT or UP_TO and needs min 0 and nothing else".into(),
             );
         }
+        if self.max_value.is_some()
+            && (self.min != 0
+                || self.max == 0
+                || self.x_bound.is_some()
+                || self.random.is_some()
+                || self.repeats_allowed == Some(true)
+                || self.conditional.is_some())
+        {
+            return Err("maxValue of modes needs min 0 and no other bound".into());
+        }
         if self.random.is_some()
             && (self.random != Some(true)
                 || self.min == 0
@@ -1154,6 +1217,15 @@ impl ModeSetAST {
                 || self.conditional.is_some())
         {
             return Err("random modes need random: true and one fixed number of modes".into());
+        }
+        if self.or_none.is_some()
+            && (self.or_none != Some(true)
+                || self.min < 2
+                || self.random.is_some()
+                || self.repeats_allowed == Some(true)
+                || self.conditional.is_some())
+        {
+            return Err("orNone of modes is true and needs a fixed min of 2 or more".into());
         }
         if self.different_targets.is_some()
             && (self.different_targets != Some(true)
@@ -1203,13 +1275,20 @@ impl FromJson for ModeSetAST {
             max: u32_of(o.req("max")?, "max")?,
             repeats_allowed: opt_bool(&mut o, "repeatsAllowed")?,
             once_per: o.opt("oncePer")?.map(ModePeriod::from_json).transpose()?,
+            once_group: (o.opt("onceGroup")?)
+                .map(|v| crate::expr::json::str_of(v, "onceGroup").map(str::to_owned))
+                .transpose()?,
             conditional: o
                 .opt("conditional")?
                 .map(ModeBounds::from_json)
                 .transpose()?,
             x_bound: o.opt("xBound")?.map(XBound::from_json).transpose()?,
+            max_value: (o.opt("maxValue")?)
+                .map(crate::expr::ValueExpressionAST::from_json)
+                .transpose()?,
             random: opt_bool(&mut o, "random")?,
             different_targets: opt_bool(&mut o, "differentTargets")?,
+            or_none: opt_bool(&mut o, "orNone")?,
             modes: vec_of(o.req("modes")?, "modes", true)?,
         };
         o.finish()?;
@@ -1224,11 +1303,14 @@ impl Members for ModeSetAST {
         m.serialize_entry("min", &self.min)?;
         m.serialize_entry("max", &self.max)?;
         put_opt(m, "oncePer", self.once_per.as_ref())?;
+        put_opt(m, "onceGroup", self.once_group.as_ref())?;
         put_opt(m, "conditional", self.conditional.as_ref())?;
         put_opt(m, "repeatsAllowed", self.repeats_allowed.as_ref())?;
         put_opt(m, "xBound", self.x_bound.as_ref())?;
+        put_opt(m, "maxValue", self.max_value.as_ref())?;
         put_opt(m, "random", self.random.as_ref())?;
         put_opt(m, "differentTargets", self.different_targets.as_ref())?;
+        put_opt(m, "orNone", self.or_none.as_ref())?;
         m.serialize_entry("modes", &self.modes)
     }
 }

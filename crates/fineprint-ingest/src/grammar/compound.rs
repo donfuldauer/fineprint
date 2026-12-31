@@ -1172,6 +1172,20 @@ fn files_resolving(node: &Value) -> bool {
     }
 }
 
+/// Whether a mana ability in `node` exiles the spell that its mana is spent on as it resolves. The
+/// engine files that card under [`SHARED`] itself, whatever the lines of the card name.
+fn mana_files(node: &Value) -> bool {
+    match node {
+        Value::Object(fields) => {
+            let benefit = fields.get("spellBenefit").and_then(Value::as_str);
+            benefit.is_some_and(|b| b.starts_with("trigger:exile-as-resolves:"))
+                || fields.values().any(mana_files)
+        }
+        Value::Array(items) => items.iter().any(mana_files),
+        _ => false,
+    }
+}
+
 /// Whether the text of a line, in lower case, tells someone to exile something. "From exile" and
 /// "in exile" only name the zone.
 fn tells_to_exile(text: &str) -> bool {
@@ -1199,7 +1213,16 @@ pub(super) fn bind_shared_exile(
     else {
         return vec![];
     };
-    let link = format!("{SHARED}.{id}");
+    let from_mana: Vec<_> = (0..lines.len())
+        .filter(|&at| {
+            let mut nodes = lines[at].ast.iter();
+            nodes.any(|a| serde_json::to_value(a).is_ok_and(|node| mana_files(&node)))
+        })
+        .collect();
+    let link = match from_mana.is_empty() {
+        true => format!("{SHARED}.{id}"),
+        false => SHARED.to_owned(),
+    };
     if let Some(&own) = readers
         .iter()
         .find(|&&at| super::copies::exiles(&lines[at]))
@@ -1218,7 +1241,7 @@ pub(super) fn bind_shared_exile(
         .enumerate()
         .filter(|(at, line)| {
             let text = crate::tokenize::render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
-            !readers.contains(at) && tells_to_exile(&text)
+            !readers.contains(at) && !from_mana.contains(at) && tells_to_exile(&text)
         })
         .map(|(at, _)| at)
         .collect();
@@ -1228,7 +1251,7 @@ pub(super) fn bind_shared_exile(
             .iter()
             .any(|a| serde_json::to_value(a).is_ok_and(|node| files_resolving(&node)))
     });
-    if producers.is_empty() && !filed {
+    if producers.is_empty() && !filed && from_mana.is_empty() {
         return readers;
     }
     let mut linked = Vec::new();

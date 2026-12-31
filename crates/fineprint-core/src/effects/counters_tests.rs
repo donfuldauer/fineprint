@@ -661,6 +661,7 @@ pub(super) fn ctx_refs(controller: u64, refs: Vec<Referent>) -> EvalContext {
 fn put(kind: &str, n: i64) -> Instruction {
     Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects: objs(),
         kind: kind.to_owned(),
@@ -769,6 +770,7 @@ fn req_dsl_010_divided_counters_resume_as_one_batch() {
         kind: "charge".into(),
         count: lit(5),
         maximum_total: None,
+        up_to: false,
         divided: Some(true),
     };
     let answer = ChoiceResponse::SubmitDivision {
@@ -940,6 +942,7 @@ fn put_with_filter_selector() {
     let b = h.creature(2);
     let ins = Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects: ObjectSelectorAST::Filter(SelectorFilter {
             zones: None,

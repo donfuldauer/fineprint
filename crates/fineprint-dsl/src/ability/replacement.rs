@@ -114,12 +114,20 @@ pub enum ReplacementOp {
         gains_this_turn: Vec<super::AbilityAST>,
         /// `Some(true)`: it is a copy until end of turn only (JSON `thisTurn`).
         this_turn: Option<bool>,
+        /// More exceptions, if the entering object itself meets a condition as it enters (JSON
+        /// `exceptIf`: `{"if", "except"}`, CR 707.9).
+        except_if: Option<Box<(crate::expr::PredicateAST, BTreeMap<String, Value>)>>,
     },
     /// `ENTER_AS{forms}` (CR 614.1c, 614.12): the controller chooses one of the forms as this
     /// permanent enters. What the form changes belongs to its copiable values.
     EnterAs {
         /// Two or more forms with distinct names.
         forms: Vec<EntryForm>,
+        /// `Some(true)`: chance picks the form instead (JSON `random`).
+        random: Option<bool>,
+        /// `Some(true)`: the controller flips a coin, heads for the first of two forms and
+        /// tails for the second (CR 705.1, JSON `flipCoin`).
+        flip_coin: Option<bool>,
     },
     /// `MODIFY_EVENT{set}`: overwrite event fields (non-empty).
     ModifyEvent {
@@ -333,6 +341,7 @@ impl ReplacementOp {
                 copy_counters,
                 gains_this_turn,
                 this_turn,
+                except_if,
                 ..
             } => {
                 use crate::expr::{ObjectSelectorAST, Zone};
@@ -377,12 +386,31 @@ impl ReplacementOp {
                         "COPY_ENTRY grants must be permanent abilities without replacements".into(),
                     );
                 }
+                if let Some(more) = except_if {
+                    if more.1.is_empty() || more.1.values().any(|v| v == "OWN") {
+                        return Err("COPY_ENTRY exceptIf needs exceptions with fixed values".into());
+                    }
+                    check_exceptions(&more.1, "COPY_ENTRY")?;
+                }
                 match except {
                     Some(except) => check_exceptions(except, "COPY_ENTRY"),
                     None => Ok(()),
                 }
             }
-            ReplacementOp::EnterAs { forms } => {
+            ReplacementOp::EnterAs {
+                forms,
+                random,
+                flip_coin,
+            } => {
+                let coin = *flip_coin == Some(true) && forms.len() == 2 && random.is_none();
+                if flip_coin.is_some() && !coin {
+                    return Err(
+                        "ENTER_AS flipCoin is true or absent, needs two forms and no random".into(),
+                    );
+                }
+                if *random == Some(false) || *random == Some(true) && forms.len() < 2 {
+                    return Err("ENTER_AS random is true or absent and needs two forms".into());
+                }
                 let mut ids = std::collections::BTreeSet::new();
                 for form in forms {
                     check_free_str(&form.id, "ENTER_AS form id")?;
@@ -465,10 +493,32 @@ impl FromJson for ReplacementOp {
                         None => Vec::new(),
                     },
                     this_turn: opt_bool(&mut o, "thisTurn")?,
+                    except_if: match o.opt("exceptIf")? {
+                        Some(v) => {
+                            let mut more = Obj::new(v, "COPY_ENTRY exceptIf")?;
+                            let when = crate::expr::PredicateAST::from_json(more.req("if")?)?;
+                            let what = "COPY_ENTRY exceptions";
+                            let except = object_of(more.req("except")?, what)?;
+                            let except = rest_params(except, &[], what)?;
+                            more.finish()?;
+                            Some(Box::new((when, except)))
+                        }
+                        None => None,
+                    },
                 }
             }
             "ENTER_AS" => ReplacementOp::EnterAs {
                 forms: vec_of(o.req("forms")?, "ENTER_AS forms", true)?,
+                random: match o.opt("random")? {
+                    None => None,
+                    Some(Value::Bool(flag)) => Some(*flag),
+                    Some(_) => return Err("ENTER_AS random is true or absent".into()),
+                },
+                flip_coin: match o.opt("flipCoin")? {
+                    None => None,
+                    Some(Value::Bool(flag)) => Some(*flag),
+                    Some(_) => return Err("ENTER_AS flipCoin is true or absent".into()),
+                },
             },
             "MODIFY_EVENT" => ReplacementOp::ModifyEvent {
                 set: filters_from(o.req("set")?, "set", false)?,
@@ -513,6 +563,7 @@ impl Members for ReplacementOp {
                 copy_counters,
                 gains_this_turn,
                 this_turn,
+                except_if,
             } => {
                 m.serialize_entry("selector", selector)?;
                 put_opt(m, "except", except.as_ref())?;
@@ -528,9 +579,21 @@ impl Members for ReplacementOp {
                 if !gains_this_turn.is_empty() {
                     m.serialize_entry("gainsThisTurn", gains_this_turn)?;
                 }
-                put_opt(m, "thisTurn", this_turn.as_ref())
+                put_opt(m, "thisTurn", this_turn.as_ref())?;
+                let more = except_if
+                    .as_deref()
+                    .map(|(when, except)| serde_json::json!({"if":when,"except":except}));
+                put_opt(m, "exceptIf", more.as_ref())
             }
-            ReplacementOp::EnterAs { forms } => m.serialize_entry("forms", forms),
+            ReplacementOp::EnterAs {
+                forms,
+                random,
+                flip_coin,
+            } => {
+                m.serialize_entry("forms", forms)?;
+                put_opt(m, "random", random.as_ref())?;
+                put_opt(m, "flipCoin", flip_coin.as_ref())
+            }
             ReplacementOp::ModifyEvent { set } => m.serialize_entry("set", set),
             ReplacementOp::Instead { instructions } => {
                 m.serialize_entry("instructions", instructions)

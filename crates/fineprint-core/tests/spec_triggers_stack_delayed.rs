@@ -538,7 +538,11 @@ fn limited_ability(per_turn: Option<u32>, per_game: Option<u32>) -> TriggeredAbi
         ),
         "test.cond",
     );
-    a.limit = Some(ActivationLimit { per_turn, per_game });
+    a.limit = Some(ActivationLimit {
+        group: None,
+        per_turn,
+        per_game,
+    });
     a
 }
 
@@ -757,7 +761,11 @@ fn req_event_002_reflexive_repeated_payment_once() {
 /// A delayed ability (no intervening "if") with the given limit.
 fn fire_ability(per_turn: Option<u32>, per_game: Option<u32>) -> TriggeredAbilityAST {
     let mut a = delayed_ability();
-    a.limit = Some(ActivationLimit { per_turn, per_game });
+    a.limit = Some(ActivationLimit {
+        group: None,
+        per_turn,
+        per_game,
+    });
     a
 }
 
@@ -990,7 +998,11 @@ impl TriggerEnv for FireEnv {
 /// An ability with an intervening "if" and the given limit.
 fn if_limit_ability(per_turn: Option<u32>, per_game: Option<u32>) -> TriggeredAbilityAST {
     let mut a = if_ability();
-    a.limit = Some(ActivationLimit { per_turn, per_game });
+    a.limit = Some(ActivationLimit {
+        group: None,
+        per_turn,
+        per_game,
+    });
     a
 }
 
@@ -1207,6 +1219,7 @@ fn req_event_002_one_shot_controller_selects_occurrence_and_keeps_effect() {
     let mut a = delayed_ability();
     a.effect.push(Instruction::Populate);
     a.limit = Some(ActivationLimit {
+        group: None,
         per_game: Some(1),
         per_turn: None,
     });
