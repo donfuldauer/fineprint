@@ -28,6 +28,8 @@ wire_enum! {
         Owner => "OWNER",
         /// Only the current controller of the enchanted creature.
         EnchantedController => "ENCHANTED_CONTROLLER",
+        /// Only the player whom the source is attacking (CR 508.6).
+        AttackedPlayer => "ATTACKED_PLAYER",
     }
 }
 

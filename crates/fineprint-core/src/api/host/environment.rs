@@ -105,6 +105,14 @@ impl World {
         for key in crate::layers::statics::StaticFacts::marks(self, view.id) {
             view.designations.insert(key.into());
         }
+        // CR 508.1b. A battle has a protector.
+        if let Some(crate::permanent::AttackTarget::Permanent(target)) =
+            self.permanents.attack_target(view.id)
+            && self.sba_env.battle_protector(target).is_some()
+            && self.uses_turn_fact("attackingBattle")
+        {
+            view.designations.insert("attackingBattle".into());
+        }
         if self.play.attacked.contains(&view.id) {
             view.designations.insert(ATTACKED_THIS_TURN.into());
         }
@@ -294,6 +302,29 @@ impl InterpEnv for World {
                         crate::events::Phase::PrecombatMain | crate::events::Phase::PostcombatMain
                     )
                 ) && self.game.turn().active_player() == Some(player),
+            )),
+            // CR 508.6. Opponents of the player whom no creature is attacking.
+            "controller.unattackedOpponents" => {
+                use crate::permanent::AttackTarget;
+                let attacked: std::collections::BTreeSet<_> = self
+                    .permanents
+                    .ids()
+                    .into_iter()
+                    .filter_map(|id| match self.permanents.attack_target(id)? {
+                        AttackTarget::Player(p) => Some(p),
+                        AttackTarget::Permanent(_) => None,
+                    })
+                    .collect();
+                let players = InterpEnv::players(self).into_iter();
+                let left = players.filter(|p| {
+                    *p != player && self.opponents(player, *p) && !attacked.contains(p)
+                });
+                i64::try_from(left.count()).ok()
+            }
+            // CR 508.6. Whether the player was attacked by a declaration of this step.
+            "controller.attackedThisStep" => Some(i64::from(
+                self.events.step() == Some(Step::DeclareAttackers)
+                    && self.play.combat.attacked_this_step.contains(&player),
             )),
             _ if key.starts_with("controller.attackedWith.") => self.attack_fact(player, key),
             _ if key.starts_with(crate::interp::ROLLED) => {

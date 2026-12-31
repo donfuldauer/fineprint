@@ -492,6 +492,8 @@ impl World {
                     | "kickCount"
                     | "earlierInstantsAndSorceries"
                     | "ownEarlierInstantsAndSorceries" => number(),
+                    "defenders" => EventField::Players(vec![opponent]),
+                    "amount" | "batchCount" | "castX" | "remaining" | "turnOrdinal" => number(),
                     _ => EventField::Object(subject),
                 };
                 (var, value)
@@ -1411,6 +1413,7 @@ fn put_from(predicate: &fineprint_dsl::expr::PredicateAST) -> Option<(ZoneKind, 
             from,
             not_from,
             cause,
+            ..
         } = p
         else {
             return None;

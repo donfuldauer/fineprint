@@ -649,6 +649,20 @@ impl World {
             .collect()
     }
 
+    /// CR 609.4. What an `ADD_POWER` rule adds: its number, or its value as its source sees it.
+    pub(super) fn added_power(&self, e: &crate::layers::RuleEntry) -> i64 {
+        let Some(raw) = e.modification.params.get("amount") else {
+            return 0;
+        };
+        if let Some(n) = raw.as_u64() {
+            return u32::try_from(n).map_or(0, i64::from);
+        }
+        serde_json::from_value(raw.clone())
+            .ok()
+            .and_then(|v| crate::interp::eval_value(self, &Self::rule_context(e), &v).ok())
+            .map_or(0, |n| n.max(0))
+    }
+
     // CR 702.184c. Read characteristics on resolution, falling back to last known information.
     pub(super) fn station_count(&self, p: PlayerId, tapped: ObjectId) -> Result<i64, Interrupt> {
         let Some(card) = self.object(tapped).or_else(|| self.lki(tapped)) else {
@@ -676,12 +690,8 @@ impl World {
             if params
                 .get("action")
                 .is_some_and(|action| action == "ADD_POWER")
-                && let Some(n) = params
-                    .get("amount")
-                    .and_then(|v| v.as_u64())
-                    .and_then(|n| u32::try_from(n).ok())
             {
-                bonus = bonus.saturating_add(i64::from(n));
+                bonus = bonus.saturating_add(self.added_power(e));
             }
             match params.get("characteristic").and_then(|v| v.as_str()) {
                 Some("TOUGHNESS") => use_toughness = true,

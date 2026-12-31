@@ -42,6 +42,10 @@ pub struct Chronicle {
     /// CR 508.1. This turn's declared attackers with who declared each and which player it
     /// attacked: directly, or (`true`) a planeswalker of that player.
     pub(crate) attacks_now: BTreeSet<(ObjectId, PlayerId, (PlayerId, bool))>,
+    /// CR 508.1. The creatures declared as attackers of a battle this turn.
+    pub(crate) attacked_battle: BTreeSet<ObjectId>,
+    /// CR 508.1. How often each object was declared as an attacker in the whole match.
+    pub(crate) attacks_ever: BTreeMap<ObjectId, i64>,
     /// CR 701.14a. The creatures that fought this turn.
     pub(crate) fought: BTreeSet<ObjectId>,
     /// The players who attacked with a leader this turn.
@@ -75,6 +79,7 @@ pub struct Chronicle {
 }
 
 crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, activations, loyalty_uses } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, attacked_battle, attacks_ever, fought, tapped } keep { looks, searches, steps, venues, led, dice, deeds, deeds_ever });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -92,6 +97,7 @@ impl Chronicle {
         self.steps.clear();
         self.venues.clear();
         self.attacks_now.clear();
+        self.attacked_battle.clear();
         self.fought.clear();
         self.led.clear();
         self.dice.clear();
@@ -153,6 +159,9 @@ impl Chronicle {
         if controller.is_some_and(|p| self.attacked_last_turn(p, object)) {
             out.push("attackedLastTurn");
         }
+        if self.attacked_battle.contains(&object) {
+            out.push("attackedBattleThisTurn");
+        }
         let combat = self.dealt.contains(&(object, true));
         if combat {
             out.push("dealtCombatDamage");
@@ -192,6 +201,14 @@ impl CanonicalEncode for Chronicle {
         if !self.attacks_now.is_empty() {
             out.extend_from_slice(b"ATTACKS-NOW");
             self.attacks_now.encode_canonical(out);
+        }
+        if !self.attacked_battle.is_empty() {
+            out.extend_from_slice(b"BATTLES");
+            self.attacked_battle.encode_canonical(out);
+        }
+        if !self.attacks_ever.is_empty() {
+            out.extend_from_slice(b"ATTACKS-EVER");
+            self.attacks_ever.encode_canonical(out);
         }
         if !self.fought.is_empty() {
             out.extend_from_slice(b"FOUGHT");

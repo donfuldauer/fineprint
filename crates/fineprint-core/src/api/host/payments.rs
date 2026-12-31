@@ -3839,6 +3839,11 @@ impl World {
                 .min()
                 .map(|n| if twice { n.max(2) } else { n }),
             per_game: (v.iter().filter_map(|l| l.per_game).min()).filter(|_| !again),
+            per_game: v
+                .iter()
+                .filter_map(|l| l.per_game)
+                .min()
+                .map(|n| n.saturating_add(self.power_up_extras(p, id, &a.base.ability_id))),
         });
         let ctx = self.linked_context(p, id);
         let only_if_met = a
@@ -3871,6 +3876,10 @@ impl World {
                             ActivationPermission::Opponents => self.opponents(controller, player),
                             ActivationPermission::Owner => {
                                 self.zones.object(id).is_some_and(|o| o.owner == player)
+                            }
+                            ActivationPermission::AttackedPlayer => {
+                                self.permanents.attack_target(id)
+                                    == Some(crate::permanent::AttackTarget::Player(player))
                             }
                             ActivationPermission::EnchantedController => {
                                 let Some(crate::permanent::AttachTarget::Permanent(target)) =
@@ -4240,7 +4249,8 @@ impl ActivateState for World {
         }
         h
     }
-    fn record_activation(&mut self, req: &CastRequest, _: ObjectId) {
+    fn record_activation(&mut self, req: &CastRequest, id: ObjectId) {
+        self.note_chosen_modes(req, id);
         if let CastKind::Ability { ability_id } = &req.kind {
             self.count_kind(req.caster, req.object, ability_id);
             self.record_ability_use(req.caster, req.object);

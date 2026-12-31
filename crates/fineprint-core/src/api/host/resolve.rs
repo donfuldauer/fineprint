@@ -947,9 +947,12 @@ impl World {
             }
             PreviousTest::Shares(what) => match what {
                 S::CardType => c.card_types.iter().any(|t| d.card_types.contains(t)),
-                S::CreatureType => c.subtypes.iter().any(|t| {
-                    d.subtypes.contains(t) && self.vocabulary.is_subtype_of("Creature", t)
-                }),
+                S::CreatureType | S::NoCreatureType => {
+                    let common = c.subtypes.iter().any(|t| {
+                        d.subtypes.contains(t) && self.vocabulary.is_subtype_of("Creature", t)
+                    });
+                    common == (what == S::CreatureType)
+                }
                 S::Color => c.colors.bits() & d.colors.bits() != 0,
                 S::Name => c.names.iter().any(|n| d.names.contains(n)),
             },
@@ -1452,6 +1455,9 @@ impl World {
         let legal: Vec<_> = (0u32..)
             .zip(&set.modes)
             .filter(|(i, m)| {
+                if self.mode_used_up(req, *i) {
+                    return false;
+                }
                 let mut ctx = ctx.clone();
                 ctx.x = self
                     .announced_x(req, &[*i], x)
@@ -1470,6 +1476,42 @@ impl World {
             return Announce::NoTargets;
         }
         Announce::Legal(legal)
+    }
+
+    /// CR 700.2. Whether the ability of `req` chose `mode` before and can't choose it again.
+    fn mode_used_up(&self, req: &CastRequest, mode: u32) -> bool {
+        let CastKind::Ability { ability_id } = &req.kind else {
+            return false;
+        };
+        !self.play.chosen_modes.is_empty()
+            && self
+                .script(req)
+                .modes
+                .is_some_and(|set| set.once_per.is_some())
+            && self.play.chosen_modes.contains_key(&(
+                req.object,
+                self.limit_key(req.object, ability_id),
+                mode,
+            ))
+    }
+
+    /// CR 700.2. Keeps the modes that the ability `id` on the stack was activated with, if they
+    /// can't be chosen again.
+    pub(super) fn note_chosen_modes(&mut self, req: &CastRequest, id: ObjectId) {
+        let CastKind::Ability { ability_id } = &req.kind else {
+            return;
+        };
+        let Some(period) = self.script(req).modes.and_then(|set| set.once_per) else {
+            return;
+        };
+        let key = self.limit_key(req.object, ability_id);
+        let modes = self.play.proposals.get(&id).map(|p| p.modes.clone());
+        for mode in modes.unwrap_or_default() {
+            self.play.chosen_modes.insert(
+                (req.object, key.clone(), mode),
+                period == fineprint_dsl::ability::ModePeriod::Turn,
+            );
+        }
     }
 
     /// CR 107.3f. Whether the controller chooses, on announcement, an X that no cost has.
@@ -2297,6 +2339,9 @@ impl CastState for World {
             repeats_allowed: set.repeats_allowed == Some(true),
             mode_costs,
         })
+    }
+    fn mode_spent(&self, req: &CastRequest, mode: u32) -> bool {
+        self.mode_used_up(req, mode)
     }
     fn cost_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec {
         self.announced_spec(req, modes)

@@ -154,6 +154,9 @@ const UNEARTH_KEY: &str = "unearth.returned";
 const PROWL_KEY: &str = "prowl.dealtCombatDamage";
 /// The choice key of the permanents devoured (CR 702.82b).
 const DEVOUR_KEY: &str = "devour.devoured";
+/// The multiplier of a devour X whose X is the number of creatures devoured.
+const DEVOUR_SQUARED: &str = "devour.devoured.squared";
+const TIMES_DEVOURED: &str = "timesDevoured";
 /// The memory key under which the living weapon token is remembered.
 const GERM_KEY: &str = "livingWeapon.germ";
 /// The memory key prefix of "the [keyword] cost was paid" counts (as the cost family).
@@ -821,7 +824,8 @@ fn expand_retrace(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// CONTROLLER, kind: OBJECTS, candidates: {"zones":["BATTLEFIELD"]} P, min: 0}, store:
 /// "devour.devoured"}, MODIFY_EVENT {"counterKind":"+1/+1","counterCount":N,"counterMultiplier":
 /// "devour.devoured","sacrifice":"devour.devoured"}]` with `P` = `AND[IS_CREATURE, CONTROLLED_BY
-/// CONTROLLER]` (or `AND[IS_PERMANENT, quality, CONTROLLED_BY CONTROLLER]`): you choose any
+/// CONTROLLER]` (or `AND[IS_PERMANENT, quality, CONTROLLED_BY CONTROLLER]`; with the optional flag
+/// `timesDevoured` N is multiplied by the number of creatures devoured): you choose any
 /// number of those, they are sacrificed as it enters and it enters with N +1/+1 counters for
 /// each (the amplify shape of this issue); the stored choice is what "it devoured" reads
 /// (CR 702.82b).
@@ -832,6 +836,11 @@ const DEVOUR: KeywordMacro = KeywordMacro {
     cr_rules: &["702.82a", "702.82b", "702.82c"],
     params: &[
         N_PARAM,
+        ParamSpec {
+            name: TIMES_DEVOURED,
+            kind: ParamKind::Flag,
+            required: false,
+        },
         ParamSpec {
             name: QUALITY,
             kind: ParamKind::Quality,
@@ -845,6 +854,11 @@ const DEVOUR: KeywordMacro = KeywordMacro {
 /// CR 702.82a, 702.82b, 702.82c, 614.1c.
 fn expand_devour(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let n = count_n(a)?;
+    let by = if a.flag(TIMES_DEVOURED)? == Some(true) {
+        DEVOUR_SQUARED
+    } else {
+        DEVOUR_KEY
+    };
     let devoured = match a.selector(QUALITY)? {
         None => vec![PredicateAST::IsCreature, yours()],
         Some(sel) => {
@@ -882,7 +896,7 @@ fn expand_devour(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         ("counterCount".to_owned(), FilterValue::Int(n)),
         (
             "counterMultiplier".to_owned(),
-            FilterValue::Name(DEVOUR_KEY.to_owned()),
+            FilterValue::Name(by.to_owned()),
         ),
         (
             "sacrifice".to_owned(),

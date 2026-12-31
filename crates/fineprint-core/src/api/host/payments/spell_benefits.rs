@@ -114,6 +114,22 @@ impl<'a> SpendingTrigger<'a> {
     }
 }
 
+/// The quality of a spell with two or more colors.
+const MULTICOLORED: &str = "multicolored";
+
+/// CR 105.2, 205.3. Whether the spell `view` is multicolored, has a creature type or, after
+/// `non-`, doesn't have it.
+fn has_quality(view: &ObjectView, quality: &str) -> bool {
+    let c = &view.characteristics;
+    if quality == MULTICOLORED {
+        return c.colors.bits().count_ones() >= 2;
+    }
+    let has = |ty: &str| c.subtypes.iter().any(|s| s.eq_ignore_ascii_case(ty));
+    quality
+        .strip_prefix("non-")
+        .map_or_else(|| has(quality), |ty| !has(ty))
+}
+
 impl World {
     // CR 603.7d-e. Mana can move between players. The player who
     // created the delayed ability must be the one spending it.
@@ -219,7 +235,8 @@ impl World {
                 SpendingTrigger::decode(text)?.effect()?;
             }
             _ => {
-                let (kind, subtype) = text.split_once(':')?;
+                let (kind, quality) = text.split_once(':')?;
+                let subtype = quality.strip_prefix("non-").unwrap_or(quality);
                 if !matches!(
                     kind,
                     "creature_haste" | "creature_haste_turn" | "creature_riot" | "creature_counter"
@@ -227,6 +244,12 @@ impl World {
                     .ok()?
                     .subtypes_of("Creature")
                     .any(|name| name.to_ascii_lowercase() == subtype)
+                    "creature_haste" | "creature_haste_turn" | "creature_counter"
+                ) || quality != MULTICOLORED
+                    && !fineprint_dsl::vocab::RulesVocabulary::bundled()
+                        .ok()?
+                        .subtypes_of("Creature")
+                        .any(|name| name.to_ascii_lowercase() == subtype)
                 {
                     return None;
                 }
@@ -291,8 +314,7 @@ impl World {
                     kind,
                     "creature_haste" | "creature_haste_turn" | "creature_riot" | "creature_counter"
                 ) || !c.card_types.contains("Creature")
-                    || quality
-                        .is_some_and(|ty| !c.subtypes.iter().any(|s| s.eq_ignore_ascii_case(ty)))
+                    || quality.is_some_and(|quality| !has_quality(&view, quality))
                 {
                     continue;
                 }

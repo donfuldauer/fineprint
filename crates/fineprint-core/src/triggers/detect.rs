@@ -956,6 +956,26 @@ pub(crate) fn detect_in_scope(
             let total = i64::try_from(cand.indices.len()).unwrap_or(i64::MAX);
             binds.insert(var.clone(), EventField::Value(FilterValue::Int(total)));
         }
+        // CR 508.6, 603.2c. All the players that the creatures of this occurrence attack.
+        if let Some(var) = cand
+            .reg
+            .matcher
+            .bind
+            .as_ref()
+            .and_then(|b| b.get("defenders"))
+        {
+            let mut attacked: Vec<_> = cand
+                .indices
+                .iter()
+                .filter_map(|&index| match events[index].fields.get("defender") {
+                    Some(EventField::Player(p)) => Some(*p),
+                    _ => None,
+                })
+                .collect();
+            attacked.sort_unstable();
+            attacked.dedup();
+            binds.insert(var.clone(), EventField::Players(attacked));
+        }
         // Simultaneous damage from several sources can be a single
         // occurrence for one recipient. Other named captures retain their
         // existing first-match or list semantics.

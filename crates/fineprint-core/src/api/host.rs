@@ -1470,7 +1470,10 @@ impl World {
                 Some((kind.to_owned(), params.get("limit")?.as_i64()?))
             });
             let limit = limit.flatten();
-            if !stays && limit.is_none() {
+            // CR 704.5g.
+            let by_power = named(sba_facts::LETHAL_BY_POWER);
+            let single = named(sba_facts::LETHAL_SINGLE_SOURCE);
+            if !stays && limit.is_none() && !by_power && !single {
                 continue;
             }
             for id in snap.permanents.ids() {
@@ -1479,6 +1482,13 @@ impl World {
                 }
                 if stays {
                     self.sba_env.loyalty_exempt.insert(id);
+                }
+                if by_power && let Some(n) = snap.lethal_power(id) {
+                    self.sba_env.lethal_sizes.insert(id, n);
+                }
+                if single {
+                    let most = snap.damage_of_one_source(id);
+                    self.sba_env.lethal_marks.insert(id, most);
                 }
                 if let Some((kind, most)) = &limit {
                     old_limits.get_or_insert_with(|| self.sba_env.counter_limits.clone());
@@ -1604,6 +1614,8 @@ impl World {
         self.sba_env.cannot_lose.clear();
         self.sba_env.legend_exempt.clear();
         self.sba_env.loyalty_exempt.clear();
+        self.sba_env.lethal_sizes.clear();
+        self.sba_env.lethal_marks.clear();
         if let Some(old) = old_limits {
             self.sba_env.counter_limits = old;
         }
@@ -1745,6 +1757,7 @@ impl TurnHost for World {
         self.play.kind_uses.clear();
         self.play.attacked.clear();
         self.play.combat_declarations.clear();
+        self.record_untapped_start();
         self.play.loyalty.clear();
         self.play.loyalty_again.clear();
         // CR 302.6, 500.1. Advance the shared turn clock once before
@@ -2388,6 +2401,8 @@ mod feat_44_tests;
 mod feat_45_tests;
 #[cfg(test)]
 mod feat_46_tests;
+#[cfg(test)]
+mod feat_47_tests;
 #[cfg(test)]
 mod feat_4_tests;
 #[cfg(test)]

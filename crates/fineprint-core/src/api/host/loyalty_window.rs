@@ -19,6 +19,7 @@ const BOAST_TWICE: &str = "BOAST_TWICE";
 /// `n` more activations of the loyalty abilities of `objects`; several of them add up.
 pub(super) const MORE: &str = "LOYALTY_MORE";
 const EXHAUST_AGAIN: &str = "EXHAUST_AGAIN";
+const POWER_UP_AGAIN: &str = "POWER_UP_AGAIN";
 
 /// REQ-ING-008. What keeps a `LOYALTY` permission from being carried out.
 pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
@@ -27,6 +28,7 @@ pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
             .params
             .get("action")
             .is_some_and(|v| v == TWICE || v == BOAST_TWICE || v == EXHAUST_AGAIN);
+            .is_some_and(|v| v == TWICE || v == BOAST_TWICE || v == POWER_UP_AGAIN);
     if twice {
         let sound = rule.cost.is_none()
             && rule
@@ -38,6 +40,8 @@ pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
             });
         return (!sound).then(|| {
             "TIMING_PERMISSION LOYALTY_TWICE, BOAST_TWICE, EXHAUST_AGAIN: they need objects, and nothing else"
+            "TIMING_PERMISSION LOYALTY_TWICE, BOAST_TWICE, POWER_UP_AGAIN: they need objects, and \
+             nothing else"
                 .into()
         });
     }
@@ -128,6 +132,19 @@ impl World {
             .applying(RuleKind::TimingPermission, p)
             .any(|e| e.action() == Some(EXHAUST_AGAIN) && self.combat_selects(e, "objects", id))
             && self.is_keyword_activation(id, name, "EXHAUST")
+    /// CR 101.1. How many times more than it says the power-up ability `name` of `id` can be
+    /// activated in a game: once for each `TIMING_PERMISSION` `POWER_UP_AGAIN`.
+    pub(super) fn power_up_extras(&self, p: PlayerId, id: ObjectId, name: &str) -> u32 {
+        let again = self
+            .play
+            .rules
+            .applying(RuleKind::TimingPermission, p)
+            .filter(|e| e.action() == Some(POWER_UP_AGAIN) && self.combat_selects(e, "objects", id))
+            .count();
+        if again == 0 || !self.is_keyword_activation(id, name, "POWER_UP") {
+            return 0;
+        }
+        u32::try_from(again).unwrap_or(u32::MAX)
     }
 
     /// CR 606.3. Whether `id` may not activate another loyalty ability this turn.

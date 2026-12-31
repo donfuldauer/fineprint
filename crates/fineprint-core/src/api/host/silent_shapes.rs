@@ -165,9 +165,10 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
     let casts = param("action").is_some_and(|a| a == "CAST" || a == "PLAY_LAND");
     if (described || affected)
         && (rule.kind != RuleKind::Prohibition || !casts || limited || described && affected)
+        && (rule.kind != RuleKind::AttackRestriction || affected)
     {
         return Some(
-            "only a PROHIBITION of CAST or PLAY_LAND has players described by a predicate or \
+            "only an ATTACK_RESTRICTION or a PROHIBITION of CAST or PLAY_LAND has players described by a predicate or \
              objects that name the AFFECTED player"
                 .into(),
         );
@@ -237,13 +238,20 @@ fn object_law_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<S
             zone && only(&["action", "objects"])
                 && param("objects") == Some(&serde_json::json!({"ref":"SELF"}))
         }
-        "NO_ZERO_LOYALTY" => checks && only(&["rule", "objects"]) && selects("objects"),
+        "NO_ZERO_LOYALTY" | "LETHAL_BY_POWER" | "LETHAL_SINGLE_SOURCE" => {
+            checks && only(&["rule", "objects"]) && selects("objects")
+        }
         "COUNTER_LIMIT" => {
             checks
                 && only(&["rule", "objects", "counterKind", "limit"])
                 && selects("objects")
                 && param("counterKind").is_some_and(|k| k.as_str().is_some_and(|k| !k.is_empty()))
                 && param("limit").is_some_and(|n| n.as_i64().is_some_and(|n| n >= 0))
+        }
+        "SURVEIL_EXTRA" => {
+            zone && only(&["action", "players", "amount"])
+                && param("amount")
+                    .is_some_and(|n| n.as_u64().is_some_and(|n| (1..=64).contains(&n)))
         }
         "COUNTER" if rule.kind == RuleKind::Prohibition => param("by").is_none() || selects("by"),
         _ => return None,
@@ -293,6 +301,13 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
                  attackers"
                     .into()
             })
+        }
+        RuleKind::AttackAsThough if param("ignore").is_some_and(|v| v == "TAPPING") => {
+            let sound = param("attackers").is_some()
+                && selector("attackers")
+                && only(&["ignore", "attackers", "players"]);
+            (!sound)
+                .then(|| "ATTACK_AS_THOUGH TAPPING: it needs attackers, and nothing else".into())
         }
         RuleKind::AttackRequirement if param("ifAttacking").is_some() => {
             crate::combat::attack::requirement_fault(rule)

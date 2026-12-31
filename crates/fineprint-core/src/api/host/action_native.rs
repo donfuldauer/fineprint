@@ -502,7 +502,17 @@ impl World {
             "native.permanent.become_copy" => {
                 self.become_copy_native(&ctx, call.params)?;
             }
-            "native.combat.reselect_attack" if call.params.len() == 1 => {
+            "native.combat.reselect_attack"
+                if call
+                    .params
+                    .keys()
+                    .all(|k| k == "objects" || k == "onlyPlayers") =>
+            {
+                let only_players = match call.params.get("onlyPlayers") {
+                    None => false,
+                    Some(v) if *v == true => true,
+                    Some(_) => return Err(invalid()),
+                };
                 for id in objects(self, "objects")? {
                     self.reselect_attack(choices, controller, id, None)?;
                 }
@@ -518,6 +528,7 @@ impl World {
                     for id in objects(self, "objects")? {
                         self.reselect_attack(choices, controller, id, Some(*to))?;
                     }
+                    self.reselect_attack(choices, controller, id, only_players)?;
                 }
             }
             // CR 701.3. Name the old host so simultaneous reattachment cannot be undone.
@@ -1112,7 +1123,72 @@ impl World {
     }
 }
 
+/// The memory key of the cards that a surveil looks at.
+const SURVEILLED: &str = "action.surveil.looked";
+/// The action of the rule by which a player may look at more cards.
+const SURVEIL_EXTRA: &str = "SURVEIL_EXTRA";
+
+/// The numbers of additional cards that `player` may look at with each surveil.
+fn surveil_extras(w: &World, player: PlayerId) -> Vec<i64> {
+    w.play
+        .rules
+        .applying(fineprint_dsl::ability::RuleKind::ZoneRule, player)
+        .filter(|e| e.action() == Some(SURVEIL_EXTRA))
+        .filter_map(|e| e.modification.params.get("amount")?.as_i64())
+        .collect()
+}
+
 impl World {
+    /// CR 701.25a. How many additional cards `player` chooses to look at.
+    fn surveil_more(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        player: PlayerId,
+    ) -> Result<i64, Interrupt> {
+        let mut more = 0_i64;
+        for n in surveil_extras(self, player) {
+            if effects::ask_yes_no(choices, ctx, player, "CR 701.25a")? {
+                more = more.saturating_add(n);
+            }
+        }
+        Ok(more)
+    }
+
+    /// CR 701.25a. The step of a surveil that puts cards into the graveyard, if it now has more
+    /// cards to choose from than it says.
+    fn wider_surveil(
+        &self,
+        ctx: &EvalContext,
+        i: &fineprint_dsl::effect::Instruction,
+    ) -> Option<fineprint_dsl::effect::Instruction> {
+        use fineprint_dsl::expr::{PredicateAST, ReferenceAST, ValueExpressionAST};
+        let mut step = i.clone();
+        let fineprint_dsl::effect::Instruction::Move {
+            objects: ObjectSelectorAST::Filter(filter),
+            choice: Some(choice),
+            ..
+        } = &mut step
+        else {
+            return None;
+        };
+        let Some(PredicateAST::SameAs {
+            reference: ReferenceAST::Remembered { key },
+        }) = filter.predicate.as_deref()
+        else {
+            return None;
+        };
+        let looked = i64::try_from(ctx.linked.get(key)?.len()).ok()?;
+        let Some(ValueExpressionAST::Literal(most)) = &mut choice.max else {
+            return None;
+        };
+        if key != SURVEILLED || *most >= looked || surveil_extras(self, ctx.controller).is_empty() {
+            return None;
+        }
+        *most = looked;
+        Some(step)
+    }
+
     /// CR 614.6, 701.22. The first instruction of a scry, with the number of cards that
     /// replacement effects make of it: none if something else happened instead.
     pub(super) fn replaced_scry(
@@ -1132,6 +1208,29 @@ impl World {
         else {
             return Ok(None);
         };
+        if key == SURVEILLED {
+            let (Some(count), Some(PredicateAST::OwnedBy { player })) =
+                (&filter.count, filter.predicate.as_deref())
+            else {
+                return Ok(None);
+            };
+            let n = interp::eval_value(self, ctx, count).map_err(broken)?;
+            let who = interp::resolve_players(self, ctx, player)
+                .map_err(broken)?
+                .items;
+            // CR 701.25c. A surveil of no cards is no event.
+            let ([player], 1..) = (who.as_slice(), n) else {
+                return Ok(None);
+            };
+            let more = self.surveil_more(choices, ctx, *player)?;
+            if more == 0 {
+                return Ok(None);
+            }
+            filter.count = Some(Box::new(ValueExpressionAST::Literal(
+                n.saturating_add(more),
+            )));
+            return Ok(Some(step));
+        }
         if key != "action.scry.looked" {
             return Ok(None);
         }
@@ -1168,6 +1267,8 @@ impl World {
     ) -> Result<(), Interrupt> {
         use fineprint_dsl::effect::{Instruction, MemoryStore};
         use fineprint_dsl::expr::{ReferenceAST, ValueExpressionAST, Zone};
+        let wider = self.wider_surveil(ctx, i);
+        let i = wider.as_ref().unwrap_or(i);
         // CR 701.22d, 701.25d: the closing reorder completes the macro,
         // including when every examined card has already moved. Detect only
         // after all ordering choices succeed. Ordinary reorders are silent.

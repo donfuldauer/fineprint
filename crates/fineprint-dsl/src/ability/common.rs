@@ -382,6 +382,8 @@ crate::expr::json::wire_enum! {
         Color => "COLOR",
         /// A name (CR 201.2a).
         Name => "NAME",
+        /// The opposite of `CREATURE_TYPE`: no creature type is in both.
+        NoCreatureType => "NO_CREATURE_TYPE",
     }
 }
 
@@ -1027,7 +1029,7 @@ impl Serialize for ModeAST {
 }
 
 crate::expr::json::wire_enum! {
-    /// How often each mode of a triggered ability can be chosen.
+    /// How often each mode of a triggered or an activated ability can be chosen.
     ModePeriod {
         /// Once per turn for this instance of the source.
         Turn => "TURN",
