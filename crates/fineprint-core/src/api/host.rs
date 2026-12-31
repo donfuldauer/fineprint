@@ -1871,6 +1871,10 @@ impl TurnHost for World {
         {
             self.play.first_combat_finished = true;
         }
+        if let Some(active) = self.game.turn().active_player() {
+            let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+            self.play.control.begin_phase(&team, phase == Phase::Combat);
+        }
         self.execute_one(GameEvent::PhaseBegins { phase })?;
         self.refresh_turn_windows()?;
         self.scheme_phase(phase)?;
@@ -2496,6 +2500,8 @@ mod feat_51_tests;
 mod feat_52_tests;
 #[cfg(test)]
 mod feat_53_tests;
+#[cfg(test)]
+mod feat_54_tests;
 #[cfg(test)]
 mod feat_5_tests;
 #[cfg(test)]

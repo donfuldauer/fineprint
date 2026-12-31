@@ -64,6 +64,12 @@ pub(super) const FIRST_HEADS: &str = "firstComeUpHeads";
 /// Whether a player was the monarch as the turn began.
 const REIGNED: &str = "controller.wasMonarchAtTurnStart";
 
+/// How many spells a player cast during the last turn of their own.
+pub(super) const LAST_CAST: &str = "controller.spellsCastLastOwnTurn";
+/// How many permanents that aren't tokens entered under a player's control during the last turn of
+/// their own.
+pub(super) const LAST_ENTERED: &str = "controller.nontokensEnteredLastOwnTurn";
+
 fn truth(b: bool) -> EventField {
     EventField::Value(FilterValue::Bool(b))
 }
@@ -75,6 +81,31 @@ impl World {
         self.uses_text(&quoted.iter().map(String::as_str).collect::<Vec<_>>())
     }
 
+    /// CR 608.2i. The turn ends: keep what its players did for the question about their last turn.
+    fn record_own_turn(&mut self) {
+        let asked = [
+            "affected.spellsCastLastOwnTurn",
+            "affected.nontokensEnteredLastOwnTurn",
+        ];
+        if !self.asks_for(&asked) {
+            return;
+        }
+        let Some(active) = self.game.turn().active_player() else {
+            return;
+        };
+        let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+        for p in team {
+            let cast = self.play.cast.iter().filter(|(by, _)| *by == p).count();
+            let entered = self.play.entered.iter();
+            let entered = entered.filter(|o| !o.is_token && o.controller == Some(p));
+            for (key, n) in [(LAST_CAST, cast), (LAST_ENTERED, entered.count())] {
+                let n = i64::try_from(n).unwrap_or(i64::MAX);
+                let ever = &mut self.play.chronicle.deeds_ever;
+                ever.insert((p, key.to_owned()), n);
+            }
+        }
+    }
+
     /// CR 608.2i. The turn ends: keep the attacks of its players for their next turn.
     pub(super) fn end_chronicle_turn(&mut self) {
         self.play.chronicle.begin_turn();
@@ -83,6 +114,7 @@ impl World {
             self.play.chronicle.life = life;
         }
         self.count_turn_start();
+        self.record_own_turn();
         if self.asks_for(&[REIGNED])
             && let Some(p) = crate::designations::DesignationHost::monarch(self)
         {
@@ -705,7 +737,7 @@ impl World {
         if !named
             && DEEDS.iter().all(|(_, known)| *known != key)
             && !super::TURN_DEEDS.contains(&key)
-            && key != REIGNED
+            && !matches!(key, REIGNED | LAST_CAST | LAST_ENTERED)
         {
             return None;
         }
@@ -927,6 +959,7 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         "duringUntapStep" => !truth(value) || matcher.kind != K::Untapped,
         "ownEffect" => !truth(value) || matcher.kind != K::Shuffled,
         "unpaidUpkeep" => value != &FilterValue::Bool(true) || matcher.kind != K::Sacrificed,
+        "revealed" => value != &FilterValue::Bool(true) || matcher.kind != K::Drawn,
         "championedWith" => matcher.kind != K::Exiled,
         "paid" => value != &FilterValue::Bool(true) || matcher.kind != K::LifeLost,
         "gained" => value != &FilterValue::Bool(true) || matcher.kind != K::ControlChanged,

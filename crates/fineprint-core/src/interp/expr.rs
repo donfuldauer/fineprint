@@ -162,6 +162,32 @@ pub(crate) fn symbol_has_color(symbol: &str, word: &str) -> bool {
     symbol.contains(letter)
 }
 
+/// The action of a `ZONE_RULE` that raises each devotion of its controller (CR 700.5).
+pub(crate) const DEVOTION_PLUS: &str = "DEVOTION_PLUS";
+
+/// CR 700.5. How much the static abilities of the permanent `view` add to each devotion of its
+/// controller to a color or a combination of colors.
+pub(crate) fn devotion_plus(view: &ObjectView) -> i64 {
+    use fineprint_dsl::{ability::StaticEffect, card::AbilityAST};
+    let abilities = view.characteristics.abilities.iter();
+    let effects = abilities.flat_map(|a| match a {
+        AbilityAST::Static(a) => a.effects.as_slice(),
+        _ => &[],
+    });
+    let added = effects.filter_map(|effect| match effect {
+        StaticEffect::Rule(rule)
+            if rule
+                .params
+                .get("action")
+                .is_some_and(|a| a == DEVOTION_PLUS) =>
+        {
+            rule.params.get("amount")?.as_i64()
+        }
+        _ => None,
+    });
+    added.fold(0, i64::saturating_add)
+}
+
 // CR 700.9. Auras count regardless of controller for enchanted,
 // and only when controlled by the permanent's controller for modified.
 fn attached_state(
@@ -2052,6 +2078,8 @@ pub fn eval_value(
                     | "controller.spellsCastThisGame"
                     | "controller.turnedFaceUpThisTurn"
                     | "controller.wasMonarchAtTurnStart"
+                    | "controller.spellsCastLastOwnTurn"
+                    | "controller.nontokensEnteredLastOwnTurn"
                     | "controller.venturesThisTurn"
                     | "controller.cyclesThisTurn"
                     | "controller.exploresThisTurn"
@@ -2070,7 +2098,11 @@ pub fn eval_value(
         ValueExpressionAST::Memory(key)
             if matches!(
                 key.as_str(),
-                "affected.startingLife" | "affected.declaredAttackers"
+                "affected.startingLife"
+                    | "affected.declaredAttackers"
+                    | "affected.turnsTaken"
+                    | "affected.spellsCastLastOwnTurn"
+                    | "affected.nontokensEnteredLastOwnTurn"
             ) =>
         {
             match ctx
@@ -2841,11 +2873,12 @@ fn players_of(
     Ok(all.filter(|p| seen.insert(*p)).collect())
 }
 
-/// Whether the player is the monarch or has the initiative.
+/// Whether the player is the monarch, has the initiative or is a defending player.
 pub(super) fn holds_designation(env: &dyn InterpEnv, player: PlayerId, kind: &str) -> bool {
     let key = match kind {
         "monarch" => "controller.monarch",
         "initiative" => "controller.initiative",
+        "defending" => "controller.defending",
         _ => return false,
     };
     env.condition_fact(player, key).is_some_and(|n| n > 0)

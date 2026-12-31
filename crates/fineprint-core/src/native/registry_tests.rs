@@ -107,6 +107,8 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
             NativeKey::new("native.action.time_travel", 1),
             NativeKey::new("native.action.travel", 1),
             NativeKey::new("native.choice.numbers", 1),
+            NativeKey::new("native.choice.bid", 1),
+            NativeKey::new("native.choice.each", 1),
             NativeKey::new("native.choice.reveal", 1),
             NativeKey::new("native.choice.store", 1),
             NativeKey::new("native.combat.reselect_attack", 1),

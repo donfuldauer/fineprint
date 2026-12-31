@@ -396,6 +396,10 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
                 (field(a, "multiply"), field(a, "add"), field(a, "divide")),
                 (Some(Field::Int(0..)), None, None) | (None, Some(Field::Int(_)), None)
             ) || matches!(only_change(a), Some(("divide", Field::Int(2..))));
+                (field(a, "multiply"), field(a, "add")),
+                (Some(Field::Int(0..)), None) | (None, Some(Field::Int(_)))
+            ) || matches!(only_change(a), Some(("divide", Field::Int(2..))))
+                || super::fixes_counters(a, of_players(a));
             (!runs).then_some("this change")
         }
         // World::advance_entry (CR 614.12).

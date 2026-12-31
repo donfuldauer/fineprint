@@ -1912,6 +1912,7 @@ fn mana_factor(text: &str) -> Option<fineprint_dsl::expr::ValueExpressionAST> {
                     | "controller.totalPower"
                     | "controller.greatestPower"
                     | "controller.partySize"
+                    | "controller.attackedOpponents"
             )
         )
         || value["HISTORY"].get("LIFE_GAINED_THIS_TURN").is_some()

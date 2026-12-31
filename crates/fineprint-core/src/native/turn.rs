@@ -96,7 +96,12 @@ fn control_player(
     call: &NativeCall<'_>,
 ) -> Result<NativeOutput, Interrupt> {
     let other = call.params.get(CONTROLLER_PARAM);
-    if call.params.len() != 1 + usize::from(other.is_some()) {
+    // CR 724.1. "During their next combat phase."
+    let combat = call.params.get("phase");
+    if combat.is_some_and(|phase| phase != "Combat") {
+        return Err(bad_params(call, "\"phase\" can only be \"Combat\""));
+    }
+    if call.params.len() != 1 + usize::from(other.is_some()) + usize::from(combat.is_some()) {
         return Err(bad_params(
             call,
             "expected the member \"player\", and \"controller\" if another player gets control",
@@ -121,7 +126,11 @@ fn control_player(
             .ok_or_else(|| bad_params(call, "\"controller\" must be a player in the game"))?,
     };
     // CR 724.1, CR 724.1a: a pending effect on the player's next turn; the last one wins.
-    control.add_control_effect(player, controller);
+    if combat.is_some() {
+        control.add_combat_control(player, controller);
+    } else {
+        control.add_control_effect(player, controller);
+    }
     Ok(NativeOutput::default())
 }
 
@@ -199,6 +208,49 @@ fn only_attackers(
             "attackers":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},
             "exceptAttackers":selector}]
     }))
+}
+
+/// The parameter of `native.turn.extra_phase` with what happens as the phase begins.
+const AT_BEGINNING: &str = "atBeginning";
+
+/// The instructions of [`AT_BEGINNING`]: at least one, none of them native, no variable of the
+/// ability that added the phase.
+fn opening(raw: &serde_json::Value) -> Option<Vec<fineprint_dsl::effect::Instruction>> {
+    fn refers(raw: &serde_json::Value) -> bool {
+        match raw {
+            serde_json::Value::Object(map) => {
+                map.get("op").is_some_and(|op| op == "NATIVE_EFFECT")
+                    || map
+                        .get("ref")
+                        .is_some_and(|r| r == "BOUND" || r == "TARGET")
+                    || map.values().any(refers)
+            }
+            serde_json::Value::Array(all) => all.iter().any(refers),
+            _ => false,
+        }
+    }
+    let effect: Vec<_> = serde_json::from_value(raw.clone()).ok()?;
+    (!effect.is_empty() && !refers(raw)).then_some(effect)
+}
+
+/// REQ-ING-008. What keeps the instructions of an added phase from being carried out.
+pub(crate) fn phase_opening_fault(
+    call: &serde_json::Map<String, serde_json::Value>,
+) -> Option<String> {
+    if call.get("id")? != "native.turn.extra_phase" {
+        return None;
+    }
+    let params = call.get("params")?.as_object()?;
+    let begin = params.get(AT_BEGINNING)?;
+    let known = |key: &str| {
+        params.get(key).is_some_and(|raw| {
+            serde_json::from_value::<crate::events::Phase>(raw.clone()).is_ok()
+                || key == "after"
+                    && matches!(raw.as_str(), Some("CURRENT" | "THIS_MAIN" | "THIS_COMBAT"))
+        })
+    };
+    let sound = params.len() == 3 && known("phase") && known("after") && opening(begin).is_some();
+    (!sound).then(|| "atBeginning needs `phase`, `after` and instructions without variables".into())
 }
 
 // CR 500.7, CR 500.8, CR 500.9, CR 614.10, CR 725.1 and CR 725.2.
@@ -349,6 +401,40 @@ pub(super) fn drive_native(
                     }
                 {
                     plan.add_extra_phase_with(current, phase, context, vec![effect]);
+                }
+                Ok(())
+            })?;
+        }
+        // CR 500.8, 603.7. "At the beginning of that phase, …", carried out as the phase begins.
+        "native.turn.extra_phase" if has(&["after", "phase", AT_BEGINNING]) => {
+            use crate::events::Phase;
+            let phase: Phase =
+                serde_json::from_value(params["phase"].clone()).map_err(|_| invalid())?;
+            let effect = opening(&params[AT_BEGINNING]).ok_or_else(invalid)?;
+            let relative = params["after"]
+                .as_str()
+                .filter(|s| matches!(*s, "CURRENT" | "THIS_MAIN" | "THIS_COMBAT"));
+            let concrete: Option<Phase> = match relative {
+                Some(_) => None,
+                None => {
+                    Some(serde_json::from_value(params["after"].clone()).map_err(|_| invalid())?)
+                }
+            };
+            let mut context = crate::interp::EvalContext::new(call.controller);
+            context.source = call.source;
+            choices.edit_turn(|plan, _| {
+                if let Some(after) = concrete {
+                    plan.add_extra_phase_with(after, phase, context, effect);
+                } else if let Some(current) = plan.current_phase()
+                    && match relative {
+                        Some("THIS_MAIN") => {
+                            matches!(current, Phase::PrecombatMain | Phase::PostcombatMain)
+                        }
+                        Some("THIS_COMBAT") => current == Phase::Combat,
+                        _ => true,
+                    }
+                {
+                    plan.add_extra_phase_with(current, phase, context, effect);
                 }
                 Ok(())
             })?;

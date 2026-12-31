@@ -40,6 +40,38 @@ pub(super) fn life_floor_fault(rule: &fineprint_dsl::ability::RuleModification) 
 /// The action of a `ZONE_RULE` whose players reveal each card that they draw.
 pub(super) const REVEAL_DRAWS: &str = "REVEAL_DRAWS";
 
+/// The action of a `ZONE_RULE` whose players reveal the first card that they draw each turn.
+pub(super) const REVEAL_FIRST_DRAW: &str = "REVEAL_FIRST_DRAW";
+
+/// REQ-ING-008. What keeps a rule that raises a devotion from being counted: it applies all the
+/// time while its source is on the battlefield, to the controller, with a fixed amount.
+pub(super) fn devotion_fault(a: &fineprint_dsl::ability::StaticAbilityAST) -> Option<String> {
+    let mut rules = a.effects.iter().filter_map(|e| match e {
+        fineprint_dsl::ability::StaticEffect::Rule(rule)
+            if rule
+                .params
+                .get("action")
+                .is_some_and(|v| v == crate::interp::DEVOTION_PLUS) =>
+        {
+            Some(rule)
+        }
+        _ => None,
+    });
+    let own = serde_json::json!({"ref":"CONTROLLER"});
+    let sound = |rule: &RuleModification| {
+        rule.kind == RuleKind::ZoneRule
+            && rule.cost.is_none()
+            && rule.params.len() == 3
+            && rule.params.get("players") == Some(&own)
+            && (rule.params.get("amount").and_then(|n| n.as_i64()))
+                .is_some_and(|n| (1..=64).contains(&n))
+    };
+    let plain = a.base.condition.is_none() && a.base.functions_in.is_none();
+    rules
+        .any(|rule| !plain || !sound(rule))
+        .then(|| "DEVOTION_PLUS: an unconditional ZONE_RULE with CONTROLLER and an amount".into())
+}
+
 /// Whether `rule` gives its players a draw in the draw step of each opponent.
 fn along(rule: &RuleModification) -> bool {
     rule.kind == RuleKind::DrawRule
@@ -51,7 +83,7 @@ pub(super) fn action_only_fault(rule: &RuleModification) -> Option<String> {
     let action = rule.params.get("action")?.as_str()?;
     let kind = match action {
         "OPPONENTS_DRAW_STEP" => RuleKind::DrawRule,
-        REVEAL_DRAWS | CHOOSE_VOTES => RuleKind::ZoneRule,
+        REVEAL_DRAWS | REVEAL_FIRST_DRAW | CHOOSE_VOTES => RuleKind::ZoneRule,
         _ => return None,
     };
     let known = |k: &String| matches!(k.as_str(), "action" | "players");
@@ -355,10 +387,31 @@ impl World {
         Ok(())
     }
 
+    /// How many cards `player` has drawn this turn.
+    fn drawn_this_turn(&self, player: PlayerId) -> i64 {
+        self.events.history().query(&HistoryQuery {
+            stat: HistoryStat::CardsDrawn,
+            player: Some(player),
+            scope: HistoryScope::Turn(self.game.turn().turn_number()),
+        })
+    }
+
+    /// Whether a rule makes `player` reveal the first card that they draw each turn.
+    pub(super) fn shows_first_draw(&self, player: PlayerId) -> bool {
+        (self.play.rules.applying(RuleKind::ZoneRule, player))
+            .any(|r| r.action() == Some(REVEAL_FIRST_DRAW))
+    }
+
     /// CR 701.20a. Reveals the drawn card `id` if a rule lets `player` reveal every card drawn.
     pub(super) fn show_draw(&mut self, player: PlayerId, id: ObjectId) -> Result<(), Interrupt> {
         let shown = (self.play.rules.applying(RuleKind::ZoneRule, player))
             .any(|r| r.action() == Some(REVEAL_DRAWS));
+    /// `first` is whether it is the first card that the player draws this turn.
+    fn show_draw(&mut self, player: PlayerId, id: ObjectId, first: bool) -> Result<(), Interrupt> {
+        let shown = (self.play.rules.applying(RuleKind::ZoneRule, player)).any(|r| {
+            let action = r.action();
+            action == Some(REVEAL_DRAWS) || first && action == Some(REVEAL_FIRST_DRAW)
+        });
         if shown && self.zones.object(id).is_some() {
             self.play
                 .knowledge
@@ -388,6 +441,12 @@ impl World {
                 _ => None,
             })
             .collect();
+        let mut drawn = std::collections::BTreeSet::new();
+        for &(player, id) in &draws {
+            let here = draws.iter().filter(|(p, _)| *p == player).count() as i64;
+            let first = drawn.insert(player) && self.drawn_this_turn(player) == here;
+            self.show_draw(player, id, first)?;
+        }
         let mut seen = std::collections::BTreeSet::new();
         for &(player, id) in &draws {
             if !seen.insert(player) {
@@ -400,12 +459,7 @@ impl World {
                 continue;
             }
             let here = draws.iter().filter(|(p, _)| *p == player).count() as i64;
-            let total = self.events.history().query(&HistoryQuery {
-                stat: HistoryStat::CardsDrawn,
-                player: Some(player),
-                scope: HistoryScope::Turn(self.game.turn().turn_number()),
-            });
-            if total != here {
+            if self.drawn_this_turn(player) != here {
                 continue;
             }
             let name = self.face(id).map(|f| f.name.clone()).unwrap_or_default();

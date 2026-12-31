@@ -2257,8 +2257,10 @@ impl World {
         // CR 701.24c. Shuffle after all simultaneous movers arrive and
         // after observation has recorded the previously visible cards.
         let mut more = Vec::new();
+        let mut counted = Vec::new();
         for after in shuffles {
             match after {
+                AfterMove::Count(done) => counted.push(done),
                 AfterMove::Shuffle(owner) => self.shuffle_library(owner)?,
                 AfterMove::Do(done) => more.push(done),
             }
@@ -2282,6 +2284,9 @@ impl World {
         self.follow_damage(&before, choices, consequences, handled)?;
         for done in more {
             self.after_move(choices, &done)?;
+        }
+        for done in counted {
+            self.after_count(choices, &done)?;
         }
         for id in attached {
             self.as_becomes(choices, id, fineprint_dsl::ability::EventKind::Attached)?;

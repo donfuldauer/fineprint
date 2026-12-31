@@ -61,6 +61,8 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.action.time_travel",
             "native.action.travel",
             "native.choice.numbers",
+            "native.choice.bid",
+            "native.choice.each",
             "native.choice.reveal",
             "native.choice.store",
             "native.combat.reselect_attack",
