@@ -35,6 +35,11 @@ pub trait CharacteristicsProvider {
         let _ = player;
         amount
     }
+    /// Whether damage that would take the life total of `player` below 1 leaves it at 1 (CR 614.1a).
+    fn damage_leaves_one(&self, player: PlayerId) -> bool {
+        let _ = player;
+        false
+    }
     /// The fully evaluated characteristics of `id` as of now (CR 608.2h); `None` means unknown.
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics>;
 

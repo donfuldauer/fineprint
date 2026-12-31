@@ -696,6 +696,8 @@ impl Reads<'_> {
                     || match attr {
                         // As for the predicates.
                         ObjectAttr::Power | ObjectAttr::Toughness => self.hidden,
+                        // Every card that a run puts on top changes it.
+                        ObjectAttr::ZonePosition => true,
                         // What decides them is an effect or a counter that is looked at itself.
                         ObjectAttr::ManaValue
                         | ObjectAttr::BlockerCount

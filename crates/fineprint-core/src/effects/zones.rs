@@ -159,6 +159,7 @@ fn dispatch<H: EffectHost>(
             who,
             also_as,
             exile_on_graveyard,
+            limit,
         } => play_permission_grant(
             host,
             ctx,
@@ -167,6 +168,7 @@ fn dispatch<H: EffectHost>(
             who,
             also_as.as_ref(),
             *exile_on_graveyard == Some(true),
+            limit.map(std::num::NonZeroU32::get),
         ),
         other => Err(wrong_family("zone", other.name())),
     }
@@ -1381,6 +1383,7 @@ fn exile_until<H: EffectHost>(
 
 /// PLAY_PERMISSION_GRANT (CR 601.3, CR 609.4, CR 611.2a, CR 701.18b): records one permission per
 /// (object, player); no game event.
+#[allow(clippy::too_many_arguments)]
 fn play_permission_grant<H: EffectHost>(
     host: &mut H,
     ctx: &EvalContext,
@@ -1389,9 +1392,11 @@ fn play_permission_grant<H: EffectHost>(
     who: &PlayerSelectorAST,
     also_as: Option<&String>,
     exile_on_graveyard: bool,
+    limit: Option<u32>,
 ) -> Result<(), Interrupt> {
     let ids = objects_of(host, ctx, objects)?;
     let players = players_of(host, ctx, who)?;
+    let group = host.next_play_group();
     for id in ids {
         for p in &players {
             host.grant_play_permission(
@@ -1402,6 +1407,7 @@ fn play_permission_grant<H: EffectHost>(
                     exile_on_graveyard,
                     source: ctx.source,
                     granted_by: ctx.controller,
+                    limit: limit.map(|n| (group, n)),
                 },
                 duration,
             )

@@ -1030,6 +1030,7 @@ impl World {
                         }
                         self.grant_play_permission(
                             PlayPermission {
+                                limit: None,
                                 object,
                                 who: p,
                                 also_as: None,

@@ -30,9 +30,59 @@ pub(super) use unread::{unread, unread_entry_grant};
 struct MoveChanges<'a> {
     by: Option<PlayerId>,
     counters: Option<(String, i64)>,
-    shuffles: &'a mut Vec<PlayerId>,
+    shuffles: &'a mut Vec<AfterMove>,
     /// Forgotten before anything changes the match.
     shared: &'a mut SharedRules,
+}
+
+/// What an applied replacement of a move still does once the move is over.
+pub(super) enum AfterMove {
+    Shuffle(PlayerId),
+    Do(Box<MoveFollowup>),
+}
+
+/// The second part of "[move it there] instead, and [do something]" (CR 614.1a).
+#[derive(Clone)]
+pub(super) struct MoveFollowup {
+    rule: Rule,
+    /// The object before the move, and where the first part sends it.
+    object: ObjectId,
+    to: ZoneKind,
+}
+
+/// The instructions of a replacement that changes where an object goes and does something more.
+fn moved_and_more(a: &ReplacementAbilityAST) -> Option<&[fineprint_dsl::effect::Instruction]> {
+    match a.replace_with.as_slice() {
+        [
+            ReplacementOp::ModifyEvent { set },
+            ReplacementOp::Instead { instructions },
+        ] if set.len() == 1 && matches!(set.get("to"), Some(Field::Zone(_))) => Some(instructions),
+        _ => None,
+    }
+}
+
+/// Whether `rule` exiles what would die, whichever permanents its filter selects then.
+pub(super) fn is_dying_rule(rule: &fineprint_dsl::ability::RuleModification) -> bool {
+    rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
+        && rule
+            .params
+            .get("action")
+            .is_some_and(|a| a == "DIES_TO_EXILE")
+}
+
+/// REQ-ING-008. Why play would never apply the `DIES_TO_EXILE` rule `rule`, or not as written.
+pub(super) fn dying_rule_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let filter = |v: &serde_json::Value| {
+        matches!(serde_json::from_value(v.clone()), Ok(ObjectSelectorAST::Filter(f))
+            if f.count.is_none()
+                && f.zones.as_deref().is_none_or(|z| z == [fineprint_dsl::expr::Zone::Battlefield]))
+    };
+    (is_dying_rule(rule)
+        && (rule.params.len() != 2
+            || rule.cost.is_some()
+            || rule.fallback_cost.is_some()
+            || !rule.params.get("objects").is_some_and(filter)))
+    .then(|| "DIES_TO_EXILE needs a filter of permanents, and nothing else".into())
 }
 
 #[derive(Clone)]
@@ -792,6 +842,43 @@ impl World {
         outcome
     }
 
+    /// CR 614.1a, 614.6. Carries out the second part of a replaced move, if the object did go where
+    /// the first part sends it. `$replacedObject` names the card there, `$replacedBefore` the
+    /// object that it was (CR 608.2h).
+    pub(super) fn after_move(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        done: &MoveFollowup,
+    ) -> Result<(), Interrupt> {
+        let MoveFollowup { rule, object, to } = done;
+        let Some(instructions) = moved_and_more(&rule.ability) else {
+            return Ok(());
+        };
+        let batches = self.events.log().batches().iter().rev();
+        let moved = batches
+            .flat_map(|b| &b.events)
+            .find_map(|e| match e.outcome {
+                crate::events::Outcome::ZoneChange(m) if m.old == *object => Some(m),
+                _ => None,
+            });
+        let Some(moved) = moved.filter(|m| m.to.kind() == *to) else {
+            return Ok(());
+        };
+        if self.game_over.is_some() || self.has_lost(rule.controller) {
+            return Ok(());
+        }
+        let mut ctx = self.linked_context(rule.controller, rule.source);
+        for (key, id) in [
+            ("$replacedObject", moved.new),
+            ("$replacedBefore", moved.old),
+        ] {
+            ctx.bindings
+                .insert(key.into(), vec![crate::interp::Referent::Object(id)]);
+        }
+        let id = rule.ability.base.ability_id.clone();
+        self.perform_replacement(choices, ctx, &id, instructions)
+    }
+
     fn perform_body(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -1026,8 +1113,14 @@ impl World {
                 | EventKind::TokenCreated
                 | EventKind::Drawn
                 | EventKind::Destroyed
+                | EventKind::PlayerLost
         ) && !self.game.effects().is_empty())
         .then(|| self.evaluated_permanents(&sources));
+        let dying = if event == EventKind::ZoneChange {
+            self.dying_to_exile()
+        } else {
+            BTreeSet::new()
+        };
         sources.extend(self.zones.contents(ZoneId::Stack));
         for player in self.zones.players() {
             let graveyard = self.zones.contents(ZoneId::Graveyard(player));
@@ -1052,6 +1145,7 @@ impl World {
                 // Check the type just before the departure. Damage to
                 // a noncreature permanent can precede an animation effect.
                 && (p.designation("exileIfDies").is_some()
+                    || dying.contains(&source)
                     || (p.designation("exileIfCreatureDies").is_some()
                         && self.combat_object(source).is_some_and(|card| card.characteristics.card_types.contains("Creature"))))
                 && let Ok(ability) = serde_json::from_value(serde_json::json!({
@@ -1194,6 +1288,32 @@ impl World {
         rules
     }
 
+    /// CR 611.2c. The permanents that a live rule of a resolved effect exiles instead of letting
+    /// them die. It changes the rules, not the permanents, so it covers later ones too.
+    fn dying_to_exile(&self) -> BTreeSet<ObjectId> {
+        let mut found = BTreeSet::new();
+        for (id, effect) in self.play.hooks.flow.post.rule_effects() {
+            if !is_dying_rule(&effect.modification) {
+                continue;
+            }
+            let ctx = Self::rule_context(&crate::layers::RuleEntry {
+                id,
+                players: BTreeSet::new(),
+                controller: effect.controller,
+                source: effect.source,
+                timestamp: effect.timestamp,
+                modification: effect.modification.clone(),
+            });
+            let objects = effect.modification.params.get("objects");
+            if let Some(Ok(sel)) = objects.map(|v| serde_json::from_value(v.clone()))
+                && let Ok(set) = crate::interp::select_objects(self, &ctx, &sel)
+            {
+                found.extend(set.items);
+            }
+        }
+        found
+    }
+
     fn marked_leader(&self, id: ObjectId) -> bool {
         self.permanents
             .get(id)
@@ -1238,7 +1358,11 @@ impl World {
             [ReplacementOp::Instead { instructions }] => {
                 instructions.iter().all(super::instructions::supported)
             }
-            _ => matches!(r.field("to"), Some(Field::Zone(_))),
+            _ => {
+                matches!(r.field("to"), Some(Field::Zone(_)))
+                    && moved_and_more(&r.ability)
+                        .is_none_or(|more| more.iter().all(super::instructions::supported))
+            }
         };
         // CR 604.2. Whatever it changes, the ability functions only while its condition holds.
         if !runs || !self.rule_condition_holds(r) {
@@ -1418,12 +1542,19 @@ impl World {
                     // Shuffle even if another replacement changes it.
                     changes.shared.forget();
                     self.show_action_object(id)?;
-                    changes.shuffles.push(object.owner);
+                    changes.shuffles.push(AfterMove::Shuffle(object.owner));
                     disclosed = true;
                     if object.zone == ZoneId::Library(object.owner) {
                         // CR 701.24a. No new zone or second move.
                         return Ok(None);
                     }
+                }
+                if moved_and_more(&r.ability).is_some() {
+                    changes.shuffles.push(AfterMove::Do(Box::new(MoveFollowup {
+                        rule: r.clone(),
+                        object: id,
+                        to,
+                    })));
                 }
                 if request.to != to {
                     refused.remove(&id);
@@ -1457,6 +1588,27 @@ impl World {
                 .rules_for(EventKind::Drawn)
                 .iter()
                 .any(|r| r.matches_player(self, p))
+            || self.resolved_draw_rules(p).next().is_some()
+    }
+
+    /// CR 611.2a. The replacements of draws of `p` that resolved effects made. CR 614.5: none of
+    /// them applies to a draw inside its own body.
+    fn resolved_draw_rules(
+        &self,
+        p: PlayerId,
+    ) -> impl Iterator<Item = (Rule, super::damage_rules::DrawRule)> {
+        self.draw_rules(p).into_iter().filter_map(move |made| {
+            let rule = Rule {
+                source: made.ctx.source?,
+                controller: made.ctx.controller,
+                ability: made.ability.clone(),
+            };
+            let id = &rule.ability.base.ability_id;
+            let inside = &self.play.hooks.replacing;
+            (rule.matches_player(self, p)
+                && !inside.iter().any(|(s, a)| *s == rule.source && a == id))
+            .then_some((rule, made))
+        })
     }
 
     /// CR 121.2, 614.11. How many cards `player` draws when an instruction says `count`: each
@@ -1519,9 +1671,11 @@ impl World {
         c: &mut ChoiceContext<'_>,
     ) -> Result<Option<Vec<GameEvent>>, Interrupt> {
         let rules = self.rules_for(EventKind::Drawn);
+        let resolved: Vec<_> = self.resolved_draw_rules(p).collect();
         let library = self.library(p);
         let mut pool: Vec<_> = rules
             .iter()
+            .chain(resolved.iter().map(|(rule, _)| rule))
             .filter(|r| {
                 // CR 604.2. Whatever it does, it functions only while its condition holds.
                 if !r.matches_player(self, p)
@@ -1550,6 +1704,19 @@ impl World {
             if !accepted {
                 pool.retain(|r| !std::ptr::eq(*r, rule));
                 continue;
+            }
+            if let Some((_, made)) = resolved.iter().find(|(r, _)| std::ptr::eq(r, rule)) {
+                // "The next time" is used up before anything of the new event happens.
+                if made.once {
+                    self.expire_flow_with(None, vec![made.origin])?;
+                }
+                if let [ReplacementOp::Instead { instructions }] =
+                    rule.ability.replace_with.as_slice()
+                {
+                    let id = &rule.ability.base.ability_id;
+                    self.perform_replacement(c, made.ctx.clone(), id, instructions)?;
+                }
+                return Ok(Some(vec![]));
             }
             if matches!(rule.ability.replace_with.as_slice(), [ReplacementOp::Skip]) {
                 return Ok(Some(vec![]));
@@ -1766,9 +1933,10 @@ impl World {
         use fineprint_base::ids::EffectId;
         let mut ids = Vec::new();
         let mut next = u64::MAX;
+        let mut turned: Vec<Rule> = vec![];
         for kind in [EventKind::LifeGained, EventKind::LifeLost] {
             let gained = kind == EventKind::LifeGained;
-            let players = batch
+            let mut players = batch
                 .events()
                 .iter()
                 .filter_map(|e| match e.event() {
@@ -1780,10 +1948,24 @@ impl World {
                     _ => None,
                 })
                 .collect::<BTreeSet<_>>();
+            // CR 616.1. A gain that became a loss is changed like any other loss.
+            if !gained && !turned.is_empty() {
+                players.extend(batch.events().iter().filter_map(|e| match e.event() {
+                    GameEvent::LifeChange { player, delta }
+                        if *delta > 0 && turned.iter().any(|r| r.matches_player(self, *player)) =>
+                    {
+                        Some(*player)
+                    }
+                    _ => None,
+                }));
+            }
             if players.is_empty() {
                 continue;
             }
             for (rule, change) in self.life_adjustments(kind) {
+                if gained && change == crate::replacement::AmountOp::Mul(-1) {
+                    turned.push(rule.clone());
+                }
                 for &player in &players {
                     if !rule.matches_player(self, player) {
                         continue;
@@ -1845,7 +2027,11 @@ impl World {
                 .map(|(key, value)| (key.as_str(), value))
             {
                 Some(("add", Field::Int(n))) => AmountOp::Add(*n),
-                Some(("multiply", Field::Int(n))) if *n >= 0 => AmountOp::Mul(*n),
+                Some(("multiply", Field::Int(n)))
+                    if *n >= 0 || (*n == -1 && kind == EventKind::LifeGained) =>
+                {
+                    AmountOp::Mul(*n)
+                }
                 Some(("amount", Field::Int(n))) if *n >= 0 => AmountOp::Set(*n),
                 _ => continue,
             };
@@ -1963,7 +2149,7 @@ impl World {
         batch: EventBatch,
         entries: &mut Vec<(CardId, Entry)>,
         refused: &mut BTreeMap<ObjectId, ZoneKind>,
-        shuffles: &mut Vec<PlayerId>,
+        shuffles: &mut Vec<AfterMove>,
     ) -> Result<EventBatch, Interrupt> {
         // Prevent this attribution from leaking to payments or moves
         // made by replacements during this batch.

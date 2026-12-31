@@ -226,8 +226,13 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             if !matches!(a.matcher.affected, EventSubject::Object(_)) {
                 Some("a player")
             } else {
+                let extra = ops.len() > 1
+                    && ops
+                        .iter()
+                        .any(|op| matches!(op, ReplacementOp::Instead { .. }));
                 let runs = matches!(ops, [ReplacementOp::Instead { .. }])
-                    || matches!(field(a, "to"), Some(Field::Zone(_)));
+                    || matches!(field(a, "to"), Some(Field::Zone(to))
+                        if !extra || (super::moved_and_more(a).is_some() && *to != Zone::Battlefield));
                 (!runs).then_some("this change")
             }
         }
@@ -281,7 +286,22 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             } else if !filters.is_empty() {
                 Some("a filter")
             } else {
-                (!amount(only_change(a))).then_some("this change")
+                // "Lose that much life instead" (World::life_adjustments).
+                let turned = event == EventKind::LifeGained
+                    && matches!(only_change(a), Some(("multiply", Field::Int(-1))));
+                (!turned && !amount(only_change(a))).then_some("this change")
+            }
+        }
+        // World::loss_followup (CR 614.1a, 614.6).
+        EventKind::PlayerLost => {
+            if !of_players(a) {
+                Some("this subject")
+            } else if a.optional == Some(true) {
+                Some("an optional change")
+            } else if !filters.is_empty() {
+                Some("a filter")
+            } else {
+                (!matches!(ops, [ReplacementOp::Instead { .. }])).then_some("this change")
             }
         }
         // World::replace_counters (CR 122.6, 616.1).

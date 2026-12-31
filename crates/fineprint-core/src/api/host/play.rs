@@ -780,6 +780,12 @@ impl Play {
                 }
                 g.source.encode_canonical(out);
                 g.granted_by.encode_canonical(out);
+                if let Some((group, left)) = g.limit {
+                    // Only for a permission with a limit, as above.
+                    out.extend_from_slice(b"limit");
+                    group.encode_canonical(out);
+                    left.encode_canonical(out);
+                }
                 encode_expiry(expiry, out);
             }
         }
@@ -2336,7 +2342,9 @@ impl World {
         self.play.costs = self.play.rules.cost_stages(p);
         match action {
             ChoiceResponse::PlayLand { object, face_index } => {
+                let spent = self.spent_grant(p, *object, None);
                 self.play_land(choices, p, *object, *face_index)?;
+                self.spend_grant(p, spent);
             }
             ChoiceResponse::InitiateCast {
                 object,
@@ -2646,12 +2654,19 @@ impl World {
             .chain(top)
             .filter_map(|id| {
                 let record = self.zones.object(id)?;
-                if record.owner != p || record.face_down {
+                if record.face_down {
                     return None;
                 }
+                let foreign = record.owner != p;
                 let zone = super::environment::zone(record.zone.kind());
                 crate::actions::scoped_permission(rules, p, kind, action, zone, id, |e| {
-                    if !crate::actions::reaches(e, zone) {
+                    // CR 601.3. Among the cards of other players, only those in exile that the
+                    // permission describes.
+                    if !crate::actions::reaches(e, zone)
+                        || foreign
+                            && (zone != Zone::Exile
+                                || !e.modification.params.contains_key("objects"))
+                    {
                         return false;
                     }
                     // The generator rechecks the chosen face and mode.
@@ -2731,6 +2746,15 @@ impl World {
                 };
                 if rule.kind != RuleKind::Prohibition {
                     return true;
+                }
+                // CR 601.3. "But not from anywhere else". The spell itself is on the stack already.
+                if let Some(raw) = rule.params.get("castOnlyFrom")
+                    && let Some(record) = self.zones.object(source)
+                    && record.zone != ZoneId::Stack
+                    && raw.as_str().and_then(Zone::from_wire)
+                        != Some(super::environment::zone(record.zone.kind()))
+                {
+                    return false;
                 }
                 let Some(window) = rule.params.get("castOnly") else {
                     return true;
@@ -2992,6 +3016,12 @@ impl World {
         } else {
             self.limited_cast_route(req, ctx)?
         };
+        let spent_grant = match &req.kind {
+            CastKind::Spell { .. } if !during_resolution => {
+                self.spent_grant(req.caster, req.object, Some(req))
+            }
+            _ => None,
+        };
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
@@ -3241,6 +3271,7 @@ impl World {
             if let Some((key, _)) = &limited {
                 self.play.used_turn.insert(key.clone(), 1);
             }
+            self.spend_grant(req.caster, spent_grant);
             if exile || limited.is_some_and(|(_, redirect)| redirect) {
                 self.play.stack_grave_exile.insert(stack_object);
             }
@@ -3260,6 +3291,27 @@ impl World {
         }
         Ok(())
     }
+}
+
+/// REQ-ING-008. What keeps `castOnlyFrom`, the only zone that a spell can be cast from, from being
+/// read: it belongs to a prohibition of casting the object itself.
+pub(super) fn cast_zone_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let zone = rule.params.get("castOnlyFrom")?;
+    let known = matches!(
+        zone.as_str(),
+        Some("HAND" | "GRAVEYARD" | "EXILE" | "COMMAND" | "LIBRARY")
+    );
+    let own = rule.kind == RuleKind::Prohibition
+        && rule.params.get("action").is_some_and(|v| v == "CAST")
+        && rule.params.get("objects") == Some(&serde_json::json!({"ref":"SELF"}))
+        && rule.params.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                "action" | "objects" | "castOnlyFrom" | "castOnly" | "castCondition"
+            )
+        });
+    (!known || !own)
+        .then(|| "castOnlyFrom needs a zone, in a PROHIBITION of CAST for SELF".to_owned())
 }
 
 /// The permission source and ability, plus its exile-on-graveyard rider.
@@ -3330,6 +3382,52 @@ impl World {
                     | "PLAY_FREE_DURING_NEXT_TURN"
             )
         )
+    }
+
+    /// CR 601.3. The limited permission that `p` uses to play the land `object`, or to cast it as
+    /// `cast` says: the oldest one, and none if something else allows the same play.
+    fn spent_grant(
+        &self,
+        p: PlayerId,
+        object: ObjectId,
+        cast: Option<&CastRequest>,
+    ) -> Option<u64> {
+        let (group, _) = self.play.hooks.grants.iter().find_map(|(g, expiry)| {
+            let covers = match cast {
+                Some(req) => self.grant_supports_mode(req, g, expiry),
+                None => {
+                    g.who == p && g.object == object && self.may_use_play_grant(g, expiry, true)
+                }
+            };
+            g.limit.filter(|_| covers)
+        })?;
+        let mut other = self.clone();
+        other.play.hooks.grants.retain(|(g, _)| g.limit.is_none());
+        let free = match cast.map(|req| &req.kind) {
+            Some(CastKind::Spell {
+                face_index,
+                cast_mode,
+            }) => other.cast_candidates(p).iter().any(|c| {
+                c.object == object && c.face_index == *face_index && c.cast_mode == *cast_mode
+            }),
+            _ => other.land_candidates(p).iter().any(|c| c.object == object),
+        };
+        (!free).then_some(group)
+    }
+
+    /// Takes one play of `p` from the limited permission `group`, which ends with the last one.
+    fn spend_grant(&mut self, p: PlayerId, group: Option<u64>) {
+        let Some(group) = group else { return };
+        self.play
+            .hooks
+            .grants
+            .retain_mut(|(g, _)| match &mut g.limit {
+                Some((of, left)) if *of == group && g.who == p => {
+                    *left = left.saturating_sub(1);
+                    *left > 0
+                }
+                _ => true,
+            });
     }
 
     // CR 601.3. Spending a permission is distinct from casting the
@@ -3875,6 +3973,7 @@ impl ActionHost for World {
                         if let Some(mode) = match mode.as_str() {
                             Some("WARP") => Some("WARP"),
                             Some("BLITZ") => Some("BLITZ"),
+                            Some("MUTATE") => Some("MUTATE"),
                             _ => None,
                         } && rules.iter().any(|r| {
                             r.kind == RuleKind::AltCostGrant

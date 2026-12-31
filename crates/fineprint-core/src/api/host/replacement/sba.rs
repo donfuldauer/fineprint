@@ -26,6 +26,8 @@ enum Step {
     SourceMoves,
     /// Captured before the permanent leaves, independent of control.
     Shuffle(PlayerId),
+    /// The second part of a replaced move.
+    AfterMove(Box<MoveFollowup>),
     /// Carried out after the batch.
     Do(Box<Instruction>),
 }
@@ -58,6 +60,14 @@ impl<'w> LiveRedirects<'w> {
             limits: vec![],
             broken: vec![],
         }
+    }
+
+    /// CR 614.6. Whether something else happens instead of `player` losing, which then follows.
+    pub(in crate::api::host) fn replace_loss(&mut self, player: PlayerId) -> bool {
+        let found = self.world.loss_followup(player);
+        let replaced = found.is_some();
+        self.followups.extend(found.flatten());
+        replaced
     }
 
     /// The abilities left out of the pass that `executed`: those that would have replaced the
@@ -140,6 +150,19 @@ impl PassReplacements for LiveRedirects<'_> {
                         rule: rule.clone(),
                         steps: vec![Step::Shuffle(card.owner)],
                     })
+                } else if moved_and_more(&rule.ability).is_some()
+                    && let Some(Field::Zone(to)) = rule.field("to")
+                    && let Some(to) = crate::effects::zone_kind(*to)
+                {
+                    let done = MoveFollowup {
+                        rule: rule.clone(),
+                        object,
+                        to,
+                    };
+                    Some(Followup {
+                        rule: rule.clone(),
+                        steps: vec![Step::AfterMove(Box::new(done))],
+                    })
                 } else {
                     followup.clone()
                 };
@@ -202,6 +225,10 @@ impl PassReplacements for LiveRedirects<'_> {
         !report.applications.is_empty()
     }
 
+    fn loss_replaced(&mut self, player: PlayerId) -> bool {
+        self.replace_loss(player)
+    }
+
     fn left_out(&mut self, limits: &[crate::choice::WorkLimit]) {
         self.limits.extend_from_slice(limits);
     }
@@ -237,6 +264,38 @@ impl Rule {
 }
 
 impl World {
+    /// CR 614.1a, 614.6. What happens instead of `player` losing the game: `None` if nothing
+    /// replaces the loss, `Some(None)` if the replacement of a teammate's loss stands for both.
+    /// Of several abilities the first applies.
+    pub(in crate::api::host) fn loss_followup(&self, player: PlayerId) -> Option<Option<Followup>> {
+        let rules = self.rules_for(EventKind::PlayerLost);
+        let find = |seat: PlayerId| {
+            rules.iter().find_map(|r| {
+                let [ReplacementOp::Instead { instructions }] = r.ability.replace_with.as_slice()
+                else {
+                    return None;
+                };
+                (r.matches_player(self, seat)
+                    && self.rule_condition_holds(r)
+                    && instructions
+                        .iter()
+                        .all(super::super::instructions::supported))
+                .then(|| Followup {
+                    rule: r.clone(),
+                    steps: instructions
+                        .iter()
+                        .map(|i| Step::Do(Box::new(i.clone())))
+                        .collect(),
+                })
+            })
+        };
+        if let Some(own) = find(player) {
+            return Some(Some(own));
+        }
+        let mate = crate::format::paired::partner(&self.game, player)?;
+        find(mate).map(|_| None)
+    }
+
     /// Splits an "instead" body into the moves that join the batch (CR 614.6, 704.3), read from
     /// the state before it, and the rest. A move joins if nothing before it waits, or if it moves
     /// the source itself; one with a choice or onto the battlefield always waits.
@@ -341,6 +400,7 @@ impl World {
                 match step {
                     Step::SourceMoves => follows = true,
                     Step::Shuffle(owner) => self.shuffle_library(*owner)?,
+                    Step::AfterMove(done) => self.after_move(choices, done)?,
                     Step::Do(i) => self.instruction(choices, &ctx, i)?,
                 }
                 if follows

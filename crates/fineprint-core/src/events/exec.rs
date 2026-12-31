@@ -781,7 +781,16 @@ impl EventContext<'_> {
                     outcome = Outcome::DamageWithoutLifeLoss;
                     self.events.sum(amount, toxic).ok_or(EventError::Overflow)?
                 } else {
-                    let lost = self.provider.loss_from_damage(p, amount);
+                    let mut lost = self.provider.loss_from_damage(p, amount);
+                    // CR 120.3a. The losses of a batch add up, so each one starts from the life
+                    // that the earlier ones left.
+                    if let Some(life) = self.game.player(p).map(|seat| seat.life())
+                        && life >= 1
+                        && lost >= life
+                        && self.provider.damage_leaves_one(p)
+                    {
+                        lost = life - 1;
+                    }
                     if self.life_change(p, lost.saturating_neg())?.is_none() {
                         outcome = Outcome::DamageWithoutLifeLoss;
                     } else if lost != amount {

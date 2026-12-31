@@ -59,13 +59,31 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
             let effects = map.get("effects")?.clone();
             let effects: Vec<StaticEffect> = serde_json::from_value(effects).ok()?;
             let rule = effects.iter().find_map(|e| match e {
-                StaticEffect::Rule(rule) => super::damage_rules::damage_rule_fault(rule),
+                StaticEffect::Rule(rule) => super::damage_rules::damage_rule_fault(rule)
+                    .or_else(|| super::damage_rules::draw_rule_fault(rule))
+                    .or_else(|| super::replacement::dying_rule_fault(rule))
+                    .or_else(|| targeting_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
             });
             rule.or_else(|| unread_entry_grant(&effects, false))
         }
         _ => None,
     }
+}
+
+/// REQ-ING-008. Why play would never read the TARGETING_RULE `rule` with the permission it states.
+fn targeting_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    if rule.kind != RuleKind::TargetingRule {
+        return None;
+    }
+    let keyword = match rule.params.get("effect")?.as_str() {
+        Some("PROHIBIT") => return None,
+        Some("IGNORE_HEXPROOF") => "HEXPROOF",
+        Some("IGNORE_SHROUD") => "SHROUD",
+        _ => return Some("TARGETING_RULE has an effect that a match doesn't read".into()),
+    };
+    (rule.params.get("keyword").is_none_or(|k| k != keyword))
+        .then(|| format!("TARGETING_RULE: this effect needs the keyword {keyword}"))
 }
 
 /// The most modes that a spell or an ability can have. To announce one looks at every mode and, for
@@ -112,11 +130,22 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                 StaticEffect::Rule(rule) if rule.kind == RuleKind::DamageRule => {
                     Some("a static ability has no DAMAGE_RULE".into())
                 }
+                StaticEffect::Rule(rule)
+                    if rule.kind == RuleKind::DrawRule
+                        && ["ability", "uses"]
+                            .iter()
+                            .any(|k| rule.params.contains_key(*k))
+                        || super::replacement::is_dying_rule(rule) =>
+                {
+                    Some("a static ability has no rule that replaces an event".into())
+                }
                 StaticEffect::Rule(rule) => super::payments::library_price_fault(rule)
+                    .or_else(|| targeting_fault(rule))
                     .or_else(|| super::payments::land_output::output_law_fault(rule))
                     .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))
                     .or_else(|| super::entry_ban::entry_ban_fault(rule))
-                    .or_else(|| super::extra_turns::skipped_turn_fault(rule)),
+                    .or_else(|| super::extra_turns::skipped_turn_fault(rule))
+                    .or_else(|| super::play::cast_zone_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
             })
         }),

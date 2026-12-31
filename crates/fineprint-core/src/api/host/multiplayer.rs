@@ -118,6 +118,7 @@ impl World {
     /// before observing any departures or determining the surviving team.
     pub(super) fn result_effect(
         &mut self,
+        choices: &mut ChoiceContext<'_>,
         win: bool,
         mut players: Vec<PlayerId>,
     ) -> Result<(), Interrupt> {
@@ -169,8 +170,16 @@ impl World {
                 lost.extend(mate);
             }
         }
+        // CR 614.6. Something else happens instead, after the losses that aren't replaced.
+        let mut instead = Vec::new();
+        lost.retain(|&p| {
+            let found = self.loss_followup(p);
+            let replaced = found.is_some();
+            instead.extend(found.flatten());
+            !replaced
+        });
         if lost.is_empty() {
-            return Ok(());
+            return self.finish_instead(choices, instead);
         }
         for &player in &lost {
             if let Some(mut seat) = self.game.player_mut(player) {
@@ -187,6 +196,7 @@ impl World {
         self.check_result_after_losses(GameOverReason::Effect);
         if self.game_over.is_none() {
             self.return_exiled_unprompted()?;
+            self.finish_instead(choices, instead)?;
         }
         Ok(())
     }
@@ -598,6 +608,7 @@ mod tests {
             let card = exile_until(&mut w, jail);
             let hook = ExpiryHook::SourceLeavesBattlefield(jail);
             let grant = |object| PlayPermission {
+                limit: None,
                 object,
                 who: P2,
                 source: Some(jail),

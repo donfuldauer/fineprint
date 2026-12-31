@@ -272,7 +272,7 @@ impl World {
     /// `ctx` is applied: those inside filters ([`World::fix_references`]), and each parameter
     /// that is itself a reference, as `bound:<key>` and `boundPlayers:<key>`.
     pub(super) fn bind_rule_references(&self, ctx: &EvalContext, rule: &mut RuleModification) {
-        if self.fix_damage_rule(ctx, rule) {
+        if self.fix_damage_rule(ctx, rule) || self.fix_draw_rule(ctx, rule) {
             return;
         }
         self.fix_references(ctx, rule);

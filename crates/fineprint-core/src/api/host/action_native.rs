@@ -148,7 +148,7 @@ impl World {
                 if win && players.len() > 1 {
                     return Err(invalid());
                 }
-                self.result_effect(win, players)?;
+                self.result_effect(choices, win, players)?;
             }
             // CR 701.31a–c, 901.11. A direct instruction neither rolls nor pays for the die.
             "native.action.travel" if call.params.is_empty() => {
@@ -819,6 +819,32 @@ impl World {
                 .map(|p| crate::triggers::TriggerEvent::new(vec![kind]).with_player(p))
                 .collect::<Vec<_>>();
             return self.detect_events(&events);
+        }
+        // CR 607.2a. The cards that the search exiles are linked to its source.
+        if let Instruction::SearchLibrary {
+            link_id: Some(link),
+            ..
+        } = i
+        {
+            let before = self.zones.contents(ZoneId::Exile);
+            effects::execute_zone_instruction(self, choices, ctx, i)?;
+            let mut moved = self.zones.contents(ZoneId::Exile);
+            moved.retain(|id| !before.contains(id));
+            if moved.is_empty() {
+                return Ok(());
+            }
+            effects::FlowHost::remember(
+                self,
+                ctx.source,
+                link,
+                MemoryStore::Linked,
+                effects::Remembered::Objects(moved),
+            )
+            .map_err(Interrupt::Error)?;
+            if let Some(source) = ctx.source.filter(|id| self.permanents.get(*id).is_some()) {
+                self.refresh_statics(&[source])?;
+            }
+            return Ok(());
         }
         let (key, old, to) = match i {
             Instruction::Move {

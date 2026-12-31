@@ -1427,6 +1427,7 @@ fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectAttr) -> i64
         ObjectAttr::Defense => view.defense.unwrap_or(0),
         ObjectAttr::ManaValue => view.mana_value,
         ObjectAttr::BlockerCount => env.blocker_count(view.id),
+        ObjectAttr::ZonePosition => i64::from(view.zone_position),
         ObjectAttr::ColorCount => i64::from(view.characteristics.colors.bits().count_ones()),
         ObjectAttr::Counters(kind) => view.counters.get(kind).copied().unwrap_or(0),
     }
