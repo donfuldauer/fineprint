@@ -467,8 +467,9 @@ fn req_dsl_006_event_kind_closed_set() {
         "INVESTIGATED",
         "EMPOWERED_ALLY",
         "LEARNED",
+        "CHANCE_DECIDED",
     ];
-    assert_eq!(EventKind::ALL.len(), 92);
+    assert_eq!(EventKind::ALL.len(), 93);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);
@@ -693,7 +694,10 @@ fn req_dsl_007_every_cost_node() {
         );
         assert!(serde_json::from_str::<CostAST>(&text).is_err());
     }
-    assert_eq!(CostAST::NAMES.len(), 29);
+    let shown: CostAST = accept(r#"{"cost":"REVEAL_CHOICE","store":"chosenPlayer"}"#);
+    assert_eq!(shown.name(), "REVEAL_CHOICE");
+    reject::<CostAST>(r#"{"cost":"REVEAL_CHOICE"}"#);
+    assert_eq!(CostAST::NAMES.len(), 30);
     reject::<CostAST>(r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"ref":"SELF"}}"#);
     reject::<CostAST>(r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"zones":["GRAVEYARD"]}}"#);
     reject::<CostAST>(r#"{"cost":"DETACH","object":{"ref":"EQUIPPED"}}"#);
