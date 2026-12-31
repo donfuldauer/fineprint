@@ -324,13 +324,13 @@ fn req_cast_001_shared_type_is_remembered() {
 #[test]
 fn req_cast_001_shared_type_is_read() {
     let abilities = json!([{"kind":"STATIC","abilityId":"test.cost","functionsIn":["STACK"],
-        "effects":[{"type":"RULE","kind":"ADDITIONAL_COST_REQUIRE","keyword":"ADDITIONAL.test",
+        "effects":[{"type":"RULE","kind":"ADDITIONAL_COST_REQUIRE","keyword":"ADDITIONAL.test.cost",
             "optional":true,"cost":[{"cost":"BEHOLD","exile":false,"count":{"LITERAL":2},
                 "selector":{"zones":["HAND","BATTLEFIELD"],"pred":"IS_CREATURE"},
                 "group":"SHARED_CREATURE_TYPE"}]}]},
         {"kind":"SPELL","abilityId":"test.spell","effect":[{"op":"IF","cond":{"op":"AND",
             "conditions":[{"pred":"COMPARE","cmp":"GE","rhs":{"LITERAL":1},
-                "lhs":{"MEMORY":"costPaid.ADDITIONAL.test"}},
+                "lhs":{"MEMORY":"costPaid.ADDITIONAL.test.cost"}},
                 {"pred":"COMPARE","cmp":"GE","rhs":{"LITERAL":1},"lhs":{"COUNT":{
                     "zones":["BATTLEFIELD"],"pred":"HAS_SUBTYPE",
                     "value":{"textToken":"chosenType"}}}}]},
@@ -370,9 +370,10 @@ fn req_event_001_unpaid_entry_is_an_exile() {
 #[test]
 fn req_cast_001_nested_cast_with_an_additional_cost() {
     let cast = json!({"op":"CAST_FROM","objects":{"ref":"TARGET","slot":0},
-        "additionalCost":[{"cost":"PAY_MANA","mana":"{R}{R}"}]});
+        "additionalCost":[{"cost":"PAY_MANA","mana":"{2}"}]});
     round_trip(&cast);
-    let mut whole = spell(json!([{"op":"FOLLOW_MOVE","bind":"$new","body":[cast]}]));
+    let mut whole = spell(json!([{"op":"FOLLOW_MOVE","bind":"$new",
+        "body":[cast, gain(json!({"LITERAL":1}))]}]));
     whole[0]["targets"] = a_target(json!({"zones":["GRAVEYARD"],"op":"AND","conditions":[
         {"pred":"HAS_CARD_TYPE","value":{"name":"Instant"}},
         {"pred":"OWNED_BY","player":me()}]}));
@@ -412,8 +413,9 @@ fn req_ing_008_shapes_are_accepted() {
         "effects":[{"type":"RULE","kind":"PROHIBITION","action":"CAST",
             "players":{"players":"ALL_PLAYERS"}}]}]);
     assert!(!refused("Creature", spent));
-    let warped = json!([{"kind":"STATIC","abilityId":"test.choose","functionsIn":["HAND","STACK"],
-        "effects":[{"type":"RULE","kind":"ADDITIONAL_COST_REQUIRE","objects":{"ref":"SELF"},
+    let warped = json!([{"kind":"STATIC","abilityId":"test.choose","functionsIn":["STACK"],
+        "effects":[{"type":"RULE","kind":"ADDITIONAL_COST_REQUIRE",
+            "keyword":"ADDITIONAL.test.choose","optional":false,
             "cost":[{"cost":"BEHOLD","exile":false,"selector":{"zones":["BATTLEFIELD","EXILE"],
                 "op":"OR","conditions":[{"op":"AND","conditions":[{"pred":"IS_CREATURE"},
                     {"pred":"CONTROLLED_BY","player":me()}]},
@@ -423,7 +425,7 @@ fn req_ing_008_shapes_are_accepted() {
             gain(json!({"MEMORY":"cost.object.beheld.power"}))]}]);
     assert!(!refused("Instant", warped));
     let all = does(
-        json!([{"cost":"TAP_SOURCE"},{"cost":"SACRIFICE","selector":{"ref":"SELF"}}]),
+        json!([{"cost":"TAP_SOURCE"},{"cost":"SACRIFICE","count":{"LITERAL":1},"selector":{"ref":"SELF"}}]),
         json!([{"op":"MOVE","objects":{"ref":"BOUND","var":"$costSacrificedAll"},"toZone":"EXILE"}]),
     );
     assert!(!refused("Artifact", all));

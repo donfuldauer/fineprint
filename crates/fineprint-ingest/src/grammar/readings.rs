@@ -174,7 +174,8 @@ fn span(line: &TokenizedAbility) -> Option<(u32, u32)> {
     ))
 }
 
-/// Replaces a leading `@` of ability ids by the id of the line.
+/// Replaces a leading `@` of ability ids by the id of the line, also in the name of an additional
+/// cost, which names its own ability (CR 601.2b).
 fn name_ids(node: &mut Value, id: &str) {
     match node {
         Value::Object(map) => {
@@ -183,6 +184,11 @@ fn name_ids(node: &mut Value, id: &str) {
                     && key == "abilityId"
                 {
                     *value = json!(format!("{id}{rest}"));
+                } else if let Some(rest) =
+                    value.as_str().and_then(|s| s.strip_prefix("ADDITIONAL.@"))
+                    && key == "keyword"
+                {
+                    *value = json!(format!("ADDITIONAL.{id}{rest}"));
                 } else {
                     name_ids(value, id);
                 }

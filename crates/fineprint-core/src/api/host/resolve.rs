@@ -93,9 +93,9 @@ fn needs_subtype(selector: &fineprint_dsl::expr::ObjectSelectorAST, word: &str) 
         match p {
             PredicateAST::And(all) => all.iter().any(|p| needs(p, word)),
             PredicateAST::Or(all) => !all.is_empty() && all.iter().all(|p| needs(p, word)),
-            PredicateAST::HasSubtype { .. } => {
-                serde_json::to_value(p).is_ok_and(|v| v["value"] == word)
-            }
+            PredicateAST::HasSubtype {
+                value: fineprint_dsl::expr::WordRef::Name(name),
+            } => name == word,
             _ => false,
         }
     }
