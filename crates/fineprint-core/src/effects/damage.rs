@@ -812,10 +812,15 @@ fn prevent<H: EffectHost>(
         live_groups,
         include_controller,
         gain_prevented_life,
+        divided,
     } = instruction
     else {
         return Err(broken("not prevention"));
     };
+    if *divided == Some(true) {
+        // CR 601.2d. The host hands on one share for each target.
+        return Err(broken("a divided prevention without announced shares"));
+    }
     let combat_only = *combat_only == Some(true);
     let next = *next_time == Some(true);
     let chosen = *choose_source == Some(true);

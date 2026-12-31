@@ -811,6 +811,7 @@ impl World {
                 }
                 ("combat", FilterValue::Bool(b)) => m.combat = Some(*b),
                 ("amountBelow", FilterValue::Int(n)) => m.amount_below = Some(*n),
+                ("amountAtLeast", FilterValue::Int(n)) => m.amount_at_least = Some(*n),
                 ("kind", FilterValue::Name(k)) => m.counter_kind = Some(k.clone()),
                 _ => return Err(reject("unavailable replacement filter")),
             }

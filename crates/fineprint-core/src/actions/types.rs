@@ -235,6 +235,11 @@ pub trait ActionHost {
     fn activation_has_tap(&self, _candidate: &AbilityCandidate) -> bool {
         false
     }
+    /// Whether an ability is of the optional `"activationKeyword"` that a prohibition names. A host
+    /// that can't tell applies only entries without one (R12).
+    fn activation_is_of_kind(&self, entry: &RuleEntry, _object: ObjectId, _ability: &str) -> bool {
+        !entry.modification.params.contains_key("activationKeyword")
+    }
     /// Whether the optional `"objects"` selector of a cast or play permission admits playing
     /// `object` with this face: as a spell cast in `cast_mode`, or as a land when that is `None`
     /// (CR 601.3b). A host without characteristics cannot judge a selector and admits only

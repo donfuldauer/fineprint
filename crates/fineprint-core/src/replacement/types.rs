@@ -195,11 +195,13 @@ pub struct EventMatcher {
     /// The `Damage`/`AddCounters`/`RemoveCounters` amount, or the `LifeChange` magnitude, is
     /// below this.
     pub amount_below: Option<i64>,
+    /// The amount that `amount_below` reads is this much or more.
+    pub amount_at_least: Option<i64>,
     /// That object currently has at least one counter of that kind (counter-backed effects).
     pub requires_counter: Option<(ObjectId, String)>,
 }
 
-crate::rename::rename_ids!(EventMatcher { affected_object, requires_counter } keep { kind, affected_player, from, to, cause, combat, counter_kind, amount_below });
+crate::rename::rename_ids!(EventMatcher { affected_object, requires_counter } keep { kind, affected_player, from, to, cause, combat, counter_kind, amount_below, amount_at_least });
 
 impl EventMatcher {
     /// A matcher for every event of `kind`.
@@ -236,6 +238,11 @@ impl CanonicalEncode for EventMatcher {
         self.counter_kind.encode_canonical(out);
         self.amount_below.encode_canonical(out);
         self.requires_counter.encode_canonical(out);
+        // Written only where it is used, after a tag that no later field starts with.
+        if let Some(n) = self.amount_at_least {
+            put_variant(out, 0xfe);
+            n.encode_canonical(out);
+        }
     }
 }
 

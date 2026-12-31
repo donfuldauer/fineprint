@@ -459,6 +459,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             live_groups: opt_bool(o, "liveGroups")?,
             include_controller: opt_bool(o, "includeController")?,
             gain_prevented_life: opt_bool(o, "gainPreventedLife")?,
+            divided: opt_bool(o, "divided")?,
         },
         "DESTROY" => I::Destroy {
             objects: req(o, "objects")?,
@@ -517,7 +518,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "REMOVE_COUNTERS" => I::RemoveCounters {
             objects: req(o, "objects")?,
-            kind: string(o, "kind")?,
+            kind: crate::expr::counter_kind(o.req("kind")?)?,
             count: req(o, "count")?,
         },
         "REMOVE_SELECTED_COUNTERS" => I::RemoveSelectedCounters {
@@ -550,7 +551,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "MOVE_COUNTERS" => I::MoveCounters {
             from: req(o, "from")?,
             to: req(o, "to")?,
-            kind: string(o, "kind")?,
+            kind: crate::expr::counter_kind(o.req("kind")?)?,
             count: req(o, "count")?,
         },
         "PROLIFERATE" => I::Proliferate {

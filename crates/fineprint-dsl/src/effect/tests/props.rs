@@ -427,6 +427,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             live_groups: flag(rng),
             include_controller: flag(rng),
             gain_prevented_life: flag(rng),
+            divided: None,
         },
         18 => I::Destroy {
             objects: sel(rng),

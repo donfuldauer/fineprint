@@ -104,6 +104,15 @@ fn division(i: &Instruction) -> Option<(u32, &fineprint_dsl::expr::ValueExpressi
             count: amount,
             divided: Some(true),
             ..
+        }
+        | Instruction::Prevent {
+            recipients:
+                Some(fineprint_dsl::ability::EventSubject::Object(ObjectSelectorAST::Ref(
+                    ReferenceAST::Target { slot },
+                ))),
+            amount: Some(amount),
+            divided: Some(true),
+            ..
         } => Some((*slot, amount)),
         _ => None,
     }
@@ -2340,7 +2349,8 @@ impl World {
                     ability.is_some_and(|a| {
                         a.cost.contains(&fineprint_dsl::ability::CostAST::TapSource)
                     })
-                }) && self.prohibition_covers(e, req.caster, req.object, None)
+                }) && self.activation_is_of_kind(e, req.object, ability_id)
+                    && self.prohibition_covers(e, req.caster, req.object, None)
             }
         }
     }
@@ -2590,6 +2600,32 @@ impl World {
                 }
                 Instruction::PutCounters { kind, .. } => {
                     crate::effects::announced_counters(self, choices, kind, legal)
+                }
+                Instruction::Prevent { .. } => {
+                    // CR 615.7. A shield of its own for the share of each target.
+                    for (target, n) in legal {
+                        let mut share = e.instructions[index].clone();
+                        if let Instruction::Prevent {
+                            amount, divided, ..
+                        } = &mut share
+                        {
+                            *amount = Some(fineprint_dsl::expr::ValueExpressionAST::Literal(
+                                i64::try_from(n).unwrap_or(i64::MAX),
+                            ));
+                            *divided = None;
+                        }
+                        let mut one = ctx.clone();
+                        one.targets.clear();
+                        one.add_target(
+                            slot as usize,
+                            match target {
+                                ChoiceTarget::Player(p) => Referent::Player(p),
+                                ChoiceTarget::Object(o) => Referent::Object(o),
+                            },
+                        );
+                        self.instruction(choices, &one, &share)?;
+                    }
+                    Ok(())
                 }
                 _ => Err(broken("invalid division instruction")),
             };

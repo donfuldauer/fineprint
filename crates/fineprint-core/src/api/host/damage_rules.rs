@@ -304,6 +304,23 @@ pub(super) fn draw_rule_fault(rule: &RuleModification) -> Option<String> {
     {
         return Some("DRAW_RULE: this change isn't supported".into());
     }
+    use fineprint_dsl::ability::EventSubject;
+    use fineprint_dsl::expr::ObjectSelectorAST;
+    // `World::draw_rules` reads these, and what `World::fix_draw_rule` makes a link.
+    if !matches!(
+        a.matcher.affected,
+        EventSubject::Players(_)
+            | EventSubject::Object(ObjectSelectorAST::Ref(
+                ReferenceAST::Controller
+                    | ReferenceAST::EachOpponent
+                    | ReferenceAST::ThatPlayer
+                    | ReferenceAST::Target { .. }
+                    | ReferenceAST::Bound { .. }
+                    | ReferenceAST::Remembered { .. }
+            ))
+    ) {
+        return Some("DRAW_RULE: this subject isn't supported".into());
+    }
     (rule.params.keys().any(|k| k != ABILITY && k != USES)
         || rule.params.get(USES).is_some_and(|n| *n != 1))
     .then(|| "DRAW_RULE has a limit that a match doesn't read".into())

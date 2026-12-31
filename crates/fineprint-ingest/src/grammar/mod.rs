@@ -250,6 +250,7 @@ impl ParsedAbility {
                     | "native.permanent.become_copy"
                     | "native.permanent.flip"
                     | "native.turn.end_combat"
+                    | "native.combat.reselect_attack"
                     | "native.turn.control_player"
                     | "native.outside.cast"
                     | "native.outside.permit"

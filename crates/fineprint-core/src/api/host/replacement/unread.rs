@@ -6,7 +6,7 @@
 //! REQ-EVENT-001). Each event has its own reader, and a reader passes over a shape that it doesn't
 //! know. [`unread`] tells registration about those shapes. It follows the readers one by one, so a
 //! change of what one of them takes belongs here too.
-use super::{Field, prevention_counter, valid_extra_tokens};
+use super::{ENTRY_TALLIES, Field, face_up_change, prevention_counter, valid_extra_tokens};
 use fineprint_base::ids::PlayerId;
 use fineprint_dsl::ability::{
     EventKind, EventSubject, ReplacementAbilityAST, ReplacementOp, StaticEffect,
@@ -104,6 +104,10 @@ fn unknown_filter<'a>(
             }
             "resolving" => matches!(v, Field::Bool(_) | Field::Any),
             "opposingDiscard" => own && matches!(v, Field::Bool(true)),
+            "discardCause" => {
+                matches!(v, Field::Name(by) if matches!(by.as_str(), "EFFECT" | "OPPONENT"))
+                    && matches!(filters.get("from"), Some(Field::Zone(Zone::Hand)))
+            }
             "damagedBySourceThisTurn" => damaged(v),
             _ => false,
         },
@@ -188,7 +192,7 @@ fn damage(a: &ReplacementAbilityAST, filters: &BTreeMap<String, Field>) -> Optio
             ("leaveHalf", Field::Name(rounded)) => {
                 matches!(rounded.as_str(), "UP" | "DOWN") && prevents == Some(false)
             }
-            ("amountBelow", Field::Int(1..)) => true,
+            ("amountBelow" | "amountAtLeast", Field::Int(1..)) => true,
             ("sourceZone", Field::Zone(Zone::Stack | Zone::Battlefield)) => {
                 matches!(filters.get("source"), Some(Field::Predicate(_)))
             }
@@ -209,6 +213,17 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
     let event = a.matcher.event;
     let ops = a.replace_with.as_slice();
     let what = match event {
+        // World::explore_instead (CR 614.6, 701.44a).
+        EventKind::Explore => match ops {
+            [ReplacementOp::Instead { .. }] => {
+                if matches!(a.matcher.affected, EventSubject::Object(_)) {
+                    (!filters.is_empty()).then_some("a filter")
+                } else {
+                    Some("a player")
+                }
+            }
+            _ => Some("this change"),
+        },
         // World::destruction_effects (CR 701.8b, 614.6).
         EventKind::Destroyed => match ops {
             [ReplacementOp::Instead { instructions }] if saves(instructions) => {
@@ -320,23 +335,37 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
                     if set.contains_key("counterValue")
                         != matches!(set.get("counterMultiplier"), Some(Field::Name(n)) if n == "VALUE"))
             });
+            let own = matches!(
+                a.matcher.affected,
+                EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+            );
+            // A tally is only there once instructions have run.
+            let mut acted = false;
+            let mut untallied = false;
+            for op in ops {
+                acted |= matches!(op, ReplacementOp::Instead { .. });
+                untallied |= !acted
+                    && matches!(op, ReplacementOp::ModifyEvent { set }
+                        if matches!(set.get("counterMultiplier"), Some(Field::Name(n))
+                            if ENTRY_TALLIES.contains(&n.as_str())));
+            }
             if !matches!(a.matcher.affected, EventSubject::Object(_)) {
                 Some("a player")
+            } else if untallied {
+                Some("a tally without instructions before it")
             } else if unvalued {
                 Some("`counterValue` without the multiplier VALUE")
             } else {
                 ops.iter()
                     .any(|op| {
-                        matches!(
-                            op,
-                            ReplacementOp::Skip
-                                | ReplacementOp::Instead { .. }
-                                | ReplacementOp::Prevent { .. }
-                        )
+                        matches!(op, ReplacementOp::Skip | ReplacementOp::Prevent { .. })
+                            || (!own && matches!(op, ReplacementOp::Instead { .. }))
                     })
                     .then_some("this change")
             }
         }
+        // World::face_up_counters (CR 614.1e).
+        EventKind::TurnedFaceUp => face_up_change(a).is_none().then_some("this change"),
         EventKind::DamageDealt => damage(a, filters),
         _ => Some("this event"),
     };
