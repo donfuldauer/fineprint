@@ -469,6 +469,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::Blocked
         | PredicateAST::Unblocked
         | PredicateAST::EnteredThisTurn
+        | PredicateAST::PutIntoZoneThisTurn { .. }
         | PredicateAST::WasCast
         | PredicateAST::HasDesignation { .. }
         | PredicateAST::SameAs {
@@ -505,6 +506,8 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::AttackingPlayer { .. }
         | PredicateAST::AttackingLuminary { .. }
         | PredicateAST::DamageThisTurn { .. }
+        | PredicateAST::BlockPairThisTurn { .. }
+        | PredicateAST::CastFromZone { .. }
         | PredicateAST::ZonePosition { .. }
         | PredicateAST::Shares { .. }
         | PredicateAST::Controls { .. }

@@ -465,6 +465,9 @@ fn own_trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Tr
             if let Some(controller) = source_controller {
                 damage = damage.with_field("damageController", EventField::Player(*controller));
             }
+            if let Outcome::ExcessDamage { excess } = executed.outcome {
+                damage = damage.with_int("excess", excess);
+            }
             out.push(damage);
             // CR 120.3a, CR 120.4b/c: damage dealt to a player is then processed into that
             // much life loss, a second event. CR 120.8: 0 damage is no damage. CR 120.3b,

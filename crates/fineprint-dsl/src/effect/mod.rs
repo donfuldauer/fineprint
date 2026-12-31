@@ -523,7 +523,7 @@ pub enum Instruction {
     },
 
     // --- Damage and life ---
-    /// `DEAL_DAMAGE{source, recipients, amount, divided?, choice?}`.
+    /// `DEAL_DAMAGE{source, recipients, amount, divided?, excessTo?, choice?}`.
     DealDamage {
         /// The damage source.
         source: ObjectSelectorAST,
@@ -535,6 +535,9 @@ pub enum Instruction {
         unpreventable: Option<bool>,
         /// Divided as the controller chooses.
         divided: Option<bool>,
+        /// Who is dealt the excess damage instead of the permanent (JSON member `excessTo`). Only
+        /// for damage that is not divided.
+        excess_to: Option<EventSubject>,
         /// The decision.
         choice: Option<ChoiceSpec>,
     },

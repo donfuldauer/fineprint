@@ -269,6 +269,16 @@ pub trait InterpEnv {
     fn object(&self, id: ObjectId) -> Option<ObjectView>;
     /// Last known information about an object, if it was captured (CR 608.2h, CR 113.7a).
     fn lki(&self, id: ObjectId) -> Option<ObjectView>;
+    /// An object that this turn's history names, as it last was before it left its zone. Only for
+    /// questions about past events (CR 608.2i), so a host without last known information can still
+    /// answer.
+    fn departed(&self, id: ObjectId) -> Option<ObjectView> {
+        self.lki(id)
+    }
+    /// Each attacker and creature that blocked it this turn, as they were then.
+    fn block_pairs_this_turn(&self) -> &[(ObjectView, ObjectView)] {
+        &[]
+    }
     /// A player's numeric property; `None` for an unknown player.
     fn player_stat(&self, player: PlayerId, stat: &PlayerStat) -> Option<i64>;
     /// A player's devotion to the given colors.
@@ -342,6 +352,11 @@ pub trait InterpEnv {
     /// The total life lost to the latest LOSE_LIFE instruction of the current resolution, after
     /// replacements ("life lost this way", CR 702.101a). Hosts that don't track it say 0.
     fn life_lost_this_way(&self) -> i64 {
+        0
+    }
+    /// The excess damage dealt since the effect being carried out began, to creatures only or to
+    /// any permanent. Hosts that don't track it say 0.
+    fn excess_damage_this_way(&self, _creatures: bool) -> i64 {
         0
     }
     /// What a number that can't be determined is: an X without a value, or the result of a

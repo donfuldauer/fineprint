@@ -39,6 +39,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub(crate) trait StaticFacts {
     fn sacrifices(&self) -> &[ObjectView];
     fn turn_events(&self) -> &crate::events::EventLog;
+    /// CR 608.2i. An object as it last was, only for questions about this turn's events.
+    fn departed(&self, id: ObjectId) -> Option<ObjectView>;
     fn command_casts(&self, player: PlayerId) -> i64;
     /// CR 903.4. The colors in the identity of the player's leaders, as a mask.
     fn leader_identity(&self, player: PlayerId) -> u8;
@@ -171,6 +173,7 @@ fn supported(p: &PredicateAST) -> bool {
         | P::Blocks {reference:ReferenceAST::SelfRef|ReferenceAST::Enchanted|ReferenceAST::Equipped}
         | P::BlockedBy {reference:ReferenceAST::SelfRef|ReferenceAST::Enchanted|ReferenceAST::Equipped}
         | P::EnteredThisTurn
+        | P::PutIntoZoneThisTurn { .. }
         | P::DamageThisTurn { .. }
         | P::HasKeyword { .. }
         | P::HasManaSymbol { .. }
@@ -634,6 +637,9 @@ impl InterpEnv for StaticEnv<'_> {
     // CR 604.7: a static ability never reads LKI.
     fn lki(&self, _: ObjectId) -> Option<ObjectView> {
         None
+    }
+    fn departed(&self, id: ObjectId) -> Option<ObjectView> {
+        self.board.starting.and_then(|facts| facts.departed(id))
     }
     fn permanents_sacrificed_this_turn(&self) -> &[ObjectView] {
         self.board.starting.map_or(&[], |facts| facts.sacrifices())
@@ -2034,6 +2040,18 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | HistoryQuery::PermanentsSacrificedThisTurn { .. }
                 | HistoryQuery::PermanentsEnteredThisTurn { .. }
                 | HistoryQuery::CardsDrawnThisTurn { .. }
+                // What left the battlefield is frozen, and no layer changes a card in a graveyard.
+                | HistoryQuery::ZoneChangesThisTurn {
+                    from: Some(Zone::Battlefield),
+                    ..
+                }
+                | HistoryQuery::ZoneChangesThisTurn {
+                    to: Some(Zone::Graveyard),
+                    ..
+                }
+                | HistoryQuery::ZoneChangesThisTurn {
+                    condition: None, ..
+                }
                 | HistoryQuery::SpellsCastThisTurn {
                     condition: None,
                     ..

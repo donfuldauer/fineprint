@@ -3664,6 +3664,7 @@ impl World {
                 recipients: EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Controller)),
                 amount: ValueExpressionAST::Literal(n),
                 divided: None,
+                excess_to: None,
                 choice: None,
             } => tap_only && *n > 0,
             // The source must still be on the battlefield when it receives

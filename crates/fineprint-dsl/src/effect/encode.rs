@@ -406,6 +406,11 @@ impl Instruction {
                 Ok(())
             }
             I::LibraryUntil { body, .. } => check_non_empty(body, "body"),
+            I::DealDamage {
+                divided: Some(true),
+                excess_to: Some(_),
+                ..
+            } => Err("excessTo needs damage that is not divided".into()),
             I::DealDamageGroup { body } => {
                 let forced = matches!(
                     body.first(),
@@ -431,6 +436,7 @@ impl Instruction {
                             part,
                             I::DealDamage {
                                 divided: None | Some(false),
+                                excess_to: None,
                                 choice: None,
                                 ..
                             }
@@ -986,6 +992,7 @@ impl Instruction {
                 amount,
                 unpreventable,
                 divided,
+                excess_to,
                 choice,
             } => {
                 m.serialize_entry("source", source)?;
@@ -993,6 +1000,7 @@ impl Instruction {
                 m.serialize_entry("amount", amount)?;
                 put_opt(m, "unpreventable", unpreventable.as_ref())?;
                 put_opt(m, "divided", divided.as_ref())?;
+                put_opt(m, "excessTo", excess_to.as_ref())?;
                 put_opt(m, "choice", choice.as_ref())
             }
             I::CreateEmblem { player, abilities } => {

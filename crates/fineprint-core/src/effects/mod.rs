@@ -195,6 +195,11 @@ pub trait EffectHost: InterpEnv {
     /// Notes how much life the running LOSE_LIFE instruction made players lose, for
     /// [`InterpEnv::life_lost_this_way`].
     fn record_life_lost(&mut self, _amount: i64) {}
+    /// How much of `amount` damage from `source` to the permanent `target` would be excess damage.
+    /// `None` for a host that can't tell.
+    fn excess_of(&self, _source: ObjectId, _target: ObjectId, _amount: i64) -> Option<i64> {
+        None
+    }
     /// CR 101.2, 701.23. Whether the player can't search libraries.
     fn cant_search(&self, _player: PlayerId) -> bool {
         false

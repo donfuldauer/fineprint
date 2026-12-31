@@ -131,6 +131,13 @@ impl Fixing<'_> {
             | PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player } => self.players(player),
+            PredicateAST::BlockPairThisTurn {
+                with: Some(with), ..
+            } => self.predicate(with),
+            PredicateAST::CastFromZone {
+                player: Some(player),
+                ..
+            } => self.players(player),
             PredicateAST::SameAs { reference }
             | PredicateAST::AttachedTo { to: reference }
             | PredicateAST::Shares {
@@ -184,8 +191,18 @@ impl Fixing<'_> {
                 HistoryQuery::SpellsCastThisTurn { condition, .. }
                 | HistoryQuery::PermanentsSacrificedThisTurn { condition }
                 | HistoryQuery::PermanentsEnteredThisTurn { condition }
+                | HistoryQuery::ZoneChangesThisTurn { condition, .. }
                 | HistoryQuery::CreaturesDiedThisTurn { condition } => {
                     if let Some(p) = condition {
+                        self.predicate(p);
+                    }
+                    false
+                }
+                HistoryQuery::DamageThisTurn(query) => {
+                    for p in [&mut query.source, &mut query.recipient]
+                        .into_iter()
+                        .flatten()
+                    {
                         self.predicate(p);
                     }
                     false

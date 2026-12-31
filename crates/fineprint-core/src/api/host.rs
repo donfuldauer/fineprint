@@ -236,6 +236,9 @@ impl crate::layers::statics::StaticFacts for World {
     fn turn_events(&self) -> &crate::events::EventLog {
         self.events.log()
     }
+    fn departed(&self, id: ObjectId) -> Option<crate::interp::ObjectView> {
+        crate::interp::InterpEnv::lki(self, id)
+    }
     fn linked_exiles(&self, source: ObjectId, link: &str) -> Vec<ObjectId> {
         let Some(id) = self
             .play
@@ -1544,6 +1547,7 @@ impl TurnHost for World {
         self.play.track_previous_casts =
             !self.play.previous_casts.is_empty() && self.uses_turn_fact("turn.lastMaxSpells");
         self.play.attack_history.clear();
+        self.play.block_pairs.clear();
         self.play.combat_power.clear();
         self.play.attacking_players.clear();
         self.play.crimes.clear();
@@ -2148,6 +2152,8 @@ mod transformed_tests;
 
 #[cfg(test)]
 mod back_face_entry_tests;
+#[cfg(test)]
+mod feat_2_tests;
 #[cfg(test)]
 mod shared_shapes_tests;
 

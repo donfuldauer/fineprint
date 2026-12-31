@@ -17,7 +17,9 @@ use crate::expr::json::{
     AsMap, FromJson, JResult, Members, Obj, check_bound_var, check_free_str, check_int,
     deserialize_via_from_json, int_of, ser_check, str_of, tagged, wire_enum,
 };
-use crate::expr::{ObjectSelectorAST, PlayerGroup, PlayerSelectorAST, PredicateAST, Zone};
+use crate::expr::{
+    ObjectSelectorAST, PlayerGroup, PlayerSelectorAST, PredicateAST, ValueExpressionAST, Zone,
+};
 
 wire_enum! {
     /// The closed set of game events a trigger or replacement can match (REQ-DSL-006,
@@ -282,6 +284,8 @@ pub enum FilterValue {
     Name(String),
     /// A predicate, e.g. `"recipient": {"pred":"IS_PLAYER"}`.
     Predicate(PredicateAST),
+    /// A value expression. Only the member `counterValue` of `MODIFY_EVENT` has one.
+    Value(Box<ValueExpressionAST>),
 }
 
 impl FilterValue {
@@ -342,6 +346,7 @@ impl Serialize for FilterValue {
                 s.serialize_str(n)
             }
             FilterValue::Predicate(p) => p.serialize(s),
+            FilterValue::Value(v) => v.serialize(s),
         }
     }
 }
@@ -351,6 +356,9 @@ fn check_filter_key(k: &str, what: &str) -> JResult<()> {
     check_free_str(k, what)?;
     check_no_lookback(k, what)
 }
+
+/// The `MODIFY_EVENT` member that holds a value expression.
+const COUNTER_VALUE: &str = "counterValue";
 
 /// Decodes a `filters` (or `set`) object; `lookback` applies rule E5 to its keys.
 pub(crate) fn filters_from(
@@ -366,7 +374,12 @@ pub(crate) fn filters_from(
         } else {
             check_free_str(k, what)?;
         }
-        out.insert(k.clone(), FilterValue::from_json(item)?);
+        let value = if !lookback && k == COUNTER_VALUE {
+            FilterValue::Value(Box::new(ValueExpressionAST::from_json(item)?))
+        } else {
+            FilterValue::from_json(item)?
+        };
+        out.insert(k.clone(), value);
     }
     Ok(out)
 }
@@ -377,7 +390,10 @@ pub(crate) fn check_filters(
     what: &str,
     lookback: bool,
 ) -> JResult<()> {
-    filters.keys().try_for_each(|k| {
+    filters.iter().try_for_each(|(k, v)| {
+        if matches!(v, FilterValue::Value(_)) != (!lookback && k == COUNTER_VALUE) {
+            return Err(format!("{what} {k:?}: wrong kind of value"));
+        }
         if lookback {
             check_filter_key(k, what)
         } else {

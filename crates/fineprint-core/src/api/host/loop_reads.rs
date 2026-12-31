@@ -450,6 +450,7 @@ impl Reads<'_> {
                     // The kind of counters being put isn't how many there are.
                     FilterValue::Name(name) => key != "kind" && self.word(name),
                     FilterValue::Predicate(p) => self.predicate(p),
+                    FilterValue::Value(v) => self.value(v),
                 }
         })
     }
@@ -655,7 +656,11 @@ impl Reads<'_> {
                 value: _,
             } => false,
             // The history of the spell it was. It doesn't change either.
-            PredicateAST::DamageThisTurn { .. } | PredicateAST::WasCast => true,
+            PredicateAST::DamageThisTurn { .. }
+            | PredicateAST::PutIntoZoneThisTurn { .. }
+            | PredicateAST::BlockPairThisTurn { .. }
+            | PredicateAST::CastFromZone { .. }
+            | PredicateAST::WasCast => true,
             PredicateAST::HasCounter { kind, compare } => {
                 self.kind(kind) || compare.as_ref().is_some_and(|(_, v)| self.value(v))
             }
@@ -848,9 +853,11 @@ impl Reads<'_> {
                 recipients,
                 amount,
                 divided: _,
+                excess_to,
                 choice,
             } => {
                 choice.is_some()
+                    || excess_to.as_ref().is_some_and(|to| self.subject(to))
                     || self.objects(source)
                     || self.subject(recipients)
                     || self.value(amount)

@@ -197,7 +197,7 @@ fn shares(a: &ObjectView, b: &ObjectView, attr: fineprint_dsl::expr::SharedAttr)
 fn damage_this_turn(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
-    candidate: ObjectId,
+    candidate: crate::events::DamageTarget,
     role: &fineprint_dsl::expr::DamageRole,
     combat: Option<bool>,
 ) -> Result<bool, InterpError> {
@@ -227,8 +227,8 @@ fn damage_this_turn(
         if amount <= 0 || combat.is_some_and(|expected| expected != actual) {
             continue;
         }
-        let dealt = source == Some(candidate);
-        let received = target == DamageTarget::Object(candidate);
+        let dealt = source.map(DamageTarget::Object) == Some(candidate);
+        let received = target == candidate;
         let matched = match role {
             DamageRole::Dealt => dealt,
             DamageRole::Received => received,
@@ -240,6 +240,11 @@ fn damage_this_turn(
                     && matches!(target, DamageTarget::Player(p) if env.opponents(ctx.controller,p))
             }
             DamageRole::DealtToPlayer => dealt && matches!(target, DamageTarget::Player(_)),
+            DamageRole::DealtToCreature => {
+                dealt
+                    && matches!(target, DamageTarget::Object(id) if known_view(env, id)
+                        .is_some_and(|v| v.characteristics.card_types.contains("Creature")))
+            }
             DamageRole::DealtToSource => {
                 dealt
                     && ctx
@@ -250,6 +255,206 @@ fn damage_this_turn(
         };
         if matched {
             return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What is known about an object that this turn's history names: what it is now, or what it last
+/// was (CR 400.7, 608.2h).
+fn known_view(env: &dyn InterpEnv, id: ObjectId) -> Option<ObjectView> {
+    env.object(id).or_else(|| env.departed(id))
+}
+
+/// The events of this turn, the latest first.
+fn turn_records<'a>(
+    env: &'a dyn InterpEnv,
+    what: &str,
+) -> Result<impl Iterator<Item = &'a crate::events::ExecutedEvent>, InterpError> {
+    let log = env
+        .event_log()
+        .ok_or_else(|| InterpError::UnboundVariable(what.into()))?;
+    let turn = env.turn_number();
+    Ok(log
+        .batches()
+        .iter()
+        .rev()
+        .take_while(move |batch| batch.turn == turn)
+        .flat_map(|batch| batch.events.iter().rev()))
+}
+
+// CR 400.7. The object is new in its zone, so exactly one move names it.
+fn put_this_turn(
+    env: &dyn InterpEnv,
+    id: ObjectId,
+    from: Option<Zone>,
+    not_from: Option<Zone>,
+    cause: Option<fineprint_dsl::expr::PutCause>,
+) -> Result<bool, InterpError> {
+    use crate::events::{GameEvent, Outcome, ZoneChangeCause as Why};
+    use fineprint_dsl::expr::PutCause;
+    for record in turn_records(env, "turn.moves")? {
+        let Outcome::ZoneChange(m) = record.outcome else {
+            continue;
+        };
+        if m.new != id || m.old == m.new {
+            continue;
+        }
+        let origin = crate::triggers::dsl_zone(m.from.kind());
+        let why = match record.instance.event() {
+            GameEvent::ZoneChange { cause, .. } => Some(*cause),
+            _ => None,
+        };
+        return Ok(from.is_none_or(|z| z == origin)
+            && not_from.is_none_or(|z| z != origin)
+            && cause.is_none_or(|c| {
+                why == Some(match c {
+                    PutCause::Discard => Why::Discard,
+                    PutCause::Mill => Why::Mill,
+                    PutCause::Sacrifice => Why::Sacrifice,
+                })
+            }));
+    }
+    Ok(false)
+}
+
+// CR 400.7, 608.2h, 608.2i. Every actual move of this turn, also of objects that moved again.
+fn zone_changes_this_turn(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    from: Option<Zone>,
+    to: Option<Zone>,
+    condition: Option<&PredicateAST>,
+) -> Result<i64, InterpError> {
+    use crate::zones::ZoneKind;
+    let mut count = 0_i64;
+    for record in turn_records(env, "turn.moves")? {
+        let crate::events::Outcome::ZoneChange(m) = record.outcome else {
+            continue;
+        };
+        if m.old == m.new
+            || from.is_some_and(|z| z != crate::triggers::dsl_zone(m.from.kind()))
+            || to.is_some_and(|z| z != crate::triggers::dsl_zone(m.to.kind()))
+        {
+            continue;
+        }
+        if let Some(pred) = condition {
+            let hidden = |kind| matches!(kind, ZoneKind::Library | ZoneKind::Hand);
+            let view = if m.from.kind() == ZoneKind::Battlefield {
+                env.departed(m.old)
+            } else if !hidden(m.to.kind()) {
+                known_view(env, m.new)
+            } else if !hidden(m.from.kind()) {
+                env.departed(m.old)
+            } else {
+                None
+            };
+            // Nobody may learn from a count what a card in a hidden place is.
+            let Some(view) = view.filter(|v| !(v.zone == Zone::Exile && v.face_down)) else {
+                continue;
+            };
+            if !eval_predicate_object(env, ctx, pred, &view)? {
+                continue;
+            }
+        }
+        count = count.saturating_add(1);
+    }
+    Ok(count)
+}
+
+// CR 120.1, 608.2i. The damage of this turn that the query describes.
+fn damage_history(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    q: &fineprint_dsl::expr::DamageHistory,
+) -> Result<i64, InterpError> {
+    use crate::events::{DamageTarget, GameEvent, Outcome};
+    use fineprint_dsl::expr::{DamageCount, DamagePer};
+    let mut total = 0_i64;
+    let mut sources: std::collections::BTreeMap<ObjectId, i64> = std::collections::BTreeMap::new();
+    let mut recipients: std::collections::BTreeMap<DamageTarget, i64> =
+        std::collections::BTreeMap::new();
+    for record in turn_records(env, "turn.damage")? {
+        let GameEvent::Damage {
+            source,
+            source_controller,
+            target,
+            amount,
+            combat,
+        } = *record.instance.event()
+        else {
+            continue;
+        };
+        let n = match record.outcome {
+            _ if !q.excess => amount,
+            Outcome::ExcessDamage { excess } => excess,
+            _ => 0,
+        };
+        if n <= 0 || q.combat.is_some_and(|expected| expected != combat) {
+            continue;
+        }
+        if let Some(pred) = &q.source {
+            let Some(mut view) = source.and_then(|id| known_view(env, id)) else {
+                continue;
+            };
+            // Who controlled it as it dealt the damage.
+            view.controller = source_controller.or(view.controller);
+            if !eval_predicate_object(env, ctx, pred, &view)? {
+                continue;
+            }
+        }
+        if let Some(pred) = &q.recipient {
+            let holds = match target {
+                DamageTarget::Player(p) => eval_predicate_player(env, ctx, pred, p)?,
+                DamageTarget::Object(id) => match known_view(env, id) {
+                    Some(view) => eval_predicate_object(env, ctx, pred, &view)?,
+                    None => false,
+                },
+            };
+            if !holds {
+                continue;
+            }
+        }
+        total = total.saturating_add(n);
+        if let Some(id) = source {
+            let sum = sources.entry(id).or_default();
+            *sum = sum.saturating_add(n);
+        }
+        let sum = recipients.entry(target).or_default();
+        *sum = sum.saturating_add(n);
+    }
+    Ok(match (q.per, q.count) {
+        (Some(DamagePer::Source), _) => sources.into_values().max().unwrap_or(0),
+        (Some(DamagePer::Recipient), _) => recipients.into_values().max().unwrap_or(0),
+        (None, Some(DamageCount::Sources)) => len_i64(sources.len()),
+        (None, Some(DamageCount::Recipients)) => len_i64(recipients.len()),
+        (None, None) => total,
+    })
+}
+
+// CR 509.1g, 608.2i. The blocks of this turn, with both creatures as they were then.
+fn block_pair(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    id: ObjectId,
+    role: fineprint_dsl::expr::BlockRole,
+    with: Option<&PredicateAST>,
+) -> Result<bool, InterpError> {
+    use fineprint_dsl::expr::BlockRole;
+    for (attacker, blocker) in env.block_pairs_this_turn() {
+        for (own, other, part) in [
+            (blocker, attacker, BlockRole::Blocked),
+            (attacker, blocker, BlockRole::BlockedBy),
+        ] {
+            if own.id == id
+                && (role == BlockRole::Either || role == part)
+                && match with {
+                    Some(pred) => eval_predicate_object(env, ctx, pred, other)?,
+                    None => true,
+                }
+            {
+                return Ok(true);
+            }
         }
     }
     Ok(false)
@@ -330,8 +535,38 @@ fn eval_pred(
             Subject::Player(_) => false,
         },
         PredicateAST::EnteredThisTurn => obj(&|s| s.entered_this_turn),
-        PredicateAST::DamageThisTurn { role, combat } => match subject {
-            Subject::Object(s) => damage_this_turn(env, ctx, s.id, role, *combat)?,
+        PredicateAST::DamageThisTurn { role, combat } => {
+            use crate::events::DamageTarget;
+            let candidate = match subject {
+                Subject::Object(s) => DamageTarget::Object(s.id),
+                Subject::Player(p) => DamageTarget::Player(p),
+            };
+            damage_this_turn(env, ctx, candidate, role, *combat)?
+        }
+        PredicateAST::PutIntoZoneThisTurn {
+            from,
+            not_from,
+            cause,
+        } => match subject {
+            Subject::Object(s) => put_this_turn(env, s.id, *from, *not_from, *cause)?,
+            Subject::Player(_) => false,
+        },
+        PredicateAST::BlockPairThisTurn { role, with } => match subject {
+            Subject::Object(s) => block_pair(env, ctx, s.id, *role, with.as_deref())?,
+            Subject::Player(_) => false,
+        },
+        // CR 601.2a, 400.7d.
+        PredicateAST::CastFromZone { zone, player } => match subject {
+            Subject::Object(s) => match env.spell_origin(s.id) {
+                Some(origin) if crate::triggers::dsl_zone(origin.kind()) == *zone => match player {
+                    Some(sel) => {
+                        let who = resolve_players(env, ctx, sel)?.items;
+                        origin.owner().is_some_and(|p| who.contains(&p))
+                    }
+                    None => true,
+                },
+                _ => false,
+            },
             Subject::Player(_) => false,
         },
         PredicateAST::WasCast => obj(&|s| s.was_cast),
@@ -1120,6 +1355,12 @@ pub fn eval_value(
         ValueExpressionAST::Memory(key) if key == "resolution.lifeLostThisWay" => {
             Ok(env.life_lost_this_way())
         }
+        ValueExpressionAST::Memory(key) if key == "resolution.excessDamage" => {
+            Ok(env.excess_damage_this_way(false))
+        }
+        ValueExpressionAST::Memory(key) if key == "resolution.excessDamage.creature" => {
+            Ok(env.excess_damage_this_way(true))
+        }
         ValueExpressionAST::Memory(key) if key.starts_with("costPaid.") => Ok(ctx
             .source
             .and_then(|id| env.memory(id))
@@ -1616,6 +1857,12 @@ fn eval_history(
             }
             Ok(n)
         }
+        HistoryAST::ZoneChangesThisTurn {
+            from,
+            to,
+            condition,
+        } => zone_changes_this_turn(env, ctx, *from, *to, condition.as_ref()),
+        HistoryAST::DamageThisTurn(query) => damage_history(env, ctx, query),
         HistoryAST::ManaSpentToCast { reference, color } => {
             let color = match color {
                 Some(w) => Some(resolve_word(env, ctx, w)?),

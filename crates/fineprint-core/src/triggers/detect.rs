@@ -347,6 +347,9 @@ fn matches(
         FilterValue::Bool(true) if key == "otherSource" && matcher.kind == EventKind::DamageDealt => {
             event.subject_post.is_some_and(|id| id != reg.source)
         }
+        FilterValue::Bool(test) if key == "excess" && matcher.kind == EventKind::DamageDealt => {
+            event.fields.contains_key("excess") == *test
+        }
         FilterValue::Int(minimum) if key == "minimumDamage" && matcher.kind == EventKind::DamageDealt => {
             matches!(event.fields.get("amount"), Some(EventField::Value(FilterValue::Int(n))) if *minimum > 0 && n >= minimum)
         }
@@ -395,6 +398,7 @@ fn matches(
         FilterValue::Bool(_)
         | FilterValue::Int(_)
         | FilterValue::Zone(_)
+        | FilterValue::Value(_)
         | FilterValue::Name(_) => {
             matches!(event.fields.get(key), Some(EventField::Value(v)) if v == want)
         }
@@ -830,16 +834,18 @@ pub(crate) fn detect_in_scope(
         // Simultaneous damage from several sources can be a single
         // occurrence for one recipient. Other named captures retain their
         // existing first-match or list semantics.
-        if cand
-            .reg
-            .matcher
-            .bind
-            .as_ref()
-            .and_then(|b| b.get("amount"))
-            .is_some_and(|var| var == EVENT_AMOUNT)
-        {
+        let summed = ["amount", "excess"].into_iter().find(|key| {
+            cand.reg
+                .matcher
+                .bind
+                .as_ref()
+                .and_then(|b| b.get(*key))
+                .is_some_and(|var| var == EVENT_AMOUNT)
+        });
+        if let Some(key) = summed {
             let total = cand.indices.iter().try_fold(0i64, |sum, &index| {
-                match events[index].fields.get("amount") {
+                match events[index].fields.get(key) {
+                    None if key == "excess" => Some(sum),
                     Some(EventField::Value(FilterValue::Int(n))) if *n >= 0 => {
                         Some(sum.saturating_add(*n))
                     }
