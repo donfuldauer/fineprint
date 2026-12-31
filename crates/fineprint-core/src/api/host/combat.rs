@@ -435,8 +435,7 @@ impl World {
         turn.turn_number() > after
             && turn.active_player().is_some_and(|active| {
                 self.zones.players().into_iter().any(|p| {
-                    u64::from(p.get()) == player
-                        && crate::format::paired::allied(&self.game, active, p)
+                    p.get() == player && crate::format::paired::allied(&self.game, active, p)
                 })
             })
     }
@@ -3540,6 +3539,13 @@ impl World {
                 .and_then(|id| {
                     before
                         .combat_object(id)
+                        .or_else(|| {
+                            // CR 113.6. A spell has the keywords that effects give it.
+                            let record = before.zones.object(id)?;
+                            (record.zone == crate::zones::ZoneId::Stack)
+                                .then(|| Board::of(before).live_value(id))
+                                .flatten()
+                        })
                         .map(|c| facts(&c))
                         .or_else(|| {
                             before

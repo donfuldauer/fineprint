@@ -2647,10 +2647,7 @@ fn req_dsl_005_per_opponent_bounds() {
         ("min", json!(2)),
         ("max", json!(2)),
         ("xBound", json!("UP_TO")),
-        (
-            "selector",
-            json!({"zones":["GRAVEYARD"],"pred":"IS_CREATURE"}),
-        ),
+        ("selector", json!({"zones":["HAND"],"pred":"IS_CREATURE"})),
     ] {
         let mut bad = slot.clone();
         bad[key] = value;

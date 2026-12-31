@@ -843,8 +843,14 @@ impl World {
         };
         // CR 118.9, 400.7g. Costs that other objects give the card are read from the prior object, or
         // from its last known characteristics once the proposal has moved it.
-        let mut rules = self.face_rules(id, face);
-        rules.extend(self.granted_cost_rules(id, index, face));
+        let mut rules: Vec<RuleModification> = vec![];
+        let granted = self.granted_cost_rules(id, index, face);
+        for rule in self.face_rules(id, face).into_iter().chain(granted) {
+            // Equal permissions to cast the card for a price allow the same cast.
+            if !Self::own_cast_permission(&rule, "GRAVEYARD") || !rules.contains(&rule) {
+                rules.push(rule);
+            }
+        }
         rules
     }
 
@@ -980,6 +986,28 @@ impl World {
                         });
                         let name = &k.base.ability_id;
                         out.extend(e.rules().into_iter().map(|r| (name.clone(), r.clone())));
+                    }
+                }
+                // CR 702.81a. The permission to cast the card and the cost that belongs only to it.
+                AbilityAST::Keyword(k) if k.keyword == "RETRACE" => {
+                    let Ok(e) = keywords::ALL_KEYWORDS.expand(k) else {
+                        continue;
+                    };
+                    for price in e.rules() {
+                        if price.kind != RuleKind::AdditionalCostRequire {
+                            continue;
+                        }
+                        let mut rule = RuleModification::new(RuleKind::CastPermission);
+                        rule.cost = price.cost.clone();
+                        rule.params = [
+                            ("action", serde_json::json!("CAST")),
+                            ("zone", serde_json::json!("GRAVEYARD")),
+                            ("objects", serde_json::json!({"ref":"SELF"})),
+                            ("onlyMode", serde_json::json!("GRAVEYARD_ADDITIONAL")),
+                        ]
+                        .map(|(key, value)| (key.to_owned(), value))
+                        .into();
+                        out.push((k.base.ability_id.clone(), rule));
                     }
                 }
                 // CR 113.6b. An ability stated to function only on the battlefield changes

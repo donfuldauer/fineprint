@@ -128,7 +128,7 @@ fn replacing_rule(
             if let Some(filter) = objects.as_object_mut() {
                 filter.remove("zones");
             }
-            json!({"kind":"REPLACEMENT","abilityId":"",
+            json!({"kind":"REPLACEMENT","abilityId":"rule",
                 "match":{"event":"ENTERS","affected":objects},
                 "replaceWith":[{"op":"MODIFY_EVENT",
                     "set":{"counterKind":kind,"counterCount":count}}]})
@@ -150,7 +150,7 @@ fn replacing_rule(
                 );
             };
             // CR 108.3, 111.1. A card goes to its owner's graveyard, and a token is no card.
-            json!({"kind":"REPLACEMENT","abilityId":"",
+            json!({"kind":"REPLACEMENT","abilityId":"rule",
                 "match":{"event":"ZONE_CHANGE","filters":{"to":"GRAVEYARD"},"affected":{
                     "op":"AND","conditions":[
                         {"pred":"OWNED_BY","player":players},

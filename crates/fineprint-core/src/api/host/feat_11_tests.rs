@@ -445,7 +445,7 @@ fn req_cast_003_a_copy_for_each_other_target() {
     let [a, b, c] = [0, 1, 2].map(|_| put(&mut w, P1, ZoneKind::Battlefield, "Creature"));
     let relic = put(&mut w, P1, ZoneKind::Battlefield, "Artifact");
     let ability = json!([{"kind":"SPELL","abilityId":"test.spell","targets":[slot(0, json!({}))],
-        "effect":[{"op":"TAP","objects":target()}]}]);
+        "effect":[{"op":"TAP_OR_UNTAP","action":"TAP","objects":target()}]}]);
     let spell = cast(
         &mut w,
         "Instant",
@@ -646,7 +646,7 @@ fn req_ing_010a_trials_with_settled_exiled_and_active_targets() {
         )
     };
     let creature = json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"});
-    let tap = json!({"op":"TAP","objects":target()});
+    let tap = json!({"op":"TAP_OR_UNTAP","action":"TAP","objects":target()});
     let one = json!({"LITERAL":1});
     for exact in [
         json!({"LITERAL":2}),

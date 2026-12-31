@@ -86,6 +86,22 @@ fn shift_target_slots(value: &mut serde_json::Value, by: u32) {
     }
 }
 
+/// Puts how often each cost was `paid` in the place of the `costPaid` numbers in `v`.
+fn put_paid(v: &mut serde_json::Value, paid: &impl Fn(&str) -> u64) {
+    match v {
+        serde_json::Value::Object(map) => {
+            let key = map.get("MEMORY").and_then(|k| k.as_str());
+            if let Some(name) = key.and_then(|k| k.strip_prefix("costPaid.")) {
+                *v = serde_json::json!({"LITERAL": paid(name)});
+            } else {
+                map.values_mut().for_each(|v| put_paid(v, paid));
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|v| put_paid(v, paid)),
+        _ => (),
+    }
+}
+
 /// CR 601.2d. A division names one slot and one total, whether its
 /// recipients will be dealt damage or receive counters.
 fn division(i: &Instruction) -> Option<(u32, &fineprint_dsl::expr::ValueExpressionAST)> {
@@ -1032,20 +1048,6 @@ impl World {
         slot: &mut TargetSlotAST,
     ) {
         use fineprint_dsl::ability::XBound;
-        fn put(v: &mut serde_json::Value, paid: &impl Fn(&str) -> u64) {
-            match v {
-                serde_json::Value::Object(map) => {
-                    let key = map.get("MEMORY").and_then(|k| k.as_str());
-                    if let Some(name) = key.and_then(|k| k.strip_prefix("costPaid.")) {
-                        *v = serde_json::json!({"LITERAL": paid(name)});
-                    } else {
-                        map.values_mut().for_each(|v| put(v, paid));
-                    }
-                }
-                serde_json::Value::Array(items) => items.iter_mut().for_each(|v| put(v, paid)),
-                _ => (),
-            }
-        }
         if !matches!(req.kind, CastKind::Spell { .. })
             || !matches!(
                 slot.x_bound,
@@ -1065,7 +1067,7 @@ impl World {
         let history =
             <Self as crate::casting::ActivateState>::base_history(self, req, req.object, &proposal);
         if let Some(bound) = raw.get_mut("xBound") {
-            put(bound, &|name| crate::keywords::paid_times(&history, name));
+            put_paid(bound, &|name| crate::keywords::paid_times(&history, name));
         }
         if let Ok(counted) = serde_json::from_value(raw) {
             *slot = counted;
@@ -2232,8 +2234,30 @@ impl CastState for World {
         let mut ctx = self.linked_context(req.caster, req.object);
         ctx.x = proposal.costs.x.and_then(|x| i64::try_from(x).ok());
         let awaken = self.awaken_instance(req, proposal.costs.alternative);
-        self.script_with(req, awaken.as_deref())
-            .select(&proposal.modes)
+        let mut script = self
+            .script_with(req, awaken.as_deref())
+            .select(&proposal.modes);
+        // CR 601.2b, 601.2d, 702.33. The total can count the costs announced just before: the
+        // history of the spell isn't there yet.
+        if matches!(req.kind, CastKind::Spell { .. })
+            && script.effect.iter().any(|i| division(i).is_some())
+        {
+            let history = <Self as crate::casting::ActivateState>::base_history(
+                self, req, req.object, proposal,
+            );
+            for i in script.effect.iter_mut().filter(|i| division(i).is_some()) {
+                let Ok(mut raw) = serde_json::to_value(&*i) else {
+                    continue;
+                };
+                put_paid(&mut raw, &|name| {
+                    crate::keywords::paid_times(&history, name)
+                });
+                if let Ok(counted) = serde_json::from_value(raw) {
+                    *i = counted;
+                }
+            }
+        }
+        script
             .divisions(self, &ctx)
             .into_iter()
             .map(|(slot, n)| (Some(slot), n))
@@ -2655,6 +2679,8 @@ impl World {
                         }
                         let mut one = ctx.clone();
                         one.targets.clear();
+                        // The other targets of the slot have shares of their own.
+                        one.bindings.remove(&format!("$target.rest.{slot}"));
                         one.add_target(
                             slot as usize,
                             match target {

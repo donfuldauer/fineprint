@@ -646,6 +646,7 @@ fn ability_key(c: &AbilityCandidate) -> AbilityKey<'_> {
 
 // Share the same prohibition test with the mana window, where the
 // player has no priority and cannot go through the priority menu.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn activation_prohibition(
     rules: &RuleSet,
     player: PlayerId,

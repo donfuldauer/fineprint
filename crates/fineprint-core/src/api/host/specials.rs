@@ -312,7 +312,7 @@ impl World {
         }
         let symbols = mana.symbols().iter().map(|s| match s {
             ManaSymbol::Generic(n) => {
-                let less = off.min(u32::from(*n));
+                let less = off.min(*n);
                 off -= less;
                 ManaSymbol::Generic(*n - less)
             }

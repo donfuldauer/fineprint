@@ -198,7 +198,8 @@ fn req_dsl_003_counters_put_this_turn() {
     let own = json!({"zones":["BATTLEFIELD"],"op":"AND","conditions":[
         {"pred":"SAME_AS","ref":"SELF"}, test]});
     let some = json!({"pred":"COMPARE","cmp":"GE","lhs":{"COUNT":own},"rhs":{"LITERAL":1}});
-    abilities[1] = boost(some)[0].clone();
+    let more = boost(some)[0].clone();
+    abilities.as_array_mut().unwrap().push(more);
     assert!(!refused("Creature", abilities.clone()));
     set(&mut w, source, abilities);
     let base = power(&w, source).unwrap();
@@ -353,7 +354,8 @@ fn req_event_002_scry_amount_and_history() {
         json!({"HISTORY":{"SCRIED_OR_SURVEILLED_THIS_TURN":query}})
     };
     let once = json!({"pred":"COMPARE","cmp":"GE","lhs":looked(Value::Null),"rhs":{"LITERAL":1}});
-    abilities[1] = boost(once)[0].clone();
+    let more = boost(once)[0].clone();
+    abilities.as_array_mut().unwrap().push(more);
     assert!(!refused("Creature", abilities.clone()));
     set(&mut w, source, abilities);
     let base = power(&w, source).unwrap();
@@ -509,7 +511,8 @@ fn req_event_002_damage_by_the_attached_permanent() {
     };
     let mut abilities = watcher(event(json!("ATTACHED")));
     let dealt = json!({"pred":"HAS_DESIGNATION","kind":"dealtDamage"});
-    abilities[1] = boost(json!({"op":"NOT","condition":dealt}))[0].clone();
+    let more = boost(json!({"op":"NOT","condition":dealt}))[0].clone();
+    abilities.as_array_mut().unwrap().push(more);
     assert!(!refused("Creature", abilities.clone()));
     assert!(refused("Creature", watcher(event(json!("NOBODY")))));
     set(&mut w, source, abilities);

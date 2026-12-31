@@ -779,8 +779,7 @@ fn req_event_001_unsupported_entry_operation_fails_alike() {
             "Artifact",
             json!([{"kind":"REPLACEMENT","abilityId":"other",
                 "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
-                "replaceWith":[{"op":"INSTEAD","instructions":[
-                    {"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]}]}]),
+                "replaceWith":[{"op":"SKIP"}]}]),
         )
     };
     let hand = put(&mut w, def(), P1, ZoneKind::Hand);

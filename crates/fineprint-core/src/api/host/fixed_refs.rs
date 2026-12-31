@@ -10,7 +10,8 @@
 //! effect, and the numbers read through a reference or X become literals.
 use super::World;
 use crate::interp::{
-    EvalContext, InterpError, Referent, eval_value, resolve_players, resolve_reference,
+    EvalContext, InterpError, Referent, eval_value, information_sources, resolve_players,
+    resolve_reference,
 };
 use crate::layers::{PlayerAffected, RuleEntry};
 use fineprint_base::ids::{ObjectId, PlayerId};
@@ -73,6 +74,23 @@ struct Fixing<'a> {
 
 impl Fixing<'_> {
     fn reference(&mut self, r: &mut ReferenceAST) {
+        // A reference that names nothing now names nothing later: its list is empty.
+        let (world, ctx) = (self.world, self.ctx);
+        self.link(r, |r| {
+            resolve_reference(world, ctx, r).map_or(vec![], |found| found.items)
+        });
+    }
+
+    /// CR 608.2h. As [`Fixing::reference`], where only information about the object is asked for:
+    /// one that has gone still gives its last known information.
+    fn information(&mut self, r: &mut ReferenceAST) {
+        let (world, ctx) = (self.world, self.ctx);
+        self.link(r, |r| {
+            information_sources(world, ctx, r).unwrap_or_default()
+        });
+    }
+
+    fn link(&mut self, r: &mut ReferenceAST, named: impl FnOnce(&ReferenceAST) -> Vec<Referent>) {
         // The rule keeps its source and its controller, so these name the same ones later.
         if open_group(r)
             || matches!(
@@ -82,8 +100,7 @@ impl Fixing<'_> {
         {
             return;
         }
-        // A reference that names nothing now names nothing later: its list is empty.
-        let named = resolve_reference(self.world, self.ctx, r).map_or(vec![], |found| found.items);
+        let named = named(&*r);
         *r = ReferenceAST::Linked {
             link_id: format!("fixed:{}", self.lists.len()),
         };
@@ -168,11 +185,12 @@ impl Fixing<'_> {
                 player: Some(player),
                 ..
             } => self.players(player),
-            PredicateAST::SameAs { reference }
-            | PredicateAST::CrewedThisTurn { reference }
-            | PredicateAST::Shares {
+            PredicateAST::SameAs { reference } | PredicateAST::CrewedThisTurn { reference } => {
+                self.reference(reference)
+            }
+            PredicateAST::Shares {
                 with: reference, ..
-            } => self.reference(reference),
+            } => self.information(reference),
             PredicateAST::AttachedTo { to: selector }
             | PredicateAST::HasAttached { selector }
             | PredicateAST::SharesAny {

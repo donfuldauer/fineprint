@@ -2504,6 +2504,37 @@ fn related_players_follow_target_information() {
     assert!(resolved(&env, &c, owner(0)).items.is_empty());
 }
 
+/// REQ-DSL-003, CR 608.2h: AGGREGATE over a reference counts an object that has gone as it last
+/// existed, as ATTR does.
+#[test]
+fn req_dsl_003_aggregate_reads_a_referenced_object_that_has_gone() {
+    use fineprint_dsl::expr::{AggregateAttr, AggregateOp};
+    let mut env = TestEnv::with_players(2);
+    for (id, charge, oil) in [(1, 2, 3), (2, 1, 0)] {
+        let mut body = creature(id, 1, 2, 2);
+        body.counters.insert("charge".into(), charge);
+        body.counters.insert("oil".into(), oil);
+        env.add(body);
+    }
+    let mut c = ctx(1);
+    let both = [1, 2].map(|id| Referent::Object(o(id)));
+    c.bindings.insert("$both".into(), both.to_vec());
+    let counters = ValueExpressionAST::Aggregate {
+        op: AggregateOp::Sum,
+        attr: AggregateAttr::Counters,
+        color: None,
+        counter_kind: None,
+        selector: Box::new(ObjectSelectorAST::Ref(ReferenceAST::Bound {
+            var: "$both".into(),
+        })),
+    };
+    assert_eq!(val(&env, &c, &counters), 6);
+    env.leave(o(1));
+    assert_eq!(val(&env, &c, &counters), 6);
+    env.lki.clear();
+    assert_eq!(val(&env, &c, &counters), 1, "nothing is known of it");
+}
+
 #[test]
 fn req_dsl_003_aggregate_defined_signed_values_and_lki() {
     use fineprint_dsl::expr::{AggregateAttr as A, AggregateOp as Op};

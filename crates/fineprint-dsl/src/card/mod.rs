@@ -842,7 +842,8 @@ fn validate_grant_sources(value: &Value) -> Result<(), String> {
 
 // CR 613.4b-c. AFFECTED names one object at a time, so only a number that is worked out for each
 // changed object can read it, and only from facts that are settled before layer 7. In a test of
-// power or toughness it is the tested object, whose own power and toughness can be read too.
+// power or toughness it is the tested object, whose own power and toughness can be read too. In a
+// comparison about a player it is that player.
 fn validate_affected(value: &Value) -> Result<(), String> {
     fn count(v: &Value) -> usize {
         match v {
@@ -868,6 +869,26 @@ fn validate_affected(value: &Value) -> Result<(), String> {
             };
         usize::from(read["ref"] == "AFFECTED" && settled)
     }
+    // The tested player in one side of a comparison. A comparison within it counts its own.
+    fn player(v: &Value) -> usize {
+        match v {
+            Value::Object(m) => {
+                let of_object = v["pred"] == "CONTROLLED_BY" || v["pred"] == "OWNED_BY";
+                usize::from(of_object && v["player"]["ref"] == "AFFECTED")
+                    + usize::from(v["PLAYER_ATTR"]["ref"] == "AFFECTED")
+                    + m.values()
+                        .filter(|v| v["pred"] != "COMPARE")
+                        .map(player)
+                        .sum::<usize>()
+            }
+            Value::Array(a) => a
+                .iter()
+                .filter(|v| v["pred"] != "COMPARE")
+                .map(player)
+                .sum(),
+            _ => 0,
+        }
+    }
     fn allowed(v: &Value) -> usize {
         match v {
             Value::Object(m) => {
@@ -885,6 +906,8 @@ fn validate_affected(value: &Value) -> Result<(), String> {
                     .is_some_and(|p| p == "POWER" || p == "TOUGHNESS")
                 {
                     m.get("value").map_or(0, |v| number(v, true))
+                } else if v["pred"] == "COMPARE" {
+                    player(&v["lhs"]) + player(&v["rhs"])
                 } else {
                     0
                 };
@@ -900,7 +923,8 @@ fn validate_affected(value: &Value) -> Result<(), String> {
         Err(
             "AFFECTED is only the object of a COUNTERS, MANA_VALUE or COLOR_COUNT attribute in \
              the power or toughness of MODIFY_PT or SET_BASE_PT, or of a POWER, TOUGHNESS, \
-             MANA_VALUE or COUNTERS attribute in the value of a POWER or TOUGHNESS test"
+             MANA_VALUE or COUNTERS attribute in the value of a POWER or TOUGHNESS test, or the \
+             player of a CONTROLLED_BY or OWNED_BY test or of a PLAYER_ATTR in a COMPARE"
                 .into(),
         )
     }

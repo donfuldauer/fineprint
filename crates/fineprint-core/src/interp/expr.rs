@@ -1092,10 +1092,20 @@ pub fn eval_value(
                 .map(|word| resolve_word(env, ctx, word))
                 .transpose()?;
             let source_lki = matches!(&**selector, ObjectSelectorAST::Ref(ReferenceAST::SourceLki));
+            // CR 608.2h: a reference gives the same objects as ATTR, also those that have gone.
+            let ids: Vec<ObjectId> = match &**selector {
+                ObjectSelectorAST::Ref(reference) => information_sources(env, ctx, reference)?
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        Referent::Object(id) => Some(id),
+                        Referent::Player(_) => None,
+                    })
+                    .collect(),
+                ObjectSelectorAST::Filter(_) => select_objects(env, ctx, selector)?.items,
+            };
             // Absent power and toughness are not numeric observations. In particular,
             // a land does not raise the greatest negative power to zero.
-            let values = select_objects(env, ctx, selector)?
-                .items
+            let values = ids
                 .into_iter()
                 .filter_map(|id| reference_view(env, ctx, source_lki, id))
                 .filter_map(|v| match attr {
@@ -2023,7 +2033,8 @@ fn distinct_values(attr: DistinctAttr, view: &ObjectView) -> BTreeSet<String> {
             .collect(),
         DistinctAttr::ManaValue => BTreeSet::from([view.mana_value.to_string()]),
         DistinctAttr::CounterKind => (view.counters.iter())
-            .filter_map(|(kind, n)| (*n > 0).then(|| kind.clone()))
+            .filter(|(_, n)| **n > 0)
+            .map(|(kind, _)| kind.clone())
             .collect(),
         DistinctAttr::Power => view.power.iter().map(i64::to_string).collect(),
         DistinctAttr::Toughness => view.toughness.iter().map(i64::to_string).collect(),

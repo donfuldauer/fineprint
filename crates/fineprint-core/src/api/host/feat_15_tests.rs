@@ -10,7 +10,9 @@ use super::host_tests::world;
 use super::*;
 use crate::actions::ActionHost;
 use crate::api::IRulesEngine;
-use crate::choice::{ChoiceResponse, ChoiceSession, ChoiceType, Status};
+use crate::choice::{
+    ChoiceOption, ChoiceOptions, ChoiceResponse, ChoiceSession, ChoiceType, Status,
+};
 use crate::interp::{EvalContext, InterpEnv, Referent};
 use fineprint_dsl::ability::RuleKind;
 use fineprint_dsl::effect::Instruction;
@@ -252,7 +254,12 @@ fn req_event_001_given_miracle_offers_the_reveal() {
                 w.instruction(c, &ctx, &op(draw))
             },
             |q| {
-                asked += usize::from(q.choice_type == ChoiceType::ChooseOptionalTrigger);
+                // The question itself comes for every card, so that it tells nothing.
+                asked += usize::from(
+                    q.choice_type == ChoiceType::ChooseOptionalTrigger
+                        && matches!(&q.options, ChoiceOptions::Enumerated(options)
+                            if options.contains(&ChoiceOption::Yes)),
+                );
                 None
             },
         );
@@ -481,8 +488,10 @@ fn req_dsl_015_duration_names_its_object() {
         {"pred":"HAS_COUNTER","kind":"charge"}],"zones":["BATTLEFIELD"]});
     assert!(!refused(
         "Artifact",
-        lasting(json!({"op":"COMPARE","lhs":{"COUNT":of_source},"cmp":"GE",
-            "rhs":{"LITERAL":1}}))
+        lasting(
+            json!({"pred":"COMPARE","lhs":{"COUNT":of_source},"cmp":"GE",
+            "rhs":{"LITERAL":1}})
+        )
     ));
 }
 
@@ -506,7 +515,7 @@ fn req_event_001_optional_prevention_is_refused() {
 #[test]
 fn req_cast_002_mana_ability_conditions_about_the_player() {
     let test = |lhs: Value, rhs: i64| -> PredicateAST {
-        let v = json!({"op":"COMPARE","lhs":lhs,"cmp":"GE","rhs":{"LITERAL":rhs}});
+        let v = json!({"pred":"COMPARE","lhs":lhs,"cmp":"GE","rhs":{"LITERAL":rhs}});
         serde_json::from_value(v).unwrap()
     };
     for key in [

@@ -198,7 +198,12 @@ fn ban(action: &str, more: Value) -> Value {
 }
 
 fn spell(targets: Value, effect: Value) -> Value {
-    json!([{"kind":"SPELL","abilityId":"test.spell","targets":targets,"effect":effect}])
+    let mut spell = json!({"kind":"SPELL","abilityId":"test.spell","effect":effect});
+    // An ability without targets has no list of them.
+    if targets != json!([]) {
+        spell["targets"] = targets;
+    }
+    json!([spell])
 }
 
 fn with_target(source: ObjectId, target: Referent) -> EvalContext {
@@ -249,7 +254,16 @@ fn req_dsl_010_follow_a_countered_spell_and_a_search() {
     let card = w.zones.object(relic).unwrap().card;
     let ctx = super::environment::context(P1, source);
     let step = op(step);
-    let w = answered(&w, move |w, c| w.instruction(c, &ctx, &step), |_| None);
+    // CR 701.23b. A search for some quality finds nothing by default.
+    let w = answered(
+        &w,
+        move |w, c| w.instruction(c, &ctx, &step),
+        |_| {
+            Some(ChoiceResponse::SubmitObjectSelection {
+                objects: vec![relic],
+            })
+        },
+    );
     let found = w.zones.object_of_card(card).unwrap();
     assert!(w.permanents.get(found).is_some(), "the card it found");
 }
@@ -307,7 +321,7 @@ fn req_event_001_draws_of_a_target_are_replaced() {
     let step = this_turn(json!({"type":"RULE","kind":"DRAW_RULE","uses":1,
         "ability":replacing("DRAWN", target(),
             json!([{"op":"INSTEAD","instructions":[gain(me(), 2)]}]))}));
-    let slot = json!([{"slot":0,"min":1,"max":1,"selector":everyone()}]);
+    let slot = json!([{"slot":0,"min":1,"max":1,"selector":{"pred":"IS_PLAYER"}}]);
     assert!(!refused("Sorcery", spell(slot, json!([step]))));
     let (mut w, source) = main_phase();
     run_as(&mut w, &with_target(source, Referent::Player(P2)), step);
@@ -585,8 +599,9 @@ fn req_layer_003_bans_for_a_kind_of_spell_or_ability() {
     let (mut w, source) = main_phase();
     set(&mut w, source, limit(noncreature));
     let banned = |w: &World| {
+        // The rule is live all the time. It names the players who have reached the limit.
         let rules = w.live_rules().unwrap();
-        !rules.entries(RuleKind::Prohibition).is_empty()
+        rules.applying(RuleKind::Prohibition, P1).next().is_some()
     };
     for (kind, stopped) in [("Creature", false), ("Artifact", true)] {
         let mut w = w.clone();

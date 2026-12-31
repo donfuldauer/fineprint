@@ -486,6 +486,41 @@ fn for_each_players_in_apnap_order() {
     );
 }
 
+/// REQ-DSL-010: FOR_EACH over a reference runs for the players it names, whatever the binding, in
+/// APNAP order (CR 101.4) and after the objects it names.
+#[test]
+fn for_each_players_of_a_reference() {
+    let mut h = CHost::with_players(3, 2);
+    let a = h.creature(1);
+    let mut c = sctx(1, None, &[]);
+    c.targets = vec![Some(Referent::Player(p(3)))];
+    c.bindings.insert(
+        "$objs".to_owned(),
+        vec![
+            Referent::Player(p(1)),
+            Referent::Object(a),
+            Referent::Player(p(2)),
+        ],
+    );
+    let target = ObjectSelectorAST::Ref(ReferenceAST::Target { slot: 0 });
+    let [one, two, three] = [1, 2, 3].map(|n| vec![Referent::Player(p(n))]);
+    for (named, want) in [
+        (target, vec![three]),
+        (objs(), vec![vec![Referent::Object(a)], two, one]),
+    ] {
+        for bind in [None, Some("$x")] {
+            let ins = Instruction::ForEach {
+                iterator: EventSubject::Object(named.clone()),
+                bind: bind.map(str::to_owned),
+                body: vec![marker()],
+            };
+            let (out, r) = fdirect(&h, &c, &ins);
+            r.unwrap();
+            assert_eq!(bound(&out, "REMEMBER", bind.unwrap_or("$it")), want);
+        }
+    }
+}
+
 /// REQ-DSL-010: an object that left its zone before its turn comes is skipped (CR 101.3,
 /// CR 400.7); the elements were fixed once (CR 608.2h).
 #[test]

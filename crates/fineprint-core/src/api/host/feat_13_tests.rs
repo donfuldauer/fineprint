@@ -186,10 +186,19 @@ fn offers(w: &World, id: ObjectId, mode: &str) -> bool {
 }
 
 fn act(w: &World, action: ChoiceResponse) -> World {
+    act_with(w, action, pay)
+}
+
+/// As [`act`], with the answers of `answer`.
+fn act_with(
+    w: &World,
+    action: ChoiceResponse,
+    answer: impl FnMut(&crate::choice::PendingChoiceRequest) -> Option<ChoiceResponse>,
+) -> World {
     let mut w = answered(
         w,
         move |w, c| w.try_take_action(P1, &action, c).map(|_| ()),
-        pay,
+        answer,
     );
     live(&mut w);
     w
@@ -222,6 +231,7 @@ fn req_dsl_012_cards_with_an_adventure() {
     half.subtypes = vec!["Adventure".into()];
     (half.power, half.toughness) = (None, None);
     def.faces.push(half);
+    def.layout = fineprint_dsl::card::LayoutBehavior::Adventurer;
     live(&mut w);
     let selector = json!({"zones":["EXILE"],"pred":"HAS_ADVENTURE"});
     let ast: fineprint_dsl::expr::ObjectSelectorAST =
@@ -529,7 +539,7 @@ fn req_cast_001_limits_of_x() {
         face(w, card).abilities = serde_json::from_value(x_rule(more)).unwrap();
         live(w);
     };
-    assert_eq!(range(&w), Some((0, 5)));
+    assert_eq!(range(&w), Some((0, 6)), "all the mana there is");
     set_rule(&mut w, json!({"xMin":2,"xMax":{"LITERAL":3}}));
     assert_eq!(range(&w), Some((2, 3)));
     assert!(offers(&w, card, "NORMAL"), "a limit is no prohibition");
@@ -576,7 +586,17 @@ fn req_cast_001_mana_that_adds_a_counter_to_a_creature() {
     set(&mut w, land, ability("creature_counter"));
     let card = put(&mut w, P1, ZoneKind::Hand, "Creature");
     cost(&mut w, card, "{G}");
-    let mut w = act(&w, cast_of(card, 0, "NORMAL"));
+    // The land is tapped first. Then the mana in the pool pays.
+    let mut w = act_with(&w, cast_of(card, 0, "NORMAL"), |q| match &q.payload {
+        ChoicePayload::PayManaAndCosts {
+            auto_pay: false, ..
+        } => Some(ChoiceResponse::PayCosts {
+            auto_pay: false,
+            methods: vec![],
+            mana_abilities: vec![(land, "test.tap".into())],
+        }),
+        _ => pay(q),
+    });
     assert_eq!(w.play.stack.len(), 1);
     let known = w.permanents.ids();
     resolve(&mut w);
@@ -704,10 +724,16 @@ fn req_cast_001_cards_exiled_with_delve() {
         {"kind":"KEYWORD","abilityId":"test.delve","keyword":"DELVE","linkIds":["paid"]}]))
     .unwrap();
     cost(&mut w, card, "{2}");
-    for _ in 0..2 {
-        put(&mut w, P1, ZoneKind::Graveyard, "Artifact");
-    }
-    let mut w = act(&w, cast_of(card, 0, "NORMAL"));
+    let fuel = [(); 2].map(|()| put(&mut w, P1, ZoneKind::Graveyard, "Artifact"));
+    let mut w = act_with(&w, cast_of(card, 0, "NORMAL"), |q| {
+        matches!(q.payload, ChoicePayload::PayManaAndCosts { .. }).then(|| {
+            ChoiceResponse::PayCosts {
+                auto_pay: false,
+                methods: vec![(0, fuel.to_vec())],
+                mana_abilities: vec![],
+            }
+        })
+    });
     assert_eq!(w.play.stack.len(), 1);
     let known = w.permanents.ids();
     resolve(&mut w);
