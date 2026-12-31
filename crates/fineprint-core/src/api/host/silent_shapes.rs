@@ -92,6 +92,10 @@ fn targeting_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<St
 /// What keeps a PROHIBITION by the cause of an action from being carried out.
 fn cause_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
     let causes = rule.params.get("causes")?;
+    if rule.kind == RuleKind::TriggerRule {
+        // here the causes are the objects whose events trigger abilities, not who causes an action
+        return None;
+    }
     let action = rule.params.get("action").and_then(Value::as_str);
     let sound = rule.kind == RuleKind::Prohibition
         && rule.cost.is_none()

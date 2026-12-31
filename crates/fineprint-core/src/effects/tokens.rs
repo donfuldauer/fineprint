@@ -28,7 +28,9 @@ use super::{
 use crate::choice::definition_errors;
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
 use crate::events::{CounterTarget, GameEvent, Outcome};
-use crate::interp::{EvalContext, ObjectView, Referent, select_objects};
+use crate::interp::{
+    EvalContext, Ignored, ObjectView, Referent, resolve_reference, select_objects,
+};
 use crate::layers::CopyException;
 use crate::zones::ZoneId;
 
@@ -1251,9 +1253,7 @@ fn create_copy<H: TokenHost>(
     if n == 0 {
         return Ok(());
     }
-    let mut sources = select_objects(env(host), ctx, of)
-        .map_err(interp_err)?
-        .items;
+    let mut sources = copy_originals(host, ctx, of)?;
     sources.sort_unstable();
     sources.dedup();
     if let Some(reference) = extras.blocking.take() {
@@ -1289,6 +1289,30 @@ fn create_copy<H: TokenHost>(
             .map_err(Interrupt::Error)?;
     }
     Ok(())
+}
+
+/// CR 608.2h, 707.2. The objects of `of` that can be copied: those that are still there, and the ones
+/// that a trigger or an earlier step named and that left since, as they last existed. A target that
+/// left is an illegal target, so it isn't among them (CR 608.2b).
+pub(crate) fn copy_originals<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    of: &ObjectSelectorAST,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let mut found = select_objects(env(host), ctx, of)
+        .map_err(interp_err)?
+        .items;
+    if let ObjectSelectorAST::Ref(
+        r @ (ReferenceAST::Bound { .. } | ReferenceAST::Remembered { .. }),
+    ) = of
+    {
+        let named = resolve_reference(env(host), ctx, r).map_err(interp_err)?;
+        found.extend(named.ignored.into_iter().filter_map(|i| match i {
+            Ignored::Gone(Referent::Object(id)) if host.lki(id).is_some() => Some(id),
+            _ => None,
+        }));
+    }
+    Ok(found)
 }
 
 /// The battlefield objects controlled by `controller` (after layer 2, CR 613.1b) whose evaluated

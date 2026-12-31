@@ -148,7 +148,10 @@ impl World {
         let duration: DurationAST = read(params, "duration")?;
         let mut changed = select("objects")?;
         changed.retain(|&id| self.live_controller(id).is_some());
-        let originals = select("of")?;
+        let mut originals =
+            crate::effects::copy_originals(self, ctx, &read::<ObjectSelectorAST>(params, "of")?)?;
+        originals.sort_unstable();
+        originals.dedup();
         let &[original] = originals.as_slice() else {
             return Ok(());
         };

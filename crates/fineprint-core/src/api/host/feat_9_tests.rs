@@ -81,6 +81,9 @@ fn main_phase() -> (World, ObjectId) {
     w.game.set_turn_number(1);
     w.begin_turn(P1).unwrap();
     w.begin_phase(Phase::PrecombatMain).unwrap();
+    w.game
+        .stamp_object(source, crate::layers::StampReason::EntersZone)
+        .unwrap();
     live(&mut w);
     (w, source)
 }
@@ -577,4 +580,40 @@ fn req_dsl_014_some_lands_cannot_be_played() {
     assert!(!refused("Creature", ban(islands("HAND"))));
     assert!(refused("Creature", ban(islands("BATTLEFIELD"))));
     assert_eq!(life(&w, P1), 20);
+}
+
+/// REQ-DSL-015. CR 608.2h, 707.2. A token copies a creature that has died since a trigger named it.
+#[test]
+fn req_dsl_015_token_copy_of_a_departed_creature() {
+    let (mut w, source) = main_phase();
+    let other = put(&mut w, P2, ZoneKind::Battlefield, "Creature");
+    face(&mut w, other).name = "test.other".into();
+    live(&mut w);
+    let mut ctx = super::environment::context(P1, source);
+    ctx.bindings
+        .insert("$it".into(), vec![Referent::Object(other)]);
+    let gone = json!({"ref":"BOUND","var":"$it"});
+    run_as(&mut w, &ctx, json!({"op":"DESTROY","objects":gone.clone()}));
+    let before = w.zones.contents(ZoneId::Battlefield).len();
+    run_as(
+        &mut w,
+        &ctx,
+        json!({"op":"CREATE_COPY_TOKEN","of":gone,"count":{"LITERAL":1}}),
+    );
+    let there = w.zones.contents(ZoneId::Battlefield);
+    assert_eq!(there.len(), before + 1);
+    assert!(there.iter().any(|&id| {
+        let view = InterpEnv::object(&w, id).unwrap();
+        view.is_token && view.characteristics.names.contains("test.other")
+    }));
+}
+
+/// REQ-DSL-014. CR 603.2d. The causes of a TRIGGER_RULE are objects, not who causes an action.
+#[test]
+fn req_dsl_014_trigger_rule_with_causes_loads() {
+    let suppress = rule(
+        json!({"type":"RULE","kind":"TRIGGER_RULE","action":"SUPPRESS",
+        "kinds":["ENTERS"],"causes":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}),
+    );
+    assert!(!refused("Creature", suppress));
 }
