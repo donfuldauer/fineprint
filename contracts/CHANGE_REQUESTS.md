@@ -5926,3 +5926,128 @@ Corrections of these shapes:
 - SET_NAME in a static ability takes a condition that is settled before layer 4. `intensity` is one of those for the layers 3 to 5.
 - `gainThisAbility` and `loseThisAbility` mean the ability that resolves, also under a spell cast meanwhile.
 - CREATE_DELAYED_TRIGGER: `uses` stands in place of `oneShot`; both together are refused. An empty `cost` of ALT_COST_GRANT is valid only with `costFromManaValue`. `entryCounters` is also valid on ZONE_RULE EXILE_AS_RESOLVES.
+
+## CR-403 — Single shapes for the remaining lines
+Requested by: parser (REQ-ING-007, REQ-DSL-003, REQ-DSL-010, REQ-DSL-014)   Kind: additive   Status: open
+Change:
+- **Costs and mana, first part:**
+  - HAS_ABILITY kind TAP_COST; predicate COULD_PRODUCE.
+  - castFrom member ANY_GRAVEYARD.
+  - exceptManaAbilities of GAIN_ACTIVATIONS and REMOVE_ALL_ABILITIES (new layer modification, canonical tag 26).
+  - costKeyword FORETELL in COST_REDUCTION; TIMING_PERMISSION action FORETELL.
+  - EXILE_FROM_ZONE with OWNED_BY ALL_PLAYERS takes cards of every graveyard.
+  - TIMING_PERMISSION xMax.
+  - HISTORY SEARCHED_LIBRARY_THIS_TURN.
+  - native.mana.lose version 1; UNSPENT_MANA in static conditions.
+  - MANA_SYMBOLS color name in braces.
+  - castOrdinal beside ifAdditional KICKER counts kicked spells.
+  - PROHIBITION manaOnlyFrom and manaOnlyColor.
+  - binding $costTapped; cost.object.beheld.*.
+  - CAST_PERMISSION additionalCost; canonical state gains the price of the permission in use.
+  - ifTargetMatches tests players when it names IS_PLAYER.
+  - BLIGHT player.
+- **Costs, mana and permissions, second part:**
+  - LOSE_LIFE, rad and experience counters and an untargeted REFLEXIVE_TRIGGER may follow the output of a mana ability.
+  - memory keys cost.object.sacrificed.totalPower, totalToughness, totalManaValue, count.
+  - memory keys cost.object.<verb>.designation.modified and .suspected.
+  - SPEND_AS takes `mana`; SpendAs has COLORLESS_AS_ANY_COLOR.
+  - MANA_RULE action NO_MANA.
+  - costKeyword MORPH, FORETELL, TURN_FACE_UP; COST_INCREASE for UNLOCK and PLOT; `firstEachTurn`.
+  - LIFE_LOST filter `paid`.
+  - CAST_PERMISSION member `gains`.
+  - PUT_COUNTERS cost on CONTROLLER.
+  - UNLESS `reduceGeneric`; `costX` beside other mana.
+  - `color` of MANA_SYMBOLS is optional.
+  - designation FORETOLD.
+  - onlyMode BESTOW.
+  - perTarget with PAY_LIFE.
+  - costFromMana for BEAM_ME_UP.
+- **Numbers, predicates and static conditions:**
+  - COUNT over players: A COUNT of players is a number of its own; it never lists objects.
+  - MEMORY affected.startingLife: The starting life of the tested player.
+  - MEMORY game.playersLost: One more number of the match.
+  - MEMORY controller.unlockedDoors: One more number of the match.
+  - MEMORY controller.diceRolledThisTurn: One more number of the match.
+  - MEMORY controller.energyLostThisTurn: One more number of the match.
+  - MEMORY opponent.minCreatures: One more number of the match.
+  - Predicate TARGETS with matches: A spell is known by a target.
+  - Timing NOT_DURING_COMBAT: Any player's turn, outside the combat phase.
+  - REMOVE_ALL_ABILITIES with exceptManaAbilities: Mana abilities stay; canonical tag 26, old encodings unchanged.
+  - Designations NAMELESS and TURNED_FACE_UP_THIS_TURN: Read from the names and from the turn's events.
+  - AFFECTED inside a counted selector: The number is worked out for each object.
+  - Power of cards in graveyards in static sizes: POWER and TOUGHNESS alone.
+  - Layer 4 condition that counts by name: Names and controllers are settled before layer 4.
+  - SET_CONTROLLER to the monarch: Only DESIGNATED_PLAYER is taken.
+  - PROHIBITION BECOME_MONARCH: The designation stays where it is.
+  - EVASION blockedByAll: A minimum of all creatures of the defending player.
+  - NINJUTSU given to cards in hand: The zone in which the ability works.
+  - Static conditions on counters put this turn: Counts objects that have left, too.
+  - Static conditions on cards in exile: No layer changes those cards.
+  - Turn and attack in static numbers: Factors for MATH MUL.
+- **Turn history, early conditions and attack rules:**
+  - done-34 (feature agent 4, branch feat6-4): attacks are recorded per declaration, only if a card asks (Chronicle).
+- **Events, replacements and compared targets:**
+  - `previous` takes an object: power, toughness, manaValue, shares, attachedTo, sameController, different (canonical tag 7).
+  - TAPPED has filter firstThisTurn.
+  - event kinds EVOLVED, DISCOVERED, MANIFESTED_DREAD.
+  - COUNTERED has field byPlayer.
+  - CONTROL_CHANGED has field formerController.
+  - ACTIVATED sets field keyword for all keywords with an activated ability.
+  - REPLACEMENT reads PROLIFERATED, CONNIVED and SCRY.
+  - REPLACEMENT reads MILLED (add) and FLIPPED_COIN (extraCoins).
+  - these five memory keys.
+- **Movements, counters, copies and links:**
+  - optional `override` in the readings file.
+  - conjure instructions no longer need digital_only.
+  - ZONE_RULE KEEP_COUNTERS.
+  - SBA_RULE COUNTER_LIMIT.
+  - SBA_RULE NO_ZERO_LOYALTY.
+  - COUNTERS "*".
+  - native.counters.move.
+  - MODIFY_EVENT counterKindsFrom.
+  - copyFrom ATTACHED_TO.
+  - COPY_ENTRY from EXILE.
+  - colors in except of COPY_SPELL_OR_ABILITY.
+  - linkId of EXILE_AS_RESOLVES.
+  - SEARCH_LIBRARY shares.
+  - native.zone.reorder_graveyard.
+  - PROHIBITION COUNTER by.
+- **Combat, turns and deck construction:**
+  - Copy limit of a card in a deck: ZONE_RULE DECK_LIMIT.
+  - ATTACK_AS_THOUGH against some targets: ATTACK_AS_THOUGH attackTarget.
+  - Requirement set off by another attacker: ATTACK_REQUIREMENT ifAttacking.
+  - Attack cost about each attacker: ATTACK_COST genericAmount can name AFFECTED.
+  - Number of blockers in the whole combat: BLOCK_RESTRICTION maxBlockers.
+  - Requirement with a number of blockers: BLOCK_REQUIREMENT minBlockers and maxBlockers.
+  - Block capacity as a value: BLOCK_CAPACITY additional takes a value.
+  - Skipped upkeep step: SKIP step UPKEEP.
+  - Every phase of a kind in the next turn: native.turn.skip allOfNextTurn.
+  - Can't be turned face up: PROHIBITION TURN_FACE_UP.
+  - No longer goaded: GOAD ends.
+  - Target changed to a stated object: CHANGE_TARGETS to.
+  - Became the only target: BECAME_TARGET onlyTarget.
+  - Numbers of the combat and the game: five memory keys.
+  - It can't become night: PROHIBITION BECOME_NIGHT.
+  - Goaded creatures in a block restriction: GOADED in BLOCK_RESTRICTION.
+  - Base size of the tested object: AFFECTED BASE_POWER and BASE_TOUGHNESS in size tests.
+  - Additional trigger for combat damage to a player: TRIGGER_RULE combat and toPlayer.
+  - Permanents that entered last turn: PERMANENTS_ENTERED_THIS_TURN turns.
+- **Single rules, effects and values:**
+  - CRAFT parameter atLeast.
+  - DAMAGE_ASSIGNMENT assignment AS_POSITIVE.
+  - LIFE_RULE DAMAGE_LEAVES_ONE member floor.
+  - PROHIBITION ACTIVATE member exceptKeyword.
+  - PROHIBITION action SUSPECT.
+  - native.game.result outcome DRAW.
+  - new native effect native.action.door v1.
+  - ActivationTiming BEFORE_COMBAT_DAMAGE.
+  - spendOnly: joined tags and four new tags.
+  - TIMING_PERMISSION action BOAST_TWICE.
+  - CREW parameter perTurn.
+  - MEMORY controller.startingDeckSize.
+  - MEMORY controller.attackingOpponents.
+  - PHASE_OUT until SOURCE_LEAVES_OR_UNTAPS.
+  - ZONE_RULE action LOOK_AT_FACE_DOWN.
+  - predicate ENTERED_SINCE_YOUR_LAST_TURN.
+  - LIFE_GAINED event field cause.
+  - ZONE_RULE action DECK_LIMIT.
