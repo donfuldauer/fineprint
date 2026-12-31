@@ -31,8 +31,8 @@ pub(super) fn view_of(env: &dyn InterpEnv, id: ObjectId) -> Option<ObjectView> {
 /// no rotation when there is no active player (or it is not seated).
 pub(super) fn apnap_players(env: &dyn InterpEnv) -> Vec<PlayerId> {
     let mut players = env.players();
-    if let Some(active) = env.active_player()
-        && let Some(pos) = players.iter().position(|p| *p == active)
+    if let Some(first) = env.first_in_order()
+        && let Some(pos) = players.iter().position(|p| *p == first)
     {
         players.rotate_left(pos);
     }

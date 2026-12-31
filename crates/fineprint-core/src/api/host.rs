@@ -1907,7 +1907,11 @@ impl TurnHost for World {
             .turn_order()
             .iter()
             .copied()
-            .filter(|&p| crate::interp::InterpEnv::is_active(self, p))
+            // CR 800.4j. The turn of a player who left during it is still that player's.
+            .filter(|&p| {
+                crate::interp::InterpEnv::is_active(self, p)
+                    || self.game.turn().active_player() == Some(p)
+            })
             .collect();
         self.fire_hooks(crate::effects::TurnEvent::PlayerCleanup {
             active,

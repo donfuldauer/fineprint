@@ -1564,7 +1564,8 @@ impl World {
         };
         let expired = |h: &ExpiryHook| {
             effects::hook_expires(h, &event)
-                || matches!(h,ExpiryHook::BeginningOfStep{player,..} if Some(*player)==absent)
+                || matches!(h,ExpiryHook::BeginningOfStep{player,..}
+                    | ExpiryHook::CleanupOfNextTurnOf{player,..} if Some(*player)==absent)
         };
         self.expire_grants_and_shields(expired);
         let (at, due) = (self.play.cursor, &mut self.play.hooks.due);
@@ -1706,10 +1707,13 @@ impl World {
             _ => return Ok(()),
         };
         if let Some(active_player) = self.active_player() {
-            self.fire_hooks(TurnEvent::StepBegins {
-                step,
-                active_player,
-            })?;
+            // CR 805.4. It is the step of every member of the team.
+            for active_player in crate::format::paired::members(&self.game, active_player) {
+                self.fire_hooks(TurnEvent::StepBegins {
+                    step,
+                    active_player,
+                })?;
+            }
             self.return_exiled_unprompted()?;
             self.phase_triggers(step);
         } else if self.game.turn().active_player().is_some() {
