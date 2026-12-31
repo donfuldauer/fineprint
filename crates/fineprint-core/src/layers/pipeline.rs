@@ -17,7 +17,7 @@
 //! one of `env.objects()`.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
@@ -650,8 +650,18 @@ pub(crate) fn evaluate_listed(
     env: &dyn LayerEnvironment,
     requested: &[ObjectId],
 ) -> BTreeMap<ObjectId, Evaluated> {
+    evaluate_in(effects, env, requested, Layer::ALL)
+}
+
+/// [`evaluate_listed`] after `layers` only.
+pub(super) fn evaluate_in(
+    effects: &ContinuousEffects,
+    env: &dyn LayerEnvironment,
+    requested: &[ObjectId],
+    layers: &[Layer],
+) -> BTreeMap<ObjectId, Evaluated> {
     let universe = read_universe(effects, env, requested, None, None);
-    run_board(effects, env, universe, Layer::ALL)
+    run_board(effects, env, universe, layers)
         .into_iter()
         .map(|(id, (value, _))| (id, value))
         .collect()
@@ -928,6 +938,7 @@ pub(crate) static SIEGE_DEFEAT: LazyLock<TriggeredAbilityAST> = LazyLock::new(||
                 entry_counters: None,
                 attacking: None,
                 face_down_as: None,
+                enter_as: None,
                 objects: this(),
                 to_zone: DslZone::Exile,
                 position: None,
@@ -1048,6 +1059,7 @@ pub(super) fn apply_effect(
         LayerModification::SetText(t) => c.rules_text = t.clone(),
         // CR 612.1, 612.2, 613.1c: rewrite the words of the object's own text, written back only
         // if a word changed; abilities are never touched (CR 612.3).
+        LayerModification::SetName(name) => c.names = BTreeSet::from([name.clone()]),
         LayerModification::InsertNameSticker { after, words } => {
             // CR 123.6b–c. A nameless object gains a name. Recompute
             // from the current name, without modifying copiable values.
@@ -1154,7 +1166,10 @@ pub(super) fn apply_effect(
             c.colors = ColorBitmask::new(c.colors.bits() | m.bits()).unwrap_or(c.colors);
         }
         // CR 613.1f
-        LayerModification::AddAbility(a) => c.abilities.push(a.clone()),
+        LayerModification::AddAbility(a) => {
+            let ability = crate::keywords::with_card_cost(a, c.mana_cost.as_ref());
+            c.abilities.extend(ability);
+        }
         LayerModification::GrantScavengeAtManaCost => {
             // CR 118.6, 702.97a. A missing mana cost is unpayable.
             // The layer-1 result, including an explicit {0}, supplies the cost.

@@ -806,6 +806,7 @@ fn move_ins(to: Zone) -> Instruction {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects: objs(),
         to_zone: to,
         position: None,
@@ -1242,6 +1243,7 @@ fn move_happy_path() {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects: objs(),
         to_zone: Zone::Exile,
         position: None,
@@ -1265,6 +1267,7 @@ fn move_happy_path() {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects: objs(),
         to_zone: Zone::Library,
         position: Some(DslPosition::Bottom),
@@ -1290,6 +1293,7 @@ fn move_under_control_of() {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects: objs(),
         to_zone: Zone::Battlefield,
         position: None,
@@ -1321,6 +1325,7 @@ fn move_with_choice_spec() {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects: objs(),
         to_zone: Zone::Exile,
         position: None,
@@ -1424,7 +1429,13 @@ fn req_dsl_010_nothing_moves_to_a_zone_that_is_no_destination() {
         }
         for (op, i) in [("MOVE", move_ins(zone)), ("SEARCH_LIBRARY", find)] {
             let (after, result) = direct(zone_exec, &h, &ctx, &i);
-            let expected = format!("unsupported by effects: {op} to {}", zone.as_str());
+            // Only a card of a library can be anted, and by MOVE alone.
+            let why = if (op, zone) == ("MOVE", Zone::Ante) {
+                " from outside a library"
+            } else {
+                ""
+            };
+            let expected = format!("unsupported by effects: {op} to {}{why}", zone.as_str());
             assert_eq!(err_text(result), expected);
             assert_eq!(after.zones, h.zones);
             assert!(after.submitted.is_empty());
@@ -1895,6 +1906,7 @@ fn play_permission_grant_records_permissions() {
     let ins = Instruction::PlayPermissionGrant {
         until_next_grant: None,
         enters_tapped: None,
+        only_if: None,
         limit: None,
         exile_on_graveyard: None,
         objects: objs(),
@@ -1981,6 +1993,7 @@ fn malformed_spec_fails_cleanly() {
     let ins = Instruction::Move {
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         attached_to: None,
         entry_counters: None,
         objects: objs(),

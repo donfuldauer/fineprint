@@ -66,6 +66,13 @@ pub(super) enum RulePlayersError {
     Unevaluated(InterpError),
 }
 
+/// The reference that the member `ref` of `map` and its parameters spell.
+fn named_reference(map: &serde_json::Map<String, Value>) -> serde_json::Result<ReferenceAST> {
+    let keys = ["ref", "var", "slot", "key"];
+    let own = map.iter().filter(|(k, _)| keys.contains(&k.as_str()));
+    serde_json::from_value(own.map(|(k, v)| (k.clone(), v.clone())).collect())
+}
+
 struct Fixing<'a> {
     world: &'a World,
     ctx: &'a EvalContext,
@@ -185,9 +192,9 @@ impl Fixing<'_> {
                 player: Some(player),
                 ..
             } => self.players(player),
-            PredicateAST::SameAs { reference } | PredicateAST::CrewedThisTurn { reference } => {
-                self.reference(reference)
-            }
+            PredicateAST::SameAs { reference }
+            | PredicateAST::CouldBeTargetOf { reference }
+            | PredicateAST::CrewedThisTurn { reference } => self.reference(reference),
             PredicateAST::Shares {
                 with: reference, ..
             } => self.information(reference),
@@ -289,6 +296,69 @@ impl Fixing<'_> {
 }
 
 impl World {
+    /// CR 608.2h, 611.2c. Replaces each reference to objects of the resolving effect in the
+    /// parameters of a keyword that it gives by those objects. One that names nothing now names
+    /// nothing later. The rest of the parameters is read when the keyword is used.
+    pub(super) fn fix_keyword_objects(&self, ctx: &EvalContext, value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                if map.contains_key("ref")
+                    && let Ok(reference) = named_reference(map)
+                    && let Some(found) = self.fixed_objects(ctx, &reference)
+                {
+                    for key in ["ref", "var", "slot", "key"] {
+                        map.remove(key);
+                    }
+                    let grant = |id: Option<&ObjectId>| match id {
+                        Some(id) => json!({"ref": "GRANT_SOURCE", "grantObject": id.get()}),
+                        None => json!({"ref": "GRANT_SOURCE"}),
+                    };
+                    if found.len() > 1 && map.get("pred").is_some_and(|p| p == "SAME_AS") {
+                        map.remove("pred");
+                        let any = found.iter().map(|id| {
+                            let mut one = grant(Some(id));
+                            one["pred"] = json!("SAME_AS");
+                            one
+                        });
+                        map.insert("op".into(), json!("OR"));
+                        map.insert("conditions".into(), any.collect());
+                    } else if let Value::Object(one) = grant(found.first()) {
+                        map.extend(one);
+                    }
+                    return;
+                }
+                for v in map.values_mut() {
+                    self.fix_keyword_objects(ctx, v);
+                }
+            }
+            Value::Array(items) => {
+                for v in items {
+                    self.fix_keyword_objects(ctx, v);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The objects that `reference` names now, if it is one that only the resolving effect knows.
+    fn fixed_objects(&self, ctx: &EvalContext, reference: &ReferenceAST) -> Option<Vec<ObjectId>> {
+        if !matches!(
+            reference,
+            ReferenceAST::Bound { .. }
+                | ReferenceAST::Target { .. }
+                | ReferenceAST::Remembered { .. }
+                | ReferenceAST::Chosen { .. }
+        ) {
+            return None;
+        }
+        let found = resolve_reference(self, ctx, reference).ok()?;
+        let objects = found.items.into_iter().map(|r| match r {
+            Referent::Object(id) => Some(id),
+            Referent::Player(_) => None,
+        });
+        objects.collect()
+    }
+
     /// The players that the rule effect `rule` applies to, as the effect of `ctx` is applied. A
     /// resolved printed effect and an injected one both ask here (REQ-DSL-010, REQ-API-003).
     ///

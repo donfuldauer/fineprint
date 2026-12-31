@@ -330,6 +330,7 @@ impl World {
             entry_counters: None,
             attacking: None | Some(fineprint_dsl::effect::EnterAttacking::Any(false)),
             face_down_as: None,
+            enter_as: None,
             objects,
             to_zone,
             position,

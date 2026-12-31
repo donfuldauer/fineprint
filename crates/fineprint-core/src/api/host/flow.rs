@@ -618,10 +618,12 @@ impl World {
                 })
                 .collect();
         }
+        let held = |&id: &ObjectId| Some((id, self.permanents.get(id)?.controller()));
+        let former = changed.iter().filter_map(held).collect();
         let events = self.sync_controllers(Some(&changed))?;
         if !events.is_empty() {
             self.check_ascend()?;
-            self.detect_events(&events)?;
+            self.detect_control(&events, former)?;
         }
         Ok(())
     }
@@ -780,8 +782,8 @@ impl World {
 }
 
 impl FlowHost for World {
-    fn card_names_of_type(&self, kind: &str, required: bool) -> Vec<String> {
-        self.registered_face_names(Some((kind, required)))
+    fn card_names_of_type(&self, filter: &fineprint_dsl::expr::PredicateAST) -> Vec<String> {
+        self.registered_face_names(Some(filter))
             .into_iter()
             .collect()
     }
@@ -820,6 +822,18 @@ impl FlowHost for World {
     fn record_trial(&mut self, occurrence: crate::triggers::TriggerEvent) -> Result<(), Interrupt> {
         self.publish_chance(&occurrence);
         self.detect_events(&[occurrence])
+    }
+
+    fn extra_votes(&self, voter: PlayerId) -> Result<Vec<(Option<ObjectId>, bool)>, Interrupt> {
+        let rules = self.live_rules()?;
+        Ok(rules
+            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, voter)
+            .filter(|rule| rule.action() == Some("EXTRA_VOTE"))
+            .map(|rule| {
+                let optional = rule.modification.params.get("optional");
+                (rule.source, optional.is_some_and(|v| v == true))
+            })
+            .collect())
     }
 
     fn vote_finished(&mut self, votes: &[(PlayerId, VoteChoice)]) -> Result<(), Interrupt> {
@@ -862,6 +876,7 @@ impl FlowHost for World {
         &self,
         mark: u64,
         action: &Instruction,
+        hidden: bool,
     ) -> Option<Vec<(ObjectId, Option<ObjectId>)>> {
         use crate::events::Outcome;
         use crate::interp::InterpEnv;
@@ -879,6 +894,7 @@ impl FlowHost for World {
             action = only;
         }
         let expected = match action {
+            Instruction::Draw { .. } => return Some(self.drawn_since(mark)),
             Instruction::Mill { .. } => ZoneChangeCause::Mill,
             Instruction::Discard { .. } => ZoneChangeCause::Discard,
             Instruction::Destroy { .. } => ZoneChangeCause::Destroy,
@@ -887,13 +903,19 @@ impl FlowHost for World {
                 to_zone: fineprint_dsl::expr::Zone::Exile,
                 ..
             } => ZoneChangeCause::Exile,
-            Instruction::Move { .. } => ZoneChangeCause::Other,
+            Instruction::Move { .. } | Instruction::Manifest { .. } | Instruction::Cloak { .. } => {
+                ZoneChangeCause::Other
+            }
             Instruction::CounterSpell { .. } => ZoneChangeCause::CounterSpell,
             Instruction::SearchLibrary {
                 to_zone: fineprint_dsl::expr::Zone::Exile,
                 ..
             } => ZoneChangeCause::Exile,
             Instruction::SearchLibrary { .. } => ZoneChangeCause::Other,
+            // docs/EXT-DIGITAL.md. The action itself noted what it found or made.
+            Instruction::NativeEffect(n) if n.id == "native.digital" => {
+                return Some(self.digital_results());
+            }
             _ => return None,
         };
         // CR 701.23. A found card that stays in a library keeps its identity there.
@@ -910,6 +932,7 @@ impl FlowHost for World {
                 destination: Some(fineprint_dsl::effect::CounterDestination::Exile),
                 ..
             } => to == ZoneId::Exile,
+            Instruction::Manifest { .. } | Instruction::Cloak { .. } => to == ZoneId::Battlefield,
             Instruction::Move { to_zone, .. } | Instruction::SearchLibrary { to_zone, .. } => {
                 use fineprint_dsl::expr::Zone;
                 match to_zone {
@@ -940,8 +963,10 @@ impl FlowHost for World {
                     continue;
                 }
                 let public = |id: ObjectId| {
-                    (stays || self.zones.is_public_info(id) == Some(true))
-                        && self.object(id).is_some_and(|o| !o.is_token)
+                    // CR 708.2. A face-down permanent is an object that everyone sees.
+                    let seen =
+                        m.to == ZoneId::Battlefield || self.zones.is_public_info(id) == Some(true);
+                    (stays || hidden || seen) && self.object(id).is_some_and(|o| !o.is_token)
                 };
                 let mut found = Vec::new();
                 if arrival(m.to) {
@@ -1462,5 +1487,25 @@ fn describes_event(action: &Instruction, event: &GameEvent) -> bool {
             GameEvent::CreateToken { .. } | GameEvent::AddCounters { .. }
         ),
         _ => false,
+    }
+}
+
+impl World {
+    /// CR 121.1. The cards drawn since `mark` that are still in the hand that they were drawn into,
+    /// each with the object that it is now. The instructions after the draw refer to them, which
+    /// shows them to nobody.
+    fn drawn_since(&self, mark: u64) -> Vec<(ObjectId, Option<ObjectId>)> {
+        use crate::events::Outcome;
+        let batches = self.events.log().batches_since(mark);
+        let drawn = batches.iter().flat_map(|b| &b.events).filter_map(|event| {
+            let (GameEvent::Draw { .. }, Outcome::ZoneChange(m)) =
+                (event.instance.event(), &event.outcome)
+            else {
+                return None;
+            };
+            let there = self.zones.object(m.new).is_some_and(|o| o.zone == m.to);
+            Some((m.old, there.then_some(m.new)))
+        });
+        drawn.collect()
     }
 }

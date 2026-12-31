@@ -17,14 +17,51 @@ pub(super) fn visit(
     span: (u32, u32),
     lights: &[u8],
 ) -> Option<Vec<super::AbilityAST>> {
-    use super::{AbilityAST, AbilityKind, modal, render_tokens, semantic};
-
     if lights.is_empty()
         || lights.iter().any(|n| !(1..=6).contains(n))
         || lights.windows(2).any(|pair| pair[0] >= pair[1])
     {
         return None;
     }
+    let template = venue_body(vocab, line, id, span)?;
+    lights
+        .iter()
+        .map(|n| {
+            let mut ability = template.clone();
+            ability["abilityId"] = json!(format!("{id}.light{n}"));
+            ability["trigger"] = json!({"mode":"EVENT","event":{
+                "kind":"ROLLED_DIE","subject":{"ref":"SELF"},
+                "filters":{"variant":format!("VISIT_{n}")}
+            }});
+            serde_json::from_value(ability).ok()
+        })
+        .collect()
+}
+
+/// The ability of a venue that triggers when its prize is claimed.
+pub(super) fn prize(
+    vocab: &super::RulesVocabulary,
+    line: &super::TokenizedAbility,
+    id: &str,
+    span: (u32, u32),
+) -> Option<Vec<super::AbilityAST>> {
+    let mut ability = venue_body(vocab, line, id, span)?;
+    ability["trigger"] = json!({"mode":"EVENT","event":{
+        "kind":"DESIGNATION_GAINED","subject":{"ref":"SELF"},
+        "filters":{"variant":"PRIZE_CLAIMED"}
+    }});
+    Some(vec![serde_json::from_value(ability).ok()?])
+}
+
+/// The printed body after "Visit" or "Prize", as a triggered ability without its trigger.
+fn venue_body(
+    vocab: &super::RulesVocabulary,
+    line: &super::TokenizedAbility,
+    id: &str,
+    span: (u32, u32),
+) -> Option<Value> {
+    use super::{AbilityAST, AbilityKind, modal, render_tokens, semantic};
+
     // Reuse the ordinary action and modal grammar. The printed body is
     // evaluated on resolution, including any leading conditional.
     let body = match line.kind {
@@ -48,17 +85,7 @@ pub(super) fn visit(
     let mut template = serde_json::to_value(body).ok()?;
     template.as_object_mut()?.remove("abilityWord");
     template["kind"] = json!("TRIGGERED");
-    lights
-        .iter()
-        .map(|n| {
-            template["abilityId"] = json!(format!("{id}.light{n}"));
-            template["trigger"] = json!({"mode":"EVENT","event":{
-                "kind":"ROLLED_DIE","subject":{"ref":"SELF"},
-                "filters":{"variant":format!("VISIT_{n}")}
-            }});
-            serde_json::from_value(template.clone()).ok()
-        })
-        .collect()
+    Some(template)
 }
 
 pub(super) fn compare(lhs: Value, text: &str) -> Option<Value> {

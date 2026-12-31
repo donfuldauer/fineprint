@@ -149,3 +149,34 @@ fn a_reading_covers_the_keywords_of_its_line() {
     let twice = format!("{text}\nBrightword");
     assert_eq!(status(&twice, &read, &word), SupportStatus::Partial);
 }
+
+/// REQ-ING-007. A reading can stand for a line with the lines after it, and the lines that follow
+/// keep the numbers of the printed ones.
+#[test]
+fn a_reading_covers_the_lines_after_it() {
+    let more = "Then count it.";
+    let text = format!("{ODD}\n{more}\n{ODD}");
+    let words = ("words", json!(PLAIN));
+    let mut both = line(0, &format!("{ODD}\n{more}"), words.clone());
+    both["covers"] = json!(1);
+    let last = line(2, ODD, words);
+    let status = |lines: &[Value]| {
+        let d = built(&text, lines).definitions[ID].clone();
+        (d.support_status, d.faces[0].abilities.len())
+    };
+    assert_eq!(
+        status(&[both.clone(), last.clone()]),
+        (SupportStatus::AutoParsed, 2)
+    );
+    assert_eq!(
+        status(std::slice::from_ref(&last)).0,
+        SupportStatus::Partial
+    );
+    let mut wrong = both.clone();
+    wrong["textHash"] = last["textHash"].clone();
+    assert_eq!(status(&[wrong, last]).0, SupportStatus::Partial);
+    for bad in [json!(0), json!(-1), json!("1"), json!(1000)] {
+        both["covers"] = bad;
+        assert!(readings(std::slice::from_ref(&both)).is_err());
+    }
+}

@@ -55,7 +55,8 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
         "ADD_KEYWORD" => granted_keyword(map),
         "CHOOSE_MODE" => mode_targets(map),
         "PLAY_PERMISSION_GRANT" => super::play::grant_mode_fault(map.get("alsoAs")?.as_str()?),
-        "NATIVE_EFFECT" => super::become_copy::copy_call_fault(map),
+        "NATIVE_EFFECT" => super::become_copy::copy_call_fault(map)
+            .or_else(|| super::cost_laws::copy_price_fault(map)),
         "CREATE_DELAYED_TRIGGER" => {
             let mode = map.get("trigger")?.get("mode")?;
             (mode == "STATE")
@@ -74,6 +75,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                     .or_else(|| super::cast_grants::next_cast_fault(rule, true))
                     .or_else(|| super::play::use_limit_fault(rule, true))
                     .or_else(|| super::payments::keyword_price_fault(rule))
+                    .or_else(|| super::cost_laws::cost_law_fault(rule))
                     .or_else(|| ban_fault(rule))
                     .or_else(|| cause_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
@@ -107,6 +109,9 @@ const BANS: [&str; 4] = ["SACRIFICE", "UNTAP", "PHASE_IN", "PHASE_OUT"];
 fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
     use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST, Zone};
     let param = |key: &str| rule.params.get(key);
+    if let Some(why) = crate::combat::attack::company_fault(rule) {
+        return Some(why);
+    }
     if rule.kind == RuleKind::MaxHandSize {
         let sound = ["set", "delta"].iter().all(|key| {
             param(key).is_none_or(|v| {
@@ -114,6 +119,29 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
             })
         });
         return (!sound).then(|| "MAX_HAND_SIZE has a value that a match can't read".into());
+    }
+    if param("action").is_some_and(|a| a == "EXTRA_VOTE") {
+        let sound = rule.kind == RuleKind::ZoneRule
+            && param("optional").is_none_or(|v| v == true)
+            && rule
+                .params
+                .keys()
+                .all(|k| matches!(k.as_str(), "action" | "optional" | "players"));
+        return (!sound).then(|| "EXTRA_VOTE: a ZONE_RULE with players and optional: true".into());
+    }
+    // Players described by a predicate, and numbers about the affected player (`live_rules`).
+    let described = super::World::described_players(rule).is_some();
+    let affected = param("objects").is_some_and(super::combat::names_affected);
+    let limited = param("maxSpellsPerTurn").is_some();
+    let casts = param("action").is_some_and(|a| a == "CAST" || a == "PLAY_LAND");
+    if (described || affected)
+        && (rule.kind != RuleKind::Prohibition || !casts || limited || described && affected)
+    {
+        return Some(
+            "only a PROHIBITION of CAST or PLAY_LAND has players described by a predicate or \
+             objects that name the AFFECTED player"
+                .into(),
+        );
     }
     if rule.kind != RuleKind::Prohibition {
         return None;
@@ -130,6 +158,11 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
                 .all(|k| matches!(k.as_str(), "action" | "objects" | "players"));
         return (!sound)
             .then(|| format!("PROHIBITION {action}: it needs objects, and nothing else"));
+    }
+    if action == "COPY" {
+        let itself = param("objects") == Some(&serde_json::json!({"ref":"SELF"}));
+        let sound = itself && rule.cost.is_none() && rule.params.len() == 2;
+        return (!sound).then(|| "PROHIBITION COPY: its objects are SELF, and nothing else".into());
     }
     if param("activationKeyword").is_some_and(|k| action != "ACTIVATE" || !k.is_string()) {
         return Some("PROHIBITION: activationKeyword is a word, and only for ACTIVATE".into());
@@ -170,6 +203,9 @@ fn cause_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String
     if rule.kind != RuleKind::Prohibition && causes.is_object() {
         // in a rule about triggers the causes are the objects of the event, not who acts
         return None;
+    }
+    if let Some(fault) = super::cost_laws::cost_ban_fault(rule) {
+        return fault;
     }
     let action = rule.params.get("action").and_then(Value::as_str);
     let sound = rule.kind == RuleKind::Prohibition
@@ -233,6 +269,9 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
             .or_else(|| {
                 a.effects.iter().find_map(|e| match e {
                     // A printed ability that changes damage is a REPLACEMENT ability.
+                    StaticEffect::Rule(rule) if super::damage_rules::keeps_damage(rule) => {
+                        super::damage_rules::damage_rule_fault(rule)
+                    }
                     StaticEffect::Rule(rule) if rule.kind == RuleKind::DamageRule => {
                         Some("a static ability has no DAMAGE_RULE".into())
                     }
@@ -247,11 +286,20 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                     {
                         Some("a static ability has no rule that replaces an event".into())
                     }
+                    StaticEffect::Rule(rule)
+                        if super::cast_grants::is_own_grant(rule)
+                            && a.base.functions_in.as_deref()
+                                != Some(&[fineprint_dsl::expr::Zone::Stack]) =>
+                    {
+                        Some("GRANT_CAST_TRIGGER for SELF needs functionsIn STACK".into())
+                    }
                     StaticEffect::Rule(rule) => super::payments::library_price_fault(rule)
                         .or_else(|| super::symbols::x_law_fault(rule))
                         .or_else(|| super::play::use_limit_fault(rule, false))
                         .or_else(|| super::play::look_permission_fault(rule))
+                        .or_else(|| super::play::exile_look_fault(rule))
                         .or_else(|| super::payments::keyword_price_fault(rule))
+                        .or_else(|| super::cost_laws::cost_law_fault(rule))
                         .or_else(|| targeting_fault(rule))
                         .or_else(|| super::payments::land_output::output_law_fault(rule))
                         .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))

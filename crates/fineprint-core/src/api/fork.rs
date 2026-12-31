@@ -705,7 +705,7 @@ fn resumes(live: &World, chunk: Option<&Chunk>) -> bool {
 /// owner chose secretly (CR 702.106a). Their number follows the sampled card, so it doesn't
 /// tell how many were chosen (CR 702.106f).
 ///
-/// With them, the creature types that stand in for those chosen in secret as a permanent entered
+/// With them, the values that stand in for those chosen in secret as a permanent entered
 /// (REQ-CORE-004), by object and key.
 ///
 /// Last, for each player who was asked for a companion or whose sideboard the viewer knows, the
@@ -789,40 +789,100 @@ impl SecretNames {
         kept
     }
 
-    /// A random creature type for each one that the viewer doesn't know, objects and keys
-    /// ascending, those of objects that left the battlefield included. No other value can be
-    /// chosen in secret as a permanent enters.
+    /// A random value for each choice that the viewer doesn't know, objects and keys ascending,
+    /// those of objects that left the battlefield included. It is of the kind of the real one,
+    /// which the card tells, and is drawn from what could have been chosen.
     fn sample_types(
         world: &mut World,
         live: &World,
         viewer: PlayerId,
     ) -> BTreeMap<(ObjectId, String), crate::memory::ChoiceValue> {
+        use crate::memory::ChoiceValue as V;
         let subjects = live.play.control.viewing_players(viewer);
-        let mut unknown = BTreeSet::new();
+        let mut unknown = BTreeMap::new();
         let left = live.lki.ids().into_iter();
         let left = left.filter_map(|id| Some((id, live.lki.get(id)?.memory())));
         let here = live.memories.ids().into_iter();
         let here = here.filter_map(|id| Some((id, live.memories.get(id)?)));
         for (id, memory) in here.chain(left) {
             for (key, known_to) in memory.private_choices() {
-                if known_to.is_disjoint(&subjects) {
-                    unknown.insert((id, key.to_owned()));
+                if known_to.is_disjoint(&subjects)
+                    && let Some(value) = memory.choice(key)
+                {
+                    let domain = Self::domain(live, key, value);
+                    unknown.insert((id, key.to_owned()), domain);
                 }
             }
         }
-        let types: Vec<_> = live.vocabulary.subtypes_of("Creature").collect();
+        let types: Vec<_> = live
+            .vocabulary
+            .subtypes_of("Creature")
+            .map(|t| V::CreatureType(t.to_owned()))
+            .collect();
         let mut sampled = BTreeMap::new();
-        for at in unknown {
-            let index = world.game.prng_mut().next_bounded(types.len() as u64);
-            if let Some(name) = index
+        for (at, domain) in unknown {
+            let domain = domain.as_ref().unwrap_or(&types);
+            let index = world.game.prng_mut().next_bounded(domain.len() as u64);
+            if let Some(value) = index
                 .and_then(|i| usize::try_from(i).ok())
-                .and_then(|i| types.get(i))
+                .and_then(|i| domain.get(i))
             {
-                let value = crate::memory::ChoiceValue::CreatureType((*name).to_owned());
-                sampled.insert(at, value);
+                sampled.insert(at, value.clone());
             }
         }
         sampled
+    }
+
+    /// What could have been chosen under `key` where `value` was, or `None` for a creature type.
+    fn domain(
+        live: &World,
+        key: &str,
+        value: &crate::memory::ChoiceValue,
+    ) -> Option<Vec<crate::memory::ChoiceValue>> {
+        use crate::memory::ChoiceValue as V;
+        use fineprint_dsl::ability::ReplacementOp;
+        use fineprint_dsl::card::AbilityAST;
+        use fineprint_dsl::choice::ChoiceCandidates;
+        Some(match value {
+            V::Player(_) => live
+                .game
+                .turn_order()
+                .iter()
+                .map(|&p| V::Player(p))
+                .collect(),
+            V::Number(_) => (0..=20).map(V::Number).collect(),
+            V::Color(_) => fineprint_dsl::mana::Color::ALL
+                .into_iter()
+                .map(|c| V::Color(c.letter().to_string()))
+                .collect(),
+            // The words of the card stand together in one list, whichever of them it was.
+            V::Anchor(word) => live
+                .defs
+                .values()
+                .flat_map(|d| &d.faces)
+                .flat_map(|f| &f.abilities)
+                .find_map(|a| {
+                    let AbilityAST::Replacement(a) = a else {
+                        return None;
+                    };
+                    a.replace_with.iter().find_map(|op| match op {
+                        ReplacementOp::Choose { choice, store } if store == key => {
+                            match &choice.candidates {
+                                Some(ChoiceCandidates::Enum(list)) if list.contains(word) => {
+                                    Some(list.iter().cloned().map(V::Anchor).collect())
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    })
+                })
+                .unwrap_or_else(|| vec![V::Anchor("-".to_owned())]),
+            V::CardName(_) => (live.registered_face_names(None).into_iter())
+                .map(V::CardName)
+                .collect(),
+            V::CreatureType(_) | V::CardType(_) | V::Mode(_) | V::Object(_) => return None,
+        })
     }
 
     /// Replaces the Memory of every such object `world` has. The viewer can see none of it.

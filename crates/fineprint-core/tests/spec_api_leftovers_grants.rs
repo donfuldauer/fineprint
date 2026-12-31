@@ -75,8 +75,9 @@ fn req_ing_008_static_grants_are_accepted_where_they_are_offered() {
         let params = json!({"cost": [price("{1}")]});
         accepted(&giving("HAND", name, params.clone()));
         let below = giving("GRAVEYARD", name, params);
-        // Their condition is about the turn, so a permission to cast from elsewhere can use them.
-        if ["FREERUNNING", "SPECTACLE", "SURGE"].contains(&name) {
+        // No condition of these is about the hand, so a permission to cast from elsewhere can use
+        // them.
+        if ["BLITZ", "FREERUNNING", "SPECTACLE", "SURGE"].contains(&name) {
             accepted(&below);
         } else {
             refused(&below, &["STATIC"]);
@@ -87,9 +88,10 @@ fn req_ing_008_static_grants_are_accepted_where_they_are_offered() {
         accepted(&giving("GRAVEYARD", name, params.clone()));
         refused(&giving("HAND", name, params), &["STATIC"]);
     }
-    // The discarded card is a new object in exile, without the grant.
+    // The discarded card keeps the madness that it had in the hand (CR 400.7k).
     let params = json!({"cost": [price("{1}")]});
-    refused(&giving("HAND", "MADNESS", params), &["STATIC"]);
+    accepted(&giving("HAND", "MADNESS", params.clone()));
+    refused(&giving("GRAVEYARD", "MADNESS", params), &["STATIC"]);
 }
 
 /// REQ-CAST-001, REQ-DSL-014, CR 113.1a, 118.9 (#396): each keyword is offered to the cards that the

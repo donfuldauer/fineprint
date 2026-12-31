@@ -503,6 +503,7 @@ fn req_core_005_grant_digest_includes_expiry() {
             exile_on_graveyard: false,
             until_next_grant: false,
             enters_tapped: false,
+            only_if: None,
         },
         ExpiryHook::EndOfTurnCleanup,
     ));

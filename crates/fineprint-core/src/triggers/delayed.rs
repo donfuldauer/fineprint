@@ -150,7 +150,42 @@ pub(crate) const TURN_SCOPE: &str = "$timing.thisTurn";
 /// The player whose turn ends the lifetime, if it isn't the controller.
 pub(crate) const TURN_PLAYER: &str = "$timing.player";
 
+/// The turn in which it was created, if nothing in that turn triggers it.
+pub(crate) const AFTER_TURN: &str = "$timing.after";
+
+/// Marks one that is gone after a stated number of uses.
+pub(crate) const LIMITED_USES: &str = "$timing.uses";
+
+/// Marks a boon of its controller (docs/EXT-DIGITAL.md).
+pub(crate) const BOON: &str = "$timing.boon";
+
+impl Delayed {
+    /// Whether it still waits for a later turn than `turn`.
+    fn sleeps(&self, turn: u64) -> bool {
+        use fineprint_dsl::ability::FilterValue as F;
+        matches!(self.captured.get(AFTER_TURN), Some(EventField::Value(F::Int(made)))
+            if u64::try_from(*made).is_ok_and(|made| turn <= made))
+    }
+    /// Whether every use of a limited number is spent, so that it can never trigger again.
+    fn spent(&self) -> bool {
+        self.captured.contains_key(LIMITED_USES)
+            && self
+                .ability
+                .limit
+                .and_then(|limit| limit.per_game)
+                .is_some_and(|n| self.counts.this_game >= n)
+    }
+}
+
 impl DelayedTriggers {
+    /// How many boons `player` has.
+    pub(crate) fn boons(&self, player: PlayerId) -> i64 {
+        let boons = self
+            .entries
+            .values()
+            .filter(|d| d.controller == player && d.captured.contains_key(BOON));
+        i64::try_from(boons.count()).unwrap_or(i64::MAX)
+    }
     /// CR 603.7b. Only registrations expire, never queued triggers.
     pub(crate) fn expire_turn(&mut self) {
         self.entries.retain(|_, d| {
@@ -343,7 +378,7 @@ impl DelayedTriggers {
             let Some(n) = self.lookup(w.source, &w.ability_id) else {
                 continue;
             };
-            let Some(d) = self.entries.get(&n) else {
+            let Some(d) = self.entries.get(&n).filter(|d| !d.sleeps(turn)) else {
                 continue;
             };
             let mut bindings = w.bindings.clone();
@@ -387,6 +422,7 @@ impl DelayedTriggers {
         for n in fired_once.into_keys() {
             self.entries.remove(&n);
         }
+        self.entries.retain(|_, d| !d.spent());
         out
     }
 
@@ -414,7 +450,7 @@ impl DelayedTriggers {
         turn: u64,
         id: DelayedTriggerId,
     ) -> Option<PendingTrigger> {
-        let d = self.entries.get(&id.0)?;
+        let d = self.entries.get(&id.0).filter(|d| !d.sleeps(turn))?;
         if !condition_ok(env, StateView::PostEvent, id.0, d, &d.captured) {
             return None;
         }
@@ -433,7 +469,7 @@ impl DelayedTriggers {
             d.captured.clone(),
             &d.ability,
         );
-        if d.one_shot {
+        if d.one_shot || d.spent() {
             self.entries.remove(&id.0);
         }
         Some(pending)

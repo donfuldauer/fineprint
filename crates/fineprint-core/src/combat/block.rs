@@ -31,7 +31,8 @@
 //! - `BLOCK_RESTRICTION` without `"notAlone"`: "the selected blockers can't block the selected
 //!   attackers" (a pair restriction, CR 509.1b). With `"notAlone": true`: "a selected blocker
 //!   can't be declared if it would be the only declared blocker" (a group restriction, CR 506.5);
-//!   `"attackers"` is ignored in this form. A `"notAlone"` that is not `true` makes the whole
+//!   `"attackers"` is ignored in this form. `"minOthers"`, `"alongside"` (asked with
+//!   [`BlockHost::blocker_alongside`]) and `"onlyAlone"` as for `ATTACK_RESTRICTION`. A `"notAlone"` that is not `true` makes the whole
 //!   entry ignored.
 //! - `EVASION` (an attacking creature's restriction, CR 509.1b; cumulative): `"attackers"`
 //!   selects the attacking creatures it restricts. `"blockedOnlyBy"`: a (blocker, attacker) pair
@@ -81,8 +82,8 @@
 //! dynamic programme over the eligible blockers in ascending id order. Its state is, for each
 //! *constrained* attacker (one with a per-attacker requirement, a binding `"minBlockers"` of 2 or more or any
 //! `"maxBlockers"`), its number of blockers so far, capped at the largest binding bound and
-//! pruned as soon as it exceeds the smallest `"maxBlockers"`; plus, when a `"notAlone"`
-//! restriction exists, whether no, exactly one (which), or several blockers are declared. A
+//! pruned as soon as it exceeds the smallest `"maxBlockers"`; plus, for each
+//! restriction about company, how much of it is declared and needed. A
 //! blocker's options are its subsets of cost-free allowed attackers within its capacity; the
 //! unconstrained attackers only matter through the requirements they satisfy, so they are
 //! grouped by that profile and options with the same effect on the state are merged (best score
@@ -119,7 +120,7 @@ use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
 use fineprint_dsl::ability::{CostAST, RuleKind};
 use serde_json::Value;
 
-use super::attack::{Paid, pay_attack_cost, total_attack_cost, undo};
+use super::attack::{Company, Paid, pay_attack_cost, total_attack_cost, undo};
 use crate::casting::{CostError, LockedCost, PayRolledBack, PayState};
 #[cfg(doc)]
 use crate::casting::{PayStopReason, pay_total_cost};
@@ -132,8 +133,8 @@ use crate::txn::Transactions;
 const BLOCKERS: &str = "blockers";
 /// The `"attackers"` selector param.
 const ATTACKERS: &str = "attackers";
-/// The `"notAlone"` group restriction param.
-const NOT_ALONE: &str = "notAlone";
+/// The `"alongside"` group restriction param.
+const ALONGSIDE: &str = "alongside";
 /// The `"blockedOnlyBy"` pair selector of `EVASION`.
 const BLOCKED_ONLY_BY: &str = "blockedOnlyBy";
 /// The `"minBlockers"` param of `EVASION`.
@@ -195,6 +196,12 @@ pub trait BlockHost {
     /// `attacker`, read in the context of both creatures (CR 509.1b). Called only when the param
     /// is present.
     fn pair_matches(&self, entry: &RuleEntry, blocker: ObjectId, attacker: ObjectId) -> bool;
+
+    /// Whether the entry's `"alongside"` selector selects `blocker`. Called only when the param
+    /// is present.
+    fn blocker_alongside(&self, _entry: &RuleEntry, _blocker: ObjectId) -> bool {
+        false
+    }
 }
 
 /// A proposed block declaration: each blocker with the attackers it blocks (SRS 5.2 step 1).
@@ -310,18 +317,17 @@ pub enum BlockOutcome {
 enum Restriction<'h> {
     /// "The selected blockers can't block the selected attackers" (CR 509.1b).
     Pair(&'h RuleEntry),
-    /// "A selected blocker can't block alone" (CR 506.5, 509.1b).
-    NotAlone(&'h RuleEntry),
+    /// What a selected blocker needs of the other blockers (CR 506.5, 509.1b).
+    Alone(&'h RuleEntry, Company),
 }
 
 impl<'h> Restriction<'h> {
     /// Parses `entry`; `None` when it is malformed (ignored, R12).
     fn parse(entry: &'h RuleEntry) -> Option<Restriction<'h>> {
-        match entry.modification.params.get(NOT_ALONE) {
-            None => Some(Restriction::Pair(entry)),
-            Some(Value::Bool(true)) => Some(Restriction::NotAlone(entry)),
-            Some(_) => None,
-        }
+        Some(match Company::parse(&entry.modification.params)? {
+            None => Restriction::Pair(entry),
+            Some(company) => Restriction::Alone(entry, company),
+        })
     }
 }
 
@@ -412,8 +418,8 @@ struct Model<'h> {
     checks: Vec<Check<'h>>,
     /// The applying pair restrictions, in application order.
     pairs: Vec<&'h RuleEntry>,
-    /// The applying `"notAlone"` restrictions, in application order.
-    alones: Vec<&'h RuleEntry>,
+    /// The applying restrictions about company, in application order.
+    alones: Vec<(&'h RuleEntry, Company)>,
     /// The evasion entries, in application order.
     evasions: Vec<Evasion<'h>>,
     /// The applying requirements, in application order.
@@ -437,6 +443,11 @@ fn selects_blocker(host: &dyn BlockHost, entry: &RuleEntry, blocker: ObjectId) -
 /// Whether `entry`'s `"attackers"` selector selects `attacker` (absent: every creature).
 fn selects_attacker(host: &dyn BlockHost, entry: &RuleEntry, attacker: ObjectId) -> bool {
     !entry.modification.params.contains_key(ATTACKERS) || host.attacker_matches(entry, attacker)
+}
+
+/// Whether `blocker` is company in a restriction with [`Company`].
+fn is_company(host: &dyn BlockHost, entry: &RuleEntry, blocker: ObjectId) -> bool {
+    !entry.modification.params.contains_key(ALONGSIDE) || host.blocker_alongside(entry, blocker)
 }
 
 /// The non-empty entries of `declaration` (an empty set means "not blocking").
@@ -511,7 +522,7 @@ impl<'h> Model<'h> {
             .iter()
             .map(|&r| {
                 let e = match r {
-                    Restriction::Pair(e) | Restriction::NotAlone(e) => e,
+                    Restriction::Pair(e) | Restriction::Alone(e, _) => e,
                 };
                 (e, Check::Restriction(r))
             })
@@ -524,13 +535,13 @@ impl<'h> Model<'h> {
             .iter()
             .filter_map(|r| match *r {
                 Restriction::Pair(e) => Some(e),
-                Restriction::NotAlone(_) => None,
+                Restriction::Alone(..) => None,
             })
             .collect();
         let alones = restrictions
             .iter()
             .filter_map(|r| match *r {
-                Restriction::NotAlone(e) => Some(e),
+                Restriction::Alone(e, company) => Some((e, company)),
                 Restriction::Pair(_) => None,
             })
             .collect();
@@ -700,11 +711,12 @@ impl<'h> Model<'h> {
                 .iter()
                 .any(|&(b, a)| selects_blocker(host, e, b) && selects_attacker(host, e, a))
                 .then_some(e.id),
-            // CR 506.5: a selected creature can't block alone.
-            Check::Restriction(Restriction::NotAlone(e)) => (blockers.len() == 1
-                && blockers
-                    .first()
-                    .is_some_and(|&b| selects_blocker(host, e, b)))
+            // CR 506.5: the company of a selected creature.
+            Check::Restriction(Restriction::Alone(e, company)) => (!company.obeyed(
+                blockers
+                    .iter()
+                    .map(|&b| (selects_blocker(host, e, b), is_company(host, e, b))),
+            ))
             .then_some(e.id),
             Check::Evasion(v) => {
                 let pair_broken = v.only_by
@@ -727,13 +739,8 @@ impl<'h> Model<'h> {
 // The exact maximum
 // ---------------------------------------------------------------------------------------------
 
-/// The `"notAlone"` part of the solver state: how many blockers are declared so far.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Alone {
-    None,
-    One(ObjectId),
-    Many,
-}
+/// The part of the solver state that is about company: [`Company::step`] of each restriction.
+type Alone = Vec<u32>;
 
 /// The bounds of one constrained attacker: `(lo, hi, cap)`.
 type Bounds = (u64, Option<u64>, u64);
@@ -913,10 +920,8 @@ fn solve(model: &Model<'_>, trace: bool) -> (u64, BlockDeclaration) {
             bonuses.push(1);
         }
     }
-    let track_alone = !model.alones.is_empty();
-
     let mut states: BTreeMap<(Vec<u64>, Alone), u64> = BTreeMap::new();
-    states.insert((vec![0; bounds.len()], Alone::None), 0);
+    states.insert((vec![0; bounds.len()], vec![0; model.alones.len()]), 0);
     // With `trace`, for each blocker: how each state after it was reached.
     let mut trail = Vec::new();
     for &b in &blockers {
@@ -925,6 +930,12 @@ fn solve(model: &Model<'_>, trace: bool) -> (u64, BlockDeclaration) {
             .iter()
             .filter(|(_, _, entry)| selects_blocker(host, entry, b))
             .map(|&(attacker, place, _)| (attacker, place))
+            .collect();
+        // Of each restriction about company: whether it selects b, and whether b is company.
+        let roles: Vec<(bool, bool)> = model
+            .alones
+            .iter()
+            .map(|(e, _)| (selects_blocker(host, e, b), is_company(host, e, b)))
             .collect();
         let mut next: BTreeMap<(Vec<u64>, Alone), u64> = BTreeMap::new();
         let mut back = BTreeMap::new();
@@ -946,14 +957,16 @@ fn solve(model: &Model<'_>, trace: bool) -> (u64, BlockDeclaration) {
                         c[place] = 1;
                     }
                 }
-                let al = if track_alone && *is_declared {
-                    match alone {
-                        Alone::None => Alone::One(b),
-                        _ => Alone::Many,
+                let mut al = alone.clone();
+                if *is_declared {
+                    let steps = al.iter_mut().zip(&model.alones).zip(&roles);
+                    for ((state, (_, company)), &(selected, counts)) in steps {
+                        let Some(next) = company.step(*state, selected, counts) else {
+                            continue 'option;
+                        };
+                        *state = next;
                     }
-                } else {
-                    *alone
-                };
+                }
                 let total = value.saturating_add(*score);
                 let key = (c, al);
                 if trace && next.get(&key).is_none_or(|&best| total > best) {
@@ -978,10 +991,8 @@ fn solve(model: &Model<'_>, trace: bool) -> (u64, BlockDeclaration) {
             .zip(&bounds)
             .all(|(&k, &(lo, _, _))| k == 0 || k >= lo);
         // CR 506.5.
-        let alone_ok = match alone {
-            Alone::One(b) => !model.alones.iter().any(|e| selects_blocker(host, e, *b)),
-            _ => true,
-        };
+        let mut restrictions = alone.iter().zip(&model.alones);
+        let alone_ok = restrictions.all(|(&state, (_, company))| company.legal(state));
         if !(counts_ok && alone_ok) {
             continue;
         }

@@ -94,6 +94,9 @@ impl World {
         {
             view.designations.insert("LEADER".into());
         }
+        for key in crate::layers::statics::StaticFacts::marks(self, view.id) {
+            view.designations.insert(key.into());
+        }
         if self.play.attacked.contains(&view.id) {
             view.designations.insert(ATTACKED_THIS_TURN.into());
         }
@@ -213,6 +216,9 @@ impl InterpEnv for World {
         use crate::designations::DesignationHost;
         match key {
             "game.dayNight" => Some(crate::layers::statics::StaticFacts::day_night_fact(self)),
+            "controller.boons" | "controller.spellsCastNotFromStartingDeck" => {
+                crate::layers::statics::StaticFacts::noted_fact(self, player, key)
+            }
             "controller.startedGame" => {
                 crate::layers::statics::StaticFacts::started_game(self, player)
             }
@@ -227,6 +233,18 @@ impl InterpEnv for World {
                 self.events.phase() == Some(crate::events::Phase::Combat)
                     && !self.play.first_combat_finished,
             )),
+            // CR 500.9. Whether this is the first upkeep or end step of the turn.
+            "turn.firstUpkeep" | "turn.firstEnd" => {
+                let end = key == "turn.firstEnd";
+                let step = if end { Step::End } else { Step::Upkeep };
+                let seen = self.play.chronicle.steps.get(&end).copied().unwrap_or(1);
+                Some(i64::from(self.events.step() == Some(step) && seen == 1))
+            }
+            "controller.venuesVisitedThisTurn" => {
+                let visited = &self.play.chronicle.venues;
+                Some(visited.get(&player).copied().unwrap_or(0))
+            }
+            "controller.ringTempts" => Some(self.ring_tempt_count(player)),
             "turn.controllerUpkeep"
             | "turn.controllerDraw"
             | "turn.controllerEnd"
@@ -250,6 +268,7 @@ impl InterpEnv for World {
                     )
                 ) && self.is_active(player),
             )),
+            _ if key.starts_with("controller.attackedWith.") => self.attack_fact(player, key),
             "turn.attackers"
             | "controller.declaredAttackers"
             | "controller.attackedOpponents"
@@ -477,6 +496,10 @@ impl InterpEnv for World {
             view.designations.insert(day.into());
         }
         self.combat_designations(&mut view);
+        if view.zone == Zone::Library && self.revealed_library_top(view.owner) == Some(id) {
+            let mark = crate::layers::statics::REVEALED_TOP;
+            view.designations.insert(mark.into());
+        }
         Some(view)
     }
     fn lki(&self, id: ObjectId) -> Option<ObjectView> {
@@ -541,6 +564,23 @@ impl InterpEnv for World {
             d.faces
                 .iter()
                 .any(|f| f.face_kind == fineprint_dsl::card::FaceKind::Adventure)
+        })
+    }
+    fn is_double_faced(&self, object: ObjectId) -> bool {
+        self.own_definition(object)
+            .is_some_and(|d| super::two_sided(d.layout))
+            || self.parts(object).into_iter().any(|card| {
+                self.defs
+                    .get(&card)
+                    .is_some_and(|d| super::two_sided(d.layout))
+            })
+    }
+    fn could_target(&self, spell: ObjectId, candidate: ObjectId) -> bool {
+        let target = crate::choice::ChoiceTarget::Object(candidate);
+        self.play.stack.iter().any(|entry| {
+            entry.id == spell
+                && entry.targets.iter().all(|t| t.target != target)
+                && crate::casting::could_be_every_target(self, spell, entry.controller, target)
         })
     }
     fn activations_this_turn(&self, source: ObjectId, ability_id: &str) -> i64 {

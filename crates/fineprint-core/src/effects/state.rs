@@ -26,8 +26,9 @@ use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionA
 use super::counters::emit_events;
 use super::tokens::TokenHost;
 use super::{
-    ObjectChoice, Prohibited, choose_objects, effective_spec, env, failure, first_player,
-    in_apnap_order, interp_err, knowledge_err, objects_of, random_index, value_of, wrong_family,
+    MAX_REPEATED_EVENTS, ObjectChoice, Prohibited, choose_objects, effective_spec, env, failure,
+    first_player, in_apnap_order, interp_err, knowledge_err, objects_of, random_index, value_of,
+    wrong_family,
 };
 use crate::choice::definition_errors;
 use crate::choice::{
@@ -123,6 +124,21 @@ pub trait StateHost: TokenHost {
     fn double_faced(&self, object: ObjectId) -> Option<DoubleFaced>;
     /// CR 701.27g / 701.28f: true when the instruction's ability is an activated or triggered ability of `object` itself (ctx.source == Some(object)) and `object` has transformed or converted since that ability was put on the stack (since the delayed trigger was created, for a delayed trigger of the permanent). The host owns the stack record; this unit only applies the rule.
     fn flip_blocked_by_once_rule(&self, object: ObjectId, ctx: &EvalContext) -> bool;
+    /// The phased-out `object` phases in only when `source` leaves the battlefield, and tapped if
+    /// `taps`. A host without this says so.
+    ///
+    /// # Errors
+    /// A host that can't hold it.
+    fn hold_phased_out(
+        &mut self,
+        _object: ObjectId,
+        _source: ObjectId,
+        _taps: bool,
+    ) -> Result<(), ChoiceError> {
+        Err(ChoiceError::Procedure(
+            "this host can't hold a phased-out permanent".into(),
+        ))
+    }
     /// Whether an effect says that `object` can't transform (CR 101.2, CR 701.28g). The default is no.
     fn flip_prohibited(&self, _object: ObjectId) -> bool {
         false
@@ -136,8 +152,6 @@ pub trait StateHost: TokenHost {
     fn cannot_turn_face_down(&self, object: ObjectId) -> bool;
     /// True when the card behind the face-down `object` is an instant or sorcery card (CR 701.40g, CR 701.58g).
     fn face_down_is_instant_or_sorcery(&self, object: ObjectId) -> bool;
-    /// CR 406.3: makes the face-down card `object` in exile public. The default does nothing.
-    fn turn_exiled_face_up(&mut self, _object: ObjectId) {}
     /// Sets the layer-1b face-down characteristics of `object` (CR 708.2, CR 613.2b). `profile`: "DEFAULT" (CR 708.2a), "MANIFEST" (CR 701.40a), "CLOAK" (CR 701.58a: 2/2 with ward {2}), or the profile string of the instruction, unchanged.
     ///
     /// # Errors
@@ -173,6 +187,19 @@ pub trait StateHost: TokenHost {
         &mut self,
         _choices: &mut ChoiceContext<'_>,
         _object: ObjectId,
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+    /// CR 614.1e. Does what the abilities of `object` do as it transforms, or converts if `convert`.
+    /// The default is nothing.
+    ///
+    /// # Errors
+    /// A host failure, or an open choice.
+    fn as_transformed(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _object: ObjectId,
+        _convert: bool,
     ) -> Result<(), Interrupt> {
         Ok(())
     }
@@ -232,6 +259,42 @@ pub trait StateHost: TokenHost {
     /// # Errors
     /// A host failure.
     fn note_keyword_action(&mut self, action: KeywordAction) -> Result<(), ChoiceError>;
+    /// Puts the face-down cards `order` in exile at the places of `pile`, so that no id tells which
+    /// card it is (CR 701.24a). False if the host doesn't, and the order itself has to do.
+    fn rearrange_pile(&mut self, _pile: &[ObjectId], _order: &[ObjectId]) -> bool {
+        false
+    }
+    /// The face-down permanent `object`, which has just entered, entered tapped (CR 110.5b).
+    ///
+    /// # Errors
+    /// A host failure, or a host without it.
+    fn entered_tapped(&mut self, _object: ObjectId) -> Result<(), ChoiceError> {
+        Err(ChoiceError::Procedure(
+            "unsupported by effects: tapped".into(),
+        ))
+    }
+    /// Turns these face-down cards in exile face up. They stay the same objects.
+    ///
+    /// # Errors
+    /// If the host can't do it.
+    fn turn_exiled_face_up(&mut self, cards: &[ObjectId]) -> Result<(), ChoiceError> {
+        let _ = cards;
+        let why = "unsupported by effects: turning exiled cards";
+        Err(ChoiceError::Procedure(why.into()))
+    }
+    /// Records that `object` explored (CR 701.44b), and whether the card it revealed was a land
+    /// card; `None` if no card was revealed.
+    ///
+    /// # Errors
+    /// A host failure.
+    fn note_explored(
+        &mut self,
+        object: ObjectId,
+        controller: PlayerId,
+        _land: Option<bool>,
+    ) -> Result<(), ChoiceError> {
+        self.note_keyword_action(KeywordAction::Explored { object, controller })
+    }
     /// The amount of generic mana in `cost` that waterbend may pay by tapping (CR 701.67a).
     fn generic_mana_in(&self, cost: &[CostAST]) -> u32;
     /// Pays `cost` for `payer` with `generic_tapped` generic mana already covered by tapping (CR 701.67a); Ok(true) iff paid. Pays nothing when it returns Ok(false). Does not tap anything itself.
@@ -312,13 +375,17 @@ fn dispatch<H: StateHost>(
         Instruction::TapOrUntap { objects, action } => {
             tap_or_untap(host, choices, ctx, objects, *action)
         }
-        Instruction::Transform { objects } => flip(host, ctx, objects, false),
-        Instruction::Convert { objects } => flip(host, ctx, objects, true),
+        Instruction::Transform { objects } => flip(host, choices, ctx, objects, false),
+        Instruction::Convert { objects } => flip(host, choices, ctx, objects, true),
         Instruction::TurnFaceUp { objects, .. } => turn_face_up(host, choices, ctx, objects),
         Instruction::TurnFaceDown { objects, profile } => {
             turn_face_down(host, choices, ctx, objects, profile.as_deref())
         }
-        Instruction::PhaseOut { objects } => phase_out(host, ctx, objects),
+        Instruction::PhaseOut {
+            objects,
+            until_source_leaves,
+            tap_on_phase_in,
+        } => phase_out(host, ctx, objects, *until_source_leaves, *tap_on_phase_in),
         Instruction::Attach { objects, to } => attach(host, choices, ctx, objects, to),
         Instruction::GainControl {
             objects,
@@ -333,20 +400,45 @@ fn dispatch<H: StateHost>(
         Instruction::MutateMerge { objects, onto } => {
             mutate_merge(host, choices, ctx, objects, onto)
         }
-        Instruction::Manifest { objects, player } => {
+        Instruction::Manifest {
+            objects,
+            player,
+            shuffled,
+            tapped,
+        } => {
             let player = match player {
                 Some(selector) => first_player(host, ctx, selector)?,
                 None => Some(ctx.controller),
             };
             player.map_or(Ok(()), |p| {
-                manifest(host, choices, ctx, objects, (p, false))
+                let pile = Pile {
+                    player: p,
+                    cloak: false,
+                    shuffled: *shuffled,
+                    tapped: *tapped,
+                };
+                manifest(host, choices, ctx, objects, pile)
             })
         }
-        Instruction::Cloak { objects } => {
-            manifest(host, choices, ctx, objects, (ctx.controller, true))
+        Instruction::Cloak {
+            objects,
+            shuffled,
+            tapped,
+        } => {
+            let pile = Pile {
+                player: ctx.controller,
+                cloak: true,
+                shuffled: *shuffled,
+                tapped: *tapped,
+            };
+            manifest(host, choices, ctx, objects, pile)
         }
-        Instruction::Explore { objects } => keyword_actors(host, choices, ctx, objects, false),
-        Instruction::Connive { objects } => keyword_actors(host, choices, ctx, objects, true),
+        Instruction::Explore { objects } => keyword_actors(host, choices, ctx, objects, None),
+        Instruction::Connive { objects, n } => {
+            // CR 608.2h: the number is determined once.
+            let n = n.as_ref().map_or(Ok(1), |n| value_of(host, ctx, n))?;
+            keyword_actors(host, choices, ctx, objects, Some(n))
+        }
         Instruction::Discover { n } => discover(host, choices, ctx, n),
         Instruction::Blight { n } => blight(host, choices, ctx, n),
         Instruction::Waterbend { cost } => waterbend(host, choices, ctx, cost),
@@ -559,6 +651,7 @@ fn tap_or_untap<H: StateHost>(
 /// once rule blocks it. No bus event (DECISIONS "#61 FP-059").
 fn flip<H: StateHost>(
     host: &mut H,
+    choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
     convert: bool,
@@ -587,6 +680,7 @@ fn flip<H: StateHost>(
         }
         // CR 701.27c, CR 613.7g: the same object, with a new timestamp (the host's part).
         host.flip_face(id, convert).map_err(host_err)?;
+        host.as_transformed(choices, id, convert)?;
     }
     Ok(())
 }
@@ -638,15 +732,18 @@ fn turn_face_up<H: StateHost>(
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
 ) -> Result<(), Interrupt> {
-    // CR 406.3. A card face down in exile is no permanent: it is turned up, with no event.
-    let exiled: Vec<ObjectId> = objects_of(host, ctx, objects)?
+    let exiled: Vec<ObjectId> = select_objects(env(host), ctx, objects)
+        .map_err(interp_err)?
+        .items
         .into_iter()
         .filter(|id| {
-            host.zones()
-                .object(*id)
-                .is_some_and(|r| r.zone == ZoneId::Exile && r.face_down)
+            host.object(*id)
+                .is_some_and(|v| v.zone == fineprint_dsl::expr::Zone::Exile && v.face_down)
         })
         .collect();
+    if !exiled.is_empty() {
+        host.turn_exiled_face_up(&exiled).map_err(host_err)?;
+    }
     let events: Vec<GameEvent> = permanents_of(host, ctx, objects)?
         .into_iter()
         .filter(|id| host.object(*id).is_some_and(|v| v.face_down))
@@ -654,9 +751,6 @@ fn turn_face_up<H: StateHost>(
         .filter(|id| !host.face_down_is_instant_or_sorcery(*id))
         .map(|object| GameEvent::TurnFaceUp { object })
         .collect();
-    for id in exiled {
-        host.turn_exiled_face_up(id);
-    }
     let turned: Vec<ObjectId> = events
         .iter()
         .filter_map(|event| match event {
@@ -679,7 +773,14 @@ fn phase_out<H: StateHost>(
     host: &mut H,
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
+    until_source_leaves: bool,
+    tap_on_phase_in: bool,
 ) -> Result<(), Interrupt> {
+    // CR 611.2b. The duration is over before it starts if the source has left.
+    let source = ctx.source.filter(|id| on_battlefield(host, *id));
+    if until_source_leaves && source.is_none() {
+        return Ok(());
+    }
     let mut selected = permanents_of(host, ctx, objects)?;
     selected.retain(|id| !host.phasing_out_prohibited(*id));
     // CR 702.26g: attachments phase out at the same time, indirectly (transitively).
@@ -693,13 +794,21 @@ fn phase_out<H: StateHost>(
         }
     }
     // CR 702.26h: an object that would phase out directly and indirectly does so indirectly.
-    let direct = selected.into_iter().filter(|id| !indirect.contains(id));
+    selected.retain(|id| !indirect.contains(id));
+    let direct = selected.iter().copied();
     let objects: Vec<_> = indirect
         .iter()
         .map(|&id| (id, true))
         .chain(direct.map(|id| (id, false)))
         .collect();
-    host.phase_out_together(&objects).map_err(host_err)
+    host.phase_out_together(&objects).map_err(host_err)?;
+    if let Some(source) = source.filter(|_| until_source_leaves) {
+        for id in selected {
+            host.hold_phased_out(id, source, tap_on_phase_in)
+                .map_err(host_err)?;
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -912,6 +1021,63 @@ fn mutate_merge<H: StateHost>(
         .map_err(host_err)
 }
 
+/// CR 701.24a. Exiles those of `cards` that aren't there face down yet, and shuffles them as one
+/// face-down pile, after which nobody knows which card is which. Gives them in their new order.
+fn shuffled_pile<H: StateHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    cards: Vec<ObjectId>,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let request = MoveRequest {
+        face_down: true,
+        ..MoveRequest::new(ZoneKind::Exile)
+    };
+    let mut pile = Vec::with_capacity(cards.len());
+    let mut moves = Vec::new();
+    for id in cards {
+        match host.zones().object(id) {
+            Some(r) if r.zone == ZoneId::Exile && r.face_down => pile.push(id),
+            Some(_) => moves.push(id),
+            None => {}
+        }
+    }
+    let events = moves
+        .iter()
+        .map(|&id| zone_change(id, request, ZoneChangeCause::Exile))
+        .collect();
+    let report = emit_events(host, choices, events)?;
+    pile.extend(
+        moves
+            .into_iter()
+            .filter_map(|id| moved_to(report.as_ref(), id, ZoneKind::Exile)),
+    );
+    pile.retain(|id| host.zones().object(*id).is_some_and(|r| r.face_down));
+    pile.sort_unstable();
+    pile.dedup();
+    let mut order = pile.clone();
+    for i in (1..order.len()).rev() {
+        let j = random_index(host, i + 1);
+        order.swap(i, j);
+    }
+    if !host.rearrange_pile(&pile, &order) {
+        pile = order;
+    }
+    let zones = host.zones().clone();
+    host.knowledge_mut()
+        .shuffle_face_down_pile(&zones, &pile)
+        .map_err(knowledge_err)?;
+    Ok(pile)
+}
+
+/// How MANIFEST and CLOAK put their cards onto the battlefield.
+struct Pile {
+    player: PlayerId,
+    cloak: bool,
+    /// The cards are shuffled as a face-down pile first (CR 701.24a).
+    shuffled: bool,
+    tapped: bool,
+}
+
 /// MANIFEST and CLOAK (CR 701.40a, CR 701.40e, CR 701.40f, CR 701.58a, CR 701.58e,
 /// CR 701.58f): one card at a time, each its own face-down zone change to the battlefield under
 /// the controller's control; a card the bus left where it was is not manifested; otherwise the
@@ -921,15 +1087,20 @@ fn manifest<H: StateHost>(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
-    (player, cloak): (PlayerId, bool),
+    pile: Pile,
 ) -> Result<(), Interrupt> {
+    let Pile { player, cloak, .. } = pile;
     let request = MoveRequest {
         face_down: true,
         controller: Some(player),
         ..MoveRequest::new(ZoneKind::Battlefield)
     };
     // CR 701.40e, CR 701.58e: one at a time, in selector order.
-    for id in objects_of(host, ctx, objects)? {
+    let mut cards = objects_of(host, ctx, objects)?;
+    if pile.shuffled {
+        cards = shuffled_pile(host, choices, cards)?;
+    }
+    for id in cards {
         let from = host.zones().object(id).map(|r| r.zone.kind());
         if !matches!(
             from,
@@ -946,6 +1117,9 @@ fn manifest<H: StateHost>(
         let Some(new) = moved_to(report.as_ref(), id, ZoneKind::Battlefield) else {
             continue;
         };
+        if pile.tapped {
+            host.entered_tapped(new).map_err(host_err)?;
+        }
         if cloak {
             // CR 701.58a: a 2/2 face-down creature with ward {2}.
             host.set_face_down_profile(new, "CLOAK").map_err(host_err)?;
@@ -1013,7 +1187,7 @@ fn keyword_actors<H: StateHost>(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
-    connive: bool,
+    connive: Option<i64>,
 ) -> Result<(), Interrupt> {
     let actors = actors_of(host, ctx, objects)?;
     let mut groups: BTreeMap<PlayerId, Vec<ObjectId>> = BTreeMap::new();
@@ -1021,7 +1195,11 @@ fn keyword_actors<H: StateHost>(
         groups.entry(*c).or_default().push(*id);
     }
     let players: Vec<PlayerId> = groups.keys().copied().collect();
-    let cr = if connive { "CR 701.50c" } else { "CR 701.44d" };
+    let cr = if connive.is_some() {
+        "CR 701.50c"
+    } else {
+        "CR 701.44d"
+    };
     for player in in_apnap_order(env(host), &players) {
         let mut left = groups.remove(&player).unwrap_or_default();
         while !left.is_empty() {
@@ -1029,8 +1207,8 @@ fn keyword_actors<H: StateHost>(
                 break;
             };
             left.retain(|id| *id != next);
-            if connive {
-                connive_one(host, choices, ctx, next, player)?;
+            if let Some(n) = connive {
+                connive_one(host, choices, ctx, (next, n), player)?;
             } else {
                 explore_one(host, choices, ctx, next, player)?;
             }
@@ -1103,50 +1281,88 @@ fn explore_one<H: StateHost>(
         }
     }
     // CR 701.44b: it explored, even if some or all of the actions were impossible.
-    host.note_keyword_action(KeywordAction::Explored {
-        object: explorer,
-        controller,
-    })
-    .map_err(host_err)
+    let land = top.map(|_| land_revealed);
+    host.note_explored(explorer, controller, land)
+        .map_err(host_err)
 }
 
 /// One connive (CR 701.50a, CR 701.50b, CR 701.50f, CR 608.2d, CR 609.3): the controller
 /// draws a card (an empty library doesn't stop the draw event), then discards a card of their
 /// choice (none with an empty hand); a nonland discard puts a +1/+1 counter on the conniver if
-/// it is still on the battlefield. The connive is always recorded.
+/// it is still on the battlefield. With another number, that many cards are drawn, then that many
+/// discarded at once, with one counter for each nonland card among them. The connive is always
+/// recorded.
 fn connive_one<H: StateHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
-    conniver: ObjectId,
+    (conniver, n): (ObjectId, i64),
     controller: PlayerId,
 ) -> Result<(), Interrupt> {
+    if n > MAX_REPEATED_EVENTS {
+        let kind = crate::choice::WorkLimitKind::DrawCount;
+        return Err(super::above_limit(kind, "CONNIVE", n));
+    }
+    let n = super::count_of(n);
     // CR 608.2d: an empty library doesn't make drawing impossible. A "can't draw" effect
     // stops the draw, as for DRAW.
+    // CR 121.2: one draw at a time.
     if !host.prohibited(&Prohibited::Draw(controller)) {
-        emit_events(host, choices, vec![GameEvent::Draw { player: controller }])?;
+        for _ in 0..host.cards_to_draw(controller, n) {
+            emit_events(host, choices, vec![GameEvent::Draw { player: controller }])?;
+        }
     }
     let mut hand = host.zones().contents(ZoneId::Hand(controller));
     // CR 101.2.
     if host.prohibited(&Prohibited::Discard(controller)) {
         hand.clear();
     }
-    // CR 609.3: an empty hand: no discard.
-    if let Some(card) = choose_one(host, choices, ctx, controller, hand, "CR 701.50a")? {
-        let nonland = host.object(card).is_some_and(|v| !has_type(&v, "Land"));
-        let report = emit_events(
+    // CR 609.3: as many as there are; an empty hand: no discard.
+    let cards = match n.min(hand.len()) {
+        0 => Vec::new(),
+        1 => choose_one(host, choices, ctx, controller, hand, "CR 701.50a")?
+            .into_iter()
+            .collect(),
+        n => choose_objects(
             host,
             choices,
-            vec![zone_change(
-                card,
-                MoveRequest::new(ZoneKind::Graveyard),
-                ZoneChangeCause::Discard,
-            )],
-        )?;
+            ctx,
+            ObjectChoice {
+                spec: None,
+                default_chooser: controller,
+                candidates: hand,
+                min: n,
+                max: n,
+                cr: "CR 701.50a",
+            },
+        )?,
+    };
+    if !cards.is_empty() {
+        let nonland: Vec<ObjectId> = cards
+            .iter()
+            .copied()
+            .filter(|&card| host.object(card).is_some_and(|v| !has_type(&v, "Land")))
+            .collect();
+        let discards = cards
+            .into_iter()
+            .map(|card| {
+                zone_change(
+                    card,
+                    MoveRequest::new(ZoneKind::Graveyard),
+                    ZoneChangeCause::Discard,
+                )
+            })
+            .collect();
+        let report = emit_events(host, choices, discards)?;
         // CR 701.50a: a nonland card discarded this way: a +1/+1 counter (CR 701.50b: not if
         // the conniver is gone).
-        if nonland && moved_at_all(report.as_ref(), card) && on_battlefield(host, conniver) {
-            add_counters(host, choices, conniver, PLUS_ONE, 1)?;
+        let counters = nonland
+            .into_iter()
+            .filter(|&card| moved_at_all(report.as_ref(), card))
+            .count();
+        if counters > 0 && on_battlefield(host, conniver) {
+            let counters = i64::try_from(counters).unwrap_or(i64::MAX);
+            add_counters(host, choices, conniver, PLUS_ONE, counters)?;
         }
     }
     // CR 701.50f: it connived, even if some or all of the actions were impossible.

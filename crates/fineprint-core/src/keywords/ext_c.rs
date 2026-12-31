@@ -534,6 +534,7 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects,
         to_zone,
         position: None,
@@ -609,6 +610,7 @@ fn expand_extort(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             mandatory: None,
             first_payer: None,
             cost_x: None,
+            cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
             if_paid: None,
@@ -861,6 +863,7 @@ fn expand_myriad(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         ])),
     };
     let per_opponent = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::EachOpponent)),
         bind: Some(MYRIAD_VAR.to_owned()),
         body: vec![Instruction::May {
@@ -878,6 +881,7 @@ fn expand_myriad(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     // CR 702.116a: "If one or more tokens are created this way, exile the tokens at end of
     // combat." A one-shot delayed trigger (CR 603.7) capturing the tokens now.
     let exile_later = Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: Trigger::PhaseStep {
             step: StepId::EndOfCombat,
@@ -998,6 +1002,7 @@ fn expand_fabricate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let servo = inline_token(&["Artifact", "Creature"], &["Servo"], &[], &[]);
     let servos = vec![create_tokens(servo, literal(n))];
     let choose = Instruction::ChooseMode {
+        hidden: None,
         chooser: controller(),
         min: 1,
         max: 1,
@@ -1281,6 +1286,7 @@ fn expand_awaken(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             x_bound: None,
             single_graveyard: None,
             per_opponent: None,
+            only_as_chosen: None,
             group: None,
             total: None,
             previous: None,

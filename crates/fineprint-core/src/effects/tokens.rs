@@ -40,6 +40,8 @@ use crate::zones::ZoneId;
 pub struct TokenFaceSpec {
     /// The name (CR 111.4).
     pub name: String,
+    /// The mana cost, if the creating effect gives one (CR 111.3).
+    pub mana_cost: Option<fineprint_dsl::mana::ManaCostDSL>,
     /// The colors, as color words (`white`, `blue`, `black`, `red`, `green`).
     pub colors: Vec<String>,
     /// The supertypes.
@@ -240,6 +242,7 @@ pub trait TokenHost: EffectHost {
 #[must_use]
 pub fn token_spec_from_vocabulary(token: &PredefinedToken) -> TokenSpec {
     let face = |f: &TokenFace| TokenFaceSpec {
+        mana_cost: None,
         name: f.name.clone(),
         colors: f.colors.clone(),
         supertypes: f.supertypes.clone(),
@@ -251,6 +254,7 @@ pub fn token_spec_from_vocabulary(token: &PredefinedToken) -> TokenSpec {
     };
     let front = token.faces.first().map_or_else(
         || TokenFaceSpec {
+            mana_cost: None,
             name: token.name.clone(),
             colors: Vec::new(),
             supertypes: Vec::new(),
@@ -324,13 +328,19 @@ fn dispatch<H: TokenHost>(
             create_copy(host, choices, ctx, of, count.as_ref(), except.as_ref())
         }
         Instruction::Populate => populate(host, choices, ctx),
-        Instruction::Amass { n, subtype } => amass(
-            host,
-            choices,
-            ctx,
+        Instruction::Amass {
             n,
-            subtype.as_deref().unwrap_or(AMASS_SUBTYPE),
-        ),
+            subtype,
+            remember_as,
+        } => {
+            let subtype = subtype.as_deref().unwrap_or(AMASS_SUBTYPE);
+            let army = amass(host, choices, ctx, n, subtype)?;
+            if let Some(key) = remember_as {
+                host.remember_tokens(ctx.source, key, army.into_iter().collect())
+                    .map_err(Interrupt::Error)?;
+            }
+            Ok(())
+        }
         Instruction::Incubate { n } => incubate(host, choices, ctx, n),
         other => Err(wrong_family("token", other.name())),
     }
@@ -475,6 +485,47 @@ fn counters_of(what: &str, key: &str, v: &Value) -> Result<BTreeMap<String, i64>
     Ok(out)
 }
 
+/// CR 111.3, 607.2d. The specification `map` with the color and creature type chosen for the source
+/// in place of `chosenColor` and `chosenSubtype`. `None` if it has neither member. Without a
+/// choice the token lacks that quality.
+pub(crate) fn chosen_qualities(
+    map: &BTreeMap<String, Value>,
+    choice: impl Fn(&str) -> Option<crate::memory::ChoiceValue>,
+) -> Result<Option<BTreeMap<String, Value>>, Interrupt> {
+    use crate::memory::ChoiceValue;
+    const WHAT: &str = "CREATE_TOKEN inline";
+    let members = [
+        ("chosenColor", "chosenColor", "colors"),
+        ("chosenSubtype", "chosenType", "subtypes"),
+    ];
+    if !members.iter().any(|(flag, ..)| map.contains_key(*flag)) {
+        return Ok(None);
+    }
+    let mut out = map.clone();
+    for (flag, key, list) in members {
+        let Some(value) = out.remove(flag) else {
+            continue;
+        };
+        if value != true || out.contains_key(list) {
+            let why = format!("true, without `{list}`");
+            return Err(bad(WHAT, flag, &why));
+        }
+        let word = match choice(key) {
+            // A chosen color is kept as its letter.
+            Some(ChoiceValue::Color(letter)) => fineprint_dsl::mana::Color::ALL
+                .iter()
+                .zip(COLOR_WORDS)
+                .filter(|(color, _)| color.letter().to_string() == letter)
+                .map(|(_, word)| word.to_owned())
+                .collect(),
+            Some(ChoiceValue::CreatureType(name)) => vec![name],
+            _ => vec![],
+        };
+        out.insert(list.to_owned(), serde_json::json!(word));
+    }
+    Ok(Some(out))
+}
+
 /// Read the open inline specification. A quoted ability is already
 /// compiled by ingest and is subject to the ordinary strict ability decoder.
 /// Both registration and actual play use exactly this path.
@@ -489,16 +540,30 @@ pub(crate) fn inline_template(
     {
         return Ok((inline_spec(map)?, Vec::new()));
     }
-    // CR 111.3, 608.2h. Freeze the two copiable values once, before
-    // creating the first token. Registration uses the same decoder
-    // without asking for a live game state.
+    // Registration uses the same decoder without asking for a live game state.
     let mut map = map.clone();
+    freeze_size("CREATE_TOKEN inline", &mut map, &mut evaluate)?;
+    let entries = map
+        .remove("compiledAbilities")
+        .map(compiled_abilities)
+        .transpose()?
+        .unwrap_or_default();
+    Ok((inline_spec(&map)?, entries))
+}
+
+/// CR 111.3, 608.2h. Works out the power and toughness in `map` once, before the first token is
+/// created.
+pub(crate) fn freeze_size(
+    what: &str,
+    map: &mut BTreeMap<String, Value>,
+    mut evaluate: impl FnMut(&ValueExpressionAST) -> Result<i64, Interrupt>,
+) -> Result<(), Interrupt> {
     for key in ["power", "toughness"] {
         if let Some(value) = map.get_mut(key)
             && !value.is_number()
         {
             let expression = serde_json::from_value::<ValueExpressionAST>(value.take())
-                .map_err(|_| bad("CREATE_TOKEN inline", key, "an integer or value expression"))?;
+                .map_err(|_| bad(what, key, "an integer or value expression"))?;
             let n = match expression {
                 ValueExpressionAST::Literal(n) => n,
                 _ => evaluate(&expression)?,
@@ -506,12 +571,7 @@ pub(crate) fn inline_template(
             *value = Value::from(n);
         }
     }
-    let entries = map
-        .remove("compiledAbilities")
-        .map(compiled_abilities)
-        .transpose()?
-        .unwrap_or_default();
-    Ok((inline_spec(&map)?, entries))
+    Ok(())
 }
 
 fn compiled_abilities(entries: Value) -> Result<Vec<AbilityAST>, Interrupt> {
@@ -534,6 +594,7 @@ pub(crate) fn inline_spec(map: &BTreeMap<String, Value>) -> Result<TokenSpec, In
     const WHAT: &str = "CREATE_TOKEN inline";
     let mut name = None;
     let mut face = TokenFaceSpec {
+        mana_cost: None,
         name: String::new(),
         colors: Vec::new(),
         supertypes: Vec::new(),
@@ -547,6 +608,11 @@ pub(crate) fn inline_spec(map: &BTreeMap<String, Value>) -> Result<TokenSpec, In
     for (key, v) in map {
         match key.as_str() {
             "name" => name = Some(str_of(WHAT, key, v)?),
+            "manaCost" => {
+                let mana = fineprint_dsl::mana::ManaCostDSL::parse(&str_of(WHAT, key, v)?)
+                    .map_err(|_| bad(WHAT, key, "a mana cost"))?;
+                face.mana_cost = Some(mana);
+            }
             "colors" => face.colors = colors_of(WHAT, key, v)?,
             "supertypes" => face.supertypes = strings_of(WHAT, key, v)?,
             "cardTypes" => {
@@ -632,7 +698,7 @@ fn attachment_of<H: TokenHost>(
     }
 }
 
-/// The `CREATE_TOKEN.modifiers` map: `rememberAs`, `tapped` (bool), `attacking` (bool or
+/// The `CREATE_TOKEN.modifiers` map: `rememberAs` with `rememberAppend`, `tapped` (bool), `attacking` (bool or
 /// variable), `blocking` (a reference to the attacker) and `counters` (kind to integer).
 fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interrupt> {
     const WHAT: &str = "CREATE_TOKEN modifiers";
@@ -650,6 +716,7 @@ fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interru
             }
             "attachedTo" => extras.attached_to = Some(attached_to_of(WHAT, key, v)?),
             "rememberAs" => extras.remember = Some(memory_key(WHAT, key, v)?),
+            "rememberAppend" => extras.append = bool_of(WHAT, key, v)?,
             "tapped" => extras.entry.tapped = bool_of(WHAT, key, v)?,
             "attacking" => extras.attacking = attack_of(WHAT, key, v)?,
             "blocking" => extras.blocking = Some(attached_to_of(WHAT, key, v)?),
@@ -659,6 +726,9 @@ fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interru
     }
     if extras.attacking.is_some() && extras.blocking.is_some() {
         return Err(bad(WHAT, "blocking", "absent with attacking"));
+    }
+    if extras.append && extras.remember.is_none() {
+        return Err(bad(WHAT, "rememberAppend", "used with rememberAs"));
     }
     if extras.attach_source.is_some() && extras.attached_to.is_some() {
         return Err(bad(WHAT, "attachSource", "absent with attachedTo"));
@@ -1092,6 +1162,10 @@ fn create_token<H: TokenHost>(
     let mut extras = modifiers_of(modifiers)?;
     let spec = match token {
         TokenSource::Inline(map) => {
+            // CR 608.2h. The choices of the source, which may be gone by now.
+            let memory = ctx.source.and_then(|id| host.memory(id));
+            let named = chosen_qualities(map, |key| memory?.choice(key).cloned())?;
+            let map = named.as_ref().unwrap_or(map);
             let (spec, abilities) = inline_template(map, |value| value_of(host, ctx, value))?;
             extras.abilities = abilities;
             spec
@@ -1130,11 +1204,33 @@ fn create_token<H: TokenHost>(
     if let Some(optional) = extras.attach_source {
         host.attach_source_to_created(choices, ctx, &made, optional)?;
     }
-    if let Some(key) = extras.remember {
-        host.remember_tokens(ctx.source, &key, made)
-            .map_err(Interrupt::Error)?;
+    remember_made(host, ctx, &extras, made)
+}
+
+/// Stores the tokens under `rememberAs`, beside those of earlier instructions with `rememberAppend`.
+/// The source keeps them for each of its abilities (CR 607.2).
+fn remember_made<H: TokenHost>(
+    host: &mut H,
+    ctx: &EvalContext,
+    extras: &Extras,
+    mut made: Vec<ObjectId>,
+) -> Result<(), Interrupt> {
+    let Some(key) = &extras.remember else {
+        return Ok(());
+    };
+    if extras.append {
+        let earlier = ObjectSelectorAST::Ref(ReferenceAST::Remembered { key: key.clone() });
+        let earlier = objects_of(host, ctx, &earlier)?;
+        made.extend(
+            earlier
+                .into_iter()
+                .filter(|&id| host.zones().object(id).is_some()),
+        );
+        made.sort_unstable();
+        made.dedup();
     }
-    Ok(())
+    host.remember_tokens(ctx.source, key, made)
+        .map_err(Interrupt::Error)
 }
 
 /// The predefined token `key` (a CR 111.10 letter or name) as a token definition.
@@ -1232,7 +1328,13 @@ fn create_copy<H: TokenHost>(
     count: Option<&ValueExpressionAST>,
     except: Option<&BTreeMap<String, Value>>,
 ) -> Result<(), Interrupt> {
-    let (exceptions, mut extras) = exceptions_of(except)?;
+    let mut except = except.cloned();
+    if let Some(map) = &mut except {
+        freeze_size("CREATE_COPY_TOKEN except", map, |value| {
+            value_of(host, ctx, value)
+        })?;
+    }
+    let (exceptions, mut extras) = exceptions_of(except.as_ref())?;
     if let Some(selector) = &extras.creator {
         extras.creators = token_creators(host, ctx, selector, extras.include_controller)?;
         if extras.creators.is_empty() {
@@ -1271,24 +1373,13 @@ fn create_copy<H: TokenHost>(
             });
         }
     }
-    let mut made = create_copies(host, choices, ctx, &sources, n, &exceptions, &extras)?;
+    let made = create_copies(host, choices, ctx, &sources, n, &exceptions, &extras)?;
     if let Some(player) = &extras.must_attack
         && !made.is_empty()
     {
         host.require_attack(choices, ctx, &made, player)?;
     }
-    if let Some(key) = extras.remember {
-        if extras.append {
-            let key = key.clone();
-            let earlier = ObjectSelectorAST::Ref(ReferenceAST::Remembered { key });
-            made.extend(objects_of(host, ctx, &earlier)?);
-            made.sort_unstable();
-            made.dedup();
-        }
-        host.remember_tokens(ctx.source, &key, made)
-            .map_err(Interrupt::Error)?;
-    }
-    Ok(())
+    remember_made(host, ctx, &extras, made)
 }
 
 /// No copy was made: the key of `rememberAs` names nothing, not the tokens of an earlier use.
@@ -1386,14 +1477,14 @@ const AMASS_SUBTYPE: &str = "Zombie";
 /// AMASS{n,subtype?} (CR 701.47a, CR 701.47b, CR 701.47c, CR 701.47d): if the controller controls no
 /// Army creature, they create a 0/0 black Army creature token; they choose an Army
 /// creature they control, put `n` +1/+1 counters on it (a separate batch) and, if it lacks the
-/// specified subtype, it gains it in addition to its other types.
+/// specified subtype, it gains it in addition to its other types. Gives the amassed Army.
 fn amass<H: TokenHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     n: &ValueExpressionAST,
     subtype: &str,
-) -> Result<(), Interrupt> {
+) -> Result<Option<ObjectId>, Interrupt> {
     let n = value_of(host, ctx, n)?.max(0);
     let is_army =
         |v: &ObjectView| has_type(v, "Creature") && v.characteristics.subtypes.contains("Army");
@@ -1402,6 +1493,7 @@ fn amass<H: TokenHost>(
         // CR 701.47a: a 0/0 black [subtype] Army creature token.
         let spec = TokenSpec {
             front: TokenFaceSpec {
+                mana_cost: None,
                 name: if subtype == "Army" {
                     "Army Token".to_owned()
                 } else {
@@ -1428,7 +1520,7 @@ fn amass<H: TokenHost>(
     }
     // CR 701.47b: the player amassed even if some or all of the actions were impossible.
     if armies.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let chosen = choose_objects(
         host,
@@ -1445,7 +1537,7 @@ fn amass<H: TokenHost>(
     )?;
     // CR 701.47c: the chosen creature is "the amassed Army".
     let Some(army) = chosen.first().copied() else {
-        return Ok(());
+        return Ok(None);
     };
     if n > 0 && host.zones().object(army).is_some() {
         emit_events(
@@ -1465,7 +1557,7 @@ fn amass<H: TokenHost>(
         host.grant_subtype(army, subtype)
             .map_err(Interrupt::Error)?;
     }
-    Ok(())
+    Ok(Some(army))
 }
 
 /// INCUBATE{n} (CR 701.53a, CR 701.53b, CR 111.10i): create one Incubator token (the

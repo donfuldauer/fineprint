@@ -4291,7 +4291,7 @@ pub(super) fn stores_choice(lines: &[super::ParsedAbility], key: &str) -> bool {
     use fineprint_dsl::ability::{AbilityAST, ReplacementOp};
     use fineprint_dsl::effect::Instruction;
     lines.iter().flat_map(|line|&line.ast).filter(|ability|{
-        matches!(ability,AbilityAST::Replacement(a) if matches!(a.replace_with.as_slice(),[.., ReplacementOp::Choose{store,..}] if store==key))
+        matches!(ability,AbilityAST::Replacement(a) if a.replace_with.iter().any(|op|matches!(op,ReplacementOp::Choose{store,..} if store==key)))
             // CR 607.2d. An entry trigger can make the choice as well.
             || matches!(ability,AbilityAST::Triggered(a) if matches!(a.effect.as_slice(),[Instruction::NativeEffect(n)]
                 if n.id == "native.choice.store" && n.params.get("store").is_some_and(|s| s == key)))

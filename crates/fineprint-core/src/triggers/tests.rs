@@ -3927,6 +3927,7 @@ fn target_slot(min: u32, max: u32) -> TargetSlotAST {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        only_as_chosen: None,
         group: None,
         total: None,
         previous: None,
@@ -3956,6 +3957,7 @@ fn choice_mode(id: &str, costed: bool, slot: Option<TargetSlotAST>) -> ModeAST {
 fn modal(min: u32, max: u32, modes: Vec<ModeAST>) -> PendingTrigger {
     let mut a = ability("modal", Trigger::Event(matcher(EventKind::Enters)));
     a.modes = Some(ModeSetAST {
+        different_targets: None,
         min,
         max,
         once_per: None,
@@ -4042,6 +4044,23 @@ fn req_event_002_cr_603_3c_modes_with_a_cost_are_not_offered() {
         assert_eq!(placed.stacked.len(), 1);
         assert_eq!(placed.stacked[0].modes, [3]);
     }
+}
+
+/// REQ-EVENT-002, CR 603.3c, 700.2: two modes that need different targets can't share the only one.
+#[test]
+fn req_event_002_cr_700_2_modes_with_different_targets() {
+    let mode = |id: &str| choice_mode(id, false, Some(target_slot(1, 1)));
+    let mut t = modal(2, 2, vec![mode("a"), mode("b")]);
+    if let Some(set) = &mut t.modes {
+        set.different_targets = Some(true);
+    }
+    let env = ModePlaces {
+        legal: 1,
+        x_opens: false,
+    };
+    let (_, placed) = place_modal(&env, &t);
+    assert!(placed.stacked.is_empty());
+    assert_eq!(placed.removed.len(), 1);
 }
 
 /// REQ-EVENT-002, CR 603.3c, 700.2b (docs/DECISIONS.md "#447"): with too few modes left a trigger

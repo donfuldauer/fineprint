@@ -1208,6 +1208,7 @@ fn expand_mobilize(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         choice: None,
     };
     let delayed = Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: Trigger::PhaseStep {
             step: StepId::End,
@@ -1375,6 +1376,7 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         }],
     };
     let delayed = Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: Trigger::PhaseStep {
             step: StepId::PrecombatMain,
@@ -1410,6 +1412,7 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: self_ref(),
             to_zone: Zone::Exile,
             position: None,

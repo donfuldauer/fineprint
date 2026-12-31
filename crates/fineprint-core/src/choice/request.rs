@@ -339,6 +339,7 @@ impl CanonicalEncode for TargetSlot {
                 Some(PreviousTarget::Different) => 2,
                 Some(PreviousTarget::OwnedBy) => 3,
                 Some(PreviousTarget::ControlledBy) => 4,
+                Some(PreviousTarget::SameController) => 6,
             };
             if let Some(constraint) = &self.constraint {
                 // CR-337. Tag 5 extends the grouped slot header. Leave
@@ -369,7 +370,7 @@ impl TargetSlot {
         let Some([first]) = prior else {
             return false;
         };
-        matches!(first, ChoiceTarget::Player(_))
+        (matches!(first, ChoiceTarget::Player(_)) || link == PreviousTarget::SameController)
             && (chosen.is_empty()
                 || self
                     .groups
@@ -521,6 +522,18 @@ impl TargetSlot {
             });
             let visible: BTreeSet<_> = self.legal.iter().chain(&self.current).copied().collect();
             values.retain(|key, _| visible.contains(key));
+        }
+        if self.previous == Some(fineprint_dsl::ability::PreviousTarget::SameController) {
+            // The first of a group is the earlier target.
+            let visible: BTreeSet<_> = self.legal.iter().chain(&self.current).copied().collect();
+            for group in &mut self.groups {
+                let first = group.first().copied();
+                let mut rest = group.split_off(group.len().min(1));
+                rest.retain(|t| visible.contains(t));
+                *group = first.into_iter().chain(rest).collect();
+            }
+            self.groups.retain(|g| g.len() > 1);
+            return self;
         }
         if self.previous.is_some() {
             let visible: BTreeSet<_> = self.legal.iter().chain(&self.current).copied().collect();

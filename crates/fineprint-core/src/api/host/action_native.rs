@@ -50,6 +50,61 @@ impl World {
         }
     }
 
+    /// Makes the card `id`, exiled face down, foretold. With `less` it also has the foretell cost
+    /// that is its mana cost reduced by that much generic mana (CR 118.7a).
+    fn become_foretold(
+        &mut self,
+        ctx: &EvalContext,
+        id: ObjectId,
+        less: Option<u32>,
+    ) -> Result<(), Interrupt> {
+        use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol};
+        let owner = self
+            .zones
+            .object(id)
+            .filter(|o| o.zone == ZoneId::Exile && o.face_down)
+            .map(|o| o.owner);
+        let Some(owner) = owner else {
+            return Ok(());
+        };
+        self.play
+            .knowledge
+            .grant_look(&self.zones, id, owner)
+            .map_err(|_| invalid())?;
+        let mana = self.face(id).and_then(|f| f.mana_cost.clone());
+        if let (Some(mut less), Some(mana)) = (less, mana) {
+            let mut left = Vec::new();
+            for symbol in mana.symbols() {
+                match symbol {
+                    ManaSymbol::Generic(n) => {
+                        let paid = (*n).min(less);
+                        less -= paid;
+                        if *n > paid {
+                            left.push(ManaSymbol::Generic(n - paid));
+                        }
+                    }
+                    other => left.push(*other),
+                }
+            }
+            if left.is_empty() {
+                left.push(ManaSymbol::Generic(0));
+            }
+            let cost = ManaCostDSL::new(left).map_err(|_| invalid())?;
+            let ability = serde_json::from_value(serde_json::json!({
+                "kind":"KEYWORD","abilityId":"foretold.cost","keyword":"FORETELL",
+                "params":{"cost":[{"cost":"PAY_MANA","mana":cost.to_string()}]}
+            }))
+            .map_err(|_| invalid())?;
+            let given = self.given_ability(ctx, &ability)?;
+            self.give_abilities(id, ctx.controller, &[given])?;
+        }
+        self.play.exiled.insert(
+            id,
+            (owner, self.game.turn().turn_number(), "FORETELL".to_owned()),
+        );
+        Ok(())
+    }
+
     pub(super) fn show_action_object(&mut self, object: ObjectId) -> Result<(), Interrupt> {
         self.play
             .knowledge
@@ -76,14 +131,44 @@ impl World {
             .get("store")
             .and_then(|v| v.as_str())
             .ok_or_else(invalid)?;
+        if super::entry_choices::keeps(&spec, key) {
+            let chosen = self.kept_choice(choices, ctx, (&spec, key), None, None)?;
+            if let Some(source) = ctx.source.filter(|id| self.permanents.get(*id).is_some()) {
+                self.keep(source, &chosen);
+                self.refresh_statics(&[source])?;
+            }
+            return Ok(());
+        }
         let stored: fn(String) -> Stored = match (spec.kind, key) {
             (ChoiceKind::CardName, "chosenName") => Stored::CardName,
             (ChoiceKind::Color, "chosenColor") => Stored::Color,
             (ChoiceKind::CreatureType, "chosenType") => Stored::CreatureType,
             (ChoiceKind::CardType, "chosenType") => Stored::CardType,
+            (ChoiceKind::Mode, "chosenDirection") => Stored::Anchor,
             _ => return Err(invalid()),
         };
-        let word = effects::choose_word(self, choices, ctx, &spec, ctx.controller)?;
+        let word = match (&spec.candidates, ctx.source) {
+            // CR 608.2d. One of two directions, known by the words of an entry choice.
+            (Some(fineprint_dsl::choice::ChoiceCandidates::Enum(words)), Some(source))
+                if spec.kind == ChoiceKind::Mode =>
+            {
+                if words
+                    .iter()
+                    .any(|w| !matches!(w.as_str(), "LEFT" | "RIGHT"))
+                {
+                    return Err(invalid());
+                }
+                super::replacement::text(
+                    choices,
+                    ctx.controller,
+                    source,
+                    "ANCHOR_WORD",
+                    words.clone(),
+                )?
+            }
+            _ if spec.kind == ChoiceKind::Mode => return Err(invalid()),
+            _ => effects::choose_word(self, choices, ctx, &spec, ctx.controller)?,
+        };
         if let Some(source) = ctx.source.filter(|id| {
             self.zones
                 .object(*id)
@@ -132,6 +217,14 @@ impl World {
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
             "native.choice.store" if call.params.len() == 2 => {
                 self.store_word(choices, &ctx, call.params)?;
+            }
+            // CR 607.2d, 701.20a. What was chosen in secret for the source becomes public.
+            "native.choice.reveal" if call.params.len() == 1 => {
+                let key = call.params.get("store").and_then(|v| v.as_str());
+                let key = key.ok_or_else(invalid)?.to_owned();
+                if let Some(source) = ctx.source.filter(|id| self.memories.get(*id).is_some()) {
+                    self.memories.get_mut_or_default(source).reveal_choice(&key);
+                }
             }
             "native.game.result" if call.params.len() == 2 => {
                 let win = match call.params.get("outcome").and_then(|v| v.as_str()) {
@@ -192,6 +285,9 @@ impl World {
             "native.action.open_a_venue" if call.params.is_empty() => {
                 self.open_supplement(choices, controller, false, None)?;
             }
+            "native.action.claim_prize" if call.params.is_empty() => {
+                self.claim_prize(controller, ctx.source)?
+            }
             "native.action.roll_to_visit_your_venues" if call.params.is_empty() => {
                 self.visit_roll(controller)?
             }
@@ -227,6 +323,26 @@ impl World {
                 }
                 if !flipped.is_empty() {
                     self.refresh_statics(&flipped)?;
+                }
+            }
+            // CR 702.143. A card that is exiled face down becomes foretold, perhaps with a cost
+            // that the effect gives it. Its owner may cast it on a later turn.
+            "native.action.foretell"
+                if call
+                    .params
+                    .keys()
+                    .all(|k| k == "objects" || k == "costReduction") =>
+            {
+                let less = match call.params.get("costReduction") {
+                    None => None,
+                    Some(n) => Some(
+                        n.as_u64()
+                            .and_then(|n| u32::try_from(n).ok())
+                            .ok_or_else(invalid)?,
+                    ),
+                };
+                for id in objects(self, "objects")? {
+                    self.become_foretold(&ctx, id, less)?;
                 }
             }
             // CR 702.170. Only a face-up card in exile can become plotted, and its owner may cast it.
@@ -635,7 +751,14 @@ impl World {
                 continue;
             }
             let StaticEffect::Rule(r) = part else {
-                out.push(part.clone());
+                let mut part = part.clone();
+                if let StaticEffect::Char(c) = &mut part
+                    && c.modification.op == "ADD_KEYWORD"
+                    && let Some(params) = c.modification.params.get_mut("params")
+                {
+                    self.fix_keyword_objects(ctx, params);
+                }
+                out.push(part);
                 continue;
             };
             // CR 701.65a. Only the cards still in exile, by their new

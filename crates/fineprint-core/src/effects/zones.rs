@@ -70,6 +70,7 @@ fn dispatch<H: EffectHost>(
             position,
             face_down,
             face_down_as,
+            enter_as,
             tapped,
             under_control_of,
             transformed,
@@ -78,6 +79,7 @@ fn dispatch<H: EffectHost>(
             if attached_to.is_some()
                 || entry_counters.is_some()
                 || face_down_as.is_some()
+                || enter_as.is_some()
                 || attacking
                     .as_ref()
                     .is_some_and(fineprint_dsl::effect::EnterAttacking::attacks)
@@ -185,6 +187,7 @@ fn dispatch<H: EffectHost>(
             limit,
             until_next_grant,
             enters_tapped,
+            only_if,
         } => play_permission_grant(
             host,
             ctx,
@@ -196,6 +199,7 @@ fn dispatch<H: EffectHost>(
             limit.map(std::num::NonZeroU32::get),
             *until_next_grant == Some(true),
             *enters_tapped == Some(true),
+            only_if.as_deref(),
         ),
         other => Err(wrong_family("zone", other.name())),
     }
@@ -601,8 +605,20 @@ fn move_objects<H: EffectHost>(
         // id is unknown before the batch executes, CR 400.7).
         return Err(unsupported("tapped"));
     }
+    if m.to_zone == fineprint_dsl::expr::Zone::Ante {
+        for id in objects_of(host, ctx, objects)? {
+            // CR 407.2. As at registration, only a card of a library can be anted.
+            let zone = host.zones().object(id).map(|o| o.zone);
+            if zone.is_some_and(|zone| !matches!(zone, ZoneId::Library(_))) {
+                return Err(unsupported("MOVE to ANTE from outside a library"));
+            }
+            host.ante_card(id)?;
+        }
+        return Ok(());
+    }
     let to = destination("MOVE", m.to_zone).map_err(|why| unsupported(&why))?;
     let mut ids = objects_of(host, ctx, objects)?;
+    let mut evidence = false;
     if let Some(s) = spec {
         if to == ZoneKind::Library
             && m.position == Some(DslPosition::Top)
@@ -621,6 +637,7 @@ fn move_objects<H: EffectHost>(
         {
             let required = *required;
             ids = choose_evidence(host, choices, ctx, Some(s), ids, required)?;
+            evidence = !ids.is_empty();
         } else {
             let (min, max) = spec_bounds(host, ctx, s, ids.len())?;
             ids = choose_objects(
@@ -677,6 +694,12 @@ fn move_objects<H: EffectHost>(
     let seen = seen_picks(host, ctx, spec, &ids)?;
     transfer(host, choices, ids, request, reveal)?;
     keep_seen_picks(host, &seen)?;
+    if evidence {
+        host.note_deeds(
+            fineprint_dsl::ability::EventKind::EvidenceCollected,
+            &[(ctx.controller, None)],
+        )?;
+    }
     // Everybody sees whether a single card goes on top or on the bottom.
     if let [(card, players)] = &seen[..]
         && to == ZoneKind::Library
@@ -1452,6 +1475,7 @@ fn play_permission_grant<H: EffectHost>(
     limit: Option<u32>,
     until_next_grant: bool,
     enters_tapped: bool,
+    only_if: Option<&fineprint_dsl::expr::PredicateAST>,
 ) -> Result<(), Interrupt> {
     let ids = objects_of(host, ctx, objects)?;
     let players = players_of(host, ctx, who)?;
@@ -1472,6 +1496,7 @@ fn play_permission_grant<H: EffectHost>(
                     limit: limit.map(|n| (group, n)),
                     until_next_grant,
                     enters_tapped,
+                    only_if: only_if.cloned(),
                 },
                 duration,
             )

@@ -580,7 +580,7 @@ fn req_dsl_014_bestow_alternative_cast_mode() {
 
 /// REQ-DSL-014 (CR 702.109a, 608.3g): DASH = an alternative cost, an ENTERS trigger of SELF
 /// with an intervening-if (return at the next end step), and haste while the dash cost was paid
-/// (a conditioned HASTE_AS_THOUGH static).
+/// (a conditioned static ability that adds the keyword).
 #[test]
 fn req_dsl_014_dash_alternative_return_trigger_and_conditional_haste() {
     // CR 702.109a, CR 608.3g, CR 118.9a
@@ -590,7 +590,12 @@ fn req_dsl_014_dash_alternative_return_trigger_and_conditional_haste() {
         let r = rule(&e, 0, "ALT_COST_GRANT", "DASH");
         has(&r, "cost", c.clone(), "DASH");
         trig(&e, 1, &["ENTERS"], true, true, "DASH");
-        rule(&e, 2, "HASTE_AS_THOUGH", "DASH");
+        assert_eq!(
+            ability(&e, 2, "DASH")["effects"],
+            json!([{"type": "CHAR", "layer": "6", "affected": {"ref": "SELF"},
+                    "modification": {"op": "ADD_KEYWORD", "keyword": "HASTE"}}]),
+            "DASH.k2: haste"
+        );
         assert!(
             non_empty(&ability(&e, 2, "DASH")["condition"]),
             "DASH.k2: a non-empty ability condition"
@@ -611,7 +616,12 @@ fn req_dsl_014_blitz_alternative_sacrifice_haste_and_draw() {
         let r = rule(&e, 0, "ALT_COST_GRANT", "BLITZ");
         has(&r, "cost", c.clone(), "BLITZ");
         trig(&e, 1, &["ENTERS"], false, true, "BLITZ");
-        rule(&e, 2, "HASTE_AS_THOUGH", "BLITZ");
+        assert_eq!(
+            ability(&e, 2, "BLITZ")["effects"],
+            json!([{"type": "CHAR", "layer": "6", "affected": {"ref": "SELF"},
+                    "modification": {"op": "ADD_KEYWORD", "keyword": "HASTE"}}]),
+            "BLITZ.k2: haste"
+        );
         assert!(
             non_empty(&ability(&e, 2, "BLITZ")["condition"]),
             "BLITZ.k2: a non-empty ability condition"

@@ -197,6 +197,13 @@ impl RuleSet {
             .filter(move |e| e.applies_to(player))
     }
 
+    /// Keeps only the entries of `kind` that `keep` names.
+    pub(crate) fn retain(&mut self, kind: RuleKind, keep: impl FnMut(&RuleEntry) -> bool) {
+        if let Some(entries) = self.groups.get_mut(&(procedure(kind), kind)) {
+            entries.retain(keep);
+        }
+    }
+
     /// The position of the entry `id` in the application order across all kinds, if present.
     #[must_use]
     pub fn position(&self, id: EffectId) -> Option<usize> {

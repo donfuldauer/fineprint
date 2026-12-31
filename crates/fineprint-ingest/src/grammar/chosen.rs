@@ -38,6 +38,21 @@ const TYPE: &str = "chosenType";
 /// The key of a basic land type that sets the type of the land itself.
 const LAND_TYPE: &str = "chosenLandType";
 
+/// The key of the second of two chosen types.
+const SECOND_TYPE: &str = "chosenType2";
+
+/// Whether `ast` stores or reads the basic land type under its own key. The setting ability can
+/// name another key instead, that of the second chosen type.
+pub(super) fn names_land_choice(ast: &[AbilityAST]) -> bool {
+    let other = format!("\"{LAND_TYPE}\":\"{SECOND_TYPE}\"");
+    ast.iter().any(|a| {
+        serde_json::to_string(a).is_ok_and(|text| {
+            text.replace(&other, "")
+                .contains(&format!("\"{LAND_TYPE}\""))
+        })
+    })
+}
+
 /// The kind and the closed list of a choice of a type: "a card type other than land",
 /// "artifact, creature, or sorcery", "a land type".
 pub(super) fn type_choice(text: &str) -> Option<Value> {
@@ -220,7 +235,10 @@ pub(super) fn link(lines: &mut [ParsedAbility]) -> Vec<usize> {
                 }
             }
         }
-    } else if lines.iter().any(|line| reads(line, &[LAND_TYPE])) {
+    } else if lines
+        .iter()
+        .any(|line| choice_of(line).is_none() && names_land_choice(&line.ast))
+    {
         for line in lines.iter_mut() {
             if let [AbilityAST::Replacement(a)] = line.ast.as_mut_slice() {
                 for op in &mut a.replace_with {
@@ -240,13 +258,23 @@ pub(super) fn link(lines: &mut [ParsedAbility]) -> Vec<usize> {
         .filter(|(store, _)| *store == TYPE)
         .map(|(_, kind)| kind)
         .collect();
+    // A choice of two types keeps the second under a key of its own.
+    let two = Some(fineprint_dsl::expr::ValueExpressionAST::Literal(2));
+    let second = lines.iter().flat_map(|line| &line.ast).any(|a| {
+        matches!(a, AbilityAST::Replacement(a) if a.replace_with.iter().any(|op| {
+            matches!(op, ReplacementOp::Choose { choice, store }
+                if store == TYPE && choice.max == two)
+        }))
+    });
     let mut orphans = Vec::new();
     for (at, line) in lines.iter_mut().enumerate() {
         let Ok(mut v) = serde_json::to_value(&line.ast) else {
             continue;
         };
         let mut read = Vec::new();
+        let mut lost = false;
         walk(&mut v, &mut |map| {
+            lost |= !second && map.get(LAND_TYPE).is_some_and(|key| key == SECOND_TYPE);
             if let Some(word) = map.get("textToken").and_then(Value::as_str)
                 && word.starts_with("chosen")
             {
@@ -260,7 +288,7 @@ pub(super) fn link(lines: &mut [ParsedAbility]) -> Vec<usize> {
             }
         });
         // Only one line can make the choice of a type.
-        if read.iter().any(|word| word == TYPE) && kinds.len() != 1 {
+        if lost || read.iter().any(|word| word == TYPE) && kinds.len() != 1 {
             orphans.push(at);
         } else if !read.is_empty()
             && let Ok(ast) = serde_json::from_value(v)

@@ -112,6 +112,7 @@ fn mv(objects: ObjectSelectorAST, to: Zone) -> Instruction {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects,
         to_zone: to,
         position: None,
@@ -1944,6 +1945,7 @@ fn z11_play_permission_grant_one_call_per_pair() {
     let instr = Instruction::PlayPermissionGrant {
         until_next_grant: None,
         enters_tapped: None,
+        only_if: None,
         limit: None,
         exile_on_graveyard: None,
         objects: sel("o"),

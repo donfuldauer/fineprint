@@ -65,6 +65,7 @@ mod ext_c;
 mod ext_d;
 mod ext_e;
 mod instance;
+mod mana_cost;
 mod payment;
 mod triggers;
 
@@ -149,9 +150,11 @@ mod test_support;
 #[cfg(test)]
 mod triggers_tests;
 
+pub(crate) use actions::is_forage;
 pub use actions::{
     ACTION_IDS, ACTION_MACRO_IDS, ActionImpl, ActionMacro, action_impl, action_macro, expand_action,
 };
+pub(crate) use combat::is_training;
 pub use combat::{COMBAT_IDS, register_combat};
 pub use costs::{
     AdditionalPayment, COST_IDS, CostChoiceError, CostKind, check_cost_choice, cost_kind,
@@ -167,6 +170,7 @@ pub use ext_c::{EXT_C_IDS, register_ext_c};
 pub use ext_d::{EXT_D_IDS, register_ext_d};
 pub use ext_e::{EXT_E_IDS, register_ext_e};
 pub(crate) use instance::{ALL_KEYWORDS, check_instance, normalized};
+pub(crate) use mana_cost::{check_granted, mana_cost_param, with_card_cost};
 pub use payment::{
     MethodUse, PAYMENT_IDS, PaymentMethod, PaymentMethodError, Pays, apply_assist, apply_method,
     method_offer, methods_of, register_payment, waterbend_portion,

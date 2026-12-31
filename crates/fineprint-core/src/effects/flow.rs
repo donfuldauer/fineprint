@@ -31,7 +31,7 @@ use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceReason, ChoiceResponse, Generated, Interrupt,
     ResolvedCandidates, ResolvedChoice, WorkLimit, WorkLimitKind, generate_request,
 };
-use crate::interp::{EvalContext, Referent, eval_predicate_player};
+use crate::interp::{EvalContext, Ignored, Referent, eval_predicate_player, resolve_reference};
 
 /// The largest REPEAT count (R3: bounded work); a larger count is a [`WorkLimit`], not
 /// truncated.
@@ -74,8 +74,8 @@ pub trait FlowHost: ContinuousHost {
         Vec::new()
     }
 
-    /// Registered face names meeting a card-type requirement (CR 201.4).
-    fn card_names_of_type(&self, _kind: &str, _required: bool) -> Vec<String> {
+    /// Registered face names meeting a requirement on types and supertypes (CR 201.4).
+    fn card_names_of_type(&self, _filter: &fineprint_dsl::expr::PredicateAST) -> Vec<String> {
         Vec::new()
     }
 
@@ -121,6 +121,14 @@ pub trait FlowHost: ContinuousHost {
     fn vote_finished(&mut self, _votes: &[(PlayerId, VoteChoice)]) -> Result<(), Interrupt> {
         Ok(())
     }
+    /// CR 701.38d. The additional votes of `voter`: the object of each effect, and whether the
+    /// player may leave the vote out.
+    ///
+    /// # Errors
+    /// Failures to read the rules of the live match.
+    fn extra_votes(&self, _voter: PlayerId) -> Result<Vec<(Option<ObjectId>, bool)>, Interrupt> {
+        Ok(Vec::new())
+    }
     /// CR 701.38. Tell the players how `voter` voted. `known_to` names the players who may know
     /// a secret vote, and is `None` for an open one.
     fn record_vote(
@@ -142,12 +150,13 @@ pub trait FlowHost: ContinuousHost {
         None
     }
     /// CR 400.7j. A departed permanent and its new public card identity,
-    /// if any. Hidden destinations and tokens have no destination binding. A melded or merged
-    /// permanent has an entry for each of its cards, one after the other.
+    /// if any. Tokens have no destination binding, and hidden destinations only with `hidden`. A
+    /// melded or merged permanent has an entry for each of its cards, one after the other.
     fn departures(
         &self,
         _mark: u64,
         _action: &Instruction,
+        _hidden: bool,
     ) -> Option<Vec<(ObjectId, Option<ObjectId>)>> {
         None
     }
@@ -214,6 +223,7 @@ fn dispatch<H: FlowHost>(
             before,
             controller_bind,
             previous_bind,
+            bind_hidden: _,
         } if before.is_some() || controller_bind.is_some() || previous_bind.is_some() => {
             follow_departures(
                 host,
@@ -235,7 +245,9 @@ fn dispatch<H: FlowHost>(
                     objects,
                     to_zone: fineprint_dsl::expr::Zone::Battlefield,
                     ..
-                } => Some(objects_of(host, ctx, objects)?),
+                }
+                | Instruction::Manifest { objects, .. }
+                | Instruction::Cloak { objects, .. } => Some(objects_of(host, ctx, objects)?),
                 _ => None,
             };
             let mark = host.event_mark();
@@ -247,7 +259,14 @@ fn dispatch<H: FlowHost>(
             let objects = if matches!(instruction, Instruction::FollowDamage { .. }) {
                 host.damage_recipients(mark)
             } else {
-                host.departures(mark, action).map(|changes| {
+                let hidden = matches!(
+                    instruction,
+                    Instruction::FollowMove {
+                        bind_hidden: Some(true),
+                        ..
+                    }
+                );
+                host.departures(mark, action, hidden).map(|changes| {
                     let changes = changes
                         .into_iter()
                         .filter(|(old, _)| entering.as_ref().is_none_or(|e| e.contains(old)))
@@ -301,8 +320,12 @@ fn dispatch<H: FlowHost>(
         Instruction::ForEach {
             iterator,
             bind,
+            include_gone,
             body,
-        } => for_each(host, choices, ctx, iterator, bind.as_deref(), body),
+        } => {
+            let bind = (bind.as_deref(), *include_gone);
+            for_each(host, choices, ctx, iterator, bind, body)
+        }
         Instruction::Repeat {
             times,
             body,
@@ -385,6 +408,7 @@ fn dispatch<H: FlowHost>(
             first_payer: None,
             mana_cost_of,
             cost_x,
+            cost_times,
             mandatory,
             payer,
             cost,
@@ -417,11 +441,22 @@ fn dispatch<H: FlowHost>(
                     Some([fineprint_dsl::ability::CostAST::PayMana { mana }])
                 }
             };
+            let repeated = match cost_times {
+                None => None,
+                Some(times) => {
+                    let times = u64::try_from(value_of(host, ctx, times)?).unwrap_or(0);
+                    let Some(whole) = crate::casting::repeated_cost(cost, times) else {
+                        return run_body(host, choices, &local, body);
+                    };
+                    Some(whole)
+                }
+            };
+            let written = repeated.as_deref().unwrap_or(cost.as_slice());
             let paid = match first_player(host, ctx, payer)? {
                 Some(p) => host.pay_resolution_cost(
                     choices,
                     p,
-                    printed.as_ref().map_or(cost.as_slice(), |c| c.as_slice()),
+                    printed.as_ref().map_or(written, |c| c.as_slice()),
                     *mandatory == Some(true),
                     &mut success,
                 )?,
@@ -444,7 +479,11 @@ fn dispatch<H: FlowHost>(
             min,
             max,
             modes,
-        } => choose_mode(host, choices, ctx, chooser, *min, *max, modes),
+            hidden,
+        } => {
+            let secret = *hidden == Some(true);
+            choose_mode(host, choices, ctx, (chooser, secret), *min, *max, modes)
+        }
         Instruction::Vote {
             voters,
             choice,
@@ -491,13 +530,21 @@ pub(crate) fn choose_word<H: FlowHost>(
             })
             .collect()
     } else {
-        let mut words = if let Some((kind, required)) = spec.card_name_type() {
-            host.card_names_of_type(kind, required)
+        let mut words = if let Some(filter) = spec.card_name_type() {
+            host.card_names_of_type(filter)
         } else if let Some(ChoiceCandidates::Enum(words)) = &spec.candidates
             && matches!(spec.kind, ChoiceKind::CreatureType | ChoiceKind::CardType)
         {
             // CR 608.2d. A closed list: "a basic land type", "artifact or creature".
             words.clone()
+        } else if let (ChoiceKind::CreatureType, Some(ChoiceCandidates::Selector(among))) =
+            (spec.kind, &spec.candidates)
+        {
+            // The most prevalent creature types among those cards.
+            let ids = objects_of(host, ctx, among)?;
+            crate::interp::most_common_types(host, &ids)
+                .into_iter()
+                .collect()
         } else if spec.candidates.is_some() {
             return Err(unsupported("unsupported word restriction"));
         } else {
@@ -730,13 +777,24 @@ fn choose_from<H: FlowHost>(
             .insert(bind.to_owned(), crate::interp::ChosenValue::Word(word));
         return run_body(host, choices, &inner, body);
     }
-    if let (ChoiceKind::Player, Some(ChoiceCandidates::Players(players))) =
-        (spec.kind, &spec.candidates)
+    if spec.kind == ChoiceKind::Player
+        && let Some(candidates) = &spec.candidates
     {
         let Some(chooser) = first_player(host, ctx, &spec.chooser)? else {
             return Ok(());
         };
-        let mut candidates = players_of(host, ctx, players)?;
+        let mut candidates = match candidates {
+            ChoiceCandidates::Players(players) => players_of(host, ctx, players)?,
+            // The players that a predicate describes, as in VOTE.
+            ChoiceCandidates::Selector(ObjectSelectorAST::Filter(filter)) => {
+                described_players(host, ctx, filter)?
+            }
+            _ => {
+                return Err(unsupported(
+                    "CHOOSE_FROM PLAYER needs PLAYERS or a predicate",
+                ));
+            }
+        };
         candidates.sort_unstable();
         candidates.dedup();
         let selected = match candidates.as_slice() {
@@ -1435,7 +1493,7 @@ fn follow_departures<H: FlowHost>(
         return Ok(());
     }
     let records = host
-        .departures(mark, action)
+        .departures(mark, action, false)
         .ok_or_else(|| unsupported("missing departure journal"))?;
     let mut groups = BTreeMap::<Option<PlayerId>, Vec<(ObjectId, Option<ObjectId>)>>::new();
     for (old, new) in records {
@@ -1591,7 +1649,7 @@ fn for_each<H: FlowHost>(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     iterator: &EventSubject,
-    bind: Option<&str>,
+    (bind, include_gone): (Option<&str>, bool),
     body: &[Instruction],
 ) -> Result<(), Interrupt> {
     // CR 608.2h: determined only once.
@@ -1617,7 +1675,18 @@ fn for_each<H: FlowHost>(
         }
         EventSubject::Object(sel) => {
             let mut objects = objects_of(host, ctx, sel)?;
+            if let ObjectSelectorAST::Ref(r) = sel
+                && include_gone
+            {
+                // CR 608.2h. Those that left since are used as they last existed.
+                let named = resolve_reference(env(host), ctx, r).map_err(interp_err)?;
+                objects.extend(named.ignored.into_iter().filter_map(|i| match i {
+                    Ignored::Gone(Referent::Object(id)) if host.lki(id).is_some() => Some(id),
+                    _ => None,
+                }));
+            }
             objects.sort_unstable();
+            objects.dedup();
             // A reference, for example to a target, can name players too.
             let players = match sel {
                 ObjectSelectorAST::Ref(r) => {
@@ -1644,6 +1713,7 @@ fn for_each<H: FlowHost>(
         // CR 101.3, CR 400.7: an object that left its zone is gone.
         if let Referent::Object(o) = element
             && host.zones().object(o).is_none()
+            && !(include_gone && host.lki(o).is_some())
         {
             continue;
         }
@@ -1801,7 +1871,7 @@ fn choose_mode<H: FlowHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
-    chooser: &PlayerSelectorAST,
+    (chooser, secret): (&PlayerSelectorAST, bool),
     min: u32,
     max: u32,
     modes: &[InstructionMode],
@@ -1822,14 +1892,15 @@ fn choose_mode<H: FlowHost>(
             (0..n).collect()
         } else {
             let labels: Vec<String> = modes.iter().map(|m| m.id.clone()).collect();
-            let spec = default_spec(ChoiceKind::Mode);
+            let mut spec = default_spec(ChoiceKind::Mode);
+            spec.hidden = secret.then_some(true);
             let r = resolved(
                 ctx,
                 who,
                 ResolvedCandidates::Strings(labels),
                 u64::from(min),
                 u64::from(max),
-                Vec::new(),
+                if secret { vec![who] } else { Vec::new() },
                 "CR 608.2d",
             );
             let Generated::Ask(request) = generate_request(choices.next_request_id(), &spec, r)?
@@ -1890,6 +1961,30 @@ enum Ballot {
     YesNo,
 }
 
+/// The players that the predicate of `filter` describes, in APNAP order.
+fn described_players<H: FlowHost>(
+    host: &H,
+    ctx: &EvalContext,
+    filter: &fineprint_dsl::expr::SelectorFilter,
+) -> Result<Vec<PlayerId>, Interrupt> {
+    let Some(pred) = filter
+        .predicate
+        .as_deref()
+        .filter(|_| filter.zones.is_none() && filter.count.is_none() && filter.ordering.is_none())
+    else {
+        return Err(unsupported("players are described by a predicate alone"));
+    };
+    let mut players = Vec::new();
+    for player in apnap(env(host)) {
+        if crate::interp::eval_predicate_player(env(host), ctx, pred, player)
+            .map_err(|e| broken(e.to_string()))?
+        {
+            players.push(player);
+        }
+    }
+    Ok(players)
+}
+
 /// The ballot of `spec` (DECISIONS "#63 FP-061 - VOTE order, kinds and stored shape").
 fn ballot_of<H: FlowHost>(
     host: &H,
@@ -1914,16 +2009,7 @@ fn ballot_of<H: FlowHost>(
             ChoiceKind::Player,
             Some(ChoiceCandidates::Selector(ObjectSelectorAST::Filter(filter))),
         ) if filter.zones.is_none() && filter.count.is_none() && filter.predicate.is_some() => {
-            let mut players = Vec::new();
-            for player in apnap(env(host)) {
-                if let Some(pred) = filter.predicate.as_deref()
-                    && crate::interp::eval_predicate_player(env(host), ctx, pred, player)
-                        .map_err(|e| broken(e.to_string()))?
-                {
-                    players.push(player);
-                }
-            }
-            Ballot::Players(players)
+            Ballot::Players(described_players(host, ctx, filter)?)
         }
         (ChoiceKind::Player, Some(_)) => {
             return Err(broken("VOTE PLAYER needs PLAYERS candidates"));
@@ -2057,11 +2143,22 @@ fn vote<H: FlowHost>(
         } else {
             &ballot
         };
-        if let Some(v) = cast_vote(host, choices, ctx, choice, ballot, voter, &reveal_to)? {
-            if choice.hidden != Some(true) {
-                host.record_vote(voter, &v, None);
+        // CR 701.38d. All votes of a player happen at the same time.
+        let mut times = 1;
+        for (source, optional) in host.extra_votes(voter)? {
+            let mut asked = ctx.clone();
+            asked.source = source.or(ctx.source);
+            if !optional || ask_yes_no(choices, &asked, voter, "CR 701.38d")? {
+                times += 1;
             }
-            votes.push((voter, v));
+        }
+        for _ in 0..times {
+            if let Some(v) = cast_vote(host, choices, ctx, choice, ballot, voter, &reveal_to)? {
+                if choice.hidden != Some(true) {
+                    host.record_vote(voter, &v, None);
+                }
+                votes.push((voter, v));
+            }
         }
     }
     // Secret votes are told together, after the last one, and only to the voter and to the

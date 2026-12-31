@@ -772,18 +772,56 @@ fn structure_modal_pawprint_and_cost() {
 }
 
 /// REQ-ING-004(d), CR 700.2: bullets with no header, a header with no bullets, bullets after a
-/// header without the em dash, empty bullets and a bare pawprint fall back to plain lines.
+/// choice of a word on entering, empty bullets and a bare pawprint fall back to plain lines.
 #[test]
 fn structure_modal_fallbacks() {
     let f = tok(
         "\u{2022} Stray bullet.\nChoose one \u{2014}\nDo test thing.\n\
-         Choose a thing.\n\u{2022} Not a mode.\nChoose one \u{2014}\n\u{2022}\n{P}",
+         As this enters, choose Red or Blue.\n\u{2022} Not a mode.\nChoose one \u{2014}\n\u{2022}\n{P}",
     );
     assert_eq!(f.abilities.len(), 8);
     assert!(
         f.abilities.iter().all(|a| a.kind == AbilityKind::Plain),
         "{:?}",
         f.abilities
+    );
+}
+
+/// REQ-ING-004(d), CR 700.2, 706.3: bullets belong to the line above them, also in the text of a
+/// chapter, and so do the rows of a result table with dashes.
+#[test]
+fn structure_lines_that_belong_to_the_one_above() {
+    let modes = |a: &TokenizedAbility| match &a.kind {
+        AbilityKind::Modal { modes } => modes.len(),
+        _ => 0,
+    };
+    let f = tok(
+        "{4}: Choose one. Activate only as a sorcery.\n\u{2022} Draw.\n\u{2022} Do red thing.\nAfter.",
+    );
+    assert_eq!(f.abilities.len(), 2);
+    assert_eq!(modes(&f.abilities[0]), 2);
+    assert_eq!(
+        f.abilities[0].body.text,
+        "{4}: Choose one. Activate only as a sorcery."
+    );
+    let f = tok(
+        "I, II \u{2014} Choose one at random \u{2014}\n\u{2022} Draw.\n\u{2022} Gain.\nIII \u{2014} Draw.",
+    );
+    assert_eq!(f.abilities.len(), 2);
+    assert!(matches!(f.abilities[0].kind, AbilityKind::Chapter { .. }));
+    assert_eq!(
+        f.abilities[0].body.text,
+        "Choose one at random \u{2014}\n\u{2022} Draw.\n\u{2022} Gain."
+    );
+    let f = tok("Roll a die.\n1 \u{2014} Draw.\n2\u{2013}6 \u{2014} Gain.\nAfter.");
+    assert_eq!(f.abilities.len(), 2);
+    assert_eq!(
+        f.abilities[0].body.text,
+        "Roll a die.\n1 | Draw.\n2-6 | Gain."
+    );
+    assert_eq!(
+        f.abilities[0].original,
+        "Roll a die.\n1 \u{2014} Draw.\n2-6 \u{2014} Gain."
     );
 }
 

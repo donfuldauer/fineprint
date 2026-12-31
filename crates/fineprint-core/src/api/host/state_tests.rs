@@ -117,9 +117,15 @@ fn req_obj_003_live_manifest_cloak_priority() {
         with_choices(w, |w, c| {
             let objects = serde_json::from_value(json!({"zones":["HAND"]})).unwrap();
             let i = if cloak {
-                Instruction::Cloak { objects }
+                Instruction::Cloak {
+                    shuffled: false,
+                    tapped: false,
+                    objects,
+                }
             } else {
                 Instruction::Manifest {
+                    shuffled: false,
+                    tapped: false,
                     player: None,
                     objects,
                 }
@@ -177,8 +183,16 @@ fn req_obj_002_live_transform_convert_and_phasing() {
         )
         .unwrap();
         assert_ne!(w.face(id).unwrap().name, "Synthetic reverse");
-        w.instruction(c, &ctx, &Instruction::PhaseOut { objects })
-            .unwrap();
+        w.instruction(
+            c,
+            &ctx,
+            &Instruction::PhaseOut {
+                objects,
+                until_source_leaves: false,
+                tap_on_phase_in: false,
+            },
+        )
+        .unwrap();
         assert!(w.permanents.get(id).unwrap().status().phased_out);
         w.apply_phasing(P2).unwrap();
         assert!(w.permanents.get(id).unwrap().status().phased_out);

@@ -74,6 +74,13 @@ impl Targets {
             }
             _ => return None,
         };
+        // Each player looks at cards of their own, so the players act one after another.
+        if group && matches!(verb, "scry" | "surveil") {
+            let may = json!({"op":"MAY","player":who,"body":body});
+            return Some(
+                json!({"op":"FOR_EACH","iterator":player,"bind":"$choosing","body":[may]}),
+            );
+        }
         let mut may = json!({"op":"MAY","player":player,"body":body});
         if group {
             may["bind"] = json!("$choosing");

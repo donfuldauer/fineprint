@@ -34,9 +34,14 @@
 //!   - `"maxAttackers": n` (unsigned JSON integer): no more than `n` declared attackers that the
 //!     `"attackers"` selector selects (all if absent) can attack;
 //!   - `"notAlone": true`: a selected creature can't be declared if it would be the only
-//!     declared (counted) attacker (CR 506.5).
+//!     declared (counted) attacker (CR 506.5). With `"minOthers": n` it needs `n` other ones;
+//!   - `"alongside"`: a selector, evaluated ONLY by [`AttackHost::attacker_alongside`]: a selected
+//!     creature can be declared only together with another declared (counted) creature that it
+//!     selects (`"minOthers"`: with `n` such creatures);
+//!   - `"onlyAlone": true`: a selected creature can be declared only as the only declared
+//!     (counted) attacker.
 //!
-//!   Both group params may be present; both then apply. A `"maxAttackers"` that is not an
+//!   `"maxAttackers"` and one of the others may be present; both then apply. A `"maxAttackers"` that is not an
 //!   unsigned integer, or a `"notAlone"` that is not `true`, makes the whole entry ignored.
 //! - `ATTACK_REQUIREMENT`: "the selected creatures attack [the selected targets] if able": one
 //!   requirement per selected creature, obeyed iff the creature is declared (attacking a
@@ -75,7 +80,7 @@
 //! **Exactness and complexity.** The score is separable per creature, so the maximum is an
 //! exact dynamic programme over the creatures in ascending id order whose state is the count of
 //! counted attackers of each binding `"maxAttackers"` restriction (capped at its limit) and a
-//! four-valued state per `"notAlone"` restriction. A creature's options with the same effect on
+//! small state per restriction about company (four values for a plain `"notAlone"`). A creature's options with the same effect on
 //! the state are merged (only the best score is kept), and a `"maxAttackers"` limit at or above
 //! the number of eligible creatures is dropped. The worst case is
 //! `O(C × O × Π(n_k + 1) × 4^J)` for `C` creatures with at most `O` distinct options each, `K`
@@ -112,6 +117,16 @@ const ATTACK_TARGET: &str = "attackTarget";
 const MAX_ATTACKERS: &str = "maxAttackers";
 /// The `"notAlone"` group restriction param.
 const NOT_ALONE: &str = "notAlone";
+/// The `"minOthers"` param of the group restrictions: how many other creatures it takes.
+const MIN_OTHERS: &str = "minOthers";
+/// The `"alongside"` group restriction param.
+const ALONGSIDE: &str = "alongside";
+/// The `"onlyAlone"` group restriction param.
+const ONLY_ALONE: &str = "onlyAlone";
+/// The param that binds attackers to the nearest opponent of their controller in a direction.
+pub(crate) const ONLY_NEAREST: &str = "onlyNearestOpponent";
+/// The param of the attackers that a restriction leaves out.
+const EXCEPT_ATTACKERS: &str = "exceptAttackers";
 /// The `"ignore"` param of `ATTACK_AS_THOUGH`.
 const IGNORE: &str = "ignore";
 /// The `"optional"` param of `ATTACK_COST` (CR 508.1g).
@@ -176,6 +191,12 @@ pub trait AttackHost {
     /// Whether the entry's `"attackTarget"` selector selects `target` for `creature`. Called only
     /// when the param is present; a selector the host can't read selects nothing.
     fn target_matches(&self, entry: &RuleEntry, creature: ObjectId, target: AttackTarget) -> bool;
+
+    /// Whether the entry's `"alongside"` selector selects `creature`. Called only when the param
+    /// is present; a selector the host can't read selects nothing.
+    fn attacker_alongside(&self, _entry: &RuleEntry, _creature: ObjectId) -> bool {
+        false
+    }
 }
 
 /// A proposed attack declaration: each attacker with what it attacks (SRS 5.2 step 1).
@@ -278,6 +299,132 @@ pub enum AttackOutcome {
 // The model
 // ---------------------------------------------------------------------------------------------
 
+/// What a group restriction asks about the company of each selected creature in a declaration
+/// (CR 506.5, 508.1c, 509.1b). Shared with the blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Company {
+    /// No other declared creature.
+    Nobody,
+    /// At least `n` other declared creatures that count as company.
+    AtLeast(u32),
+}
+
+impl Company {
+    /// Reads the params of a restriction: `Some(None)` without any of them, `None` if they are
+    /// malformed.
+    pub(super) fn parse(params: &BTreeMap<String, Value>) -> Option<Option<Company>> {
+        let flag = |key| match params.get(key) {
+            None => Some(false),
+            Some(Value::Bool(true)) => Some(true),
+            Some(_) => None,
+        };
+        let (not_alone, only_alone) = (flag(NOT_ALONE)?, flag(ONLY_ALONE)?);
+        let least = match params.get(MIN_OTHERS) {
+            None => None,
+            // The limit is far above any number of creatures.
+            Some(v) => Some(u32::try_from(v.as_u64()?).unwrap_or(u32::MAX).min(1 << 24)),
+        };
+        let others = not_alone || params.contains_key(ALONGSIDE);
+        match (others, only_alone, least) {
+            (false, false, None) => Some(None),
+            (false, true, None) => Some(Some(Company::Nobody)),
+            (true, false, None) => Some(Some(Company::AtLeast(1))),
+            (true, false, Some(n)) if n > 0 => Some(Some(Company::AtLeast(n))),
+            _ => None,
+        }
+    }
+
+    /// The state after one more declared creature, from 0 for none. `selected`: the restriction
+    /// is about it; `counts`: it is company for the others. `None` if no declaration that has
+    /// these creatures is legal.
+    pub(super) fn step(self, state: u32, selected: bool, counts: bool) -> Option<u32> {
+        match self {
+            // 1: one that isn't selected, 2: a selected one, 3: several, none selected.
+            Company::Nobody => match (state, selected) {
+                (0, true) => Some(2),
+                (0, false) => Some(1),
+                (1 | 3, false) => Some(3),
+                _ => None,
+            },
+            // The company so far, at most `n + 1`, and how much of it is needed: 0 nothing, 1 `n`
+            // for a selected creature that isn't company itself, 2 `n + 1` for one that is.
+            Company::AtLeast(n) => {
+                let width = n + 2;
+                let have = (state % width + u32::from(counts)).min(n + 1);
+                let need = match (selected, counts) {
+                    (false, _) => 0,
+                    (true, false) => 1,
+                    (true, true) => 2,
+                };
+                let need = if have > n { 0 } else { need.max(state / width) };
+                Some(have + need * width)
+            }
+        }
+    }
+
+    /// Whether a declaration that ends in `state` obeys the restriction.
+    pub(super) fn legal(self, state: u32) -> bool {
+        match self {
+            Company::Nobody => true,
+            Company::AtLeast(n) => {
+                let (have, need) = (state % (n + 2), state / (n + 2));
+                need == 0 || have + 1 >= n + need
+            }
+        }
+    }
+
+    /// Whether the declared `creatures`, each as [`Company::step`] takes it, obey the restriction.
+    pub(super) fn obeyed(self, creatures: impl Iterator<Item = (bool, bool)>) -> bool {
+        let mut creatures = creatures;
+        creatures
+            .try_fold(0, |state, (selected, counts)| {
+                self.step(state, selected, counts)
+            })
+            .is_some_and(|state| self.legal(state))
+    }
+}
+
+/// REQ-ING-008. What keeps a restriction about company or a direction from being carried out.
+pub(crate) fn company_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let keys = [
+        MIN_OTHERS,
+        ALONGSIDE,
+        ONLY_ALONE,
+        ONLY_NEAREST,
+        EXCEPT_ATTACKERS,
+    ];
+    if !keys.iter().any(|key| rule.params.contains_key(*key)) {
+        return None;
+    }
+    let attacks = rule.kind == RuleKind::AttackRestriction;
+    let selector = |key: &str| {
+        rule.params.get(key).is_none_or(|v| {
+            serde_json::from_value::<fineprint_dsl::expr::ObjectSelectorAST>(v.clone()).is_ok()
+        })
+    };
+    let sound = (attacks || rule.kind == RuleKind::BlockRestriction)
+        && Company::parse(&rule.params).is_some()
+        && selector(ALONGSIDE)
+        && selector(EXCEPT_ATTACKERS)
+        && (attacks || !rule.params.contains_key(EXCEPT_ATTACKERS))
+        && rule.params.get(ONLY_NEAREST).is_none_or(|v| {
+            attacks
+                && v.as_str().is_some_and(|key| !key.is_empty())
+                && !rule.params.contains_key(ATTACK_TARGET)
+        });
+    (!sound).then(|| {
+        "minOthers, alongside, onlyAlone, onlyNearestOpponent and exceptAttackers belong to \
+         ATTACK_RESTRICTION (the first three also to BLOCK_RESTRICTION), and one of them can't be \
+         read here"
+            .into()
+    })
+}
+
+/// Whether `creature` is company in a restriction with [`Company`].
+fn is_company(host: &dyn AttackHost, entry: &RuleEntry, creature: ObjectId) -> bool {
+    !entry.modification.params.contains_key(ALONGSIDE) || host.attacker_alongside(entry, creature)
+}
+
 /// A parsed `ATTACK_RESTRICTION` entry.
 #[derive(Clone, Copy)]
 enum Restriction<'h> {
@@ -287,7 +434,7 @@ enum Restriction<'h> {
     Group {
         entry: &'h RuleEntry,
         max: Option<u64>,
-        not_alone: bool,
+        company: Option<Company>,
     },
 }
 
@@ -299,18 +446,14 @@ impl<'h> Restriction<'h> {
             None => None,
             Some(v) => Some(v.as_u64()?),
         };
-        let not_alone = match params.get(NOT_ALONE) {
-            None => false,
-            Some(Value::Bool(true)) => true,
-            Some(_) => return None,
-        };
-        if max.is_none() && !not_alone {
+        let company = Company::parse(params)?;
+        if max.is_none() && company.is_none() {
             Some(Restriction::Pair(entry))
         } else {
             Some(Restriction::Group {
                 entry,
                 max,
-                not_alone,
+                company,
             })
         }
     }
@@ -368,7 +511,8 @@ fn selects_target(
     creature: ObjectId,
     target: AttackTarget,
 ) -> bool {
-    !entry.modification.params.contains_key(ATTACK_TARGET)
+    !(entry.modification.params.contains_key(ATTACK_TARGET)
+        || entry.modification.params.contains_key(ONLY_NEAREST))
         || host.target_matches(entry, creature, target)
 }
 
@@ -564,7 +708,7 @@ impl<'h> Model<'h> {
                 Restriction::Group {
                     entry,
                     max,
-                    not_alone,
+                    company,
                 } => {
                     // CR 802.3a: an entry about specific targets counts only the creatures
                     // attacking them.
@@ -580,12 +724,15 @@ impl<'h> Model<'h> {
                             .count();
                         u64::try_from(k).unwrap_or(u64::MAX) > n
                     });
-                    // CR 506.5: a selected creature can't attack alone.
-                    let alone = not_alone
-                        && counted.len() == 1
-                        && counted
-                            .first()
-                            .is_some_and(|&c| selects_attacker(self.host, entry, c));
+                    // CR 506.5: a selected creature's company.
+                    let alone = company.is_some_and(|company| {
+                        !company.obeyed(counted.iter().map(|&c| {
+                            (
+                                selects_attacker(self.host, entry, c),
+                                is_company(self.host, entry, c),
+                            )
+                        }))
+                    });
                     over || alone
                 }
             };
@@ -628,19 +775,10 @@ impl Scorer<'_, '_> {
 // The exact maximum
 // ---------------------------------------------------------------------------------------------
 
-/// The `"notAlone"` state: no counted attacker yet.
-const NA_NONE: u32 = 0;
-/// One counted attacker, selected by the entry (illegal if final).
-const NA_ONE_SELECTED: u32 = 1;
-/// One counted attacker, not selected.
-const NA_ONE_OTHER: u32 = 2;
-/// Two or more counted attackers.
-const NA_MANY: u32 = 3;
-
 /// How one option of a creature changes the solver state: for each binding limit whether it
-/// counts, then for each `"notAlone"` restriction whether it is counted and selected.
+/// counts, then for each restriction about company whether it is counted, selected and company.
 /// The final component records which declaration-wide requirements this choice satisfies.
-type Signature = (Vec<bool>, Vec<(bool, bool)>, Vec<bool>);
+type Signature = (Vec<bool>, Vec<(bool, bool, bool)>, Vec<bool>);
 
 /// CR 508.1d: the exact maximum of the requirements obeyed over every declaration that
 /// disobeys no restriction and needs no cost (dynamic programme, see the module doc).
@@ -653,14 +791,14 @@ fn solve(model: &Model<'_>, trace: bool) -> (u64, Declaration) {
     let host = model.host;
     let creatures: Vec<ObjectId> = model.eligible.iter().copied().collect();
     let creature_count = u64::try_from(creatures.len()).unwrap_or(u64::MAX);
-    // Binding limits and "not alone" restrictions.
+    // Binding limits and restrictions about company.
     let mut limits: Vec<(&RuleEntry, u32)> = Vec::new();
-    let mut alones: Vec<&RuleEntry> = Vec::new();
+    let mut alones: Vec<(&RuleEntry, Company)> = Vec::new();
     for r in &model.restrictions {
         if let Restriction::Group {
             entry,
             max,
-            not_alone,
+            company,
         } = *r
         {
             // A limit at or above the number of creatures never binds.
@@ -669,8 +807,8 @@ fn solve(model: &Model<'_>, trace: bool) -> (u64, Declaration) {
             {
                 limits.push((entry, u32::try_from(n).unwrap_or(u32::MAX)));
             }
-            if not_alone {
-                alones.push(entry);
+            if let Some(company) = company {
+                alones.push((entry, company));
             }
         }
     }
@@ -687,7 +825,7 @@ fn solve(model: &Model<'_>, trace: bool) -> (u64, Declaration) {
         options.insert(
             (
                 vec![false; limits.len()],
-                vec![(false, false); alones.len()],
+                vec![(false, false, false); alones.len()],
                 vec![false; model.group_requirements.len()],
             ),
             (0, None),
@@ -705,7 +843,13 @@ fn solve(model: &Model<'_>, trace: bool) -> (u64, Declaration) {
                     .collect(),
                 alones
                     .iter()
-                    .map(|e| (selects_target(host, e, c, t), selects_attacker(host, e, c)))
+                    .map(|(e, _)| {
+                        (
+                            selects_target(host, e, c, t),
+                            selects_attacker(host, e, c),
+                            is_company(host, e, c),
+                        )
+                    })
                     .collect(),
                 model
                     .group_requirements
@@ -733,14 +877,13 @@ fn solve(model: &Model<'_>, trace: bool) -> (u64, Declaration) {
                         s[k] = v;
                     }
                 }
-                for (j, &(counted, selected)) in alone.iter().enumerate() {
+                for (j, &(counted, selected, company)) in alone.iter().enumerate() {
                     if counted {
                         let slot = &mut s[limits.len() + j];
-                        *slot = match *slot {
-                            NA_NONE if selected => NA_ONE_SELECTED,
-                            NA_NONE => NA_ONE_OTHER,
-                            _ => NA_MANY,
+                        let Some(next) = alones[j].1.step(*slot, selected, company) else {
+                            continue 'option;
                         };
+                        *slot = next;
                     }
                 }
                 let mut total = value.saturating_add(score);
@@ -767,7 +910,8 @@ fn solve(model: &Model<'_>, trace: bool) -> (u64, Declaration) {
     for (s, &v) in &states {
         let legal = s[limits.len()..group_start]
             .iter()
-            .all(|&v| v != NA_ONE_SELECTED);
+            .zip(&alones)
+            .all(|(&v, (_, company))| company.legal(v));
         if legal && v > max {
             (max, end) = (v, Some(s));
         }

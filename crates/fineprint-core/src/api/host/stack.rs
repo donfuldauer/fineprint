@@ -187,6 +187,9 @@ impl World {
 }
 
 impl CopyState for World {
+    fn can_be_copied(&self, id: ObjectId) -> bool {
+        !self.copy_banned(id)
+    }
     fn stack_object(&self, id: ObjectId) -> Option<StackObjectView> {
         let entry = self.copy_entry(id)?;
         let targets = self
@@ -400,6 +403,38 @@ pub(super) fn spell_exceptions(
     except: &BTreeMap<String, serde_json::Value>,
 ) -> Result<Vec<crate::layers::CopyException>, Interrupt> {
     crate::effects::value_exceptions(except, &["colors", "addColors", "noManaCost"])
+}
+
+/// `face` with the types and abilities that `changes` give.
+fn changed_face(
+    face: &CardFaceDSL,
+    changes: &[(
+        fineprint_dsl::ability::Layer,
+        crate::layers::LayerModification,
+    )],
+) -> CardFaceDSL {
+    use crate::layers::LayerModification as M;
+    let mut face = face.clone();
+    for (_, change) in changes {
+        match change {
+            M::SetTypes {
+                card_types,
+                subtypes,
+                ..
+            } => {
+                if let Some(types) = card_types {
+                    face.card_types = types.iter().cloned().collect();
+                }
+                if let Some(types) = subtypes {
+                    face.subtypes = types.iter().cloned().collect();
+                }
+            }
+            M::RemoveAllAbilities => face.abilities.clear(),
+            M::AddAbility(a) => face.abilities.push(a.clone()),
+            _ => {}
+        }
+    }
+    face
 }
 
 impl World {
@@ -1298,10 +1333,16 @@ impl World {
                     new_targets,
                     for_each_target,
                     except,
+                    grants,
                     ..
                 } => {
                     let previous = self.play.hooks.active_storm;
                     let gone = departed.contains(&id).then_some(id).or(previous);
+                    let given = grants
+                        .iter()
+                        .flatten()
+                        .map(|a| self.given_ability(ctx, a))
+                        .collect::<Result<Vec<_>, _>>()?;
                     // CR 707.10e. One copy for each other possible target.
                     let requests: Vec<NewTargets> = match for_each_target {
                         Some(wanted) => {
@@ -1340,6 +1381,10 @@ impl World {
                             {
                                 super::tokens::except_copy(def, &exceptions)
                                     .map_err(Interrupt::Error)?;
+                            }
+                            // CR 611.2a, 611.2c. The permanent that the copy becomes keeps them.
+                            if self.zones.object(copy).is_some() {
+                                self.give_abilities(copy, copier, &given)?;
                             }
                             if epic.is_some() {
                                 self.remove_epic(copy)?;
@@ -1416,6 +1461,35 @@ impl World {
         Ok(())
     }
 
+    /// Gives `id` abilities for as long as it is this object. They are no copiable values of it.
+    pub(super) fn give_abilities(
+        &mut self,
+        id: ObjectId,
+        controller: PlayerId,
+        given: &[crate::layers::LayerModification],
+    ) -> Result<(), Interrupt> {
+        for modification in given {
+            let timestamp = self
+                .game
+                .stamp_resolved_effect()
+                .map_err(|e| failure(e.to_string()))?;
+            let effect = crate::layers::ContinuousEffect {
+                source: Some(id),
+                controller,
+                timestamp,
+                layer: fineprint_dsl::ability::Layer::L6,
+                is_cda: false,
+                origin: crate::layers::EffectOrigin::Resolved,
+                affected: crate::layers::Affected::Objects([id].into()),
+                modification: modification.clone(),
+            };
+            self.game
+                .register_effect(effect, None)
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// CR 707.10e. The objects and players that `wanted` selects and that the stack object `id`
     /// doesn't target. Whether it could target them is judged as each copy is made.
     fn other_targets(
@@ -1433,6 +1507,7 @@ impl World {
             x_bound: None,
             single_graveyard: None,
             per_opponent: None,
+            only_as_chosen: None,
             group: None,
             total: None,
             previous: None,
@@ -1493,6 +1568,16 @@ impl World {
             .map(|v| serde_json::from_value(v.clone()))
             .transpose()
             .map_err(broken)?;
+        // CR 118.9. "You may cast the copy for ..." instead of its mana cost.
+        let alt_cost: Option<Vec<CostAST>> = call
+            .params
+            .get("altCost")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()
+            .map_err(broken)?;
+        if free && alt_cost.is_some() {
+            return Err(broken("a copy cast without paying has no other cost"));
+        }
         if max_mana_value.is_some() && offer.is_none() {
             return Err(broken("a total mana value without an offer"));
         }
@@ -1542,7 +1627,7 @@ impl World {
                     spell_filter: None,
                     objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                     without_paying: Some(free),
-                    alt_cost: None,
+                    alt_cost: alt_cost.clone(),
                     transformed: None,
                     exile_on_graveyard: None,
                     spend_as: None,
@@ -1554,7 +1639,8 @@ impl World {
                     continue;
                 }
             }
-            self.cast_nested(choices, call.controller, copy, free.then(Vec::new))?;
+            let cost = nested_cost(Some(free), &alt_cost);
+            self.cast_nested(choices, call.controller, copy, cost)?;
         }
         if offer.is_some() {
             // CR 707.12, 704.5e. Every copy exists before the first cast. One that is not cast
@@ -1567,7 +1653,7 @@ impl World {
                 spell_filter: None,
                 objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                 without_paying: Some(free),
-                alt_cost: None,
+                alt_cost: alt_cost.clone(),
                 transformed: None,
                 exile_on_graveyard: None,
                 spend_as: None,
@@ -1623,6 +1709,7 @@ impl World {
                 x_bound: None,
                 single_graveyard: None,
                 per_opponent: None,
+                only_as_chosen: None,
                 group: None,
                 total: None,
                 previous: None,
@@ -1869,6 +1956,16 @@ impl World {
                     .and_then(|d| d.faces.first())
                     .map(|f| (*card, controller.unwrap_or(*owner), None, f)),
                 _ => None,
+            };
+            // CR 303.4f, 614.12. The effect can make the entrant an Aura.
+            let formed = entering.and_then(|(_, _, source, face)| {
+                let plan = self.play.hooks.entering.as_ref()?;
+                (plan.origins.contains(&source?) && !plan.becomes.is_empty())
+                    .then(|| changed_face(face, &plan.becomes))
+            });
+            let entering = match &formed {
+                Some(face) => entering.map(|(card, p, source, _)| (card, p, source, face)),
+                None => entering,
             };
             // CR 303.4g, 303.4i. A specified host is mandatory, even
             // when another legal host is available. Restrict the plan to

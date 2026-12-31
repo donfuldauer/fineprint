@@ -133,6 +133,8 @@ struct PlanPhase {
     skippable: bool,
     /// Whether an effect added it, with all its segments, to the turn (CR 500.8, CR 500.10).
     added: bool,
+    /// What the effect that added it does as it begins.
+    follow_up: Option<FollowUpId>,
 }
 
 impl PlanPhase {
@@ -151,6 +153,7 @@ impl PlanPhase {
             begun: false,
             skippable: true,
             added: false,
+            follow_up: None,
         }
     }
 
@@ -167,6 +170,7 @@ impl PlanPhase {
             begun,
             skippable: false,
             added: false,
+            follow_up: None,
         }
     }
 
@@ -373,6 +377,10 @@ impl TurnScheduler {
                 phase.phase.encode_canonical(out);
                 phase.begun.encode_canonical(out);
                 phase.skippable.encode_canonical(out);
+                if let Some(id) = phase.follow_up {
+                    out.extend_from_slice(b"phase-follow-up");
+                    id.encode_canonical(out);
+                }
                 (phase.segments.len() as u64).encode_canonical(out);
                 for s in &phase.segments {
                     // The phase tells a main phase from a step.
@@ -912,6 +920,8 @@ impl TurnScheduler {
                 }
                 if let Some(front) = self.plan.first_mut() {
                     front.begun = true;
+                    // CR 500.8. It is performed before the first step of the phase.
+                    self.deferred.extend(front.follow_up.take());
                 }
                 return Ok(Some(self.yielded(PlanItem::BeginPhase(phase))));
             }
@@ -1108,6 +1118,27 @@ impl TurnScheduler {
             _ => PlanPhase::new(phase, segments_of(phase, self.first_strike)),
         };
         self.insert_phase_after(after, inserted, you_get)
+    }
+
+    /// [`TurnScheduler::add_extra_phase`] with instructions to carry out as the phase begins. They
+    /// are dropped if the phase is not added, or if it is skipped.
+    pub(crate) fn add_extra_phase_with(
+        &mut self,
+        after: Phase,
+        phase: Phase,
+        context: crate::interp::EvalContext,
+        effect: Vec<fineprint_dsl::effect::Instruction>,
+    ) {
+        let Some(at) = self.index_after_phase(after) else {
+            return;
+        };
+        if self.add_extra_phase(after, phase, None) {
+            let id = self.bind_follow_up(context, effect);
+            self.next_skip = self.next_skip.saturating_add(1);
+            if let Some(added) = self.plan.get_mut(at) {
+                added.follow_up = Some(id);
+            }
+        }
     }
 
     /// The position of `anchor`: `(plan index, segment index, is the current step)`. The

@@ -58,7 +58,7 @@ mod util;
 mod tests;
 
 pub use self::duration::DurationAST;
-pub use self::entry::{EnterAttacking, FaceDownAs};
+pub use self::entry::{EnterAs, EnterAttacking, FaceDownAs};
 pub use self::native::{ManaProduction, NativeEffectAST};
 
 use self::util::{check_opaque_map, opaque_map, put_opt};
@@ -410,6 +410,21 @@ fn instr_list(v: &Value, what: &str) -> JResult<Vec<Instruction>> {
 // ---------------------------------------------------------------------------------------------
 // Instruction
 
+/// What a delayed triggered ability can state besides its event and its end (CR 603.7).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DelayedTerms {
+    /// It triggers this many times, two or more, and is then gone (JSON `uses`).
+    pub uses: Option<u32>,
+    /// Who controls it; each of several players gets one. Absent: the controller of the effect.
+    pub player: Option<PlayerSelectorAST>,
+    /// Its intervening "if" (CR 603.4, JSON `interveningIf`). While it is false no use is spent.
+    pub intervening_if: Option<PredicateAST>,
+    /// If true, nothing in the turn in which it is created triggers it (JSON `notThisTurn`).
+    pub not_this_turn: Option<bool>,
+    /// If true, it is a boon of its controller (docs/EXT-DIGITAL.md).
+    pub boon: Option<bool>,
+}
+
 /// One effect instruction (REQ-DSL-010, SRS §14.4.5): a closed set of 87 operations, one
 /// variant per `op` (see [`Instruction::NAMES`]). The set grows only by a DSL minor version.
 /// Every instruction that involves a decision carries an optional `choice` ([`ChoiceSpec`],
@@ -459,6 +474,8 @@ pub enum Instruction {
         face_down: Option<bool>,
         /// The characteristics that it has face down (JSON `faceDownAs`, CR 708.2).
         face_down_as: Option<FaceDownAs>,
+        /// What it is from its entry on (JSON `enterAs`, CR 614.12).
+        enter_as: Option<EnterAs>,
         /// Enters tapped.
         tapped: Option<bool>,
         /// Enters under this player's control (JSON `underControlOf`).
@@ -554,7 +571,7 @@ pub enum Instruction {
         face_down: Option<bool>,
     },
     /// `PLAY_PERMISSION_GRANT{objects, duration, who, alsoAs?, exileOnGraveyard?, limit?,
-    /// untilNextGrant?, entersTapped?}`.
+    /// untilNextGrant?, entersTapped?, onlyIf?}`.
     PlayPermissionGrant {
         /// How many of the objects each player may play in all; without it, any number.
         limit: Option<NonZeroU32>,
@@ -562,6 +579,8 @@ pub enum Instruction {
         until_next_grant: Option<bool>,
         /// `Some(true)`: a permanent played with this permission enters tapped.
         enters_tapped: Option<bool>,
+        /// The permission can be used only while this is true of its player (JSON `onlyIf`).
+        only_if: Option<Box<PredicateAST>>,
         /// Replace stack-to-graveyard moves only for spells cast using this permission.
         exile_on_graveyard: Option<bool>,
         /// What may be played.
@@ -695,11 +714,15 @@ pub enum Instruction {
     RemoveFromCombat {
         /// The selected permanents.
         objects: ObjectSelectorAST,
+        /// Attackers that only one of them blocked this combat become unblocked (`true` only).
+        unblocks: bool,
     },
     /// CR 509.3c. Make unblocked attackers blocked without declaring a blocker.
     BecomeBlocked {
         /// The selected attackers.
         objects: ObjectSelectorAST,
+        /// The creatures that block them from now on.
+        by: Option<ObjectSelectorAST>,
     },
     /// CR 123.3. The controller places one available sticker on an owned object.
     PutSticker {
@@ -809,12 +832,14 @@ pub enum Instruction {
     },
     /// `POPULATE`.
     Populate,
-    /// `AMASS{n,subtype?}` (CR 701.47a, 701.47d).
+    /// `AMASS{n,subtype?,rememberAs?}` (CR 701.47a, 701.47d).
     Amass {
         /// The amount.
         n: ValueExpressionAST,
         /// Canonical creature subtype. Defaults to Zombie when absent.
         subtype: Option<String>,
+        /// The memory key under which the source keeps the amassed Army (JSON `rememberAs`).
+        remember_as: Option<String>,
     },
     /// `INCUBATE{n}`.
     Incubate {
@@ -836,6 +861,9 @@ pub enum Instruction {
         copier: Option<PlayerSelectorAST>,
         /// CR 707.9. What the copy of a spell has different (a non-empty opaque object).
         except: Option<BTreeMap<String, Value>>,
+        /// Abilities that the copy of a spell and the token it becomes gain. They are no copiable
+        /// values.
+        grants: Option<Vec<crate::ability::AbilityAST>>,
     },
     /// `CHANGE_TARGETS{objects, choice?}`.
     ChangeTargets {
@@ -909,6 +937,10 @@ pub enum Instruction {
     PhaseOut {
         /// What phases out.
         objects: ObjectSelectorAST,
+        /// `"until":"SOURCE_LEAVES"`: they phase in only when the source leaves the battlefield.
+        until_source_leaves: bool,
+        /// `"tapOnPhaseIn":true`, only with `until`: they phase in tapped.
+        tap_on_phase_in: bool,
     },
     /// `ATTACH{objects, to}`.
     Attach {
@@ -977,27 +1009,37 @@ pub enum Instruction {
         /// Merged onto.
         onto: ObjectSelectorAST,
     },
-    /// `MANIFEST{objects, player?}`.
+    /// `MANIFEST{objects, player?, shuffled?, tapped?}`.
     Manifest {
         /// Who manifests; absent: the controller of the effect.
         player: Option<PlayerSelectorAST>,
         /// What is manifested.
         objects: ObjectSelectorAST,
+        /// They are a face-down pile that is shuffled first.
+        shuffled: bool,
+        /// They enter tapped.
+        tapped: bool,
     },
-    /// `CLOAK{objects}`.
+    /// `CLOAK{objects, shuffled?, tapped?}`.
     Cloak {
         /// What is cloaked.
         objects: ObjectSelectorAST,
+        /// They are a face-down pile that is shuffled first.
+        shuffled: bool,
+        /// They enter tapped.
+        tapped: bool,
     },
     /// `EXPLORE{objects}`.
     Explore {
         /// What explores.
         objects: ObjectSelectorAST,
     },
-    /// `CONNIVE{objects}`.
+    /// `CONNIVE{objects, n?}`.
     Connive {
         /// What connives.
         objects: ObjectSelectorAST,
+        /// How many cards are drawn and discarded; one if absent.
+        n: Option<ValueExpressionAST>,
     },
     /// `DISCOVER{n}`.
     Discover {
@@ -1033,7 +1075,8 @@ pub enum Instruction {
     },
 
     // --- Delayed and reflexive triggers ---
-    /// `CREATE_DELAYED_TRIGGER{trigger, effect, captures?, oneShot, targets?, thisTurn?, duration?}` (CR 603.7).
+    /// `CREATE_DELAYED_TRIGGER{trigger, effect, captures?, oneShot, targets?, thisTurn?, duration?,
+    /// uses?, player?, interveningIf?, notThisTurn?, boon?}` (CR 603.7).
     CreateDelayedTrigger {
         /// Targets chosen as this triggered ability goes onto the stack.
         targets: Option<Vec<TargetSlotAST>>,
@@ -1049,6 +1092,8 @@ pub enum Instruction {
         this_turn: Option<bool>,
         /// An explicit end of combat, cleanup, or next-turn boundary.
         duration: Option<DurationAST>,
+        /// The rarer members, which stand next to the others in JSON. Never empty.
+        terms: Option<Box<DelayedTerms>>,
     },
     /// `REFLEXIVE_TRIGGER{ifActionTaken|payment, effect, targets?}` (CR 603.12).
     ReflexiveTrigger {
@@ -1073,7 +1118,7 @@ pub enum Instruction {
         /// Run otherwise (JSON `else`, non-empty when present).
         otherwise: Option<Vec<Instruction>>,
     },
-    /// `FOR_EACH{iterator, bind?, body}`.
+    /// `FOR_EACH{iterator, bind?, includeGone?, body}`.
     ForEach {
         /// What is iterated.
         iterator: EventSubject,
@@ -1081,6 +1126,9 @@ pub enum Instruction {
         bind: Option<String>,
         /// Run per element (non-empty).
         body: Vec<Instruction>,
+        /// The body also runs for the objects that are gone by then, as they last existed (JSON
+        /// `includeGone`). Only for an iterator that is a reference to objects.
+        include_gone: bool,
     },
     /// `REPEAT{times, body, withX?}`.
     Repeat {
@@ -1121,6 +1169,8 @@ pub enum Instruction {
         first_payer: Option<String>,
         /// X defined by the payment instruction, scoped to this cost and either outcome.
         cost_x: Option<ValueExpressionAST>,
+        /// The whole cost is paid this many times, all at once or not at all (CR 702.24a).
+        cost_times: Option<ValueExpressionAST>,
         /// The cost is the mana cost of this object (CR 118.6); `cost` is then empty.
         mana_cost_of: Option<crate::expr::ReferenceAST>,
         /// Who pays.
@@ -1132,8 +1182,10 @@ pub enum Instruction {
         /// Run unless the cost is paid (non-empty unless `ifPaid` is present).
         body: Vec<Instruction>,
     },
-    /// `CHOOSE_MODE{chooser, min, max, modes}`.
+    /// `CHOOSE_MODE{chooser, min, max, modes, hidden?}`.
     ChooseMode {
+        /// If true, only the chooser sees the question and the answer.
+        hidden: Option<bool>,
         /// Who chooses.
         chooser: PlayerSelectorAST,
         /// Least number of modes.
@@ -1274,6 +1326,9 @@ pub enum Instruction {
         previous_bind: Option<String>,
         /// Variable bound over the remaining instructions.
         bind: String,
+        /// If true, bind also the cards that arrived in a hidden zone (JSON `bindHidden`). For
+        /// changes that belong to the physical card, which only its owner sees there.
+        bind_hidden: Option<bool>,
         /// A movement followed by one or more instructions.
         body: Vec<Instruction>,
     },

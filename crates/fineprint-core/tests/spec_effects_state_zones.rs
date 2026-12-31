@@ -168,13 +168,23 @@ fn manifest_kinds() -> [(Instruction, &'static str, bool); 2] {
     [
         (
             Instruction::Manifest {
+                shuffled: false,
+                tapped: false,
                 objects: x(),
                 player: None,
             },
             "MANIFEST",
             false,
         ),
-        (Instruction::Cloak { objects: x() }, "CLOAK", true),
+        (
+            Instruction::Cloak {
+                shuffled: false,
+                tapped: false,
+                objects: x(),
+            },
+            "CLOAK",
+            true,
+        ),
     ]
 }
 
@@ -482,7 +492,10 @@ fn s15_explore_gone_explorer_req_dsl_010_cr_701_44c_cr_701_44b() {
 // ---------------------------------------------------------------------------------------------
 
 fn connive() -> Instruction {
-    Instruction::Connive { objects: x() }
+    Instruction::Connive {
+        n: None,
+        objects: x(),
+    }
 }
 
 /// S16 (REQ-DSL-010, REQ-DSL-011, CR 701.50c): several connivers in APNAP order, both active

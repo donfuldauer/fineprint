@@ -202,9 +202,13 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::Sought | K::Conjured | K::Specialized => (PlayerSubject::Named, true),
         K::CardPlayed => (PlayerSubject::Named, true),
         K::SearchedLibrary | K::Shuffled => (PlayerSubject::Named, false),
-        K::DungeonCompleted | K::Proliferated | K::Clashed | K::Voted | K::PlayerLost => {
-            (PlayerSubject::Named, false)
-        }
+        K::DungeonCompleted
+        | K::Proliferated
+        | K::EvidenceCollected
+        | K::Foraged
+        | K::Clashed
+        | K::Voted
+        | K::PlayerLost => (PlayerSubject::Named, false),
         // The player who may cast it, and the card in exile.
         K::Plotted => (PlayerSubject::Named, true),
         // CR 111.2: the creator of the token.
@@ -231,6 +235,8 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         // The player who did it, or who controls the creature that did.
         K::Explore
         | K::Connived
+        | K::Trained
+        | K::Fought
         | K::Blight
         | K::Mutated
         | K::ChaosEnsues

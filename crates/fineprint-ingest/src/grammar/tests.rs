@@ -4322,6 +4322,21 @@ fn req_ing_006_prior_controller_by_noun() {
     ]);
 }
 
+/// REQ-ING-009, CR 701.40a. "It" after a manifest action is the permanent that the action made.
+#[test]
+fn req_ing_009_manifested_card_is_the_antecedent() {
+    let first = "When Synthetic Probe enters, manifest the top card of your library";
+    let a = snapshot(&format!("{first}, then put a +1/+1 counter on it."));
+    let step = &a["effect"][0];
+    assert_eq!(step["op"], "FOLLOW_MOVE", "{a}");
+    assert_eq!(step["body"][0]["op"], "MANIFEST");
+    assert_eq!(step["body"][1]["objects"]["var"], "$manifested");
+    let a = snapshot(&format!("{first}."));
+    assert_eq!(a["effect"][0]["op"], "MANIFEST");
+    let dread = "When Synthetic Probe enters, manifest dread, then put a +1/+1 counter on it.";
+    reject(&[dread]);
+}
+
 /// REQ-ING-006, REQ-ING-009. The grammatical subject of an optional
 /// action chooses and receives the result, even after a zone change.
 #[test]
@@ -4343,7 +4358,10 @@ fn req_ing_009_opt_in_for_each_recipient() {
     assert_eq!(may["body"][0]["player"]["var"], "$choosing");
     assert!(may["body"][0]["count"].to_string().contains("$choosing"));
     let a = snapshot("When Synthetic Probe enters, each opponent may scry 1.");
-    assert_eq!(a["effect"][0]["body"][1]["player"]["var"], "$choosing");
+    assert_eq!(a["effect"][0]["op"], "FOR_EACH");
+    let may = &a["effect"][0]["body"][0];
+    assert_eq!(may["player"]["var"], "$choosing");
+    assert_eq!(may["body"][1]["player"]["var"], "$choosing");
     for line in [
         "Target opponent may draw two cards.",
         "Target player may gain 2 life.",
@@ -5698,4 +5716,59 @@ fn req_ing_009_rounded_amounts_and_shared_damage() {
         "Create half X Food tokens.",
         "Target player loses a third of their life.",
     ]);
+}
+
+fn written(ast: Value, native: &[&str]) -> ParsedAbility {
+    ParsedAbility {
+        ast: serde_json::from_value(ast).unwrap(),
+        required_native: native.iter().map(|n| (*n).to_owned()).collect(),
+        mode_costs: std::collections::BTreeMap::new(),
+        confidence: 100,
+        residue: String::new(),
+    }
+}
+
+/// REQ-ING-005. CR 607.2d. A land type can be set to the second of two chosen types.
+#[test]
+fn req_ing_005_the_second_chosen_type_sets_a_land_type() {
+    let enters = json!([{"kind":"REPLACEMENT","abilityId":"test.choice",
+        "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+        "replaceWith":[{"op":"CHOOSE","store":"chosenType","choice":{
+            "chooser":{"ref":"CONTROLLER"},"kind":"CREATURE_TYPE","min":{"LITERAL":2},
+            "max":{"LITERAL":2},"candidates":{"ENUM":["Island","Swamp","Forest"]}}}]}]);
+    let sets = json!([{"kind":"STATIC","abilityId":"test.type","effects":[{"type":"CHAR",
+        "layer":"4","affected":{"zones":["BATTLEFIELD"],"pred":"HAS_SUBTYPE",
+            "value":{"textToken":"chosenType"}},
+        "modification":{"op":"SET_TYPES","chosenLandType":"chosenType2"}}]}]);
+    let mut lines = [written(enters, &[]), written(sets, &[])];
+    let before = lines.clone();
+    assert!(
+        !lines
+            .iter()
+            .any(|l| super::chosen::names_land_choice(&l.ast))
+    );
+    assert!(super::chosen::link(&mut lines).is_empty());
+    assert_eq!(lines, before);
+    // Without a line that makes the choice.
+    assert_eq!(super::chosen::link(&mut lines[1..]), [0]);
+}
+
+/// REQ-ING-010. CR 107.3a. A line can have a mana ability and the least X of that ability.
+#[test]
+fn req_ing_010_mana_ability_with_its_least_x() {
+    let line = |about: &str, action: &str| {
+        written(
+            json!([{"kind":"ACTIVATED","abilityId":"test.mana","isManaAbility":true,
+                "cost":[{"cost":"TAP_SOURCE"}],
+                "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,
+                    "params":{"mana":"{C}","player":{"ref":"CONTROLLER"},"amount":1}}]},
+            {"kind":"STATIC","abilityId":"test.least","effects":[{"type":"RULE",
+                "kind":"PROHIBITION","action":action,"objects":{"ref":"SELF"},
+                "ability":about,"xMin":1}]}]),
+            &["native.mana.add"],
+        )
+    };
+    assert!(line("test.mana", "ACTIVATE").supports_native());
+    assert!(!line("test.other", "ACTIVATE").supports_native());
+    assert!(!line("test.mana", "CAST").supports_native());
 }

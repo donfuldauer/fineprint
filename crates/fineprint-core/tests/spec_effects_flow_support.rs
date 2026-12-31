@@ -50,6 +50,7 @@ pub fn if_(
 /// `FOR_EACH{iterator, bind?, body}`.
 pub fn for_each(iterator: EventSubject, bind: Option<&str>, body: Vec<Instruction>) -> Instruction {
     Instruction::ForEach {
+        include_gone: false,
         iterator,
         bind: bind.map(str::to_owned),
         body,
@@ -89,6 +90,7 @@ pub fn unless(payer: PlayerSelectorAST, cost: Vec<CostAST>, body: Vec<Instructio
         mandatory: None,
         first_payer: None,
         cost_x: None,
+        cost_times: None,
         unpaid_bind: None,
         mana_cost_of: None,
         if_paid: None,
@@ -120,6 +122,7 @@ pub fn choose_mode(
     modes: Vec<InstructionMode>,
 ) -> Instruction {
     Instruction::ChooseMode {
+        hidden: None,
         chooser,
         min,
         max,

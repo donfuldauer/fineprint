@@ -560,6 +560,7 @@ fn lacks_designation(r: ReferenceAST, kind: &str) -> PredicateAST {
 /// `FOR_EACH{iterator: objects, bind: var, body}`.
 fn for_each(objects: ObjectSelectorAST, var: &str, body: Vec<Instruction>) -> Instruction {
     Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(objects),
         bind: Some(var.to_owned()),
         body,
@@ -649,6 +650,7 @@ fn create_one(token: TokenSource) -> Instruction {
 /// A `CHOOSE_MODE{chooser, min:1, max:1, modes}` over `(id, effect)` modes.
 fn choose_one(chooser: PlayerSelectorAST, modes: Vec<(&str, Vec<Instruction>)>) -> Instruction {
     Instruction::ChooseMode {
+        hidden: None,
         chooser,
         min: 1,
         max: 1,
@@ -1088,6 +1090,7 @@ fn expand_surveil(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: looked(),
             to_zone: Zone::Graveyard,
             position: None,
@@ -1173,6 +1176,8 @@ fn expand_manifest_dread(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Keywo
     };
     let manifest = |direction| {
         vec![Instruction::Manifest {
+            shuffled: false,
+            tapped: false,
             player: None,
             objects: one_of(direction),
         }]
@@ -1195,6 +1200,7 @@ fn expand_manifest_dread(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Keywo
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: remembered_in(Zone::Library, DREAD_KEY),
             to_zone: Zone::Graveyard,
             position: None,
@@ -1430,6 +1436,7 @@ fn double_life(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
     Ok(match wrap {
         None => steps,
         Some(iterator) => vec![Instruction::ForEach {
+            include_gone: false,
             iterator,
             bind: Some(LIFE_VAR.to_owned()),
             body: steps,
@@ -1932,6 +1939,7 @@ fn expand_airbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: ObjectSelectorAST::Ref(remembered(AIRBEND_KEY)),
             to_zone: Zone::Exile,
             position: None,
@@ -1992,6 +2000,7 @@ fn expand_earthbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordErro
     base.toughness = Some(PtValue::Int(0));
     let land = || ObjectSelectorAST::Ref(bound(EARTHBEND_VAR));
     let back = |kind, filters| Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: Trigger::Event(EventMatcher {
             kind,
@@ -2007,6 +2016,7 @@ fn expand_earthbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordErro
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: land(),
             to_zone: Zone::Battlefield,
             position: None,
@@ -2087,6 +2097,7 @@ fn expand_collect_evidence(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Keyw
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: graveyard,
             to_zone: Zone::Exile,
             position: None,
@@ -2117,8 +2128,17 @@ const FORAGE: ActionMacro = ActionMacro {
     expand: expand_forage,
 };
 
+/// Whether `i` is the whole of the keyword action forage, which has no instruction of its own.
+pub(crate) fn is_forage(i: &Instruction) -> bool {
+    matches!(forage().as_slice(), [whole] if whole == i)
+}
+
 /// CR 701.61a: "Exile three cards from your graveyard or sacrifice a Food."
 fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
+    Ok(forage())
+}
+
+fn forage() -> Vec<Instruction> {
     let graveyard = filter(
         &[Zone::Graveyard],
         PredicateAST::OwnedBy {
@@ -2144,6 +2164,7 @@ fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects: graveyard.clone(),
         to_zone: Zone::Exile,
         position: None,
@@ -2172,7 +2193,7 @@ fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             ("food", vec![sacrifice.clone()]),
         ],
     );
-    Ok(vec![Instruction::If {
+    vec![Instruction::If {
         cond: can_exile,
         then: vec![Instruction::If {
             cond: can_sacrifice.clone(),
@@ -2184,7 +2205,7 @@ fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             then: vec![sacrifice],
             otherwise: None,
         }]),
-    }])
+    }]
 }
 
 // CR 701.55
@@ -2242,6 +2263,7 @@ fn expand_villainous_choice(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Key
     }
     if let Some(iterator) = iterator {
         body = vec![Instruction::ForEach {
+            include_gone: false,
             iterator,
             bind: Some(key.into()),
             body,

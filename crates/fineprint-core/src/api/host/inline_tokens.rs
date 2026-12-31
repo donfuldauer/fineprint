@@ -30,7 +30,8 @@ use super::silent_shapes::{silent, silent_face};
 use super::tokens::{check_copy, compiled_token_card};
 use crate::choice::{DefinitionError, Interrupt};
 use crate::effects::{
-    check_modifiers, copy_exceptions, destination, inline_template, never_returns,
+    check_modifiers, chosen_qualities, copy_exceptions, destination, freeze_size, inline_template,
+    never_returns,
 };
 use crate::layers::statics::{check_resolved, check_static, defines_only_itself, granted_keyword};
 use fineprint_dsl::ability::{
@@ -102,7 +103,9 @@ fn build(map: &Map<String, Value>) -> Result<Vec<Value>, Interrupt> {
             }
             if let Some(spec) = member(map, "inline") {
                 // At registration only the shapes of live expressions are known.
-                let (spec, compiled) = inline_template(&spec, |_| Ok(0))?;
+                let named = chosen_qualities(&spec, |_| None)?;
+                let spec = named.as_ref().unwrap_or(&spec);
+                let (spec, compiled) = inline_template(spec, |_| Ok(0))?;
                 if map
                     .get("modifiers")
                     .and_then(|m| m.get("attachedTo"))
@@ -159,7 +162,8 @@ fn build(map: &Map<String, Value>) -> Result<Vec<Value>, Interrupt> {
             check_copy(&exceptions)?;
         }
         Some("CREATE_COPY_TOKEN") if !of_paradigm(map) => {
-            if let Some(except) = member(map, "except") {
+            if let Some(mut except) = member(map, "except") {
+                freeze_size("CREATE_COPY_TOKEN except", &mut except, |_| Ok(0))?;
                 check_copy(&copy_exceptions(&except)?)?;
                 if let Some(Value::Array(abilities)) = except.get("compiledAbilities") {
                     return Ok(abilities.clone());
@@ -299,6 +303,16 @@ pub(super) fn misplaced(
 ) -> Option<String> {
     let op = map.get("op").and_then(Value::as_str)?;
     let to = match op {
+        // CR 407.2. Only a card of a library can be anted, by a plain move.
+        "MOVE" if map.get("toZone").is_some_and(|to| to == "ANTE") => {
+            let plain = map
+                .keys()
+                .all(|k| matches!(k.as_str(), "op" | "objects" | "toZone"))
+                && map
+                    .get("objects")
+                    .is_some_and(|o| o.get("zones") == Some(&serde_json::json!(["LIBRARY"])));
+            return (!plain).then(|| "MOVE to ANTE: only cards of a LIBRARY can go there".into());
+        }
         "MOVE" | "SEARCH_LIBRARY" => map.get("toZone")?,
         "MODIFY_EVENT" => map.get("set")?.get("to")?,
         "EXILE_UNTIL" => {
@@ -426,6 +440,11 @@ fn unrunnable(v: &Value) -> Option<String> {
             }
             if a.matcher.event == EventKind::Enters
                 && let Some(why) = a.replace_with.iter().find_map(|op| match op {
+                    ReplacementOp::Choose { choice, store }
+                        if super::entry_choices::keeps(choice, store) =>
+                    {
+                        super::entry_choices::fault(choice, store)
+                    }
                     ReplacementOp::Choose { choice, store }
                         if choice.kind == ChoiceKind::CreatureType
                             && super::event_clauses::land_type_domain(choice).is_none()

@@ -96,6 +96,7 @@ impl TapTrigger {
         }
         let options = match first {
             Instruction::ChooseMode {
+                hidden: None,
                 chooser: PlayerSelectorAST::Ref(ReferenceAST::ThatPlayer),
                 min: 1,
                 max: 1,

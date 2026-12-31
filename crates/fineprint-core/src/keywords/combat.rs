@@ -1009,6 +1009,7 @@ fn expand_provoke(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        only_as_chosen: None,
         group: None,
         total: None,
         previous: None,
@@ -1055,6 +1056,7 @@ fn expand_mentor(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        only_as_chosen: None,
         group: None,
         total: None,
         previous: None,
@@ -1093,6 +1095,17 @@ const TRAINING: KeywordMacro = KeywordMacro {
 
 /// CR 702.149a.
 fn expand_training(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
+    let (trigger, effect) = training();
+    Ok(triggers(vec![triggered(a, 0, trigger, effect)]))
+}
+
+/// Whether `t` is an ability of the keyword training (CR 702.149).
+pub(crate) fn is_training(t: &TriggeredAbilityAST) -> bool {
+    let (trigger, effect) = training();
+    t.trigger == trigger && t.effect == effect
+}
+
+fn training() -> (Trigger, Vec<Instruction>) {
     let bigger_other_attacker = on_battlefield(PredicateAST::And(vec![
         PredicateAST::IsCreature,
         PredicateAST::Attacking,
@@ -1112,10 +1125,5 @@ fn expand_training(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         },
     ]));
     let trigger = event(EventKind::Attacks, subject, None, None, None);
-    Ok(triggers(vec![triggered(
-        a,
-        0,
-        trigger,
-        vec![one_plus_one_counter(self_ref())],
-    )]))
+    (trigger, vec![one_plus_one_counter(self_ref())])
 }

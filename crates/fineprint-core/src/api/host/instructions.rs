@@ -25,9 +25,14 @@ pub(super) struct MoveEntry {
     pub(super) origins: std::collections::BTreeSet<ObjectId>,
     pub(super) counters: Vec<(String, i64)>,
     pub(super) tapped: bool,
+    /// What the objects are from their entry on (`enterAs`), by layer.
+    pub(super) becomes: Vec<(
+        fineprint_dsl::ability::Layer,
+        crate::layers::LayerModification,
+    )>,
 }
 
-crate::rename::rename_ids!(MoveEntry { attached_to, origins } keep { counters, tapped });
+crate::rename::rename_ids!(MoveEntry { attached_to, origins } keep { counters, tapped, becomes });
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
@@ -46,6 +51,9 @@ pub(super) struct Hooks {
     pub(super) counter_actor: Option<PlayerId>,
     /// Who taps permanents now to pay a cost or, with `true`, to declare attackers.
     pub(super) tap_actor: Option<(PlayerId, bool)>,
+    /// Who controlled the objects of the control changes that are being observed. Only on the
+    /// view before them, so never encoded or hashed.
+    pub(super) former_controllers: BTreeMap<ObjectId, PlayerId>,
     /// The counters being put now pay a cost, so no effect puts them (CR 614.16).
     pub(super) counter_cost: bool,
     // CR 701.9. Only a DISCARD instruction supplies a causal actor.
@@ -70,6 +78,9 @@ pub(super) struct Hooks {
     pub(super) resolved_spell: Option<ObjectId>,
     pub(super) revealed_on_draw: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,
+    // The entry of the stack whose instruction is being carried out: a spell that it casts lies
+    // above it. Empty between two decisions, so it is never encoded or hashed.
+    pub(super) resolving: Option<ObjectId>,
     // The X chosen for the object that is resolving (CR 107.3f). Empty between two decisions, so
     // it is never encoded or hashed.
     pub(super) resolving_x: Option<super::undefined_x::ResolvingX>,
@@ -106,7 +117,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
 
 pub(super) use crate::interp::moved_key;
 
@@ -229,6 +240,9 @@ fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
         CreateEmblem { abilities, .. } => abilities.iter().find_map(|a| match a {
             fineprint_dsl::ability::AbilityAST::Triggered(t) => {
                 unsupported_in_script(&t.effect, t.modes.as_ref())
+            }
+            fineprint_dsl::ability::AbilityAST::Activated(a) => {
+                unsupported_in_script(&a.effect, a.modes.as_ref())
             }
             _ => None,
         }),
@@ -429,7 +443,22 @@ impl World {
         let previous = std::mem::replace(&mut self.play.hooks.counter_actor, actor);
         let discard_actor = matches!(i, Instruction::Discard { .. }).then_some(local.controller);
         let previous_discard = std::mem::replace(&mut self.play.hooks.discard_actor, discard_actor);
-        let result = self.dispatch(choices, &local, i);
+        // CR 701.61a. Without three cards and a Food nobody forages.
+        let foraging = matches!(i, Instruction::If { .. })
+            && crate::keywords::is_forage(i)
+            && (self
+                .zones
+                .contents(ZoneId::Graveyard(local.controller))
+                .len()
+                >= 3
+                || !crate::casting::CostHost::foods(self, local.controller).is_empty());
+        let mut result = self.dispatch(choices, &local, i);
+        if foraging && result.is_ok() {
+            result = self.note_deeds(
+                fineprint_dsl::ability::EventKind::Foraged,
+                &[(local.controller, None)],
+            );
+        }
         self.play.hooks.discard_actor = previous_discard;
         self.play.hooks.counter_actor = previous;
         self.play.hooks.current = old;
@@ -576,7 +605,10 @@ impl World {
             NativeEffect(ast)
                 if matches!(
                     ast.id.as_str(),
-                    "native.turn.extra_turn" | "native.turn.skip" | "native.turn.control_player"
+                    "native.turn.extra_turn"
+                        | "native.turn.extra_step"
+                        | "native.turn.skip"
+                        | "native.turn.control_player"
                 ) && ast
                     .params
                     .get("player")
@@ -593,6 +625,34 @@ impl World {
                         registry.invoke(self, &bound, ctx.controller, ctx.source, choices)?;
                     self.game.record_native(report.record);
                 }
+            }
+            // CR 608.2h, 611.2c. Creatures that the effect names are fixed now, a described group
+            // is tested as the attackers are declared.
+            NativeEffect(ast)
+                if ast.id == "native.turn.extra_phase"
+                    && ast.params.contains_key(crate::native::ONLY_ATTACKERS) =>
+            {
+                use fineprint_dsl::expr::ObjectSelectorAST as Selector;
+                let raw = &ast.params[crate::native::ONLY_ATTACKERS];
+                let only: Selector = serde_json::from_value(raw.clone()).map_err(broken)?;
+                let mut bound = ast.clone();
+                let text = raw.to_string();
+                let named = ["\"TARGET\"", "\"BOUND\"", "\"REMEMBERED\"", "\"LINKED\""];
+                if !matches!(only, Selector::Filter(_)) || named.iter().any(|r| text.contains(r)) {
+                    let ids: Vec<u64> = interp::select_objects(self, ctx, &only)
+                        .map_err(broken)?
+                        .items
+                        .iter()
+                        .map(|id| id.get())
+                        .collect();
+                    bound.params.insert(
+                        crate::native::ONLY_ATTACKERS.into(),
+                        serde_json::json!({ "ids": ids }),
+                    );
+                }
+                let registry = NativeRegistry::builtin();
+                let report = registry.invoke(self, &bound, ctx.controller, ctx.source, choices)?;
+                self.game.record_native(report.record);
             }
             NativeEffect(ast) => {
                 let report = crate::native::NativeRegistry::builtin().invoke(
@@ -807,13 +867,25 @@ impl World {
                 self.attach_recipients(choices, ctx, &attachments, &destinations, false, chooser)?;
             }
             PutSticker { objects, kind } => self.place_sticker(choices, ctx, objects, *kind)?,
-            BecomeBlocked { objects } => {
+            BecomeBlocked { objects, by: None } => {
                 let ids = interp::select_objects(self, ctx, objects)
                     .map_err(broken)?
                     .items;
                 self.make_blocked(&ids)?;
             }
-            RemoveFromCombat { objects } => {
+            BecomeBlocked {
+                objects,
+                by: Some(by),
+            } => {
+                let attackers = interp::select_objects(self, ctx, objects)
+                    .map_err(broken)?
+                    .items;
+                let blockers = interp::select_objects(self, ctx, by).map_err(broken)?.items;
+                for attacker in attackers {
+                    self.put_blocking(&blockers, attacker)?;
+                }
+            }
+            RemoveFromCombat { objects, unblocks } => {
                 // CR 506.4. This changes participation only. Regeneration
                 // additionally clears marked damage under CR 701.19a.
                 for id in interp::select_objects(self, ctx, objects)
@@ -824,6 +896,9 @@ impl World {
                         self.permanents
                             .remove_from_combat(id)
                             .map_err(|e| failure(format!("remove from combat: {e}")))?;
+                        if *unblocks {
+                            self.unblock_from(id)?;
+                        }
                     }
                 }
             }
@@ -1042,6 +1117,7 @@ impl World {
             attacking,
             tapped: step_tapped,
             face_down_as,
+            enter_as,
             ..
         } = &mut step
         else {
@@ -1051,6 +1127,7 @@ impl World {
             && entry_counters.is_none()
             && !attacking.as_ref().is_some_and(EnterAttacking::attacks)
             && face_down_as.is_none()
+            && enter_as.is_none()
             && attached_to.is_none()
         {
             return self.zone_action(choices, &local, i);
@@ -1060,6 +1137,10 @@ impl World {
         let counters = self.entry_amounts(&local, entry_counters.take())?;
         let requested = self.entry_hosts(&local, attached_to.take())?;
         let listed = face_down_as.take().map(|listed| listed.profile());
+        let becomes = match enter_as.take() {
+            Some(new) => self.entry_changes(&local, &new)?,
+            None => vec![],
+        };
         let attacking = match attacking.take() {
             None | Some(EnterAttacking::Any(false)) => None,
             Some(EnterAttacking::Any(true)) => Some(None),
@@ -1087,6 +1168,7 @@ impl World {
                 origins: origins.clone(),
                 counters: counters.clone(),
                 tapped,
+                becomes: becomes.clone(),
             };
             let previous = w.play.hooks.entering.replace(seed);
             let moved = w.zone_action(choices, &local, &step);
@@ -1144,7 +1226,7 @@ impl World {
     }
 
     // The counters of each kind with which a card enters.
-    fn entry_amounts(
+    pub(super) fn entry_amounts(
         &self,
         ctx: &EvalContext,
         counters: Option<BTreeMap<String, fineprint_dsl::expr::ValueExpressionAST>>,
@@ -1203,10 +1285,61 @@ impl World {
             attached_to: None,
             counters: vec![],
             tapped: true,
+            becomes: vec![],
         });
         let result = run(self);
         self.play.hooks.entering = previous;
         result
+    }
+
+    /// The changes that `new` stands for, in the order in which they get their timestamps.
+    fn entry_changes(
+        &mut self,
+        ctx: &EvalContext,
+        new: &fineprint_dsl::effect::EnterAs,
+    ) -> Result<
+        Vec<(
+            fineprint_dsl::ability::Layer,
+            crate::layers::LayerModification,
+        )>,
+        Interrupt,
+    > {
+        use crate::layers::LayerModification as M;
+        use fineprint_dsl::ability::Layer;
+        let mut out = vec![(
+            Layer::L4,
+            M::SetTypes {
+                supertypes: None,
+                card_types: Some(new.card_types.iter().cloned().collect()),
+                subtypes: Some(new.subtypes.iter().cloned().collect()),
+            },
+        )];
+        if new.lose_other_abilities {
+            out.push((Layer::L6, M::RemoveAllAbilities));
+        }
+        for ability in &new.abilities {
+            let given = self.given_ability(ctx, ability)?;
+            out.push((Layer::L6, given));
+        }
+        Ok(out)
+    }
+
+    /// What gives an object `ability` (CR 613.1f), as ADD_ABILITY would.
+    pub(super) fn given_ability(
+        &self,
+        ctx: &EvalContext,
+        ability: &fineprint_dsl::ability::AbilityAST,
+    ) -> Result<crate::layers::LayerModification, Interrupt> {
+        let mut m = fineprint_dsl::ability::Modification::new("ADD_ABILITY");
+        let json = serde_json::to_value(ability).map_err(broken)?;
+        m.params.insert("ability".into(), json);
+        crate::effects::ContinuousHost::compile_modification(
+            self,
+            fineprint_dsl::ability::Layer::L6,
+            &m,
+            ctx,
+        )
+        .map_err(Interrupt::Error)
     }
 
     fn enter_tapped(
@@ -1267,6 +1400,7 @@ impl World {
                 attached_to: attached_to.clone(),
                 counters: counters.clone(),
                 tapped: all_tapped,
+                becomes: vec![],
             });
             let result = w.zone_action(choices, local, &step);
             w.play.hooks.entering = previous;
@@ -1323,9 +1457,10 @@ impl World {
             };
             let madness = matches!(record.zone, ZoneId::Hand(_))
                 && *cause == ZoneChangeCause::Discard
-                && self
+                && (self
                     .face(*object)
-                    .is_some_and(|f| super::play::keyword(f, "MADNESS"));
+                    .is_some_and(|f| super::play::keyword(f, "MADNESS"))
+                    || !self.granted_keywords(*object, &["MADNESS"]).is_empty());
             let leaves = record.zone == ZoneId::Stack
                 && self
                     .memories
@@ -1582,6 +1717,10 @@ impl World {
                 true
             }
         });
+        // CR 610.3, 702.26. What was phased out until the source leaves phases in at once.
+        if let TurnEvent::LeftBattlefield(source) = event {
+            self.phase_in_freed(source)?;
+        }
         Ok(())
     }
     pub(super) fn expire_grants_and_shields(&mut self, expired: impl Fn(&ExpiryHook) -> bool) {
@@ -1865,6 +2004,9 @@ impl World {
                     .object(new)
                     .is_some_and(|r| r.zone == ZoneId::Exile)
             {
+                // CR 400.7k, 702.35a. A given madness is used from exile by the same card.
+                let given = before.granted_keywords(old, &["MADNESS"]);
+                self.keep_granted_abilities(new, record.owner, given)?;
                 self.madness_trigger(new, record.owner)?;
             }
         }
@@ -1928,11 +2070,21 @@ impl World {
                 }
             }
         }
+        let mut attached: Vec<ObjectId> = report
+            .executed
+            .iter()
+            .flat_map(|b| &b.events)
+            .filter_map(|e| match e.instance.event() {
+                GameEvent::Attach { attachment, .. } => Some(*attachment),
+                _ => None,
+            })
+            .collect();
         for (card, target) in attachments {
             if let Some(attachment) = self.zones.object_of_card(card)
                 && self.permanents.get(attachment).is_some()
             {
                 self.attach_entrant(attachment, target)?;
+                attached.push(attachment);
             }
         }
         self.split_stickers(&before, choices)?;
@@ -1994,6 +2146,9 @@ impl World {
         self.follow_damage(&before, choices, consequences, handled)?;
         for done in more {
             self.after_move(choices, &done)?;
+        }
+        for id in attached {
+            self.as_becomes(choices, id, fineprint_dsl::ability::EventKind::Attached)?;
         }
         Ok(report)
     }
@@ -2127,6 +2282,24 @@ impl World {
 }
 
 impl EffectHost for World {
+    fn note_deeds(
+        &mut self,
+        kind: fineprint_dsl::ability::EventKind,
+        deeds: &[(PlayerId, Option<ObjectId>)],
+    ) -> Result<(), Interrupt> {
+        let events: Vec<_> = deeds
+            .iter()
+            .map(|&(player, object)| {
+                crate::triggers::TriggerEvent::new(vec![kind])
+                    .with_player(player)
+                    .with_object(object, object)
+            })
+            .collect();
+        self.detect_events(&events)
+    }
+    fn ante_card(&mut self, card: ObjectId) -> Result<(), Interrupt> {
+        self.ante_from_library(card)
+    }
     fn supports_live_prevention(&self) -> bool {
         true
     }
@@ -2403,6 +2576,20 @@ impl EffectHost for World {
                 mandatory,
                 context,
             );
+        }
+        // CR 702.24a. The choice is made for each repetition, before the whole cost is paid.
+        if cost.len() > 1 && cost.iter().all(|c| matches!(c, CostAST::PayOneOf { .. })) {
+            let mut whole = Vec::new();
+            for item in cost {
+                let CostAST::PayOneOf { options } = item else {
+                    return Ok(false);
+                };
+                let Some(chosen) = self.choose_payment(choices, payer, source, options)? else {
+                    return Ok(false);
+                };
+                whole.push(chosen.clone());
+            }
+            return self.pay_resolution_cost(choices, payer, &whole, mandatory, context);
         }
         // CR 118.12, 603.3. The offer and its actual payment share
         // this occurrence's amount, even when a choice suspends execution.

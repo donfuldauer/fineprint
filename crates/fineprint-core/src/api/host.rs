@@ -44,6 +44,7 @@ mod casual;
 mod checkpoint_tests;
 mod combat;
 mod companion;
+mod cost_laws;
 mod cycling;
 mod damage_rules;
 mod digital;
@@ -70,6 +71,7 @@ pub(crate) use undefined_x_limits::check_chosen_x;
 #[path = "../turn/control_host.rs"]
 mod control_host;
 mod designation;
+mod entry_choices;
 mod environment;
 mod event_clauses;
 mod fixed_refs;
@@ -230,6 +232,35 @@ impl crate::layers::statics::StaticFacts for World {
     fn unspent_mana(&self, player: PlayerId, kind: Option<&str>) -> i64 {
         World::unspent_mana(self, player, kind)
     }
+    fn noted_fact(&self, player: PlayerId, key: &str) -> Option<i64> {
+        match key {
+            "controller.boons" => Some(self.play.hooks.flow.delayed.boons(player)),
+            "controller.spellsCastNotFromStartingDeck" => Some(self.foreign_casts(player)),
+            _ => None,
+        }
+    }
+    fn marks(&self, id: ObjectId) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.events.markers().damage(id) > 0 {
+            out.push("MARKED_DAMAGE");
+        }
+        if let Some(o) = self.zones.object(id) {
+            let holder = match o.zone {
+                ZoneId::Stack => self
+                    .play
+                    .stack
+                    .iter()
+                    .find(|e| e.id == id)
+                    .map(|e| e.controller),
+                ZoneId::Battlefield => self.permanents.get(id).map(|p| p.controller()),
+                _ => None,
+            };
+            if holder.is_none_or(|p| p == o.owner) && self.in_starting_deck(o.card) {
+                out.push("STARTING_DECK");
+            }
+        }
+        out
+    }
     fn crime_this_turn(&self, player: PlayerId) -> bool {
         self.play.crimes.contains(&player)
     }
@@ -253,6 +284,9 @@ impl crate::layers::statics::StaticFacts for World {
     }
     fn cards_moved_with(&self, id: ObjectId) -> &[ObjectId] {
         self.events.other_cards(id)
+    }
+    fn turn_window(&self, player: PlayerId, key: &str) -> Option<i64> {
+        crate::interp::InterpEnv::condition_fact(self, player, key)
     }
     fn revealed_top(&self, player: PlayerId) -> Option<ObjectId> {
         self.revealed_library_top(player)
@@ -461,7 +495,23 @@ pub(crate) fn melded_value_source(
     Some(values.ok()?.provenance())
 }
 
+/// Whether a card with this layout has a face on each side. A meld card has not.
+pub(super) fn two_sided(layout: fineprint_dsl::card::LayoutBehavior) -> bool {
+    use fineprint_dsl::card::LayoutBehavior;
+    matches!(
+        layout,
+        LayoutBehavior::DfcNonmodal | LayoutBehavior::DfcModal | LayoutBehavior::DfcToken
+    )
+}
+
 impl ObjectWorld for Board<'_> {
+    fn is_double_faced(&self, id: ObjectId) -> bool {
+        self.zones
+            .object(id)
+            .and_then(|o| self.defs.get(&o.card))
+            .is_some_and(|d| two_sided(d.layout))
+    }
+
     fn has_adventure(&self, id: ObjectId) -> bool {
         self.zones
             .object(id)
@@ -471,6 +521,10 @@ impl ObjectWorld for Board<'_> {
                     .iter()
                     .any(|f| f.face_kind == fineprint_dsl::card::FaceKind::Adventure)
             })
+    }
+
+    fn layer_memories(&self) -> Option<&crate::memory::MemoryTable> {
+        Some(self.memories)
     }
 
     fn layer_history(&self) -> Option<&crate::events::History> {
@@ -1707,11 +1761,14 @@ impl TurnHost for World {
         // combat, even if another combat immediately follows.
         if self.events.phase() == Some(Phase::Combat)
             && !self.play.first_combat_finished
-            && (self.uses_turn_fact("castOnly") || self.uses_turn_fact("turn.firstCombat"))
+            && (self.uses_turn_fact("castOnly")
+                || self.uses_turn_fact("turn.firstCombat")
+                || self.uses_text(&["\"timing\":\"BEFORE_", "\"timing\":\"OPPONENT_BEFORE_"]))
         {
             self.play.first_combat_finished = true;
         }
         self.execute_one(GameEvent::PhaseBegins { phase })?;
+        self.refresh_turn_windows()?;
         self.scheme_phase(phase)?;
         self.carnival_phase(phase)
     }
@@ -1721,11 +1778,13 @@ impl TurnHost for World {
             return Ok(());
         }
         self.play.combat.attacked_this_step.clear();
+        self.count_step(step);
         if step == Step::DeclareBlockers && self.uses_turn_fact("COMBAT_AFTER_BLOCKERS") {
             self.play.combat.blockers_step_begun = true;
         }
         self.end_upkeep_reveals(Some(step));
         self.execute_one(GameEvent::StepBegins { step })?;
+        self.refresh_turn_windows()?;
         self.carnival_step(step);
         Ok(())
     }
@@ -1758,6 +1817,10 @@ impl TurnHost for World {
                     active
                 });
                 if retained || Self::keep_mana(&rules, p, Some(unit.mana_type)) {
+                    pool.add(unit);
+                } else if let Some(mana) = cost_laws::lost_becomes(&rules, p) {
+                    // CR 106.4. It isn't lost, so it stays with what else is said about it.
+                    unit.mana_type = mana;
                     pool.add(unit);
                 }
             }
@@ -1944,7 +2007,8 @@ impl TurnHost for World {
                     .map_err(|e| failure(format!("departure replacement cleanup: {e:?}")))?;
             }
         }
-        self.events.markers_mut().clear_all_damage();
+        let kept = self.damage_kept();
+        self.events.markers_mut().clear_damage_except(&kept);
         let turn_of = self.game.turn().active_player();
         let active = self
             .game
@@ -2276,6 +2340,20 @@ mod feat_14_tests;
 mod feat_15_tests;
 #[cfg(test)]
 mod feat_1_tests;
+#[cfg(test)]
+mod feat_21_tests;
+#[cfg(test)]
+mod feat_22_tests;
+#[cfg(test)]
+mod feat_23_tests;
+#[cfg(test)]
+mod feat_24_tests;
+#[cfg(test)]
+mod feat_25_tests;
+#[cfg(test)]
+mod feat_26_tests;
+#[cfg(test)]
+mod feat_27_tests;
 #[cfg(test)]
 mod feat_2_tests;
 #[cfg(test)]

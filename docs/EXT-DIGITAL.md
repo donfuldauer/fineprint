@@ -33,11 +33,16 @@ describe SPECIALIZE, DOUBLE_TEAM and BOON. Specialization permanently replaces
 the underlying definition with the chosen variant. Printed mana and discard
 costs belong to the enclosing ability. Put double team on an attack trigger.
 A nontoken makes a fresh duplicate in hand, then both physical cards lose that
-ability. A boon is a single-use CREATE_DELAYED_TRIGGER with the player's effect.
+ability. A card that is given double team later has it again until it is used.
+A boon is a CREATE_DELAYED_TRIGGER with the player's effect and `boon` set to true.
+It is used up by one event (`oneShot`) or by `uses` events. `player` names another
+player who gets and controls it. While its `interveningIf` is false an event does
+not use it up. MEMORY `controller.boons` counts the boons that a player still has.
 
 [INTENSITY](https://magic.wizards.com/en/news/mtg-arena/mtg-arena-state-game-alchemy-kamigawa-2022-03-16)
 changes a persistent physical-card value. Scripts specify its initial value and
-delta.
+delta. This profile starts the intensity of a card without a printed value at 0.
+Static abilities can read it too.
 
 The published [heist](https://api.scryfall.com/cards/yotj/9) and
 [incorporate](https://api.scryfall.com/cards/ymkm/17) data establish the library
@@ -55,13 +60,15 @@ Unrecognized fields and unknown kinds fail the instruction.
 
 | kind | Additional fields |
 |---|---|
-| CONJURE | definition, optional zone, count and thenEdit |
-| DUPLICATE | objects, optional zone and thenEdit |
+| CONJURE | definition, optional zone, count, player, entryCounters and thenEdit |
+| CONJURE_RANDOM | objects (predicates without zones), optional zone, count, player, entryCounters and thenEdit |
+| DUPLICATE | objects, optional zone, player, entryCounters and thenEdit |
 | SEEK | optional objects, player, count, and one of putOntoBattlefield, thenMoveTo or thenEdit |
-| PERPETUAL | objects, power, toughness, optional powerChange, toughnessChange, basePower, choose, keywords, abilities and removeAbilities |
+| PERPETUAL | objects, power, toughness, optional choose and the change fields below |
 | INCORPORATE | objects, mana cost string, optional power and toughness deltas |
-| DRAFT | spellbook label and pool of distinct definition keys, optional twice, chooseOne, putOntoBattlefield or thenEdit |
-| CONJURE_FROM_BOOK | spellbook, pool, random (required boolean), optional zone, all and thenEdit |
+| DRAFT | spellbook label and pool of distinct definition keys, optional player, twice, chooseOne, putOntoBattlefield or thenEdit |
+| CONJURE_FROM_BOOK | spellbook, pool, random (required boolean), optional zone, all, count, filter, player, entryCounters and thenEdit |
+| INTENSIFY | group (SELF, CHORUS or SAME_NAME), optional amount |
 | SPECIALIZE | objects and variants mapping labels to definition keys, optional paymentOrder |
 | INTENSITY | objects, initial and delta, exposed as MEMORY intensity |
 | DOUBLE_TEAM | none, binds to the trigger's source |
@@ -76,7 +83,8 @@ For DRAFT, `twice` requests two private offers from the full pool.
 `putOntoBattlefield` deploys the draft results together, using the same
 entry convention as SEEK. Use `chooseOne` with `twice` and a deployment
 to choose one of the two privately. Deployment and editing are exclusive.
-CONJURE_FROM_BOOK accepts `all` only for LIBRARY with random set to false.
+CONJURE_FROM_BOOK accepts `all` only with random set to false. `count` takes that
+many different cards, and `filter` (predicates without zones) limits the pool.
 A following SHUFFLE applies once after all copies have been created.
 
 PERPETUAL selects physical cards once. The optional `choose` value is
@@ -85,12 +93,19 @@ An omitted choice applies the edit to all matches. Both fixed deltas
 are signed 32-bit integers. Each optional value expression (`powerChange`
 or `toughnessChange`) requires a zero fixed delta for that characteristic.
 The engine evaluates both before editing any card. A new `basePower`
-resets earlier power changes before applying this edit's deltas.
+resets earlier power changes before applying this edit's deltas, and
+`baseToughness` does the same for toughness. Both take an integer or an
+expression. `setCardTypes`, `setSubtypes`, `addCardTypes`, `addSubtypes` and
+`addSupertypes` change the type line, `colors` (letters) the colors in every
+zone and `manaCost` the mana cost. `gainThisAbility` and `loseThisAbility` give
+or take away the ability that is resolving.
 
 `removeAbilities` clears previous abilities before granting `keywords`
 and `abilities`. Each grant receives a separate identity on each face.
 The `abilities` array accepts typed activated, triggered, static and
-replacement abilities with independent targets and costs. Spell effects,
+replacement abilities with independent targets and costs, and keywords with
+parameters. `"costFromMana":true` makes the mana cost of the card the cost of
+the keyword. A card without a mana cost does not get it. Spell effects,
 linked pairs and references to printed ability resolution counts are
 ineligible. The edit follows that physical card across zones.
 
@@ -111,6 +126,17 @@ initial set is fixed before replacements take effect. Only cards that
 actually entered that player's hand can move again. putOntoBattlefield
 takes TAPPED or UNTAPPED. thenMoveTo takes GRAVEYARD or EXILE. Supplying
 both fails the action.
+
+CONJURE_RANDOM picks among the registered definitions of the match that are
+complete, can be in a deck and match `objects`, with the seeded stream. The
+result depends on the cards that are registered. `player` names who conjures
+or drafts instead of the controller. `entryCounters` maps kinds of counters to
+numbers for cards conjured onto the battlefield.
+
+HAS_DESIGNATION with STARTING_DECK holds for a card that was in the deck of its
+owner as the game started, while nobody else controls it. MEMORY
+`controller.spellsCastNotFromStartingDeck` counts the other spells that the
+player has cast this game.
 
 CONJURE_FROM_BOOK uses the complete linked pool. With random set to true,
 the generator picks one uniformly without asking a player. With false,

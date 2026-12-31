@@ -1496,6 +1496,12 @@ pub(super) fn pay_node<S: CostHost + PayState>(
             let action = CostAction::Tap;
             pick_and_apply(state, player, source, &action, selector, k, planned, own)
         }
+        // CR 701.26b, 118.3.
+        CostAST::UntapObjects { selector, count } => {
+            let k = count_amount(state, player, source, count)?;
+            let action = CostAction::Untap;
+            pick_and_apply(state, player, source, &action, selector, k, planned, own)
+        }
         // CR 701.21a.
         CostAST::Sacrifice { selector, count } => {
             let k = count_amount(state, player, source, count)?;

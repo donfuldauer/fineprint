@@ -212,7 +212,7 @@ fn inline(f: &TokenFaceSpec) -> Result<CardFaceDSL, ChoiceError> {
     Ok(CardFaceDSL {
         face_kind: FaceKind::Main,
         name: f.name.clone(),
-        mana_cost: None,
+        mana_cost: f.mana_cost.clone(),
         color_indicator: ColorBitmask::new(colors),
         card_types: f.card_types.clone(),
         supertypes: f.supertypes.clone(),
@@ -416,6 +416,7 @@ pub(super) fn check_copy(exceptions: &[CopyException]) -> Result<(), ChoiceError
     let vocabulary =
         RulesVocabulary::bundled().map_err(|e| ChoiceError::Procedure(e.to_string()))?;
     let original = inline(&TokenFaceSpec {
+        mana_cost: None,
         name: "Token".into(),
         colors: vec![],
         supertypes: vec![],
@@ -607,6 +608,7 @@ impl TokenHost for World {
         };
         Some(TokenSpec {
             front: TokenFaceSpec {
+                mana_cost: None,
                 name: f.name.clone(),
                 colors: vec![],
                 card_types: f.card_types.clone(),

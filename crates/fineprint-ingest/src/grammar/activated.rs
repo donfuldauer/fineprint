@@ -723,6 +723,15 @@ fn apply_restrictions<'a>(
                     "only during your turn, before attackers are declared" => {
                         "YOUR_TURN_BEFORE_ATTACKERS"
                     }
+                    "only before attackers are declared" => "BEFORE_ATTACKERS",
+                    "only during an opponent's turn, before attackers are declared" => {
+                        "OPPONENT_BEFORE_ATTACKERS"
+                    }
+                    "only during an opponent's turn and only before combat" => {
+                        "OPPONENT_BEFORE_COMBAT"
+                    }
+                    "only before blockers are declared" => "BEFORE_BLOCKERS",
+                    "only before the end of combat step" => "BEFORE_END_OF_COMBAT",
                     "only during your upkeep" => "YOUR_UPKEEP",
                     "only during your draw step" => "YOUR_DRAW",
                     "only during any upkeep step" => "UPKEEP",
@@ -2749,6 +2758,7 @@ pub(super) fn mana_branches(
             }
         }
         *effects = vec![Instruction::ChooseMode {
+            hidden: None,
             chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
             min: 1,
             max: 1,

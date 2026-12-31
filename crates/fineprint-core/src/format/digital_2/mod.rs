@@ -19,12 +19,30 @@ pub(crate) enum Action {
         definition: String,
         count: Option<fineprint_dsl::expr::ValueExpressionAST>,
         zone: Option<Destination>,
+        player: Option<PlayerSelectorAST>,
+        #[serde(rename = "entryCounters")]
+        entry_counters: Option<EntryCounters>,
+    },
+    /// Cards picked at random among the registered ones that match `objects`.
+    ConjureRandom {
+        #[serde(rename = "thenEdit")]
+        then_edit: Option<Box<CardChange>>,
+        /// Predicates as in a selector without zones.
+        objects: serde_json::Map<String, serde_json::Value>,
+        count: Option<fineprint_dsl::expr::ValueExpressionAST>,
+        zone: Option<Destination>,
+        player: Option<PlayerSelectorAST>,
+        #[serde(rename = "entryCounters")]
+        entry_counters: Option<EntryCounters>,
     },
     Duplicate {
         #[serde(rename = "thenEdit")]
         then_edit: Option<Box<CardChange>>,
         objects: ObjectSelectorAST,
         zone: Option<Destination>,
+        player: Option<PlayerSelectorAST>,
+        #[serde(rename = "entryCounters")]
+        entry_counters: Option<EntryCounters>,
     },
     Seek {
         #[serde(rename = "thenEdit")]
@@ -47,6 +65,13 @@ pub(crate) enum Action {
         #[serde(default)]
         all: bool,
         zone: Option<Destination>,
+        player: Option<PlayerSelectorAST>,
+        /// How many different cards of the pool, one if omitted.
+        count: Option<fineprint_dsl::expr::ValueExpressionAST>,
+        /// Predicates as in a selector without zones; only matching cards of the pool count.
+        filter: Option<serde_json::Map<String, serde_json::Value>>,
+        #[serde(rename = "entryCounters")]
+        entry_counters: Option<EntryCounters>,
     },
     Draft {
         #[serde(rename = "thenEdit")]
@@ -59,6 +84,7 @@ pub(crate) enum Action {
         put_onto_battlefield: Option<Entry>,
         #[serde(default, rename = "chooseOne")]
         choose_one: bool,
+        player: Option<PlayerSelectorAST>,
     },
     Specialize {
         objects: ObjectSelectorAST,
@@ -69,23 +95,12 @@ pub(crate) enum Action {
     Heist {
         player: PlayerSelectorAST,
     },
+    /// Read by [`parse`]: the change fields stand next to `objects` and `choose`.
+    #[serde(skip)]
     Perpetual {
         objects: ObjectSelectorAST,
         choose: Option<PhysicalChoice>,
-        #[serde(default)]
-        keywords: Vec<String>,
-        #[serde(default)]
-        abilities: Vec<fineprint_dsl::ability::AbilityAST>,
-        #[serde(default, rename = "removeAbilities")]
-        remove_abilities: bool,
-        #[serde(rename = "basePower")]
-        base_power: Option<i32>,
-        power: i32,
-        toughness: i32,
-        #[serde(rename = "powerChange")]
-        power_change: Option<fineprint_dsl::expr::ValueExpressionAST>,
-        #[serde(rename = "toughnessChange")]
-        toughness_change: Option<fineprint_dsl::expr::ValueExpressionAST>,
+        change: Box<CardChange>,
     },
     Incorporate {
         objects: ObjectSelectorAST,
@@ -97,6 +112,8 @@ pub(crate) enum Action {
     },
     Intensify {
         group: IntensityGroup,
+        /// By how much, one if omitted.
+        amount: Option<fineprint_dsl::expr::ValueExpressionAST>,
     },
     Intensity {
         objects: ObjectSelectorAST,
@@ -149,23 +166,68 @@ pub(crate) enum AfterSeek {
     Graveyard,
 }
 
+/// The counters of each kind with which conjured cards enter the battlefield.
+pub(crate) type EntryCounters = BTreeMap<String, fineprint_dsl::expr::ValueExpressionAST>;
+
+/// A number written plainly, or an expression that is worked out before any card changes.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Amount {
+    Fixed(i32),
+    Expr(fineprint_dsl::expr::ValueExpressionAST),
+}
+
 /// EXT-DIGITAL 1.0. An edit of just-created or just-sought cards
 /// cannot select unrelated objects or trigger another digital action.
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct CardChange {
     #[serde(default)]
     pub(crate) keywords: Vec<String>,
     #[serde(default)]
     pub(crate) abilities: Vec<fineprint_dsl::ability::AbilityAST>,
-    #[serde(default, rename = "removeAbilities")]
+    #[serde(default)]
     pub(crate) remove_abilities: bool,
-    #[serde(rename = "basePower")]
-    pub(crate) base_power: Option<i32>,
+    pub(crate) base_power: Option<Amount>,
+    pub(crate) base_toughness: Option<Amount>,
     pub(crate) power: i32,
     pub(crate) toughness: i32,
-    #[serde(rename = "powerChange")]
     pub(crate) power_change: Option<fineprint_dsl::expr::ValueExpressionAST>,
-    #[serde(rename = "toughnessChange")]
     pub(crate) toughness_change: Option<fineprint_dsl::expr::ValueExpressionAST>,
+    pub(crate) set_card_types: Option<Vec<String>>,
+    pub(crate) set_subtypes: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) add_card_types: Vec<String>,
+    #[serde(default)]
+    pub(crate) add_subtypes: Vec<String>,
+    #[serde(default)]
+    pub(crate) add_supertypes: Vec<String>,
+    pub(crate) colors: Option<Vec<String>>,
+    pub(crate) mana_cost: Option<ManaCostDSL>,
+    /// The cards gain a copy of the ability that is resolving.
+    #[serde(default)]
+    pub(crate) gain_this_ability: bool,
+    /// The cards lose the ability that is resolving.
+    #[serde(default)]
+    pub(crate) lose_this_ability: bool,
+}
+
+/// The action that `params` describe. Unknown and missing fields are refused.
+pub(crate) fn parse(params: &BTreeMap<String, serde_json::Value>) -> Option<Action> {
+    let mut fields: serde_json::Map<_, _> = params.clone().into_iter().collect();
+    if fields.get("kind").and_then(|k| k.as_str()) != Some("PERPETUAL") {
+        return serde_json::from_value(fields.into()).ok();
+    }
+    fields.remove("kind");
+    let objects = serde_json::from_value(fields.remove("objects")?).ok()?;
+    let choose = match fields.remove("choose") {
+        Some(choice) => serde_json::from_value(choice).ok()?,
+        None => None,
+    };
+    let change = serde_json::from_value(fields.into()).ok()?;
+    Some(Action::Perpetual {
+        objects,
+        choose,
+        change,
+    })
 }

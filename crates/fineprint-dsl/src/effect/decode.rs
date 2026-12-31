@@ -116,9 +116,20 @@ fn take_delayed_trigger(o: &mut Obj<'_>) -> JResult<Instruction> {
         trigger: req(o, "trigger")?,
         effect: instrs(o, "effect")?,
         captures: o.opt("captures")?.map(captures).transpose()?,
-        one_shot: bool_of(o.req("oneShot")?, "oneShot")?,
+        // `uses` stands in place of `oneShot`: strict decoding refuses both together.
+        one_shot: !o.has("uses") && bool_of(o.req("oneShot")?, "oneShot")?,
         this_turn: opt_bool(o, "thisTurn")?,
         duration: opt(o, "duration")?,
+        terms: {
+            let terms = super::DelayedTerms {
+                uses: o.opt("uses")?.map(|v| u32_of(v, "uses")).transpose()?,
+                player: opt(o, "player")?,
+                intervening_if: opt(o, "interveningIf")?,
+                not_this_turn: opt_bool(o, "notThisTurn")?,
+                boon: opt_bool(o, "boon")?,
+            };
+            (terms != super::DelayedTerms::default()).then(|| Box::new(terms))
+        },
     })
 }
 
@@ -157,6 +168,14 @@ fn take_damage_group(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::DealDamageGroup {
         body: instrs(o, "body")?,
     })
+}
+
+/// An optional member that is `true` or absent.
+fn only_true(o: &mut Obj<'_>, key: &'static str) -> JResult<bool> {
+    match opt_bool(o, key)? {
+        Some(false) => Err(format!("{key} is true or absent")),
+        given => Ok(given.is_some()),
+    }
 }
 
 /// `RANDOM_TRIAL`.
@@ -210,6 +229,7 @@ fn take_follow_move(o: &mut Obj<'_>) -> JResult<Instruction> {
         before: opt(o, "before")?,
         controller_bind: opt_string(o, "controllerBind")?,
         previous_bind: opt_string(o, "previousBind")?,
+        bind_hidden: opt_bool(o, "bindHidden")?,
         bind: string(o, "bind")?,
         body: instrs(o, "body")?,
     })
@@ -250,6 +270,7 @@ fn take_for_each(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::ForEach {
         iterator,
         bind,
+        include_gone: only_true(o, "includeGone")?,
         body: instrs(o, "body")?,
     })
 }
@@ -295,6 +316,7 @@ fn take_unless(o: &mut Obj<'_>) -> JResult<Instruction> {
         unpaid_bind: opt_string(o, "unpaidBind")?,
         first_payer: opt_string(o, "firstPayer")?,
         cost_x: opt(o, "costX")?,
+        cost_times: opt(o, "costTimes")?,
         payer: req(o, "payer")?,
         cost: crate::ability::vec_of(o.req("cost")?, "cost", mana_cost_of.is_none())?,
         mana_cost_of,
@@ -306,6 +328,7 @@ fn take_unless(o: &mut Obj<'_>) -> JResult<Instruction> {
 /// `CHOOSE_MODE`.
 fn take_choose_mode(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::ChooseMode {
+        hidden: opt_bool(o, "hidden")?,
         chooser: req(o, "chooser")?,
         min: u32_of(o.req("min")?, "min")?,
         max: u32_of(o.req("max")?, "max")?,
@@ -352,6 +375,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             entry_counters: entry_counters(o)?,
             attacking: opt(o, "attacking")?,
             face_down_as: opt(o, "faceDownAs")?,
+            enter_as: opt(o, "enterAs")?,
             objects: req(o, "objects")?,
             to_zone: req(o, "toZone")?,
             position: opt(o, "position")?,
@@ -413,6 +437,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             limit: o.opt("limit")?.map(max_iter).transpose()?,
             until_next_grant: opt_bool(o, "untilNextGrant")?,
             enters_tapped: opt_bool(o, "entersTapped")?,
+            only_if: opt(o, "onlyIf")?.map(Box::new),
             objects: req(o, "objects")?,
             duration: req(o, "duration")?,
             who: req(o, "who")?,
@@ -484,9 +509,11 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "REMOVE_FROM_COMBAT" => I::RemoveFromCombat {
             objects: req(o, "objects")?,
+            unblocks: only_true(o, "unblocks")?,
         },
         "BECOME_BLOCKED" => I::BecomeBlocked {
             objects: req(o, "objects")?,
+            by: opt(o, "by")?,
         },
         "PUT_STICKER" => I::PutSticker {
             objects: req(o, "objects")?,
@@ -582,6 +609,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "AMASS" => I::Amass {
             n: req(o, "n")?,
             subtype: opt_string(o, "subtype")?,
+            remember_as: opt_string(o, "rememberAs")?,
         },
         "INCUBATE" => I::Incubate { n: req(o, "n")? },
         // Stack
@@ -591,6 +619,10 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             for_each_target: opt(o, "forEachTarget")?,
             copier: opt(o, "copier")?,
             except: opt_opaque(o, "except")?,
+            grants: o
+                .opt("grants")?
+                .map(|v| non_empty_vec(v, "grants"))
+                .transpose()?,
         },
         "CHANGE_TARGETS" => I::ChangeTargets {
             objects: req(o, "objects")?,
@@ -639,9 +671,23 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
                 }
             },
         },
-        "PHASE_OUT" => I::PhaseOut {
-            objects: req(o, "objects")?,
-        },
+        "PHASE_OUT" => {
+            let objects = req(o, "objects")?;
+            let until_source_leaves = match opt_string(o, "until")?.as_deref() {
+                None => false,
+                Some("SOURCE_LEAVES") => true,
+                Some(_) => return Err("PHASE_OUT until can only be SOURCE_LEAVES".into()),
+            };
+            let tap_on_phase_in = only_true(o, "tapOnPhaseIn")?;
+            if tap_on_phase_in && !until_source_leaves {
+                return Err("PHASE_OUT tapOnPhaseIn needs until".into());
+            }
+            I::PhaseOut {
+                objects,
+                until_source_leaves,
+                tap_on_phase_in,
+            }
+        }
         "ATTACH" => I::Attach {
             objects: req(o, "objects")?,
             to: req(o, "to")?,
@@ -681,15 +727,20 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "MANIFEST" => I::Manifest {
             player: opt(o, "player")?,
             objects: req(o, "objects")?,
+            shuffled: only_true(o, "shuffled")?,
+            tapped: only_true(o, "tapped")?,
         },
         "CLOAK" => I::Cloak {
             objects: req(o, "objects")?,
+            shuffled: only_true(o, "shuffled")?,
+            tapped: only_true(o, "tapped")?,
         },
         "EXPLORE" => I::Explore {
             objects: req(o, "objects")?,
         },
         "CONNIVE" => I::Connive {
             objects: req(o, "objects")?,
+            n: opt(o, "n")?,
         },
         "DISCOVER" => I::Discover { n: req(o, "n")? },
         "BLIGHT" => I::Blight { n: req(o, "n")? },

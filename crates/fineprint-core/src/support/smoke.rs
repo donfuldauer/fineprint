@@ -1058,6 +1058,14 @@ fn permanent_helper(
         helper.faces.truncate(1);
         helper.faces.push(side);
     }
+    if wanted.iter().any(|w| w.double_faced) && helper.faces.len() == 1 {
+        let mut back = helper.faces[0].clone();
+        back.name = format!("{} back", back.name);
+        back.face_kind = fineprint_dsl::card::FaceKind::Back;
+        back.mana_cost = None;
+        helper.layout = fineprint_dsl::card::LayoutBehavior::DfcNonmodal;
+        helper.faces.push(back);
+    }
     let face = &mut helper.faces[0];
     if let Some(mana) = wanted.iter().find_map(|w| w.mana) {
         face.mana_cost = Some(
@@ -1112,6 +1120,7 @@ pub(crate) struct Wanted {
     combat: Option<CombatRole>,
     /// Whether the helper has an Adventure.
     adventure: bool,
+    double_faced: bool,
     /// The card types to put on the helper. Empty if the selector names none.
     pub(crate) types: Vec<&'static str>,
     /// Whether the player who chooses it has to control it.
@@ -1198,6 +1207,10 @@ impl Wanted {
             }
             PredicateAST::HasAdventure => {
                 self.adventure = true;
+                return;
+            }
+            PredicateAST::IsDoubleFaced => {
+                self.double_faced = true;
                 return;
             }
             PredicateAST::EnteredThisTurn => {

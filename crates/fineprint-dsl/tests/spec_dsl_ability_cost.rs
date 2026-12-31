@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-const TIMINGS: [&str; 13] = [
+const TIMINGS: [&str; 18] = [
     "INSTANT",
     "SORCERY",
     "YOUR_TURN",
@@ -30,6 +30,11 @@ const TIMINGS: [&str; 13] = [
     "DECLARE_BLOCKERS",
     "END_OF_COMBAT",
     "YOUR_DRAW",
+    "BEFORE_ATTACKERS",
+    "OPPONENT_BEFORE_ATTACKERS",
+    "OPPONENT_BEFORE_COMBAT",
+    "BEFORE_BLOCKERS",
+    "BEFORE_END_OF_COMBAT",
 ];
 
 /// Mana strings used below; each is checked with `ManaCostDSL::parse` before use.
@@ -150,6 +155,13 @@ fn nodes() -> Vec<(&'static str, Vec<Member>)> {
         ("UNTAP_SOURCE", vec![]),
         (
             "TAP_OBJECTS",
+            vec![
+                ("selector", sel(), Ty::Selector, true),
+                ("count", val(), Ty::Value, true),
+            ],
+        ),
+        (
+            "UNTAP_OBJECTS",
             vec![
                 ("selector", sel(), Ty::Selector, true),
                 ("count", val(), Ty::Value, true),
@@ -294,15 +306,15 @@ fn req_dsl_007_mana_fixtures_verified() {
     }
 }
 
-/// REQ-DSL-007: there are exactly 18 node names in the fixture table, all distinct.
+/// REQ-DSL-007: there are exactly 19 node names in the fixture table, all distinct.
 #[test]
-fn req_dsl_007_eighteen_cost_nodes() {
+fn req_dsl_007_nineteen_cost_nodes() {
     let n = nodes();
-    assert_eq!(n.len(), 18);
+    assert_eq!(n.len(), 19);
     let mut names: Vec<&str> = n.iter().map(|(k, _)| *k).collect();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), 18);
+    assert_eq!(names.len(), 19);
 }
 
 /// REQ-DSL-007: every CostAST node with valid members decodes and round-trips, standalone and in

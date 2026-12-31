@@ -173,6 +173,62 @@ fn replace_sentence(effect: &mut Vec<Value>, from: usize, leading: bool) -> Opti
     Some(())
 }
 
+/// The permanent that a "manifest" or "cloak" clause of a sequence makes.
+#[derive(Default)]
+struct Manifested {
+    /// The step of the action.
+    at: Option<usize>,
+    /// Whether "it" is that permanent in the next clause, and whether a clause can say so.
+    named: Option<bool>,
+    /// Whether "it" is bound in the current clause, and whether it ever was.
+    bound: bool,
+    used: bool,
+}
+
+impl Manifested {
+    /// Before a clause: binds "it", and gives what "it" was. `None` if "it" can't be bound.
+    fn enter(&mut self, text: &str, targets: &mut Targets) -> Option<Option<Value>> {
+        let pronoun = text
+            .split(|c: char| !c.is_alphanumeric() && c != '\'')
+            .any(|w| matches!(w, "it" | "its"))
+            || ["that creature", "that permanent", "that card"]
+                .iter()
+                .any(|p| text.contains(p));
+        self.bound = false;
+        let Some(known) = self.named else {
+            return Some(None);
+        };
+        if !pronoun {
+            self.named = None;
+            return Some(None);
+        }
+        if !known {
+            return None;
+        }
+        self.bound = true;
+        self.used = true;
+        targets.recent_permanent = None;
+        let bound = json!({"ref":"BOUND","var":"$manifested"});
+        Some(targets.declared_object.replace(bound))
+    }
+
+    /// After a clause: whether its last step made such a permanent.
+    fn leave(&mut self, text: &str, effect: &[Value], before: usize) -> Option<()> {
+        let made = effect.len() == before + 1
+            && matches!(effect[before]["op"].as_str(), Some("MANIFEST" | "CLOAK"));
+        if made {
+            if self.used {
+                return None;
+            }
+            self.at = Some(before);
+            self.named = Some(true);
+        } else if text == "manifest dread" {
+            self.named = Some(false);
+        }
+        Some(())
+    }
+}
+
 impl Targets {
     pub(super) fn battlefield_set(step: &Value) -> Option<&Value> {
         let objects = match step["op"].as_str()? {
@@ -1380,9 +1436,13 @@ impl Targets {
         let written = (body.as_str(), body.as_span().start());
         // The first step of the current sentence, and where the last clause ended.
         let mut sentence = (0, written.1);
+        // CR 701.40a, 701.58a. "It" right after such an action is the permanent that the action
+        // put onto the battlefield, not the subject of the event.
+        let mut manifest = Manifested::default();
         let mut clauses = body.into_inner().peekable();
         while let Some(pair) = clauses.next() {
             let start = self.slots.len();
+            let own_object = manifest.enter(pair.as_str(), self)?;
             let before = effect.len();
             let offset = pair.as_span().start();
             let between = sentence.1.checked_sub(written.1)..offset.checked_sub(written.1);
@@ -1392,6 +1452,23 @@ impl Targets {
                 sentence.0 = before;
             }
             sentence.1 = pair.as_span().end();
+            // "You may A and B" offers both. The second step can't stand outside the offer.
+            if pair.as_rule() == Rule::optional
+                && let Some(next) = clauses.peek()
+                && let (Some(from), Some(to)) = (
+                    sentence.1.checked_sub(written.1),
+                    next.as_span().start().checked_sub(written.1),
+                )
+                && written.0.get(from..to) == Some(" and ")
+                && next.as_str().split_once(' ').is_some_and(|(verb, _)| {
+                    matches!(
+                        verb,
+                        "create" | "discard" | "draw" | "exile" | "mill" | "put" | "sacrifice"
+                    )
+                })
+            {
+                return None;
+            }
             let clause_kind = if pair.as_rule() == Rule::computed {
                 pair.clone().into_inner().next()?.as_rule()
             } else {
@@ -1542,6 +1619,10 @@ impl Targets {
                         .last()
                         .is_some_and(|op| op["objects"]["var"] == "$triggerSubject");
             self.track_subject(start, clause_kind, text);
+            if manifest.bound {
+                self.declared_object = own_object;
+            }
+            manifest.leave(text, &effect, before)?;
             self.observed_card = None;
             self.prior_set = None;
             // CR 608.2c, 611.2c. A modifier can change the membership
@@ -1574,6 +1655,10 @@ impl Targets {
                 );
                 self.prior_set = Some((selector, json!({"ref":"REMEMBERED","key":key})));
             }
+        }
+        if let Some(at) = manifest.used.then_some(manifest.at).flatten() {
+            let body = effect.split_off(at);
+            effect.push(json!({"op":"FOLLOW_MOVE","bind":"$manifested","body":body}));
         }
         Some(effect)
     }

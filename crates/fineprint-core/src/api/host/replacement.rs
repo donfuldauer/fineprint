@@ -157,6 +157,64 @@ fn replacing_rule(
                         {"op":"NOT","condition":{"pred":"IS_TOKEN"}}]}},
                 "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]})
         }
+        "EXILE_AS_RESOLVES" => {
+            // The objects are fixed when the effect is created, as `bound:objects`.
+            let mut spells: Vec<Value> = param("bound:objects")
+                .map(|v| v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|id| json!({"pred":"SAME_AS","ref":"GRANT_SOURCE","grantObject":id}))
+                .collect();
+            if spells.is_empty() {
+                // A definition fixes none yet, and an effect may find none: no spell matches.
+                spells.push(json!({"op":"AND","conditions":[{"pred":"IS_TOKEN"},
+                    {"op":"NOT","condition":{"pred":"IS_TOKEN"}}]}));
+            }
+            let named = param("objects").is_some_and(|v| {
+                matches!(
+                    serde_json::from_value((*v).clone()),
+                    Ok(ObjectSelectorAST::Ref(
+                        ReferenceAST::Bound { .. } | ReferenceAST::Target { .. }
+                    ))
+                )
+            });
+            let then = param("then").map_or(Some(vec![]), |v| {
+                v.as_array().filter(|then| !then.is_empty()).cloned()
+            });
+            let counters = param("entryCounters").map_or(Some(vec![]), |v| {
+                let kinds = v.as_object().filter(|kinds| !kinds.is_empty())?;
+                Some(
+                    kinds
+                        .iter()
+                        .map(|(kind, n)| {
+                            json!({"op":"PUT_COUNTERS","kind":kind,"count":n,
+                                "objects":{"ref":"BOUND","var":"$replacedObject"}})
+                        })
+                        .collect(),
+                )
+            });
+            let (true, Some(then), Some(mut more), true) = (
+                named,
+                then,
+                counters,
+                only(&["objects", "bound:objects", "entryCounters", "then"]),
+            ) else {
+                return refuse(
+                    "it needs objects that are BOUND or a TARGET, and nothing but entryCounters \
+                     and then",
+                );
+            };
+            more.extend(then);
+            let mut with = vec![json!({"op":"MODIFY_EVENT","set":{"to":"EXILE"}})];
+            if !more.is_empty() {
+                with.push(json!({"op":"INSTEAD","instructions":more}));
+            }
+            json!({"kind":"REPLACEMENT","abilityId":"rule",
+                "match":{"event":"ZONE_CHANGE",
+                    "filters":{"from":"STACK","to":"GRAVEYARD","resolving":true},
+                    "affected":{"op":"OR","conditions":spells}},
+                "replaceWith":with})
+        }
         "COUNTERS_PUT" => {
             // Its references are read as in an ability of the source, not as the effect resolves.
             fn resolving(v: &Value) -> bool {
@@ -368,8 +426,8 @@ impl Rule {
         rule.matches(after, entrant)
     }
     fn matches_player(&self, w: &World, p: PlayerId) -> bool {
-        let affected = match self.ability.matcher.affected {
-            EventSubject::Players(group) => match group {
+        let affected = match &self.ability.matcher.affected {
+            &EventSubject::Players(group) => match group {
                 PlayerGroup::AllPlayers => true,
                 PlayerGroup::OtherPlayers => self.controller != p,
                 PlayerGroup::PlayerOnLeft | PlayerGroup::PlayerOnRight => {
@@ -391,6 +449,10 @@ impl Rule {
             }
             EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::EachOpponent)) => {
                 crate::casting::CastState::are_opponents(w, self.controller, p)
+            }
+            // CR 607.2d. The player chosen for the source.
+            EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Remembered { key })) => {
+                w.kept_player(self.source, key.as_str()) == Some(p)
             }
             _ => false,
         };
@@ -545,8 +607,15 @@ pub(super) fn entry_type_fault(choice: &fineprint_dsl::choice::ChoiceSpec) -> Op
         ChoiceKind::CreatureType,
     );
     expected.hidden = choice.hidden;
+    if matches!(
+        choice.candidates,
+        Some(fineprint_dsl::choice::ChoiceCandidates::Selector(_))
+    ) {
+        expected.candidates.clone_from(&choice.candidates);
+    }
     (*choice != expected).then_some(
-        "an entry choice of a creature type has the CONTROLLER as chooser and can only set hidden",
+        "an entry choice of a creature type has the CONTROLLER as chooser and can only set hidden \
+         and a SELECTOR",
     )
 }
 
@@ -731,7 +800,10 @@ pub(super) fn counter_modes(
 }
 
 /// The numbers that instructions carried out as an object enters leave for its counters.
-const ENTRY_TALLIES: [&str; 2] = ["entry.moved", "entry.removed"];
+const ENTRY_TALLIES: [&str; 3] = ["entry.moved", "entry.removed", "entry.lifePaid"];
+
+/// The members of MODIFY_EVENT that name a tally as the power or toughness (CR 208.2b, 614.1c).
+const ENTRY_SIZES: [&str; 2] = ["basePower", "baseToughness"];
 
 /// CR 614.1e. The counters that `a` puts on its own permanent as that is turned face up: the kind,
 /// how many, and by what number that is multiplied. `None` for any other ability.
@@ -793,6 +865,24 @@ fn solved_replacements(abilities: &[AbilityAST], event: EventKind) -> Vec<Abilit
     found
 }
 
+/// The ability that the static ability behind `effect` gives, if it modifies how its object enters.
+fn given_entry_ability(effect: &crate::layers::ContinuousEffect) -> Option<&AbilityAST> {
+    match &effect.modification {
+        crate::layers::LayerModification::AddAbility(a)
+            if matches!(effect.origin, crate::layers::EffectOrigin::Static { .. })
+                && !own_entry_rules(
+                    ObjectId::new(0),
+                    PlayerId::new(0),
+                    std::slice::from_ref(a),
+                )
+                .is_empty() =>
+        {
+            Some(a)
+        }
+        _ => None,
+    }
+}
+
 /// The replacements among `abilities` of `source` that modify how that permanent itself enters
 /// (CR 614.1c, 614.12), those its keywords stand for included.
 fn own_entry_rules(source: ObjectId, controller: PlayerId, abilities: &[AbilityAST]) -> Vec<Rule> {
@@ -824,6 +914,11 @@ pub(super) struct Entry {
     copy: Option<(ObjectId, crate::layers::CopiableValues)>,
     /// The changes of the form that was chosen for it (ENTER_AS).
     form: Vec<crate::layers::CopyException>,
+    /// What the moving effect makes of it as it enters (`enterAs`). No copiable value.
+    becomes: Vec<(
+        fineprint_dsl::ability::Layer,
+        crate::layers::LayerModification,
+    )>,
     /// It enters with its back face up.
     transformed: bool,
     /// The chosen values. One chosen in secret comes with the player who chose it.
@@ -845,7 +940,7 @@ pub(super) struct Entry {
     face_down: Option<String>,
 }
 
-crate::rename::rename_ids!(Entry { copy } keep { face_down, form, unpaid, controller, loyalty_reduction, transformed, values, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token });
+crate::rename::rename_ids!(Entry { copy, values } keep { face_down, form, becomes, unpaid, controller, loyalty_reduction, transformed, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token });
 
 impl Entry {
     pub(super) fn enters_face_down(&self) -> bool {
@@ -859,6 +954,7 @@ impl Entry {
             && self.loyalty_reduction == 0
             && self.copy.is_none()
             && self.form.is_empty()
+            && self.becomes.is_empty()
             && !self.transformed
             && !self.tapped
             && !self.prepared
@@ -1524,6 +1620,16 @@ impl World {
                     });
                 }
             }
+        }
+        // CR 113.2c, 614.5. Two instances of one ability are two effects.
+        let mut seen = BTreeMap::<_, u32>::new();
+        for rule in &mut rules {
+            let id = &mut rule.ability.base.ability_id;
+            let n = seen.entry((rule.source, id.clone())).or_default();
+            if *n > 0 {
+                *id = format!("{id}#{n}");
+            }
+            *n += 1;
         }
         rules.extend(self.keyword_rules(event));
         if event == EventKind::Enters {
@@ -3142,6 +3248,7 @@ impl World {
         {
             entry.plan.counters.clone_from(&seed.counters);
             entry.plan.tapped = seed.tapped;
+            entry.plan.becomes.clone_from(&seed.becomes);
         }
         entry.plan.tapped |= self.play.stack_enters_tapped.contains(&object);
         // The spell or activated ability supplies the initial status.
@@ -3194,6 +3301,71 @@ impl World {
             )
             .map_err(|e| failure(e.to_string()))?;
         Ok(())
+    }
+
+    /// Whether a static ability gives objects abilities that modify how they enter.
+    fn gives_entry_rules(&self) -> bool {
+        self.game
+            .effects()
+            .iter()
+            .any(|(_, effect)| given_entry_ability(effect).is_some())
+    }
+
+    /// CR 614.12, 604.2. In the projection `self`, the entry replacements that static abilities
+    /// give `entrant`, as rules of `object`. Each instance applies by itself.
+    fn granted_entry_rules(
+        &self,
+        entrant: ObjectId,
+        object: ObjectId,
+        controller: PlayerId,
+    ) -> Vec<Rule> {
+        let Some(live) = Board::of(self).live_value(entrant) else {
+            return vec![];
+        };
+        let has = |a: &AbilityAST| {
+            let all = &live.characteristics.abilities;
+            all.iter().filter(|b| *b == a).count()
+        };
+        // Those among them that are its own come first.
+        let mut taken: Vec<(AbilityAST, usize)> = vec![];
+        let own = self
+            .face(entrant)
+            .map_or(&[][..], |f| f.abilities.as_slice());
+        let mut out = vec![];
+        let mut given = BTreeMap::<u64, usize>::new();
+        for (_, effect) in self.game.effects().iter() {
+            let Some(ability) = given_entry_ability(effect) else {
+                continue;
+            };
+            let source = effect.source.map_or(0, ObjectId::get);
+            let n = *given.entry(source).and_modify(|n| *n += 1).or_default();
+            let at = taken
+                .iter()
+                .position(|(a, _)| a == ability)
+                .unwrap_or_else(|| {
+                    let printed = own.iter().filter(|a| *a == ability).count();
+                    taken.push((ability.clone(), printed));
+                    taken.len() - 1
+                });
+            if taken[at].1 >= has(ability) {
+                continue;
+            }
+            taken[at].1 += 1;
+            for mut rule in own_entry_rules(object, controller, std::slice::from_ref(ability)) {
+                let id = &rule.ability.base.ability_id;
+                rule.ability.base.ability_id = format!("entry.given.{source}.{n}.{id}");
+                // CR 702.136b. Each instance notes its own answer.
+                for op in &mut rule.ability.replace_with {
+                    if let ReplacementOp::ModifyEvent { set } = op
+                        && let Some(Field::Name(key)) = set.get_mut("remember")
+                    {
+                        key.push_str(&format!(".{source}.{n}"));
+                    }
+                }
+                out.push(rule);
+            }
+        }
+        out
     }
 
     /// CR 614.12. The world as it would be with `object` on the battlefield under `controller`
@@ -3269,6 +3441,8 @@ impl World {
         {
             projected.play.day_night = Some(crate::designations::DayNight::Day);
         }
+        // CR 607.2d, 614.12. Its later replacements can depend on what was chosen for it.
+        projected.keep(entrant, &plan.values);
         if plan.prepared {
             projected
                 .permanents
@@ -3283,6 +3457,7 @@ impl World {
             projected.install_entry_copy(entrant, values)?;
         }
         projected.install_entry_form(entrant, &plan.form)?;
+        projected.install_entry_changes(entrant, &plan.becomes)?;
         // CR 613.7d. The static abilities of the entrant need its timestamp, as they will when it
         // has entered.
         for id in projected.permanents.ids() {
@@ -3338,8 +3513,7 @@ impl World {
 
     /// CR 614.12. `rules` with the entry abilities of the entrant itself, whose source is
     /// `template`, as its characteristics in this projection have them: without those that an
-    /// effect took away, and with those of the keywords that an effect gave it. `None` if that
-    /// changes nothing.
+    /// effect took away. `None` if that changes nothing.
     fn own_rules_as(
         &self,
         entrant: ObjectId,
@@ -3395,26 +3569,21 @@ impl World {
             }
             !has(&live, id) && base.as_ref().is_none_or(|b| has(b, id))
         };
-        let mut own: Vec<_> = rules.iter().filter(|r| !lost(r)).cloned().collect();
-        let kept = own.len();
-        abilities.retain(|a| matches!(a, AbilityAST::Keyword(_)));
-        for r in own_entry_rules(template, controller, &abilities) {
-            let known = own.iter().any(|o| {
-                o.source == template && o.ability.base.ability_id == r.ability.base.ability_id
-            });
-            // CR 702.145b reads the card of the entrant itself.
-            if !known && !(plan.copy.is_some() && r.transforms()) {
-                own.push(r);
-            }
-        }
-        (kept != rules.len() || own.len() != kept).then_some(own)
+        let own: Vec<_> = rules.iter().filter(|r| !lost(r)).cloned().collect();
+        (own.len() != rules.len()).then_some(own)
     }
 
     /// How many objects changed zones, and how many counters were removed, since `mark`.
-    fn tallied_since(&self, mark: u64) -> (i64, i64) {
-        let (mut moved, mut removed) = (0i64, 0i64);
+    fn tallied_since(&self, mark: u64, player: PlayerId) -> [i64; 3] {
+        let (mut moved, mut removed, mut paid) = (0i64, 0i64, 0i64);
         for batch in self.events.log().batches_since(mark) {
             for entry in &batch.events {
+                if let GameEvent::LifeChange { player: who, delta } = entry.instance.event()
+                    && *who == player
+                    && *delta < 0
+                {
+                    paid = paid.saturating_sub(*delta);
+                }
                 match &entry.outcome {
                     crate::events::Outcome::ZoneChange(m) if m.old != m.new => {
                         moved = moved.saturating_add(1);
@@ -3426,7 +3595,7 @@ impl World {
                 }
             }
         }
-        (moved, removed)
+        [moved, removed, paid]
     }
 
     /// CR 614.1e. Puts on the permanent `id`, which has just been turned face up, the counters that
@@ -3476,7 +3645,7 @@ impl World {
         if !events.is_empty() {
             crate::effects::EffectHost::emit(self, c, EventBatch::from_events(events))?;
         }
-        Ok(())
+        self.as_becomes(c, id, EventKind::TurnedFaceUp)
     }
 
     // CR 614.12 and CR 616.1b–g. Recompute eligibility after each
@@ -3590,10 +3759,12 @@ impl World {
                         }
                     })
                     .collect();
-            if pool.is_empty() && !sources.may_gain_entry_keyword(self.face(object), &plan) {
+            let given = sources.gives_entry_rules()
+                || sources.may_gain_entry_keyword(self.face(object), &plan);
+            if pool.is_empty() && !given {
                 break true;
             }
-            if stops(&pool) {
+            if !pool.is_empty() && stops(&pool) {
                 break false;
             }
             let (projected, entrant) =
@@ -3603,6 +3774,14 @@ impl World {
                 rules = own;
                 continue;
             }
+            // CR 614.12. What static abilities would give the entrant on the battlefield.
+            let mut granted = if given {
+                projected.granted_entry_rules(entrant, object, controller)
+            } else {
+                vec![]
+            };
+            granted.retain(|r| !used.contains(&(r.source, r.ability.base.ability_id.clone())));
+            pool.extend(&granted);
             pool.retain(|r| {
                 if !r.self_only() && !r.matches(&projected, entrant) {
                     return false;
@@ -3651,6 +3830,9 @@ impl World {
                 }
                 true
             });
+            if pool.is_empty() {
+                break true;
+            }
             if stops(&pool) {
                 break false;
             }
@@ -3755,8 +3937,19 @@ impl World {
                 }
                 let tallies = ENTRY_TALLIES.map(str::to_owned);
                 let mut chosen = BTreeMap::new();
-                for op in &rule.ability.replace_with {
+                for (at, op) in rule.ability.replace_with.iter().enumerate() {
+                    let known = plan.values.len();
                     match op {
+                        // CR 607.2d, 614.12a. The choices that need no reader of their own.
+                        ReplacementOp::Choose { choice, store }
+                            if super::entry_choices::keeps(choice, store) =>
+                        {
+                            let ctx = self.linked_context(controller, object);
+                            let what = (choice.as_ref(), store.as_str());
+                            let kept =
+                                self.kept_choice(c, &ctx, what, base.as_deref(), Some(object))?;
+                            plan.values.extend(kept);
+                        }
                         // CR 614.12a. What is done as the object enters happens before it does.
                         ReplacementOp::Instead { instructions } if rule.self_only() => {
                             if plan.token {
@@ -3778,10 +3971,8 @@ impl World {
                                     || r.of_effect()
                                     || self.zones.object(r.source).is_some()
                             });
-                            let (moved, removed) = self.tallied_since(mark);
-                            let [moved_key, removed_key] = &tallies;
-                            chosen.insert(moved_key, moved);
-                            chosen.insert(removed_key, removed);
+                            let done = self.tallied_since(mark, controller);
+                            chosen.extend(tallies.iter().zip(done));
                         }
                         // CR 614.12a. The form is chosen before the permanent enters.
                         ReplacementOp::EnterAs { forms } => {
@@ -3962,6 +4153,24 @@ impl World {
                             *plan.counts.entry(store.clone()).or_default() += n;
                         }
                         ReplacementOp::ModifyEvent { set } => {
+                            // CR 208.2b, 614.12a. Its size is what the instructions tallied.
+                            for (member, tally) in
+                                ENTRY_SIZES.iter().filter_map(|m| Some((*m, set.get(*m)?)))
+                            {
+                                use crate::layers::CopyException;
+                                let Field::Name(tally) = tally else {
+                                    return Err(unsupported("entry size without a tally"));
+                                };
+                                let n = *chosen
+                                    .get(tally)
+                                    .ok_or_else(|| unsupported("entry size before its tally"))?;
+                                let n = fineprint_dsl::expr::ValueExpressionAST::Literal(n);
+                                plan.form.push(if member == "basePower" {
+                                    CopyException::SetPower(n)
+                                } else {
+                                    CopyException::SetToughness(n)
+                                });
+                            }
                             if set.contains_key("counterKindFrom") {
                                 return Err(unsupported("unbound entry counter choice"));
                             }
@@ -4371,8 +4580,26 @@ impl World {
                             if let Some(why) = entry_type_fault(choice) {
                                 return Err(unsupported(why));
                             }
-                            let types = self.vocabulary.subtypes_of("Creature");
-                            let types = types.map(str::to_owned).collect();
+                            let types: Vec<String> = match &choice.candidates {
+                                // The most prevalent types among the cards of the selector.
+                                Some(fineprint_dsl::choice::ChoiceCandidates::Selector(among)) => {
+                                    let mut ctx = crate::interp::EvalContext::new(controller);
+                                    ctx.source = Some(rule.source);
+                                    let ids = crate::interp::select_objects(self, &ctx, among)
+                                        .map_err(|e| failure(e.to_string()))?
+                                        .items;
+                                    crate::interp::most_common_types(self, &ids)
+                                        .into_iter()
+                                        .collect()
+                                }
+                                _ => {
+                                    let types = self.vocabulary.subtypes_of("Creature");
+                                    types.map(str::to_owned).collect()
+                                }
+                            };
+                            if types.is_empty() && choice.candidates.is_some() {
+                                continue;
+                            }
                             let hidden = choice.hidden == Some(true);
                             let value = creature_type(c, controller, rule.source, types, hidden)?;
                             plan.values.push((
@@ -4460,6 +4687,13 @@ impl World {
                             ));
                         }
                         _ => return Err(unsupported("unsupported entry replacement")),
+                    }
+                    // CR 607.2d. What follows in the same ability can read what was chosen.
+                    if at + 1 < rule.ability.replace_with.len() && plan.values.len() > known {
+                        self.keep(object, &plan.values[known..]);
+                        if let Some(base) = base.as_deref_mut() {
+                            base.keep(object, &plan.values[known..]);
+                        }
                     }
                 }
                 Ok(())
@@ -4553,6 +4787,42 @@ impl World {
         Ok(())
     }
 
+    /// CR 611.2c, 614.12. Makes `id` what the effect that moved it says from its entry on.
+    fn install_entry_changes(
+        &mut self,
+        id: ObjectId,
+        changes: &[(
+            fineprint_dsl::ability::Layer,
+            crate::layers::LayerModification,
+        )],
+    ) -> Result<(), Interrupt> {
+        for (layer, modification) in changes {
+            let controller = self
+                .permanents
+                .get(id)
+                .ok_or_else(|| failure("missing entrant".into()))?
+                .controller();
+            let timestamp = self
+                .game
+                .stamp_resolved_effect()
+                .map_err(|e| failure(e.to_string()))?;
+            let effect = crate::layers::ContinuousEffect {
+                source: Some(id),
+                controller,
+                timestamp,
+                layer: *layer,
+                is_cda: false,
+                origin: crate::layers::EffectOrigin::Resolved,
+                affected: crate::layers::Affected::Objects([id].into()),
+                modification: modification.clone(),
+            };
+            self.game
+                .register_effect(effect, None)
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// Repeats in this planning world the departures of the permanents `held` that have left the
     /// live world, so that no later token of the batch sees or uses them (CR 614.13a).
     fn mirror_departures(&mut self, live: &World, held: &[ObjectId]) -> Result<(), Interrupt> {
@@ -4600,6 +4870,7 @@ impl World {
         }
         let mut shared = before.rules_for(EventKind::Enters);
         shared.retain(|r| !r.self_only());
+        let given = before.gives_entry_rules();
         let mut order = self.game.turn_order().to_vec();
         if let Some(i) = order
             .iter()
@@ -4620,6 +4891,7 @@ impl World {
             rules.extend(shared.iter().cloned());
             if !enter.is_plain()
                 || !rules.is_empty()
+                || given
                 || before.may_gain_entry_keyword(self.face(id), &Entry::default())
             {
                 let mut entry = Planning::new(id, controller, rules, true);
@@ -4838,6 +5110,7 @@ impl World {
             }
         }
         self.install_entry_form(id, &plan.form)?;
+        self.install_entry_changes(id, &plan.becomes)?;
         // CR 614.12, 732.1. Commit the designation only if the
         // permanent entered. Simultaneous entries cannot restart day.
         if plan.begin_day {
@@ -4852,13 +5125,7 @@ impl World {
         if plan.prepared {
             self.prepare_permanent(id, false)?;
         }
-        for (key, value, secret) in plan.values {
-            let memory = self.memories.get_mut_or_default(id);
-            match secret {
-                Some(p) => memory.set_private_choice(&key, value, [p].into()),
-                None => memory.set_choice(&key, value),
-            }
-        }
+        self.keep(id, &plan.values);
         for (key, n) in plan.counts {
             // CR 702.136a. Each instance that declined a counter grants haste.
             if n == 0 && key.starts_with("riot.counter.") {

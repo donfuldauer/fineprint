@@ -575,7 +575,11 @@ fn fight<H: EffectHost>(
         }
     }
     emit_events(host, choices, events)?;
-    Ok(())
+    let mut fighters = vec![(controller(&va), Some(a))];
+    if a != b {
+        fighters.push((controller(&vb), Some(b)));
+    }
+    host.note_deeds(fineprint_dsl::ability::EventKind::Fought, &fighters)
 }
 
 /// BITE (the CR has no rule for it; modelled as one-sided damage, CR 120.2b, CR 608.2h,

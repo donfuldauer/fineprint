@@ -128,6 +128,7 @@ fn counted_x(node: &CostAST) -> bool {
                 | CostAST::Discard { count: V::X, .. }
                 | CostAST::RevealMany { count: V::X, .. }
                 | CostAST::TapObjects { count: V::X, .. }
+                | CostAST::UntapObjects { count: V::X, .. }
                 | CostAST::ExileFromZone {
                     count: Some(V::X),
                     ..
@@ -183,6 +184,7 @@ fn lock_amounts(nodes: &mut [CostAST], x: Option<u64>) -> Option<()> {
             | CostAST::Discard { count, .. }
             | CostAST::RevealMany { count, .. }
             | CostAST::TapObjects { count, .. }
+            | CostAST::UntapObjects { count, .. }
             | CostAST::ExileFromZone {
                 count: Some(count), ..
             } => count,
@@ -657,9 +659,9 @@ impl World {
             CostAST::Discard { .. } | CostAST::RevealMany { .. } => {
                 self.zones.contents(ZoneId::Hand(p)).len() as u64
             }
-            CostAST::TapObjects { .. } | CostAST::Sacrifice { .. } => {
-                self.permanents.ids().len() as u64
-            }
+            CostAST::TapObjects { .. }
+            | CostAST::UntapObjects { .. }
+            | CostAST::Sacrifice { .. } => self.permanents.ids().len() as u64,
             CostAST::ExileFromZone {
                 zone: fineprint_dsl::expr::Zone::Graveyard,
                 ..

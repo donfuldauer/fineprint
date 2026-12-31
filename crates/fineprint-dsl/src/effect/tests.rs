@@ -755,6 +755,7 @@ fn req_dsl_010_typed_fields() {
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: self_sel(),
             to_zone: Zone::Library,
             position: Some(Position::Top),
@@ -1337,6 +1338,7 @@ fn req_dsl_010_choose_mode_rules() {
         effect: vec![Instruction::Venture],
     });
     let mk = |min, max, ids: &[&str]| Instruction::ChooseMode {
+        hidden: None,
         chooser: ctrl(),
         min,
         max,
@@ -1362,6 +1364,7 @@ fn req_dsl_010_choose_mode_rules() {
 fn req_dsl_010_choose_mode_many_ids_and_duplicates() {
     let ids: Vec<String> = (0..200).map(|n| format!("m{n}")).collect();
     let mk = |ids: &[String]| Instruction::ChooseMode {
+        hidden: None,
         chooser: ctrl(),
         min: 0,
         max: 1,
@@ -1509,6 +1512,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             mandatory: None,
             first_payer: None,
             cost_x: None,
+            cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
             if_paid: None,
@@ -1520,6 +1524,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             mandatory: None,
             first_payer: None,
             cost_x: None,
+            cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
             if_paid: None,
@@ -1553,11 +1558,13 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             otherwise: Some(vec![]),
         },
         Instruction::ForEach {
+            include_gone: false,
             iterator: EventSubject::Players(PlayerGroup::AllPlayers),
             bind: None,
             body: vec![],
         },
         Instruction::ForEach {
+            include_gone: false,
             iterator: EventSubject::Players(PlayerGroup::AllPlayers),
             bind: Some("x".to_owned()),
             body: body.clone(),
@@ -1575,6 +1582,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             effect: vec![],
         },
         Instruction::CreateDelayedTrigger {
+            terms: None,
             targets: None,
             trigger: Trigger::State(PredicateAST::IsLand),
             effect: vec![],
@@ -1584,6 +1592,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             duration: None,
         },
         Instruction::CreateDelayedTrigger {
+            terms: None,
             targets: None,
             trigger: Trigger::State(PredicateAST::IsLand),
             effect: body.clone(),
@@ -1593,6 +1602,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             duration: None,
         },
         Instruction::CreateDelayedTrigger {
+            terms: None,
             targets: None,
             trigger: Trigger::State(PredicateAST::IsLand),
             effect: body.clone(),
@@ -1636,6 +1646,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
         Instruction::PlayPermissionGrant {
             until_next_grant: None,
             enters_tapped: None,
+            only_if: None,
             limit: None,
             exile_on_graveyard: None,
             objects: self_sel(),
@@ -2705,9 +2716,9 @@ fn req_dsl_010_follow_move_is_a_nonempty_sequence() {
     departure["previousBind"] = json!("$original");
     let _: Instruction = accept(&departure.to_string());
     for action in [
-        json!({"op":"DRAW","player":plr(),"count":val()}),
+        json!({"op":"GAIN_LIFE","player":plr(),"amount":val()}),
         json!({"op":"MOVE","objects":obj(),"toZone":"EXILE","faceDown":true}),
-        json!({"op":"MAY","player":plr(),"body":[{"op":"DRAW","player":plr(),"count":val()}]}),
+        json!({"op":"MAY","player":plr(),"body":[{"op":"GAIN_LIFE","player":plr(),"amount":val()}]}),
         json!({"op":"MAY","player":plr(),"body":[
             {"op":"MOVE","objects":obj(),"toZone":"HAND"},{"op":"DRAW","player":plr(),"count":val()}
         ]}),

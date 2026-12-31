@@ -837,6 +837,11 @@ impl Play {
                 if g.enters_tapped {
                     out.extend_from_slice(b"enters-tapped");
                 }
+                if let Some(condition) = &g.only_if {
+                    out.extend_from_slice(b"only-if");
+                    let text = serde_json::to_string(condition).unwrap_or_default();
+                    text.encode_canonical(out);
+                }
                 encode_expiry(expiry, out);
             }
         }
@@ -1236,7 +1241,7 @@ impl World {
                     {
                         self.zones.object(id).is_some_and(|record| {
                             let zone = super::environment::zone(record.zone.kind());
-                            matches!(zone, Zone::Hand | Zone::Graveyard)
+                            matches!(zone, Zone::Hand | Zone::Graveyard | Zone::Exile)
                                 && sel.zones.as_deref() == Some(&[zone])
                         })
                     }
@@ -1412,6 +1417,7 @@ impl World {
         };
         let [
             Instruction::ChooseMode {
+                hidden: None,
                 chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
                 min: 1,
                 max: 1,
@@ -1995,6 +2001,7 @@ impl World {
         };
         if let [
             Instruction::ChooseMode {
+                hidden: None,
                 chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
                 min: 1,
                 max: 1,
@@ -2698,30 +2705,34 @@ impl World {
                 continue;
             }
             for &p in &players {
-                let shown = [RuleKind::CastPermission, RuleKind::PlayPermission]
-                    .into_iter()
-                    .flat_map(|kind| self.play.rules.applying(kind, p))
-                    .filter(|e| {
-                        e.modification
-                            .params
-                            .get("faceDown")
-                            .is_some_and(|v| *v == true)
-                    })
-                    .any(|e| {
-                        let mut ctx = Self::rule_context(e);
-                        self.install_links(&mut ctx);
-                        e.modification
-                            .params
-                            .get("objects")
-                            .and_then(|raw| serde_json::from_value(raw.clone()).ok())
-                            .is_some_and(|r: fineprint_dsl::expr::ReferenceAST| {
-                                crate::interp::resolve_reference(self, &ctx, &r).is_ok_and(
-                                    |found| {
-                                        found.items.contains(&crate::interp::Referent::Object(id))
-                                    },
-                                )
+                let shown = [
+                    RuleKind::CastPermission,
+                    RuleKind::PlayPermission,
+                    RuleKind::ZoneRule,
+                ]
+                .into_iter()
+                .flat_map(|kind| self.play.rules.applying(kind, p))
+                .filter(|e| {
+                    looks_at_exiled(&e.modification)
+                        || e.modification.kind != RuleKind::ZoneRule
+                            && e.modification
+                                .params
+                                .get("faceDown")
+                                .is_some_and(|v| *v == true)
+                })
+                .any(|e| {
+                    let mut ctx = Self::rule_context(e);
+                    self.install_links(&mut ctx);
+                    e.modification
+                        .params
+                        .get("objects")
+                        .and_then(|raw| serde_json::from_value(raw.clone()).ok())
+                        .is_some_and(|r: fineprint_dsl::expr::ReferenceAST| {
+                            crate::interp::resolve_reference(self, &ctx, &r).is_ok_and(|found| {
+                                found.items.contains(&crate::interp::Referent::Object(id))
                             })
-                    });
+                        })
+                });
                 if shown && self.play.knowledge.can_identify(&self.zones, p, id) != Ok(true) {
                     looks.push((p, id));
                 }
@@ -2734,7 +2745,9 @@ impl World {
                 .map_err(|e| failure(format!("exiled card: {e:?}")))?;
         }
         // CR 611.3a. A permanent can have the activated abilities of a revealed top card.
-        if tops(self) != before && self.uses_text(&["GAIN_ACTIVATIONS"]) {
+        if tops(self) != before
+            && self.uses_text(&["GAIN_ACTIVATIONS", crate::layers::statics::REVEALED_TOP])
+        {
             self.refresh_counts()?;
         }
         Ok(())
@@ -3176,6 +3189,11 @@ impl World {
                 || limited
                     .as_ref()
                     .is_some_and(|((source, key), _)| self.tapped_by_rule(*source, key)));
+        let counters = if during_resolution {
+            vec![]
+        } else {
+            self.permission_counters(req, limited.as_ref().map(|(key, _)| key))
+        };
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
@@ -3445,6 +3463,7 @@ impl World {
             if tapped {
                 self.play.stack_enters_tapped.insert(stack_object);
             }
+            self.enter_with(stack_object, req.caster, counters)?;
             // CR 601.2i. Keep mana abilities live throughout payment.
             if matches!(req.kind, CastKind::Spell { .. }) {
                 self.expire_cast_grants(req.object)?;
@@ -3507,8 +3526,13 @@ pub(super) fn free_exile_fault(rule: &fineprint_dsl::ability::RuleModification) 
         && !rule.params.contains_key("onlyMode")
         && rule.cost.is_none()
         && has("action", crate::actions::ACTION_CAST);
+    // The same cards for what they cost: each source allows one of them each turn.
+    let paid = has("zone", "EXILE")
+        && !rule.params.contains_key("onlyMode")
+        && rule.cost.is_none()
+        && has("action", crate::actions::ACTION_CAST);
     let read = limit == "EACH"
-        && (library || has("zone", "EXILE") && has("onlyMode", "WITHOUT_PAYING"))
+        && (library || paid || has("zone", "EXILE") && has("onlyMode", "WITHOUT_PAYING"))
         && rule.params.contains_key("objects")
         && !rule.params.contains_key("onceOnYourTurn");
     (!read).then(|| {
@@ -3538,6 +3562,38 @@ pub(super) fn use_limit_fault(
     (!read).then(|| {
         "CAST_PERMISSION: limit is 1, in a resolved effect with a zone and objects".to_owned()
     })
+}
+
+/// CR 406.3. Whether `rule` lets a player look at cards in exile, as `ZONE_RULE` with the action
+/// `LOOK_AT_EXILED` does without a permission to play them.
+fn looks_at_exiled(rule: &fineprint_dsl::ability::RuleModification) -> bool {
+    rule.kind == RuleKind::ZoneRule
+        && rule
+            .params
+            .get("action")
+            .is_some_and(|v| v == "LOOK_AT_EXILED")
+}
+
+/// REQ-ING-008. What keeps a `LOOK_AT_EXILED` rule from being read: it has players and a LINKED
+/// reference, and nothing else.
+pub(super) fn exile_look_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    if !looks_at_exiled(rule) {
+        return None;
+    }
+    // A filter with this reference isn't read.
+    let linked = rule
+        .params
+        .get("objects")
+        .and_then(|o| serde_json::from_value(o.clone()).ok())
+        .is_some_and(|r| matches!(r, fineprint_dsl::expr::ReferenceAST::Linked { .. }));
+    let read = linked
+        && rule.params.contains_key("players")
+        && rule.cost.is_none()
+        && rule
+            .params
+            .keys()
+            .all(|k| matches!(k.as_str(), "action" | "objects" | "players"));
+    (!read).then(|| "LOOK_AT_EXILED needs players and a LINKED reference".to_owned())
 }
 
 /// REQ-ING-008. What keeps `faceDown` of a permission from being read.
@@ -3731,7 +3787,12 @@ impl World {
     }
 
     /// Whether `p` may play the land `object`, or cast it as `cast` says.
-    fn play_allowed(&self, p: PlayerId, object: ObjectId, cast: Option<&CastRequest>) -> bool {
+    pub(super) fn play_allowed(
+        &self,
+        p: PlayerId,
+        object: ObjectId,
+        cast: Option<&CastRequest>,
+    ) -> bool {
         match cast.map(|req| &req.kind) {
             Some(CastKind::Spell {
                 face_index,
@@ -4051,6 +4112,17 @@ impl World {
                 }
             }
         }
+        if best != Some(SpendAs::AnyType)
+            && let Some(spending) = self.permission_spending(req)
+        {
+            best = Some(best.unwrap_or(spending)).map(|b| {
+                if spending == SpendAs::AnyType {
+                    spending
+                } else {
+                    b
+                }
+            });
+        }
         best
     }
 
@@ -4077,6 +4149,16 @@ impl World {
                 != Ok(true)
         {
             return false;
+        }
+        // CR 601.3. A permission with a condition holds whenever the condition does.
+        if let Some(condition) = &grant.only_if {
+            let mut ctx = crate::interp::EvalContext::new(grant.who);
+            ctx.source = grant.source;
+            if !crate::interp::eval_predicate_player(self, &ctx, condition, grant.who)
+                .unwrap_or(false)
+            {
+                return false;
+            }
         }
         let mode = Self::grant_terms(grant).0;
         if land
@@ -4983,6 +5065,12 @@ impl World {
             .object(id)
             .ok_or_else(|| failure("missing special action object".into()))?
             .card;
+        // CR 702.143a. The foretell cost of a given ability is paid once the card is in exile.
+        let given = if action_kind == "FORETELL" {
+            self.granted_keywords(id, &["FORETELL"])
+        } else {
+            vec![]
+        };
         crate::effects::EffectHost::emit(
             self,
             choices,
@@ -5009,8 +5097,9 @@ impl World {
                 kind: "time".into(),
                 amount,
             })?;
-            return Ok(());
+            return self.special_action_taken(p, id, new, action_kind);
         }
+        self.keep_granted_abilities(new, p, given)?;
         if action_kind == "FORETELL" {
             self.play
                 .knowledge
@@ -5018,12 +5107,16 @@ impl World {
                 .map_err(|e| failure(format!("{e:?}")))?;
         }
         if action_kind == "PLOT" {
-            return self.plotted(p, new);
+            self.plotted(p, new)?;
+            return self.special_action_taken(p, id, new, action_kind);
         }
         self.play.exiled.insert(
             new,
             (p, self.game.turn().turn_number(), action_kind.to_owned()),
         );
+        if action_kind == "FORETELL" {
+            return self.special_action_taken(p, id, new, action_kind);
+        }
         Ok(())
     }
     /// CR 702.170, 702.170d. The exiled card `id` becomes plotted: on a later turn `p` can cast it
