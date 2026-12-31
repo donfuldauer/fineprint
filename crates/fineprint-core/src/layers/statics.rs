@@ -1844,6 +1844,21 @@ trait Known {
         Ok(Vec::new())
     }
 
+    /// The objects that a `GAIN_KEYWORDS` reads, with their abilities.
+    fn keyword_donors(&self, _from: &Donors) -> Result<Vec<(ObjectId, Vec<AbilityAST>)>, String> {
+        Ok(Vec::new())
+    }
+
+    /// The last card of this type that the source exiled by `link` and that is still there.
+    fn last_linked(&self, _link: &str, _ty: &str) -> Option<ObjectView> {
+        None
+    }
+
+    /// The top card of the controller's library, if everybody sees it.
+    fn shown_top(&self) -> Option<crate::objects::Characteristics> {
+        None
+    }
+
     fn attached_members(&self, _filter: &ObjectSelectorAST) -> Result<BTreeSet<ObjectId>, String> {
         Ok(BTreeSet::new())
     }
@@ -1884,6 +1899,14 @@ trait Known {
         selector: &ObjectSelectorAST,
         zone: Zone,
     ) -> Result<ObjectSelectorAST, String>;
+}
+
+/// Whose keyword abilities a `GAIN_KEYWORDS` copies.
+enum Donors {
+    /// The cards that the source exiled by this link, or that were used to craft it.
+    Linked(String),
+    /// Permanents.
+    Among(ObjectSelectorAST),
 }
 
 /// Play: the values come from the board and from the text of the source.
@@ -1947,8 +1970,9 @@ fn is_chosen_object(sel: &ObjectSelectorAST) -> bool {
 }
 
 /// CR 612.1, 613.1c. The characteristics `of` the object `id` with the words that resolved
-/// effects have changed in its text, or `None` if there is no such effect.
-fn reworded(
+/// effects have changed in its text and the text box that one gave it, or `None` if there is no
+/// such effect.
+pub(crate) fn reworded(
     game: &GameState,
     id: ObjectId,
     of: &crate::objects::Characteristics,
@@ -1957,11 +1981,11 @@ fn reworded(
         .effects()
         .iter()
         .filter_map(|(_, e)| match (&e.modification, &e.affected) {
-            (LayerModification::RewriteText { category, from, to }, Affected::Objects(ids))
-                if ids.contains(&id) =>
-            {
-                Some((e.timestamp, (*category, from.as_str(), to.as_str())))
-            }
+            (
+                change @ (LayerModification::RewriteText { .. }
+                | LayerModification::SetTextBox { .. }),
+                Affected::Objects(ids),
+            ) if ids.contains(&id) => Some((e.timestamp, change)),
             _ => None,
         })
         .collect();
@@ -1970,9 +1994,27 @@ fn reworded(
     }
     changes.sort_by_key(|(timestamp, _)| *timestamp);
     let mut new = of.clone();
-    for (_, words) in changes {
-        for ability in &mut new.abilities {
-            super::text::reword_ability(ability, words);
+    for (_, change) in changes {
+        match change {
+            LayerModification::RewriteText { category, from, to } => {
+                for ability in &mut new.abilities {
+                    let words = (*category, from.as_str(), to.as_str());
+                    super::text::reword_ability(ability, words);
+                }
+                if let Ok(text) =
+                    super::text::rewrite_text_words(&new.rules_text, *category, from, to)
+                {
+                    new.rules_text = text;
+                }
+            }
+            LayerModification::SetTextBox {
+                rules_text,
+                abilities,
+            } => {
+                new.rules_text = rules_text.clone();
+                new.abilities.clone_from(abilities);
+            }
+            _ => {}
         }
     }
     Some(new)
@@ -2117,6 +2159,59 @@ impl Known for Live<'_> {
             collect_activations(id, &own, &mut out);
         }
         Ok(out)
+    }
+
+    fn keyword_donors(&self, from: &Donors) -> Result<Vec<(ObjectId, Vec<AbilityAST>)>, String> {
+        let mut out = Vec::new();
+        match from {
+            // CR 406.3, 607.2a. `linked_exiles` leaves out what is face down.
+            Donors::Linked(link) => {
+                let (Some(host), Some(source)) = (self.board.starting, self.ctx.source) else {
+                    return Ok(out);
+                };
+                for id in host.linked_exiles(source, link) {
+                    if let Some(base) = self.board.world.base(id) {
+                        out.push((id, base.characteristics.abilities));
+                    }
+                }
+            }
+            Donors::Among(filter) => {
+                let Some(values) = self.values else {
+                    return Ok(out);
+                };
+                let env = StaticEnv {
+                    board: self.board,
+                    values: Some(values),
+                };
+                let filter = resolve_selector_words(filter, self.text)
+                    .map_err(|e| unsupported(format!("STATIC keywords: {e}")))?;
+                let ids = crate::interp::select_objects(&env, self.ctx, &filter)
+                    .map_err(|e| unsupported(format!("STATIC keywords: {e}")))?;
+                for id in ids.items {
+                    if let Some(value) = values.get(&id) {
+                        out.push((id, value.characteristics.abilities.clone()));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn last_linked(&self, link: &str, ty: &str) -> Option<ObjectView> {
+        let env = StaticEnv {
+            board: self.board,
+            values: self.values,
+        };
+        // CR 400.7. A card that is exiled later is a newer object.
+        let ids = self.board.starting?.linked_exiles(self.ctx.source?, link);
+        let views = ids.into_iter().rev().filter_map(|id| env.object(id));
+        let mut views = views.filter(|v| v.characteristics.card_types.contains(ty));
+        views.next()
+    }
+
+    fn shown_top(&self) -> Option<crate::objects::Characteristics> {
+        let top = self.board.starting?.revealed_top(self.ctx.controller)?;
+        Some(self.board.world.base(top)?.characteristics)
     }
 
     fn attached_members(&self, filter: &ObjectSelectorAST) -> Result<BTreeSet<ObjectId>, String> {
@@ -2358,6 +2453,17 @@ fn compile_parts(
         }
         return Ok(given);
     }
+    if m.op == GAIN_KEYWORDS {
+        return gained_keywords(known, part);
+    }
+    if matches!(m.op.as_str(), LINKED_SIZE | LINKED_TYPES) {
+        return like_linked_card(known, part);
+    }
+    if m.op == BECOME_COPY || m.op == HAS_FULL_TEXT {
+        // Play installs these before everything else (`install_copies`).
+        CopyOf::read(part)?;
+        return Ok(Vec::new());
+    }
     if m.op == SET_CONTROLLER {
         let invalid = || unsupported("STATIC SET_CONTROLLER needs a DESIGNATED_PLAYER");
         let player: PlayerSelectorAST =
@@ -2390,6 +2496,390 @@ fn compile_parts(
             .collect::<Result<_, _>>()
             .map_err(|why| format!("ADD_ABILITIES: {why}")),
     }
+}
+
+/// The operation of layer 6 that copies keyword abilities, their parameters included.
+const GAIN_KEYWORDS: &str = "GAIN_KEYWORDS";
+/// The operation of layer 7b that sets the size to that of the last card exiled by a link.
+const LINKED_SIZE: &str = "SET_SIZE_OF_LINKED";
+/// The operation of layer 4 that sets the creature types to those of the last card exiled by a link.
+const LINKED_TYPES: &str = "SET_CREATURE_TYPES_OF_LINKED";
+/// The operation of layer 1a that makes a permanent a copy of the chosen object.
+const BECOME_COPY: &str = "BECOME_COPY";
+/// The operation of layer 3 that gives the source the full text of the top card of a graveyard.
+const HAS_FULL_TEXT: &str = "HAS_FULL_TEXT";
+
+/// Whether the operation stands for as many changes as the board has objects for it, also none.
+fn reads_other_cards(op: &str) -> bool {
+    matches!(
+        op,
+        GAIN_KEYWORDS | LINKED_SIZE | LINKED_TYPES | BECOME_COPY | HAS_FULL_TEXT
+    )
+}
+
+/// CR 113.10, 613.1f, 702.11, 702.16. Every keyword ability of the donors that is one of the listed
+/// keywords, once. Hexproof and protection keep the qualities that they are from.
+fn gained_keywords(
+    known: &impl Known,
+    part: &CharacteristicEffect,
+) -> Result<Vec<LayerModification>, String> {
+    let m = &part.modification;
+    let invalid = || unsupported("STATIC GAIN_KEYWORDS");
+    let from = match (m.params.get("linkId"), m.params.get("cards")) {
+        (Some(link), None) => Donors::Linked(
+            link.as_str()
+                .filter(|l| !l.trim().is_empty())
+                .ok_or_else(invalid)?
+                .to_owned(),
+        ),
+        (None, Some(cards)) => {
+            let cards = serde_json::from_value(cards.clone()).map_err(|_| invalid())?;
+            if !matches!(&cards, ObjectSelectorAST::Filter(f)
+                if f.zones.as_deref() == Some(&[Zone::Battlefield]))
+                || !gate_selector(&cards)
+            {
+                return Err(invalid());
+            }
+            Donors::Among(cards)
+        }
+        _ => return Err(invalid()),
+    };
+    let names = words(m, "keywords")?.ok_or_else(invalid)?;
+    let vocab = fineprint_dsl::vocab::RulesVocabulary::bundled().map_err(|_| invalid())?;
+    let known_name = |name: &String| vocab.keyword_abilities.iter().any(|k| k.id == *name);
+    let colors_only = m.params.get("onlyFromColors");
+    if names.is_empty()
+        || !names.iter().all(known_name)
+        || colors_only.is_some_and(|v| v != true)
+        || m.params.len() != 2 + usize::from(colors_only.is_some())
+        || m.power.is_some()
+        || m.toughness.is_some()
+        || part.layer != Layer::L6
+        || part.is_cda == Some(true)
+    {
+        return Err(invalid());
+    }
+    let of_color = |quality: &serde_json::Value| {
+        quality.get("pred").is_some_and(|p| p == "HAS_COLOR")
+            || quality
+                .get("predicate")
+                .and_then(|p| p.get("pred"))
+                .is_some_and(|p| p == "HAS_COLOR")
+    };
+    let (mut seen, mut out) = (Vec::new(), Vec::new());
+    for (id, abilities) in known.keyword_donors(&from)? {
+        for ability in abilities {
+            let AbilityAST::Keyword(mut k) = ability else {
+                continue;
+            };
+            if !names.contains(&k.keyword) || k.base.ability_id.starts_with("acquired.") {
+                continue;
+            }
+            if colors_only.is_some() && k.keyword == "PROTECTION" {
+                let from = k.params.as_ref().and_then(|p| p.get("from"));
+                let from = from.and_then(|v| v.as_array());
+                if !from.is_some_and(|list| !list.is_empty() && list.iter().all(of_color)) {
+                    continue;
+                }
+            }
+            let same = (k.keyword.clone(), k.params.clone());
+            if seen.contains(&same) {
+                continue;
+            }
+            seen.push(same);
+            k.base.ability_id = format!("acquired.{}.{}", id.get(), k.base.ability_id);
+            out.push(LayerModification::AddAbility(AbilityAST::Keyword(k)));
+        }
+    }
+    Ok(out)
+}
+
+/// CR 607.2a, 613.1d, 613.4b. The size or the creature types of the last card that the source
+/// exiled by a link. Without such a card nothing changes.
+fn like_linked_card(
+    known: &impl Known,
+    part: &CharacteristicEffect,
+) -> Result<Vec<LayerModification>, String> {
+    let m = &part.modification;
+    let invalid = || unsupported(format!("STATIC {}", m.op));
+    let word = |key: &str| m.params.get(key).and_then(|v| v.as_str());
+    let link = word("linkId")
+        .filter(|l| l.starts_with("action.linked.exiled."))
+        .ok_or_else(invalid)?;
+    let vocab = fineprint_dsl::vocab::RulesVocabulary::bundled().map_err(|_| invalid())?;
+    let ty = word("cardType")
+        .filter(|ty| vocab.card_types.iter().any(|t| t == ty))
+        .ok_or_else(invalid)?;
+    let types = m.op == LINKED_TYPES;
+    let keep = words(m, "keep")?;
+    if m.params.len() != 2 + usize::from(keep.is_some())
+        || keep.is_some() && !types
+        || keep
+            .iter()
+            .flatten()
+            .any(|name| !vocab.is_subtype_of("Creature", name))
+        || m.power.is_some()
+        || m.toughness.is_some()
+        || part.layer != (if types { Layer::L4 } else { Layer::L7b })
+        || part.is_cda == Some(true)
+    {
+        return Err(invalid());
+    }
+    let Some(card) = known.last_linked(link, ty) else {
+        return Ok(Vec::new());
+    };
+    if !types {
+        return Ok(vec![LayerModification::SetPt {
+            power: Some(card.power.unwrap_or(0)),
+            toughness: Some(card.toughness.unwrap_or(0)),
+        }]);
+    }
+    let subtypes: BTreeSet<String> = card
+        .characteristics
+        .subtypes
+        .into_iter()
+        .filter(|name| vocab.is_subtype_of("Creature", name))
+        .chain(keep.into_iter().flatten())
+        .collect();
+    let gone = vocab
+        .subtypes_of("Creature")
+        .filter(|name| !subtypes.contains(*name))
+        .map(str::to_owned)
+        .collect();
+    Ok(vec![
+        LayerModification::RemoveSubtypes(gone),
+        LayerModification::AddTypes {
+            supertypes: BTreeSet::new(),
+            card_types: BTreeSet::new(),
+            subtypes,
+        },
+    ])
+}
+
+/// What a `BECOME_COPY` or a `HAS_FULL_TEXT` says.
+struct CopyOf {
+    /// The changed permanent: the source, or what it is attached to.
+    affected: ReferenceAST,
+    /// `HAS_FULL_TEXT`: the abilities that the source has beside those of the card, and the card
+    /// type that the card must have. `None` for a copy.
+    text: Option<(Vec<AbilityAST>, String)>,
+}
+
+impl CopyOf {
+    fn read(part: &CharacteristicEffect) -> Result<Self, String> {
+        let m = &part.modification;
+        let invalid = || unsupported(format!("STATIC {}", m.op));
+        let DslAffected::Selector(ObjectSelectorAST::Ref(affected)) = &part.affected else {
+            return Err(invalid());
+        };
+        if m.power.is_some() || m.toughness.is_some() || part.is_cda == Some(true) {
+            return Err(invalid());
+        }
+        let text = if m.op == BECOME_COPY {
+            let of = m.params.get("of").ok_or_else(invalid)?;
+            let of: ObjectSelectorAST =
+                serde_json::from_value(of.clone()).map_err(|_| invalid())?;
+            if !is_chosen_object(&of)
+                || m.params.len() != 1
+                || part.layer != Layer::L1a
+                || !matches!(
+                    affected,
+                    ReferenceAST::SelfRef | ReferenceAST::Enchanted | ReferenceAST::Equipped
+                )
+            {
+                return Err(invalid());
+            }
+            None
+        } else {
+            let vocab = fineprint_dsl::vocab::RulesVocabulary::bundled().map_err(|_| invalid())?;
+            let ty = m.params.get("cardType").and_then(|v| v.as_str());
+            let ty = ty
+                .filter(|ty| vocab.card_types.iter().any(|t| t == ty))
+                .ok_or_else(invalid)?;
+            let also: Vec<AbilityAST> = match m.params.get("abilities") {
+                Some(list) => serde_json::from_value(list.clone()).map_err(|_| invalid())?,
+                None => vec![],
+            };
+            // An ability of the added text that is static would need an install of its own.
+            if m.params.get("of").is_none_or(|v| v != "GRAVEYARD_TOP")
+                || m.params.len() != 2 + usize::from(m.params.contains_key("abilities"))
+                || also.iter().any(|a| static_of(a).is_some())
+                || part.layer != Layer::L3
+                || *affected != ReferenceAST::SelfRef
+            {
+                return Err(invalid());
+            }
+            Some((also, ty.to_owned()))
+        };
+        Ok(CopyOf {
+            affected: affected.clone(),
+            text,
+        })
+    }
+
+    /// The only effect of `a`, if it is one of these.
+    fn of(a: &StaticAbilityAST) -> Option<&CharacteristicEffect> {
+        match a.effects.as_slice() {
+            [StaticEffect::Char(c)]
+                if matches!(c.modification.op.as_str(), BECOME_COPY | HAS_FULL_TEXT) =>
+            {
+                Some(c)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// CR 611.3a, 613.2a, 707.2. Installs the static copies and full texts, which decide what the other
+/// static abilities of the board are. The abilities are read from the copiable values without them.
+fn install_copies(
+    board: &Board<'_>,
+    game: &mut GameState,
+    skipped: &mut Skipped,
+) -> Result<(), String> {
+    let mut plans = Vec::new();
+    {
+        let before = &*game;
+        let env = GameEnvironment::new(before, board.world);
+        for source in board.permanents.ids() {
+            let Some(permanent) = board.permanents.get(source) else {
+                continue;
+            };
+            if permanent.status().phased_out || permanent.status().face_down {
+                continue;
+            }
+            let Some(base) = board.world.base(source) else {
+                continue;
+            };
+            let chars = if layer_one_changes(before) {
+                match super::copiable_values(before.effects(), &env, source) {
+                    Ok(values) => values.characteristics,
+                    Err(_) => continue,
+                }
+            } else {
+                base.characteristics
+            };
+            for ability in &chars.abilities {
+                let Some(a) = static_of(ability) else {
+                    continue;
+                };
+                let Some(part) = CopyOf::of(&a) else {
+                    continue;
+                };
+                let plan = match CopyOf::read(part) {
+                    Ok(plan) if a.base.condition.is_none() && a.base.functions_in.is_none() => plan,
+                    Ok(_) => {
+                        let why = unsupported("STATIC copy with a condition or a zone");
+                        skipped.insert((source, a.base.ability_id.clone()), why);
+                        continue;
+                    }
+                    Err(why) => {
+                        skipped.insert((source, a.base.ability_id.clone()), why);
+                        continue;
+                    }
+                };
+                plans.push((
+                    source,
+                    permanent.controller(),
+                    ability.clone(),
+                    plan,
+                    part.layer,
+                ));
+            }
+        }
+    }
+    for (source, controller, ability, plan, layer) in plans {
+        let changed = match plan.affected {
+            ReferenceAST::SelfRef => Some(source),
+            _ => match board.permanents.attached_to(source) {
+                Some(crate::permanent::AttachTarget::Permanent(host)) => Some(host),
+                _ => None,
+            },
+        };
+        let Some(changed) = changed else {
+            continue;
+        };
+        let affected = Affected::Objects([changed].into());
+        let of = match &plan.text {
+            None => match board
+                .memories
+                .and_then(|m| m.get(source)?.choice("chosenObject"))
+            {
+                Some(crate::memory::ChoiceValue::Object(id)) => Some(*id),
+                _ => None,
+            },
+            // CR 404.2. The top card of the graveyard comes first.
+            Some(_) => board
+                .zones
+                .contents(crate::zones::ZoneId::Graveyard(controller))
+                .first()
+                .copied(),
+        };
+        // CR 707.2c. What a permanent is copied as is settled when the copy effect starts.
+        let on_battlefield = of.is_none_or(|id| {
+            board
+                .zones
+                .object(id)
+                .is_none_or(|o| o.zone.kind() == ZoneKind::Battlefield)
+        });
+        let running = (plan.text.is_none() && on_battlefield)
+            .then(|| {
+                board.game.effects().iter().find(|(_, e)| {
+                    e.source == Some(source)
+                        && e.layer == Layer::L1a
+                        && matches!(e.origin, EffectOrigin::Static { .. })
+                        && e.affected == affected
+                })
+            })
+            .flatten()
+            .map(|(_, e)| e.modification.clone());
+        let modification = match (running, of) {
+            (Some(running), _) => running,
+            (None, Some(id)) => {
+                let Some(record) = board.zones.object(id) else {
+                    continue;
+                };
+                // CR 406.3. Nobody can tell what a face-down card is.
+                if record.zone.kind() != ZoneKind::Battlefield && record.face_down {
+                    continue;
+                }
+                let env = GameEnvironment::new(game, board.world);
+                let Ok(values) = super::copiable_values(game.effects(), &env, id) else {
+                    continue;
+                };
+                match &plan.text {
+                    None => super::copy::copy_modification(&values),
+                    Some((also, ty)) => {
+                        let mut full = values.characteristics;
+                        if !full.card_types.contains(ty) {
+                            continue;
+                        }
+                        full.abilities.extend(also.iter().cloned());
+                        LayerModification::SetFullText(Box::new(full))
+                    }
+                }
+            }
+            (None, None) => continue,
+        };
+        let origin = EffectOrigin::Static { granted_at: None };
+        let stamp = game
+            .timestamps()
+            .object_timestamp(source)
+            .ok_or_else(|| unsupported("unstamped STATIC source"))?;
+        let effect = ContinuousEffect {
+            source: Some(source),
+            controller,
+            timestamp: super::static_effect_timestamp(stamp, &origin),
+            layer,
+            is_cda: false,
+            origin,
+            affected,
+            modification,
+        };
+        game.register_effect(effect, Some(GeneratingAbility::new(source, ability)))
+            .map_err(|e| unsupported(format!("STATIC copy: {e}")))?;
+    }
+    Ok(())
 }
 
 /// The operation of layer 2 that gives control to the player with a designation.
@@ -3008,6 +3498,19 @@ fn compile_with(
             Ok(LayerModification::SetPt {
                 power: (m.op == "SET_BASE_POWER").then_some(value),
                 toughness: (m.op == "SET_BASE_TOUGHNESS").then_some(value),
+            })
+        }
+        // CR 613.4c. "Y is X or its toughness minus 1, whichever is smaller."
+        "MODIFY_PT" if only(&["leastToughness"]) && !m.params.is_empty() => {
+            let least = m.params["leastToughness"]
+                .as_i64()
+                .filter(|n| *n > 0)
+                .ok_or_else(invalid)?;
+            let toughness = known.number(m.toughness.as_ref())?.min(0);
+            Ok(LayerModification::ShrinkPt {
+                power: known.number(m.power.as_ref())?,
+                toughness,
+                least,
             })
         }
         "SET_BASE_PT" | "MODIFY_PT" if m.params.is_empty() => {
@@ -3894,6 +4397,14 @@ fn layer_one_changes(game: &GameState) -> bool {
     game.effects()
         .iter()
         .any(|(_, effect)| matches!(effect.layer, Layer::L1a | Layer::L1b))
+        || full_texts(game)
+}
+
+/// Whether some object has the full text of a card (`HAS_FULL_TEXT`).
+fn full_texts(game: &GameState) -> bool {
+    game.effects()
+        .iter()
+        .any(|(_, e)| matches!(e.modification, LayerModification::SetFullText(_)))
 }
 
 // CR 611.3a, 613.1f, 613.7a. A granted ability belongs to its
@@ -4073,7 +4584,7 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<(GameState, Ski
 
 fn has_donor_activations(a: &StaticAbilityAST) -> bool {
     a.effects.iter().any(
-        |p| matches!(p,StaticEffect::Char(c) if matches!(c.modification.op.as_str(),"GAIN_GRAVEYARD_ACTIVATIONS"|"GAIN_LINKED_ACTIVATIONS"|"GAIN_ACTIVATIONS"|SET_CONTROLLER)),
+        |p| matches!(p,StaticEffect::Char(c) if matches!(c.modification.op.as_str(),"GAIN_GRAVEYARD_ACTIVATIONS"|"GAIN_LINKED_ACTIVATIONS"|"GAIN_ACTIVATIONS"|SET_CONTROLLER) || reads_other_cards(&c.modification.op)),
     )
 }
 
@@ -4092,7 +4603,8 @@ fn counts_objects(ability: &AbilityAST) -> bool {
                 | "GAIN_LINKED_ACTIVATIONS"
                 | "GAIN_ACTIVATIONS"
                 | SET_CONTROLLER
-        ) || matches!(&c.affected,DslAffected::Selector(sel) if attachment_filter(sel))
+        ) || reads_other_cards(&c.modification.op)
+            || matches!(&c.affected,DslAffected::Selector(sel) if attachment_filter(sel))
         {
             return true;
         }
@@ -4255,6 +4767,7 @@ fn install(
                 .map_err(|e| unsupported(format!("STATIC graveyard timestamp: {e}")))?;
         }
     }
+    install_copies(board, &mut game, &mut skipped)?;
     // CR 613.2c, 707.2, 707.9a. Copying and face-down status replace
     // the printed characteristics before later static effects are compiled.
     // Compute the whole prefix once, never the later conditional layers.
@@ -4264,7 +4777,11 @@ fn install(
             game.effects(),
             &env,
             super::board::universe_known(&env),
-            &[Layer::L1a, Layer::L1b],
+            if full_texts(&game) {
+                &[Layer::L1a, Layer::L1b, Layer::L2, Layer::L3]
+            } else {
+                &[Layer::L1a, Layer::L1b]
+            },
         )
     });
     // CR 612.1: read later selectors from the text after all layer 3 changes. No
@@ -4371,6 +4888,9 @@ fn install(
                     continue;
                 };
                 let a = a.as_ref();
+                if grant.is_none() && CopyOf::of(a).is_some() {
+                    continue;
+                }
                 let granted_at = grant.map(|(_, at)| at);
                 if let Some((by, _)) = grant {
                     expanded.insert((source, by));
@@ -4779,12 +5299,20 @@ fn group_parts<'a>(
         };
         if matches!(
             c.modification.op.as_str(),
-            "GAIN_GRAVEYARD_ACTIVATIONS" | "GAIN_LINKED_ACTIVATIONS" | "GAIN_ACTIVATIONS"
+            "GAIN_GRAVEYARD_ACTIVATIONS"
+                | "GAIN_LINKED_ACTIVATIONS"
+                | "GAIN_ACTIVATIONS"
+                | GAIN_KEYWORDS
+                | BECOME_COPY
+                | HAS_FULL_TEXT
         ) && (how.text_pass.is_none() || effects.len() != 1)
         {
             return Err(unsupported(
                 "STATIC donor activations must be a single live effect",
             ));
+        }
+        if how.text_pass.is_none() && reads_other_cards(&c.modification.op) {
+            return Err(unsupported("a live operation in a resolving effect"));
         }
         if c.modification.op == SET_CONTROLLER && how.text_pass.is_none() {
             return Err(unsupported("SET_CONTROLLER in a resolving effect"));
@@ -4989,6 +5517,53 @@ fn group_parts<'a>(
                 }
             };
             bound.modification.params = [("name".to_owned(), serde_json::json!(name))].into();
+            current = &bound;
+        } else if m.params.contains_key("sharesColorWithTopCard") {
+            // CR 105.2, 401.5. The objects with a color of the revealed top card of the library,
+            // while it is a card of the stated type.
+            let invalid = || unsupported("STATIC sharesColorWithTopCard");
+            bound = c.clone();
+            let ty = bound.modification.params.remove("sharesColorWithTopCard");
+            let vocab = fineprint_dsl::vocab::RulesVocabulary::bundled().map_err(|_| invalid())?;
+            let ty = ty
+                .as_ref()
+                .and_then(|v| v.as_str())
+                .filter(|ty| vocab.card_types.iter().any(|t| t == ty))
+                .ok_or_else(invalid)?;
+            let Affected::Selector(ObjectSelectorAST::Filter(f)) = &mut affected else {
+                return Err(invalid());
+            };
+            if c.is_cda == Some(true)
+                || how.text_pass.is_none()
+                || !matches!(c.layer, Layer::L6 | Layer::L7b | Layer::L7c)
+            {
+                return Err(invalid());
+            }
+            let mut tests = Vec::new();
+            if let Some(top) = known.shown_top().filter(|top| top.card_types.contains(ty)) {
+                for (bit, name) in [
+                    (ColorBitmask::WHITE, "white"),
+                    (ColorBitmask::BLUE, "blue"),
+                    (ColorBitmask::BLACK, "black"),
+                    (ColorBitmask::RED, "red"),
+                    (ColorBitmask::GREEN, "green"),
+                ] {
+                    if top.colors.bits() & bit.bits() != 0 {
+                        tests.push(PredicateAST::HasColor {
+                            value: fineprint_dsl::expr::WordRef::Name(name.into()),
+                        });
+                    }
+                }
+            }
+            if tests.is_empty() {
+                affected = Affected::Objects(BTreeSet::new());
+            } else {
+                let test = PredicateAST::Or(tests);
+                f.predicate = Some(Box::new(match f.predicate.take() {
+                    Some(base) => PredicateAST::And(vec![*base, test]),
+                    None => test,
+                }));
+            }
             current = &bound;
         } else if m.params.contains_key("ofChoice") || m.params.contains_key("chosenSubtype") {
             use crate::memory::ChoiceValue;
@@ -5330,6 +5905,9 @@ pub(crate) fn check_resolved(effects: &[StaticEffect]) -> Result<(), String> {
 pub(crate) fn check_static(a: &StaticAbilityAST) -> Result<(), String> {
     if let Some(why) = condition_fault(a) {
         return Err(why);
+    }
+    if CopyOf::of(a).is_some() && (a.base.condition.is_some() || a.base.functions_in.is_some()) {
+        return Err(unsupported("STATIC copy with a condition or a zone"));
     }
     let zone = match a.base.functions_in.as_deref() {
         // CR 901.7, 904.8.

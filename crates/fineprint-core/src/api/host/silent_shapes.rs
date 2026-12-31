@@ -137,6 +137,29 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
     if rule.kind == RuleKind::Evasion && param("blockedByAll").is_some_and(|v| v != true) {
         return Some("EVASION: blockedByAll is true".into());
     }
+    if param(super::open_zones::TOP_CARD).is_some()
+        && super::open_zones::top_card_test(rule).is_none()
+    {
+        return Some(
+            "topCard: a test of the card, in a permission or a ZONE_RULE LOOK_AT_TOP for the zone LIBRARY"
+                .into(),
+        );
+    }
+    if param("chosenCardType").is_some() {
+        let sound = rule.kind == RuleKind::UntapRule
+            && super::combat::chosen_card_types(rule).is_some()
+            && param("players").is_some()
+            && rule.cost.is_none()
+            && rule.params.len() == 2;
+        return (!sound).then(|| {
+            "chosenCardType: two or more card types, in an UNTAP_RULE with players only".into()
+        });
+    }
+    if param(super::specials::IGNORE_COST).is_some()
+        && (rule.kind != RuleKind::Prohibition || super::specials::ignore_cost(rule).is_none())
+    {
+        return Some("ignoreCost: costs that a player can pay, in a PROHIBITION".into());
+    }
     if rule.kind == RuleKind::MaxHandSize {
         let sound = ["set", "delta"].iter().all(|key| {
             param(key).is_none_or(|v| {
@@ -173,6 +196,7 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
         && [
             super::rules::DRAW_FROM_BOTTOM,
             super::rules::TAKE_TOKENS,
+            super::rules::EXTRA_VILLAINOUS_CHOICE,
             super::rules::CASCADE_LAND,
         ]
         .contains(&name)

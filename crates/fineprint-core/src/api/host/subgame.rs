@@ -12,6 +12,7 @@ impl World {
         &mut self,
         player: PlayerId,
         c: &mut ChoiceContext<'_>,
+        kept: Option<(ObjectId, &str)>,
     ) -> Result<(), Interrupt> {
         // CR 730.2. Consume the same seed on the initial and resumed executions.
         if !crate::format::subgames::enabled(&self.format) {
@@ -52,6 +53,7 @@ impl World {
             self.play
                 .returned_children
                 .push_back(child.subgame_exclusions());
+            self.play.child_losers.push_back(child.not_winners(None));
         }
         let Some(excluded) = self.play.returned_children.pop_front() else {
             // Session intercepts this internal checkpoint before publishing any
@@ -88,7 +90,32 @@ impl World {
             return Err(unsupported("subgame requires a match session"));
         };
         self.play.resumed = Some(crate::api::domain::Reported::of(self));
+        let losers = self.play.child_losers.pop_front().unwrap_or_default();
+        if let Some((source, store)) = kept {
+            let players = self.zones.players();
+            let memory = self.memories.get_mut_or_default(source);
+            for p in players {
+                memory.set_choice(
+                    &format!("{store}.player.{}", p.get()),
+                    crate::memory::ChoiceValue::Number(losers.contains(&p).into()),
+                );
+            }
+        }
         self.return_library(&excluded)
+    }
+
+    /// CR 104.3, 104.4. The players of this child game who don't win it: everyone in a draw.
+    /// `leaving` ends it by leaving the game now.
+    pub(in crate::api) fn not_winners(
+        &self,
+        leaving: Option<PlayerId>,
+    ) -> std::collections::BTreeSet<PlayerId> {
+        let mut players = self.zones.players();
+        players.retain(|&p| match &self.game_over {
+            Some(over) => !over.winners.contains(&p),
+            None => leaving == Some(p) || self.has_lost(p),
+        });
+        players.into_iter().collect()
     }
 
     // CR 730.5. Exclude only child Command cards that originated in the

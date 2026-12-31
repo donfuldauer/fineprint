@@ -247,6 +247,7 @@ impl World {
             child_seed: _,
             inline_subgames: _,
             returned_children: _,
+            child_losers: _,
             resumed: _,
             reveal_offers: _,
             parent_cards: _,

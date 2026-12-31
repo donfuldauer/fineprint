@@ -421,6 +421,9 @@ impl World {
             | "native.zone.random_pile" => {
                 self.run_shared_native(id, choices, &ctx, call.params)?;
             }
+            id if super::table_natives::TABLE_NATIVES.contains(&id) => {
+                self.run_table_native(id, choices, &ctx, call.params)?;
+            }
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
             "native.choice.store" if call.params.len() == 2 => {
                 self.store_word(choices, &ctx, call.params)?;
@@ -640,8 +643,16 @@ impl World {
             "native.action.roll_to_visit_your_venues" if call.params.is_empty() => {
                 self.visit_roll(controller)?
             }
-            crate::format::subgames::START if call.params.is_empty() => {
-                self.start_subgame(controller, choices)?
+            crate::format::subgames::START => {
+                let store: Option<String> = super::shared_natives::read_opt(&call.params, "store")?;
+                super::shared_natives::only(&call.params, &["store"])?;
+                let sound =
+                    |s: &String| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric());
+                if store.as_ref().is_some_and(|s| !sound(s)) {
+                    return Err(super::shared_natives::invalid());
+                }
+                let kept = ctx.source.zip(store.as_deref());
+                self.start_subgame(controller, choices, kept)?
             }
             // CR 701.69a. This is not regeneration and does not remove the permanent from combat.
             "native.action.heal" | "native.damage.remove_all" if call.params.len() == 1 => {

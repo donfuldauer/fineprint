@@ -513,7 +513,9 @@ impl Reads<'_> {
     /// or toughness that it copies, can read.
     fn layer(&self, m: &LayerModification) -> bool {
         match m {
-            LayerModification::CopyValues(c) | LayerModification::FaceDown(c) => {
+            LayerModification::CopyValues(c)
+            | LayerModification::SetFullText(c)
+            | LayerModification::FaceDown(c) => {
                 self.size(c) || c.abilities.iter().any(|a| self.ability(a))
             }
             LayerModification::CopyValuesWithProvenance {
@@ -542,6 +544,9 @@ impl Reads<'_> {
                 | CopyException::NotCopied(_) => false,
             }),
             LayerModification::AddAbility(a) => self.ability(a),
+            LayerModification::SetTextBox { abilities, .. } => {
+                abilities.iter().any(|a| self.ability(a))
+            }
             LayerModification::SetController(_)
             | LayerModification::SetText(_)
             | LayerModification::ReplaceTextWord { .. }
@@ -559,6 +564,7 @@ impl Reads<'_> {
             | LayerModification::RemoveAbility { .. }
             | LayerModification::SetPt { .. }
             | LayerModification::ModifyPt { .. }
+            | LayerModification::ShrinkPt { .. }
             | LayerModification::PtByObject { .. }
             | LayerModification::GrantScavengeAtManaCost
             | LayerModification::SetName(_)
@@ -571,12 +577,16 @@ impl Reads<'_> {
     fn expiry(&self, hook: &ExpiryHook) -> bool {
         match hook {
             ExpiryHook::WhilePredicateHolds(p) => self.predicate(p),
+            ExpiryHook::EventHappens { event, .. } => {
+                event.subject.as_ref().is_some_and(|s| self.subject(s))
+            }
             ExpiryHook::EndOfTurnCleanup
             | ExpiryHook::EndOfCombatPhase
             | ExpiryHook::BeginningOfStep { .. }
             | ExpiryHook::BeginningOfLaterStep { .. }
             | ExpiryHook::BeginningOfNextTurnOf { .. }
             | ExpiryHook::CleanupOfNextTurnOf { .. }
+            | ExpiryHook::CleanupOfNextTurn { .. }
             | ExpiryHook::CombatOfNextTurnOf { .. }
             | ExpiryHook::SourceLeavesBattlefield(_)
             | ExpiryHook::PlayerStopsControlling { .. }

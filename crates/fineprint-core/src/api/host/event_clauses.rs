@@ -102,7 +102,7 @@ impl World {
             serde_json::json!({"op":"MOVE","objects":{"ref":"BOUND","var":"$copied"},"toZone":"EXILE"}),
         )
         .map_err(|e| failure(e.to_string()))?;
-        let pending = crate::effects::reflexive_on(entered, controller, &[effect], copied);
+        let pending = crate::effects::reflexive_on(entered, controller, &[effect], copied, None);
         crate::effects::ContinuousHost::queue_triggers(self, pending).map_err(Interrupt::from)
     }
 

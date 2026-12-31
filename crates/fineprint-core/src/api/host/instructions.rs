@@ -134,9 +134,11 @@ pub(super) struct Hooks {
     // that event. Those of one event move together (CR 610.3d).
     pub(super) due: Vec<(usize, ExileReturn)>,
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
+    /// The zones of other players whose cards may be played: `grants` follows what is in them.
+    pub(super) open_zones: Vec<(super::open_zones::OpenZone, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, playing_land, restart_keeps } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, open_zones, playing_land, restart_keeps } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
 
 pub(super) use crate::interp::moved_key;
 
@@ -487,6 +489,12 @@ impl World {
                 >= 3
                 || !crate::casting::CostHost::foods(self, local.controller).is_empty());
         let mut result = self.dispatch(choices, &local, i);
+        // CR 701.55c. All of the chosen option happens before the choice is faced again.
+        for _ in 0..self.more_villainous_choices(&local, i) {
+            if result.is_ok() {
+                result = self.dispatch(choices, &local, i);
+            }
+        }
         if foraging && result.is_ok() {
             result = self.note_deeds(
                 fineprint_dsl::ability::EventKind::Foraged,
@@ -1871,13 +1879,18 @@ impl World {
             })
     }
 
-    fn hook(&self, d: &DurationAST) -> Result<ExpiryHook, ChoiceError> {
+    pub(super) fn hook(&self, d: &DurationAST) -> Result<ExpiryHook, ChoiceError> {
         let ctx = self
             .play
             .hooks
             .current
             .as_ref()
             .ok_or_else(|| ChoiceError::Procedure("missing instruction context".into()))?;
+        // Only the continuous effects are looked through when an event happens.
+        if matches!(d, DurationAST::UntilEvent { .. }) {
+            let why = "UNTIL_EVENT is a duration of continuous effects";
+            return Err(crate::choice::DefinitionError::new(why).into());
+        }
         effects::expiry_hook(self, ctx, d).map_err(super::flow::unasked)
     }
     pub(super) fn fire_hooks(&mut self, event: TurnEvent) -> Result<(), Interrupt> {
@@ -1920,6 +1933,7 @@ impl World {
     }
     pub(super) fn expire_grants_and_shields(&mut self, expired: impl Fn(&ExpiryHook) -> bool) {
         self.play.hooks.grants.retain(|(_, h)| !expired(h));
+        self.play.hooks.open_zones.retain(|(_, h)| !expired(h));
         self.play.hooks.shields.retain(|(id, h)| {
             if expired(h) {
                 self.replacements.remove(*id);

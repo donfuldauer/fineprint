@@ -150,11 +150,11 @@ mod test_support;
 #[cfg(test)]
 mod triggers_tests;
 
-pub(crate) use actions::is_forage;
 pub use actions::{
     ACTION_IDS, ACTION_MACRO_IDS, ActionImpl, ActionMacro, action_impl, action_macro, expand_action,
 };
 pub(crate) use actions::{AIRBEND_KEY, EARTHBEND_VAR};
+pub(crate) use actions::{VILLAINOUS_A, is_forage};
 pub(crate) use combat::is_training;
 pub use combat::{COMBAT_IDS, register_combat};
 pub use costs::{

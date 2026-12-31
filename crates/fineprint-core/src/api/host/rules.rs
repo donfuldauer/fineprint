@@ -131,6 +131,8 @@ pub(super) fn further_spells_fault(
 pub(super) const DRAW_FROM_BOTTOM: &str = "DRAW_FROM_BOTTOM";
 /// The action of a rule by which its controller creates the tokens of other players (CR 111.2).
 pub(super) const TAKE_TOKENS: &str = "TAKE_TOKENS";
+/// The action of a rule by which players face each villainous choice once more (CR 701.55c).
+pub(super) const EXTRA_VILLAINOUS_CHOICE: &str = "EXTRA_VILLAINOUS_CHOICE";
 /// The action of a rule about lands among the cards exiled by cascade (CR 702.85a).
 pub(super) const CASCADE_LAND: &str = "CASCADE_LAND";
 
@@ -343,6 +345,30 @@ impl World {
             .filter(|e| e.action() == Some(TAKE_TOKENS))
             .last()?;
         Some(newest.controller).filter(|&p| p != player)
+    }
+
+    /// CR 701.55c. How many more times the player who faces the villainous choice `i` faces it.
+    pub(super) fn more_villainous_choices(
+        &self,
+        ctx: &crate::interp::EvalContext,
+        i: &fineprint_dsl::effect::Instruction,
+    ) -> usize {
+        let fineprint_dsl::effect::Instruction::ChooseMode { chooser, modes, .. } = i else {
+            return 0;
+        };
+        if (modes.first()).is_none_or(|m| m.id != crate::keywords::VILLAINOUS_A) {
+            return 0;
+        }
+        let Ok(who) = crate::interp::resolve_players(self, ctx, chooser) else {
+            return 0;
+        };
+        let (Some(&player), Ok(rules)) = (who.items.first(), self.live_rules()) else {
+            return 0;
+        };
+        rules
+            .applying(RuleKind::ZoneRule, player)
+            .filter(|e| e.action() == Some(EXTRA_VILLAINOUS_CHOICE))
+            .count()
     }
 
     /// Who makes the choices of `searcher` during a search: the controller of the newest effect.

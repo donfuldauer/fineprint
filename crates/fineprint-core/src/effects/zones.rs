@@ -1041,7 +1041,7 @@ fn search_library<H: EffectHost>(
         .map(|zone| destination("SEARCH_LIBRARY", zone).map_err(|why| unsupported(&why)))
         .transpose()?;
     if let Some(other) = remainder
-        && (other == to
+        && (other == to && !(to == ZoneKind::Battlefield && controller.is_some())
             || s.position.is_some()
             || !matches!(
                 other,
