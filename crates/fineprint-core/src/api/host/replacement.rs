@@ -3745,6 +3745,45 @@ impl World {
         Ok(selected.len() as i64)
     }
 
+    /// CR 111.7, 614.12. A token whose own replacement exiles it instead of letting it enter never
+    /// reaches the battlefield, and it ceases to exist in exile. No mana was spent on a token.
+    fn without_exiled_tokens(&self, batch: EventBatch) -> EventBatch {
+        let unpaid = serde_json::json!({"pred":"COMPARE","cmp":"EQ",
+            "lhs":{"HISTORY":{"MANA_SPENT_TO_CAST":{"ref":"SELF"}}},"rhs":{"LITERAL":0}});
+        let exiled = |ability: &AbilityAST| {
+            let AbilityAST::Replacement(a) = ability else {
+                return false;
+            };
+            let field = |fields: &BTreeMap<String, Field>, key: &str, zone: &str| matches!(fields.get(key), Some(Field::Name(z)) if z == zone);
+            a.matcher.event == EventKind::ZoneChange
+                && a.optional != Some(true)
+                && matches!(
+                    a.matcher.affected,
+                    EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+                )
+                && (a.matcher.filters.as_ref())
+                    .is_some_and(|f| f.len() == 1 && field(f, "to", "BATTLEFIELD"))
+                && matches!(a.replace_with.as_slice(),
+                    [ReplacementOp::ModifyEvent { set }] if field(set, "to", "EXILE"))
+                && (a.base.condition.as_ref())
+                    .is_none_or(|c| serde_json::to_value(c).is_ok_and(|c| c == unpaid))
+        };
+        let enters = |event: &EventInstance| {
+            let GameEvent::CreateToken { card, .. } = event.event() else {
+                return true;
+            };
+            let copy = self.play.hooks.token_copies.get(card);
+            let back = usize::from(copy.is_some_and(|(_, back)| *back));
+            let face = self.defs.get(card).and_then(|d| d.faces.get(back));
+            !face.is_some_and(|f| f.abilities.iter().any(exiled))
+        };
+        if batch.events().iter().all(enters) {
+            return batch;
+        }
+        let kept = batch.events().iter().filter(|e| enters(e)).cloned();
+        EventBatch::new(kept.collect())
+    }
+
     // CR 111.5, 614.13a, 616.1g. A copied payment on a token's
     // face must be paid before publication of its creation. Each extra
     // token made by a multiplier makes a separate choice.
@@ -3753,6 +3792,7 @@ impl World {
         c: &mut ChoiceContext<'_>,
         batch: EventBatch,
     ) -> Result<EventBatch, Interrupt> {
+        let batch = self.without_exiled_tokens(batch);
         let mut prices = BTreeMap::new();
         for event in batch.events() {
             let GameEvent::CreateToken {
@@ -5675,6 +5715,13 @@ impl World {
                                 Some(fineprint_dsl::choice::ChoiceCandidates::Selector(among)) => {
                                     let mut ctx = crate::interp::EvalContext::new(controller);
                                     ctx.source = Some(rule.source);
+                                    // CR 607.2d. A player chosen just before, for this entry.
+                                    for (key, value, _) in &plan.values {
+                                        if let crate::memory::ChoiceValue::Player(p) = value {
+                                            let of = vec![crate::interp::Referent::Player(*p)];
+                                            ctx.linked.insert(key.clone(), of);
+                                        }
+                                    }
                                     let ids = crate::interp::select_objects(self, &ctx, among)
                                         .map_err(|e| failure(e.to_string()))?
                                         .items;

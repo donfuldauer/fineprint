@@ -1817,6 +1817,7 @@ pub(super) fn pay_node<S: CostHost + PayState>(
                 own,
             )
         }
+        shown if super::assign::shown_choice(shown).is_some() => Ok(ManaActivation::default()),
         CostAST::Reveal { selector } => {
             let action = CostAction::Reveal;
             pick_and_apply(state, player, source, &action, selector, 1, planned, own)

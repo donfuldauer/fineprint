@@ -594,6 +594,12 @@ pub enum PredicateAST {
         /// a condition of an effect.
         of: Option<ReferenceAST>,
     },
+    /// `TARGETED_BY` with `matches`: the object is a target of an ability on the stack whose source
+    /// satisfies the predicate. Spells don't count.
+    TargetedBy {
+        /// The test of the source, as it is or last was.
+        matches: Box<PredicateAST>,
+    },
     /// `CONTROLLER_MATCHES` with `matches`: the predicate holds for the player who controls the
     /// object. `AFFECTED` names that player in a comparison.
     ControllerMatches {
@@ -1671,6 +1677,7 @@ impl PredicateAST {
             PredicateAST::HasAbility { .. } => "HAS_ABILITY",
             PredicateAST::CouldBeTargetOf { .. } => "COULD_BE_TARGET_OF",
             PredicateAST::Targets { .. } => "TARGETS",
+            PredicateAST::TargetedBy { .. } => "TARGETED_BY",
             PredicateAST::ControllerMatches { .. } => "CONTROLLER_MATCHES",
             PredicateAST::IsMulticolored => "IS_MULTICOLORED",
             PredicateAST::FaceUp => "FACE_UP",
@@ -1804,6 +1811,9 @@ impl PredicateAST {
                     Some(_) => return Err("`only` of TARGETS is true or absent".into()),
                 },
                 of: o.opt("of")?.map(ReferenceAST::from_json).transpose()?,
+            },
+            "TARGETED_BY" => PredicateAST::TargetedBy {
+                matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
             },
             "CONTROLLER_MATCHES" => PredicateAST::ControllerMatches {
                 matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
@@ -2195,7 +2205,9 @@ impl Members for PredicateAST {
                     None => Ok(()),
                 }
             }
-            PredicateAST::ControllerMatches { matches } => m.serialize_entry("matches", matches),
+            PredicateAST::ControllerMatches { matches } | PredicateAST::TargetedBy { matches } => {
+                m.serialize_entry("matches", matches)
+            }
             PredicateAST::AttackedThisTurn {
                 defender,
                 luminaries,

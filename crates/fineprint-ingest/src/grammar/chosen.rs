@@ -257,6 +257,11 @@ pub(super) fn link(lines: &mut [ParsedAbility]) -> Vec<usize> {
         .filter_map(choice_of)
         .filter(|(store, _)| *store == TYPE)
         .map(|(_, kind)| kind)
+        .chain(
+            (lines.iter())
+                .filter(|line| pays_with_shared_type(line))
+                .map(|_| ChoiceKind::CreatureType),
+        )
         .collect();
     // A noted creature type is kept like a chosen one.
     let notes = |line: &ParsedAbility| {
@@ -305,6 +310,20 @@ pub(super) fn link(lines: &mut [ParsedAbility]) -> Vec<usize> {
         }
     }
     orphans
+}
+
+/// CR 601.2b, 607.2d. Whether the line is a cost paid by several objects of one creature type: that
+/// type is kept as the chosen one.
+fn pays_with_shared_type(line: &super::ParsedAbility) -> bool {
+    let Ok(mut v) = serde_json::to_value(&line.ast) else {
+        return false;
+    };
+    let mut found = false;
+    walk(&mut v, &mut |map| {
+        found |= map.get("cost").is_some_and(|c| c == "BEHOLD")
+            && (map.get("group")).is_some_and(|g| g == "SHARED_CREATURE_TYPE");
+    });
+    found
 }
 
 fn is_basic(choice: &fineprint_dsl::choice::ChoiceSpec) -> bool {

@@ -265,6 +265,7 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
         CostAST::RemoveCounters { amount, .. }
         | CostAST::PutCounters { amount, .. }
         | CostAST::Blight { amount } => literal(amount).map(|n| n.min(1)),
+        shown if shown_choice(shown).is_some() => Some(0),
         CostAST::ReturnToHand { .. }
         | CostAST::Reveal { .. }
         | CostAST::Behold { .. }
@@ -528,6 +529,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::CouldProduce { .. }
         | PredicateAST::Targets { .. }
         | PredicateAST::ControllerMatches { .. }
+        | PredicateAST::TargetedBy { .. }
         | PredicateAST::AttachedTo { .. }
         | PredicateAST::HasAttached { .. }
         | PredicateAST::Blocks { .. }
@@ -589,7 +591,21 @@ pub(crate) fn reads_status(selector: &ObjectSelectorAST) -> bool {
     })
 }
 
+/// REVEAL of `{"ref":"REMEMBERED","key":…}` shows what the source keeps in secret, a choice made
+/// earlier, and no card (CR 607.2d).
+pub(crate) fn shown_choice(node: &CostAST) -> Option<&str> {
+    match node {
+        CostAST::Reveal {
+            selector: ObjectSelectorAST::Ref(ReferenceAST::Remembered { key }),
+        } => Some(key),
+        _ => None,
+    }
+}
+
 fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
+    if shown_choice(node).is_some() {
+        return None;
+    }
     match node.ungrouped() {
         CostAST::TapPower { selector, .. } | CostAST::BeholdMany { selector, .. } => Some(selector),
         CostAST::TapObjects { selector, .. }
@@ -964,6 +980,7 @@ fn try_evaluate<'a, S: CostHost>(
             let action = CostAction::PutInLibrary { zone, bottom };
             pick(action, Some(selector), Goal::Count(1))
         }
+        shown if shown_choice(shown).is_some() => Item::Nothing,
         CostAST::Reveal { selector } => pick(CostAction::Reveal, Some(selector), Goal::Count(1)),
         CostAST::RevealMany { selector, count: k } => {
             pick(CostAction::Reveal, Some(selector), Goal::Count(count(k)?))

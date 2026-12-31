@@ -3049,12 +3049,16 @@ impl EffectHost for World {
         Ok(())
     }
     fn expire_effect(&mut self, e: EffectId, d: &DurationAST) -> Result<(), ChoiceError> {
-        let ctx = self.play.hooks.current.as_ref();
-        let ctx =
-            ctx.ok_or_else(|| ChoiceError::Procedure("missing instruction context".into()))?;
-        let event = effects::expiry_hook(self, ctx, d).map_err(super::flow::unasked)?;
-        if !self.expire_flow_effect(e, &event)? {
-            let hook = self.hook(d)?;
+        // A shield isn't looked through when an event happens; the effects of layers and rules are.
+        let hook = match d {
+            DurationAST::UntilEvent { .. } if self.is_flow_effect(e) => {
+                let missing = || ChoiceError::Procedure("missing instruction context".into());
+                let ctx = self.play.hooks.current.clone().ok_or_else(missing)?;
+                effects::expiry_hook(self, &ctx, d).map_err(super::flow::unasked)?
+            }
+            _ => self.hook(d)?,
+        };
+        if !self.expire_flow_effect(e, &hook)? {
             self.play.hooks.shields.push((e, hook));
         }
         Ok(())

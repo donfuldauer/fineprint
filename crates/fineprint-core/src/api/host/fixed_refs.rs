@@ -205,6 +205,7 @@ impl Fixing<'_> {
             }
             PredicateAST::Targets { matches, .. }
             | PredicateAST::HadAttached { matches }
+            | PredicateAST::TargetedBy { matches }
             | PredicateAST::ControllerMatches { matches } => self.predicate(matches),
             // The source of the damage keeps its last known information.
             PredicateAST::DamagedThisGame { by, .. } => match &mut **by {

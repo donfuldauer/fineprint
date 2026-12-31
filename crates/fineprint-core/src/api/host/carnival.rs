@@ -225,6 +225,7 @@ impl World {
     }
 
     fn visit_venues(&mut self, p: PlayerId, natural: i64, roll: i64) -> Result<(), Interrupt> {
+        self.phase_in_rolled(p, roll)?;
         let label = format!("VISIT_{roll}");
         use crate::triggers::{EventField, TriggerEvent};
         use fineprint_dsl::ability::FilterValue;

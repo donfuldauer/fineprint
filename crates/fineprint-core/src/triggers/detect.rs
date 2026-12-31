@@ -218,7 +218,15 @@ pub(crate) fn color_number_key(var: &str, t: crate::mana::ManaType) -> String {
 }
 
 /// The names in `bind` of numbers about all the matching events together.
-const BATCH_NUMBERS: [&str; 3] = ["totalPower", "totalToughness", "hurtPlayers"];
+const BATCH_NUMBERS: [&str; 4] = [
+    "totalPower",
+    "totalToughness",
+    "hurtPlayers",
+    GREATEST_VALUE,
+];
+/// The name in `bind` of the greatest mana value among the objects of an occurrence, as they last
+/// existed where they were.
+pub(crate) const GREATEST_VALUE: &str = "greatestManaValue";
 
 /// A triggered ability that has triggered and waits to be put on the stack (REQ-EVENT-002,
 /// CR 603.3).
@@ -1087,6 +1095,12 @@ pub(crate) fn detect_in_scope(
                     })
                     .collect();
                 i64::try_from(hurt.len()).unwrap_or(i64::MAX)
+            } else if total_of == GREATEST_VALUE {
+                let values = matched().filter_map(|e| match e.fields.get("lastManaValue") {
+                    Some(EventField::Value(FilterValue::Int(n))) => Some(*n),
+                    _ => None,
+                });
+                values.max().unwrap_or_default()
             } else {
                 let field = if total_of == "totalPower" {
                     "lastPower"

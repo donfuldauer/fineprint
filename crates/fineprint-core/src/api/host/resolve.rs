@@ -69,6 +69,40 @@ fn keyword_spell_abilities(k: &KeywordInstanceAST, cast_mode: &str) -> Vec<Spell
         .collect()
 }
 
+/// The target slots that `value`, an ability as JSON, states, also those of its modes. What its
+/// effect creates has targets of its own.
+fn stated_slots(value: &serde_json::Value, out: &mut Vec<TargetSlotAST>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, inner) in map.iter().filter(|(key, _)| *key != "effect") {
+                match serde_json::from_value::<Vec<TargetSlotAST>>(inner.clone()) {
+                    Ok(slots) if key == "targets" => out.extend(slots),
+                    _ => stated_slots(inner, out),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|v| stated_slots(v, out)),
+        _ => {}
+    }
+}
+
+/// Whether everything that `selector` finds has the subtype `word`.
+fn needs_subtype(selector: &fineprint_dsl::expr::ObjectSelectorAST, word: &str) -> bool {
+    use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST};
+    fn needs(p: &PredicateAST, word: &str) -> bool {
+        match p {
+            PredicateAST::And(all) => all.iter().any(|p| needs(p, word)),
+            PredicateAST::Or(all) => !all.is_empty() && all.iter().all(|p| needs(p, word)),
+            PredicateAST::HasSubtype { .. } => {
+                serde_json::to_value(p).is_ok_and(|v| v["value"] == word)
+            }
+            _ => false,
+        }
+    }
+    matches!(selector, ObjectSelectorAST::Filter(f)
+        if f.predicate.as_deref().is_some_and(|p| needs(p, word)))
+}
+
 /// `value` with every reference to target slot `n` made a reference to slot `n + by`.
 fn shift_target_slots(value: &mut serde_json::Value, by: u32) {
     match value {
@@ -2541,6 +2575,26 @@ impl CastState for World {
             self.play.error = Some(e);
             req.object
         })
+    }
+    fn targets_only(&self, req: &CastRequest, word: &str) -> bool {
+        let object = match &req.kind {
+            CastKind::Spell {
+                face_index,
+                cast_mode,
+            } => self.proposed_view(req.caster, req.object, *face_index, cast_mode),
+            CastKind::Ability { .. } => self.object(req.object).or_else(|| self.lki(req.object)),
+        };
+        let mut slots = Vec::new();
+        for ability in object.iter().flat_map(|o| &o.characteristics.abilities) {
+            let asked = match &req.kind {
+                CastKind::Spell { .. } => matches!(ability, AbilityAST::Spell(_)),
+                CastKind::Ability { ability_id } => &ability.base().ability_id == ability_id,
+            };
+            if asked && let Ok(value) = serde_json::to_value(ability) {
+                stated_slots(&value, &mut slots);
+            }
+        }
+        !slots.is_empty() && slots.iter().all(|slot| needs_subtype(&slot.selector, word))
     }
     fn is_activation(&self, req: &CastRequest) -> bool {
         let CastKind::Ability { ability_id } = &req.kind else {

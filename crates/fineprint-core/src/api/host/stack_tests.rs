@@ -437,6 +437,7 @@ fn req_cast_002_cast_from_replaces_printed_mana_and_pays_alt_cost() {
                         }]
                     }),
                     alt_cost_keyword: None,
+                    additional_cost: None,
                     transformed: None,
                 },
             )?;
@@ -1054,6 +1055,7 @@ fn req_cast_002_grave_cast_destination_tracks_one_spell() {
                     without_paying: Some(true),
                     alt_cost: None,
                     alt_cost_keyword: None,
+                    additional_cost: None,
                     transformed: None,
                     exile_on_graveyard: Some(true),
                     spend_as: None,

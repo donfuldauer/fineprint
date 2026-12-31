@@ -1375,6 +1375,7 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             without_paying: Some(true),
             alt_cost: None,
             alt_cost_keyword: None,
+            additional_cost: None,
             transformed: None,
         }],
     };

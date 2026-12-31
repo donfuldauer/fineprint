@@ -699,6 +699,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             without_paying: opt_bool(o, "withoutPaying")?,
             alt_cost: opt_costs(o, "altCost")?,
             alt_cost_keyword: opt_string(o, "altCostKeyword")?,
+            additional_cost: opt_costs(o, "additionalCost")?,
             transformed: opt_bool(o, "transformed")?,
         },
         // State and designations
@@ -747,8 +748,15 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             if tap_on_phase_in && !until_source_leaves {
                 return Err("PHASE_OUT tapOnPhaseIn needs until".into());
             }
+            let until_visit_roll = (o.opt("untilVisitRoll")?)
+                .map(|n| int_of(n, "untilVisitRoll"))
+                .transpose()?;
+            if until_visit_roll.is_some_and(|n| until_source_leaves || !(1..6).contains(&n)) {
+                return Err("PHASE_OUT untilVisitRoll is 1 to 5, without until".into());
+            }
             I::PhaseOut {
                 objects,
+                until_visit_roll,
                 until_source_leaves,
                 until_source_untaps,
                 tap_on_phase_in,

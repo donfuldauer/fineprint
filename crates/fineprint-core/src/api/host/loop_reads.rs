@@ -732,6 +732,7 @@ impl Reads<'_> {
             | PredicateAST::CastFromZone { .. }
             | PredicateAST::CouldBeTargetOf { .. }
             | PredicateAST::Targets { .. }
+            | PredicateAST::TargetedBy { .. }
             | PredicateAST::WasCast => true,
             PredicateAST::HasCounter { kind, compare } => {
                 self.kind(kind) || compare.as_ref().is_some_and(|(_, v)| self.value(v))

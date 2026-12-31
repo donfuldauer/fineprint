@@ -114,7 +114,7 @@ const N: &str = "n";
 /// The expression that stands for `n`.
 const VALUE: &str = "value";
 /// The banding parameter "bands with other [quality]".
-const BANDS_WITH_OTHER: &str = "bandsWithOther";
+pub(crate) const BANDS_WITH_OTHER: &str = "bandsWithOther";
 /// The landwalk parameter: the type words of the landwalk.
 const TYPES: &str = "types";
 /// The event field naming the blocking creature of a "becomes blocked by a creature" event.

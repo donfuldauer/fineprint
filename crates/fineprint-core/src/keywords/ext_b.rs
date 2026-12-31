@@ -1753,6 +1753,7 @@ fn expand_rebound(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                 without_paying: Some(true),
                 alt_cost: None,
                 alt_cost_keyword: None,
+                additional_cost: None,
                 transformed: None,
             }])
         },
@@ -1910,6 +1911,7 @@ fn expand_miracle(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             without_paying: None,
             alt_cost: Some(cost),
             alt_cost_keyword: None,
+            additional_cost: None,
             transformed: None,
         }])],
     );

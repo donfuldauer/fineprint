@@ -490,6 +490,7 @@ impl World {
                     | "totalPower"
                     | "totalToughness"
                     | "hurtPlayers"
+                    | "greatestManaValue"
                     | "toBottom"
                     | "highestResult"
                     | "rollTotal"
@@ -673,14 +674,26 @@ impl World {
     // CR 115.5. A pre-paid response needs another spell on the stack.
     // Give the synthetic spell a legal player target so the trial can
     // exercise a change of target as well as a direct copy or counter.
-    fn trial_response_target(&mut self, p: PlayerId, def: CardDefinitionDSL) -> Result<(), String> {
+    /// CR 601.2a. The spell comes from the zone `from`, if a target has to have been cast from there.
+    fn trial_response_target(
+        &mut self,
+        p: PlayerId,
+        def: CardDefinitionDSL,
+        from: Option<ZoneKind>,
+    ) -> Result<(), String> {
         let card = self.game.issue_card_id().map_err(|e| e.to_string())?;
         let facts = super::resolve::spell_facts(&def.faces[0]);
         Arc::make_mut(&mut self.defs).insert(card, def);
-        let id = self
+        let start = MoveRequest::new(from.unwrap_or(ZoneKind::Stack));
+        let mut id = self
             .zones
-            .create_object(&mut self.ids, card, p, MoveRequest::new(ZoneKind::Stack))
+            .create_object(&mut self.ids, card, p, start)
             .map_err(|e| e.to_string())?;
+        if from.is_some() {
+            id = self
+                .move_card(id, ZoneKind::Stack, Some(p), ZoneChangeCause::Other)
+                .map_err(|e| format!("trial cast: {e:?}"))?;
+        }
         self.play.stack.push(StackEntry {
             id,
             source: Some(id),
@@ -877,6 +890,7 @@ impl World {
                     count: Literal(1),
                     selector,
                 } => ("tapped", ZoneKind::Battlefield, selector),
+                shown if crate::casting::shown_choice(shown).is_some() => continue,
                 CostAST::Reveal { selector } => ("revealed", ZoneKind::Hand, selector),
                 CostAST::Behold {
                     selector,
@@ -1172,7 +1186,11 @@ impl World {
                 let face = self.face_at(id, face_index).ok_or("missing trial face")?;
                 let mut wanted = Wanted::of(&s.selector, &face.text).unwrap_or_default();
                 wanted.satisfy_group(s.group);
-                let origin = f.predicate.as_deref().and_then(put_from);
+                let mut origin = f.predicate.as_deref().and_then(put_from);
+                if !graveyard {
+                    let cast = f.predicate.as_deref().and_then(cast_from);
+                    origin = cast.map(|zone| (zone, ZoneChangeCause::Other));
+                }
                 if matches!(origin, Some((ZoneKind::Battlefield, _))) && wanted.types.is_empty() {
                     wanted.types.push("Creature");
                 }
@@ -1243,7 +1261,7 @@ impl World {
                             .map_err(|e| e.to_string())?;
                         Arc::make_mut(&mut self.defs).insert(card, target.clone());
                     } else {
-                        self.trial_response_target(caster, target.clone())?;
+                        self.trial_response_target(caster, target.clone(), origin.map(|(z, _)| z))?;
                         self.trial_stack_targets(p, id, restriction)?;
                     }
                 }
@@ -1453,6 +1471,23 @@ fn positive_parts<'a>(
         Some(p) => out.push(p),
         None => (),
     }
+}
+
+/// The zone that a spell has to have been cast from.
+fn cast_from(predicate: &fineprint_dsl::expr::PredicateAST) -> Option<ZoneKind> {
+    use fineprint_dsl::expr::{PredicateAST, Zone};
+    let mut parts = vec![];
+    positive_parts(Some(predicate), &mut parts);
+    parts.into_iter().find_map(|p| match p {
+        PredicateAST::CastFromZone { zone, .. } => match zone {
+            Zone::Graveyard => Some(ZoneKind::Graveyard),
+            Zone::Hand => Some(ZoneKind::Hand),
+            Zone::Library => Some(ZoneKind::Library),
+            Zone::Exile => Some(ZoneKind::Exile),
+            _ => None,
+        },
+        _ => None,
+    })
 }
 
 /// Where a card that has to have been put into the graveyard this turn came from, and why.

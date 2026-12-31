@@ -138,6 +138,11 @@ impl Flow {
         self.expiry.values().map(|(hook, _)| hook)
     }
 
+    /// What the resolved effect `id` knew as it was made, if it ends at some time.
+    pub(super) fn context_of(&self, id: EffectId) -> Option<&EvalContext> {
+        self.expiry.get(&id).map(|(_, ctx)| ctx)
+    }
+
     /// The effects that last until an event, with that event and the context they came from.
     pub(super) fn until_events(
         &self,
@@ -378,6 +383,14 @@ impl World {
     }
 
     // CR 611.2a–b. Remember the resolving context, including its controller and targets.
+    /// Whether `id` is a resolved effect on characteristics, players or rules.
+    pub(super) fn is_flow_effect(&self, id: EffectId) -> bool {
+        let post = &self.play.hooks.flow.post;
+        self.game.effects().get(id).is_some()
+            || post.player_effect(id).is_some()
+            || post.rule_effect(id).is_some()
+    }
+
     pub(super) fn expire_flow_effect(
         &mut self,
         id: EffectId,
@@ -1028,6 +1041,22 @@ impl FlowHost for World {
         }
         let expected = match action {
             Instruction::Draw { .. } => return Some(self.drawn_since(mark)),
+            // CR 601.2a, 601.2i. The spells that were cast and are still on the stack.
+            Instruction::CastFrom { .. } => {
+                let batches = self.events.log().batches_since(mark);
+                let moves = batches.iter().flat_map(|b| &b.events);
+                let cast = moves.filter_map(|e| match e.outcome {
+                    Outcome::ZoneChange(m)
+                        if m.to == ZoneId::Stack
+                            && m.old != m.new
+                            && (self.zones.object(m.new)).is_some_and(|o| o.zone == m.to) =>
+                    {
+                        Some((m.old, Some(m.new)))
+                    }
+                    _ => None,
+                });
+                return Some(cast.collect());
+            }
             Instruction::Mill { .. } => ZoneChangeCause::Mill,
             Instruction::Discard { .. } => ZoneChangeCause::Discard,
             Instruction::Destroy { .. } => ZoneChangeCause::Destroy,

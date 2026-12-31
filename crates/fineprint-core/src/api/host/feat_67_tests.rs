@@ -371,8 +371,11 @@ fn req_dsl_010_offered_payment() {
     let paid = super::specials::Offer {
         name: "rest".into(),
         delayed: None,
+        source: id,
+        then: None,
     };
-    w.payment_made(P1, id, &paid).unwrap();
+    w.payment_made(&mut ChoiceContext::auto_default(), P1, &paid)
+        .unwrap();
     assert!(!payable(&w));
     assert_eq!(w.offered_payments(P2).len(), 1);
 }
@@ -393,7 +396,8 @@ fn req_dsl_010_trigger_unless_paid() {
     let offer = route.offer.unwrap();
     let id = offer.delayed.unwrap();
     assert!(w.play.hooks.flow.delayed.holds(id));
-    w.payment_made(P1, source, &offer).unwrap();
+    w.payment_made(&mut ChoiceContext::auto_default(), P1, &offer)
+        .unwrap();
     assert!(!w.play.hooks.flow.delayed.holds(id));
     assert!(!payable(&w));
 }

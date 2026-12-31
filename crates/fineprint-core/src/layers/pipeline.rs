@@ -327,6 +327,19 @@ pub(super) fn is_variant_of(candidate: &str, name: &str) -> bool {
 /// a selector as JSON, follows.
 pub(super) const PROTECTION_FROM: &str = "PROTECTION FROM ";
 
+/// What a removed keyword is called when only the "bands with other" abilities go.
+pub(super) const BANDS_WITH_OTHERS: &str = "BANDING bandsWithOther";
+
+/// CR 702.22b. Whether `ability` is a "bands with other" ability.
+fn bands_with_others(ability: &AbilityAST) -> bool {
+    let AbilityAST::Keyword(instance) = ability else {
+        return false;
+    };
+    let quality = crate::keywords::BANDS_WITH_OTHER;
+    is_keyword(ability, "BANDING")
+        && (instance.params.as_ref()).is_some_and(|p| p.contains_key(quality))
+}
+
 /// CR 613.1f, 702.16. Takes the quality of `removed` from a protection ability. True if the ability
 /// has no quality left.
 fn loses_quality(ability: &mut AbilityAST, removed: &str) -> bool {
@@ -991,6 +1004,7 @@ pub(crate) static SIEGE_DEFEAT: LazyLock<TriggeredAbilityAST> = LazyLock::new(||
                     without_paying: Some(true),
                     alt_cost: None,
                     alt_cost_keyword: None,
+                    additional_cost: None,
                     transformed: Some(true),
                 }],
             },
@@ -1256,6 +1270,9 @@ pub(super) fn apply_effect(
         }
         LayerModification::RemoveKeyword(k) if k.starts_with(PROTECTION_FROM) => {
             c.abilities.retain_mut(|a| !loses_quality(a, k));
+        }
+        LayerModification::RemoveKeyword(k) if k == BANDS_WITH_OTHERS => {
+            c.abilities.retain(|a| !bands_with_others(a));
         }
         LayerModification::RemoveKeyword(k) | LayerModification::ForbidKeyword(k) => {
             c.abilities.retain(|a| !is_keyword(a, k));

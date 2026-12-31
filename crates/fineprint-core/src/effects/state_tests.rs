@@ -991,6 +991,7 @@ fn phase_out_direct_and_nested_indirect() {
         &h,
         &ctx,
         &Instruction::PhaseOut {
+            until_visit_roll: None,
             objects: objs(),
             until_source_leaves: false,
             until_source_untaps: false,

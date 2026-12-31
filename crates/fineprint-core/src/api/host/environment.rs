@@ -140,6 +140,14 @@ impl World {
         {
             view.designations.insert("FORETOLD".into());
         }
+        // CR 702.185a. A card in exile that its warp ability put there and left castable.
+        if view.zone == Zone::Exile
+            && let Some((_, _, how)) = self.play.exiled.get(&view.id)
+            && how == "WARPED"
+        // guard-allow: card-branch (a keyword)
+        {
+            view.designations.insert("WARPED".into());
+        }
         // CR 903.3b-c. A merged permanent inherits this designation
         // from any component, even after control changes.
         if !self.play.command.leaders.is_empty()
@@ -180,6 +188,13 @@ impl World {
         {
             let place = n.saturating_add(1);
             view.designations.insert(format!("spellOfTurn.{place}"));
+        }
+        // CR 106.6. A spell that mana from an artifact was spent on.
+        if view.zone == Zone::Stack
+            && self.uses_text(&["\"artifactManaSpent\""])
+            && crate::interp::InterpEnv::mana_spent_from(self, view.id, "artifact") > 0
+        {
+            view.designations.insert("artifactManaSpent".into());
         }
         // CR 400.7d, 702.185a. The permanent and the spell that it was know the cost paid for it.
         if self
@@ -811,6 +826,13 @@ impl InterpEnv for World {
                 && entry.targets.iter().all(|t| t.target != target)
                 && crate::casting::could_be_every_target(self, spell, entry.controller, target)
         })
+    }
+    fn abilities_targeting(&self, object: ObjectId) -> Vec<ObjectId> {
+        let target = crate::choice::ChoiceTarget::Object(object);
+        let abilities = (self.play.stack.iter())
+            .filter(|e| !matches!(e.kind, crate::resolve::EntryKind::Spell(_)))
+            .filter(|e| e.targets.iter().any(|t| t.target == target));
+        abilities.filter_map(|e| e.source).collect()
     }
     fn targets_on_stack(&self, spell: ObjectId) -> Vec<Referent> {
         use crate::choice::ChoiceTarget;

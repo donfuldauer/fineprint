@@ -569,6 +569,7 @@ fn expand_cascade(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         without_paying: Some(true),
         alt_cost: None,
         alt_cost_keyword: None,
+        additional_cost: None,
         transformed: None,
     };
     // CR 702.85a: "Then put all cards exiled this way that weren't cast on the bottom of your
