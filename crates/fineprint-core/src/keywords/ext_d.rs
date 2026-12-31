@@ -1232,8 +1232,8 @@ fn expand_craft(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let number = match a.count(AT_LEAST)? {
         None => literal(1),
         Some(0) => return Err(a.bad(AT_LEAST, "must be at least 1")),
-        Some(n) if u32::try_from(n).is_err() => {
-            return Err(a.bad(AT_LEAST, "expected a 32-bit integer"));
+        Some(n) if n >= 1 << 53 => {
+            return Err(a.bad(AT_LEAST, "must be at most 2^53 - 1"));
         }
         Some(_) if materials.len() != 1 => {
             return Err(a.bad(AT_LEAST, "needs exactly one material"));
