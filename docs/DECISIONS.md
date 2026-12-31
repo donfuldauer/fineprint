@@ -20428,3 +20428,19 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** CR 614.12.
 
 **Alternatives:** apply them because the permanent is already on the battlefield when the engine places the counters (an artefact of the implementation).
+
+## Bug hunt B001, B002, B003 — The stored controller follows layer 2
+
+**Decision:** a permanent keeps the controller that layer 2 gives it, also when a static ability gives it. After each observed batch of events and when permanents phase in, the kept controller is brought up to date: summoning sickness starts anew, the permanent leaves combat, and the control change can trigger. Its base controller is kept apart while the two differ or a control effect lasts. A permanent that enters under such an effect triggers no control change. A phased-out permanent changes when it phases in. A sandbox edit triggers nothing.
+
+**Rationale:** CR 302.6, 506.4, 613.1b, 702.26b, 702.26f. A static ability changes control just as a resolved effect does. Without a static control effect or a changed controller the step reads the list of effects and nothing else.
+
+**Alternatives:** ask layer 2 at each reader of the controller (summoning sickness, combat and triggers need the moment of the change).
+
+## Bug hunt B004 — "For as long as this remains on the battlefield" and phasing
+
+**Decision:** `WHILE_SOURCE_ON_BATTLEFIELD` of a continuous effect or a play permission ends when its source phases out. An effect on the source alone goes on, and so does the exile of `EXILE_UNTIL`.
+
+**Rationale:** CR 611.2b, 702.26f, 702.26k. A phased-out permanent has not left the battlefield, so "until it leaves" has not ended. The definitions also give this duration to effects without a stated end on the source itself, such as becoming an Aura; those last until it is another object.
+
+**Alternatives:** a duration of its own for "until this leaves the battlefield" (a DSL change; until then a continuous effect worded so ends at phasing too).
