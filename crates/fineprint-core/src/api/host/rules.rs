@@ -422,7 +422,13 @@ impl World {
 
     /// How many cards `player` drew in the batches of the log from number `from` on.
     pub(super) fn draws_from(&self, from: usize, player: PlayerId) -> i64 {
-        let events = (self.events.log().batches()[from..].iter()).flat_map(|b| &b.events);
+        let since = u64::try_from(from).unwrap_or(u64::MAX);
+        let events = self
+            .events
+            .log()
+            .batches_since(since)
+            .into_iter()
+            .flat_map(|b| &b.events);
         let drawn = events.filter(|e| {
             matches!(e.instance.event(), GameEvent::Draw { player: p } if *p == player)
                 && matches!(e.outcome, crate::events::Outcome::ZoneChange(_))

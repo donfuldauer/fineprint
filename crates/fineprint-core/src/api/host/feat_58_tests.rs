@@ -15,7 +15,7 @@ use crate::combat::AttackState;
 use crate::designations::DesignationHost;
 use crate::interp::{EvalContext, InterpEnv, Referent, eval_value};
 use crate::permanent::AttackTarget;
-use fineprint_dsl::ability::TargetSlotAST;
+use fineprint_dsl::ability::{AbilityAST, StaticEffect, TargetSlotAST};
 use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::ValueExpressionAST;
 use serde_json::{Value, json};

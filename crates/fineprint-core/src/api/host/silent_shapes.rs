@@ -313,7 +313,6 @@ fn object_law_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<S
 
 /// The action of the rule about the number of copies in a deck, which no match reads.
 const DECK_LIMIT: &str = "DECK_LIMIT";
-/// The action of the rule about the colors of the cards in a deck, which no match reads.
 
 /// REQ-ING-008. What keeps a number of blockers, a requirement that waits for an attacker or a
 /// filter of a TRIGGER_RULE from being carried out.

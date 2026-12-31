@@ -6231,3 +6231,154 @@ Change:
   - PROTECTION parameter keepAttached.
   - PROHIBITION CAST moreSpells.
   - DAMAGE_RULE LEAVE_ONE_LOYALTY.
+
+## CR-405 — Shapes for lines that need one feature each
+Requested by: parser (REQ-ING-007, REQ-DSL-003, REQ-DSL-010, REQ-DSL-014)   Kind: additive   Status: open
+Change:
+- **Costs and payments:**
+  - spellBenefit creature_counter_hexproof.
+  - spellBenefit leader_counters.
+  - MANA_SPENT_TO_CAST source snowOfItsColors.
+  - ACTIVATED filter manaFrom.
+  - SACRIFICED filter emergeCost.
+  - linkIds on ESCAPE.
+  - ZONE_RULE DECK_IDENTITY.
+  - costInstance repeatable.<name>.
+  - BEHOLD zone EXILE.
+  - memory controller.greatestLeaderManaValue.
+  - designation LUMINARY_LOYALTY_ABILITY.
+  - GRANT_CAST_TRIGGER OFFSPRING.
+  - memory announced.x.
+  - alsoAs MORE_n.
+  - PRODUCE_INSTEAD CHOSEN with atLeast.
+  - PRODUCE_INSTEAD from.
+  - triggered mana ability with nextUntap.
+  - triggered mana ability optional, spendOnly.
+  - anyGraveyard with onceOnYourTurn.
+  - designation lastCardDrawnThisTurn.
+- **Costs and permissions:**
+  - cost group EXACT_TOTAL.
+  - cost group CARD_TYPES.
+  - cost groups *_SYMBOLS.
+  - bindings $costExiledAll, $costTappedAll.
+  - bindings $costTapped1, $costTapped2.
+  - cost group UP_TO.
+  - memory cost.object.sacrificed.cardTypes.
+  - memory cost.object.revealed.count.
+  - MANA_SPENT_TO_CAST source "this".
+  - native.mana.add made AS_UNSPENT.
+  - native.mana.add made SACRIFICED_LAND.
+  - native.mana.add recipient.
+  - native.mana.add amountIfCounter.
+  - RANDOM_TRIAL after mana.
+  - INTENSIFY after triggered mana.
+  - mana abilities of emblems; CREATE_EMBLEM untilEndOfTurn.
+  - native.mana.lose activateLands, giveTo, countAs.
+  - event ECHO_PAID.
+  - memory cost.object.milled.*.
+  - CONTROLLER_OF AFFECTED in a MANA_VALUE test.
+  - total with xBound UP_TO.
+- **Statics, text and copies:**
+  - native.text.change; layer modification RewriteText (canonical tag 27).
+  - static ADD_KEYWORD PROTECTION takes chosen words of its source.
+  - GAIN_ACTIVATIONS reads chosenObject; andTriggered of GAIN_ACTIVATIONS and GAIN_LINKED_ACTIVATIONS.
+  - TargetSlot member perPlayer.
+- **Statics and combat:**
+  - native.choice.each.
+  - native.choice.bid.
+  - ZONE_RULE DEVOTION_PLUS.
+  - COUNTERS_PUT set amount, with INSTEAD.
+  - extra_phase atBeginning.
+  - MEMORY affected.turnsTaken and last own turn.
+  - ZONE_RULE REVEAL_FIRST_DRAW; DRAWN filter revealed.
+  - mana amount controller.attackedOpponents.
+  - HAS_DESIGNATION defending.
+  - GAIN_ACTIVATIONS from a reference.
+  - SET_NAME chosenName.
+  - bind of a word field.
+  - DAMAGE_ASSIGNMENT MAY_DIVIDE_AMONG_DEFENDERS.
+  - BLOCK_REQUIREMENT declaredBy ACTIVE_PLAYER.
+  - control_player phase.
+- **Events and memory:**
+  - RANDOM_TRIAL ROLL_DIE offers trial.count.N.
+  - event kinds GIFT_GIVEN, CUMULATIVE_UPKEEP_PAID, EARTHBEND, FIREBEND, AIRBEND; memory key controller.bendsThisTurn.
+  - event kind DAMAGE_PREVENTED with field amount.
+  - REPLACEMENT of DAMAGE_DEALT with PREVENT takes optional.
+  - memory key source.regeneratedThisTurn.
+  - TARGETS has only.
+  - UNTAP_RULE nextUntap has steps.
+  - perTarget of a cost change takes a filter.
+  - PROHIBITION COUNTER has abilities.
+  - mode sets of triggered abilities have maxValue.
+  - DRAWN replacement has filter firstThisTurn beside exceptFirstDraw.
+  - MODIFY_EVENT of ENTERS sets attacking.
+  - DEAL_DAMAGE takes a filter as source.
+  - CREATE_COPY_TOKEN except.counters takes value expressions.
+  - TRIGGER_RULE ADDITIONAL has emblems.
+  - ZONE_CHANGES_THIS_TURN has per POWER.
+  - LIFE_RULE action RADIATION_GIVES_LIFE.
+  - REFLEXIVE_TRIGGER and CREATE_DELAYED_TRIGGER take a random target slot.
+- **Moves, tokens and links:**
+  - each on CHOOSE_FROM.
+  - kinds binding of COUNTERS_PUT.
+  - upTo of PUT_COUNTERS.
+  - total of a choice.
+  - exceptIf.
+  - DRAW_FROM_BOTTOM.
+  - TAKE_TOKENS.
+  - CASCADE_LAND.
+  - entry.movedKeyword.
+  - entry changes.
+  - count as a value.
+  - oncePerTurn.
+  - CDA off the battlefield.
+  - genericPerCommandCast.
+  - sharingCardType, cost group SHARES_CARD_TYPE.
+  - keepInExile.
+  - owned links.
+  - verb token=.
+- **Combat and other values:**
+  - player group DEFENDING_PLAYERS.
+  - reference DEFENDING_PLAYER_OF.
+  - BLOCK_PAIR_THIS_TURN thisCombat.
+  - predicate ATTACKED_BY.
+  - predicates WAS_ATTACHED_TO and HAD_ATTACHED.
+  - predicate DAMAGED_THIS_GAME.
+  - predicate HAS_ABILITY_ID.
+  - history SPELLS_CAST_SINCE_YOUR_LAST_TURN.
+  - memory source.turnsSinceForetold.
+  - AURA_PROTECTION cardType.
+  - batchBy DEFENDING_PLAYER.
+  - attackTarget attackedPlayer.
+  - previous blockedByIt.
+  - previous shares ARTIFACT_OR_CREATURE.
+  - cost group SHARED_CREATURE_TYPE.
+  - duration orThisTurn.
+  - REDIRECT_DAMAGE liveGroup.
+  - BUSHIDO value.
+  - chosenName2 and chosenName3 in native.choice.store.
+  - ENCHANT onlyAsChosen.
+  - ZONE_RULE ENTER_UNDER_YOUR_CONTROL.
+  - DAMAGE_ASSIGNMENT MAY_TO_CREATURE.
+- **Other single rules:**
+  - native.combat.become_attacking.
+  - native.spell.set_x.
+  - native.counters.each_kind.
+  - bind totalPower, totalToughness, hurtPlayers.
+  - DIES filter foughtAlone.
+  - SCRY field toBottom.
+  - ROLLED_DIE filter lastOfRoll, bind highestResult.
+  - MEMORY devour.devoured.type.*.
+  - entry tallies entry.sacrificedPower, entry.sacrificedToughness.
+  - automatic keys action.blighted, action.proliferated, action.cast.
+  - MEMORY damage.excessMoved.
+  - automatic key entry.copied.
+  - ENTER_AS random.
+  - predicate PAIRED_WITH.
+  - duration UNTIL afterThisTurn; canonical tag 10 of the expiry hook.
+  - EXILE_AS_RESOLVES to HAND.
+  - MEMORY controller.cyclesThisGame.*.
+  - CONTROLLER_MATCHES reads the owner of a card without a controller.
+  - faceDownAs without a size.
+  - previous shares ARTIFACT_CREATURE_OR_LAND.
+  - ZONE_RULE DECK_IDENTITY takes subtypes.

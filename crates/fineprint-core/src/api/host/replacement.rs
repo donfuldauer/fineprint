@@ -5801,7 +5801,11 @@ impl World {
                 let controller = self
                     .live_controller(id)
                     .ok_or_else(|| failure("missing entrant".into()))?;
-                self.expire_mana_benefit(effect, controller);
+                self.expire_mana_benefit(
+                    effect,
+                    controller,
+                    crate::effects::ExpiryHook::EndOfTurnCleanup,
+                );
             }
             // CR 707.2. The original can have left in the same batch; its values stay.
             if self.zones.object(copied).is_some() {
@@ -5832,7 +5836,11 @@ impl World {
             let given = self.given_ability(&ctx, ability)?;
             let effect =
                 self.install_entry_change(id, fineprint_dsl::ability::Layer::L6, &given)?;
-            self.expire_mana_benefit(effect, controller);
+            self.expire_mana_benefit(
+                effect,
+                controller,
+                crate::effects::ExpiryHook::EndOfTurnCleanup,
+            );
         }
         if plan.prepared {
             self.prepare_permanent(id, false)?;

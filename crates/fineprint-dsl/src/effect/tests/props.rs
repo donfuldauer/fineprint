@@ -465,6 +465,7 @@ enter_as: None,
         22 => {
             let divided = flag(rng);
             I::PutCounters {
+                up_to: Default::default(),
                 maximum_total: (divided != Some(true)).then_some(7),
                 divided,
                 objects: sel(rng),
@@ -718,6 +719,7 @@ for_each_target: None,
                 other => other,
             });
             I::ChooseFrom {
+                each: Default::default(),
                 each_chooser:None,
                 also_choose:None,
                 start_with_controller:None,
@@ -805,6 +807,7 @@ for_each_target: None,
             until_end_of_turn: false,
         },
         82 => I::RedirectDamage {
+                  live_group: Default::default(),
             from: gen_subject(rng),
             to: gen_subject(rng),
             duration: gen_duration(rng),
