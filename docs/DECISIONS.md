@@ -20404,3 +20404,13 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** the lines that were left mostly lacked one of about eighty such things. A general member unlocks several cards and stays testable with invented ones.
 
 **Alternatives:** a native effect for each card (R4 forbids it, and nobody could check them all); wait for more grammar (it can't say what the engine can't do).
+
+## Bug hunt B027 — What one "next time" prevention covers
+**Decision:** A use of a `Uses` prevention effect on damage covers every damage event of that source in the same batch, and queues its follow-up events once. The effect goes when the batch ends.
+**Rationale:** CR 615.8: the next time a source deals damage, all of that simultaneous damage is prevented.
+**Alternatives:** A shield-less effect that expires after the batch (needs the sources to be known when it is registered).
+
+## Bug hunt B029 — Timeout answer of a combat declaration
+**Decision:** The default stays the empty declaration where that is legal. Otherwise it is one declaration that meets the maximum of requirements, taken from the solver (ascending ids, not acting preferred on ties) and needing no cost.
+**Rationale:** A timeout must give a legal answer, the same one in every replay (R3).
+**Alternatives:** Rejecting the timeout, or asking again, which leaves the match stuck.

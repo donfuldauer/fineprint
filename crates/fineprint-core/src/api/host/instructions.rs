@@ -2090,6 +2090,12 @@ impl EffectHost for World {
             .combat_object(source)
             .map(|c| c.characteristics)
             .or_else(|| self.lki.get(source).map(|r| r.characteristics().clone()))
+            // A spell has what it was given on the stack.
+            .or_else(|| {
+                super::Board::of(self)
+                    .live_value(source)
+                    .map(|v| v.characteristics)
+            })
             .is_some_and(|c| crate::events::damage_keywords(&c).deathtouch);
         Some(crate::events::excess_damage(
             &self.combat_object(target)?.characteristics,
