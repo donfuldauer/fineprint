@@ -257,6 +257,13 @@ impl InterpEnv for World {
                     .into_iter()
                     .filter(|p| self.opponents(player, *p)),
             )),
+            "game.playerCounters" => Some(
+                InterpEnv::players(self)
+                    .into_iter()
+                    .filter_map(|p| self.game.player(p))
+                    .flat_map(|p| p.counters().values().copied())
+                    .fold(0i64, i64::saturating_add),
+            ),
             "opponent.maxPoison" => {
                 let poison = PlayerStat::Counters("poison".into());
                 Some(
@@ -499,6 +506,20 @@ impl InterpEnv for World {
     }
     fn blocks(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
         self.permanents.blocks(blocker, attacker)
+    }
+    fn has_adventure(&self, object: ObjectId) -> bool {
+        self.own_definition(object).is_some_and(|d| {
+            d.faces
+                .iter()
+                .any(|f| f.face_kind == fineprint_dsl::card::FaceKind::Adventure)
+        })
+    }
+    fn activations_this_turn(&self, source: ObjectId, ability_id: &str) -> i64 {
+        let key = self
+            .activation_with_key(source, ability_id)
+            .map_or_else(|| ability_id.to_owned(), |(_, _, key)| key);
+        let uses = self.play.used_turn.get(&(source, key));
+        i64::from(uses.copied().unwrap_or_default())
     }
     fn unblocked(&self, attacker: ObjectId) -> bool {
         self.permanents.unblocked(attacker)

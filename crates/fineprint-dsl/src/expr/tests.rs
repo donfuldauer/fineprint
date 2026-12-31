@@ -839,6 +839,7 @@ fn req_dsl_003_predicate_parameterless_names() {
         "IS_TOKEN",
         "IS_COLORLESS",
         "IS_MULTICOLORED",
+        "HAS_ADVENTURE",
         "FACE_UP",
         "FACE_DOWN",
         "TAPPED",

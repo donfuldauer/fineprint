@@ -2071,6 +2071,26 @@ pub(super) fn bind_linked_returns(
     {
         return;
     }
+    // CR 607.2a, 702.66a. Delve exiles cards too, though the word stands for the instruction.
+    if let ([(reader, link)], []) = (returns.as_slice(), producers.as_slice()) {
+        let mut delves = lines
+            .iter_mut()
+            .enumerate()
+            .filter(|(i, _)| i != reader)
+            .flat_map(|(_, line)| &mut line.ast)
+            .filter_map(|a| match a {
+                fineprint_dsl::ability::AbilityAST::Keyword(k)
+                    if k.keyword == "DELVE" && k.base.link_ids.is_none() =>
+                {
+                    Some(k)
+                }
+                _ => None,
+            });
+        if let (Some(delve), None) = (delves.next(), delves.next()) {
+            delve.base.link_ids = Some(vec![link.clone()]);
+            return;
+        }
+    }
     // CR 607.2a, 607.4. The departure trigger and the prohibition
     // may read the same exile action. Never merge unrelated returns.
     use fineprint_dsl::ability::{AbilityAST, StaticEffect};

@@ -456,6 +456,8 @@ pub enum PredicateAST {
     IsToken,
     /// `IS_COLORLESS`.
     IsColorless,
+    /// `HAS_ADVENTURE`: the card has an Adventure, whatever it is now (CR 715.2a).
+    HasAdventure,
     /// `IS_MULTICOLORED`.
     IsMulticolored,
     /// `FACE_UP`.
@@ -1270,6 +1272,7 @@ impl PredicateAST {
             PredicateAST::IsCardOrToken => "IS_CARD_OR_TOKEN",
             PredicateAST::IsToken => "IS_TOKEN",
             PredicateAST::IsColorless => "IS_COLORLESS",
+            PredicateAST::HasAdventure => "HAS_ADVENTURE",
             PredicateAST::IsMulticolored => "IS_MULTICOLORED",
             PredicateAST::FaceUp => "FACE_UP",
             PredicateAST::FaceDown => "FACE_DOWN",
@@ -1344,6 +1347,7 @@ impl PredicateAST {
             "IS_CARD_OR_TOKEN" => PredicateAST::IsCardOrToken,
             "IS_TOKEN" => PredicateAST::IsToken,
             "IS_COLORLESS" => PredicateAST::IsColorless,
+            "HAS_ADVENTURE" => PredicateAST::HasAdventure,
             "IS_MULTICOLORED" => PredicateAST::IsMulticolored,
             "FACE_UP" => PredicateAST::FaceUp,
             "FACE_DOWN" => PredicateAST::FaceDown,

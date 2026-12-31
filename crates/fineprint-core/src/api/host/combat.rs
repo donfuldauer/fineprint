@@ -441,6 +441,20 @@ impl World {
                     .params
                     .insert("resolvedPriceId".into(), origin.get().into());
             }
+            // CR 601.3. One cast in all: the use belongs to this effect.
+            if entry.modification.kind == RuleKind::CastPermission
+                && let Some(limit) = entry.modification.params.remove("limit")
+                && let Some(source) = entry.source
+            {
+                let key = format!("turn.accepted.cast.resolved.{}", origin.get());
+                if limit != 1 || self.play.used_turn.contains_key(&(source, key.clone())) {
+                    continue;
+                }
+                entry
+                    .modification
+                    .params
+                    .insert("usageKey".into(), key.into());
+            }
             for entry in self.targeting_parts(origin, entry) {
                 effects
                     .register_rule(EffectId::new(effects.len() as u64), entry)

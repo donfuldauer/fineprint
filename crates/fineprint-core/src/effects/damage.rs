@@ -889,6 +889,7 @@ fn prevent<H: EffectHost>(
                         p,
                         PredicateAST::HasColor { .. }
                             | PredicateAST::IsColorless
+                            | PredicateAST::HasAdventure
                             | PredicateAST::HasCardType { .. }
                     )
                 };

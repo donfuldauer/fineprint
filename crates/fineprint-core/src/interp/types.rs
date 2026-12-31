@@ -318,6 +318,14 @@ pub trait InterpEnv {
     fn blocked(&self, _attacker: ObjectId) -> bool {
         false
     }
+    /// Whether the card of this object has an Adventure (CR 715.2a).
+    fn has_adventure(&self, _object: ObjectId) -> bool {
+        false
+    }
+    /// How often the ability of `source` with this id has been activated this turn.
+    fn activations_this_turn(&self, _source: ObjectId, _ability_id: &str) -> i64 {
+        0
+    }
     /// True once the attacker becomes unblocked (CR 509.1h).
     fn unblocked(&self, _attacker: ObjectId) -> bool {
         false

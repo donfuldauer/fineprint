@@ -1318,16 +1318,21 @@ impl World {
         if !self.cast_window_open(req) {
             return false;
         }
+        let law = self.x_law(req);
+        if law.max.is_some_and(|most| most < law.min) {
+            return false;
+        }
         let depends = self.script(req).targets_use_x();
         let unannounced = match legal(None) {
             Announce::Unsupported => return false,
             // Most payments are cheapest at zero. A required card with
             // mana value X may exist only at a strictly positive value.
             Announce::Legal(_) if !depends => {
-                return pay(0, None)
+                return pay(law.min, None)
                     || self
                         .card_price_values(req, &self.all_modes(req))
                         .into_iter()
+                        .filter(|x| *x >= law.min && law.max.is_none_or(|most| *x <= most))
                         .any(|x| pay(x, None));
             }
             found => matches!(found, Announce::Legal(_)),
