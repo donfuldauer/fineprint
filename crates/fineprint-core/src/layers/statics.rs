@@ -3081,6 +3081,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | HistoryQuery::CardsDiscardedThisTurn { .. }
                 | HistoryQuery::ScriedOrSurveilledThisTurn { .. }
                 | HistoryQuery::SearchedLibraryThisTurn { .. }
+                | HistoryQuery::LandsTappedForManaThisTurn { .. }
                 // What left the battlefield is frozen, and no layer changes a card in a graveyard.
                 | HistoryQuery::ZoneChangesThisTurn {
                     from: Some(Zone::Battlefield),

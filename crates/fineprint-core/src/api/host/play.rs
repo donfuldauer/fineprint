@@ -451,7 +451,8 @@ pub(crate) struct Play {
     pub(super) spending: Option<(ObjectId, Option<fineprint_dsl::effect::SpendAs>)>,
     /// CR 601.2f. What a permission adds to the cost of the spell being announced, scoped like
     /// `spending`.
-    pub(super) permission_price: Option<Vec<CostAST>>,
+    /// The number is the generic mana by which a permission reduces it.
+    pub(super) permission_price: Option<(Vec<CostAST>, u64)>,
     pub(super) proposals: BTreeMap<ObjectId, casting::Proposal>,
     pub(super) slots: BTreeMap<ObjectId, Vec<TargetSlotAST>>,
     pub(super) target_controllers: BTreeMap<ObjectId, BTreeMap<ObjectId, PlayerId>>,
@@ -2473,7 +2474,7 @@ impl World {
                     let cycling = self.begin_cycling(*object, ability_id);
                     // CR 608.2h. The cost can remove what the source is attached to.
                     let host = crate::interp::InterpEnv::attached_to(self, *object);
-                    let saved_paid = self.play.hooks.activation_paid.replace((0, false));
+                    let saved_paid = self.play.hooks.activation_paid.replace((0, false, 0));
                     let outcome = casting::activate_with(
                         self,
                         choices,
@@ -3241,11 +3242,7 @@ impl World {
         let cp = txn.checkpoint();
         let spending = txn.state().play.spending;
         txn.state_mut().play.spending = Some((req.object, spend_as));
-        let price = if during_resolution {
-            vec![]
-        } else {
-            self.permission_price(req)
-        };
+        let price = self.permission_terms(req, during_resolution);
         let previous_price = txn.state_mut().play.permission_price.replace(price);
         let hints = casting::CostHints {
             entwine: self.entwine_cost(req),
@@ -3691,6 +3688,28 @@ pub(super) fn look_permission_fault(
     (!read).then(|| "faceDown is true, with the zone EXILE and a LINKED reference".to_owned())
 }
 
+/// After the colon of an `alsoAs`: the spell has undaunted (CR 702.125a).
+const UNDAUNTED: &str = "UNDAUNTED";
+/// After the colon of an `alsoAs`: the spell has affinity for artifacts (CR 702.41a).
+const AFFINITY_FOR_ARTIFACTS: &str = "AFFINITY_ARTIFACT";
+/// After the colon of an `alsoAs`: the permission is for a creature spell only.
+const IF_CREATURE: &str = "IF_CREATURE";
+
+/// The generic mana by which `LESS_n` after the colon of an `alsoAs` reduces the cost.
+fn lessened(terms: &str) -> Option<u64> {
+    let digits = terms.strip_prefix("LESS_")?;
+    let n = digits
+        .parse::<u64>()
+        .ok()
+        .filter(|n| (1..=99).contains(n))?;
+    (n.to_string() == digits).then_some(n)
+}
+
+/// What the `alsoAs` of a grant says after the colon.
+fn grant_suffix(grant: &crate::effects::PlayPermission) -> Option<&str> {
+    Some(grant.also_as.as_deref()?.split_once(':')?.1)
+}
+
 /// REQ-ING-008. Why the `alsoAs` of a grant says how to play the cards in a way that isn't known.
 pub(super) fn grant_mode_fault(mode: &str) -> Option<String> {
     let known = match mode.split_once(':') {
@@ -3698,10 +3717,13 @@ pub(super) fn grant_mode_fault(mode: &str) -> Option<String> {
             matches!(
                 base,
                 "PLAY" | "CAST_ONLY" | "PLAY_DURING_NEXT_TURN" | "CAST_DURING_NEXT_TURN"
-            ) && matches!(
+            ) && (matches!(
                 spending,
                 "ANY_TYPE" | "ANY_COLOR" | "COLORLESS_AS_ANY_COLOR"
-            )
+            ) || matches!(base, "PLAY" | "CAST_ONLY")
+                && matches!(spending, UNDAUNTED | AFFINITY_FOR_ARTIFACTS | IF_CREATURE)
+                || matches!(base, "PLAY" | "CAST_ONLY") && lessened(spending).is_some())
+                && (base, spending) != ("PLAY", IF_CREATURE)
         }
         None => {
             matches!(
@@ -3797,6 +3819,11 @@ impl World {
         if grant.also_as.as_deref() == Some("CAST_AS_ADVENTURE") {
             return cast_mode == "NORMAL" && self.is_adventure_half(req.object, *face_index);
         }
+        if grant_suffix(grant) == Some(IF_CREATURE)
+            && !self.is_creature_spell(req.caster, req.object, *face_index, cast_mode)
+        {
+            return false;
+        }
         if let Some(mode) = Self::priced_mode(grant) {
             return cast_mode == mode;
         }
@@ -3811,6 +3838,61 @@ impl World {
         let registry = crate::keywords::KeywordRegistry::with_all();
         self.alternative_modes(req.caster, &registry, req.object, unbound_from(zone))
             .contains(&cast_mode.as_str())
+    }
+
+    /// Whether this face of `object` would be a creature spell if `p` cast it in this way.
+    fn is_creature_spell(&self, p: PlayerId, object: ObjectId, face: u32, mode: &str) -> bool {
+        self.proposed_view(p, object, face, mode)
+            .is_some_and(|v| v.characteristics.card_types.contains("Creature"))
+    }
+
+    /// CR 601.2f. What `req` costs more (life for a tax included) and how much generic mana less,
+    /// by the permission that it is cast with.
+    pub(super) fn permission_terms(
+        &self,
+        req: &CastRequest,
+        during_resolution: bool,
+    ) -> (Vec<CostAST>, u64) {
+        let (mut price, less) = if during_resolution {
+            (vec![], 0)
+        } else {
+            (self.permission_price(req), self.grant_discount(req))
+        };
+        price.extend(self.command_tax_in_life(req.object));
+        (price, less)
+    }
+
+    /// CR 601.2f. The most generic mana by which a resolved permission for `req` reduces its cost.
+    fn grant_discount(&self, req: &CastRequest) -> u64 {
+        use crate::interp::InterpEnv;
+        let p = req.caster;
+        let grants = self.play.hooks.grants.iter();
+        grants
+            .filter_map(|(grant, expiry)| {
+                let terms = grant_suffix(grant)?;
+                let count = match terms {
+                    UNDAUNTED => {
+                        let mut all = self.players();
+                        all.retain(|&other| InterpEnv::opponents(self, p, other));
+                        all.len() as u64
+                    }
+                    AFFINITY_FOR_ARTIFACTS => {
+                        let mut all = self.zones.contents(ZoneId::Battlefield);
+                        all.retain(|&id| {
+                            self.live_controller(id) == Some(p)
+                                && InterpEnv::object(self, id).is_some_and(|v| {
+                                    v.characteristics.card_types.contains("Artifact")
+                                })
+                        });
+                        all.len() as u64
+                    }
+                    other => lessened(other)?,
+                };
+                self.grant_supports_mode(req, grant, expiry)
+                    .then_some(count)
+            })
+            .max()
+            .unwrap_or(0)
     }
 
     /// CR 715.2. Whether this face of `object` is its Adventure.
@@ -4595,6 +4677,7 @@ impl ActionHost for World {
         // CR 601.3. Permissions to cast the card, whatever its cost.
         let mut general = vec![];
         let mut sides = vec![];
+        let mut creatures = vec![];
         for (&object, (player, turn, kind)) in &self.play.exiled {
             if kind == "ADVENTURE" {
                 if *player == p
@@ -4638,8 +4721,11 @@ impl ActionHost for World {
                 // this object may independently allow normal casting.
                 let priced = Self::priced_mode(grant);
                 let side = grant.also_as.as_deref() == Some("CAST_AS_ADVENTURE");
+                let creature = grant_suffix(grant) == Some(IF_CREATURE);
                 let list = if side {
                     &mut sides
+                } else if creature {
+                    &mut creatures
                 } else if priced.is_some() {
                     &mut origins
                 } else {
@@ -4652,6 +4738,8 @@ impl ActionHost for World {
                     Some(
                         if side {
                             "AS_ADVENTURE"
+                        } else if creature {
+                            "CREATURE_SPELL"
                         } else {
                             "PLAY_PERMISSION"
                         }
@@ -4698,6 +4786,8 @@ impl ActionHost for World {
         // CR 118.9, 702.37c. A permission to cast the card allows its alternative
         // costs too, except one bound to a zone, which has its own permission.
         general.extend(self_cast);
+        // A permission for creature spells comes after the ones for every spell.
+        general.extend(creatures);
         for (object, zone, normal, permission) in general {
             origins.push((object, zone, normal, permission.clone()));
             for mode in self.alternative_modes(p, &registry, object, unbound_from(zone)) {
@@ -4727,6 +4817,11 @@ impl ActionHost for World {
                 // CR 715.3a. "As an Adventure" allows the other half alone.
                 if own_permission.as_deref() == Some("AS_ADVENTURE")
                     && !self.is_adventure_half(object, face_index)
+                {
+                    return None;
+                }
+                if own_permission.as_deref() == Some("CREATURE_SPELL")
+                    && !self.is_creature_spell(p, object, face_index, mode)
                 {
                     return None;
                 }

@@ -928,10 +928,16 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // Readers and load checks of members that any effect of the kind can have. Each decides by
         // the action or the member that it names, never by the card.
         ("api/host/flow.rs", "consume_spell_prices") => {
-            matches!(kind, "Prohibition" | "PaymentMethod" | "TimingPermission")
+            matches!(
+                kind,
+                "Prohibition" | "PaymentMethod" | "TimingPermission" | "AltCostGrant"
+            )
         }
         ("api/host/cast_grants.rs", "next_cast_fault") => {
-            matches!(kind, "ZoneRule" | "PaymentMethod" | "TimingPermission")
+            matches!(
+                kind,
+                "ZoneRule" | "PaymentMethod" | "TimingPermission" | "AltCostGrant"
+            )
         }
         ("api/host/cast_facts.rs", "is_fact")
         | (
@@ -962,6 +968,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             matches!(kind, "CostReduction" | "CostIncrease")
         }
         ("api/host/cast_grants.rs", "is_own_grant") => kind == "ZoneRule",
+        ("api/host/leader.rs", "tax_fault" | "tax_life") => kind == "ZoneRule",
         ("api/host/play.rs", "use_limit_fault") => kind == "CastPermission",
         ("api/host/play.rs", "look_permission_fault") => {
             matches!(kind, "CastPermission" | "PlayPermission")

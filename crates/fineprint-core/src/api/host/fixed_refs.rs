@@ -258,6 +258,7 @@ impl Fixing<'_> {
                 | HistoryQuery::LifeGainedThisTurn { player }
                 | HistoryQuery::CardsDrawnThisTurn { player }
                 | HistoryQuery::SearchedLibraryThisTurn { player, .. }
+                | HistoryQuery::LandsTappedForManaThisTurn { player }
                 | HistoryQuery::CardsDiscardedThisTurn { player }
                 | HistoryQuery::ScriedOrSurveilledThisTurn { player, .. } => of_players(player),
                 HistoryQuery::CountersPutThisTurn { by, condition, .. } => {

@@ -800,6 +800,7 @@ impl Reads<'_> {
                         | DistinctAttr::Color
                         | DistinctAttr::Name
                         | DistinctAttr::ManaValue
+                        | DistinctAttr::ManaCost
                         | DistinctAttr::CounterKind => false,
                     }
             }

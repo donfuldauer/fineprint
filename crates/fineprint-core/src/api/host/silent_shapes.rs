@@ -439,6 +439,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::play::free_exile_fault(rule))
                         .or_else(|| super::play::land_ban_fault(rule))
                         .or_else(|| super::rules::life_floor_fault(rule))
+                        .or_else(|| super::leader::tax_fault(rule))
                         .or_else(|| ban_fault(rule))
                         .or_else(|| crate::combat::attack::requirement_fault(rule))
                         .or_else(|| cause_fault(rule)),

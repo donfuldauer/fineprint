@@ -23,6 +23,9 @@ struct Crafting {
 
 crate::rename::rename_ids!(Crafting { cards } keep { names });
 
+/// The filter of an EXILED event for what pays the cost of a craft ability.
+pub(super) const CRAFT_COST: &str = "craftCost";
+
 /// The links of keyword abilities. Objects are named by their generation (CR 400.7), so a link
 /// never reaches what an object becomes in another zone.
 #[derive(Clone, Debug, Default)]
@@ -191,13 +194,23 @@ impl World {
             .activation(source, ability_id)
             .map(|a| names(&a.base))
             .unwrap_or_default();
-        if !names.is_empty() {
+        if !names.is_empty() || self.uses_turn_fact(CRAFT_COST) {
             let craft = Crafting {
                 names,
                 cards: vec![],
             };
             self.play.links.crafting.insert(entry, craft);
         }
+    }
+
+    /// CR 702.167a. Whether the costs of a craft ability on top of the stack are being paid.
+    pub(super) fn pays_for_craft(&self) -> bool {
+        self.play.activating.is_some()
+            && self
+                .play
+                .stack
+                .last()
+                .is_some_and(|e| self.play.links.crafting.contains_key(&e.id))
     }
 
     /// CR 607.2a, 607.2q. From now on the cards exiled to pay for the spell `entry` are noted, if

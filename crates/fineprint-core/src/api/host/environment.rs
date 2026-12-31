@@ -119,6 +119,15 @@ impl World {
             let place = n.saturating_add(1);
             view.designations.insert(format!("spellOfTurn.{place}"));
         }
+        // CR 400.7d, 702.185a. The permanent and the spell that it was know the cost paid for it.
+        if self
+            .memories
+            .get(view.id)
+            .and_then(|m| m.spell_history())
+            .is_some_and(|h| crate::keywords::was_cast_with(h, "warp"))
+        {
+            view.designations.insert("castForWarp".into());
+        }
         for key in self.play.chronicle.designations(view.id, view.controller) {
             view.designations.insert(key.into());
         }

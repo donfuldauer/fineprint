@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Who attacked whom in one turn: the creature and the player it attacked directly.
 pub type Attacks = BTreeSet<(ObjectId, Option<PlayerId>)>;
 
+/// The deed of tapping a land for mana (CR 106.12), as `LANDS_TAPPED_FOR_MANA_THIS_TURN` counts it.
+pub(crate) const LANDS_TAPPED: &str = "LANDS_TAPPED_FOR_MANA_THIS_TURN";
+
 /// The records of one match.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Chronicle {
@@ -47,13 +50,15 @@ pub struct Chronicle {
     pub(crate) dice: BTreeMap<PlayerId, i64>,
     /// CR 701.26. The permanents that became tapped this turn.
     pub(crate) tapped: BTreeSet<ObjectId>,
+    /// CR 701.25a. The cards that were put into a graveyard this turn by surveilling.
+    pub(crate) surveilled: BTreeSet<ObjectId>,
     /// How often each player did what a memory key counts, in this turn.
     pub(crate) deeds: BTreeMap<(PlayerId, String), i64>,
     /// The same for the whole match.
     pub(crate) deeds_ever: BTreeMap<(PlayerId, String), i64>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped } keep { looks, searches, steps, venues, led, dice, deeds, deeds_ever });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled } keep { looks, searches, steps, venues, led, dice, deeds, deeds_ever });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -75,6 +80,7 @@ impl Chronicle {
         self.led.clear();
         self.dice.clear();
         self.tapped.clear();
+        self.surveilled.clear();
         self.deeds.clear();
     }
 
@@ -167,6 +173,10 @@ impl CanonicalEncode for Chronicle {
         if !self.tapped.is_empty() {
             out.extend_from_slice(b"TAPPED");
             self.tapped.encode_canonical(out);
+        }
+        if !self.surveilled.is_empty() {
+            out.extend_from_slice(b"SURVEILLED");
+            self.surveilled.encode_canonical(out);
         }
         if !self.deeds.is_empty() {
             out.extend_from_slice(b"DEEDS");

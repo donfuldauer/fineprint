@@ -399,6 +399,16 @@ fn matches(
         FilterValue::Int(minimum) if key == "minimumDamage" && matcher.kind == EventKind::DamageDealt => {
             matches!(event.fields.get("amount"), Some(EventField::Value(FilterValue::Int(n))) if *minimum > 0 && n >= minimum)
         }
+        // CR 602.2b. What was really paid to activate the ability.
+        FilterValue::Int(minimum)
+            if matches!(key.as_str(), "minManaSpent" | "minLoyaltyRemoved")
+                && matcher.kind == EventKind::Activated =>
+        {
+            let paid = if key == "minManaSpent" { "manaSpent" } else { "loyaltyRemoved" };
+            *minimum > 0
+                && matches!(event.fields.get(paid),
+                    Some(EventField::Value(FilterValue::Int(n))) if n >= minimum)
+        }
         FilterValue::Bool(true) if key == "perCounter" => {
             matches!(matcher.kind, EventKind::CountersPut | EventKind::CountersRemoved)
                 && matcher.batch != Some(DslEventBatch::OneOrMore)

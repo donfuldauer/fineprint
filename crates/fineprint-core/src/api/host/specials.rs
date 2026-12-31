@@ -437,11 +437,27 @@ impl World {
         self.play.used_turn.keys().any(|(_, name)| *name == key)
     }
 
-    fn special_purpose(&self, p: PlayerId, id: ObjectId, kind: &str) -> SpendPurpose {
+    fn special_purpose(
+        &self,
+        p: PlayerId,
+        id: ObjectId,
+        kind: &str,
+        route: &Route,
+    ) -> SpendPurpose {
         use crate::interp::InterpEnv;
         let mut purpose = SpendPurpose::new(["special"]);
         if kind == "TURN_FACE_UP" {
             purpose.tags.insert("special:face-up".into());
+            // CR 702.37b. A megamorph cost is a morph cost.
+            match route.route_kind.as_str() {
+                "MORPH" => {
+                    purpose.tags.insert("cost:morph".into());
+                }
+                "MANIFEST" => {
+                    purpose.tags.insert("special:manifest-up".into());
+                }
+                _ => {}
+            }
             if self
                 .object(id)
                 .is_some_and(|o| o.characteristics.card_types.contains("Creature"))
@@ -471,7 +487,7 @@ impl World {
                     let ManaPart::Payable(m) = cost.mana() else {
                         return false;
                     };
-                    let purpose = self.special_purpose(p, id, kind);
+                    let purpose = self.special_purpose(p, id, kind, route);
                     self.can_pay_special(p, id, &cost, m, &purpose)
                 })
             })
@@ -630,7 +646,7 @@ impl World {
             .ok_or_else(|| failure("invalid special cost".into()))?;
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
-        let purpose = casting::PaymentUse::Special(self.special_purpose(p, id, kind));
+        let purpose = casting::PaymentUse::Special(self.special_purpose(p, id, kind, &route));
         let outcome = casting::pay_locked(&mut txn, cp, ctx, p, id, &cost, purpose)?;
         *self = txn
             .into_state()

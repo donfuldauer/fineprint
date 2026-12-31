@@ -306,6 +306,14 @@ fn checked_slot(slot: &TargetSlotAST) -> std::borrow::Cow<'_, TargetSlotAST> {
     })
 }
 
+/// CR 702.148a. The keyword with one set of targets for its own cost and one for every other.
+const CLEAVE: &str = "CLEAVE";
+
+/// Whether `req` casts the spell for its cleave cost.
+fn cleaves(req: &CastRequest) -> bool {
+    matches!(&req.kind, CastKind::Spell { cast_mode, .. } if cast_mode == CLEAVE)
+}
+
 impl World {
     // CR 601.2b, 702.194b. A teamwork cost linked to a mandatory
     // second mode is announced together with that mode, before targets.
@@ -396,6 +404,9 @@ impl World {
                 rule.params.get("keyword").is_some_and(|v| v == "TEAMWORK")
                     && super::payments::automatic_payments(rule, modes.len()) > 0
             });
+        }
+        if keyword == CLEAVE {
+            return cleaves(req);
         }
         if costs.additional.is_empty() {
             return false;
@@ -1420,7 +1431,10 @@ impl World {
             allowed
         };
         let mut possible = routes(&ctx, &script.slots, &script.effect);
-        if !possible[0]
+        // CR 702.148a. The way to cast it was chosen already, so only its targets matter.
+        if self.target_cost(req) == Some(CLEAVE) {
+            possible[usize::from(!cleaves(req))] = false;
+        } else if !possible[0]
             && !self.target_cost(req).is_some_and(|keyword| {
                 self.additional_rules(req)
                     .iter()

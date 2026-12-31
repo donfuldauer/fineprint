@@ -346,6 +346,8 @@ fn put_this_turn(
 ) -> Result<bool, InterpError> {
     use crate::events::{GameEvent, Outcome, ZoneChangeCause as Why};
     use fineprint_dsl::expr::PutCause;
+    // CR 701.25a. The host notes which cards an instruction to surveil put there.
+    let surveilled = || env.chronicle().is_some_and(|c| c.surveilled.contains(&id));
     for record in turn_records(env, "turn.moves")? {
         let Outcome::ZoneChange(m) = record.outcome else {
             continue;
@@ -361,11 +363,13 @@ fn put_this_turn(
         return Ok(from.is_none_or(|z| z == origin)
             && not_from.is_none_or(|z| z != origin)
             && cause.is_none_or(|c| {
-                why == Some(match c {
+                let named = match c {
                     PutCause::Discard => Why::Discard,
                     PutCause::Mill => Why::Mill,
                     PutCause::Sacrifice => Why::Sacrifice,
-                })
+                    PutCause::Surveil => return surveilled(),
+                };
+                why == Some(named)
             }));
     }
     Ok(false)
@@ -593,6 +597,8 @@ fn block_pair(
 
 /// The designation of an object without a name.
 pub(crate) const NAMELESS: &str = "NAMELESS";
+/// The memory key with the mana value of the card that the source discovered last (CR 701.57c).
+pub(crate) const DISCOVERED: &str = "discovered.manaValue";
 
 /// The designation of an object that was turned face up this turn.
 pub(crate) const TURNED_FACE_UP: &str = "TURNED_FACE_UP_THIS_TURN";
@@ -1413,6 +1419,14 @@ pub fn eval_value(
             match ctx.chosen.get(key) {
                 Some(super::ChosenValue::Number(n)) => Ok(*n),
                 None if ctx.chosen.contains_key(&paid) => Ok(0),
+                _ => Err(InterpError::UnboundVariable(key.clone())),
+            }
+        }
+        // CR 701.57c. What the last instruction to discover in this resolution found.
+        ValueExpressionAST::Memory(key) if key == super::DISCOVERED => {
+            let memory = ctx.source.and_then(|id| env.memory(id));
+            match memory.and_then(|m| m.choice(key)) {
+                Some(ChoiceValue::Number(n)) => Ok(*n),
                 _ => Err(InterpError::UnboundVariable(key.clone())),
             }
         }
@@ -2367,6 +2381,15 @@ fn distinct_values(attr: DistinctAttr, view: &ObjectView) -> BTreeSet<String> {
             .map(|bit| bit.to_string())
             .collect(),
         DistinctAttr::ManaValue => BTreeSet::from([view.mana_value.to_string()]),
+        // CR 202.1. The order of the symbols makes no difference.
+        DistinctAttr::ManaCost => (c.mana_cost.iter())
+            .map(|cost| {
+                let mut symbols: Vec<String> =
+                    cost.symbols().iter().map(ToString::to_string).collect();
+                symbols.sort();
+                symbols.concat()
+            })
+            .collect(),
         DistinctAttr::CounterKind => (view.counters.iter())
             .filter(|(_, n)| **n > 0)
             .map(|(kind, _)| kind.clone())
@@ -2430,6 +2453,10 @@ fn distinct(attr: DistinctAttr, views: &[ObjectView]) -> i64 {
                 .collect::<BTreeSet<i64>>()
                 .len(),
         ),
+        DistinctAttr::ManaCost => {
+            let all = views.iter().flat_map(|v| distinct_values(attr, v));
+            len_i64(all.collect::<BTreeSet<String>>().len())
+        }
         DistinctAttr::Power => len_i64(
             views
                 .iter()
@@ -2482,7 +2509,7 @@ fn paid_type_verb(key: &str) -> Option<&str> {
             rest,
             "color.white" | "color.blue" | "color.black" | "color.red" | "color.green"
         );
-    (quality && matches!(verb, "sacrificed" | "discarded" | "tapped")).then_some(verb)
+    (quality && matches!(verb, "sacrificed" | "discarded" | "tapped" | "exiled")).then_some(verb)
 }
 
 /// `HISTORY(query)`, answered from the history ledger for the current turn and from the
@@ -2577,6 +2604,21 @@ fn eval_history(
                     count.saturating_add(record.counters_on(id, kind.as_deref(), by.as_deref()));
             }
             Ok(count)
+        }
+        // CR 106.12. Counted by the host as each land is tapped for mana.
+        HistoryAST::LandsTappedForManaThisTurn { player } => {
+            let who = players_of(env, ctx, player)?;
+            Ok(env.chronicle().map_or(0, |record| {
+                sat_sum(
+                    record
+                        .deeds
+                        .iter()
+                        .filter(|((p, deed), _)| {
+                            who.contains(p) && deed == super::chronicle::LANDS_TAPPED
+                        })
+                        .map(|(_, n)| *n),
+                )
+            }))
         }
         HistoryAST::SearchedLibraryThisTurn {
             player,

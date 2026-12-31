@@ -7,7 +7,7 @@
 use super::*;
 use crate::effects::VoteChoice;
 use crate::events::GameEvent;
-use crate::interp::InterpEnv;
+use crate::interp::{InterpEnv, Referent};
 use crate::triggers::{EventField, TriggerEvent};
 use fineprint_dsl::ability::{EventKind, EventMatcher, FilterValue, RuleKind};
 use std::collections::BTreeSet;
@@ -107,6 +107,9 @@ impl World {
     pub(super) fn trial_deeds(&mut self, id: ObjectId) {
         if self.asks_for(&["foughtThisTurn"]) {
             self.play.chronicle.fought.insert(id);
+        }
+        if self.asks_for(&["SURVEIL"]) {
+            self.play.chronicle.surveilled.insert(id);
         }
         if self.asks_for(&["loyaltyActivatedThisTurn"]) {
             self.play.loyalty.insert(id);
@@ -383,6 +386,43 @@ impl World {
             let n = self.play.chronicle.looks.entry((p, surveil)).or_default();
             *n = n.saturating_add(1);
         }
+        self.refresh_counts()
+    }
+
+    /// CR 400.7, 701.25a. Notes which of the cards that were `looked` at to surveil are in a graveyard
+    /// now, if a card of the match asks for it.
+    pub(super) fn record_surveilled(&mut self, looked: &[Referent]) {
+        if !self.asks_for(&["SURVEIL"]) {
+            return;
+        }
+        let turn = self.game.turn().turn_number();
+        let batches = self.events.log().batches().iter().rev();
+        let moved: Vec<ObjectId> = batches
+            .take_while(|batch| batch.turn == turn)
+            .flat_map(|batch| &batch.events)
+            .filter_map(|record| match record.outcome {
+                crate::events::Outcome::ZoneChange(m)
+                    if m.to.kind() == ZoneKind::Graveyard
+                        && looked.iter().any(|r| {
+                            *r == Referent::Object(m.old) || *r == Referent::Object(m.new)
+                        }) =>
+                {
+                    Some(m.new)
+                }
+                _ => None,
+            })
+            .collect();
+        self.play.chronicle.surveilled.extend(moved);
+    }
+
+    /// CR 106.12. `player` has tapped a land for mana.
+    pub(super) fn record_land_tapped(&mut self, player: PlayerId) -> Result<(), Interrupt> {
+        if !self.uses_turn_fact(crate::interp::LANDS_TAPPED) {
+            return Ok(());
+        }
+        let deed = (player, crate::interp::LANDS_TAPPED.to_owned());
+        let n = self.play.chronicle.deeds.entry(deed).or_default();
+        *n = n.saturating_add(1);
         self.refresh_counts()
     }
 

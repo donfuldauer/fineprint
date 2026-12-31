@@ -1226,8 +1226,12 @@ impl World {
             _ => mana,
         };
         event = event.with_field("tapInCost", EventField::Value(FilterValue::Bool(taps)));
-        if !mana && let Some((life, sacrificed)) = self.play.hooks.activation_paid {
+        if !mana && let Some((life, sacrificed, removed)) = self.play.hooks.activation_paid {
             event = event
+                .with_field(
+                    "loyaltyRemoved",
+                    EventField::Value(FilterValue::Int(removed)),
+                )
                 .with_field("lifePaid", EventField::Value(FilterValue::Bool(life > 0)))
                 .with_field(
                     "sacrificed",
@@ -2442,6 +2446,12 @@ impl World {
                 if let Some(player) = controller {
                     e.fields
                         .insert("eventController".into(), EventField::Player(player));
+                }
+                // CR 702.167a. Exiled to pay the cost of a craft ability.
+                if e.kinds.contains(&EventKind::Exiled) && self.pays_for_craft() {
+                    let paid = FilterValue::Bool(true);
+                    let key = super::keyword_links::CRAFT_COST.into();
+                    e.fields.insert(key, EventField::Value(paid));
                 }
                 // CR 702.110b. Only a completed sacrifice during resolution
                 // of this exploit instance counts, including self-sacrifice.

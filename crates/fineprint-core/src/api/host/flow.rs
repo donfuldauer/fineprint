@@ -363,6 +363,19 @@ impl World {
             payer,
             spell,
         ));
+        // CR 118.9, 601.2i. An alternative cost for the next spell was there for this one.
+        if let Some(view) = interp::InterpEnv::object(self, spell) {
+            let costs = self
+                .play
+                .rules
+                .applying(fineprint_dsl::ability::RuleKind::AltCostGrant, payer);
+            forced.extend(costs.filter_map(|entry| {
+                let params = &entry.modification.params;
+                (params.get("nextCast").is_some_and(|v| *v == true)
+                    && self.matches_spell_view(entry, payer, view.clone()))
+                .then(|| params.get("resolvedPriceId")?.as_u64().map(EffectId::new))?
+            }));
+        }
         // CR 601.3b. The next spell uses the timing up, whenever it is cast.
         for entry in self
             .play

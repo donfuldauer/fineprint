@@ -698,6 +698,19 @@ impl StateHost for World {
         if let KeywordAction::Mutated { object } = action {
             self.record_mutation(object);
         }
+        // CR 608.2h, 701.57c. The mana value of the discovered card, as it was in exile.
+        if let KeywordAction::Discovered {
+            discovered: Some(card),
+            ..
+        } = action
+            && self.uses_turn_fact(crate::interp::DISCOVERED)
+            && let Some(source) = self.play.hooks.current.as_ref().and_then(|ctx| ctx.source)
+            && let Some(view) = InterpEnv::object(self, card).or_else(|| InterpEnv::lki(self, card))
+        {
+            let n = crate::memory::ChoiceValue::Number(view.mana_value);
+            let record = self.memories.get_mut_or_default(source);
+            record.set_choice(crate::interp::DISCOVERED, n);
+        }
         let event = match action {
             // CR 702.140d: observe the resulting creature after the merge.
             KeywordAction::Mutated { object } => TriggerEvent::new(vec![EventKind::Mutated])

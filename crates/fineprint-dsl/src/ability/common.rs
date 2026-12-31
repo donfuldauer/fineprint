@@ -238,6 +238,10 @@ crate::expr::json::wire_enum! {
         Teamwork => "TEAMWORK",
         /// Teamwork was not announced.
         NotTeamwork => "NOT_TEAMWORK",
+        /// The spell is cast for its cleave cost (CR 702.148).
+        Cleaved => "CLEAVED",
+        /// The spell isn't cast for its cleave cost.
+        NotCleaved => "NOT_CLEAVED",
     }
 }
 
@@ -250,6 +254,7 @@ impl TargetCostCondition {
             Self::Gift | Self::NotGift => "GIFT",
             Self::Bargained | Self::NotBargained => "BARGAIN",
             Self::Teamwork | Self::NotTeamwork => "TEAMWORK",
+            Self::Cleaved | Self::NotCleaved => "CLEAVE",
         }
     }
 
@@ -258,7 +263,7 @@ impl TargetCostCondition {
     pub fn requires_payment(self) -> bool {
         matches!(
             self,
-            Self::Kicked | Self::Gift | Self::Bargained | Self::Teamwork
+            Self::Kicked | Self::Gift | Self::Bargained | Self::Teamwork | Self::Cleaved
         )
     }
 }

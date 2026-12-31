@@ -845,7 +845,8 @@ fn validate_grant_sources(value: &Value) -> Result<(), String> {
 // power or toughness it is the tested object, whose own power and toughness can be read too. In a
 // comparison about a player it is that player.
 fn validate_affected(value: &Value) -> Result<(), String> {
-    const HISTORY_OF_PLAYER: [&str; 4] = [
+    const HISTORY_OF_PLAYER: [&str; 5] = [
+        "LANDS_TAPPED_FOR_MANA_THIS_TURN",
         "LIFE_LOST_THIS_TURN",
         "LIFE_GAINED_THIS_TURN",
         "CARDS_DRAWN_THIS_TURN",

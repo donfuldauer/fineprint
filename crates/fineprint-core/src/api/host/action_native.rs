@@ -1126,6 +1126,11 @@ impl World {
                 .items;
             let looked = ctx.linked.get(key).map_or(0, Vec::len);
             effects::execute_zone_instruction(self, choices, ctx, i)?;
+            if kind == EventKind::Surveil
+                && let Some(cards) = ctx.linked.get(key)
+            {
+                self.record_surveilled(cards);
+            }
             if kind == EventKind::Scry && std::mem::take(&mut self.play.hooks.scry_replaced) {
                 return Ok(());
             }

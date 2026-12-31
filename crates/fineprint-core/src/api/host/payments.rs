@@ -560,6 +560,29 @@ pub(super) struct Sacrifice {
 
 crate::rename::rename_ids!(Sacrifice { object } keep { selector, reduction });
 
+/// The start of `cost.object.<verb>.manaSymbols.<color>`, after the verb.
+const SYMBOLS_OF: &str = "manaSymbols.";
+
+/// CR 107.4, 700.5. How many mana symbols of each color the mana cost of `view` has. A hybrid
+/// symbol counts for each of its colors.
+pub(super) fn symbols_of(view: &ObjectView) -> [(&'static str, i64); 5] {
+    [
+        ("manaSymbols.white", 'W'),
+        ("manaSymbols.blue", 'U'),
+        ("manaSymbols.black", 'B'),
+        ("manaSymbols.red", 'R'),
+        ("manaSymbols.green", 'G'),
+    ]
+    .map(|(key, letter)| {
+        let cost = view.characteristics.mana_cost.as_ref();
+        let n = cost.map_or(0, |cost| {
+            let symbols = cost.symbols().iter();
+            symbols.filter(|s| s.to_string().contains(letter)).count()
+        });
+        (key, i64::try_from(n).unwrap_or(i64::MAX))
+    })
+}
+
 /// The most ways to announce the sacrifices of a spell that an offer looks at.
 const MAX_ANNOUNCEMENTS: u32 = 512;
 
@@ -599,14 +622,25 @@ impl Sacrifice {
     }
 }
 
+/// The public zone from which `rule` lets a player cast cards.
+fn priced_zone(rule: &RuleModification) -> Option<Zone> {
+    match rule.params.get("zone")?.as_str()? {
+        "EXILE" => Some(Zone::Exile),
+        "GRAVEYARD" => Some(Zone::Graveyard),
+        _ => None,
+    }
+}
+
 /// CR 118.9, 601.3. The cost for which the static permission `entry` lets a player cast spells from
 /// their library rather than for their mana cost: `CAST_PERMISSION` with the zone LIBRARY and a
-/// `cost`. `None` for every other permission.
+/// `cost`. From exile or a graveyard the cost is life equal to the mana value of the spell. `None`
+/// for every other permission.
 pub(super) fn library_price(entry: &RuleEntry) -> Option<&[CostAST]> {
     let cost = entry.modification.cost.as_deref()?;
     (entry.modification.kind == RuleKind::CastPermission
         && entry.action() == Some(crate::actions::ACTION_CAST)
-        && crate::actions::names_library(entry)
+        && (crate::actions::names_library(entry)
+            || is_value_in_life(cost) && priced_zone(&entry.modification).is_some())
         && !entry.modification.params.contains_key("onlyMode"))
     .then_some(cost)
 }
@@ -1184,6 +1218,8 @@ impl World {
                                 | "spells"
                                 | "usageKey"
                                 | "useManaValue"
+                                | "nextCast"
+                                | "resolvedPriceId"
                         )
                     })
                     || !r.params.contains_key("spells")
@@ -1285,14 +1321,15 @@ impl World {
             .rules
             .applying(RuleKind::CastPermission, player)
             .any(|e| priced(&e))
-            || !self.is_from_library(player, object)
         {
             return vec![];
         }
+        let from = self.cast_from(object);
         self.play
             .rules
             .applying(RuleKind::CastPermission, player)
             .filter(priced)
+            .filter(|e| Self::names_origin(e, player, from))
             .filter(|e| self.permission_covers(e, player, object, index, Some("ALTERNATIVE")))
             .filter_map(|e| {
                 let mut grant = RuleModification::new(RuleKind::AltCostGrant);
@@ -1311,8 +1348,19 @@ impl World {
             .collect()
     }
 
-    /// Whether `object` is in the library of `player` or is a spell that was cast from there.
-    fn is_from_library(&self, player: PlayerId, object: ObjectId) -> bool {
+    /// Whether the permission `entry` of `player` is about cards in the zone `from`.
+    fn names_origin(entry: &RuleEntry, player: PlayerId, from: Option<ZoneId>) -> bool {
+        match priced_zone(&entry.modification) {
+            Some(zone) => {
+                from.is_some_and(|z| super::environment::zone(z.kind()) == zone)
+                    && (zone == Zone::Exile || from == Some(ZoneId::Graveyard(player)))
+            }
+            None => crate::actions::names_library(entry) && from == Some(ZoneId::Library(player)),
+        }
+    }
+
+    /// The zone of `object`, or the one that it was cast from if it is a spell.
+    fn cast_from(&self, object: ObjectId) -> Option<ZoneId> {
         // A proposal keeps the id the card had in the library (CR 400.7), as `proposed_view` reads.
         let current = match self.zones.object(object) {
             Some(record) => Some((object, record.zone)),
@@ -1322,22 +1370,22 @@ impl World {
                 .and_then(|old| self.zones.object_of_card(old.card()))
                 .and_then(|id| Some((id, self.zones.object(id)?.zone))),
         };
-        let from = match current {
+        match current {
             Some((id, ZoneId::Stack)) => self.recorded_cast_origin(id),
             other => other.map(|(_, zone)| zone),
-        };
-        from == Some(ZoneId::Library(player))
+        }
     }
 
     /// Whether a permission without a price of its own lets `player` cast this face of `object`
-    /// from their library for an alternative cost.
+    /// from where it is for an alternative cost.
     fn casts_from_library(&self, player: PlayerId, object: ObjectId, index: u32) -> bool {
+        let from = self.cast_from(object);
         self.play
             .rules
             .applying(RuleKind::CastPermission, player)
             .any(|e| {
                 e.action() == Some(crate::actions::ACTION_CAST)
-                    && crate::actions::names_library(e)
+                    && Self::names_origin(e, player, from)
                     && e.modification.cost.is_none()
                     && self.permission_covers(e, player, object, index, Some("ALTERNATIVE"))
             })
@@ -3080,7 +3128,7 @@ impl World {
         }
         let mut board = self.clone();
         if board.play.permission_price.is_none() {
-            board.play.permission_price = Some(self.permission_price(req));
+            board.play.permission_price = Some(self.permission_terms(req, false));
         }
         let mut source = req.object;
         if board
@@ -3155,11 +3203,19 @@ impl World {
         use fineprint_base::ids::{EffectId, Timestamp};
         let mut stages = self.applicable_stages(req, source);
         // CR 601.2f. Before the announcement the permission is looked up, then it is known.
-        let price = match &self.play.permission_price {
-            Some(price) => price.clone(),
-            None if matches!(req.kind, CastKind::Spell { .. }) => self.permission_price(req),
-            None => vec![],
+        let (price, discount) = match &self.play.permission_price {
+            Some(terms) => terms.clone(),
+            None if matches!(req.kind, CastKind::Spell { .. }) => self.permission_terms(req, false),
+            None => (vec![], 0),
         };
+        if discount > 0
+            && matches!(req.kind, CastKind::Spell { .. })
+            && let Ok(mana) = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{discount}}}"))
+        {
+            let mut less = RuleModification::new(RuleKind::CostReduction);
+            less.cost = Some(vec![CostAST::PayMana { mana }]);
+            Self::add_intrinsic_price(req, source, &mut stages, less);
+        }
         if !price.is_empty() && matches!(req.kind, CastKind::Spell { .. }) {
             let mut added = RuleModification::new(RuleKind::CostIncrease);
             added.cost = Some(price);
@@ -4493,6 +4549,11 @@ impl World {
                     | "ability:outlaw"
                     | "cost:has-x"
                     | "cost:has-c"
+                    | "cost:disturb"
+                    | "cost:cumulative-upkeep"
+                    | "cost:morph"
+                    | "special:manifest-up"
+                    | "spell:not-in-starting-deck"
                     | "spell:nonhand"
                     | "spell:no-abilities"
                     | "ability:class-level"
@@ -4911,7 +4972,7 @@ impl PayState for World {
         });
         self.play.hooks.paying_life = paying;
         lost.map_err(|_| PayError::Unpayable)?;
-        if let Some((life, _)) = &mut self.play.hooks.activation_paid {
+        if let Some((life, _, _)) = &mut self.play.hooks.activation_paid {
             *life = life.saturating_add(n);
         }
         Ok(())
@@ -5060,7 +5121,13 @@ impl PayState for World {
         let event = if kind == EventKind::Activated {
             let mut event = self
                 .activation_fields(event, p, object, false)
-                .with_field("stackAbility", crate::triggers::EventField::Object(id));
+                .with_field("stackAbility", crate::triggers::EventField::Object(id))
+                .with_field(
+                    "manaSpent",
+                    crate::triggers::EventField::Value(fineprint_dsl::ability::FilterValue::Int(
+                        InterpEnv::mana_spent_to_cast(self, id, None),
+                    )),
+                );
             self.announcement_fields(&mut event, id);
             self.contributor_event(id, event)
         } else {
@@ -5082,6 +5149,9 @@ impl PayState for World {
             let mut purpose = SpendPurpose::new(["other"]);
             if self.play.paying_x {
                 purpose.tags.insert("cost:has-x".into());
+            }
+            if self.resolves_cumulative_upkeep() {
+                purpose.tags.insert("cost:cumulative-upkeep".into());
             }
             self.spending_permissions(player, &mut purpose, None);
             return purpose;
@@ -5647,6 +5717,12 @@ impl CostHost for World {
         };
         if delta > 0 && !self.counter_placement_allowed(target, &kind) {
             return Err(PayError::Unpayable);
+        }
+        if res == CostResource::Loyalty
+            && delta < 0
+            && let Some((_, _, removed)) = &mut self.play.hooks.activation_paid
+        {
+            *removed = removed.saturating_sub(delta);
         }
         self.execute_one(if delta < 0 {
             GameEvent::RemoveCounters {
@@ -6513,7 +6589,7 @@ impl World {
             Err(error) => return Ok(Err(error)),
         }
         if let Some(n) = explicit_life
-            && let Some((life, _)) = &mut self.play.hooks.activation_paid
+            && let Some((life, _, _)) = &mut self.play.hooks.activation_paid
         {
             *life = life.saturating_add(n);
         }
@@ -6636,7 +6712,7 @@ impl World {
                     });
             if actually_sacrificed
                 && self.play.stack.last().is_some_and(|entry| entry.id == id)
-                && let Some((_, sacrificed)) = &mut self.play.hooks.activation_paid
+                && let Some((_, sacrificed, _)) = &mut self.play.hooks.activation_paid
             {
                 *sacrificed = true;
             }
@@ -6647,7 +6723,7 @@ impl World {
                 let seen = match verb {
                     "sacrificed" => actually_sacrificed,
                     "tapped" | "beheld" => true,
-                    "discarded" => self
+                    "discarded" | "exiled" => self
                         .zones
                         .object_of_card(card)
                         .and_then(|now| self.zones.object(now))
@@ -6709,9 +6785,14 @@ impl World {
                         "colorCount",
                         i64::from(view.characteristics.colors.bits().count_ones()),
                     ),
-                ] {
+                ]
+                .into_iter()
+                .chain(symbols_of(&view))
+                {
                     let key = format!("cost.object.{verb}.{stat}");
-                    if stat == "colorCount" && !self.uses_turn_fact(&key) {
+                    if (stat == "colorCount" || stat.starts_with(SYMBOLS_OF))
+                        && !self.uses_turn_fact(&key)
+                    {
                         continue;
                     }
                     if local_payment {
@@ -6895,6 +6976,30 @@ impl World {
         }
     }
 
+    /// CR 702.24a. Whether the ability that is resolving is that of cumulative upkeep.
+    fn resolves_cumulative_upkeep(&self) -> bool {
+        let Some(entry) = self
+            .play
+            .hooks
+            .resolving
+            .and_then(|id| self.play.stack.iter().find(|e| e.id == id))
+        else {
+            return false;
+        };
+        let (crate::resolve::EntryKind::Triggered(trigger), Some(source)) =
+            (&entry.kind, entry.source)
+        else {
+            return false;
+        };
+        let Some(view) = self.object(source).or_else(|| self.lki(source)) else {
+            return false;
+        };
+        view.characteristics.abilities.iter().any(|a| {
+            matches!(a, AbilityAST::Keyword(k) if k.keyword == "CUMULATIVE_UPKEEP"
+                && trigger.ability_id == format!("{}.k0", k.base.ability_id))
+        })
+    }
+
     fn activation_purpose(&self, player: PlayerId, source: ObjectId, name: &str) -> SpendPurpose {
         let mut purpose = self.ability_purpose(source);
         if let Some(keyword) = self.activation_keyword(source, name) {
@@ -7025,6 +7130,21 @@ impl World {
         }
         if origin == Some(ZoneId::Exile) {
             purpose.tags.insert("spell:exile".into());
+        }
+        if self
+            .zones
+            .object(id)
+            .is_some_and(|o| o.owner != player || !self.in_starting_deck(o.card))
+        {
+            purpose.tags.insert("spell:not-in-starting-deck".into());
+        }
+        // CR 702.146a. The front face has the ability, and it is a cast from the graveyard.
+        if matches!(origin, Some(ZoneId::Graveyard(_)))
+            && self
+                .face_at(id, 0)
+                .is_some_and(|front| keyword(front, "DISTURB"))
+        {
+            purpose.tags.insert("cost:disturb".into());
         }
         if let Some(zone) = origin {
             if zone != ZoneId::Hand(player) {
@@ -7977,6 +8097,13 @@ impl World {
             id,
             true,
         );
+        if tapped_for_mana
+            && self
+                .object(id)
+                .is_some_and(|o| o.characteristics.card_types.contains("Land"))
+        {
+            self.record_land_tapped(p)?;
+        }
         let event = if tapped_for_mana {
             event.with_field(
                 "tappedForMana",

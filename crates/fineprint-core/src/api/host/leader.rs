@@ -46,6 +46,25 @@ impl Command {
         self.damage.encode_canonical(out);
     }
 }
+/// The action of the rule of a card whose tax in the command zone is paid with life.
+const TAX_LIFE: &str = "COMMAND_TAX_IN_LIFE";
+
+/// REQ-ING-008. Why the tax of a card would not be read as `rule` states it.
+pub(super) fn tax_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    if rule.params.get("action").is_none_or(|v| v != TAX_LIFE) {
+        return None;
+    }
+    let amount = rule
+        .params
+        .get("amount")
+        .and_then(serde_json::Value::as_u64);
+    let sound = rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
+        && amount.is_some_and(|n| (1..=99).contains(&n))
+        && rule.params.len() == 2
+        && rule.cost.is_none();
+    (!sound).then(|| format!("{TAX_LIFE} is a ZONE_RULE with an amount of life only"))
+}
+
 impl World {
     // CR 903.3, 903.8. Count successful announcements from command
     // across both leaders, never signature spells or the tax paid.
@@ -93,18 +112,55 @@ impl World {
                     })
             })
     }
-    pub(super) fn command_tax(&self, id: ObjectId) -> u64 {
+    /// The card that `id` is or was in the command zone, and how often it was cast from there.
+    fn taxed_card(&self, id: ObjectId) -> Option<(CardId, u64)> {
         let command = &self.play.command;
         let card = command.announcing.get(&id).copied().or_else(|| {
             self.zones
                 .object(id)
                 .filter(|o| o.zone == ZoneId::Command)
                 .map(|o| o.card)
-        });
-        let n = card
-            .and_then(|c| command.casts.get(&c))
-            .copied()
-            .unwrap_or_default();
+        })?;
+        Some((card, command.casts.get(&card).copied().unwrap_or_default()))
+    }
+    /// The life that `card` asks for each earlier cast in place of the mana.
+    fn tax_life(&self, card: CardId) -> Option<u64> {
+        use fineprint_dsl::ability::{AbilityAST, RuleKind, StaticEffect};
+        let abilities = &self.defs.get(&card)?.faces.first()?.abilities;
+        abilities.iter().find_map(|a| {
+            let AbilityAST::Static(a) = a else {
+                return None;
+            };
+            a.effects.iter().find_map(|e| match e {
+                StaticEffect::Rule(r) if r.kind == RuleKind::ZoneRule => {
+                    (r.params.get("action")? == TAX_LIFE)
+                        .then(|| r.params.get("amount")?.as_u64())?
+                }
+                _ => None,
+            })
+        })
+    }
+    /// CR 903.8. The payment of life that takes the place of the tax, if there is any to pay.
+    pub(super) fn command_tax_in_life(
+        &self,
+        id: ObjectId,
+    ) -> Option<fineprint_dsl::ability::CostAST> {
+        if self.format.leader.is_none() {
+            return None;
+        }
+        let (card, n) = self.taxed_card(id).filter(|(_, n)| *n > 0)?;
+        let life = i64::try_from(n.saturating_mul(self.tax_life(card)?)).ok()?;
+        Some(fineprint_dsl::ability::CostAST::PayLife {
+            amount: fineprint_dsl::expr::ValueExpressionAST::Literal(life),
+        })
+    }
+    pub(super) fn command_tax(&self, id: ObjectId) -> u64 {
+        let Some((card, n)) = self.taxed_card(id) else {
+            return 0;
+        };
+        if self.tax_life(card).is_some() {
+            return 0;
+        }
         n.saturating_mul(
             self.format
                 .leader

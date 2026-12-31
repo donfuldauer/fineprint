@@ -152,6 +152,8 @@ wire_enum! {
         CreatureType => "CREATURE_TYPE",
         /// `COUNTER_KIND`: the kinds of the counters on the objects.
         CounterKind => "COUNTER_KIND",
+        /// `MANA_COST`: the symbols of the mana cost; an object without one has none.
+        ManaCost => "MANA_COST",
     }
 }
 
@@ -435,6 +437,8 @@ wire_enum! {
         Mill => "MILL",
         /// It was sacrificed.
         Sacrifice => "SACRIFICE",
+        /// It was put into the graveyard as a player surveilled.
+        Surveil => "SURVEIL",
     }
 }
 
@@ -1011,6 +1015,12 @@ pub enum HistoryQuery {
         player: PlayerSelectorAST,
         /// Only searches of the player's own library (`true`) or of another one (`false`).
         own_library: Option<bool>,
+    },
+    /// `LANDS_TAPPED_FOR_MANA_THIS_TURN` with required `player`: how often the player tapped a land
+    /// for mana.
+    LandsTappedForManaThisTurn {
+        /// The player.
+        player: PlayerSelectorAST,
     },
     /// `CREATURES_DIED_THIS_TURN` with optional `where`.
     CreaturesDiedThisTurn {
@@ -2159,6 +2169,7 @@ impl HistoryQuery {
             HistoryQuery::CountersPutThisTurn { .. } => "COUNTERS_PUT_THIS_TURN",
             HistoryQuery::ScriedOrSurveilledThisTurn { .. } => "SCRIED_OR_SURVEILLED_THIS_TURN",
             HistoryQuery::SearchedLibraryThisTurn { .. } => "SEARCHED_LIBRARY_THIS_TURN",
+            HistoryQuery::LandsTappedForManaThisTurn { .. } => "LANDS_TAPPED_FOR_MANA_THIS_TURN",
             HistoryQuery::CreaturesDiedThisTurn { .. } => "CREATURES_DIED_THIS_TURN",
             HistoryQuery::ZoneChangesThisTurn { .. } => "ZONE_CHANGES_THIS_TURN",
             HistoryQuery::DamageThisTurn(_) => "DAMAGE_THIS_TURN",
@@ -2233,6 +2244,9 @@ impl FromJson for HistoryQuery {
             "SCRIED_OR_SURVEILLED_THIS_TURN" => HistoryQuery::ScriedOrSurveilledThisTurn {
                 player: player(&mut o)?,
                 action: o.opt("action")?.map(LibraryLook::from_json).transpose()?,
+            },
+            "LANDS_TAPPED_FOR_MANA_THIS_TURN" => HistoryQuery::LandsTappedForManaThisTurn {
+                player: player(&mut o)?,
             },
             "SEARCHED_LIBRARY_THIS_TURN" => HistoryQuery::SearchedLibraryThisTurn {
                 player: player(&mut o)?,
@@ -2379,6 +2393,9 @@ impl Members for HistoryBody<'_> {
                     m.serialize_entry("action", action)?;
                 }
                 Ok(())
+            }
+            HistoryQuery::LandsTappedForManaThisTurn { player } => {
+                m.serialize_entry("player", player)
             }
             HistoryQuery::SearchedLibraryThisTurn {
                 player,

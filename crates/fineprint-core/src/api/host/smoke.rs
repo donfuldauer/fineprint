@@ -921,7 +921,10 @@ impl World {
                     "colorCount",
                     i64::from(view.characteristics.colors.bits().count_ones()),
                 ),
-            ] {
+            ]
+            .into_iter()
+            .chain(super::payments::symbols_of(&view))
+            {
                 record.set_choice(
                     &format!("cost.object.{verb}.{stat}"),
                     crate::memory::ChoiceValue::Number(amount),
@@ -1397,6 +1400,7 @@ fn put_from(predicate: &fineprint_dsl::expr::PredicateAST) -> Option<(ZoneKind, 
             Some(PutCause::Discard) => (ZoneKind::Hand, ZoneChangeCause::Discard),
             Some(PutCause::Mill) => (ZoneKind::Library, ZoneChangeCause::Mill),
             Some(PutCause::Sacrifice) => (ZoneKind::Battlefield, ZoneChangeCause::Sacrifice),
+            Some(PutCause::Surveil) => (ZoneKind::Library, ZoneChangeCause::Other),
             None if *not_from == Some(Zone::Hand) => (ZoneKind::Library, ZoneChangeCause::Other),
             None => (ZoneKind::Hand, ZoneChangeCause::Other),
         };

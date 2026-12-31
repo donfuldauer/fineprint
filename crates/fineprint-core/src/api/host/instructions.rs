@@ -62,9 +62,9 @@ pub(super) struct Hooks {
     // Only while executing a resolution payment, never between
     // decisions. Pair the source with the local captured attributes.
     pub(super) paid_attributes: Option<(ObjectId, BTreeMap<String, i64>)>,
-    // CR 602.2b. Life paid and sacrifice completed during a single
+    // CR 602.2b. Life paid, sacrifice completed and loyalty counters removed during a single
     // nonmana activation. The event copies these before the hook ends.
-    pub(super) activation_paid: Option<(i64, bool)>,
+    pub(super) activation_paid: Option<(i64, bool, i64)>,
     /// The life being lost now is paid. False between two decisions, so never encoded or hashed.
     pub(super) paying_life: bool,
     pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
@@ -604,6 +604,14 @@ impl World {
                     Discover { n } => Some(interp::eval_value(self, ctx, n).map_err(broken)?),
                     _ => None,
                 };
+                // CR 701.57c. Without a discovered card the number itself stands for its mana value.
+                if let (Some(n), Some(source)) = (amount, ctx.source)
+                    && self.uses_turn_fact(crate::interp::DISCOVERED)
+                {
+                    let n = crate::memory::ChoiceValue::Number(n);
+                    let record = self.memories.get_mut_or_default(source);
+                    record.set_choice(crate::interp::DISCOVERED, n);
+                }
                 crate::effects::execute_state_instruction(self, choices, ctx, i)?;
                 if let Some(n) = amount {
                     self.detect_events(&[crate::triggers::TriggerEvent::new(vec![
