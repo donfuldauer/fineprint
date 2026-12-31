@@ -809,7 +809,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/instructions.rs", "attachment_rules_allow") => kind == "SbaRule",
         // All helpers construct CostStages before the cost is locked.
         ("api/host/payments.rs", "spell_stages") => {
-            matches!(kind, "CostIncrease" | "CostReduction" | "AltCostGrant")
+            matches!(
+                kind,
+                "CostIncrease" | "CostReduction" | "CostMinimum" | "CostSet" | "AltCostGrant"
+            )
         }
         ("api/host/payments.rs", "apply_sacrifice_reduction" | "apply_harmonize_reduction") => {
             kind == "CostReduction"
@@ -881,7 +884,9 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         | ("api/host/rules.rs", "granted_cast_triggers") => kind == "ZoneRule",
         ("api/host/resolve.rs", "filtered_candidates") => kind == "TargetingRule",
         ("api/host/rules.rs", "win_prohibited" | "exempt_players") => kind == "WinLoseRule",
-        ("api/host/triggers.rs", "trigger_modifiers" | "stack_waiting") => kind == "TriggerRule",
+        ("api/host/triggers.rs", "trigger_modifiers" | "check_state_triggers") => {
+            kind == "TriggerRule"
+        }
         ("layers/statics.rs", "group_parts") => {
             matches!(kind, "PaymentMethod" | "StationSubstitute")
         }
