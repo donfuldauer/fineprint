@@ -7,7 +7,7 @@
 use super::*;
 use crate::effects::VoteChoice;
 use crate::events::GameEvent;
-use crate::interp::{InterpEnv, ROLLED, Referent, STRUGGLED};
+use crate::interp::{BLOCKED, InterpEnv, ROLLED, Referent, STRUGGLED};
 use crate::triggers::{EventField, TriggerEvent};
 use fineprint_dsl::ability::{EventKind, EventMatcher, FilterValue, RuleKind};
 use std::collections::BTreeSet;
@@ -209,6 +209,50 @@ impl World {
         }
     }
 
+    /// CR 509.1. The creatures that block and those that become blocked by `events`.
+    pub(super) fn record_blocks(&mut self, events: &crate::combat::BlockEvents) {
+        if !self.asks_for(&[BLOCKED]) {
+            return;
+        }
+        for p in self.zones.players() {
+            let since = self.play.chronicle.blocks.entry(p).or_default();
+            since.0.extend(events.blocks.iter().copied());
+            since.0.extend(events.becomes_blocked.iter().copied());
+        }
+    }
+
+    /// CR 700.2. The modes of the ability `key` of `source` were chosen now, for a choice that
+    /// counts until the next combat of its controller is over.
+    pub(super) fn note_combat_choice(&mut self, source: ObjectId, key: String) {
+        let now = self.events.phase() == Some(Phase::Combat) && self.in_own_turn(source);
+        self.play
+            .chronicle
+            .combat_choices
+            .insert((source, key), now);
+    }
+
+    fn in_own_turn(&self, source: ObjectId) -> bool {
+        self.live_controller(source)
+            .is_some_and(|p| InterpEnv::is_active(self, p))
+    }
+
+    /// CR 700.2, 511.3. A combat ends. Its choices are those of the last combat from now on, and an
+    /// ability of the active player that made none has none.
+    pub(super) fn end_combat_choices(&mut self) {
+        for ((source, key), now) in std::mem::take(&mut self.play.chronicle.combat_choices) {
+            if self.live_controller(source).is_none() {
+                continue;
+            }
+            if !now && self.in_own_turn(source) {
+                let made = &mut self.play.chosen_modes;
+                made.retain(|(id, ability, _), _| *id != source || *ability != key);
+                continue;
+            }
+            let choices = &mut self.play.chronicle.combat_choices;
+            choices.insert((source, key), false);
+        }
+    }
+
     /// CR 502.1. What the players have as the turn begins, for the memory keys that ask for it.
     fn count_turn_start(&mut self) {
         if self.uses_turn_fact(HAND_AT_START) {
@@ -344,13 +388,29 @@ impl World {
         }
     }
 
+    /// Lets every player have attacked the others this turn, with `id`, if the card on trial asks.
+    pub(super) fn trial_attacks(&mut self, id: ObjectId) {
+        if !self.asks_for(&["ATTACKED_THIS_TURN"]) {
+            return;
+        }
+        let players = self.zones.players();
+        for &by in &players {
+            for &p in players.iter().filter(|&&p| p != by) {
+                self.play.chronicle.attacks_now.insert((id, by, (p, false)));
+            }
+        }
+    }
+
     /// Makes the trial's spell `id` the turn's spell of the number that the card on trial asks for.
     pub(super) fn trial_cast_order(&mut self, id: ObjectId) {
         let asked = (1..=9_usize).find(|n| self.asks_for(&[&format!("spellOfTurn.{n}")]));
         let (Some(n), Some(spell)) = (asked, InterpEnv::object(self, id)) else {
             return;
         };
-        let other = self.zones.contents(ZoneId::Battlefield).into_iter().next();
+        // The trial of a spell that only targets spells has no permanent: the spell itself serves.
+        let mut others = self.zones.contents(ZoneId::Battlefield);
+        others.extend(self.zones.contents(ZoneId::Stack));
+        let other = others.into_iter().find(|&o| o != id);
         let Some(other) = other.and_then(|o| InterpEnv::object(self, o)) else {
             return;
         };
@@ -403,6 +463,9 @@ impl World {
             let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
             for p in team {
                 if let Some((since, before)) = self.play.chronicle.struggles.get_mut(&p) {
+                    *before = std::mem::take(since);
+                }
+                if let Some((since, before)) = self.play.chronicle.blocks.get_mut(&p) {
                     *before = std::mem::take(since);
                 }
             }

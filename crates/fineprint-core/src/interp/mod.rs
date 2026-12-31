@@ -51,7 +51,7 @@ pub(crate) use expr::{
     DISCOVERED, NAMELESS, ROLLED, TURNED_FACE_UP, counted_players, key_of_player, rolled_result,
 };
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};
-pub(crate) use past_facts::{PAST_FACTS, STRUGGLED};
+pub(crate) use past_facts::{BLOCKED, PAST_FACTS, STRUGGLED};
 pub(crate) use resolve::AFFECTED_PLAYER;
 pub(crate) use resolve::select_filtered;
 pub use resolve::{partition_possible, resolve_players, resolve_reference, select_objects};

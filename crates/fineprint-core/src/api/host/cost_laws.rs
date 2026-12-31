@@ -117,6 +117,7 @@ fn gained(value: &Value) -> Option<Vec<String>> {
         .map(|name| {
             let base = fineprint_dsl::ability::AbilityBase::new("gained");
             let k = fineprint_dsl::ability::KeywordInstanceAST::new(base, name.as_str()?);
+            crate::keywords::ALL_KEYWORDS.get(&k.keyword)?;
             crate::keywords::check_instance(&k).ok()?;
             Some(k.keyword)
         })

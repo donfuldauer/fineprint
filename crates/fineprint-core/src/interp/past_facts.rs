@@ -27,9 +27,11 @@ pub(crate) const BANDED: &str = "BANDED_WITH_SOURCE";
 /// A creature that was declared as an attacker or a blocker between the last upkeep step of the
 /// controller and the one before.
 pub(crate) const STRUGGLED: &str = "ATTACKED_OR_BLOCKED_SINCE_YOUR_LAST_UPKEEP";
+/// A creature that blocked, or that a creature blocked, in the same time.
+pub(crate) const BLOCKED: &str = "BLOCKED_OR_BEEN_BLOCKED_SINCE_YOUR_LAST_UPKEEP";
 
 /// All of them.
-pub(crate) const PAST_FACTS: [&str; 7] = [
+pub(crate) const PAST_FACTS: [&str; 8] = [
     DRAWN,
     CAST_BY_YOU,
     DIED_DAMAGED,
@@ -37,6 +39,7 @@ pub(crate) const PAST_FACTS: [&str; 7] = [
     SAME_ATTACK,
     BANDED,
     STRUGGLED,
+    BLOCKED,
 ];
 
 /// Whether `subject` has the designation `kind`, or `None` if it isn't one of [`PAST_FACTS`].
@@ -73,6 +76,9 @@ pub(super) fn past_fact(
         BANDED => ctx
             .source
             .is_some_and(|id| env.banded_together(id, object.id)),
+        BLOCKED => env
+            .chronicle()
+            .is_some_and(|c| c.in_blocks(ctx.controller, object.id)),
         _ => env
             .chronicle()
             .is_some_and(|c| c.struggled(ctx.controller, object.id)),

@@ -215,3 +215,166 @@ fn a_card_lifts_its_own_copy_limit() {
     let some = rule("A deck can have up to seven cards named Synthetic Reader.");
     assert_eq!(some["max"], 7);
 }
+
+/// The lines of a card with written readings, as JSON; an unread line is empty.
+fn lines_of(text: &str, lines: &[Value]) -> Vec<Value> {
+    let config = TokenizerConfig::default();
+    let mut grammar = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+    grammar.set_readings(readings(lines).unwrap());
+    let card = grammar.parse(&record(text));
+    let nodes = card.abilities[0].iter().map(|l| &l.ast);
+    nodes
+        .map(|ast| serde_json::to_value(ast).unwrap())
+        .collect()
+}
+
+fn shared() -> Value {
+    json!({"ref":"LINKED","linkId":"action.linked.exiled.shared"})
+}
+
+fn plays_shared(ability: usize, text: &str) -> Value {
+    let node = json!({"kind":"TRIGGERED","abilityId":"@","functionsIn":["BATTLEFIELD"],
+        "trigger":{"mode":"EVENT","event":{"kind":"CARD_PLAYED","subject":{"ref":"CONTROLLER"},
+            "filters":{"exiledWith":"action.linked.exiled.shared"}}},
+        "effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]});
+    line(ability, text, ("abilities", json!([node])))
+}
+
+const EXILES: &str = "When this creature enters, exile target card from a graveyard.";
+
+/// REQ-ING-007, CR 607.2a. The event filter for cards "exiled with" the source gets the name of the
+/// link, and a line that only names the zone exiles nothing.
+#[test]
+fn an_event_filter_shares_the_exile_link() {
+    let zone = "Whenever you cast a spell from exile this way, you gain 1 life.";
+    let gain = line(1, zone, ("words", json!("You gain 1 life.")));
+    let read = lines_of(
+        &format!("{EXILES}\n{zone}\n{ODD}"),
+        &[gain, plays_shared(2, ODD)],
+    );
+    let link = &read[0][0]["linkIds"][0];
+    assert!(link.is_string(), "{read:?}");
+    assert_eq!(&read[2][0]["linkIds"][0], link);
+    let event = &read[2][0]["trigger"]["event"];
+    assert_eq!(&event["filters"]["exiledWith"], link, "{event}");
+    assert!(read[1][0].get("linkIds").is_none(), "{read:?}");
+    // Nothing exiles.
+    let alone = lines_of(&format!("{FIRST}\n{ODD}"), &[plays_shared(1, ODD)]);
+    assert_eq!(alone[1], json!([]));
+}
+
+/// REQ-ING-007, CR 607.2a. A spell that is exiled as it resolves can have the link.
+#[test]
+fn a_spell_exiled_as_it_resolves_has_the_link() {
+    let odd = "Whenever a creature is called, exile it as it fades.";
+    let mut node = json!({"kind":"TRIGGERED","abilityId":"@","functionsIn":["BATTLEFIELD"],
+        "trigger":{"mode":"EVENT","event":{"kind":"CAST","subject":{"pred":"IS_CREATURE"},
+            "bind":{"object":"$triggerSubject"}}},
+        "effect":[{"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"PERMANENT"},"effects":[
+            {"type":"RULE","kind":"ZONE_RULE","action":"EXILE_AS_RESOLVES",
+                "objects":{"ref":"BOUND","var":"$triggerSubject"},
+                "linkId":"action.linked.exiled.shared"}]}]});
+    for declared in [false, true] {
+        if declared {
+            node["linkIds"] = json!(["action.linked.exiled.shared"]);
+        }
+        let files = line(0, odd, ("abilities", json!([node])));
+        let read = lines_of(&format!("{odd}\n{ODD}"), &[files, plays_shared(1, ODD)]);
+        let rule = &read[0][0]["effect"][0]["effects"][0];
+        let link = &read[1][0]["trigger"]["event"]["filters"]["exiledWith"];
+        assert!(link.is_string(), "{read:?}");
+        assert_eq!(&rule["linkId"], link);
+        assert_eq!(&read[0][0]["linkIds"], &json!([link]));
+        assert_eq!(read[0][0]["linkIds"], read[1][0]["linkIds"]);
+    }
+}
+
+/// REQ-ING-006, CR 607.2a. Looking at the exiled cards doesn't keep them from being linked.
+#[test]
+fn cards_exiled_face_down_can_be_looked_at_and_linked() {
+    let looks = "When this creature enters, exile the top card of your library face down. You may look at it for as long as it remains exiled.";
+    let reader = json!({"kind":"ACTIVATED","abilityId":"@","cost":[{"cost":"TAP_SOURCE"}],
+        "effect":[{"op":"MOVE","objects":shared(),"toZone":"HAND"}]});
+    let reader = line(1, ODD, ("abilities", json!([reader])));
+    let read = lines_of(&format!("{looks}\n{ODD}"), &[reader]);
+    let link = &read[1][0]["effect"][0]["objects"]["linkId"];
+    assert!(link.is_string(), "{read:?}");
+    assert_eq!(&read[0][0]["linkIds"], &json!([link]));
+    let effect = read[0][0]["effect"].as_array().unwrap();
+    assert_eq!(effect.last().unwrap()["op"], "LOOK_AT");
+    // Nor does damage before the exile.
+    let hurts = "{T}: This creature deals 1 damage to you. Exile the top card of your library. You may play that card this turn.";
+    let read = lines_of(&format!("{hurts}\n{ODD}"), &[plays_shared(1, ODD)]);
+    let link = &read[1][0]["trigger"]["event"]["filters"]["exiledWith"];
+    assert!(link.is_string(), "{read:?}");
+    assert_eq!(&read[0][0]["linkIds"], &json!([link]));
+}
+
+/// REQ-ING-006, CR 706.3. A row of a result table can name two results.
+#[test]
+fn a_result_row_names_two_results() {
+    let table = |row: &str| {
+        let text = format!(
+            "{{T}}: Roll a six-sided die.\n{row} \u{2014} Draw a card.\n3 \u{2014} You gain 1 life.\n4-6 \u{2014} You gain 2 life."
+        );
+        lines_of(&text, &[])
+    };
+    let read = table("1 or 2");
+    assert_eq!(read.len(), 1);
+    assert_eq!(read, table("1-2"));
+    assert_eq!(read[0][0]["effect"][0]["body"].as_array().unwrap().len(), 3);
+    assert_eq!(table("1 or 4"), [json!([])]);
+}
+
+/// REQ-ING-006. "It" isn't the target when that can be a player.
+#[test]
+fn counters_on_it_are_not_those_of_a_player() {
+    for target in ["target player", "target opponent", "any target"] {
+        let text = format!(
+            "When this creature enters, it deals X damage to {target}, where X is the number of charge counters on it."
+        );
+        let read = lines_of(&text, &[]);
+        let amount = &read[0][0]["effect"][0]["amount"]["ATTR"];
+        assert_eq!(amount["attr"], json!({"COUNTERS":"charge"}), "{read:?}");
+        assert_ne!(amount["ref"], "TARGET", "{read:?}");
+    }
+}
+
+/// REQ-ING-007. The sums over all sacrificed permanents need no count of one, and what one of them
+/// was still does.
+#[test]
+fn totals_of_a_sacrifice_of_several() {
+    let odd = "{T}, Sacrifice two creatures: Gain what the sacrificed creatures had.";
+    let read = |key: &str| {
+        let node = json!({"kind":"ACTIVATED","abilityId":"@","cost":[{"cost":"TAP_SOURCE"},
+            {"cost":"SACRIFICE","count":{"LITERAL":2},
+                "selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}],
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},
+                "amount":{"MEMORY":format!("cost.object.sacrificed.{key}")}}]});
+        let node = line(0, odd, ("abilities", json!([node])));
+        lines_of(odd, &[node])[0] != json!([])
+    };
+    for key in ["totalPower", "totalToughness", "totalManaValue", "count"] {
+        assert!(read(key), "{key}");
+    }
+    assert!(!read("power"));
+}
+
+/// REQ-ING-007, CR 702.33a. A spell can note what was discarded for its kicker cost.
+#[test]
+fn a_spell_notes_the_card_discarded_for_its_kicker() {
+    let odd = "This creature notes the discarded card.";
+    let node = |action: &str| {
+        let node = json!({"kind":"STATIC","abilityId":"@","functionsIn":["STACK"],"effects":[
+            {"type":"RULE","kind":"ZONE_RULE","action":action,"key":"cast.fact.discarded",
+                "value":{"MEMORY":"cost.object.discarded.manaValue"}}]});
+        line(1, odd, ("abilities", json!([node])))
+    };
+    let noted = |first: &str, action: &str| {
+        lines_of(&format!("{first}\n{odd}"), &[node(action)])[1] != json!([])
+    };
+    let kicker = "Kicker\u{2014}{1}, Discard a card.";
+    assert!(noted(kicker, "REMEMBER_AT_CAST"));
+    assert!(!noted(kicker, "KEEP_COUNTERS"));
+    assert!(!noted(FIRST, "REMEMBER_AT_CAST"));
+}

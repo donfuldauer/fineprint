@@ -28,8 +28,12 @@ fn refused(card_type: &str, abilities: Value) -> bool {
     let mut def = serde_json::to_value(defs().remove(0)).unwrap();
     def["cardDefId"] = json!("test.refused");
     def["faces"][0]["abilities"] = abilities;
-    let Ok(mut def) = serde_json::from_value::<CardDefinitionDSL>(def) else {
-        return true;
+    let mut def = match serde_json::from_value::<CardDefinitionDSL>(def) {
+        Ok(def) => def,
+        Err(why) => {
+            eprintln!("refused: {why}");
+            return true;
+        }
     };
     if card_type != "Creature" {
         let f = &mut def.faces[0];
@@ -42,7 +46,15 @@ fn refused(card_type: &str, abilities: Value) -> bool {
     };
     let mut engine = crate::api::RulesEngine::new();
     let report = engine.register_card_definitions(vec![def]);
-    !report.rejected.is_empty() || !engine.get_card_support_report().remove(0).faults.is_empty()
+    if !report.rejected.is_empty() {
+        eprintln!("refused: {:?}", report.rejected);
+        return true;
+    }
+    let faults = engine.get_card_support_report().remove(0).faults;
+    if !faults.is_empty() {
+        eprintln!("refused: {faults:?}");
+    }
+    !faults.is_empty()
 }
 
 fn face(w: &mut World, id: ObjectId) -> &mut fineprint_dsl::card::CardFaceDSL {
@@ -209,7 +221,7 @@ fn holds(w: &World, source: ObjectId, id: ObjectId, test: &Value) -> bool {
 
 /// An activated ability with `effect` on one target of `selector`.
 fn aimed(selector: &Value, effect: Value) -> Value {
-    json!([{"kind":"ACTIVATED","abilityId":"test.aimed","cost":{"cost":"PAY_MANA","mana":"{0}"},
+    json!([{"kind":"ACTIVATED","abilityId":"test.aimed","cost":[{"cost":"PAY_MANA","mana":"{0}"}],
         "targets":[{"slot":0,"min":1,"max":1,"selector":selector}],"effect":[effect]}])
 }
 
@@ -247,7 +259,8 @@ fn req_dsl_003_could_be_enchanted_by() {
     .unwrap();
     live(&mut w);
     let test: PredicateAST =
-        serde_json::from_value(json!({"pred":"COULD_BE_ENCHANTED_BY","ref":it()})).unwrap();
+        serde_json::from_value(json!({"pred":"COULD_BE_ENCHANTED_BY","ref":"BOUND","var":"$it"}))
+            .unwrap();
     let ctx = named(aura)(source);
     let could = |id| {
         let view = InterpEnv::object(&w, id).unwrap();
@@ -306,12 +319,18 @@ fn req_layer_001_conditions_beyond_the_battlefield() {
     live(&mut w);
     assert_eq!(power(&w, source), Some(before + 1));
     let small =
-        json!({"pred":"COMPARE","cmp":"LE","lhs":{"MEMORY":"game.minLibrary"},"rhs":lit(0)});
+        json!({"pred":"COMPARE","cmp":"LE","lhs":{"MEMORY":"game.minLibrary"},"rhs":lit(2)});
     set(
         &mut w,
         source,
         given_if("7c", itself(), bonus(json!(5)), small),
     );
+    // Three cards in each library.
+    assert_eq!(power(&w, source), Some(before));
+    let top = w.zones.contents(ZoneId::Library(P2))[0];
+    let away = MoveRequest::new(ZoneKind::Graveyard);
+    w.zones.move_object(&mut w.ids, top, away).unwrap();
+    live(&mut w);
     assert_eq!(power(&w, source), Some(before + 5));
 }
 
@@ -362,7 +381,7 @@ fn req_dsl_010_only_loyalty_abilities_are_gained() {
         change(
             "6",
             itself(),
-            json!({"op":"GAIN_ACTIVATIONS","cards":{"zones":["GRAVEYARD"],"pred":"OWNED_BY",
+            json!({"op":"GAIN_ACTIVATIONS","cards":{"zones":["BATTLEFIELD"],"pred":"CONTROLLED_BY",
                 "player":me()},"onlyLoyalty":only}),
         )
     };
@@ -370,15 +389,19 @@ fn req_dsl_010_only_loyalty_abilities_are_gained() {
     assert!(refused("Artifact", given(json!(false))));
     let (mut w, source) = main_phase();
     let one = gain(lit(1));
-    let card = put(&mut w, P1, ZoneKind::Graveyard, "Artifact");
+    let card = put(&mut w, P1, ZoneKind::Battlefield, "Artifact");
     set(
         &mut w,
         card,
         json!([{"kind":"ACTIVATED","abilityId":"test.a",
-        "cost":{"cost":"PAY_MANA","mana":"{0}"},"effect":[one]}]),
+            "cost":[{"cost":"PAY_MANA","mana":"{0}"}],"effect":[one]},
+            {"kind":"ACTIVATED","abilityId":"test.b","isLoyalty":true,
+            "cost":[{"cost":"LOYALTY","delta":{"LITERAL":1}}],"effect":[one]}]),
     );
     set(&mut w, source, given(json!(true)));
-    assert!(w.activated_abilities(source, None).is_empty());
+    let gained = w.activated_abilities(source, None);
+    assert_eq!(gained.len(), 1);
+    assert_eq!(gained[0].is_loyalty, Some(true));
 }
 
 /// REQ-LAYER-003. CR 205.1a, 607.2d, 613.1d. Creatures are the chosen type, in a hand too.
@@ -446,7 +469,7 @@ fn req_dsl_003_deeds_of_this_turn() {
     w.play.loyalty.insert(bear);
     assert!(holds(&w, source, bear, &fought) && holds(&w, source, bear, &used));
     let second = json!({"zones":["STACK"],"op":"AND","conditions":[
-        {"pred":"IS_SPELL"}, is("spellOfTurn.2")]});
+        {"pred":"IS_CREATURE"}, is("spellOfTurn.2")]});
     let counter = json!({"op":"COUNTER_SPELL","objects":{"ref":"TARGET","slot":0}});
     assert!(!refused("Artifact", aimed(&second, counter)));
 }
@@ -469,6 +492,7 @@ fn req_core_006_requirement_that_an_attacker_brings() {
     let bear = put(&mut w, P1, ZoneKind::Battlefield, "Creature");
     let haste = json!({"kind":"KEYWORD","abilityId":"test.haste","keyword":"HASTE"});
     set(&mut w, bear, json!([haste]));
+    w.permanents.set_tapped(source, false).unwrap();
     let mut a = rule(forced(all));
     a.as_array_mut().unwrap().push(haste);
     set(&mut w, source, a);
@@ -491,15 +515,15 @@ fn req_core_006_another_player_declares() {
         r["kind"] = json!(kind);
         assert!(!refused("Enchantment", rule(r.clone())), "{kind}");
         let (mut w, source) = main_phase();
-        w.play.combat.active = Some(P2);
         let attack = kind == "ATTACK_REQUIREMENT";
-        if attack {
-            assert_eq!(w.declaring_player(true), P2);
-        }
+        let active = if attack { P2 } else { P1 };
+        w.play.combat.active = Some(active);
+        w.play.combat.defender = Some(P2);
+        assert_eq!(w.declaring_player(attack), P2);
         set(&mut w, source, rule(r));
         w.play.combat.rules = w.live_rules().unwrap();
         assert_eq!(w.declaring_player(attack), P1);
-        assert_eq!(AttackHost::attacking_player(&w), P2);
+        assert_eq!(AttackHost::attacking_player(&w), active);
     }
 }
 
@@ -544,7 +568,7 @@ fn req_dsl_011_kinds_of_counters_of_a_player() {
 #[test]
 fn req_dsl_003_cards_discarded_this_turn_by_a_player() {
     let (mut w, source) = main_phase();
-    let count = |p: Value| json!({"HISTORY":{"query":"CARDS_DISCARDED_THIS_TURN","player":p}});
+    let count = |p: Value| json!({"HISTORY":{"CARDS_DISCARDED_THIS_TURN":{"player":p}}});
     assert!(!refused(
         "Artifact",
         aimed(
@@ -565,7 +589,7 @@ fn req_cast_002_new_target_must_match() {
     let change = json!({"op":"CHANGE_TARGETS","objects":{"ref":"TARGET","slot":0},
         "newTarget":{"pred":"IS_PLAYER"}});
     assert_eq!(serde_json::to_value(op(change.clone())).unwrap(), change);
-    let spells = json!({"zones":["STACK"],"pred":"IS_SPELL"});
+    let spells = json!({"zones":["STACK"]});
     assert!(!refused("Artifact", aimed(&spells, change)));
     let bad = json!({"op":"CHANGE_TARGETS","objects":{"ref":"TARGET","slot":0},"newTarget":7});
     assert!(serde_json::from_value::<Instruction>(bad).is_err());

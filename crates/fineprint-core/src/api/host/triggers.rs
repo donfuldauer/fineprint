@@ -2361,6 +2361,7 @@ impl World {
             self.carry_convokers(old, new);
         }
         self.carry_entry_exiles()?;
+        let mut drawn = vec![];
         for i in self.play.cursor..self.events.log().len() {
             let batch = &self.events.log().batches()[i];
             let mut left = vec![];
@@ -2447,9 +2448,16 @@ impl World {
                             .set_position_known(&self.zones, viewer, owner, index, object)
                             .map_err(|e| failure(format!("draw position: {e:?}")))?;
                     }
+                    if let GameEvent::Draw { player } = e.instance.event() {
+                        drawn.push((*player, m.new));
+                    }
                 }
             }
             let mut events = events_from_batch_with_lki(batch, &self.lki);
+            // CR 701.20a. The move of a hidden card is known now, so a reveal is kept.
+            for (player, id) in std::mem::take(&mut drawn) {
+                self.show_draw(player, id)?;
+            }
             // CR 603.6a, 603.10. Freeze the complete batch before checking
             // intervening conditions, even when a listener just entered.
             if events
@@ -3440,6 +3448,7 @@ impl World {
                     self.play
                         .chosen_modes
                         .retain(|(id, ability, _), _| *id != source || *ability != key);
+                    self.note_combat_choice(source, key.clone());
                 }
                 for &mode in &s.modes {
                     self.play.chosen_modes.insert(

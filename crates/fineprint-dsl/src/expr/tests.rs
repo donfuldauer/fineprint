@@ -531,7 +531,7 @@ fn req_dsl_003_string_enums_exact() {
     assert_eq!(Zone::OutsideGame.as_str(), "OUTSIDE_GAME");
     assert_eq!(Cmp::ALL.len(), 6);
     assert_eq!(MathOp::ALL.len(), 7);
-    assert_eq!(DistinctAttr::ALL.len(), 10);
+    assert_eq!(DistinctAttr::ALL.len(), 11);
     assert_eq!(OrderKey::ALL.len(), 5);
 }
 

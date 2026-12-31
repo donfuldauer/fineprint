@@ -16,7 +16,6 @@ use crate::replacement::{Tier, choose_replacement, tier_from_ability};
 use fineprint_dsl::ability::{
     AbilityAST, EventKind, EventSubject, FilterValue as Field, ReplacementAbilityAST, ReplacementOp,
 };
-use fineprint_dsl::effect::DurationAST;
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerGroup, ReferenceAST};
 use std::collections::BTreeSet;
 
@@ -1619,13 +1618,25 @@ impl World {
                     for (id, effect) in self.game.effects().iter() {
                         if matches!(effect.origin, EffectOrigin::Resolved)
                             && matches!(&effect.affected, Affected::Objects(set) if set.contains(&source))
-                            && let LayerModification::AddAbility(AbilityAST::Replacement(grant)) =
-                                &effect.modification
-                            && grant.matcher.event == EventKind::Enters
+                            && let LayerModification::AddAbility(given) = &effect.modification
                         {
-                            let mut grant = grant.clone();
-                            grant.base.ability_id = format!("entry.grant.{}", id.get());
-                            extra.push(AbilityAST::Replacement(grant));
+                            match given {
+                                AbilityAST::Replacement(grant)
+                                    if grant.matcher.event == EventKind::Enters =>
+                                {
+                                    let mut grant = grant.clone();
+                                    grant.base.ability_id = format!("entry.grant.{}", id.get());
+                                    extra.push(AbilityAST::Replacement(grant));
+                                }
+                                // CR 702.136a. A keyword keeps its name: what is remembered about
+                                // the entry is linked to it.
+                                AbilityAST::Keyword(_) => {
+                                    extra.extend(entry_keyword_abilities(std::slice::from_ref(
+                                        given,
+                                    )));
+                                }
+                                _ => {}
+                            }
                         }
                     }
                 }
@@ -5316,8 +5327,11 @@ impl World {
         if let Some((copied, values)) = plan.copy {
             let effect = self.install_entry_copy(id, &values)?;
             if plan.copy_ends {
-                self.expire_effect(effect, &DurationAST::UntilEndOfTurn)
-                    .map_err(|e| failure(e.to_string()))?;
+                // CR 614.12. A resolving permanent spell carries out no instruction.
+                let controller = self
+                    .live_controller(id)
+                    .ok_or_else(|| failure("missing entrant".into()))?;
+                self.expire_mana_benefit(effect, controller);
             }
             // CR 707.2. The original can have left in the same batch; its values stay.
             if self.zones.object(copied).is_some() {
@@ -5348,8 +5362,7 @@ impl World {
             let given = self.given_ability(&ctx, ability)?;
             let effect =
                 self.install_entry_change(id, fineprint_dsl::ability::Layer::L6, &given)?;
-            self.expire_effect(effect, &DurationAST::UntilEndOfTurn)
-                .map_err(|e| failure(e.to_string()))?;
+            self.expire_mana_benefit(effect, controller);
         }
         if plan.prepared {
             self.prepare_permanent(id, false)?;

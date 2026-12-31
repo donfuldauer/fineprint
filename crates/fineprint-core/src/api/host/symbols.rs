@@ -498,7 +498,12 @@ fn only_color(letter: &str) -> Option<fineprint_dsl::mana::Color> {
 
 /// REQ-ING-008. Why play would never read the rule about X that `rule` is.
 pub(super) fn x_law_fault(rule: &RuleModification) -> Option<String> {
-    if !X_LAWS.iter().any(|key| rule.params.contains_key(*key)) {
+    // `xMax` of a TIMING_PERMISSION is another rule (`loyalty_window`).
+    let timing = rule.kind == fineprint_dsl::ability::RuleKind::TimingPermission;
+    if !X_LAWS
+        .iter()
+        .any(|key| rule.params.contains_key(*key) && !(timing && *key == "xMax"))
+    {
         return None;
     }
     let text = |key: &str| rule.params.get(key).and_then(serde_json::Value::as_str);

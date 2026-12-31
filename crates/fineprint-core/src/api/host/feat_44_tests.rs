@@ -185,7 +185,7 @@ fn creature() -> Value {
 
 /// An activated ability with `effect` on one target of `selector`.
 fn aimed(selector: Value, effect: Value) -> Value {
-    json!([{"kind":"ACTIVATED","abilityId":"test.aimed","cost":{"cost":"PAY_MANA","mana":"{0}"},
+    json!([{"kind":"ACTIVATED","abilityId":"test.aimed","cost":[{"cost":"PAY_MANA","mana":"{0}"}],
         "targets":[{"slot":0,"min":1,"max":1,"selector":selector}],"effect":[effect]}])
 }
 
@@ -424,7 +424,7 @@ fn req_cast_002_first_activation_of_described_objects() {
         &mut w,
         source,
         rule(
-            json!({"type":"RULE","kind":"COST_REDUCTION","amount":2,"activationOnly":true,
+            json!({"type":"RULE","kind":"COST_REDUCTION","genericAmount":{"LITERAL":2},"activationOnly":true,
             "activationOrdinal":1,"players":me(),"objects":all(json!([
                 {"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}]))}),
         ),

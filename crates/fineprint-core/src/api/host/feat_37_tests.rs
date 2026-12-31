@@ -37,8 +37,12 @@ fn refused(card_type: &str, abilities: Value) -> bool {
     let mut def = serde_json::to_value(defs().remove(0)).unwrap();
     def["cardDefId"] = json!("test.refused");
     def["faces"][0]["abilities"] = abilities;
-    let Ok(mut def) = serde_json::from_value::<CardDefinitionDSL>(def) else {
-        return true;
+    let mut def = match serde_json::from_value::<CardDefinitionDSL>(def) {
+        Ok(def) => def,
+        Err(why) => {
+            eprintln!("refused: {why}");
+            return true;
+        }
     };
     if card_type != "Creature" {
         let f = &mut def.faces[0];
@@ -51,7 +55,15 @@ fn refused(card_type: &str, abilities: Value) -> bool {
     };
     let mut engine = crate::api::RulesEngine::new();
     let report = engine.register_card_definitions(vec![def]);
-    !report.rejected.is_empty() || !engine.get_card_support_report().remove(0).faults.is_empty()
+    if !report.rejected.is_empty() {
+        eprintln!("refused: {:?}", report.rejected);
+        return true;
+    }
+    let faults = engine.get_card_support_report().remove(0).faults;
+    if !faults.is_empty() {
+        eprintln!("refused: {faults:?}");
+    }
+    !faults.is_empty()
 }
 
 fn face(w: &mut World, id: ObjectId) -> &mut fineprint_dsl::card::CardFaceDSL {

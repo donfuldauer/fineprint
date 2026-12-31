@@ -356,7 +356,7 @@ impl World {
     }
 
     /// CR 701.20a. Reveals the drawn card `id` if a rule lets `player` reveal every card drawn.
-    fn show_draw(&mut self, player: PlayerId, id: ObjectId) -> Result<(), Interrupt> {
+    pub(super) fn show_draw(&mut self, player: PlayerId, id: ObjectId) -> Result<(), Interrupt> {
         let shown = (self.play.rules.applying(RuleKind::ZoneRule, player))
             .any(|r| r.action() == Some(REVEAL_DRAWS));
         if shown && self.zones.object(id).is_some() {
@@ -388,9 +388,6 @@ impl World {
                 _ => None,
             })
             .collect();
-        for &(player, id) in &draws {
-            self.show_draw(player, id)?;
-        }
         let mut seen = std::collections::BTreeSet::new();
         for &(player, id) in &draws {
             if !seen.insert(player) {

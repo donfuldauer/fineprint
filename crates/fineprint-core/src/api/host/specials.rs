@@ -170,6 +170,29 @@ pub(super) fn special_cost_fault(
     })
 }
 
+const COST_UP: fineprint_dsl::ability::RuleKind = fineprint_dsl::ability::RuleKind::CostIncrease;
+const COST_DOWN: fineprint_dsl::ability::RuleKind = fineprint_dsl::ability::RuleKind::CostReduction;
+
+/// `mana` with `more` generic mana, and then `off` less (CR 601.2f).
+fn shifted(mana: ManaCostDSL, more: u32, mut off: u32) -> ManaCostDSL {
+    use fineprint_dsl::mana::ManaSymbol;
+    if (more, off) == (0, 0) {
+        return mana;
+    }
+    let mut symbols = mana.symbols().to_vec();
+    if more > 0 {
+        symbols.insert(0, ManaSymbol::Generic(more));
+    }
+    for symbol in &mut symbols {
+        if let ManaSymbol::Generic(n) = symbol {
+            let less = off.min(*n);
+            off -= less;
+            *n -= less;
+        }
+    }
+    ManaCostDSL::new(symbols).unwrap_or(mana)
+}
+
 impl World {
     // CR 116.2c, 611.2a, 613.7b. The resolving controller, not
     // necessarily the current controller of the source, may end this
@@ -311,7 +334,12 @@ impl World {
                     _ => zero(),
                 };
                 if let Some(old) = old {
-                    let mana = self.changed_special(p, id, names, old.clone());
+                    let mut mana = self.changed_special(p, id, names, old.clone());
+                    if up {
+                        let own = |kind| self.own_face_up_change(kind, p, id, names);
+                        let (more, off) = (own(COST_UP), own(COST_DOWN));
+                        mana = shifted(mana, more, off);
+                    }
                     match at {
                         Some(i) => costs[i] = CostAST::PayMana { mana },
                         None if mana != old => costs.push(CostAST::PayMana { mana }),
@@ -368,25 +396,44 @@ impl World {
         names: &[&str],
         mana: ManaCostDSL,
     ) -> ManaCostDSL {
-        use fineprint_dsl::ability::RuleKind;
-        use fineprint_dsl::mana::ManaSymbol;
-        let more = self.special_change(RuleKind::CostIncrease, p, id, names);
-        let mut off = self.special_change(RuleKind::CostReduction, p, id, names);
-        if (more, off) == (0, 0) {
-            return mana;
-        }
-        let mut symbols = mana.symbols().to_vec();
-        if more > 0 {
-            symbols.insert(0, ManaSymbol::Generic(more));
-        }
-        for symbol in &mut symbols {
-            if let ManaSymbol::Generic(n) = symbol {
-                let less = off.min(*n);
-                off -= less;
-                *n -= less;
-            }
-        }
-        ManaCostDSL::new(symbols).unwrap_or(mana)
+        let more = self.special_change(COST_UP, p, id, names);
+        let off = self.special_change(COST_DOWN, p, id, names);
+        shifted(mana, more, off)
+    }
+
+    /// CR 116.2b, 708.7. What the face of the face-down permanent `id` says about the cost of
+    /// turning it face up. Face down it has no abilities, so the rules in force lack these.
+    fn own_face_up_change(
+        &self,
+        kind: fineprint_dsl::ability::RuleKind,
+        p: PlayerId,
+        id: ObjectId,
+        names: &[&str],
+    ) -> u32 {
+        let battlefield = fineprint_dsl::expr::Zone::Battlefield;
+        let ctx = self.linked_context(p, id);
+        let abilities = self.face(id).map_or(&[][..], |f| &f.abilities);
+        abilities
+            .iter()
+            .flat_map(|a| self.functioning_rules(a, id, p, battlefield))
+            .filter(|rule| {
+                let text = |key: &str| rule.params.get(key).and_then(|v| v.as_str());
+                let who = rule.params.get("players");
+                rule.kind == kind
+                    && text("costKeyword").is_some_and(|k| names.contains(&k))
+                    && rule.params.get("objects") == Some(&serde_json::json!({"ref":"SELF"}))
+                    && who.is_none_or(|who| {
+                        *who == serde_json::json!({"ref":"CONTROLLER"})
+                            || *who == serde_json::json!({"players":"ALL_PLAYERS"})
+                    })
+            })
+            .filter_map(|rule| {
+                let raw = rule.params.get("genericAmount")?.clone();
+                let amount = serde_json::from_value(raw).ok()?;
+                let n = crate::interp::eval_value(self, &ctx, &amount).ok()?;
+                u32::try_from(n).ok()
+            })
+            .fold(0, u32::saturating_add)
     }
 
     /// How much generic mana the rules of `kind` about the costs `names` come to.

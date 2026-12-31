@@ -170,6 +170,7 @@ impl SpellTrial {
                 world.execute_one(hit).map_err(|e| e.to_string())?;
             }
         }
+        world.trial_attacks(spell);
         // A bare registration trial has no scenario phase. Match the
         // exported setup for a spell that ends combat. A client-supplied
         // phase, including a main phase, must always take precedence.
@@ -272,6 +273,7 @@ impl SpellTrial {
     ) -> Result<Self, String> {
         let card = self.zones.object(object).ok_or("missing land")?.card;
         let mut world = self.world(card)?;
+        world.trial_name_catalog(card, face_index)?;
         if face_index == 1 {
             world.play.play_back = Some(object);
         }
@@ -524,7 +526,7 @@ impl World {
     // No card is added to a zone or to the registered definitions. This keeps
     // the normal resolution choice and its type checks in both trial paths.
     fn trial_name_catalog(&mut self, subject: CardId, face: u32) -> Result<(), String> {
-        use fineprint_dsl::ability::AbilityAST;
+        use fineprint_dsl::ability::{AbilityAST, ReplacementOp};
         use fineprint_dsl::effect::Instruction as I;
 
         let base = self.defs.get(&subject).ok_or("missing trial subject")?;
@@ -539,6 +541,13 @@ impl World {
                 if let Some(set) = &spell.modes {
                     pending.extend(set.modes.iter().flat_map(|m| &m.effect));
                 }
+            }
+            // CR 614.1c. A permanent can ask for a name as it enters.
+            if let AbilityAST::Replacement(rule) = a {
+                filters.extend(rule.replace_with.iter().filter_map(|op| match op {
+                    ReplacementOp::Choose { choice, .. } => choice.card_name_type(),
+                    _ => None,
+                }));
             }
         }
         while let Some(i) = pending.pop() {
@@ -883,7 +892,10 @@ impl World {
             };
             let face = self.face_at(id, face_index).ok_or("missing prepaid face")?;
             let subject = self.zones.object(id).ok_or("missing prepaid subject")?.card;
-            let Some(mut wanted) = Wanted::of(selector, &face.text) else {
+            // A cost of any card has no condition.
+            let any = matches!(selector, ObjectSelectorAST::Filter(f) if f.predicate.is_none());
+            let wanted = Wanted::of(selector, &face.text);
+            let Some(mut wanted) = wanted.or_else(|| any.then(Wanted::default)) else {
                 continue;
             };
             if wanted.types.is_empty() && kind == ZoneKind::Battlefield {
@@ -909,13 +921,33 @@ impl World {
                     .map_err(|e| e.to_string())?;
             }
             let ctx = environment::context(req.caster, id);
-            let Ok(found) = crate::interp::select_objects(&payment, &ctx, selector) else {
-                continue;
+            let fits = |payment: &World| {
+                crate::interp::select_objects(payment, &ctx, selector)
+                    .is_ok_and(|found| found.items.contains(&object))
             };
-            if !found.items.contains(&object) {
-                continue;
+            if !fits(&payment) {
+                // CR 700.9. The cost can ask for a modified permanent.
+                if kind != ZoneKind::Battlefield {
+                    continue;
+                }
+                payment
+                    .execute_one(GameEvent::AddCounters {
+                        target: crate::events::CounterTarget::Object(object),
+                        kind: "+1/+1".into(),
+                        amount: 1,
+                    })
+                    .map_err(|e| e.to_string())?;
+                if !fits(&payment) {
+                    continue;
+                }
             }
-            let view = payment.object(object).ok_or("missing trial payment")?;
+            let mut view = payment.object(object).ok_or("missing trial payment")?;
+            let modified = fineprint_dsl::expr::PredicateAST::HasDesignation {
+                kind: "MODIFIED".into(),
+            };
+            if crate::interp::eval_predicate_object(&payment, &ctx, &modified, &view) == Ok(true) {
+                view.designations.insert("Modified".into());
+            }
             let record = self.memories.get_mut_or_default(id);
             if verb == "sacrificed" {
                 for key in super::payments::SACRIFICE_TOTALS {
@@ -948,6 +980,12 @@ impl World {
                 record.set_choice(
                     &format!("cost.object.{verb}.{stat}"),
                     crate::memory::ChoiceValue::Number(amount),
+                );
+            }
+            for quality in super::payments::qualities_of(&view) {
+                record.set_choice(
+                    &format!("cost.object.{verb}.{quality}"),
+                    crate::memory::ChoiceValue::Number(1),
                 );
             }
         }

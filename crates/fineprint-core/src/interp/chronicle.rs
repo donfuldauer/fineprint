@@ -69,6 +69,11 @@ pub struct Chronicle {
     /// CR 508.1, 509.1. The creatures that attacked or blocked since the last upkeep step of each
     /// player began, and between that step and the one before.
     pub(crate) struggles: BTreeMap<PlayerId, (BTreeSet<ObjectId>, BTreeSet<ObjectId>)>,
+    /// CR 509.1. The same for the creatures that blocked or became blocked.
+    pub(crate) blocks: BTreeMap<PlayerId, (BTreeSet<ObjectId>, BTreeSet<ObjectId>)>,
+    /// CR 700.2. The abilities whose modes were chosen in the last combat of their controller, and
+    /// whether that combat still goes on.
+    pub(crate) combat_choices: BTreeMap<(ObjectId, String), bool>,
     /// CR 602.2. How often each player activated an ability of each object this turn, and whether
     /// that object was a card in a graveyard (`true`).
     pub(crate) activations: BTreeMap<(PlayerId, ObjectId, bool), i64>,
@@ -82,7 +87,7 @@ pub struct Chronicle {
     pub(crate) aims: BTreeSet<(ObjectId, (PlayerId, bool), ObjectId)>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, activations, loyalty_uses, attacked_battle, attacks_ever, aims } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -117,6 +122,13 @@ impl Chronicle {
     /// Whether `object` attacked or blocked between the last two upkeep steps of `player`.
     pub(crate) fn struggled(&self, player: PlayerId, object: ObjectId) -> bool {
         self.struggles
+            .get(&player)
+            .is_some_and(|(_, before)| before.contains(&object))
+    }
+
+    /// Whether `object` blocked or became blocked between the last two upkeep steps of `player`.
+    pub(crate) fn in_blocks(&self, player: PlayerId, object: ObjectId) -> bool {
+        self.blocks
             .get(&player)
             .is_some_and(|(_, before)| before.contains(&object))
     }
@@ -257,6 +269,14 @@ impl CanonicalEncode for Chronicle {
         if !self.struggles.is_empty() {
             out.extend_from_slice(b"STRUGGLES");
             self.struggles.encode_canonical(out);
+        }
+        if !self.blocks.is_empty() {
+            out.extend_from_slice(b"BLOCKS-SINCE");
+            self.blocks.encode_canonical(out);
+        }
+        if !self.combat_choices.is_empty() {
+            out.extend_from_slice(b"COMBAT-CHOICES");
+            self.combat_choices.encode_canonical(out);
         }
         if !self.activations.is_empty() {
             out.extend_from_slice(b"ACTIVATIONS");

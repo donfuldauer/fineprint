@@ -1870,6 +1870,7 @@ fn keeps_linked_cards(i: &fineprint_dsl::effect::Instruction) -> bool {
         | Instruction::Draw { .. }
         | Instruction::GainLife { .. }
         | Instruction::LoseLife { .. }
+        | Instruction::LookAt { .. }
         | Instruction::PlayPermissionGrant { .. } => true,
         Instruction::May { body, .. } | Instruction::ForEach { body, .. } => {
             body.iter().all(keeps_linked_cards)
@@ -1885,7 +1886,7 @@ fn keeps_linked_cards(i: &fineprint_dsl::effect::Instruction) -> bool {
 }
 
 /// Whether `i` comes before an exile action without being part of it: cards that are revealed,
-/// looked at or drawn, and a number that is noted.
+/// looked at or drawn, damage, life, and a number that is noted.
 fn precedes_exile(i: &fineprint_dsl::effect::Instruction) -> bool {
     use fineprint_dsl::effect::{Instruction, RememberSource};
     matches!(
@@ -1893,6 +1894,9 @@ fn precedes_exile(i: &fineprint_dsl::effect::Instruction) -> bool {
         Instruction::Reveal { .. }
             | Instruction::LookAt { .. }
             | Instruction::Draw { .. }
+            | Instruction::DealDamage { .. }
+            | Instruction::GainLife { .. }
+            | Instruction::LoseLife { .. }
             | Instruction::Remember {
                 source: RememberSource::Value(_),
                 ..
@@ -2037,10 +2041,16 @@ fn link_exile(
     ] = &sequence.as_slice()[start..]
         && named == key
     {
-        // A permission to play the cards finds them in exile, so it can still read the name.
+        // A permission to play or look at the cards finds them in exile, so it can still read the
+        // name.
         let others: Vec<_> = rest
             .iter()
-            .filter(|i| !matches!(i, Instruction::PlayPermissionGrant { .. }))
+            .filter(|i| {
+                !matches!(
+                    i,
+                    Instruction::PlayPermissionGrant { .. } | Instruction::LookAt { .. }
+                )
+            })
             .collect();
         let read = serde_json::to_string(&others).ok()?;
         if !chosen || read.contains(&format!("\"{key}\"")) {

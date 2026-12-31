@@ -1881,6 +1881,20 @@ fn req_ing_009_mana_ability_skips_delayed_trigger_body() {
     );
 }
 
+/// REQ-ING-009 (CR 605.1a, CR 603.12): what a reflexive trigger does is not done by the ability
+/// that creates it, unlike the action that the trigger depends on.
+#[test]
+fn req_ing_009_mana_ability_skips_reflexive_trigger_body() {
+    let reflexive = |first: Value, then: Value| {
+        activated(json!({"effect": [production(),
+            {"op": "REFLEXIVE_TRIGGER", "ifActionTaken": [first], "effect": [then]}]}))
+    };
+    let gain =
+        json!({"op": "GAIN_LIFE", "player": {"ref": "CONTROLLER"}, "amount": {"LITERAL": 1}});
+    mana_findings(&reflexive(gain.clone(), draw_one()), 0);
+    mana_findings(&reflexive(draw_one(), gain), 1);
+}
+
 /// REQ-ING-009, REQ-DSL-015 (CR 605.1a, SRS §14.8, gate 06-turn R16): the `params` of a
 /// NATIVE_EFFECT are opaque data, so a DRAW-shaped or MOVE-to-LIBRARY-shaped object inside them
 /// is not counted as moving a card to or from a library; a real DRAW or MOVE to LIBRARY next to

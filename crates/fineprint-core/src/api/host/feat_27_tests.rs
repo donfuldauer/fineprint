@@ -463,7 +463,7 @@ fn req_dsl_003_most_common_creature_type() {
     let predicate: PredicateAST = serde_json::from_value(common.clone()).unwrap();
     assert_eq!(serde_json::to_value(&predicate).unwrap(), common);
     let mut wrong = common.clone();
-    wrong["attr"] = json!("COLOR");
+    wrong["attr"] = json!("NAME");
     assert!(serde_json::from_value::<PredicateAST>(wrong).is_err());
     let (mut w, source) = main_phase();
     let cards = w.zones.contents(ZoneId::Library(P1));

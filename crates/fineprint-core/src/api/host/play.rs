@@ -1099,7 +1099,8 @@ pub(super) fn alternative_timing_fault(rule: &RuleModification) -> Option<String
         && rule
             .params
             .get("keyword")
-            .is_some_and(|k| k == "ALTERNATIVE")
+            // The expansion of sneak states its own timing (CR 702.190a).
+            .is_some_and(|k| k == "ALTERNATIVE" || k == "SNEAK")
         && rule.cost.is_some();
     (rule.kind == RuleKind::AltCostGrant && !sound)
         .then(|| "ALT_COST_GRANT timing: only INSTANT, with the keyword ALTERNATIVE".into())
@@ -2517,6 +2518,7 @@ impl World {
                             ..
                         } => {
                             self.finish_entry(&req, stack_object, &proposal)?;
+                            self.note_chosen_modes(&req, stack_object);
                             self.note_moved_source(stack_object, *object);
                             self.note_host(stack_object, host);
                         }
@@ -4465,7 +4467,7 @@ impl ActionHost for World {
         if let Some(ZoneId::Graveyard(owner)) = self.zones.object(object).map(|o| o.zone)
             && (owner != player && !super::cost_laws::any_graveyard(entry)
                 || super::cost_laws::top_only(entry)
-                    && self.zones.contents(ZoneId::Graveyard(owner)).last() != Some(&object))
+                    && self.zones.contents(ZoneId::Graveyard(owner)).first() != Some(&object))
         {
             return false;
         }
@@ -4480,8 +4482,9 @@ impl ActionHost for World {
         if cast_mode.is_some() && self.covers(entry, &view) {
             return true;
         }
-        self.zones.object(object).is_some_and(|record| {
-            view.zone = super::environment::zone(record.zone.kind());
+        // CR 601.2a. A proposed spell is already on the stack: then it is where it was cast from.
+        self.cast_from(object).is_some_and(|from| {
+            view.zone = super::environment::zone(from.kind());
             self.covers(entry, &view)
         })
     }

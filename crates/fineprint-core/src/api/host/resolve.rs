@@ -1658,7 +1658,7 @@ impl World {
         // These modes change what the spell says; the others only what it costs.
         let own = matches!(&req.kind, CastKind::Spell { cast_mode, .. } if matches!(
             cast_mode.as_str(),
-            "OVERLOAD" | "BESTOW" | "MUTATE" | "MORPH" | "DISGUISE" | "AWAKEN"
+            "OVERLOAD" | "BESTOW" | "MUTATE" | "MORPH" | "DISGUISE" | "AWAKEN" | CLEAVE
         ));
         let payable = |x: u64, modes: Option<&[u32]>| {
             !pay || self.affordable_with_payment(req, x, modes, payment)
@@ -2786,7 +2786,7 @@ impl World {
                 .iter()
                 .filter(|(_, n)| **n > 0)
                 .map(|((kind, _), _)| kind.as_str())
-                .filter(|kind| matches!(*kind, "W" | "U" | "B" | "R" | "G"))
+                .filter(|kind| *kind != crate::mana::ManaType::Colorless.as_str())
                 .collect();
             ctx.chosen.insert(
                 crate::mana::COLORS_SPENT.into(),

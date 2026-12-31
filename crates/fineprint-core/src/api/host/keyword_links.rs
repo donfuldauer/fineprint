@@ -44,6 +44,14 @@ pub(super) struct KeywordLinks {
 crate::rename::rename_ids!(KeywordLinks { crafting, entering, crafted, haunting } keep {});
 
 impl KeywordLinks {
+    /// The cards exiled to craft the permanent `id`, under the name `link` (CR 702.167c).
+    pub(super) fn crafted_with(&self, id: ObjectId, link: &str) -> &[ObjectId] {
+        let names = self.crafted.get(&id);
+        names
+            .and_then(|names| names.get(link))
+            .map_or(&[], Vec::as_slice)
+    }
+
     fn is_empty(&self) -> bool {
         self.crafting.is_empty()
             && self.entering.is_none()
@@ -491,6 +499,9 @@ mod tests {
         assert!(holds(&w, b"craft-links"));
         let objects = [one, two].map(Referent::Object);
         assert_eq!(read(&w, permanent, "made"), objects);
+        // Static sizes and conditions read the same cards.
+        let fixed = crate::layers::statics::StaticFacts::linked_exiles(&w, permanent, "made");
+        assert_eq!(fixed, [one, two]);
         w.move_card(one, ZoneKind::Hand, None, ZoneChangeCause::Other)
             .unwrap();
         w.prune_keyword_links();

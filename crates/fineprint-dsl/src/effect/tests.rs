@@ -718,6 +718,11 @@ fn req_dsl_010_false_flags_distinct_from_absent() {
             let absent = instr(&text(&c.min()));
             let mut m = c.min();
             m.insert((*k).to_owned(), json!(false));
+            if c.op == "GOAD" {
+                // `ends` is true or left out.
+                reject::<Instruction>(&text(&m));
+                continue;
+            }
             let with_false = instr(&text(&m));
             m.insert((*k).to_owned(), json!(true));
             let with_true = instr(&text(&m));
@@ -726,7 +731,7 @@ fn req_dsl_010_false_flags_distinct_from_absent() {
             assert_ne!(absent, with_true, "{} {k}", c.op);
         }
     }
-    assert_eq!(seen, 26);
+    assert_eq!(seen, 27);
 }
 
 /// REQ-DSL-010 (rule A6): `op` must be one of the 87 names exactly.
@@ -2327,7 +2332,7 @@ fn req_dsl_010_counter_stack_subjects_and_redirects_are_typed() {
             json!([{"cost":"PAY_LIFE","amount":{"LITERAL":2}}]),
         ),
         ("abilities", json!(true)),
-        ("destination", json!("BATTLEFIELD")),
+        ("destination", json!("STACK")),
         ("genericUnless", json!({"op":"BROKEN"})),
     ] {
         let mut bad = good.clone();
@@ -2600,7 +2605,6 @@ fn req_dsl_010_search_different_names_and_remainder() {
         ("reveal", json!(false)),
         ("remainderZone", json!("HAND")),
         ("remainderZone", json!("LIBRARY")),
-        ("includeGraveyard", json!(true)),
         ("includeHand", json!(true)),
         ("shuffleFirst", json!(true)),
         ("differentNames", json!(1)),
@@ -2610,6 +2614,11 @@ fn req_dsl_010_search_different_names_and_remainder() {
         bad[key] = value;
         assert!(serde_json::from_value::<Instruction>(bad).is_err(), "{key}");
     }
+    // The names can also differ among cards of the library and the graveyard.
+    let mut wider = valid.clone();
+    wider["includeGraveyard"] = json!(true);
+    let instruction: Instruction = serde_json::from_value(wider.clone()).unwrap();
+    assert_eq!(serde_json::to_value(instruction).unwrap(), wider);
     let mut entering = valid.clone();
     entering["remainderZone"] = json!("BATTLEFIELD");
     assert!(serde_json::from_value::<Instruction>(entering).is_ok());

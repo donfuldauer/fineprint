@@ -218,7 +218,8 @@ fn req_sba_001_other_measures_of_lethal_damage() {
     live(&mut w);
     let after = |name: &str, hits: &[(ObjectId, i64)]| {
         let mut w = w.clone();
-        let r = law("SBA_RULE", json!({"rule":name,"objects":creatures()}));
+        let r = rule(json!({"type":"RULE","kind":"SBA_RULE","rule":name,
+            "objects":creatures()}));
         assert!(!refused("Enchantment", r.clone()));
         set(&mut w, source, r);
         for &(from, n) in hits {
@@ -440,7 +441,8 @@ fn req_dsl_003_put_into_a_zone_this_combat() {
     assert_eq!(serde_json::to_value(&ast).unwrap(), test);
     let bury = |w: &mut World| {
         let id = put(w, P1, ZoneKind::Battlefield, "Creature");
-        let step = json!({"op":"SACRIFICE","objects":itself(),"player":me()});
+        let step =
+            json!({"op":"SACRIFICE","selector":itself(),"player":me(),"count":{"LITERAL":1}});
         let before = w.zones.contents(ZoneId::Graveyard(P1));
         run(w, id, step);
         let mut now = w.zones.contents(ZoneId::Graveyard(P1));
@@ -646,7 +648,7 @@ fn req_turn_003_skips_the_combat_phases_of_this_turn() {
     let skip = |all: Value| {
         json!([{"kind":"SPELL","abilityId":"test.skip","effect":[{"op":"NATIVE_EFFECT",
             "id":"native.turn.skip","version":1,
-            "params":{"player":me(),"phase":"COMBAT","allOfThisTurn":all}}]}])
+            "params":{"player":me(),"phase":"Combat","allOfThisTurn":all}}]}])
     };
     assert!(!refused("Sorcery", skip(json!(true))));
     assert!(refused("Sorcery", skip(json!(false))));
@@ -697,10 +699,13 @@ fn req_ing_008_malformed_rules_of_combat_and_zones() {
         ("TIMING_PERMISSION", json!({"action":"POWER_UP_AGAIN"})),
         ("ZONE_RULE", json!({"action":"SURVEIL_EXTRA"})),
     ] {
-        assert!(
-            refused("Enchantment", law(kind, more.clone())),
-            "{kind} {more}"
-        );
+        let mut wrong = law(kind, more.clone());
+        if kind == "SBA_RULE" {
+            // These rules name objects and no players.
+            let members = wrong[0]["effects"][0].as_object_mut().unwrap();
+            members.remove("players");
+        }
+        assert!(refused("Enchantment", wrong), "{kind} {more}");
     }
     let test = json!({"pred":"PUT_INTO_ZONE_THIS_TURN","thisCombat":false});
     assert!(serde_json::from_value::<PredicateAST>(test).is_err());

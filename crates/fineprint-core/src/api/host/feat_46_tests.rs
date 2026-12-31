@@ -535,8 +535,11 @@ fn req_dsl_010_enters_flipped_or_with_counters_for_a_creature() {
     let dead = put(&mut w, P1, ZoneKind::Graveyard, "Creature");
     let own = card(&w, dead);
     let id = w.zones.object(dead).unwrap().card;
-    Arc::make_mut(&mut w.defs).get_mut(&id).unwrap().layout =
-        fineprint_dsl::card::LayoutBehavior::Flip;
+    let def = Arc::make_mut(&mut w.defs).get_mut(&id).unwrap();
+    def.layout = fineprint_dsl::card::LayoutBehavior::Flip;
+    let mut other = def.faces[0].clone();
+    other.face_kind = fineprint_dsl::card::FaceKind::Flipped;
+    def.faces.push(other);
     run_as(&mut w, &named(dead)(source), back(json!({"flipped":true})));
     let id = w.zones.object_of_card(own).unwrap();
     assert!(w.permanents.get(id).unwrap().status().flipped);

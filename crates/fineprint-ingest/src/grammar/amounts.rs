@@ -849,6 +849,15 @@ pub(super) fn bind_x(expression: &mut Value, x: &Value) -> bool {
     false
 }
 
+/// Whether a target can be a player, which "it" never names.
+fn admits_player(selector: &Value) -> bool {
+    selector["pred"] == "IS_PLAYER"
+        || matches!(selector["op"].as_str(), Some("AND" | "OR"))
+            && selector["conditions"]
+                .as_array()
+                .is_some_and(|parts| parts.iter().any(admits_player))
+}
+
 impl Targets {
     pub(super) fn computed(
         &mut self,
@@ -922,7 +931,7 @@ impl Targets {
                 _ if self.slots.len() > start => {
                     if self.slots.len() != start + 1
                         || self.slots[start]["max"] != 1
-                        || self.slots[start]["selector"]["pred"] == "IS_PLAYER"
+                        || admits_player(&self.slots[start]["selector"])
                     {
                         return None;
                     }
@@ -1048,7 +1057,17 @@ pub(super) fn check_paid_references(
     let mut extra = Vec::new();
     let mut beheld = Vec::new();
     let mut evidence = 0;
+    // CR 601.2h, 702.33a. A spell can also note what its kicker cost took as it is cast. That is
+    // nothing if the cost wasn't paid.
+    let mut kicked = Vec::new();
     for item in lines.iter().flat_map(|l| &l.ast) {
+        if let fineprint_dsl::ability::AbilityAST::Keyword(k) = item
+            && k.keyword == "KICKER"
+            && let Some(params) = &k.params
+            && let Some(costs) = params.get("cost").and_then(Value::as_array)
+        {
+            kicked.extend_from_slice(costs);
+        }
         if !matches!(item, fineprint_dsl::ability::AbilityAST::Static(_)) {
             continue;
         }
@@ -1077,6 +1096,7 @@ pub(super) fn check_paid_references(
             }
         }
     }
+    kicked.extend_from_slice(&extra);
     for (at, (line, input)) in lines.iter_mut().zip(&face.abilities).enumerate() {
         let valid = line.ast.iter().all(|item| {
             let Ok(node) = serde_json::to_value(item) else {
@@ -1099,6 +1119,8 @@ pub(super) fn check_paid_references(
                 // band or another effect pays its own independent costs.
                 let costs = if value["kind"] == "ACTIVATED" {
                     value["cost"].as_array().map_or(&[][..], Vec::as_slice)
+                } else if node["kind"] == "STATIC" && value["action"] == "REMEMBER_AT_CAST" {
+                    kicked.as_slice()
                 } else {
                     costs
                 };
@@ -1148,7 +1170,14 @@ pub(super) fn check_paid_references(
                         || cost["count"] != json!({"LITERAL":1})
                             && (!matches!(kind, "REVEAL" | "RETURN_TO_HAND")
                                 || cost.get("count").is_some())
-                            && suffix != "discarded.totalManaValue"
+                            && !matches!(
+                                suffix,
+                                "discarded.totalManaValue"
+                                    | "sacrificed.totalPower"
+                                    | "sacrificed.totalToughness"
+                                    | "sacrificed.totalManaValue"
+                                    | "sacrificed.count"
+                            )
                             && kind != "REMOVE_COUNTERS"
                         || costs
                             .iter()

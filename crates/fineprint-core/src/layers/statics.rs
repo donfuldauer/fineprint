@@ -4429,7 +4429,8 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification, sel: &ObjectSelector
         }
         Some(
             "SCAVENGE" | "UNEARTH" | "FLASHBACK" | "DISTURB" | "ESCAPE" | "HARMONIZE" | "MAYHEM"
-            | "ENCORE" | "RETRACE" | "JUMP_START" | "DREDGE" | "EMBALM" | "ETERNALIZE",
+            | "ENCORE" | "RETRACE" | "JUMP_START" | "DREDGE" | "EMBALM" | "ETERNALIZE"
+            | "BEAM_ME_UP",
         ) => Zone::Graveyard,
         // CR 113.6, 120.3, 702.88a. Spells deal damage with these and are exiled with that one.
         Some("LIFELINK" | "DEATHTOUCH" | "REBOUND" | "WITHER" | "INFECT")
@@ -4438,7 +4439,7 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification, sel: &ObjectSelector
             Zone::Stack
         }
         // CR 601.3. A card can be cast for these costs from wherever its player may cast it.
-        Some("PROWL" | "FREERUNNING" | "SPECTACLE" | "SURGE" | "BLITZ")
+        Some("PROWL" | "FREERUNNING" | "SPECTACLE" | "SURGE" | "BLITZ" | "EMERGE")
             if stated.is_some_and(|zone| {
                 matches!(
                     zone,

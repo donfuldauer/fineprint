@@ -448,6 +448,14 @@ impl Targets {
                 let interval = cells.next()?.as_str().replace(['—', '–'], "-");
                 let (start, end) = if let Some((lo, hi)) = interval.split_once('-') {
                     (lo.parse().ok()?, hi.parse().ok()?)
+                } else if let Some((lo, hi)) = interval.split_once(" or ")
+                    && let (Ok(lo), Ok(hi)) = (lo.parse::<u64>(), hi.parse::<u64>())
+                {
+                    // Two results, not a range.
+                    if lo.checked_add(1) != Some(hi) {
+                        return None;
+                    }
+                    (lo, hi)
                 } else if let Some(lo) = interval
                     .strip_suffix('+')
                     .or_else(|| interval.strip_suffix(" or more"))

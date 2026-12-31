@@ -93,6 +93,8 @@ pub(super) use play::Intervention;
 pub(crate) use player_subjects::check_event_subjects;
 mod puzzle;
 mod replacement;
+#[cfg(test)]
+mod report_fixes_tests;
 mod resolve;
 mod reveal_windows;
 mod rules;
@@ -332,23 +334,24 @@ impl crate::layers::statics::StaticFacts for World {
         self.revealed_library_top(player)
     }
     fn linked_exiles(&self, source: ObjectId, link: &str) -> Vec<ObjectId> {
-        let Some(id) = self
-            .play
-            .hooks
-            .flow
-            .links
-            .get(&source)
-            .and_then(|names| names.get(link))
-        else {
-            return Vec::new();
+        let named = self.play.hooks.flow.links.get(&source);
+        let mut ids = match (
+            named.and_then(|names| names.get(link)),
+            self.memories.get(source),
+        ) {
+            (Some(id), Some(memory)) => {
+                memory
+                    .linked()
+                    .resolve_objects(*id, &self.zones, Some(ZoneKind::Exile))
+            }
+            _ => Vec::new(),
         };
-        let Some(memory) = self.memories.get(source) else {
-            return Vec::new();
-        };
-        let mut ids = memory
-            .linked()
-            .resolve_objects(*id, &self.zones, Some(ZoneKind::Exile));
-        ids.retain(|&id| self.zones.object(id).is_some_and(|o| !o.face_down));
+        // CR 702.167c. The cards that were exiled to craft the permanent.
+        ids.extend_from_slice(self.play.links.crafted_with(source, link));
+        ids.retain(|&id| {
+            let card = self.zones.object(id);
+            card.is_some_and(|o| o.zone == ZoneId::Exile && !o.face_down)
+        });
         ids.sort_unstable();
         ids.dedup();
         ids
@@ -1784,6 +1787,9 @@ impl TurnHost for World {
             return Ok(());
         }
         self.end_upkeep_reveals(None);
+        if self.events.phase() == Some(Phase::Combat) {
+            self.end_combat_choices();
+        }
         // CR 506.8c–e. Unqualified "before" refers to the first
         // combat, even if another combat immediately follows.
         if self.events.phase() == Some(Phase::Combat)

@@ -45,6 +45,11 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
             ability.base().ability_id
         ));
     }
+    if let Some(key) = map.get("MEMORY").and_then(Value::as_str) {
+        let wrong =
+            key.starts_with(crate::interp::ROLLED) && crate::interp::rolled_result(key).is_none();
+        return wrong.then(|| format!("{key}: a die result is a positive number"));
+    }
     let op = map.get("op")?.as_str()?;
     if let Some(why) = lasting_fault(v) {
         return Some(format!("{op}: {why}"));
@@ -320,6 +325,23 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
             (!sound)
                 .then(|| "ATTACK_AS_THOUGH TAPPING: it needs attackers, and nothing else".into())
         }
+        RuleKind::DamageAssignment => {
+            const KNOWN: [&str; 9] = [
+                "AS_POSITIVE",
+                "AS_UNBLOCKED",
+                "BANDING",
+                "BANDS_WITH_OTHER",
+                "MAY_AS_UNBLOCKED",
+                "NONE",
+                "TOUGHNESS",
+                "TRAMPLE",
+                "TRAMPLE_OVER_LUMINARIES",
+            ];
+            let sound = param("assignment")
+                .and_then(Value::as_str)
+                .is_some_and(|a| KNOWN.contains(&a));
+            (!sound).then(|| "DAMAGE_ASSIGNMENT: unknown assignment".into())
+        }
         RuleKind::AttackRequirement if param("ifAttacking").is_some() => {
             crate::combat::attack::requirement_fault(rule)
         }
@@ -481,7 +503,8 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                     StaticEffect::Rule(rule)
                         if super::damage_rules::keeps_damage(rule)
                             || super::damage_rules::withers(rule)
-                            || super::damage_rules::infects(rule) =>
+                            || super::damage_rules::infects(rule)
+                            || super::damage_rules::leaves_one(rule) =>
                     {
                         super::damage_rules::damage_rule_fault(rule)
                     }

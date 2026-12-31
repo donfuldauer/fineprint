@@ -119,7 +119,8 @@ fn any_cost(costs: &[CostAST], pred: impl Fn(&CostAST) -> bool) -> bool {
 /// Inline branches (`IF`/`ELSE` bodies, modes, `FOR_EACH` bodies and every other nested
 /// instruction list) are followed. The body of a `CREATE_DELAYED_TRIGGER` is not: the delayed
 /// trigger is a separate ability that resolves later (CR 603.7), so its `trigger` and `effect`
-/// are not part of this ability's effect. Nor is the `params` member of a `NATIVE_EFFECT`:
+/// are not part of this ability's effect. The same goes for the `effect` of a `REFLEXIVE_TRIGGER`
+/// (CR 603.12), but its `ifActionTaken` is carried out now and is followed. Nor is the `params` member of a `NATIVE_EFFECT`:
 /// it is opaque data handed to the registered native effect (REQ-DSL-015, SRS §14.8), not an
 /// instruction list.
 fn moves_library_card(roots: &[Option<&Value>]) -> bool {
@@ -142,6 +143,11 @@ fn moves_library_card(roots: &[Option<&Value>]) -> bool {
                     }
                     // CR 603.7: a delayed trigger is a separate ability; its body is not walked.
                     Some("CREATE_DELAYED_TRIGGER") => continue,
+                    // CR 603.12: so is a reflexive trigger, but not what it depends on.
+                    Some("REFLEXIVE_TRIGGER") => {
+                        stack.extend(map.get("ifActionTaken"));
+                        continue;
+                    }
                     // REQ-DSL-015 (SRS §14.8): a native effect's `params` are opaque data, not
                     // instructions, so only its other members are walked (gate 06-turn R16).
                     Some("NATIVE_EFFECT") => {

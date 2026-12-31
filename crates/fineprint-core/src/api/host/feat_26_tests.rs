@@ -220,9 +220,28 @@ fn req_layer_001_name_set_under_an_early_condition() {
         "Artifact",
         named_if(json!({"MEMORY":"intensity"}))
     ));
+    // Layer 6 can still change the number of flying permanents.
+    let flying = json!({"COUNT":{"zones":["BATTLEFIELD"],"pred":"HAS_KEYWORD","keyword":"FLYING"}});
+    assert!(refused("Artifact", named_if(flying)));
+    // A name leaves the number of creatures as it is, but another effect of layer 4 can add one.
     let creatures = json!({"COUNT":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}});
-    assert!(refused("Artifact", named_if(creatures)));
+    let least = named_if(creatures);
+    let mut most = least.clone();
+    most[0]["condition"]["cmp"] = json!("LE");
+    assert!(refused("Artifact", most));
+    assert!(!refused("Artifact", least.clone()));
     let (mut w, source) = main_phase();
+    let mut crowd = w.clone();
+    face(&mut crowd, source).card_types = vec!["Artifact".into()];
+    set(&mut crowd, source, least);
+    let is_new = |w: &World| {
+        let view = InterpEnv::object(w, source).unwrap();
+        view.characteristics.names.contains("test.new")
+    };
+    put(&mut crowd, P1, ZoneKind::Battlefield, "Creature");
+    assert!(!is_new(&crowd));
+    put(&mut crowd, P1, ZoneKind::Battlefield, "Creature");
+    assert!(is_new(&crowd));
     set(&mut w, source, marks);
     let renamed = |w: &World| {
         let view = InterpEnv::object(w, source).unwrap();

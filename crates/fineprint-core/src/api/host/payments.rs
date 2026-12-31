@@ -575,6 +575,36 @@ crate::rename::rename_ids!(Sacrifice { object } keep { selector, reduction });
 /// The start of `cost.object.<verb>.manaSymbols.<color>`, after the verb.
 const SYMBOLS_OF: &str = "manaSymbols.";
 
+/// The types, colors and designations of a paid object, as `cost.object.<verb>.` names them.
+pub(super) fn qualities_of(view: &ObjectView) -> Vec<String> {
+    use fineprint_dsl::card::ColorBitmask;
+    let c = &view.characteristics;
+    let mut names: Vec<String> = c
+        .card_types
+        .iter()
+        .chain(&c.subtypes)
+        .chain(&c.supertypes)
+        .map(|name| format!("type.{}", name.to_ascii_lowercase()))
+        .collect();
+    for (color, name) in [
+        (ColorBitmask::WHITE, "white"),
+        (ColorBitmask::BLUE, "blue"),
+        (ColorBitmask::BLACK, "black"),
+        (ColorBitmask::RED, "red"),
+        (ColorBitmask::GREEN, "green"),
+    ] {
+        if c.colors.bits() & color.bits() != 0 {
+            names.push(format!("color.{name}"));
+        }
+    }
+    for (mark, name) in [("Suspected", "suspected"), ("Modified", "modified")] {
+        if view.designations.contains(mark) {
+            names.push(format!("designation.{name}"));
+        }
+    }
+    names
+}
+
 /// CR 107.4, 700.5. How many mana symbols of each color the mana cost of `view` has. A hybrid
 /// symbol counts for each of its colors.
 pub(super) fn symbols_of(view: &ObjectView) -> [(&'static str, i64); 5] {
@@ -1381,7 +1411,7 @@ impl World {
     }
 
     /// The zone of `object`, or the one that it was cast from if it is a spell.
-    fn cast_from(&self, object: ObjectId) -> Option<ZoneId> {
+    pub(super) fn cast_from(&self, object: ObjectId) -> Option<ZoneId> {
         // A proposal keeps the id the card had in the library (CR 400.7), as `proposed_view` reads.
         let current = match self.zones.object(object) {
             Some(record) => Some((object, record.zone)),
@@ -2905,6 +2935,15 @@ impl World {
     /// every `genericAmount` turned into the mana it stands for.
     fn applicable_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
         let mut stages = self.play.rules.cost_stages(req.caster);
+        // A price can call the spells that it is about `spells` or `objects`.
+        for entry in stages.increases.iter_mut().chain(&mut stages.reductions) {
+            let params = &mut entry.modification.params;
+            if !params.contains_key("objects")
+                && let Some(spells) = params.remove("spells")
+            {
+                params.insert("objects".into(), spells);
+            }
+        }
         let CostStages {
             grants,
             increases,
@@ -4289,8 +4328,7 @@ impl ActivateState for World {
         }
         h
     }
-    fn record_activation(&mut self, req: &CastRequest, id: ObjectId) {
-        self.note_chosen_modes(req, id);
+    fn record_activation(&mut self, req: &CastRequest, _id: ObjectId) {
         if let CastKind::Ability { ability_id } = &req.kind {
             self.count_kind(req.caster, req.object, ability_id);
             self.record_ability_use(req.caster, req.object);
@@ -5797,9 +5835,11 @@ impl CostHost for World {
     ) -> Result<(), PayError> {
         let (target, kind): (_, String) = match res {
             CostResource::Life => {
-                return self
-                    .execute_one(GameEvent::LifeChange { player: p, delta })
-                    .map_err(|_| PayError::Unpayable);
+                // CR 119.4. As in `pay_life`.
+                let paying = std::mem::replace(&mut self.play.hooks.paying_life, delta < 0);
+                let done = self.execute_one(GameEvent::LifeChange { player: p, delta });
+                self.play.hooks.paying_life = paying;
+                return done.map_err(|_| PayError::Unpayable);
             }
             CostResource::Energy => (CounterTarget::Player(p), "energy".into()),
             CostResource::Loyalty => (CounterTarget::Object(source), "loyalty".into()),
@@ -6845,32 +6885,7 @@ impl World {
                 if seen {
                     // CR 608.2h. Capture the quality just before the
                     // payment. Later changes to that card cannot affect it.
-                    let c = &view.characteristics;
-                    let mut names: Vec<String> = c
-                        .card_types
-                        .iter()
-                        .chain(&c.subtypes)
-                        .chain(&c.supertypes)
-                        .map(|name| format!("type.{}", name.to_ascii_lowercase()))
-                        .collect();
-                    use fineprint_dsl::card::ColorBitmask;
-                    for (color, name) in [
-                        (ColorBitmask::WHITE, "white"),
-                        (ColorBitmask::BLUE, "blue"),
-                        (ColorBitmask::BLACK, "black"),
-                        (ColorBitmask::RED, "red"),
-                        (ColorBitmask::GREEN, "green"),
-                    ] {
-                        if c.colors.bits() & color.bits() != 0 {
-                            names.push(format!("color.{name}"));
-                        }
-                    }
-                    for (mark, name) in [("Suspected", "suspected"), ("Modified", "modified")] {
-                        if view.designations.contains(mark) {
-                            names.push(format!("designation.{name}"));
-                        }
-                    }
-                    for name in names {
+                    for name in qualities_of(&view) {
                         let key = format!("cost.object.{verb}.{name}");
                         if !self.uses_turn_fact(&key) {
                             continue;

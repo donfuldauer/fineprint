@@ -1023,7 +1023,15 @@ fn eval_pred(
                 Subject::Object(s) => Referent::Object(s.id),
                 Subject::Player(p) => Referent::Player(p),
             };
-            information_sources(env, ctx, reference)?
+            // CR 400.7f. An Aura that left with what it enchanted is the card in the graveyard.
+            let card = (ctx.bindings.get(AURA_CARD))
+                .filter(|_| *reference == ReferenceAST::SelfRef)
+                .cloned();
+            let auras = match card {
+                Some(card) => card,
+                None => information_sources(env, ctx, reference)?,
+            };
+            auras
                 .into_iter()
                 .any(|r| matches!(r, Referent::Object(aura) if env.could_enchant(aura, candidate)))
         }

@@ -288,7 +288,7 @@ impl World {
             return Ok(());
         };
         let c = &view.characteristics;
-        for unit in units {
+        for (index, unit) in units.iter().enumerate() {
             for rider in &unit.riders {
                 let text = rider.id.as_str();
                 if text.starts_with("by:") {
@@ -322,8 +322,12 @@ impl World {
                             "set":{"counterKind":"+1/+1","counterCount":1}}]}))
                     .map_err(|e| failure(e.to_string()))?
                 } else if kind == "creature_riot" {
-                    // CR 702.136a. It applies as the creature enters.
-                    crate::layers::keyword_counter_ability("riot")
+                    // CR 702.136a, 702.136b. It applies as the creature enters, each one by itself.
+                    let mut riot = crate::layers::keyword_counter_ability("riot");
+                    if let AbilityAST::Keyword(k) = &mut riot {
+                        k.base.ability_id = format!("mana.riot.{index}");
+                    }
+                    riot
                 } else {
                     crate::layers::keyword_counter_ability("haste")
                 };

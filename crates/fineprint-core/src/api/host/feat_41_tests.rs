@@ -357,7 +357,7 @@ fn req_cast_001_exiled_cards_for_life_by_a_static_permission() {
         let law = law(
             "CAST_PERMISSION",
             json!({"action":"CAST","zone":zone,"objects":{"zones":[zone],"pred":"IS_CREATURE"},
-                "cost":[{"cost":"PAY_LIFE","amount":{"ATTR":{"ref":{"ref":"BOUND","var":"$castSpell"},
+                "cost":[{"cost":"PAY_LIFE","amount":{"ATTR":{"ref":"BOUND","var":"$castSpell",
                     "attr":"MANA_VALUE"}}}]}),
         );
         let (mut w, source) = main_phase();
@@ -411,7 +411,9 @@ fn req_dsl_003_lands_tapped_for_mana_this_turn() {
     let count = |who: Value| json!({"HISTORY":{"LANDS_TAPPED_FOR_MANA_THIS_TURN":{"player":who}}});
     let tapper = json!({"pred":"COMPARE","cmp":"GE",
         "lhs":count(json!({"ref":"AFFECTED"})),"rhs":exactly(1)});
-    let lose = json!([{"op":"LOSE_LIFE","player":tapper,"amount":exactly(1)}]);
+    let lose = json!([{"op":"CHOOSE_FROM","choice":{"kind":"PLAYER","chooser":me(),
+        "min":exactly(1),"max":exactly(1),"candidates":{"SELECTOR":tapper}},"bind":"$p",
+        "body":[{"op":"LOSE_LIFE","player":{"ref":"BOUND","var":"$p"},"amount":exactly(1)}]}]);
     let ability = activated("test.use", json!([{"cost":"TAP_SOURCE"}]), lose);
     assert!(!refused("Creature", ability.clone()));
     set(&mut w, source, ability);
@@ -460,7 +462,7 @@ fn req_dsl_003_different_mana_costs() {
         let id = put(&mut w, P1, ZoneKind::Battlefield, "Artifact");
         cost(&mut w, id, mana);
     }
-    let mine = json!({"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":"Artifact"});
+    let mine = json!({"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}});
     let raw = json!({"DISTINCT":{"attr":"MANA_COST","selector":mine}});
     assert_eq!(value(&w, source, raw), 2);
 }
@@ -515,7 +517,7 @@ fn req_dsl_003_permanent_cast_for_its_warp_cost() {
             &mut w,
             card,
             json!([{"kind":"KEYWORD","abilityId":"test.warp","keyword":"WARP",
-                "params":{"cost":{"cost":"PAY_MANA","mana":"{0}"}}}]),
+                "params":{"cost":[{"cost":"PAY_MANA","mana":"{0}"}]}}]),
         );
         let mut w = act(&w, cast_of(card, 0, mode));
         resolve(&mut w);
@@ -553,7 +555,7 @@ fn req_event_002_exiled_to_pay_for_craft() {
         json!({"kind":"EXILED","filters":{"craftCost":true}}),
     );
     let ability = json!([{"kind":"KEYWORD","abilityId":"test.craft","keyword":"CRAFT",
-        "params":{"cost":{"cost":"PAY_MANA","mana":"{0}"},"materials":[{"pred":"IS_CREATURE"}]}}]);
+        "params":{"cost":[{"cost":"PAY_MANA","mana":"{0}"}],"materials":[{"pred":"IS_CREATURE"}]}}]);
     face(&mut w, source).card_types = vec!["Artifact".into()];
     set(&mut w, source, ability);
     let ctx = super::environment::context(P1, other);
@@ -605,11 +607,11 @@ fn req_dsl_005_targets_by_the_cleave_cost() {
     cost(&mut w, card, "{0}");
     let slot = |n: i64, when: &str, value: &str| {
         json!({"slot":n,"ifCost":when,"min":1,"max":1,
-            "selector":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":value}})
+            "selector":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":value}}})
     };
     let spell = json!([
         {"kind":"KEYWORD","abilityId":"test.cleave","keyword":"CLEAVE",
-            "params":{"cost":{"cost":"PAY_MANA","mana":"{0}"}}},
+            "params":{"cost":[{"cost":"PAY_MANA","mana":"{0}"}]}},
         {"kind":"SPELL","abilityId":"test.spell",
             "targets":[slot(0, "NOT_CLEAVED", "Artifact"), slot(1, "CLEAVED", "Creature")],
             "effect":[{"op":"DESTROY","objects":{"ref":"TARGET","slot":0}},

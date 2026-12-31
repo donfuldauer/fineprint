@@ -393,8 +393,8 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
         // World::replace_counters (CR 122.6, 616.1).
         EventKind::CountersPut => {
             let runs = matches!(
-                (field(a, "multiply"), field(a, "add")),
-                (Some(Field::Int(0..)), None) | (None, Some(Field::Int(_)))
+                (field(a, "multiply"), field(a, "add"), field(a, "divide")),
+                (Some(Field::Int(0..)), None, None) | (None, Some(Field::Int(_)), None)
             ) || matches!(only_change(a), Some(("divide", Field::Int(2..))));
             (!runs).then_some("this change")
         }

@@ -254,17 +254,20 @@ pub(super) fn owns_bullets(line: &str) -> bool {
     !line.starts_with(BULLET) && !line.contains(" | ") && !lower.starts_with("spree") && !words
 }
 
-/// A row of a die-result table (CR 706.3), with a bar after the result.
+/// A row of a die-result table (CR 706.3), with a bar after the result: "3", "3-5" or "3 or 4".
 pub(super) fn result_row(line: &str) -> Option<std::borrow::Cow<'_, str>> {
     if line.contains(" | ") {
         return Some(line.into());
     }
     let (result, effect) = line.split_once(" — ")?;
     let number = |n: &str| !n.is_empty() && n.len() <= 3 && n.chars().all(|c| c.is_ascii_digit());
-    let mut ends = result.split(['–', '-', '—']);
-    let known = ends.next().is_some_and(number) && ends.next().is_none_or(number);
-    (known && ends.next().is_none() && !effect.is_empty())
-        .then(|| format!("{result} | {effect}").into())
+    let known = if let Some((one, other)) = result.split_once(" or ") {
+        number(one) && number(other)
+    } else {
+        let mut ends = result.split(['–', '-', '—']);
+        ends.next().is_some_and(number) && ends.next().is_none_or(number) && ends.next().is_none()
+    };
+    (known && !effect.is_empty()).then(|| format!("{result} | {effect}").into())
 }
 
 /// True when the header ends with an em dash.

@@ -888,10 +888,12 @@ fn validate_affected(value: &Value) -> Result<(), String> {
             return if tested { 0 } else { compared };
         }
         let read = &v["ATTR"];
-        let settled = read["attr"].get("COUNTERS").is_some()
+        let named = |key: &str| read["attr"].get(key).is_some();
+        let settled = named("COUNTERS")
+            || !tested && (named("ATTACHED") || named("KEYWORD_SUM"))
             || match read["attr"].as_str() {
                 Some("MANA_VALUE") => true,
-                Some("COLOR_COUNT") => !tested,
+                Some("COLOR_COUNT" | "ATTACKS_THIS_TURN") => !tested,
                 Some("POWER" | "TOUGHNESS" | "BASE_POWER" | "BASE_TOUGHNESS") => tested,
                 _ => false,
             };
@@ -970,7 +972,8 @@ fn validate_affected(value: &Value) -> Result<(), String> {
         Ok(())
     } else {
         Err(
-            "AFFECTED is only the object of a COUNTERS, MANA_VALUE or COLOR_COUNT attribute in \
+            "AFFECTED is only the object of a COUNTERS, MANA_VALUE, COLOR_COUNT, \
+             ATTACKS_THIS_TURN, ATTACHED or KEYWORD_SUM attribute in \
              the power or toughness of MODIFY_PT or SET_BASE_PT, or of a SAME_AS or SHARES test \
              of the objects counted there, or of a POWER, TOUGHNESS, \
              MANA_VALUE or COUNTERS attribute in the value of a POWER or TOUGHNESS test, or the \

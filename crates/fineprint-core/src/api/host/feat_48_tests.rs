@@ -260,6 +260,13 @@ fn on_stack(w: &mut World, x: Option<u64>) -> ObjectId {
     let mut proposal = Proposal::default();
     proposal.costs.x = x;
     w.finish_entry(&req, spell, &proposal).unwrap();
+    let history = crate::memory::SpellHistory {
+        x_value: x.and_then(|x| i64::try_from(x).ok()),
+        ..Default::default()
+    };
+    w.memories
+        .get_mut_or_default(spell)
+        .set_spell_history(history);
     spell
 }
 
@@ -486,7 +493,7 @@ fn req_dsl_013_protection_that_keeps_auras() {
     let (mut w, source) = main_phase();
     let aura = put(&mut w, P1, ZoneKind::Battlefield, "Enchantment");
     let host = AttachTarget::Permanent(source);
-    let all = json!({"pred":"IS_ENCHANTMENT"});
+    let all = json!({"pred":"HAS_CARD_TYPE","value":{"name":"Enchantment"}});
     let guard = |kept: bool| {
         let mut params = json!({"from":[all]});
         if kept {
@@ -531,7 +538,7 @@ fn req_dsl_015_damage_leaves_one_loyalty() {
     run_as(
         &mut w,
         &naming(source, walker),
-        json!({"op":"ADD_COUNTERS","objects":it(),"kind":"loyalty","amount":n(4)}),
+        json!({"op":"PUT_COUNTERS","objects":it(),"kind":"loyalty","count":n(4)}),
     );
     let law = rule(
         json!({"type":"RULE","kind":"DAMAGE_RULE","action":"LEAVE_ONE_LOYALTY",

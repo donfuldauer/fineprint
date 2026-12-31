@@ -416,6 +416,14 @@ fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
     Ok(())
 }
 
+/// A spell resolves once, so it has no earlier choice to compare with.
+fn check_spell_modes(set: Option<&ModeSetAST>) -> JResult<()> {
+    if set.is_some_and(|m| m.once_per.is_some()) {
+        return Err("oncePer requires an activated or triggered ability".into());
+    }
+    check_ordinary_modes(set)
+}
+
 fn ordinary_modes(o: &mut Obj<'_>) -> JResult<Option<ModeSetAST>> {
     let set = opt_modes(o)?;
     check_ordinary_modes(set.as_ref())?;
@@ -438,7 +446,11 @@ impl SpellAbilityAST {
         Ok(SpellAbilityAST {
             base,
             targets: opt_targets(o)?,
-            modes: ordinary_modes(o)?,
+            modes: {
+                let set = opt_modes(o)?;
+                check_spell_modes(set.as_ref())?;
+                set
+            },
             effect: effect_req(o)?,
         })
     }
@@ -765,7 +777,7 @@ fn put_head<M: SerializeMap>(m: &mut M, kind: &str, base: &AbilityBase) -> Resul
 
 impl Members for SpellAbilityAST {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
-        ser_check(check_ordinary_modes(self.modes.as_ref()))?;
+        ser_check(check_spell_modes(self.modes.as_ref()))?;
         put_head(m, "SPELL", &self.base)?;
         put_targets(m, self.targets.as_ref())?;
         put_opt(m, "modes", self.modes.as_ref())?;

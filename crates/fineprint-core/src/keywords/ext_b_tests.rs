@@ -143,7 +143,11 @@ const SPECS: &[Spec] = &[
         "Devour",
         "702.82",
         &["702.82a", "702.82b", "702.82c"],
-        &[N, ("quality", ParamKind::Quality, false)],
+        &[
+            N,
+            ("timesDevoured", ParamKind::Flag, false),
+            ("quality", ParamKind::Quality, false),
+        ],
         IND,
         &["R"],
     ),
@@ -1326,6 +1330,7 @@ fn varied(rng: &mut SplitMix64, id: &str) -> Value {
         let v = match *param {
             "n" => json!(1 + rng.next_u64() % 9),
             "cost" => costs[idx(rng, costs.len())].clone(),
+            "timesDevoured" => json!(true),
             _ => qualities[idx(rng, qualities.len())].clone(),
         };
         m.insert((*param).to_owned(), v);

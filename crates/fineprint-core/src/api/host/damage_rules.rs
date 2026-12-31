@@ -272,7 +272,7 @@ pub(super) fn infects(rule: &RuleModification) -> bool {
 }
 
 /// Whether damage that would take every loyalty counter of an object of `rule` leaves one.
-fn leaves_one(rule: &RuleModification) -> bool {
+pub(super) fn leaves_one(rule: &RuleModification) -> bool {
     rule.kind == RuleKind::DamageRule
         && (rule.params.get("action")).is_some_and(|v| v == "LEAVE_ONE_LOYALTY")
 }

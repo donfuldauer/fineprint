@@ -47,7 +47,7 @@ const ENLISTED: &str = "enlistedThisCombat";
 #[derive(Clone, Debug, Default)]
 pub(super) struct Combat {
     pub(super) active: Option<PlayerId>,
-    defender: Option<PlayerId>,
+    pub(super) defender: Option<PlayerId>,
     single_defender: Option<PlayerId>,
     declared: bool,
     // CR 508.1b. Players attacked by declarations this step, not
@@ -3641,6 +3641,7 @@ impl BlockState for World {
     }
     fn queue_block_triggers(&mut self, events: &BlockEvents) {
         self.record_struggles(events.blocks.iter().copied());
+        self.record_blocks(events);
         // CR 509.1, 509.4. Becoming blocked and being put onto the
         // battlefield blocking are not declarations of a blocker.
         for key in ["blockedThisTurn", "blockedThisCombat"] {

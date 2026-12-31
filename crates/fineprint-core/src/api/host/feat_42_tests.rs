@@ -229,7 +229,7 @@ fn zone_of(w: &World, object: ObjectId) -> Option<ZoneId> {
 #[test]
 fn req_dsl_015_costs_paid_by_a_group() {
     let price = |group: &str| {
-        json!([{"cost":"SACRIFICE","selector":{"zones":["BATTLEFIELD"],"pred":"AND","args":[
+        json!([{"cost":"SACRIFICE","selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[
                 {"pred":"CONTROLLED_BY","player":me()},
                 {"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}]},
             "count":{"LITERAL":2},"group":group}])
@@ -256,7 +256,8 @@ fn req_dsl_015_costs_paid_by_a_group() {
             assert!(w.permanents.get(one).is_none() && w.permanents.get(two).is_none());
         }
     }
-    let exile = json!([{"cost":"EXILE_FROM_ZONE","zone":"GRAVEYARD","selector":{"zones":["GRAVEYARD"]},
+    let exile = json!([{"cost":"EXILE_FROM_ZONE","zone":"GRAVEYARD",
+        "selector":{"zones":["GRAVEYARD"],"pred":"OWNED_BY","player":{"players":"ALL_PLAYERS"}},
         "count":{"LITERAL":2},"group":"SAME_GRAVEYARD"}]);
     let (mut w, source) = main_phase();
     set(
@@ -279,7 +280,7 @@ fn req_dsl_015_costs_paid_by_a_group() {
 #[test]
 fn req_dsl_015_tapping_a_total_power() {
     let ability = activated(
-        json!([{"cost":"TAP_OBJECTS","selector":{"zones":["BATTLEFIELD"],"pred":"AND","args":[
+        json!([{"cost":"TAP_OBJECTS","selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[
             {"pred":"CONTROLLED_BY","player":me()},
             {"pred":"HAS_CARD_TYPE","value":{"name":"Creature"}}]},"minTotalPower":{"LITERAL":4}}]),
         json!([gain(json!({"LITERAL":1}))]),
@@ -309,7 +310,7 @@ fn req_dsl_015_tapping_a_total_power() {
 #[test]
 fn req_dsl_015_what_a_cost_leaves_for_the_effect() {
     let back = activated(
-        json!([{"cost":"RETURN_TO_HAND","selector":{"zones":["BATTLEFIELD"],"pred":"AND","args":[
+        json!([{"cost":"RETURN_TO_HAND","selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[
             {"pred":"CONTROLLED_BY","player":me()},
             {"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}]}}]),
         json!([gain(json!({"MEMORY":"cost.object.returned.manaValue"}))]),
@@ -453,7 +454,7 @@ fn req_cast_001_mana_for_each_point_of_life() {
 #[test]
 fn req_dsl_015_emerge_for_the_mana_cost() {
     let ability = json!([{"kind":"STATIC","abilityId":"test.change","effects":[{"type":"CHAR",
-        "layer":"6","affected":{"zones":["HAND"],"pred":"AND","args":[
+        "layer":"6","affected":{"zones":["HAND"],"op":"AND","conditions":[
             {"pred":"OWNED_BY","player":me()},{"pred":"HAS_CARD_TYPE","value":{"name":"Creature"}}]},
         "modification":{"op":"ADD_KEYWORD","keyword":"EMERGE","params":{"costFromMana":true}}}]}]);
     assert!(!refused("Creature", ability.clone()));
@@ -468,7 +469,8 @@ fn req_dsl_015_emerge_for_the_mana_cost() {
 
 fn permission(more: Value) -> Value {
     let mut out = json!({"type":"RULE","kind":"CAST_PERMISSION","action":"CAST","zone":"GRAVEYARD",
-        "players":me(),"objects":{"pred":"HAS_CARD_TYPE","value":{"name":"Sorcery"}}});
+        "players":me(),"objects":{"zones":["GRAVEYARD"],"pred":"HAS_CARD_TYPE",
+            "value":{"name":"Sorcery"}}});
     let members = out.as_object_mut().unwrap();
     members.extend(more.as_object().unwrap().clone());
     out
@@ -622,12 +624,20 @@ fn req_cast_001_mana_that_gives_riot() {
     w.activate_mana_ability(P1, land, "test.tap").unwrap();
     let mut w = act(&w, cast_of(card, 0, "NORMAL"));
     let known = w.permanents.ids();
-    resolve(&mut w);
-    let now = w.permanents.ids();
-    let new = *now.iter().find(|id| !known.contains(id)).unwrap();
-    let object = InterpEnv::object(&w, new).unwrap();
-    let haste = object.keywords.contains("HASTE");
-    assert!(haste || w.events.markers().counter(new, "+1/+1") == 1);
+    live(&mut w);
+    for counter in [false, true] {
+        let enter = |w: &mut World, c: &mut ChoiceContext<'_>| w.resolve_top(c);
+        let w = answered(&w, enter, |q| {
+            let offer = matches!(q.payload, ChoicePayload::ChooseOptionalTrigger { .. });
+            (offer && counter).then_some(ChoiceResponse::Yes)
+        });
+        let now = w.permanents.ids();
+        let new = *now.iter().find(|id| !known.contains(id)).unwrap();
+        let object = InterpEnv::object(&w, new).unwrap();
+        assert_eq!(object.keywords.contains("HASTE"), !counter);
+        let counters = w.events.markers().counter(new, "+1/+1");
+        assert_eq!(counters, i64::from(counter));
+    }
 }
 
 /// REQ-ING-008. Shapes that play couldn't read are refused as the card is loaded.
