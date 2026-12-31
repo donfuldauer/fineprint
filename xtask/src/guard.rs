@@ -722,8 +722,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "BlockRestriction"
                 | "BlockRequirement"
                 | "AttackRequirement"
+                | "DamageAssignment"
                 | "TriggerRule"
         ),
+        ("api/host/symbols.rs", "x_law_fault") => kind == "TimingPermission",
         ("api/host/past_events.rs", "goaded_fault") => kind == "BlockRestriction",
         // The permanents that the legend rule doesn't apply to (CR 704.5j).
         ("api/host.rs", "run_sba_pass") => kind == "SbaRule",
