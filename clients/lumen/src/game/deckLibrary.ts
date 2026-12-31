@@ -71,7 +71,8 @@ export async function deckLibrary(collection: Collection, formats: FormatInfo[],
       const localId = previous ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
       const entries = saved.get(format) ?? [];
       const item = { ...listing, localId };
-      write(format, previous ? entries.map((e) => e.localId === previous ? item : e) : [...entries, item]);
+      write(format, // A draft can outlive its deck.
+        entries.some((e) => e.localId === localId) ? entries.map((e) => e.localId === localId ? item : e) : [...entries, item]);
       return decksFor(pack, format).decks.findIndex((d) => d.localId === localId);
     },
     remove(format, id) {

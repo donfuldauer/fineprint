@@ -119,6 +119,7 @@ export function createMenus(root: HTMLElement, deps: UiDeps, on: MenuHandlers): 
     if (!state.editor || !format) return { node: shell("decks", "Decks", null, [el("p", "lx-hint", "This collection has no playable format.")]) };
     const { sub, body } = deckPage(host, state, deps, {
       format: format.id, open: editDeck, play: (id, index) => { takeDeck(id, index); go("play"); },
+      removed: (id, index) => { if (setup?.format === id) for (const s of setup.seats) s.deck = s.deck === index ? 0 : s.deck - Number(s.deck > index); },
       refresh: (id) => { shelfFormat = id; const top = page?.node.querySelector(".scroll")?.scrollTop ?? 0; render("decks"); page!.node.querySelector(".scroll")!.scrollTop = top; },
     });
     return { node: shell("decks", "Decks", sub, body) };

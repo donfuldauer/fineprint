@@ -22,11 +22,13 @@ export interface DeckPage {
   format: string;
   open(opening: Opening): void;
   play(format: string, index: number): void;
+  /** The deck at this index is gone, and later ones moved up. */
+  removed(format: string, index: number): void;
   /** Another format was chosen, or the list changed. */
   refresh(format: string): void;
 }
 
-export function deckPage(host: HTMLElement, state: MenuState, deps: UiDeps, { format, open, play, refresh }: DeckPage): { sub: HTMLElement; body: HTMLElement[] } {
+export function deckPage(host: HTMLElement, state: MenuState, deps: UiDeps, { format, open, play, removed, refresh }: DeckPage): { sub: HTMLElement; body: HTMLElement[] } {
   const editor = state.editor!, cards = catalogOf(state), { decks } = state.decksFor(format), draft = editor.draft();
   const problem = attrs(el("p", "alert"), { role: "alert" });
   const formats = select("Deck format", state.formats.map((f) => [f.id, f.name]));
@@ -71,7 +73,7 @@ export function deckPage(host: HTMLElement, state: MenuState, deps: UiDeps, { fo
       [colors(d.colors), el("small", "", mine ? size(d) : "Supplied deck · " + size(d)), d.unfinished && el("small", "state", "Not ready to play")],
       [start, iconButton("library", "Copy " + d.name, copy, "small"), list,
         ...(mine ? [iconButton("spell", "Rename " + d.name, rename, "small"),
-          iconButton("graveyard", "Delete " + d.name, () => confirmAction(host, "Delete “" + d.name + "” from this device?", "", "Delete", () => attempt(() => editor.remove(format, d.localId!))), "small")] : [])]));
+          iconButton("graveyard", "Delete " + d.name, () => confirmAction(host, "Delete “" + d.name + "” from this device?", "", "Delete", () => attempt(() => { editor.remove(format, d.localId!); removed(format, i); })), "small")] : [])]));
   });
   return { sub: el("div", "db-gallery", formats), body: [problem, grid] };
 }

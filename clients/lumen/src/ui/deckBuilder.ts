@@ -467,7 +467,8 @@ export function buildDeck(host: HTMLElement, state: MenuState, deps: UiDeps, ope
   const suggest = button("lx-button", () => change(() => {
       const lands = basicLands(cards, deck, format);
       const wanted = suggestLands(deck.main, cards, state.formats.find((f) => f.id === format)?.size ?? 60);
-      if (!COLORS.some((c) => wanted[c] && lands[c])) return "Add some spells with colored mana first.";
+      const { needs } = statsOf(deck.main, cards);
+      if (!COLORS.some((c) => needs[c])) return "Add some spells with colored mana first.";
       // The other printings of a basic land make way too.
       for (const r of [...deck.main]) { const e = cards.get(r.cardDefId); if (e && isLand(e.face) && /^basic\b/i.test(e.face.typeLine)) take(r.cardDefId, "main", r.count); }
       for (const c of COLORS) if (wanted[c] && lands[c]) put(lands[c]!.id, "main", wanted[c]);

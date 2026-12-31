@@ -186,6 +186,42 @@ test("REQ-FMT-001: findings name their card, and an unfinished deck is saved but
   await expect(page.getByRole("radio", { name: /Half done/ })).toBeDisabled();
 });
 
+test("REQ-NFR-003: a draft outlives its deck, and deleting a deck keeps the choice on the play page", async ({ page }) => {
+  const builder = await open(page), decks = page.getByRole("article");
+  const save = async (name) => {
+    await builder.getByLabel("Deck name").fill(name);
+    await expect(builder.locator(".db-status")).toContainText("Ready to play");
+    await button(builder, /^Save/).click();
+    await expect(builder).toHaveCount(0);
+  };
+  const remove = async (name) => {
+    await button(page, "Delete " + name).click();
+    await button(page.getByRole("dialog"), "Delete").click();
+    await expect(button(page, "Edit " + name)).toHaveCount(0);
+  };
+  await save("Older deck");
+  await button(page, "Edit a copy of " + pack.decks[0].name).click();
+  await save("Newer deck");
+  await decks.filter({ has: button(page, "Edit Newer deck") }).getByRole("button", { name: "Play", exact: true }).click();
+  await expect(button(page, /Start the match/)).toContainText("Newer deck");
+  await button(page, "Back to the main menu").click();
+  await button(page, /^Deck builder/).click();
+  await remove("Older deck");
+  await button(page, "Back to the main menu").click();
+  await button(page, /^Play/).click();
+  await expect(button(page, /Start the match/)).toContainText("Newer deck");
+  await button(page, "Back to the main menu").click();
+  await button(page, /^Deck builder/).click();
+  await button(page, "Edit Newer deck").click();
+  await builder.getByLabel("Deck name").fill("Kept work");
+  await button(builder, "Close deck builder").click();
+  await remove("Newer deck");
+  await button(page, "Continue Kept work").click();
+  await save("Kept work");
+  await expect(button(page, "Edit Kept work")).toBeVisible();
+  await expect(button(page, "Continue Kept work")).toHaveCount(0);
+});
+
 test("REQ-NFR-003: undo, basic lands, dragging, piles, a sample hand and the copied list", async ({ page, context, browserName }) => {
   if (browserName === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const builder = await open(page);

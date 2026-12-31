@@ -85,7 +85,7 @@ and **Gallery** lead here too.
 
 - Type a name, a type or words of the rules text. The closest names come first.
 - Colors, mana values, types, rarity and set are buttons that you can combine. **Only these** leaves
-  out cards with other colors. The list sorts by color, mana value, name, rarity or most copies.
+  out cards with other colors. The list sorts by color, mana value, name or rarity.
 - Cards that are not legal in the format stay hidden until you turn that off. **Fully read only**
   hides the cards with lines that the engine does not read.
 - Typed searches work in the same field, such as `t:elf mv<=2`, `o:draw`, `c:rg`, `pow>=4`,

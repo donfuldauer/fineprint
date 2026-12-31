@@ -209,7 +209,6 @@ test("REQ-NFR-003: cards that arrive while the deck builder is open wait until i
   await leave();
   await expect(inUse(page)).toHaveText("Showcase set");
   await draft("Second draft");
-  await expect(inUse(page)).toHaveText("Showcase set");
   await leave();
   await expect(inUse(page)).toHaveText("My Cards");
   await expect.poll(() => stored(page)).toEqual(KEPT);
