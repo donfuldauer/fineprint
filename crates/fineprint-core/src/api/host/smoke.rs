@@ -474,9 +474,11 @@ impl World {
         };
         let bound = match &event.ability.trigger {
             Trigger::Event(m) => m.bind.clone().unwrap_or_default(),
+            Trigger::StateEach { bind, .. } => BTreeMap::from([("object".into(), bind.clone())]),
             Trigger::PhaseStep { .. } | Trigger::State(_) => BTreeMap::new(),
         };
         let number = || EventField::Value(FilterValue::Int(1));
+        let colors = bound.get(crate::triggers::COLOR_NUMBERS).cloned();
         let mut bindings: BTreeMap<_, _> = bound
             .into_iter()
             .map(|(field, var)| {
@@ -486,20 +488,34 @@ impl World {
                     "recipient" | "defender" | "causedBy" => EventField::Player(opponent),
                     "amount"
                     | "batchCount"
+                    | "totalPower"
+                    | "totalToughness"
+                    | "hurtPlayers"
+                    | "greatestManaValue"
+                    | "toBottom"
+                    | "highestResult"
+                    | "rollTotal"
                     | "castX"
                     | "remaining"
                     | "turnOrdinal"
                     | "targetCount"
+                    | "matchingTargets"
                     | "modeCount"
                     | "kickCount"
                     | "earlierInstantsAndSorceries"
                     | "ownEarlierInstantsAndSorceries" => number(),
                     "defenders" => EventField::Players(vec![opponent]),
+                    "kind" => EventField::Value(FilterValue::Name("+1/+1".into())),
                     _ => EventField::Object(subject),
                 };
                 (var, value)
             })
             .collect();
+        if let Some(var) = colors {
+            for t in crate::mana::ManaType::ALL {
+                bindings.insert(crate::triggers::color_number_key(&var, t), number());
+            }
+        }
         // What the host captures for a step trigger of an attached object.
         if let Some(crate::permanent::AttachTarget::Permanent(host)) =
             self.permanents.attached_to(source)
@@ -659,14 +675,26 @@ impl World {
     // CR 115.5. A pre-paid response needs another spell on the stack.
     // Give the synthetic spell a legal player target so the trial can
     // exercise a change of target as well as a direct copy or counter.
-    fn trial_response_target(&mut self, p: PlayerId, def: CardDefinitionDSL) -> Result<(), String> {
+    /// CR 601.2a. The spell comes from the zone `from`, if a target has to have been cast from there.
+    fn trial_response_target(
+        &mut self,
+        p: PlayerId,
+        def: CardDefinitionDSL,
+        from: Option<ZoneKind>,
+    ) -> Result<(), String> {
         let card = self.game.issue_card_id().map_err(|e| e.to_string())?;
         let facts = super::resolve::spell_facts(&def.faces[0]);
         Arc::make_mut(&mut self.defs).insert(card, def);
-        let id = self
+        let start = MoveRequest::new(from.unwrap_or(ZoneKind::Stack));
+        let mut id = self
             .zones
-            .create_object(&mut self.ids, card, p, MoveRequest::new(ZoneKind::Stack))
+            .create_object(&mut self.ids, card, p, start)
             .map_err(|e| e.to_string())?;
+        if from.is_some() {
+            id = self
+                .move_card(id, ZoneKind::Stack, Some(p), ZoneChangeCause::Other)
+                .map_err(|e| format!("trial cast: {e:?}"))?;
+        }
         self.play.stack.push(StackEntry {
             id,
             source: Some(id),
@@ -677,6 +705,12 @@ impl World {
             instructions: vec![],
             has_intervening_if: false,
         });
+        // CR 601.2a. Only a spell that was cast has a zone that it was cast from.
+        if from.is_some()
+            && let Some(view) = crate::interp::InterpEnv::object(self, id)
+        {
+            self.play.cast.push((p, view));
+        }
         self.trial_cast_order(id);
         Ok(())
     }
@@ -699,6 +733,7 @@ impl World {
             x_bound: None,
             single_graveyard: None,
             per_opponent: None,
+            per_player: None,
             only_as_chosen: None,
             group: None,
             total: None,
@@ -824,6 +859,17 @@ impl World {
         Ok(())
     }
 
+    /// CR 606.3. An activated ability on the stack that remembers that it is a loyalty ability of a
+    /// luminary.
+    fn trial_loyalty_ability(&mut self, p: PlayerId) -> Result<(), String> {
+        self.trial_stack_ability(p, false)?;
+        let entry = self.play.stack.last().ok_or("missing trial stack entry")?;
+        let noted = crate::memory::ChoiceValue::Number(1);
+        let record = self.memories.get_mut_or_default(entry.id);
+        record.set_choice(super::event_clauses::LUMINARY_LOYALTY, noted);
+        Ok(())
+    }
+
     // A trial starts after the cost has been paid. Build an eligible
     // payment in a separate world so the cost's last known attributes
     // are real, but the helper never becomes a target in the scenario.
@@ -847,6 +893,13 @@ impl World {
                     crate::memory::ChoiceValue::Number(1),
                 );
             }
+            // Any number of permanents leaves totals.
+            if matches!(cost.ungrouped(), CostAST::Sacrifice { .. }) {
+                let record = self.memories.get_mut_or_default(id);
+                for key in super::payments::SACRIFICE_TOTALS {
+                    record.set_choice(key, crate::memory::ChoiceValue::Number(1));
+                }
+            }
             let (verb, kind, selector) = match &cost {
                 CostAST::ReturnToHand { selector } => ("returned", ZoneKind::Battlefield, selector),
                 CostAST::Sacrifice {
@@ -862,6 +915,7 @@ impl World {
                     count: Literal(1),
                     selector,
                 } => ("tapped", ZoneKind::Battlefield, selector),
+                shown if crate::casting::shown_choice(shown).is_some() => continue,
                 CostAST::Reveal { selector } => ("revealed", ZoneKind::Hand, selector),
                 CostAST::Behold {
                     selector,
@@ -880,6 +934,13 @@ impl World {
                         _ => continue,
                     };
                     ("exiled", from, selector)
+                }
+                CostAST::RollDie { .. } => {
+                    self.memories.get_mut_or_default(id).set_choice(
+                        super::payments::ROLLED,
+                        crate::memory::ChoiceValue::Number(1),
+                    );
+                    continue;
                 }
                 CostAST::RemoveCounters { .. } => {
                     self.memories.get_mut_or_default(id).set_choice(
@@ -960,6 +1021,7 @@ impl World {
                 ("exiled", super::payments::EXILED_CARD),
                 ("exiled", super::payments::EXILED_PERMANENT),
                 ("tapped", super::payments::TAPPED_PERMANENT),
+                ("beheld", super::payments::BEHELD_OBJECT),
             ] {
                 if verb == paid {
                     record.set_choice(key, crate::memory::ChoiceValue::Number(0));
@@ -1033,7 +1095,7 @@ impl World {
         let mut parts = vec![];
         positive_parts(predicate, &mut parts);
         for part in parts {
-            let PredicateAST::BlockPairThisTurn { role, with } = part else {
+            let PredicateAST::BlockPairThisTurn { role, with, .. } = part else {
                 continue;
             };
             let face = self
@@ -1154,10 +1216,26 @@ impl World {
                 if !graveyard && !zones.contains(&Zone::Stack) {
                     continue;
                 }
+                // CR 606.3. The target is no spell: a loyalty ability of a luminary.
+                if matches!(f.predicate.as_deref(),
+                    Some(fineprint_dsl::expr::PredicateAST::HasDesignation { kind })
+                        if kind == super::event_clauses::LUMINARY_LOYALTY)
+                {
+                    let mut order = self.game.turn_order().iter().copied();
+                    let opponent = order.find(|q| *q != p).ok_or("missing trial opponent")?;
+                    for _ in 0..s.min {
+                        self.trial_loyalty_ability(opponent)?;
+                    }
+                    continue;
+                }
                 let face = self.face_at(id, face_index).ok_or("missing trial face")?;
                 let mut wanted = Wanted::of(&s.selector, &face.text).unwrap_or_default();
                 wanted.satisfy_group(s.group);
-                let origin = f.predicate.as_deref().and_then(put_from);
+                let mut origin = f.predicate.as_deref().and_then(put_from);
+                if !graveyard {
+                    let cast = f.predicate.as_deref().and_then(cast_from);
+                    origin = cast.map(|zone| (zone, ZoneChangeCause::Other));
+                }
                 if matches!(origin, Some((ZoneKind::Battlefield, _))) && wanted.types.is_empty() {
                     wanted.types.push("Creature");
                 }
@@ -1228,7 +1306,7 @@ impl World {
                             .map_err(|e| e.to_string())?;
                         Arc::make_mut(&mut self.defs).insert(card, target.clone());
                     } else {
-                        self.trial_response_target(caster, target.clone())?;
+                        self.trial_response_target(caster, target.clone(), origin.map(|(z, _)| z))?;
                         self.trial_stack_targets(p, id, restriction)?;
                     }
                 }
@@ -1289,9 +1367,9 @@ impl World {
             let (min, max) = self.slot_bounds(&ctx, slot);
             let mut candidates = self.spell_candidates(&ctx, slot);
             candidates.sort_by_key(|t| matches!(t,ChoiceTarget::Player(q) if *q==p));
-            if slot.per_opponent == Some(true) {
+            if slot.per_seat() {
                 let groups = self.controller_groups(&candidates, None);
-                let expected = self.opponent_target_count(p);
+                let expected = self.seat_target_count(slot, p, groups.len());
                 if min > 0 && groups.len() != expected {
                     return Err("missing a legal target for an opponent".into());
                 }
@@ -1438,6 +1516,23 @@ fn positive_parts<'a>(
         Some(p) => out.push(p),
         None => (),
     }
+}
+
+/// The zone that a spell has to have been cast from.
+fn cast_from(predicate: &fineprint_dsl::expr::PredicateAST) -> Option<ZoneKind> {
+    use fineprint_dsl::expr::{PredicateAST, Zone};
+    let mut parts = vec![];
+    positive_parts(Some(predicate), &mut parts);
+    parts.into_iter().find_map(|p| match p {
+        PredicateAST::CastFromZone { zone, .. } => match zone {
+            Zone::Graveyard => Some(ZoneKind::Graveyard),
+            Zone::Hand => Some(ZoneKind::Hand),
+            Zone::Library => Some(ZoneKind::Library),
+            Zone::Exile => Some(ZoneKind::Exile),
+            _ => None,
+        },
+        _ => None,
+    })
 }
 
 /// Where a card that has to have been put into the graveyard this turn came from, and why.

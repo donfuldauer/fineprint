@@ -75,11 +75,33 @@ fn copies_spell(
         && serde_json::to_value(effect).is_ok_and(|v| has_copy_of(&v, own, &vars))
 }
 
+/// CR 608.2h, 707.10. Whether the spell or ability `entry` targets `spell` and copies a target, for
+/// example a spell that it countered before.
+fn copies_target(entry: &crate::resolve::StackEntry, spell: ObjectId) -> bool {
+    fn copies(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(all) => all.iter().any(copies),
+            serde_json::Value::Object(map) => {
+                map.get("op")
+                    .is_some_and(|op| *op == "COPY_SPELL_OR_ABILITY")
+                    && map.get("objects").is_some_and(|of| of["ref"] == "TARGET")
+                    || map.values().any(copies)
+            }
+            _ => false,
+        }
+    }
+    let target = ChoiceTarget::Object(spell);
+    entry.targets.iter().any(|t| t.target == target)
+        && serde_json::to_value(&entry.instructions).is_ok_and(|v| copies(&v))
+}
+
 impl World {
-    /// Whether a trigger on the stack, or one that waits for it, copies `spell`.
+    /// Whether a trigger on the stack, or one that waits for it, copies `spell`, or a spell or
+    /// ability on the stack copies it as its target.
     pub(super) fn has_copy_trigger(&self, spell: ObjectId) -> bool {
         self.play.stack.iter().any(|e| {
             matches!(&e.kind, EntryKind::Triggered(t) if copies_spell(t, &e.instructions, spell))
+                || copies_target(e, spell)
         }) || self
             .play
             .waiting
@@ -146,6 +168,13 @@ impl World {
                 .flatten()
                 .filter_map(|r| match r {
                     interp::Referent::Object(id) => Some(*id),
+                    interp::Referent::Player(_) => None,
+                })
+                .collect(),
+            ObjectSelectorAST::Ref(ReferenceAST::Target { slot }) => ctx
+                .slot_targets(*slot as usize)
+                .filter_map(|r| match r {
+                    interp::Referent::Object(id) => Some(id),
                     interp::Referent::Player(_) => None,
                 })
                 .collect(),
@@ -241,7 +270,7 @@ impl CopyState for World {
                     .filter(|t| *t != ChoiceTarget::Object(id))
                     .collect();
                 let groups = if s.previous.is_some()
-                    || s.per_opponent == Some(true)
+                    || s.per_seat()
                     || s.single_graveyard == Some(true)
                     || s.group.is_some()
                 {
@@ -253,7 +282,7 @@ impl CopyState for World {
                             .filter(|t| t.slot == s.slot)
                             .map(|t| t.target),
                     );
-                    if s.per_opponent == Some(true) {
+                    if s.per_seat() {
                         self.controller_groups(
                             &pool,
                             self.play
@@ -391,7 +420,7 @@ impl CopyState for World {
                     _ => None,
                 })
                 .collect();
-            if let Err(err) = self.targeted_all(controller, id, new, players) {
+            if let Err(err) = self.targeted_all(controller, id, new, players, old.is_empty()) {
                 self.play.error = Some(err);
             }
         }
@@ -402,8 +431,20 @@ impl CopyState for World {
 pub(super) fn spell_exceptions(
     except: &BTreeMap<String, serde_json::Value>,
 ) -> Result<Vec<crate::layers::CopyException>, Interrupt> {
+    // CR 306.5b. A loyalty that is still to be worked out is checked as a number.
+    if let Some(loyalty) = except.get(LOYALTY).filter(|v| v.is_object())
+        && serde_json::from_value::<fineprint_dsl::expr::ValueExpressionAST>(loyalty.clone())
+            .is_ok()
+    {
+        let mut known = except.clone();
+        known.insert(LOYALTY.into(), 0.into());
+        return crate::effects::value_exceptions(&known, &["noManaCost"]);
+    }
     crate::effects::value_exceptions(except, &["noManaCost"])
 }
+
+/// The copy exception that sets the loyalty with which the copy enters.
+const LOYALTY: &str = "startingLoyalty";
 
 /// `face` with the types and abilities that `changes` give.
 fn changed_face(
@@ -603,6 +644,22 @@ fn nested_cost(without_paying: Option<bool>, alt: &Option<Vec<CostAST>>) -> Opti
 }
 
 impl World {
+    /// CR 118.9. What casting the card `id` costs in place of its mana cost, if anything does.
+    /// `None`: `keyword` names a cost that the card doesn't have.
+    #[allow(clippy::option_option)]
+    fn cast_from_cost(
+        &self,
+        id: ObjectId,
+        without_paying: Option<bool>,
+        alt: &Option<Vec<CostAST>>,
+        keyword: Option<&str>,
+    ) -> Option<Option<Vec<CostAST>>> {
+        let Some(keyword) = keyword else {
+            return Some(nested_cost(without_paying, alt));
+        };
+        self.own_keyword_cost(id, keyword).map(Some)
+    }
+
     // CR 608.2g: no new priority window between the announcement and the
     // remaining instructions on the resolving object.
     pub(super) fn cast_nested(
@@ -715,9 +772,11 @@ impl World {
             spell_filter,
             without_paying,
             alt_cost,
+            alt_cost_keyword,
             transformed,
             spend_as,
             lands,
+            additional_cost,
             ..
         } = i
         else {
@@ -748,8 +807,14 @@ impl World {
             } else {
                 FRONT_OR_CHOSEN
             };
-            probe.play.nested_cost = nested_cost(*without_paying, alt_cost).map(|cost| (id, cost));
+            let Some(cost) =
+                self.cast_from_cost(id, *without_paying, alt_cost, alt_cost_keyword.as_deref())
+            else {
+                continue;
+            };
+            probe.play.nested_cost = cost.map(|cost| (id, cost));
             probe.play.spending = Some((id, *spend_as));
+            probe.play.nested_price = additional_cost.clone().map(|cost| (id, cost));
             for (label, req) in probe.nested_options(ctx.controller, id, faces) {
                 if spell_filter.is_some() || budget.is_some() {
                     let CastKind::Spell {
@@ -839,8 +904,10 @@ impl World {
             offer,
             without_paying,
             alt_cost,
+            alt_cost_keyword,
             spend_as,
             exile_on_graveyard,
+            additional_cost,
             ..
         } = i
         else {
@@ -902,12 +969,14 @@ impl World {
                     .mana_value;
                 Some((id, u64::try_from(left - fixed).ok()?.checked_div(n)?))
             });
-            let result = self.with_cast_cost(
-                id,
-                nested_cost(*without_paying, alt_cost),
-                *spend_as,
-                |world| world.cast_with_timing(req, choices, true),
-            );
+            let keyword = alt_cost_keyword.as_deref();
+            let cost = self.cast_from_cost(id, *without_paying, alt_cost, keyword);
+            let price = additional_cost.clone().map(|cost| (id, cost));
+            let previous_price = std::mem::replace(&mut self.play.nested_price, price);
+            let result = self.with_cast_cost(id, cost.flatten(), *spend_as, |world| {
+                world.cast_with_timing(req, choices, true)
+            });
+            self.play.nested_price = previous_price;
             self.play.nested_x_limit = previous_limit;
             result?;
             let Some(spell) = card
@@ -1211,6 +1280,61 @@ impl World {
         out
     }
 
+    /// The spells and abilities on the stack that `selector` names. An ability has no object in the
+    /// stack zone: only a target or a captured variable can name it (CR 602.2a).
+    pub(super) fn stack_entries_of(
+        &self,
+        ctx: &EvalContext,
+        selector: &ObjectSelectorAST,
+    ) -> Result<Vec<ObjectId>, Interrupt> {
+        use fineprint_dsl::expr::ReferenceAST as R;
+        let named: Vec<interp::Referent> = match selector {
+            ObjectSelectorAST::Ref(R::Target { slot }) => {
+                ctx.slot_targets(*slot as usize).collect()
+            }
+            ObjectSelectorAST::Ref(R::Bound { var }) => {
+                (ctx.bindings.get(var).into_iter().flatten().copied()).collect()
+            }
+            _ => (interp::select_objects(self, ctx, selector)
+                .map_err(broken)?
+                .items)
+                .into_iter()
+                .map(interp::Referent::Object)
+                .collect(),
+        };
+        let mut found: Vec<_> = (named.into_iter())
+            .filter_map(|r| match r {
+                interp::Referent::Object(id) => Some(id),
+                _ => None,
+            })
+            .filter(|id| self.play.stack.iter().any(|e| e.id == *id))
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        Ok(found)
+    }
+
+    /// CR 107.3a. The X of the spell or activated ability `id` becomes `n` if it has one.
+    pub(super) fn set_stack_x(&mut self, id: ObjectId, n: i64) {
+        let old = self
+            .memories
+            .get(id)
+            .and_then(|m| m.spell_history().cloned());
+        if let Some(mut history) = old
+            && history.x_value.is_some()
+        {
+            history.x_value = Some(n);
+            self.memories
+                .get_mut_or_default(id)
+                .set_spell_history(history);
+        }
+        if let Some(p) = self.play.proposals.get_mut(&id)
+            && p.costs.x.is_some()
+        {
+            p.costs.x = u64::try_from(n).ok();
+        }
+    }
+
     pub(super) fn stack_instruction(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -1248,7 +1372,10 @@ impl World {
                     .collect::<Vec<_>>()
             } else if let ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Bound { var }) =
                 objects
-                && matches!(i, Instruction::CopySpellOrAbility { .. })
+                && matches!(
+                    i,
+                    Instruction::CopySpellOrAbility { .. } | Instruction::ChangeTargets { .. }
+                )
             {
                 // CR 602.2a. An ability has a stack identity but no card
                 // in the stack zone. Never substitute the source card.
@@ -1302,6 +1429,10 @@ impl World {
                 ..
             } | Instruction::CastFrom { offer: Some(_), .. }
                 | Instruction::CastFrom {
+                    additional_cost: Some(_),
+                    ..
+                }
+                | Instruction::CastFrom {
                     lands: Some(true),
                     ..
                 }
@@ -1347,7 +1478,7 @@ impl World {
                         .map(|a| self.given_ability(ctx, a))
                         .collect::<Result<Vec<_>, _>>()?;
                     // CR 707.10e. One copy for each other possible target.
-                    let requests: Vec<NewTargets> = match for_each_target {
+                    let mut requests: Vec<NewTargets> = match for_each_target {
                         Some(wanted) => {
                             self.play.hooks.active_storm = gone;
                             let others = self.other_targets(ctx, id, wanted);
@@ -1358,6 +1489,21 @@ impl World {
                         None if *new_targets == Some(true) => vec![NewTargets::MayChoose],
                         None => vec![NewTargets::Keep],
                     };
+                    if !requests.is_empty() {
+                        self.play.hooks.active_storm = gone;
+                        let more = self.more_copies(copier, id);
+                        self.play.hooks.active_storm = previous;
+                        self.reserve_objects(more)?;
+                        requests.extend((0..more).map(|_| NewTargets::MayChoose));
+                    }
+                    let mut except = except.clone();
+                    if let Some(value) = except.as_mut().and_then(|map| map.get_mut(LOYALTY))
+                        && value.is_object()
+                    {
+                        let amount = serde_json::from_value(value.clone()).map_err(broken)?;
+                        let n = interp::eval_value(self, ctx, &amount).map_err(broken)?;
+                        *value = n.max(0).into();
+                    }
                     let exceptions = except
                         .as_ref()
                         .map(spell_exceptions)
@@ -1485,11 +1631,16 @@ impl World {
                     spend_as,
                     without_paying,
                     alt_cost,
+                    alt_cost_keyword,
                     transformed,
                     ..
                 } => {
                     let card = self.zones.object(id).map(|o| o.card);
-                    let cost = nested_cost(*without_paying, alt_cost);
+                    let keyword = alt_cost_keyword.as_deref();
+                    let cost = self.cast_from_cost(id, *without_paying, alt_cost, keyword);
+                    let Some(cost) = cost else {
+                        continue;
+                    };
                     let faces = if *transformed == Some(true) {
                         if !self.may_be_transformed_spell(id) {
                             continue;
@@ -1576,6 +1727,7 @@ impl World {
             x_bound: None,
             single_graveyard: None,
             per_opponent: None,
+            per_player: None,
             only_as_chosen: None,
             group: None,
             total: None,
@@ -1593,6 +1745,49 @@ impl World {
         found
     }
 
+    /// CR 201.4, 608.2d. The controller chooses the name of one of the cards `ids` that the source
+    /// has not chosen before. `None` once every name was chosen.
+    fn choose_named_card(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        ids: Vec<String>,
+    ) -> Result<Option<CardDefinitionDSL>, Interrupt> {
+        let source = ctx.source.ok_or_else(|| broken("missing source"))?;
+        let memory =
+            (self.memories.get(source)).or_else(|| self.lki.get(source).map(|last| last.memory()));
+        let key = |id: &str| format!("named.{id}");
+        let mut left = BTreeMap::new();
+        for id in ids {
+            let def = self.catalog.get(&id);
+            let def = def.ok_or_else(|| broken("a named card that nobody registered"))?;
+            let name = def.faces.first().map(|f| f.name.clone());
+            let name = name.ok_or_else(|| broken("a named card without a name"))?;
+            if memory.is_none_or(|m| m.choice(&key(&id)).is_none())
+                && left.insert(name, id).is_some()
+            {
+                return Err(broken("two named cards with one name"));
+            }
+        }
+        if left.is_empty() {
+            return Ok(None);
+        }
+        let names = left.keys().cloned().collect();
+        let name = super::replacement::text(choices, ctx.controller, source, "CARD_NAME", names)?;
+        let id = left
+            .remove(&name)
+            .ok_or_else(|| broken("unknown card name"))?;
+        crate::effects::FlowHost::remember(
+            self,
+            Some(source),
+            &key(&id),
+            fineprint_dsl::effect::MemoryStore::Memory,
+            crate::effects::Remembered::Value(1),
+        )
+        .map_err(Interrupt::Error)?;
+        Ok(self.catalog.get(&id).cloned())
+    }
+
     // CR 707.12: the copy is a separate card in the original zone.
     pub(super) fn cast_card_copy(
         &mut self,
@@ -1605,13 +1800,14 @@ impl World {
             .current
             .clone()
             .ok_or_else(|| failure("missing selector context".into()))?;
-        let selector: ObjectSelectorAST = serde_json::from_value(
-            call.params
-                .get("objects")
-                .cloned()
-                .ok_or_else(|| broken("missing copy selector"))?,
-        )
-        .map_err(broken)?;
+        let named = call.params.get(crate::support::smoke::NAMED_CARDS);
+        let selector: Option<ObjectSelectorAST> = match call.params.get("objects") {
+            Some(raw) if named.is_none() => {
+                Some(serde_json::from_value(raw.clone()).map_err(broken)?)
+            }
+            None if named.is_some() => None,
+            _ => return Err(broken("one of a copy selector and named cards")),
+        };
         let free = match call.params.get("withoutPaying") {
             None => false,
             Some(v) => v
@@ -1647,6 +1843,11 @@ impl World {
         if free && alt_cost.is_some() {
             return Err(broken("a copy cast without paying has no other cost"));
         }
+        // CR 601.2f. "That copy costs {2} less to cast."
+        let less = match call.params.get("less") {
+            None => None,
+            Some(v) => Some(v.as_i64().ok_or_else(|| broken("expected a price"))?),
+        };
         if max_mana_value.is_some() && offer.is_none() {
             return Err(broken("a total mana value without an offer"));
         }
@@ -1663,26 +1864,28 @@ impl World {
             }
         };
         let mut copies = Vec::new();
-        let originals = match self.encoded_card(call) {
-            Some(card) => vec![card],
-            None => {
-                interp::select_objects(self, &ctx, &selector)
+        let originals = match (self.encoded_card(call), &selector) {
+            (Some(card), _) => vec![card],
+            (None, Some(selector)) => {
+                interp::select_objects(self, &ctx, selector)
                     .map_err(broken)?
                     .items
             }
+            (None, None) => vec![],
         };
-        let there = originals
-            .iter()
-            .filter(|&&id| self.zones.object(id).is_some());
-        self.reserve_objects(there.count())?;
-        for original in originals {
-            let Some(o) = self.zones.object(original) else {
-                continue;
-            };
-            let zone = o.zone.kind();
-            let Some(def) = self.defs.get(&o.card).cloned() else {
-                continue;
-            };
+        let mut found: Vec<(ZoneKind, CardDefinitionDSL)> = (originals.iter())
+            .filter_map(|&id| {
+                let o = self.zones.object(id)?;
+                Some((o.zone.kind(), self.defs.get(&o.card)?.clone()))
+            })
+            .collect();
+        if let Some(named) = named {
+            let ids = serde_json::from_value(named.clone()).map_err(broken)?;
+            let def = self.choose_named_card(choices, &ctx, ids)?;
+            found.extend(def.map(|def| (ZoneKind::Exile, def)));
+        }
+        self.reserve_objects(found.len())?;
+        for (zone, def) in found {
             let card = self
                 .game
                 .issue_card_id()
@@ -1709,19 +1912,26 @@ impl World {
                     objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                     without_paying: Some(free),
                     alt_cost: alt_cost.clone(),
+                    alt_cost_keyword: None,
+                    additional_cost: None,
                     transformed: None,
                     exile_on_graveyard: None,
                     spend_as: None,
                     lands: None,
                 };
-                if !self.nested_cast_offered(&scope, &cast)?
-                    || !crate::effects::ask_yes_no(choices, &ctx, caster, "CR 707.12")?
-                {
+                let mut offered = false;
+                self.with_price_cut(caster, less, |world| {
+                    offered = world.nested_cast_offered(&scope, &cast)?;
+                    Ok(())
+                })?;
+                if !offered || !crate::effects::ask_yes_no(choices, &ctx, caster, "CR 707.12")? {
                     continue;
                 }
             }
             let cost = nested_cost(Some(free), &alt_cost);
-            self.cast_nested(choices, caster, copy, cost)?;
+            self.with_price_cut(caster, less, |world| {
+                world.cast_nested(choices, caster, copy, cost)
+            })?;
         }
         if offer.is_some() {
             // CR 707.12, 704.5e. Every copy exists before the first cast. One that is not cast
@@ -1735,6 +1945,8 @@ impl World {
                 objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                 without_paying: Some(free),
                 alt_cost: alt_cost.clone(),
+                alt_cost_keyword: None,
+                additional_cost: None,
                 transformed: None,
                 exile_on_graveyard: None,
                 spend_as: None,
@@ -1788,11 +2000,17 @@ impl World {
             } else {
                 serde_json::from_value(v.clone()).ok()?
             };
+            // CR 115.1. Only the choice has to meet it, not the target on resolution.
+            let only_as_chosen = match k.params.as_ref()?.get("onlyAsChosen") {
+                None => None,
+                Some(also) => Some(serde_json::from_value(also.clone()).ok()?),
+            };
             slots.push(TargetSlotAST {
                 x_bound: None,
                 single_graveyard: None,
                 per_opponent: None,
-                only_as_chosen: None,
+                per_player: None,
+                only_as_chosen,
                 group: None,
                 total: None,
                 previous: None,
@@ -1842,6 +2060,37 @@ impl World {
 
     /// CR 303.4, 702.5. Whether the Aura `aura`, a permanent or a card, could be attached to
     /// `candidate`. A card is asked as if its owner put it onto the battlefield.
+    /// CR 303.4, 608.2h. As [`World::aura_could_enchant`], also for a permanent that has gone: its
+    /// last known information meets the enchant abilities of the card `aura`.
+    pub(super) fn aura_could_have_enchanted(&self, aura: ObjectId, host: ObjectId) -> bool {
+        if self.permanents.get(host).is_some() {
+            return self.aura_could_enchant(aura, Referent::Object(host));
+        }
+        let (Some(record), Some(face)) = (self.zones.object(aura), self.face(aura)) else {
+            return false;
+        };
+        let (Some(view), Some(slots)) = (InterpEnv::lki(self, host), Self::enchant_slots(face))
+        else {
+            return false;
+        };
+        let mut ctx = EvalContext::new(record.owner);
+        ctx.source = Some(aura);
+        let meets = |predicate: &PredicateAST| {
+            interp::eval_predicate_object(self, &ctx, predicate, &view) == Ok(true)
+        };
+        face.subtypes.iter().any(|s| s == "Aura")
+            && view.zone == Zone::Battlefield
+            && slots.iter().all(|slot| {
+                let ObjectSelectorAST::Filter(filter) = &slot.selector else {
+                    return false;
+                };
+                let here = |zones: &Vec<Zone>| zones.contains(&Zone::Battlefield);
+                filter.zones.as_ref().is_none_or(here)
+                    && filter.predicate.as_deref().is_none_or(meets)
+                    && slot.only_as_chosen.as_ref().is_none_or(meets)
+            })
+    }
+
     pub(super) fn aura_could_enchant(&self, aura: ObjectId, candidate: Referent) -> bool {
         let (host, choice) = match candidate {
             Referent::Object(o) => (AttachTarget::Permanent(o), ChoiceTarget::Object(o)),

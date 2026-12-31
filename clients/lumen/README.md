@@ -41,14 +41,19 @@ Every decision is also a panel that works with the keyboard and a screen reader.
 
 - **Shared device:** give several seats to people. Each hand stays covered until its owner confirms.
 - **Watch:** give every seat to the computer.
+- **Match length:** with two players, choose best of 1 or best of 3 in Play. The first player with two
+  wins takes the match, and a drawn game is played again. Between games you can swap cards with your
+  sideboard, and the engine checks the deck. The loser of the last game chooses who starts. Computer
+  players keep their decks and always choose to start. On a shared device each deck stays covered
+  until its owner confirms.
 - **Automatic passing** stops for your main phases, for spells of opponents, for attacks on you and
   at the end of an opponent's turn. It never passes while you have mana left. The settings can add
   stops on your own spells and at every end step. Turn it off there or beside the table.
 - **Graveyard order** is only asked for when you turn it on in the settings.
 - **Paying:** when the engine has no safe plan, the panel shows which lands would pay the cost and
   taps them with one click.
-- **Save replay** after a match writes `lumen-match.fpreplay`. It is not offered earlier, because the
-  file holds the whole match, hidden cards included.
+- **Save replay** after a game writes `lumen-match.fpreplay`. It is not offered earlier, because the
+  file holds the whole game, hidden cards included.
 - **When the engine fails,** try the call again or go back to the menu. The cards load into a fresh engine.
 - **Quality** follows the graphics hardware and steps down when frames are slow. Reduced motion,
   text size, halo patterns and four volume controls are in the settings.
@@ -131,5 +136,6 @@ The page accepts these query options:
 | `quality=low\|medium\|high\|ultra` | Fixes the quality tier |
 | `watch` | Opens a match between computer players |
 | `seed=`, `format=`, `decks=0,1`, `place=vesper` | Seed of a match, and format, decks and battlefield of a watched one |
+| `best=3` | Makes the watched match a best of 3 |
 | `skip=n` | Opens a watched match at its n-th decision |
 | `steps=n`, `ratio=x` | n animation steps per picture and at most x pixels per point, for software renderers |

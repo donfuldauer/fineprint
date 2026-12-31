@@ -43,6 +43,7 @@ fn duel(humans: [bool; 2]) -> MatchRequest {
         seed: 11,
         decks: vec![deck(&pack, 0), deck(&pack, 1)],
         seats: humans.map(seat).to_vec(),
+        first: None,
         preferences: Preferences::default(),
     }
 }
@@ -140,6 +141,21 @@ fn a_shared_device_hides_every_hand_until_its_owner_confirms() {
     assert_eq!(host.legal(keep()).unwrap()["legal"], true);
     let next = host.answer(keep()).unwrap();
     closed(&settle(&mut host, next));
+}
+
+#[test]
+fn the_requested_seat_starts() {
+    for seat in [0, 1] {
+        let mut request = duel([false, false]);
+        request.first = Some(seat);
+        let mut host = host();
+        let mut now = host.create(request).unwrap();
+        while now.view["turnInfo"]["activePlayerId"].is_null() {
+            now = host.next().unwrap();
+        }
+        let first = format!("PLAYER_{}", seat + 1);
+        assert_eq!(now.view["turnInfo"]["activePlayerId"], first);
+    }
 }
 
 #[test]

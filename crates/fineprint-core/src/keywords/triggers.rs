@@ -278,6 +278,7 @@ fn count_n(a: &KeywordArgs<'_>) -> Result<i64, KeywordError> {
 fn put_counters(objects: ObjectSelectorAST, kind: &str, count: ValueExpressionAST) -> Instruction {
     Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects,
         kind: kind.to_owned(),
@@ -548,6 +549,7 @@ fn expand_cascade(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         objects: hit,
         duration: DurationAST::Permanent,
         face_down: None,
+        host: None,
     };
     // CR 702.85a, 608.2g: "You may cast that card without paying its mana cost if the resulting
     // spell's mana value is less than this spell's mana value."
@@ -566,6 +568,8 @@ fn expand_cascade(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         ),
         without_paying: Some(true),
         alt_cost: None,
+        alt_cost_keyword: None,
+        additional_cost: None,
         transformed: None,
     };
     // CR 702.85a: "Then put all cards exiled this way that weren't cast on the bottom of your
@@ -846,6 +850,7 @@ fn expand_modular(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        per_player: None,
         only_as_chosen: None,
         group: None,
         total: None,

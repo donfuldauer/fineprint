@@ -1469,7 +1469,13 @@ fn inferred_short_subjects() {
     linked.faces[0].card_types = vec!["Creature".into()];
     linked.all_parts[0].name = Some("Zorvak, the Other".into());
     linked.digital_only = true;
-    assert_eq!(count(&linked), 0);
+    // The versions of a digital legend share its short name, also without the keyword. A text
+    // that names another version in full means that one.
+    assert_eq!(count(&linked), 2);
+    let mut both = linked.clone();
+    both.faces[0].rules_text =
+        Some("When Zorvak enters, draw a card for Zorvak, the Other.".into());
+    assert_eq!(count(&both), 0);
     linked.keywords.push("Specialize".into());
     assert_eq!(count(&linked), 2);
     linked.all_parts[0].component = Some("token".into());

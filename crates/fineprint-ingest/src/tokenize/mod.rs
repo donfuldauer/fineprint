@@ -528,6 +528,17 @@ fn inferred_names(
                 if !other.starts_with(alias) || possessive(&other, alias) {
                     return false;
                 }
+                // CR 201.5c. The versions of one digital legend share its short name, and the ones it
+                // specializes into carry no keyword that says so. In the text of each it is the
+                // object itself, unless the text names another version in full.
+                if record.digital_only
+                    && part.component.as_deref() == Some("combo_piece")
+                    && face.card_types.iter().any(|t| t == "Creature")
+                    && short_forms(&other).iter().any(|(form, _)| form == alias)
+                    && !rules.contains(other.as_str())
+                {
+                    return false;
+                }
                 // CR 201.5c. The linked emblem and digital versions of
                 // this legend carry the same short name. Only an exact
                 // family link qualifies. Other token names stay reserved.

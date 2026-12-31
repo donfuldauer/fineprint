@@ -39,7 +39,8 @@ fn req_dsl_014_every_macro_alone_with_a_stranger_and_with_text() {
     for m in ALL_KEYWORDS.iter() {
         // CR 702.34a. A printed cost and the granted mana-cost price are mutually
         // exclusive. Neither parameter alone is mandatory, but omitting both is invalid.
-        if m.id == "FLASHBACK" || m.params.iter().any(|p| p.required) {
+        // CR 702.45a. A number or the expression that says what X is, never neither.
+        if ["FLASHBACK", "BUSHIDO"].contains(&m.id) || m.params.iter().any(|p| p.required) {
             refused(m.id, m.id, &Value::Null);
             refused(m.id, m.id, &json!({}));
         } else {

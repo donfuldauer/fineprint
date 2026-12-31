@@ -222,6 +222,7 @@ fn prop3_phase_out_indirect_once_never_direct_req_dsl_010_cr_702_26g_cr_702_26h(
             &cx(P1, &selected),
             &Instruction::PhaseOut {
                 objects: x(),
+                until_visit_roll: None,
                 until_source_leaves: false,
                 until_source_untaps: false,
                 tap_on_phase_in: false,

@@ -327,6 +327,19 @@ pub(super) fn is_variant_of(candidate: &str, name: &str) -> bool {
 /// a selector as JSON, follows.
 pub(super) const PROTECTION_FROM: &str = "PROTECTION FROM ";
 
+/// What a removed keyword is called when only the "bands with other" abilities go.
+pub(super) const BANDS_WITH_OTHERS: &str = "BANDING bandsWithOther";
+
+/// CR 702.22b. Whether `ability` is a "bands with other" ability.
+fn bands_with_others(ability: &AbilityAST) -> bool {
+    let AbilityAST::Keyword(instance) = ability else {
+        return false;
+    };
+    let quality = crate::keywords::BANDS_WITH_OTHER;
+    is_keyword(ability, "BANDING")
+        && (instance.params.as_ref()).is_some_and(|p| p.contains_key(quality))
+}
+
 /// CR 613.1f, 702.16. Takes the quality of `removed` from a protection ability. True if the ability
 /// has no quality left.
 fn loses_quality(ability: &mut AbilityAST, removed: &str) -> bool {
@@ -990,6 +1003,8 @@ pub(crate) static SIEGE_DEFEAT: LazyLock<TriggeredAbilityAST> = LazyLock::new(||
                     objects: this(),
                     without_paying: Some(true),
                     alt_cost: None,
+                    alt_cost_keyword: None,
+                    additional_cost: None,
                     transformed: Some(true),
                 }],
             },
@@ -1112,6 +1127,33 @@ pub(super) fn apply_effect(
                 c.rules_text = text;
             }
         }
+        // CR 612.1, 612.2, 613.1c. No effect of a later layer has given an ability yet.
+        LayerModification::RewriteText { category, from, to } => {
+            if let Some(text) = replace_in_rules_text(&c.rules_text, *category, from, to) {
+                c.rules_text = text;
+            }
+            let words = (*category, from.as_str(), to.as_str());
+            for ability in &mut c.abilities {
+                super::text::reword_ability(ability, words);
+            }
+            if *category != fineprint_dsl::text::RewritableCategory::ColorWord
+                && c.subtypes.remove(from)
+            {
+                c.subtypes.insert(to.clone());
+            }
+        }
+        // CR 612.1, 613.1c. No effect of a later layer has given an ability yet.
+        LayerModification::SetTextBox {
+            rules_text,
+            abilities,
+        } => {
+            c.rules_text = rules_text.clone();
+            c.abilities.clone_from(abilities);
+        }
+        LayerModification::SetFullText(v) => {
+            *c = (**v).clone();
+            state.mana_value_provenance = ManaValueProvenance::plain();
+        }
         // CR 613.1d
         LayerModification::AddTypes {
             supertypes,
@@ -1229,6 +1271,9 @@ pub(super) fn apply_effect(
         LayerModification::RemoveKeyword(k) if k.starts_with(PROTECTION_FROM) => {
             c.abilities.retain_mut(|a| !loses_quality(a, k));
         }
+        LayerModification::RemoveKeyword(k) if k == BANDS_WITH_OTHERS => {
+            c.abilities.retain(|a| !bands_with_others(a));
+        }
         LayerModification::RemoveKeyword(k) | LayerModification::ForbidKeyword(k) => {
             c.abilities.retain(|a| !is_keyword(a, k));
         }
@@ -1245,6 +1290,17 @@ pub(super) fn apply_effect(
             if let Some((p, t)) = pt.as_mut() {
                 *p = p.saturating_add(*power);
                 *t = t.saturating_add(*toughness);
+            }
+            update_pt(state, *pt);
+        }
+        LayerModification::ShrinkPt {
+            power,
+            toughness,
+            least,
+        } => {
+            if let Some((p, t)) = pt.as_mut() {
+                *p = p.saturating_add(*power);
+                *t = t.saturating_add(*toughness).max((*t).min(*least));
             }
             update_pt(state, *pt);
         }

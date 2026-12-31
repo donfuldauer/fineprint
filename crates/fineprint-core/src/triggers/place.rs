@@ -564,6 +564,13 @@ fn ask_modes(
         .filter_map(|&i| set.modes.get(i).map(|m| m.id.clone()))
         .collect();
     let max = set.max.min(u32::try_from(most).unwrap_or(u32::MAX));
+    if set.or_none == Some(true) {
+        // CR 603.3c. "You may choose two": a number between none and that many is asked again.
+        let chosen = ask_indices(ctx, trigger, legal, labels.clone(), 0, max, "CR 603.3c")?;
+        if chosen.is_empty() || chosen.len() >= to_usize(set.min) {
+            return Ok(chosen);
+        }
+    }
     ask_indices(ctx, trigger, legal, labels, set.min, max, "CR 603.3c")
 }
 
@@ -1073,7 +1080,10 @@ fn put_one<E: PlacementEnv + ?Sized>(
                     || env.mode_already_chosen(&trigger, index)
                     || placement.stacked.iter().any(|prior| {
                         prior.trigger.source == trigger.source
-                            && prior.trigger.ability_id == trigger.ability_id
+                            && (prior.trigger.ability_id == trigger.ability_id
+                                || set.once_group.is_some()
+                                    && (prior.trigger.modes.as_ref())
+                                        .is_some_and(|m| m.once_group == set.once_group))
                             && prior.modes.contains(&index)
                     })
                 {

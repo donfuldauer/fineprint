@@ -647,6 +647,24 @@ impl Zones {
         Ok(())
     }
 
+    /// CR 108.3. Makes `owner` the owner of the card of the object `id`, which stays where it is.
+    ///
+    /// # Errors
+    /// [`ZoneError::UnknownObject`], [`ZoneError::UnknownPlayer`].
+    pub(crate) fn set_owner(&mut self, id: ObjectId, owner: PlayerId) -> Result<(), ZoneError> {
+        let zone = self.record(id)?.zone;
+        self.require_player(owner)?;
+        if let Some(r) = Arc::make_mut(&mut self.objects).get_mut(&id) {
+            r.owner = owner;
+            if !matches!(zone, ZoneId::Battlefield | ZoneId::Stack) {
+                r.controller = owner;
+            }
+            self.layer_change
+                .mark(crate::layers::Invalidation::ZoneChange);
+        }
+        Ok(())
+    }
+
     /// Replaces the order of `player`'s graveyard with `new_top_first` (REQ-ZONE-001 item 4),
     /// allowed only when [`ZonesConfig::free_graveyard_reorder`] is set (the CR 404.2
     /// tournament option; otherwise CR 400.5 forbids it). No new object ids are created.

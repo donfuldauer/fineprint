@@ -100,6 +100,18 @@ pub trait GameStartHost {
         player: PlayerId,
         cards: &[ObjectId],
     ) -> Result<(), Interrupt>;
+    /// What `player` does before a mulligan decision with cards in hand that let them do
+    /// something "any time they could mulligan" (CR 103.5). Default: nothing.
+    ///
+    /// # Errors
+    /// Any interrupt of the host.
+    fn before_mulligan(
+        &mut self,
+        _player: PlayerId,
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
     /// Records who plays first (this is what `TurnHost::starting_player()` reports).
     ///
     /// # Errors
@@ -355,7 +367,11 @@ pub(crate) fn run_from_cursor<H: GameStartHost + ?Sized>(
                 mulligan_to_bottom(taken_p, player_count, free_first)
             };
             let size = u64::from(host.starting_hand_size(p));
-            let hand = host.hand(p);
+            let mut hand = host.hand(p);
+            if c < size && usize::try_from(c).is_ok_and(|c| c < hand.len()) {
+                host.before_mulligan(p, choices)?;
+                hand = host.hand(p);
+            }
             let hand_len = u64::try_from(hand.len()).unwrap_or(u64::MAX);
             if c >= size || c >= hand_len {
                 // CR 103.5: the opening hand would be zero cards: no further mulligan; the

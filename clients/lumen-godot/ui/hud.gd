@@ -30,6 +30,7 @@ const TOAST := preload("res://ui/hud/toast.tscn")
 const PAUSE := preload("res://ui/sheets/pause.tscn")
 const HANDOFF := preload("res://ui/sheets/handoff.tscn")
 const GAME_OVER := preload("res://ui/sheets/game_over.tscn")
+const SIDEBOARD := preload("res://ui/sheets/sideboard.tscn")
 const EMOTES: Array[String] = ["hello", "cheer", "gasp", "taunt"]
 
 var state: UiTypes.HudState
@@ -132,7 +133,7 @@ func open_menu() -> void:
 	sheet.menu_requested.connect(menu_requested.emit)
 	sheet.exit_requested.connect(exit_requested.emit)
 	sheet.auto_pass_changed.connect(auto_pass_requested.emit)
-	sheet.concede_requested.connect(func() -> void: AskSheet.ask(self, "Concede this match?", "Your opponents win and the match ends now.", "Concede", concede_requested.emit, true))
+	sheet.concede_requested.connect(func() -> void: AskSheet.ask(self, "Concede this game?" if state.series else "Concede this match?", "Your opponent wins this game. The match goes on unless this decides it." if state.series else "Your opponents win and the match ends now.", "Concede", concede_requested.emit, true))
 	sheet.open(self)
 
 func _sheet_open() -> bool: return get_children().any(func(c: Node) -> bool: return c is UiSheet)
@@ -416,6 +417,23 @@ func game_over(result: UiTypes.GameOver) -> void:
 	sheet.replay_requested.connect(replay_requested.emit)
 	_over = sheet
 	sheet.open(self)
+
+## await. Lets a player change cards between two games. Answers { deck, first }, or {} when the player
+## leaves the match or the table closes.
+func sideboard(request: UiTypes.SideboardRequest) -> Dictionary:
+	inspect(null)
+	if request.cover:
+		var cover := HANDOFF.instantiate() as HandoffSheet
+		cover.fill(request.player)
+		(cover.get_node(^"%Ready") as PrimaryButton).title = "Show my deck"
+		cover.open(self)
+		await cover.closed
+		if not visible: return {}
+	var sheet := SIDEBOARD.instantiate() as SideboardSheet
+	sheet.fill(request)
+	sheet.open(self)
+	await sheet.closed
+	return sheet.answer
 
 func open_hud() -> void: show()
 ## Also closes every sheet.

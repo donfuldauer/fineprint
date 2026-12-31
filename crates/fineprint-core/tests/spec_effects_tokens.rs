@@ -1042,6 +1042,7 @@ fn req_dsl_010_token_entry_rejects_other_families() {
         (
             Instruction::PutCounters {
                 maximum_total: None,
+                up_to: false,
                 divided: None,
                 objects: sel("x"),
                 kind: "test.kind".to_string(),

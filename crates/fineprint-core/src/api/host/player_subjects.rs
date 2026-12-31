@@ -46,14 +46,15 @@ fn unmatched(
         | R::DesignatedPlayer { .. }
         | R::DefendingPlayer
         | R::EachOpponent => (!named).then_some("a player is not its subject"),
-        R::OwnerOf { of } | R::ControllerOf { of } | R::AttackTargetOf { of } => {
-            match of.as_ref() {
-                R::Target { .. } => Some("it names nothing before the ability triggers"),
-                R::Bound { var } if !captured(var) => Some("the variable is not captured"),
-                _ if matches!(reference, R::AttackTargetOf { .. }) => None,
-                _ => (!named).then_some("a player is not its subject"),
-            }
-        }
+        R::OwnerOf { of }
+        | R::ControllerOf { of }
+        | R::DefendingPlayerOf { of }
+        | R::AttackTargetOf { of } => match of.as_ref() {
+            R::Target { .. } => Some("it names nothing before the ability triggers"),
+            R::Bound { var } if !captured(var) => Some("the variable is not captured"),
+            _ if matches!(reference, R::AttackTargetOf { .. }) => None,
+            _ => (!named).then_some("a player is not its subject"),
+        },
         R::ThatPlayer => Some("no player is named before the event"),
         R::Affected => Some("no effect applies to it"),
         // Nothing is targeted for an ability that has yet to trigger.
@@ -134,11 +135,12 @@ fn first_fault(root: Value) -> Option<String> {
         let keyword = is("kind", "KEYWORD");
         let fault = if is("op", "CREATE_DELAYED_TRIGGER") {
             let trigger = node.remove("trigger");
+            let others = node.remove("orTriggers");
             let captures = node.get("captures").and_then(Value::as_object);
-            trigger
-                .as_ref()
-                .and_then(Value::as_object)
-                .and_then(|t| check_trigger(t, captures.unwrap_or(&none)))
+            (trigger.iter())
+                .chain(others.iter().filter_map(Value::as_array).flatten())
+                .filter_map(Value::as_object)
+                .find_map(|t| check_trigger(t, captures.unwrap_or(&none)))
         } else {
             check_trigger(&node, &none)
         };
@@ -489,6 +491,7 @@ mod tests {
             }
             ParamKind::Flag => vec![json!(true)],
             ParamKind::Count => vec![json!(1)],
+            ParamKind::Value => vec![json!({"LITERAL":1})],
             ParamKind::ActivationPrice => vec![json!({"op":"REDUCE","amount":{"LITERAL":1}})],
             ParamKind::Player => {
                 let mut all = refs(&["CONTROLLER", "TARGET", "THAT_PLAYER", "EACH_OPPONENT"]);

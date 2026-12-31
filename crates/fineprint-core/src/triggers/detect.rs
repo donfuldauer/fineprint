@@ -29,6 +29,8 @@ pub const BATCH_PLAYER: &str = "$batch.player";
 
 /// Numeric amount of an event, independent of the source's X.
 pub(crate) const EVENT_AMOUNT: &str = "$eventAmount";
+/// The start of the fields with the mana of one type that was spent.
+pub(crate) const SPENT_MANA: &str = "mana.";
 /// The start of the names of the numbers that a resolution notes for its own instructions.
 pub(crate) const RESOLUTION_NUMBER: &str = "resolution.";
 
@@ -115,10 +117,32 @@ pub trait TriggerEnv {
         *reference == ReferenceAST::Controller && player == reg.controller
     }
 
+    /// CR 603.8. The objects that `each` selects now, for the state trigger `reg`.
+    fn objects_in_state(
+        &self,
+        _view: StateView,
+        _reg: &TriggerRegistration,
+        _each: &ObjectSelectorAST,
+    ) -> Vec<ObjectId> {
+        Vec::new()
+    }
+
     /// Whether this source actually dealt positive damage to this particular
     /// object earlier this turn (CR 120.8, 400.7). Events without history
     /// cannot witness a match.
     fn damaged_by_this_turn(&self, _view: StateView, _source: ObjectId, _object: ObjectId) -> bool {
+        false
+    }
+
+    /// CR 508.1b, 608.2i. Whether a creature that `pred` described as it was declared as an attacker
+    /// attacked `player` directly this turn.
+    fn was_attacked_by(
+        &self,
+        _view: StateView,
+        _reg: &TriggerRegistration,
+        _player: PlayerId,
+        _pred: &PredicateAST,
+    ) -> bool {
         false
     }
 
@@ -202,6 +226,30 @@ pub trait TriggerEnv {
     }
 }
 
+/// The name in `bind` of the numbers of mana by color.
+pub(crate) const COLOR_NUMBERS: &str = "colorNumbers";
+
+/// The event field with how much mana of the type `t` a mana ability made.
+pub(crate) fn produced_key(t: crate::mana::ManaType) -> String {
+    format!("produced.{}", t.as_str())
+}
+
+/// The binding for `t` of the variable `var` of [`COLOR_NUMBERS`]. Values read it by this name.
+pub(crate) fn color_number_key(var: &str, t: crate::mana::ManaType) -> String {
+    format!("{RESOLUTION_NUMBER}number.{var}.{}", t.as_str())
+}
+
+/// The names in `bind` of numbers about all the matching events together.
+const BATCH_NUMBERS: [&str; 4] = [
+    "totalPower",
+    "totalToughness",
+    "hurtPlayers",
+    GREATEST_VALUE,
+];
+/// The name in `bind` of the greatest mana value among the objects of an occurrence, as they last
+/// existed where they were.
+pub(crate) const GREATEST_VALUE: &str = "greatestManaValue";
+
 /// A triggered ability that has triggered and waits to be put on the stack (REQ-EVENT-002,
 /// CR 603.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,7 +287,7 @@ fn event_regs(regs: &[TriggerRegistration]) -> Vec<EventReg<'_>> {
                 matcher,
                 look_back: look_back_kind(matcher),
             }),
-            Trigger::PhaseStep { .. } | Trigger::State(_) => None,
+            Trigger::PhaseStep { .. } | Trigger::State(_) | Trigger::StateEach { .. } => None,
         })
         .collect();
     out.sort_by(|a, b| {
@@ -308,6 +356,45 @@ fn names_player(
     };
     subject_shape(kind).player == PlayerSubject::Named
         && env.player_reference_matches(view, reg, player, reference)
+}
+
+/// The event fields with the total power of all creatures that the attacking player attacks with, now
+/// and at most in an earlier combat of the turn.
+pub(crate) const ATTACK_POWER: &str = "attackPower";
+pub(crate) const ATTACK_POWER_BEFORE: &str = "attackPowerBefore";
+/// The filters of ATTACKS for at least so much power, and for the first time in the turn.
+pub(crate) const MIN_ATTACK_POWER: &str = "minAttackPower";
+pub(crate) const FIRST_ATTACK_POWER: &str = "firstMinAttackPower";
+/// The filter of PLAYER_LOST for a creature that attacked the player this turn.
+pub(crate) const ATTACKED_BY: &str = "attackedThisTurnBy";
+
+/// Whether `event` is one that `matcher` names for an effect of `source` and `controller`, read as
+/// for a triggered ability (CR 603.2, 611.2a).
+pub(crate) fn is_event(
+    env: &dyn TriggerEnv,
+    source: ObjectId,
+    controller: PlayerId,
+    matcher: &EventMatcher,
+    event: &TriggerEvent,
+) -> bool {
+    let kinds = matcher.or_kinds.iter().flatten().chain([&matcher.kind]);
+    let reg = TriggerRegistration {
+        source,
+        controller,
+        ability: TriggeredAbilityAST {
+            base: fineprint_dsl::ability::AbilityBase::new("until"),
+            trigger: Trigger::Event(matcher.clone()),
+            intervening_if: None,
+            optional: None,
+            limit: None,
+            targets: None,
+            modes: None,
+            effect: vec![],
+        },
+    };
+    let view = view_for(env, look_back_kind(matcher), event);
+    kinds.into_iter().any(|kind| event.kinds.contains(kind))
+        && matches(env, view, &reg, matcher, event, false, 0)
 }
 
 /// Whether `event` matches `matcher`'s subject and filters in `view` (CR 603.2).
@@ -399,6 +486,18 @@ fn matches(
                 });
             cast == *test
         }
+        // CR 608.2. Whether the resolution of this very ability put it onto the battlefield.
+        FilterValue::Bool(test) if key == "putByThisAbility" && matcher.kind == EventKind::Enters => {
+            let own = event.fields.get("putBy") == Some(&EventField::Object(reg.source))
+                && matches!(event.fields.get("putByAbility"),
+                    Some(EventField::Value(FilterValue::Name(name)))
+                        if *name == reg.ability.base.ability_id);
+            own == *test
+        }
+        // CR 603.10d. "When you lose control of it."
+        FilterValue::Bool(true) if key == "lost" && matcher.kind == EventKind::ControlChanged => {
+            event.fields.get("formerController") == Some(&EventField::Player(reg.controller))
+        }
         FilterValue::Bool(true) if key == "hasSource" && matcher.kind == EventKind::DamageDealt => {
             event.subject_post.is_some()
         }
@@ -410,6 +509,10 @@ fn matches(
         }
         FilterValue::Int(minimum) if key == "minimumDamage" && matcher.kind == EventKind::DamageDealt => {
             matches!(event.fields.get("amount"), Some(EventField::Value(FilterValue::Int(n))) if *minimum > 0 && n >= minimum)
+        }
+        FilterValue::Name(quality) if key == "manaFrom" && matcher.kind == EventKind::Activated => {
+            event.fields.get(&format!("manaFrom.{quality}"))
+                == Some(&EventField::Value(FilterValue::Bool(true)))
         }
         // CR 602.2b. What was really paid to activate the ability.
         FilterValue::Int(minimum)
@@ -434,6 +537,29 @@ fn matches(
             if key == "minAttackers" && matcher.kind == EventKind::Attacks =>
         {
             usize::try_from(*minimum).is_ok_and(|n| attackers >= n)
+        }
+        // CR 508.3, 603.2. The total power of a player's attackers, as they were declared.
+        FilterValue::Int(least)
+            if key == MIN_ATTACK_POWER && matcher.kind == EventKind::Attacks =>
+        {
+            matches!(event.fields.get(ATTACK_POWER),
+                Some(EventField::Value(FilterValue::Int(n))) if n >= least)
+        }
+        FilterValue::Int(least)
+            if key == FIRST_ATTACK_POWER && matcher.kind == EventKind::Attacks =>
+        {
+            matches!((event.fields.get(ATTACK_POWER_BEFORE), event.fields.get(ATTACK_POWER)),
+                (Some(EventField::Value(FilterValue::Int(before))),
+                 Some(EventField::Value(FilterValue::Int(now))))
+                if before < least && now >= least)
+        }
+        // CR 608.2i. The creatures that attacked the player, as they were then.
+        FilterValue::Predicate(p)
+            if key == ATTACKED_BY && matcher.kind == EventKind::PlayerLost =>
+        {
+            event
+                .subject_player
+                .is_some_and(|player| env.was_attacked_by(view, reg, player, p))
         }
         FilterValue::Bool(true)
             if key == "damagedBySourceThisTurn" && matcher.kind == EventKind::Dies =>
@@ -485,6 +611,11 @@ fn matches(
         FilterValue::Predicate(p) if key == "playedCard" => {
             played(event).is_some_and(|ids| env.played_card(view, reg, Ok(p), ids))
         }
+        // CR 400.7. What entered, as the object that it was before.
+        FilterValue::Predicate(p) if key == "formerObject" => event
+            .subject_pre
+            .zip(event.subject_post)
+            .is_some_and(|ids| env.played_card(view, reg, Ok(p), ids)),
         FilterValue::Name(link) if key == "exiledWith" => {
             played(event).is_some_and(|ids| env.played_card(view, reg, Err(link), ids))
         }
@@ -528,6 +659,14 @@ fn exiled_from_you(event: &TriggerEvent, from: &str, you: PlayerId) -> bool {
         ("BATTLEFIELD_OR_GRAVEYARD", Zone::Battlefield) => yours("eventController"),
         _ => false,
     }
+}
+
+/// CR 603.2c. The source by which `matcher` groups simultaneous damage, if it does.
+fn damage_source(matcher: &EventMatcher, event: &TriggerEvent) -> Option<ObjectId> {
+    if matcher.batch_by != Some(BatchBy::Source) {
+        return None;
+    }
+    event.subject_post.or(event.subject_pre)
 }
 
 /// For “a creature is dealt damage” or “one or more counters on a creature”
@@ -811,9 +950,12 @@ pub(crate) fn detect_in_scope(
     let post_list = env.registrations(StateView::PostEvent);
     let pre = event_regs(&pre_list);
     let post = event_regs(&post_list);
-    let states = post_list
-        .iter()
-        .any(|r| matches!(r.ability.trigger, Trigger::State(_)));
+    let states = post_list.iter().any(|r| {
+        matches!(
+            r.ability.trigger,
+            Trigger::State(_) | Trigger::StateEach { .. }
+        )
+    });
 
     // CR 603.2, CR 603.10: match every event against the registrations of its view.
     let mut candidates: Vec<Candidate<'_>> = Vec::new();
@@ -852,10 +994,17 @@ pub(crate) fn detect_in_scope(
                         Some(EventField::Player(player)) => Some(*player),
                         _ => continue,
                     },
+                    Some(BatchBy::DefendingPlayer) => match event.fields.get("defendingPlayer") {
+                        Some(EventField::Player(player)) => Some(*player),
+                        _ => continue,
+                    },
                     Some(BatchBy::Player) => match event.affected_player() {
                         Some(p) => Some(p),
                         None => continue,
                     },
+                    // The group is told by its source below, not by a player.
+                    Some(BatchBy::Source) if event.subject_post.is_none() => continue,
+                    Some(BatchBy::Source) => None,
                 };
                 // CR 603.2c: EACH triggers per occurrence; ONE_OR_MORE once per batch or group.
                 if er.matcher.batch == Some(DslEventBatch::OneOrMore) {
@@ -879,6 +1028,7 @@ pub(crate) fn detect_in_scope(
                         er.reg.ability.base.ability_id.as_str(),
                         player,
                         recipient_group(er.matcher, event),
+                        damage_source(er.matcher, event),
                     );
                     if let Some(&c) = grouped.get(&key) {
                         candidates[c].additional.extend(additional);
@@ -982,6 +1132,60 @@ pub(crate) fn detect_in_scope(
             let total = i64::try_from(cand.indices.len()).unwrap_or(i64::MAX);
             binds.insert(var.clone(), EventField::Value(FilterValue::Int(total)));
         }
+        // CR 115.1, 603.2. How many of the announced targets the filter `announcedTarget` accepts.
+        if let Some(var) = (cand.reg.matcher.bind.as_ref()).and_then(|b| b.get("matchingTargets"))
+            && let Some(FilterValue::Predicate(p)) =
+                (cand.reg.matcher.filters.as_ref()).and_then(|f| f.get("announcedTarget"))
+        {
+            let mut counted: Vec<&EventField> = Vec::new();
+            for (name, field) in &events[cand.indices[0]].fields {
+                if name.starts_with("announced.")
+                    && !counted.contains(&field)
+                    && env.predicate_holds(cand.view, reg, p, Some(field))
+                {
+                    counted.push(field);
+                }
+            }
+            let total = i64::try_from(counted.len()).unwrap_or(i64::MAX);
+            binds.insert(var.clone(), EventField::Value(FilterValue::Int(total)));
+        }
+        // CR 603.2c, 603.10a. The total size of the objects of this occurrence, as they last
+        // existed, and how many different players it dealt damage to.
+        for total_of in BATCH_NUMBERS {
+            let bound = cand.reg.matcher.bind.as_ref();
+            let Some(var) = bound.and_then(|b| b.get(total_of)) else {
+                continue;
+            };
+            let matched = || cand.indices.iter().map(|&index| &events[index]);
+            let total = if total_of == "hurtPlayers" {
+                let hurt: std::collections::BTreeSet<_> = matched()
+                    .filter_map(|e| match e.fields.get("recipient") {
+                        Some(EventField::Player(p)) => Some(*p),
+                        _ => None,
+                    })
+                    .collect();
+                i64::try_from(hurt.len()).unwrap_or(i64::MAX)
+            } else if total_of == GREATEST_VALUE {
+                let values = matched().filter_map(|e| match e.fields.get("lastManaValue") {
+                    Some(EventField::Value(FilterValue::Int(n))) => Some(*n),
+                    _ => None,
+                });
+                values.max().unwrap_or_default()
+            } else {
+                let field = if total_of == "totalPower" {
+                    "lastPower"
+                } else {
+                    "lastToughness"
+                };
+                let sum = matched().fold(0i64, |sum, e| match e.fields.get(field) {
+                    Some(EventField::Value(FilterValue::Int(n))) => sum.saturating_add(*n),
+                    _ => sum,
+                });
+                // CR 107.1b.
+                sum.max(0)
+            };
+            binds.insert(var.clone(), EventField::Value(FilterValue::Int(total)));
+        }
         // CR 508.6, 603.2c. All the players that the creatures of this occurrence attack.
         if let Some(var) = cand
             .reg
@@ -1001,6 +1205,48 @@ pub(crate) fn detect_in_scope(
             attacked.sort_unstable();
             attacked.dedup();
             binds.insert(var.clone(), EventField::Players(attacked));
+        }
+        // CR 122.6, 603.2c. Each kind of counter of the grouped events, once.
+        if cand.reg.matcher.kind == EventKind::CountersPut
+            && let Some(var) = (cand.reg.matcher.bind.as_ref()).and_then(|b| b.get("kinds"))
+        {
+            for &index in &cand.indices {
+                if let Some(EventField::Value(FilterValue::Name(kind))) =
+                    events[index].fields.get("kind")
+                {
+                    let known = EventField::Value(FilterValue::Bool(true));
+                    binds.insert(super::event_kind_key(var, kind), known);
+                }
+            }
+        }
+        // CR 106.12. How much mana of each color the activated mana ability made.
+        if let Some(var) = (cand.reg.matcher.bind.as_ref()).and_then(|b| b.get(COLOR_NUMBERS)) {
+            let made = cand.indices.first().map(|&index| &events[index].fields);
+            for color in crate::mana::ManaType::ALL {
+                let n = made.and_then(|fields| fields.get(&produced_key(color)));
+                let none = EventField::Value(FilterValue::Int(0));
+                binds.insert(color_number_key(var, color), n.cloned().unwrap_or(none));
+            }
+        }
+        // CR 122.6, 603.2c. The same with how many counters of each kind were put.
+        if cand.reg.matcher.kind == EventKind::CountersPut
+            && let Some(var) = (cand.reg.matcher.bind.as_ref()).and_then(|b| b.get("kindNumbers"))
+        {
+            for &index in &cand.indices {
+                let fields = &events[index].fields;
+                if let (
+                    Some(EventField::Value(FilterValue::Name(kind))),
+                    Some(EventField::Value(FilterValue::Int(n))),
+                ) = (fields.get("kind"), fields.get("amount"))
+                {
+                    let sum = binds
+                        .entry(super::event_kind_key(var, kind))
+                        .or_insert(EventField::Value(FilterValue::Int(0)));
+                    if let EventField::Value(FilterValue::Int(sum)) = sum {
+                        *sum = sum.saturating_add(*n);
+                    }
+                }
+            }
         }
         // Simultaneous damage from several sources can be a single
         // occurrence for one recipient. Other named captures retain their
@@ -1026,6 +1272,24 @@ pub(crate) fn detect_in_scope(
             let Some(total) = total else {
                 continue;
             };
+            binds.insert(
+                EVENT_AMOUNT.into(),
+                EventField::Value(FilterValue::Int(total)),
+            );
+        }
+        // The mana of all the types that are bound to the amount.
+        let bound = cand.reg.matcher.bind.iter().flatten();
+        let types: Vec<_> = bound
+            .filter(|(key, var)| key.starts_with(SPENT_MANA) && *var == EVENT_AMOUNT)
+            .map(|(key, _)| key)
+            .collect();
+        if !types.is_empty() {
+            let fields = cand.indices.iter().map(|&index| &events[index].fields);
+            let spent = fields.flat_map(|fields| types.iter().filter_map(|key| fields.get(*key)));
+            let total = spent.fold(0i64, |sum, field| match field {
+                EventField::Value(FilterValue::Int(n)) => sum.saturating_add(*n),
+                _ => sum,
+            });
             binds.insert(
                 EVENT_AMOUNT.into(),
                 EventField::Value(FilterValue::Int(total)),
@@ -1057,6 +1321,12 @@ pub(crate) fn detect_in_scope(
         };
         if let Some(p) = cand.player {
             binds.insert(BATCH_PLAYER.to_owned(), EventField::Player(p));
+        }
+        // "This ability triggers only if": no intervening "if", so it isn't read again later.
+        if let Some(pred) = &ability.base.condition
+            && !env.condition_holds(cand.view, reg, pred, &binds)
+        {
+            continue;
         }
         // CR 603.4: the intervening "if" condition is checked when the event occurs.
         if let Some(pred) = &ability.intervening_if

@@ -183,7 +183,7 @@ impl Leaf {
     fn new(node: &CostAST, scope: Option<usize>) -> Leaf {
         let made = match node {
             // CR 701.3d.
-            CostAST::Detach { object } => Some(ObjectSelectorAST::Ref(object.clone())),
+            CostAST::Detach { object } => Some(object.clone()),
             // CR 701.68b: one creature that the payer controls.
             CostAST::Blight { .. } => Some(ObjectSelectorAST::Filter(SelectorFilter {
                 zones: Some(vec![Zone::Battlefield]),
@@ -256,6 +256,7 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
         | CostAST::ReturnManyToHand { count, .. }
         | CostAST::RevealMany { count, .. }
         | CostAST::BeholdMany { count, .. }
+        | CostAST::PutManyInLibrary { count, .. }
         | CostAST::ExileFromZone {
             count: Some(count),
             min_total_mv: None,
@@ -265,6 +266,7 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
         CostAST::RemoveCounters { amount, .. }
         | CostAST::PutCounters { amount, .. }
         | CostAST::Blight { amount } => literal(amount).map(|n| n.min(1)),
+        shown if shown_choice(shown).is_some() => Some(0),
         CostAST::ReturnToHand { .. }
         | CostAST::Reveal { .. }
         | CostAST::Behold { .. }
@@ -273,6 +275,8 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
         CostAST::TapSource
         | CostAST::UntapSource
         | CostAST::ExertSource
+        | CostAST::RevealChoice { .. }
+        | CostAST::RollDie { .. }
         | CostAST::PayLife { .. }
         | CostAST::PayEnergy { .. }
         | CostAST::PlayersGainLife { .. } => Some(0),
@@ -527,6 +531,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::CouldProduce { .. }
         | PredicateAST::Targets { .. }
         | PredicateAST::ControllerMatches { .. }
+        | PredicateAST::TargetedBy { .. }
         | PredicateAST::AttachedTo { .. }
         | PredicateAST::HasAttached { .. }
         | PredicateAST::Blocks { .. }
@@ -535,6 +540,11 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::AttackingLuminary { .. }
         | PredicateAST::DamageThisTurn { .. }
         | PredicateAST::BlockPairThisTurn { .. }
+        | PredicateAST::AttackedBy { .. }
+        | PredicateAST::WasAttachedTo { .. }
+        | PredicateAST::HadAttached { .. }
+        | PredicateAST::DamagedThisGame { .. }
+        | PredicateAST::HasAbilityId { .. }
         | PredicateAST::CrewedThisTurn { .. }
         | PredicateAST::CountersPutThisTurn { .. }
         | PredicateAST::AttackedLastTurn { .. }
@@ -546,7 +556,9 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::HasMost { .. }
         | PredicateAST::Enchants { .. }
         | PredicateAST::BandedWith { .. }
+        | PredicateAST::PairedWith { .. }
         | PredicateAST::ExploitedBy { .. }
+        | PredicateAST::ExiledBy { .. }
         | PredicateAST::DrawnThisTurn { .. }
         | PredicateAST::EnteredSinceYourLastTurn
         | PredicateAST::CastFromZone { .. }
@@ -581,7 +593,21 @@ pub(crate) fn reads_status(selector: &ObjectSelectorAST) -> bool {
     })
 }
 
+/// REVEAL of `{"ref":"REMEMBERED","key":…}` shows what the source keeps in secret, a choice made
+/// earlier, and no card (CR 607.2d).
+pub(crate) fn shown_choice(node: &CostAST) -> Option<&str> {
+    match node {
+        CostAST::Reveal {
+            selector: ObjectSelectorAST::Ref(ReferenceAST::Remembered { key }),
+        } => Some(key),
+        _ => None,
+    }
+}
+
 fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
+    if shown_choice(node).is_some() {
+        return None;
+    }
     match node.ungrouped() {
         CostAST::TapPower { selector, .. } | CostAST::BeholdMany { selector, .. } => Some(selector),
         CostAST::TapObjects { selector, .. }
@@ -592,6 +618,7 @@ fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
         | CostAST::ReturnToHand { selector }
         | CostAST::ReturnManyToHand { selector, .. }
         | CostAST::PutInLibrary { selector, .. }
+        | CostAST::PutManyInLibrary { selector, .. }
         | CostAST::ExileToGraveyard { selector }
         | CostAST::Behold { selector, .. }
         | CostAST::Reveal { selector }
@@ -605,7 +632,9 @@ fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
 
 fn amount_of(node: &CostAST) -> Option<&ValueExpressionAST> {
     match node.ungrouped() {
-        CostAST::TapPower { least: v, .. } | CostAST::BeholdMany { count: v, .. } => Some(v),
+        CostAST::TapPower { least: v, .. }
+        | CostAST::BeholdMany { count: v, .. }
+        | CostAST::PutManyInLibrary { count: v, .. } => Some(v),
         CostAST::PayLife { amount: v }
         | CostAST::PayEnergy { amount: v }
         | CostAST::PlayersGainLife { amount: v, .. }
@@ -655,7 +684,7 @@ fn zones_of(node: &CostAST) -> (Vec<Zone>, &'static [Zone]) {
             from.push(Zone::Exile);
             &[Zone::Graveyard]
         }
-        CostAST::PutInLibrary { zone, .. } => {
+        CostAST::PutInLibrary { zone, .. } | CostAST::PutManyInLibrary { zone, .. } => {
             from.push(*zone);
             &[Zone::Library]
         }
@@ -823,6 +852,18 @@ fn evaluate<'a, S: CostHost>(state: &S, by: Payer, leaves: &'a [Leaf], at: usize
     match rule {
         PickRule::Met(true) => return Item::Nothing,
         PickRule::Met(false) => return Item::Unpayable,
+        // Any number of objects with a total of its own kind: the host's rule has shown that some pay.
+        PickRule::Total { values, .. } if let CostAST::Grouped { cost, .. } = node => {
+            return match (cost.as_ref(), leaf.selector()) {
+                (CostAST::ExileFromZone { zone, .. }, selector @ Some(_)) => Item::Pick {
+                    action: CostAction::Exile { zone: *zone },
+                    selector,
+                    goal: Goal::Count(1),
+                    rule: PickRule::Only(values.iter().map(|(id, _)| *id).collect()),
+                },
+                _ => Item::Unpayable,
+            };
+        }
         PickRule::Total { least, .. } => {
             return match leaf.selector() {
                 selector @ Some(_) => Item::Pick {
@@ -944,6 +985,17 @@ fn try_evaluate<'a, S: CostHost>(
             let action = CostAction::PutInLibrary { zone, bottom };
             pick(action, Some(selector), Goal::Count(1))
         }
+        shown if shown_choice(shown).is_some() => Item::Nothing,
+        CostAST::PutManyInLibrary {
+            zone,
+            selector,
+            bottom,
+            count: k,
+        } => {
+            let (zone, bottom) = (*zone, *bottom);
+            let action = CostAction::PutInLibrary { zone, bottom };
+            pick(action, Some(selector), Goal::Count(count(k)?))
+        }
         CostAST::Reveal { selector } => pick(CostAction::Reveal, Some(selector), Goal::Count(1)),
         CostAST::RevealMany { selector, count: k } => {
             pick(CostAction::Reveal, Some(selector), Goal::Count(count(k)?))
@@ -962,6 +1014,15 @@ fn try_evaluate<'a, S: CostHost>(
             }
         },
         CostAST::ExertSource => Item::Exert,
+        CostAST::RevealChoice { store } => {
+            if state.has_kept_choice(by.source, store) {
+                Item::LifeGain
+            } else {
+                Item::Unpayable
+            }
+        }
+        // Nothing of it can be planned, and nothing prevents it.
+        CostAST::RollDie { .. } => Item::Nothing,
         CostAST::Mill { amount } => match count(amount)? {
             0 => Item::Nothing,
             _ => Item::Mill,

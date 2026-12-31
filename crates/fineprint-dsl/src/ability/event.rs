@@ -187,6 +187,32 @@ wire_enum! {
         Discovered => "DISCOVERED",
         /// CR 701.62. A player manifested dread (field `cards`: those put into the graveyard).
         ManifestedDread => "MANIFESTED_DREAD",
+        /// CR 702.30a. A player paid the echo cost of the subject.
+        EchoPaid => "ECHO_PAID",
+        /// CR 702.174. A player gave the promised gift: the instruction to give it was carried out.
+        GiftGiven => "GIFT_GIVEN",
+        /// CR 702.24a. The cumulative upkeep of the subject was paid by the player.
+        CumulativeUpkeepPaid => "CUMULATIVE_UPKEEP_PAID",
+        /// CR 615.6. Damage to the subject was prevented (field `amount`).
+        DamagePrevented => "DAMAGE_PREVENTED",
+        /// A player earthbent.
+        Earthbend => "EARTHBEND",
+        /// A player firebent: a firebending ability resolved.
+        Firebend => "FIREBEND",
+        /// A player airbent.
+        Airbend => "AIRBEND",
+        /// CR 508.4. The subject was put onto the battlefield attacking, by no declaration.
+        EnteredAttacking => "ENTERED_ATTACKING",
+        /// CR 701.16a. The subject investigated.
+        Investigated => "INVESTIGATED",
+        /// CR 701.71a. A player empowered their ally.
+        EmpoweredAlly => "EMPOWERED_ALLY",
+        /// CR 701.48a. A player learned.
+        Learned => "LEARNED",
+        /// A player had chance decide: discarded at random, chose targets or modes at random, or
+        /// flipped coins or rolled dice. Once for each such action, however many cards, targets,
+        /// modes, coins or dice (CR 603.2c).
+        ChanceDecided => "CHANCE_DECIDED",
     }
 }
 
@@ -211,6 +237,11 @@ wire_enum! {
         Player => "PLAYER",
         /// One trigger per declaring player in a shared ATTACKS batch.
         AttackingPlayer => "ATTACKING_PLAYER",
+        /// One trigger per player whom creatures of an ATTACKS batch attack, directly or through a
+        /// luminary (CR 508.5). An attacked battle counts for its protector.
+        DefendingPlayer => "DEFENDING_PLAYER",
+        /// One trigger per source of the damage of a DAMAGE_DEALT batch.
+        Source => "SOURCE",
     }
 }
 
@@ -499,8 +530,19 @@ impl EventMatcher {
         if let Some(others) = &self.or_kinds {
             use EventKind as K;
             // Events of a player, with nothing but the player and an amount to tell.
-            const GROUPS: [[EventKind; 2]; 2] =
-                [[K::LifeGained, K::LifeLost], [K::Scry, K::Surveil]];
+            const GROUPS: [&[EventKind]; 5] = [
+                &[K::Attacks, K::EnteredAttacking],
+                &[K::LifeGained, K::LifeLost],
+                &[K::Scry, K::Surveil],
+                &[
+                    K::Discovered,
+                    K::Investigated,
+                    K::Scry,
+                    K::Surveil,
+                    K::Sought,
+                ],
+                &[K::Waterbend, K::Earthbend, K::Firebend, K::Airbend],
+            ];
             let sound = !others.is_empty()
                 && others
                     .iter()
@@ -508,7 +550,9 @@ impl EventMatcher {
                     .all(|(i, k)| *k != self.kind && !others[..i].contains(k))
                 && GROUPS
                     .iter()
-                    .any(|g| g.contains(&self.kind) && others.iter().all(|k| g.contains(k)));
+                    .any(|g| g.contains(&self.kind) && others.iter().all(|k| g.contains(k)))
+                // CR 603.10a. Leaving comes first: both are seen on the battlefield before the event.
+                || self.kind == K::LeavesBattlefield && others.as_slice() == [K::Untapped];
             if !sound {
                 return Err(format!("{:?} can't be joined with {others:?}", self.kind));
             }
@@ -516,8 +560,15 @@ impl EventMatcher {
                 return Err("`orKinds` has no `filters`".to_owned());
             }
         }
-        if self.batch_by == Some(BatchBy::AttackingPlayer) && self.kind != EventKind::Attacks {
-            return Err("ATTACKING_PLAYER requires ATTACKS".to_owned());
+        if matches!(
+            self.batch_by,
+            Some(BatchBy::AttackingPlayer | BatchBy::DefendingPlayer)
+        ) && self.kind != EventKind::Attacks
+        {
+            return Err("ATTACKING_PLAYER and DEFENDING_PLAYER require ATTACKS".to_owned());
+        }
+        if self.batch_by == Some(BatchBy::Source) && self.kind != EventKind::DamageDealt {
+            return Err("batchBy SOURCE requires DAMAGE_DEALT".to_owned());
         }
         if self.batch_by.is_some() && self.batch != Some(EventBatch::OneOrMore) {
             return Err("batchBy needs \"batch\": \"ONE_OR_MORE\"".to_owned());
@@ -591,7 +642,7 @@ impl Serialize for EventMatcher {
 
 /// When a triggered ability triggers (REQ-DSL-006, SRS §14.4.1): `{"mode":"EVENT","event"}`,
 /// `{"mode":"PHASE_STEP","step","whose"}` or `{"mode":"STATE","state"}` (CR 603.8 state
-/// trigger).
+/// trigger), or `{"mode":"STATE","each","bind"}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trigger {
     /// "When/Whenever …".
@@ -605,6 +656,14 @@ pub enum Trigger {
     },
     /// A state trigger (CR 603.8).
     State(PredicateAST),
+    /// A state trigger about each object by itself (CR 603.8): "Whenever a creature has four or
+    /// more counters on it".
+    StateEach {
+        /// The objects that are in the state (JSON `each`).
+        each: ObjectSelectorAST,
+        /// The variable that the ability knows the object by.
+        bind: String,
+    },
 }
 
 impl FromJson for Trigger {
@@ -616,7 +675,20 @@ impl FromJson for Trigger {
                 step: StepId::from_json(o.req("step")?)?,
                 whose: PlayerSelectorAST::from_json(o.req("whose")?)?,
             },
-            "STATE" => Trigger::State(PredicateAST::from_json(o.req("state")?)?),
+            "STATE" => match o.opt("each")? {
+                None => Trigger::State(PredicateAST::from_json(o.req("state")?)?),
+                Some(each) => {
+                    let bind = str_of(o.req("bind")?, "bind variable")?.to_owned();
+                    check_bind(&BTreeMap::from([("object".to_owned(), bind.clone())]))?;
+                    let each = ObjectSelectorAST::from_json(each)?;
+                    if !matches!(&each, ObjectSelectorAST::Filter(f)
+                        if f.count.is_none() && f.ordering.is_none() && f.predicate.is_some())
+                    {
+                        return Err("`each` of a STATE trigger is a plain filter".to_owned());
+                    }
+                    Trigger::StateEach { each, bind }
+                }
+            },
             other => return Err(format!("unknown trigger mode {other:?}")),
         };
         o.finish()?;
@@ -639,6 +711,11 @@ impl Members for Trigger {
             Trigger::State(p) => {
                 m.serialize_entry("mode", "STATE")?;
                 m.serialize_entry("state", p)
+            }
+            Trigger::StateEach { each, bind } => {
+                m.serialize_entry("mode", "STATE")?;
+                m.serialize_entry("each", each)?;
+                m.serialize_entry("bind", bind)
             }
         }
     }

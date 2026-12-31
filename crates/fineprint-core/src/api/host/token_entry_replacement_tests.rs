@@ -887,7 +887,7 @@ fn req_obj_002_resolving_spell_copy_does_not_enter_transformed() {
         |w, c| {
             w.resolve_top(c)?;
             // CR 702.145c. `resolve_top` does not run this check itself.
-            w.apply_daybound()
+            w.apply_daybound(c)
         },
         |_, r| r.default_on_timeout.clone(),
     );

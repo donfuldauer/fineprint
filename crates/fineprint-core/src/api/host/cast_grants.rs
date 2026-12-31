@@ -28,8 +28,11 @@ pub(super) fn free_keyword(keyword: &str) -> bool {
     matches!(keyword, "STORM" | "CASCADE" | "GRAVESTORM" | "DEMONSTRATE")
 }
 
+/// The keyword that triggers when the permanent enters that the spell becomes (CR 702.175a).
+const OFFSPRING: &str = "OFFSPRING";
+
 fn cost_keyword(keyword: &str) -> bool {
-    matches!(keyword, "CASUALTY" | "CONSPIRE" | "REPLICATE")
+    matches!(keyword, "CASUALTY" | "CONSPIRE" | "REPLICATE" | OFFSPRING)
 }
 
 /// The keyword that `rule` gives, as an ability `id` of a spell with the mana cost `mana`.
@@ -63,8 +66,8 @@ fn halves(k: &KeywordInstanceAST) -> Option<(Vec<RuleModification>, Vec<Triggere
     let e = crate::keywords::ALL_KEYWORDS.expand(k).ok()?;
     let mut rules: Vec<_> = e.rules().into_iter().cloned().collect();
     let mut triggers: Vec<_> = e.triggered().into_iter().cloned().collect();
-    if k.keyword == "CASUALTY" {
-        // CR 702.153b. The printed keyword counts the payments of all its instances together.
+    if k.keyword == "CASUALTY" || k.keyword == OFFSPRING {
+        // CR 702.153b, 702.175b. The printed keyword counts the payments of all its instances together.
         let key = payment_key(k);
         for rule in &mut rules {
             rule.params
@@ -186,6 +189,33 @@ impl World {
             .collect()
     }
 
+    /// CR 702.175a, 400.7a. The spell `id` of `player` gets the triggered ability of each offspring
+    /// keyword that a rule gave it and whose cost was paid. The permanent that it becomes keeps it.
+    pub(super) fn give_paid_keywords(&mut self, player: PlayerId, id: ObjectId) {
+        let nothing = ManaCostDSL::parse("{0}").ok();
+        let Some(history) = self.memories.get(id).and_then(|m| m.spell_history()) else {
+            return;
+        };
+        let given: Vec<_> = cost_grants(&self.play.rules, player)
+            .into_iter()
+            .filter_map(|(entry, name)| {
+                let source = entry.source.unwrap_or(id);
+                let k = instance(&entry.modification, name, nothing.as_ref())?;
+                let paid = k.keyword == OFFSPRING
+                    && crate::keywords::paid_times(history, &payment_key(&k)) > 0;
+                paid.then(|| Some((source, halves(&k)?.1))).flatten()
+            })
+            .collect();
+        for (source, triggers) in given {
+            for t in triggers {
+                let ability = AbilityAST::Triggered(t);
+                if let Err(e) = self.give_spell_ability(player, source, id, ability) {
+                    self.play.error = Some(e);
+                }
+            }
+        }
+    }
+
     /// CR 601.2i, 603.4. The triggered abilities of those keywords whose cost was paid for the
     /// spell `id`. The payment tells that the rule applied to the spell when it was announced.
     pub(super) fn granted_cost_triggers(
@@ -201,6 +231,7 @@ impl World {
         cost_grants(rules, controller)
             .into_iter()
             .filter_map(|(entry, name)| instance(&entry.modification, name, nothing.as_ref()))
+            .filter(|k| k.keyword != OFFSPRING)
             .filter(|k| crate::keywords::paid_times(history, &payment_key(k)) > 0)
             .filter_map(|k| halves(&k))
             .flat_map(|(_, triggers)| triggers)
@@ -256,6 +287,7 @@ pub(super) fn cast_grant_fault(rule: &RuleModification) -> Option<String> {
                     | "spells"
                     | "castOrigin"
                     | "castOrdinal"
+                    | "manaFrom"
                     | "count"
                     | "nextCast"
                     | PARAMS
@@ -272,7 +304,13 @@ pub(super) fn cast_grant_fault(rule: &RuleModification) -> Option<String> {
                 Some("HAND" | "NOT_HAND" | "GRAVEYARD" | "EXILE")
             )
         });
-        let next = params.get("nextCast").is_none_or(|v| *v == true);
+        let next = params.get("nextCast").is_none_or(|v| *v == true)
+            // The costs are paid when the keyword's trigger is looked for, not when its own cost
+            // is announced.
+            && params.get("manaFrom").is_none_or(|v| {
+                free_keyword(keyword)
+                    && v.as_str().is_some_and(super::past_events::activation_quality)
+            });
         let ordinal = params
             .get("castOrdinal")
             .is_none_or(|v| matches!(v.as_u64(), Some(1 | 2)));

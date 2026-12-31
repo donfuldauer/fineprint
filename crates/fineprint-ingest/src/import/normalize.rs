@@ -666,7 +666,13 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
     let source_color_identity = get_colors(o, "color_identity", "color_identity")?;
     let mut keywords = get_str_list(o, "keywords", "keywords")?.unwrap_or_default();
     for name in &mut keywords {
-        *name = super::terms::keyword(name).to_owned();
+        let label = super::terms::keyword(name);
+        // A name that no list has is a word of the card, so it reads as the card's text does.
+        *name = if label == name.as_str() {
+            super::terms::rules_text(name, "")
+        } else {
+            label.to_owned()
+        };
     }
     keywords.sort();
     let games = get_str_list(o, "games", "games")?;

@@ -27,6 +27,7 @@ import { forget, recall, remember, type Kept } from "./kept";
 import { faceOf, homeOf, printed, readPack, unreadOf, words, type Collection } from "./pack";
 import { abilityText, chosenModes, parseTrigger, UNKNOWN, type Ability } from "./reading";
 import { restore, save } from "./store";
+import { goesOn, newSeries, record, score, type Series } from "./series";
 import { Table } from "./table";
 import { isTall } from "./layout";
 import { menuPose, tablePose, World } from "./world";
@@ -51,6 +52,7 @@ interface Ready { host: Host; collection: Collection; formats: FormatInfo[]; edi
 /** One running match. Leaving it settles every open wait. */
 interface Match {
   setup: MatchSetup;
+  series: Series;
   host: Host;
   table: Table;
   viewer: string | null;
@@ -166,8 +168,10 @@ export class App {
       },
       reveal: () => this.match?.wake?.(() => this.match!.host.reveal()),
       rematch: () => {
-        const last = this.match?.setup;
-        if (last) void this.start({ ...last, seed: last.seed + 1n });
+        const { match } = this;
+        if (!match) return;
+        if (goesOn(match.series)) void this.nextGame(match);
+        else void this.start({ ...match.setup, seed: match.setup.seed + 1n });
       },
       leave: () => this.leave(),
       saveReplay: () => void this.saveReplay(),
@@ -201,7 +205,7 @@ export class App {
     if (this.query.has("watch")) {
       await this.start({
         format: this.query.get("format") ?? this.collection.pack.formatId ?? "core-duel", seed: BigInt(this.query.get("seed") ?? 7),
-        battlefield: BATTLEFIELDS.find((b) => b.id === this.query.get("place"))?.id ?? "auto",
+        battlefield: BATTLEFIELDS.find((b) => b.id === this.query.get("place"))?.id ?? "auto", bestOf: this.query.get("best") === "3" ? 3 : 1,
         seats: (this.query.get("decks") ?? "0,1").split(",").map(Number).map((deck) => ({ human: false, deck, difficulty: "adept" as const })),
       });
     } else this.menus.show("home", this.state());
@@ -459,10 +463,11 @@ export class App {
 
   /* ----------------------------------------------------------------- match */
 
-  private async start(setup: MatchSetup) {
+  /** `series` continues a match with its next game. */
+  private async start(setup: MatchSetup, series?: Series) {
     this.starting++;
     try {
-      await this.deal(setup);
+      await this.deal(setup, series);
     } finally {
       this.starting--;
       // Without a match nothing holds the new cards back.
@@ -470,7 +475,7 @@ export class App {
     }
     if (!this.match && this.host?.dead) this.mend(this.host);
   }
-  private async deal(setup: MatchSetup) {
+  private async deal(setup: MatchSetup, going?: Series) {
     this.endMatch();
     this.show(null);
     this.screen = null;
@@ -478,14 +483,16 @@ export class App {
     const host = this.host!;
     const { pack } = this.collection;
     const { decks } = decksFor(pack, setup.format);
-    const decksUsed = setup.seats.map((s) => decks[s.deck] ?? decks[0]);
-    const seated = seatDecks(pack, setup.format, setup.seats.map((s) => s.deck));
+    // The decks of a match stay as they were when it began, whatever happens in the deck builder.
+    const series = going ?? newSeries(setup.bestOf, setup.seed, setup.seats.map((s) => decks[s.deck] ?? decks[0]),
+      seatDecks(pack, setup.format, setup.seats.map((s) => s.deck)));
+    const { listings: decksUsed, decks: seated } = series;
     let first: Frame;
     const slow = setTimeout(() => this.menus.busy(true), MOMENT);
     try {
       if (!decks.length) throw new Error("Build a deck for this format first.");
       first = await host.create({
-        format: setup.format, seed: setup.seed, decks: seated,
+        format: setup.format, seed: setup.seed, decks: seated, first: series.first,
         seats: setup.seats.map(({ human, difficulty }) => ({ human, difficulty })),
         preferences: this.preferences(),
       });
@@ -506,7 +513,7 @@ export class App {
     const solo = humans.size === 1 ? [...humans][0] : null;
     const lives = new Map<string, number>();
     const names = new Map<string, string>(), avatars = new Map<string, string>(), sleeves = new Map<string, SleeveId>();
-    let rival = Number(BigInt.asUintN(16, setup.seed)) % RIVALS.length;
+    let rival = Number(BigInt.asUintN(16, series.seed)) % RIVALS.length;
     ids.forEach((id, i) => {
       const deck = decksUsed[i];
       const mine = id === solo;
@@ -519,7 +526,7 @@ export class App {
     const foe = decksUsed.find((_, i) => ids[i] !== solo && !humans.has(ids[i])) ?? decksUsed[1];
     const pet = RIVAL_PET[foe?.id ?? ""] ?? "tock";
     const slugs = new Set<string>();
-    for (const d of decksUsed) for (const c of d.deck.main) {
+    for (const d of seated) for (const c of d.main) {
       const { art } = pack.cards?.[c.cardDefId] ?? {};
       if (art) slugs.add(art);
     }
@@ -542,10 +549,11 @@ export class App {
     table.tall = isTall(innerWidth / innerHeight);
     table.compact = matchMedia("(pointer: coarse)").matches;
     const match: Match = {
-      setup, host, table, viewer: solo, sources: new Sources(), frame: null, names, avatars, humans, lives,
+      setup, series, host, table, viewer: solo, sources: new Sources(), frame: null, names, avatars, humans, lives,
       log: [], unread, paused: false, over: false, gone: false, slow: false, wake: null, unpause: null,
     };
     this.match = match;
+    if (series.bestOf > 1) this.note(match, `Game ${series.game}, best of ${series.bestOf}`, null);
     this.sound.scene(wanted);
     this.sound.sfx("card.shuffle");
     this.hud.gameOver(null);
@@ -752,7 +760,7 @@ export class App {
     const { activePlayerId, turnNumber } = view.turnInfo;
     const mine = activePlayerId === match.viewer && match.viewer !== null;
     const name = match.names.get(activePlayerId ?? "") ?? "";
-    this.hud.banner(mine ? "Your turn" : `${name}’s turn`, `Turn ${turnNumber}`, mine ? "mine" : match.viewer ? "theirs" : "neutral");
+    this.hud.banner(mine ? "Your turn" : `${name}’s turn`, (match.series.bestOf > 1 ? `Game ${match.series.game} · ` : "") + `Turn ${turnNumber}`, mine ? "mine" : match.viewer ? "theirs" : "neutral");
     this.sound.sfx(mine ? "turn.mine" : "turn.theirs");
     this.note(match, `Turn ${turnNumber}: ${name}`, null);
     this.react({ type: "turn", mine, turn: Number(turnNumber) });
@@ -777,6 +785,9 @@ export class App {
     const winners = (frame.over?.winners ?? []).map((w) => "PLAYER_" + w);
     const won = match.viewer && !problem ? (winners.length ? winners.includes(match.viewer) : null) : null;
     const spectator = match.viewer === null;
+    const { series } = match, seats = frame.view.players.map((p) => p.playerId);
+    record(series, problem ? [] : winners.map((w) => seats.indexOf(w)));
+    this.refresh();
     this.react({ type: "gameover", won });
     this.vfx.victory(won);
     this.sound.sfx(won ? "victory" : won === false ? "defeat" : "draw.game");
@@ -784,15 +795,46 @@ export class App {
     const who = winners.map((w) => match.names.get(w)).join(" & ");
     this.hud.gameOver({
       won, title: problem ?? (won ? "Victory" : won === false ? "Defeat" : winners.length ? `${who} wins` : "Draw"),
-      reason: problem ? "This match cannot go on." : words(frame.over?.reason ?? ""),
+      reason: problem ? `This ${series.bestOf > 1 ? "game" : "match"} cannot go on.` : words(frame.over?.reason ?? ""),
       turns: Number(frame.view.turnInfo.turnNumber), hash: frame.view.stateHash,
       stats: [
         ["Damage to players", String(table.stats.damage)], ["Biggest hit", String(table.stats.biggest)],
         [spectator ? "Spells cast" : "Spells you cast", String(table.stats.cast)], ["Creatures fallen", String(table.stats.fallen)],
         ["Decisions", String(frame.decisions)],
       ],
+      match: series.bestOf > 1 ? { score: this.score(match), goesOn: goesOn(series) } : undefined,
     });
     document.body.dataset.state = "over";
+  }
+  private score(match: Match) {
+    const seats = match.frame!.view.players.map((p) => p.playerId), me = match.humans.size === 1 ? seats.indexOf([...match.humans][0]) : null;
+    return score(match.series, seats.map((id) => match.names.get(id) ?? "A player"), me);
+  }
+  /** Every person at the table may change cards, one after the other. Then the next game begins. */
+  private async nextGame(match: Match) {
+    const { series, setup } = match, { pack } = this.collection, game = series.game + 1;
+    const names = match.frame!.view.players.map((p) => match.names.get(p.playerId) ?? "A player");
+    const people = setup.seats.flatMap((s, i) => (s.human ? [i] : []));
+    // A computer player always wants to start.
+    const decks = [...series.decks];
+    let first = series.chooser;
+    for (const i of people) {
+      const other = 1 - i, chooses = series.chooser === i;
+      const answer = await new Promise<{ deck: Deck; first: boolean } | null>((done) => this.hud.sideboard({
+        player: names[i], cover: people.length > 1, title: people.length > 1 ? `${names[i]}: before game ${game}` : `Before game ${game}`,
+        score: this.score(match), action: people.at(-1) === i ? `Start game ${game}` : "Done",
+        deck: decks[i], original: series.original[i], face: (id) => printed(id, pack, people.length === 1 ? this.loadout : undefined),
+        check: (deck) => match.host.checkDeck(setup.format, deck), opponent: chooses ? names[other] : null,
+        starts: series.chooser === null ? "Chance decides who starts."
+          : people.includes(other) ? `${names[other]} lost last and chooses who starts.` : `${names[other]} lost last and goes first.`,
+        done: (deck, starts) => done({ deck, first: starts }), leave: () => done(null),
+      }));
+      if (this.match !== match) return;
+      if (!answer) return this.leave();
+      decks[i] = answer.deck;
+      if (chooses) first = answer.first ? i : other;
+    }
+    await this.start({ ...setup, seed: setup.seed + 1n }, { ...series, decks, game, first });
   }
   private endMatch() {
     const { match } = this;
@@ -802,6 +844,7 @@ export class App {
     this.settle();
     match.table.dispose();
     this.hud.gameOver(null);
+    this.hud.sideboard(null);
     this.hud.trouble(null);
     this.hud.handoff(null);
     this.hud.inspect(null);
@@ -963,6 +1006,8 @@ export class App {
       const c = [...z.battlefield, ...z.command, ...z.stack, ...z.exile, ...Object.values(z.graveyards).flat()].find((x) => x.cardId === card) ?? match?.sources.byCard(card);
       marks.push(`Leader damage ${n} from ${c ? this.label(c.objectId) : UNKNOWN}`);
     }
+    const series = match?.series;
+    if (series && series.bestOf > 1) marks.push(`Games won ${series.wins[view.players.indexOf(p)]}`);
     if (turn.monarch === p.playerId) marks.push("Monarch");
     if (turn.initiative === p.playerId) marks.push("Initiative");
     if (d?.citysBlessing) marks.push("City’s blessing");
@@ -1006,7 +1051,7 @@ export class App {
         };
       }),
       status: thinking, spectating: match.humans.size === 0 || (match.viewer === null && frame.mode === "auto"), paused: match.paused,
-      hands: match.humans.size > 0, canConcede: match.viewer !== null && !match.over, autoPass: this.settings.autoPass, log: match.log,
+      hands: match.humans.size > 0, canConcede: match.viewer !== null && !match.over, series: match.series.bestOf > 1, autoPass: this.settings.autoPass, log: match.log,
     });
     document.body.dataset.state = match.over ? "over" : frame.mode;
     document.body.dataset.decisions = String(frame.decisions);

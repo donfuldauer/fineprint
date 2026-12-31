@@ -152,10 +152,22 @@ impl World {
         for (&id, group) in &registry.live_prevention {
             let mut ctx = EvalContext::new(group.controller);
             ctx.source = registry.get(id).and_then(|effect| effect.source);
+            if let Some(source) = ctx.source.filter(|_| group.optional) {
+                registry.redirects.insert(
+                    id,
+                    crate::replacement::Redirect {
+                        source,
+                        optional: Some("redirect the damage".into()),
+                        asks: Some(group.controller),
+                        reoffer: false,
+                    },
+                );
+            }
             if let Some(filter) = &group.source {
                 let mut ids = BTreeSet::new();
                 for &source in &sources {
-                    if let Some(object) = self.object(source).or_else(|| self.lki(source))
+                    let object = self.object(source).or_else(|| self.lki(source));
+                    if let Some(object) = object.map(|o| self.as_damage_source(o))
                         && group.source_zone.is_none_or(|zone| object.zone == zone)
                         && self
                             .influence(group.controller, object.controller.unwrap_or(object.owner))

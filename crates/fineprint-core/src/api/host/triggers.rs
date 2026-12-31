@@ -96,6 +96,27 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                 ctx.x = Some(*n);
                 continue;
             }
+            // CR 122.1. The kind of the counters of the event, for `"kind":{"chosen":"$k"}`.
+            EventField::Value(fineprint_dsl::ability::FilterValue::Name(word)) => {
+                ctx.chosen
+                    .insert(k.clone(), interp::ChosenValue::Word(word.clone()));
+                continue;
+            }
+            // CR 122.6. How many counters of a kind the event put.
+            EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))
+                if k.contains(crate::triggers::EVENT_KIND) =>
+            {
+                ctx.chosen
+                    .insert(k.clone(), interp::ChosenValue::Number(*n));
+                continue;
+            }
+            // CR 122.6. A kind of counter that the event put.
+            EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true))
+                if k.contains(crate::triggers::EVENT_KIND) =>
+            {
+                ctx.chosen.insert(k.clone(), interp::ChosenValue::Number(1));
+                continue;
+            }
             EventField::Value(_) => continue,
         };
         ctx.bindings.insert(k.clone(), vec![item]);
@@ -297,6 +318,27 @@ fn matcher_context(w: &World, r: &TriggerRegistration) -> EvalContext {
     w.install_links(&mut ctx);
     ctx
 }
+/// The filter of TRIGGERED: what the source itself did to make the ability trigger.
+pub(super) const CAUSED_BY: &str = "causedBy";
+/// The same among the bindings of a waiting trigger.
+const OWN_CAUSE: &str = "$causedBySource";
+
+/// CR 603.2. Whether the ability of `t` triggered because its source attacked or entered.
+fn own_cause(t: &crate::triggers::WaitingTrigger, events: &[TriggerEvent]) -> Option<EventField> {
+    use fineprint_dsl::ability::{EventKind, FilterValue};
+    let mut own = t
+        .event_indices
+        .iter()
+        .filter_map(|&at| events.get(at))
+        .filter(|event| event.subject_post == Some(t.source));
+    let kind = own.find_map(|event| {
+        [EventKind::Attacks, EventKind::Enters]
+            .into_iter()
+            .find(|kind| event.kinds.contains(kind))
+    })?;
+    Some(EventField::Value(FilterValue::Name(kind.as_str().into())))
+}
+
 // CR 603.2d, 603.10. Consult the same event view as the ability.
 // The effects are built lazily once per view of each simultaneous batch.
 pub(super) fn trigger_modifiers(
@@ -311,6 +353,19 @@ pub(super) fn trigger_modifiers(
         let params = &rule.modification.params;
         // Rules about ward and about rooms have readers of their own.
         if params.contains_key("keyword") || params.contains_key("rooms") {
+            continue;
+        }
+        // CR 114.4, 603.2d. The abilities of the emblems that `players` have, and nothing else.
+        let emblems = params.contains_key("emblems");
+        if emblems
+            && !(world.zones.object(registration.source)).is_some_and(|o| {
+                // CR 114.3. An emblem is the only thing there without a name and types.
+                let nameless = (world.defs.get(&o.card)).is_some_and(|def| {
+                    (def.faces.iter()).all(|f| f.name.is_empty() && f.card_types.is_empty())
+                });
+                o.zone == ZoneId::Command && nameless && rule.players.contains(&o.owner)
+            })
+        {
             continue;
         }
         if params.get("kinds").is_some_and(|raw| {
@@ -352,7 +407,8 @@ pub(super) fn trigger_modifiers(
         match rule.action() {
             Some("SUPPRESS") => return None,
             Some("ADDITIONAL")
-                if (world.permanents.get(registration.source).is_some()
+                if (emblems
+                    || world.permanents.get(registration.source).is_some()
                     // CR 603.2d. A spell on the stack that the rule names has triggered abilities too.
                     || params.contains_key("objects")
                         && (world.zones.object(registration.source))
@@ -672,9 +728,17 @@ fn on_own_cast(a: &TriggeredAbilityAST) -> bool {
     ))
 }
 
+/// The key under which the triggerings of `r` are counted: its own, or the one of its group.
+fn limit_key_of(w: &World, r: &TriggerRegistration) -> String {
+    match r.ability.limit.and_then(|limit| limit.group) {
+        Some(group) => format!("limit.group.{group}"),
+        None => w.limit_key(r.source, &r.ability.base.ability_id),
+    }
+}
+
 impl TriggerEnv for Views<'_> {
     fn limit_key(&self, v: StateView, r: &TriggerRegistration) -> String {
-        self.at(v).limit_key(r.source, &r.ability.base.ability_id)
+        limit_key_of(self.at(v), r)
     }
     fn registrations(&self, v: StateView) -> Vec<TriggerRegistration> {
         // CR 605.4a. The payment path resolves triggered mana immediately.
@@ -682,6 +746,15 @@ impl TriggerEnv for Views<'_> {
         let mut registrations = self.all_registrations(v);
         registrations.retain(|r| r.ability.base.is_mana_ability != Some(true));
         registrations
+    }
+    fn objects_in_state(
+        &self,
+        v: StateView,
+        r: &TriggerRegistration,
+        each: &ObjectSelectorAST,
+    ) -> Vec<ObjectId> {
+        let w = self.at(v);
+        interp::select_objects(w, &matcher_context(w, r), each).map_or_else(|_| vec![], |s| s.items)
     }
     fn object_matches(
         &self,
@@ -730,6 +803,11 @@ impl TriggerEnv for Views<'_> {
                 .find(|(_, spell)| spell.id == id)
                 .map(|(caster, _)| *caster);
         }
+        if let Trigger::Event(matcher) = &r.ability.trigger
+            && matcher.kind == fineprint_dsl::ability::EventKind::DamageDealt
+        {
+            ctx.bindings.insert(interp::AS_SOURCE.into(), vec![]);
+        }
         interp::select_objects(w, &ctx, &sel).is_ok_and(|s| s.items.contains(&id))
     }
     fn player_matches(
@@ -767,6 +845,20 @@ impl TriggerEnv for Views<'_> {
     }
     fn damaged_by_this_turn(&self, view: StateView, source: ObjectId, object: ObjectId) -> bool {
         self.at(view).source_damaged_this_turn(source, object)
+    }
+    fn was_attacked_by(
+        &self,
+        view: StateView,
+        reg: &TriggerRegistration,
+        player: PlayerId,
+        pred: &PredicateAST,
+    ) -> bool {
+        let w = self.at(view);
+        let ctx = matcher_context(w, reg);
+        w.play.assailants.iter().any(|(attacked, creature)| {
+            *attacked == player
+                && interp::eval_predicate_object(w, &ctx, pred, creature) == Ok(true)
+        })
     }
     fn predicate_holds(
         &self,
@@ -962,9 +1054,11 @@ impl PlacementEnv for World {
     }
     fn mode_already_chosen(&self, t: &PendingTrigger, mode: u32) -> bool {
         t.source.is_some_and(|id| {
-            self.play
-                .chosen_modes
-                .contains_key(&(id, self.limit_key(id, &t.ability_id), mode))
+            self.play.chosen_modes.contains_key(&(
+                id,
+                self.mode_key(id, &t.ability_id, t.modes.as_ref()),
+                mode,
+            ))
         })
     }
 
@@ -1353,7 +1447,13 @@ impl World {
         by: ObjectId,
         targets: std::collections::BTreeSet<ObjectId>,
     ) -> Result<(), Interrupt> {
-        self.targeted_all(caster, by, targets, std::collections::BTreeSet::new())
+        self.targeted_all(
+            caster,
+            by,
+            targets,
+            std::collections::BTreeSet::new(),
+            false,
+        )
     }
 
     // CR 603.2c. One announcement can have several targets but a single
@@ -1365,6 +1465,7 @@ impl World {
         by: ObjectId,
         targets: std::collections::BTreeSet<ObjectId>,
         players: std::collections::BTreeSet<PlayerId>,
+        placed: bool,
     ) -> Result<(), Interrupt> {
         use fineprint_dsl::ability::{EventKind, FilterValue};
         if targets.is_empty() && players.is_empty() {
@@ -1385,6 +1486,11 @@ impl World {
             }
         };
         let only = all.first().filter(|first| all.iter().all(|t| t == *first));
+        // It has just been put onto the stack, with a single target.
+        let sole = (placed && all.len() == 1).then(|| {
+            let value = EventField::Value(FilterValue::Bool(true));
+            ("soleTarget".to_owned(), value)
+        });
         let spell = self
             .play
             .stack
@@ -1409,6 +1515,7 @@ impl World {
                     .insert("onlyTarget".into(), EventField::Object(target));
             }
             event.fields.extend(ability.iter().cloned());
+            event.fields.extend(sole.clone());
             self.first_target(target, &mut event);
             if track {
                 let first = self
@@ -1435,6 +1542,7 @@ impl World {
                     EventField::Value(FilterValue::Bool(spell)),
                 );
             }
+            event.fields.extend(sole.clone());
             events.push(event);
         }
         self.detect_events(&events)?;
@@ -1538,7 +1646,7 @@ impl World {
                 ChoiceTarget::Object(_) => None,
             })
             .collect();
-        self.targeted_all(player, id, objects, players)?;
+        self.targeted_all(player, id, objects, players, true)?;
         self.check_crime(player, groups)
     }
 
@@ -1842,6 +1950,32 @@ impl World {
             Ok(())
         })
     }
+    // CR 611.2a. The effects that last until an event like one of these.
+    fn end_at_events(&mut self, before: &World, events: &[TriggerEvent]) -> Result<(), Interrupt> {
+        let mut over = Vec::new();
+        {
+            let views = Views {
+                before,
+                after: self,
+            };
+            for (id, event, ctx) in self.play.hooks.flow.until_events() {
+                // CR 609.7. The effect doesn't need its source any more.
+                let source = ctx.source.unwrap_or(ObjectId::new(0));
+                if events
+                    .iter()
+                    .any(|e| crate::triggers::is_event(&views, source, ctx.controller, event, e))
+                {
+                    over.push(id);
+                }
+            }
+        }
+        if over.is_empty() {
+            return Ok(());
+        }
+        self.expire_flow_with(None, over)?;
+        self.refresh_statics(&[])
+    }
+
     // CR 603.2c, 400.7. `counted` holds the uses of limited triggers, also of
     // sources that have left, over every batch observed against one `before`.
     fn observe_counted(
@@ -1859,6 +1993,7 @@ impl World {
                 self.control_history(id, player);
             }
         }
+        self.end_at_events(before, events)?;
         self.count_deeds(events);
         if self.count_turn_deeds(events) {
             self.refresh_counts()?;
@@ -1922,6 +2057,7 @@ impl World {
         }
         self.memories = memory;
         self.fire_delayed(before, &waiting);
+        let causes = self.asks_for(&[CAUSED_BY]);
         // CR 603.10a. Snapshot a departing source's ability before the
         // simultaneous zone changes remove its registration.
         for mut t in waiting {
@@ -1945,6 +2081,9 @@ impl World {
                     );
                 }
                 registered.default_trigger_x(t.source, &a, &mut t.bindings);
+                if causes && let Some(cause) = own_cause(&t, events) {
+                    t.bindings.insert(OWN_CAUSE.into(), cause);
+                }
                 // CR 702.40a. Store the count before priority can change it.
                 if matches!(op, Some(TriggerKeyword::Gravestorm)) {
                     t.bindings.insert(
@@ -2196,6 +2335,7 @@ impl World {
         let mut refresh = false;
         let mut attached = Vec::new();
         let mut digital_entries = Vec::new();
+        let mut exiled = Vec::new();
         for batch in self.events.log().batches_since(self.play.cursor as u64) {
             for event in &batch.events {
                 // Snapshot evaluated subtypes before lethal damage removes the source.
@@ -2240,6 +2380,9 @@ impl World {
                     }
                     if m.from == ZoneId::Battlefield && m.to.kind() == ZoneKind::Graveyard {
                         self.play.grave_count = self.play.grave_count.saturating_add(1);
+                    }
+                    if m.to == ZoneId::Exile && m.from != ZoneId::Exile {
+                        exiled.push(m.new);
                     }
                     if m.old != m.new {
                         if self.format.digital_extensions.enabled {
@@ -2358,6 +2501,7 @@ impl World {
             self.grant_suspend_haste(id, p)?;
         }
         self.record_dealt_damage(self.play.cursor);
+        self.note_exiled(&exiled)?;
         if refresh {
             self.rebuild_statics()?;
         } else if !attached.is_empty() {
@@ -2446,11 +2590,8 @@ impl World {
                     let mut shifted = vec![];
                     // CR 701.20a. Everyone sees which card leaves a revealed hand.
                     let revealed_hand = m.from != m.to
-                        && matches!(m.from, ZoneId::Hand(p) if before
-                            .play
-                            .rules
-                            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, p)
-                            .any(|r| r.action() == Some("REVEAL_HAND")));
+                        && matches!(m.from, ZoneId::Hand(p)
+                            if super::reveal_windows::shows_hand(&before.play.rules, p));
                     if self.play.hooks.revealed_shuffles.remove(&m.old) || revealed_hand {
                         observers = self.zones.players();
                     } else if self.play.hooks.revealed_draws.remove(&m.old) {
@@ -2507,8 +2648,11 @@ impl World {
             let mut events = events_from_batch_with_lki(batch, &self.lki);
             events.extend(self.other_arrivals(batch));
             // CR 701.20a. The move of a hidden card is known now, so a reveal is kept.
-            for (player, id) in std::mem::take(&mut drawn) {
-                self.show_draw(player, id)?;
+            let shown = std::mem::take(&mut drawn);
+            for (n, &(player, id)) in shown.iter().enumerate() {
+                let earlier = shown[..n].iter().filter(|(p, _)| *p == player).count() as i64;
+                let first = self.draws_from(i, player) - earlier == self.drawn_this_turn(player);
+                self.show_draw(player, id, first)?;
             }
             // CR 603.6a, 603.10. Freeze the complete batch before checking
             // intervening conditions, even when a listener just entered.
@@ -2637,6 +2781,15 @@ impl World {
                         );
                     }
                 }
+                // CR 702.119a. Sacrificed to pay the emerge cost of a spell.
+                if e.kinds.contains(&EventKind::Sacrificed)
+                    && e.subject_pre.is_some()
+                    && e.subject_pre == self.play.hooks.emerging
+                {
+                    let paid = FilterValue::Bool(true);
+                    let key = super::keyword_links::EMERGE_COST.into();
+                    e.fields.insert(key, EventField::Value(paid));
+                }
                 // CR 702.110b. Only a completed sacrifice during resolution
                 // of this exploit instance counts, including self-sacrifice.
                 if e.kinds.contains(&EventKind::Sacrificed)
@@ -2695,6 +2848,16 @@ impl World {
                         EventField::Value(FilterValue::Bool(true)),
                     );
                 }
+                // CR 119.3, 120.3a. The player whose spell or ability, as it resolves, makes this
+                // player lose the life, also through damage. A cost is no such loss.
+                if e.kinds.contains(&EventKind::LifeLost)
+                    && !self.play.hooks.paying_life
+                    && self.play.hooks.resolving.is_some()
+                    && let Some(current) = &self.play.hooks.current
+                {
+                    let player = EventField::Player(current.controller);
+                    e.fields.insert("causeController".into(), player);
+                }
                 // CR 608.2. The spell or ability whose resolution made the player gain the life.
                 if e.kinds.contains(&EventKind::LifeGained)
                     && let Some(cause) = self.play.hooks.resolving
@@ -2716,6 +2879,13 @@ impl World {
                         .entry(player)
                         .or_insert_with(|| before.turn_stat(player, HistoryStat::CardsDrawn));
                     *total = total.saturating_add(1);
+                    // CR 701.20a, 603.2. "Whenever you reveal a card this way."
+                    let chosen = (e.subject_post)
+                        .is_some_and(|id| self.play.hooks.shown_on_draw.remove(&id));
+                    if chosen || *total == 1 && self.shows_first_draw(player, false) {
+                        let shown = EventField::Value(FilterValue::Bool(true));
+                        e.fields.insert("revealed".into(), shown);
+                    }
                     e.fields.insert(
                         "turnOrdinal".into(),
                         EventField::Value(FilterValue::Int(*total)),
@@ -3237,9 +3407,12 @@ impl World {
                         };
                         bindings.insert("$stepEnchanted".into(), EventField::Object(id));
                     }
-                    if r.ability.intervening_if.as_ref().is_none_or(|pred| {
-                        view.condition_holds(StateView::PostEvent, &r, pred, &bindings)
-                    }) {
+                    let conditions = [&r.ability.base.condition, &r.ability.intervening_if];
+                    if conditions
+                        .into_iter()
+                        .flatten()
+                        .all(|pred| view.condition_holds(StateView::PostEvent, &r, pred, &bindings))
+                    {
                         // A delayed trigger is no ability of its source (CR 603.7).
                         let delayed = &self.play.hooks.flow.delayed;
                         let copies = if delayed
@@ -3312,6 +3485,50 @@ impl World {
     }
     // CR 603.3d, 601.2d. Cap the request before the chooser sees it.
     // A cap below the minimum makes the slot unfillable in legal_targets.
+    /// CR 601.2d. How many counters are divided, when it is "up to" `most` among `least` targets.
+    fn divided_total(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        most: u64,
+        least: u64,
+    ) -> Result<u64, Interrupt> {
+        use crate::choice::{ChoiceValue, Generated, ResolvedCandidates, ResolvedChoice};
+        if least >= most {
+            return Ok(most);
+        }
+        let who = fineprint_dsl::expr::PlayerSelectorAST::Ref(
+            fineprint_dsl::expr::ReferenceAST::Controller,
+        );
+        let kind = fineprint_dsl::choice::ChoiceKind::Number;
+        let spec = fineprint_dsl::choice::ChoiceSpec::new(who, kind);
+        let resolved = ResolvedChoice {
+            chooser: ctx.controller,
+            candidates: ResolvedCandidates::None,
+            min: least,
+            max: most,
+            reveal_to: vec![],
+            division: None,
+            default: None,
+            reason: crate::choice::ChoiceReason {
+                cr: "CR 601.2d".into(),
+                source: ctx.source,
+            },
+        };
+        let id = choices.next_request_id();
+        let Generated::Ask(request) = crate::choice::generate_request(id, &spec, resolved)? else {
+            return Err(failure("expected a public number".into()));
+        };
+        match choices.ask(request)? {
+            ChoiceResponse::SubmitChoiceValue {
+                value: ChoiceValue::Number(n),
+            } => (u64::try_from(n).ok())
+                .filter(|n| (least..=most).contains(n))
+                .ok_or_else(|| failure("a number outside its bounds".into())),
+            _ => Err(failure("expected a number of counters".into())),
+        }
+    }
+
     pub(super) fn cap_trigger_divisions(
         &self,
         trigger: &mut PendingTrigger,
@@ -3373,6 +3590,19 @@ impl World {
                     i64::try_from(roll).unwrap_or(0),
                 )),
             );
+        }
+        let most = (trigger.modes.as_mut()).and_then(|set| set.max_value.take());
+        if let Some(value) = most {
+            // CR 603.3c, 700.2b. "Choose up to X", worked out now.
+            let mut ctx = trigger.source.map_or_else(
+                || EvalContext::new(trigger.controller),
+                |source| self.linked_context(trigger.controller, source),
+            );
+            bind_fields(&mut ctx, &trigger.bindings);
+            let n = interp::eval_value(self, &ctx, &value).unwrap_or(0);
+            if let Some(set) = &mut trigger.modes {
+                set.max = set.max.min(u32::try_from(n.max(0)).unwrap_or(u32::MAX));
+            }
         }
         if let Some(set) = &mut trigger.modes {
             // The number of modes is X (CR 107.3m, 603.3c).
@@ -3498,7 +3728,7 @@ impl World {
                     };
                     let extra =
                         trigger_modifiers(self, &rules, &reg, &TriggerEvent::new(Vec::new()), None);
-                    let key = self.limit_key(reg.source, &trigger.ability_id);
+                    let key = limit_key_of(self, &reg);
                     for _ in 0..extra.map_or(0, |ids| ids.len()) {
                         if !reg.count_if_allowed(&mut memory, &key, self.turn_number()) {
                             break;
@@ -3511,6 +3741,35 @@ impl World {
         }
         self.memories = memory;
         self.enqueue(expanded, TriggerOrigin::State);
+        Ok(())
+    }
+
+    /// CR 603.2, 603.3b. The ability that is on the stack as `id` triggered because its source
+    /// attacked or entered.
+    fn own_trigger(&mut self, t: &PendingTrigger, id: ObjectId) -> Result<(), Interrupt> {
+        let (Some(cause), Some(source)) = (t.bindings.get(OWN_CAUSE), t.source) else {
+            return Ok(());
+        };
+        let event = TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Triggered])
+            .with_object(Some(source), Some(source))
+            .with_field("controller", EventField::Player(t.controller))
+            .with_field("stackAbility", EventField::Object(id))
+            .with_field(CAUSED_BY, cause.clone());
+        self.detect_events(&[event])
+    }
+
+    /// CR 603.3c, 603.3d. Chance chose modes or targets of a trigger that was put on the stack.
+    fn chosen_by_chance(&mut self, s: &crate::triggers::StackedTrigger) -> Result<(), Interrupt> {
+        let t = &s.trigger;
+        let modes = t.modes.as_ref().is_some_and(|set| set.random == Some(true));
+        let slots = t.targets.iter().zip(&s.targets);
+        let targets = slots
+            .filter(|(slot, _)| slot.random == Some(true))
+            .any(|(_, chosen)| !chosen.is_empty());
+        let kind = fineprint_dsl::ability::EventKind::ChanceDecided;
+        for _ in 0..usize::from(modes && !s.modes.is_empty()) + usize::from(targets) {
+            crate::effects::EffectHost::note_deeds(self, kind, &[(t.controller, None)])?;
+        }
         Ok(())
     }
 
@@ -3577,7 +3836,8 @@ impl World {
         // CR 603.8, 113.2c. The board is still the one on which the state triggers triggered.
         let state_key = |w: &World, t: &PendingTrigger| {
             let source = t.source.filter(|_| t.origin == TriggerOrigin::State)?;
-            Some(w.limit_key(source, &t.ability_id))
+            let limit = w.limit_key(source, &t.ability_id);
+            Some(crate::triggers::state_key(&limit, &t.bindings))
         };
         // The abilities whose older mode choices are forgotten. Those placed together keep theirs.
         let mut renewed = std::collections::BTreeSet::new();
@@ -3587,7 +3847,7 @@ impl World {
             if let Some(period) = t.modes.as_ref().and_then(|set| set.once_per)
                 && let Some(source) = t.source
             {
-                let key = self.limit_key(source, &t.ability_id);
+                let key = self.mode_key(source, &t.ability_id, t.modes.as_ref());
                 if period == fineprint_dsl::ability::ModePeriod::LastCombat
                     && !s.modes.is_empty()
                     && renewed.insert((source, key.clone()))
@@ -3648,15 +3908,22 @@ impl World {
                     fault = Some(DefinitionError::new("division needs one per recipient"));
                     break;
                 }
-                let chosen = crate::effects::choose_division(
-                    self,
-                    choices,
-                    &ctx,
-                    None,
-                    t.controller,
-                    total,
-                    targets,
-                );
+                let total = if script.divides_up_to(index) {
+                    self.divided_total(choices, &ctx, total, targets.len() as u64)
+                } else {
+                    Ok(total)
+                };
+                let chosen = total.and_then(|total| {
+                    crate::effects::choose_division(
+                        self,
+                        choices,
+                        &ctx,
+                        None,
+                        t.controller,
+                        total,
+                        targets,
+                    )
+                });
                 if matches!(chosen, Err(Interrupt::Pending(_))) {
                     // REQ-NFR-006. This one and the later ones aren't on the stack yet.
                     for s in &placement.stacked[n..] {
@@ -3731,6 +3998,8 @@ impl World {
                     announcement,
                 });
             }
+            self.own_trigger(t, id)?;
+            self.chosen_by_chance(s)?;
         }
         for removed in &placement.removed {
             let reported = self.report_costed_modes(&removed.trigger);
@@ -3745,6 +4014,11 @@ impl World {
                     );
                 }
                 continue;
+            }
+            // CR 603.3d. It triggered all the same. The new id names nothing on the stack.
+            if removed.trigger.bindings.contains_key(OWN_CAUSE) {
+                let id = self.ids.issue().map_err(|e| failure(e.to_string()))?;
+                self.own_trigger(&removed.trigger, id)?;
             }
             if let Some(id) = removed.trigger.source {
                 self.publish(Domain::TriggerRemoved {

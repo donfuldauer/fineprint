@@ -7,7 +7,7 @@
 
 use core::cmp::Reverse;
 
-use super::{ManaComponent, ManaPool, ManaRider, ManaUnit, SpendPurpose};
+use super::{ManaComponent, ManaPool, ManaRider, ManaType, ManaUnit, SpendPurpose};
 
 /// The units of a pool that pay a cost (REQ-CAST-001).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -23,20 +23,66 @@ pub struct PaymentPlan {
 const SNOW: usize = 6;
 const GENERIC: usize = 7;
 
-/// Per-type counts of the units still available: `[nonsnow, snow]` per mana type.
+/// Mana of a type that the rules let any mana stand for, also mana that can't pay generic costs.
+const ANY: usize = 8;
+/// What is left to pay in each slot.
+type Demand = [u64; 9];
+
+/// The purpose tag before the most units of the generic part that are colored mana of which no two
+/// have the same color.
+const DISTINCT: &str = "distinct-colors:";
+
+/// The tag for `n` units of the generic part that colored mana pays, no two of the same color.
+pub(crate) fn distinct_colors_tag(n: u64) -> String {
+    format!("{DISTINCT}{n}")
+}
+
+/// The purpose tag before the one type of mana, as a letter, that isn't spent only as though it were
+/// colorless.
+const AS_COLORLESS: &str = "spend-only:colorless:";
+
+/// The tag for mana that is spent only as though it were colorless, unless it is of the type
+/// `letter`.
+pub(crate) fn as_colorless_tag(letter: char) -> String {
+    format!("{AS_COLORLESS}{letter}")
+}
+
+/// CR 609.4b. The type as which a unit of the type `kind` is spent for `purpose`.
+fn spent_as(kind: ManaType, purpose: &SpendPurpose) -> ManaType {
+    let own = "WUBRGC".chars().nth(kind.index());
+    let mut rules = purpose
+        .tags
+        .iter()
+        .filter_map(|tag| tag.strip_prefix(AS_COLORLESS));
+    if rules.any(|exempt| exempt.chars().next() != own) {
+        ManaType::Colorless
+    } else {
+        kind
+    }
+}
+
+/// Per-type counts of the units still available: `[nonsnow, snow]` per mana type. The strict ones
+/// can't pay generic mana.
 #[derive(Clone, Copy, Debug, Default)]
 struct Counts {
     nonsnow: [u64; 6],
     snow: [u64; 6],
+    strict: [u64; 6],
+    strict_snow: [u64; 6],
+}
+
+fn is_strict(unit: &ManaUnit) -> bool {
+    unit.riders.iter().any(|r| r.id == super::NOT_GENERIC)
 }
 
 impl Counts {
     /// The counter of `unit`'s type and snow-ness (`index()` is always below 6).
     fn bucket(&mut self, unit: &ManaUnit) -> Option<&mut u64> {
-        let side = if unit.source_is_snow {
-            &mut self.snow
-        } else {
-            &mut self.nonsnow
+        let side = match (is_strict(unit), unit.source_is_snow) {
+            (false, false) => &mut self.nonsnow,
+            (false, true) => &mut self.snow,
+            (true, false) => &mut self.strict,
+            (true, true) => &mut self.strict_snow,
         };
         side.get_mut(unit.mana_type.index())
     }
@@ -56,38 +102,48 @@ impl Counts {
 
 /// Whether `demand` can be paid by the units counted in `counts` (CR 107.4a-c, 107.4h).
 ///
-/// Exact: each type's symbols take that type's nonsnow units first, so the most snow units stay
-/// free for `{S}`; generic then takes whatever remains.
-fn feasible(demand: &[u64; 8], counts: &Counts) -> bool {
-    let mut spare_snow: u64 = 0;
-    let mut left: u64 = 0;
+/// Exact. Of each type the strict nonsnow units pay its symbols first, because nothing else but
+/// [`ANY`] takes them. The rest of the symbols divides over the other three classes, so that for
+/// every set of the slots that remain enough units are left over that can pay one of them.
+fn feasible(demand: &Demand, counts: &Counts) -> bool {
+    let of = |list: &[u64], t: usize| list.get(t).copied().unwrap_or(0);
+    // What is left at least: only for `{S}`, only for generic, for either alone, and in all.
+    let (mut snow_only, mut generic_only, mut one_only) = (0u64, 0u64, 0u64);
+    let (mut left, mut idle) = (0u64, 0u64);
     for t in 0..6 {
-        let d = demand.get(t).copied().unwrap_or(0);
-        let ns = counts.nonsnow.get(t).copied().unwrap_or(0);
-        let s = counts.snow.get(t).copied().unwrap_or(0);
-        let have = ns.saturating_add(s);
-        if d > have {
+        let d = of(demand, t);
+        let strict = of(&counts.strict, t);
+        let k = d.saturating_sub(strict);
+        let (xs, ns) = (of(&counts.strict_snow, t), of(&counts.nonsnow, t));
+        let one = xs.saturating_add(ns);
+        let have = one.saturating_add(of(&counts.snow, t));
+        if k > have {
             return false;
         }
-        let snow_used = d.saturating_sub(ns);
-        spare_snow = spare_snow.saturating_add(s - snow_used);
-        left = left.saturating_add(have - d);
+        idle = idle.saturating_add(strict.saturating_sub(d));
+        left = left.saturating_add(have - k);
+        snow_only = snow_only.saturating_add(xs.saturating_sub(k));
+        generic_only = generic_only.saturating_add(ns.saturating_sub(k));
+        one_only = one_only.saturating_add(one.saturating_sub(k));
     }
-    let s_demand = demand.get(SNOW).copied().unwrap_or(0);
-    if s_demand > spare_snow {
-        return false;
-    }
-    left - s_demand >= demand.get(GENERIC).copied().unwrap_or(0)
+    let (s, g) = (of(demand, SNOW), of(demand, GENERIC));
+    let both = s.saturating_add(g);
+    both <= left
+        && both.saturating_add(of(demand, ANY)) <= left.saturating_add(idle)
+        && snow_only.saturating_add(g) <= left
+        && generic_only.saturating_add(s) <= left
+        && one_only.saturating_add(both) <= left.saturating_mul(2)
 }
 
 /// The slots a unit can pay, in the planner's preference order: its own type, `{S}` (snow
-/// sources only), generic.
+/// sources only), generic, what any type pays.
 fn slots(unit: &ManaUnit) -> impl Iterator<Item = usize> {
     let own = unit.mana_type.index();
     let snow = unit.source_is_snow.then_some(SNOW);
     core::iter::once(own)
         .chain(snow)
-        .chain(core::iter::once(GENERIC))
+        .chain((!is_strict(unit)).then_some(GENERIC))
+        .chain(core::iter::once(ANY))
 }
 
 /// Normalize payable slots once for both the planner and auto-tap
@@ -131,7 +187,8 @@ const MAX_RECOLORED: usize = 4096;
 /// The types whose mana can be spent as another one, by the tags `spend-as:mana:S>T` of `purpose`
 /// (CR 609.4b), as pairs of slots. `T` is `*` for any color.
 fn substitutes(purpose: &SpendPurpose) -> Vec<(usize, usize)> {
-    let slot = |c: char| "WUBRGC".find(c);
+    // CR 107.4h. `S` is mana of any type from a snow source.
+    let slot = |c: char| "WUBRGCS".find(c);
     let mut out = Vec::new();
     for tag in &purpose.tags {
         let Some((from, to)) = tag
@@ -155,8 +212,8 @@ fn substitutes(purpose: &SpendPurpose) -> Vec<(usize, usize)> {
 
 /// The demands that pay the same symbols with other types, the plain one first. Each symbol is
 /// replaced at most once: mana that counts as a color doesn't count as what that color could be.
-fn recolored(demand: [u64; 8], purpose: &SpendPurpose) -> Vec<[u64; 8]> {
-    let mut all = vec![[0u64; 8]];
+fn recolored(demand: Demand, purpose: &SpendPurpose) -> Vec<Demand> {
+    let mut all = vec![Demand::default()];
     let pairs = substitutes(purpose);
     if pairs.is_empty() {
         return vec![demand];
@@ -165,7 +222,7 @@ fn recolored(demand: [u64; 8], purpose: &SpendPurpose) -> Vec<[u64; 8]> {
         let others = pairs.iter().filter(|(_, to)| *to == slot);
         let others: Vec<usize> = others.map(|(from, _)| *from).collect();
         // What is left of `n` goes to each other type in turn, and the rest to its own.
-        let mut parts: Vec<([u64; 8], u64)> = all.into_iter().map(|d| (d, n)).collect();
+        let mut parts: Vec<(Demand, u64)> = all.into_iter().map(|d| (d, n)).collect();
         for from in others {
             let mut next = Vec::new();
             for (base, left) in parts {
@@ -195,6 +252,33 @@ fn recolored(demand: [u64; 8], purpose: &SpendPurpose) -> Vec<[u64; 8]> {
     all
 }
 
+/// CR 107.3. `demand` with the generic part that needs different colors written as those colors, in
+/// every way; `demand` itself if `purpose` names none.
+fn distinct_colors(demand: Demand, purpose: &SpendPurpose) -> Vec<Demand> {
+    let tags = purpose.tags.iter();
+    let Some(n) = tags
+        .filter_map(|tag| tag.strip_prefix(DISTINCT)?.parse::<u64>().ok())
+        .max()
+    else {
+        return vec![demand];
+    };
+    let n = n.min(demand.get(GENERIC).copied().unwrap_or(0));
+    (0u8..32)
+        .filter(|set| u64::from(set.count_ones()) == n)
+        .map(|set| {
+            let mut out = demand;
+            for (t, d) in out.iter_mut().enumerate() {
+                if t < 5 && set & (1 << t) != 0 {
+                    *d = d.saturating_add(1);
+                } else if t == GENERIC {
+                    *d = d.saturating_sub(n);
+                }
+            }
+            out
+        })
+        .collect()
+}
+
 /// `demand` for a test of which units are of use: a type that can be spent as another one is
 /// wanted where that one is.
 pub(super) fn useful_demand(mut demand: [u64; 8], purpose: &SpendPurpose) -> [u64; 8] {
@@ -203,6 +287,16 @@ pub(super) fn useful_demand(mut demand: [u64; 8], purpose: &SpendPurpose) -> [u6
         let extra = plain.get(to).copied().unwrap_or(0);
         if let Some(x) = demand.get_mut(from) {
             *x = x.saturating_add(extra);
+        }
+    }
+    // Mana that is spent as colorless is wanted where colorless mana is.
+    let colorless = ManaType::Colorless.index();
+    for kind in ManaType::ALL {
+        if kind != ManaType::Colorless && spent_as(kind, purpose) == ManaType::Colorless {
+            let extra = plain.get(colorless).copied().unwrap_or(0);
+            if let Some(x) = demand.get_mut(kind.index()) {
+                *x = x.saturating_add(extra);
+            }
         }
     }
     demand
@@ -222,8 +316,18 @@ pub fn plan_payment(
     cost: &ManaComponent,
     purpose: &SpendPurpose,
 ) -> Option<PaymentPlan> {
-    let units = pool.units();
-    let demand = payment_demand(cost, purpose)?;
+    let mut units = pool.units().to_vec();
+    for unit in &mut units {
+        unit.mana_type = spent_as(unit.mana_type, purpose);
+    }
+    let merged = payment_demand(cost, purpose)?;
+    let mut demand = Demand::default();
+    for (slot, n) in demand.iter_mut().zip(merged) {
+        *slot = n;
+    }
+    // What any type can pay is no generic mana.
+    demand[ANY] = demand[GENERIC].saturating_sub(cost.generic);
+    demand[GENERIC] = cost.generic;
     // CR 106.6: only allowed units take part, in the tie-break order.
     let mut order: Vec<usize> = (0..units.len())
         .filter(|&i| units.get(i).is_some_and(|u| u.allowed_for(purpose)))
@@ -238,6 +342,7 @@ pub fn plan_payment(
     // CR 601.2h: no partial payment.
     let mut demand = recolored(demand, purpose)
         .into_iter()
+        .flat_map(|demand| distinct_colors(demand, purpose))
         .find(|demand| feasible(demand, &counts))?;
     let mut spent = Vec::new();
     for &i in &order {

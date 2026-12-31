@@ -24,9 +24,11 @@ func _initialize() -> void:
 	UiKit.still = true
 	_lands()
 	_abilities()
+	_series()
 	_labels()
 	_hidden()
 	_piles()
+	_names()
 	_words()
 	_pay()
 	_card_options()
@@ -67,6 +69,20 @@ func _lands() -> void:
 	_check("present types", _pack().face_of(now).type_line, "Land — Island")
 	_check("supertypes stay", _pack().face_of(_card(5, "test.herald", ["ARTIFACT", "CREATURE"], ["Scout"], [])).type_line, "Legendary Artifact Creature — Scout")
 
+## A card that isn't in the pack, such as a token that an effect defines, has the name that the engine gives.
+func _names() -> void:
+	var id := "inline." + "c4d3".repeat(16)
+	var token := _card(4, id, ["CREATURE"], ["Warrior"], [])
+	token.evaluatedCharacteristics.name = "Warrior Token"
+	_check("a token of an effect", _pack().face_of(token).name, "Warrior Token")
+	_check("in the log", _state({"battlefield": [token]}).spoken("OBJ_4"), "Warrior Token")
+	var known := _herald(5)
+	known.evaluatedCharacteristics.name = "test.herald"
+	_check("the pack comes first", _pack().face_of(known).name, "Test Herald")
+	var sample := _card(6, "test.new_scout", ["CREATURE"], ["Scout"], [])
+	sample.evaluatedCharacteristics.name = "test.new_scout"
+	_check("a sample card", _pack().face_of(sample).name, "New Scout")
+
 func _card(n: int, id: String, types: Array, subtypes: Array, abilities: Array) -> Dictionary:
 	return {"objectId": "OBJ_%d" % n, "cardId": "CARD_%d" % n, "cardDefId": id, "ownerId": "PLAYER_1", "controllerId": "PLAYER_1", "counters": {}, "markedDamage": 0,
 		"status": {"tapped": false, "flipped": false, "faceDown": false, "phasedOut": false},
@@ -88,6 +104,24 @@ func _state(zones := {}) -> MatchState:
 	out.viewer = "PLAYER_1"
 	out.view = TableView.new({"viewerId": "PLAYER_1", "players": [], "turnInfo": {}, "zones": {"battlefield": [], "stack": [], "command": [], "exile": [], "graveyards": {}, "hands": {}, "libraries": {}}.merged(zones, true)})
 	return out
+
+## The same steps as in clients/lumen/tests/host.spec.mjs.
+func _series() -> void:
+	var names := PackedStringArray(["Wren", "Tamsin"])
+	var match_setup := UiTypes.MatchSetup.new()
+	match_setup.best_of = 3
+	var series := MatchSeries.create(match_setup, [], [{}, {}])
+	series.record([])
+	_check("a draw counts for nobody", [series.wins, series.chooser, series.goes_on()], [PackedInt32Array([0, 0]), -1, true])
+	series.record([0])
+	_check("one win", [series.score(names, 0), series.chooser], ["You lead 1–0", 1])
+	series.record([])
+	_check("the last loser still chooses", series.chooser, 1)
+	series.record([1])
+	_check("a tie", [series.score(names, -1), series.chooser, series.goes_on()], ["The match is tied 1–1", 0, true])
+	series.record([1])
+	_check("two wins", [series.score(names, 0), series.goes_on()], ["Tamsin wins the match 2–1", false])
+	_check("three players", MatchSeries.create(match_setup, [], [{}, {}, {}]).best_of, 1)
 
 func _abilities() -> void:
 	var modal := "Choose one or both:\n• Draw a card.\n• Gain 2 life."

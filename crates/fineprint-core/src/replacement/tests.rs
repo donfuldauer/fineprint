@@ -800,6 +800,7 @@ fn req_event_001_no_effect_executes_event() {
             executed: vec![],
             applications: vec![],
             prevented: 0,
+            prevented_by_target: Default::default(),
             left_out: vec![],
         }
     );

@@ -52,6 +52,7 @@ func build() -> void:
 		(%NoFormat as Label).text = "None of the supplied decks fits %s. Build one to play." % format.name
 		(%NoFormat as Control).show()
 	_format(format)
+	(%Length as Segments).setup("Match length", ["Best of 1", "Best of 3"], [1, 3], state.loadout.best_of).chosen.connect(func(n: Variant) -> void: menus.save_loadout({"best_of": n}))
 	_places()
 	(%Watch as ToggleRow).setup("Let a bot play my deck", "Sit back and watch the match", not _plan.seats[0].human, func(on: bool) -> void:
 		_plan.seats[0].human = not on
@@ -151,6 +152,7 @@ func _places() -> void:
 
 func _seats() -> void:
 	UiKit.clear(%Seats)
+	(%LengthRow as Control).visible = _plan.seats.size() == 2
 	(%Others as Divider).text = "Opponents" if _plan.seats.size() > 2 else "Opponent"
 	for i in range(1, _plan.seats.size()):
 		var row := (SEAT.instantiate() as SeatRow).fill(_plan.seats[i], i + 1, _decks, size.x < 390)
@@ -196,6 +198,7 @@ func _begin() -> void:
 	match_setup.format = _plan.format
 	match_setup.seed = _plan.seed
 	match_setup.battlefield = _plan.battlefield
+	match_setup.best_of = state.loadout.best_of if _plan.seats.size() == 2 else 1
 	for s in _plan.seats:
 		var copy := UiTypes.SeatSetup.new()
 		copy.human = s.human
@@ -217,6 +220,7 @@ func fit() -> void:
 	# A long list needs the whole width.
 	(%FormatRow as BoxContainer).vertical = narrow or state.formats.size() > 6
 	(%Line as BoxContainer).vertical = narrow
+	(%LengthRow as BoxContainer).vertical = narrow
 	(%Places as AutoGrid).columns = 3 if narrow else 5
 	for row in %Seats.get_children(): (row as SeatRow).fit(narrow)
 	var shelf := %Shelf as AutoGrid

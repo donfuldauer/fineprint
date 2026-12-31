@@ -738,10 +738,10 @@ fn req_api_002_pregame_card_that_became_ineligible_is_skipped() {
     assert_eq!(kinds(state), Vec::<String>::new());
 }
 
-// REQ-CAST-001. CR 601.2b, 734.1. A gift is announced, but its caster has no opponent any more: the
-// casting is reversed without a fault, and nothing is paid.
+// REQ-CAST-001. CR 601.2b. A gift needs an opponent. Without one it isn't asked for, and the spell is
+// cast without it.
 #[test]
-fn req_cast_001_gift_without_an_opponent_reverses_the_casting() {
+fn req_cast_001_gift_without_an_opponent_is_not_offered() {
     let gift = json!({"kind":"KEYWORD","abilityId":"g","keyword":"GIFT","params":{"kind":"CARD"}});
     let run = json!({"kind":"SPELL","abilityId":"run","effect":[gain(&lit(1))]});
     for alone in [true, false] {
@@ -756,7 +756,6 @@ fn req_cast_001_gift_without_an_opponent_reverses_the_casting() {
             let mut p = w.game.player_mut(P2).expect("player");
             p.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
         }
-        let before = w.state_hash();
         let cast = R::InitiateCast {
             object: id,
             face_index: 0,
@@ -770,20 +769,17 @@ fn req_cast_001_gift_without_an_opponent_reverses_the_casting() {
             let a = super::everything(&q).unwrap_or(q.default_on_timeout.clone());
             s.submit(q.request_id, a).expect("legal");
         }
-        assert!(asked.contains(&ChoiceType::ChooseCostsAndX), "{asked:?}");
+        let offered = asked.contains(&ChoiceType::ChooseCostsAndX);
+        assert_eq!(offered, !alone, "{asked:?}");
         assert_eq!(asked.contains(&ChoiceType::ChoosePlayer), !alone);
         let Status::Done { state, .. } = s.status() else {
             panic!("no other question")
         };
-        assert_eq!(state.play.reversed, alone);
-        assert_eq!(state.state_hash() == before, alone);
-        assert_eq!(
-            state.zones.contents(ZoneId::Hand(P1)).len(),
-            usize::from(alone)
-        );
-        assert_eq!(state.play.stack.len(), usize::from(!alone));
+        assert!(!state.play.reversed);
+        assert!(state.zones.contents(ZoneId::Hand(P1)).is_empty());
+        assert_eq!(state.play.stack.len(), 1);
         let left = state.play.pools.get(&P1).map_or(0, |p| p.len());
-        assert_eq!(left, usize::from(alone));
+        assert_eq!(left, 0);
         assert_eq!(kinds(state), Vec::<String>::new());
     }
 }

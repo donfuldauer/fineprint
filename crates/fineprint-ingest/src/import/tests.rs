@@ -187,6 +187,19 @@ fn type_line_and_hash() {
 }
 
 /// REQ-ING-001: the source_id shape.
+/// REQ-ING-008. A word of the card in the list of its keywords reads as in its text.
+#[test]
+fn words_in_the_keyword_list_read_as_in_the_text() {
+    let card = json!({"oracle_id":"00000000-0000-4000-8000-000000000001","name":"Test Maker",
+        "layout":"normal","type_line":"Creature","mana_cost":"{2}","color_identity":[],
+        "keywords":["Shape Vibranium","Flying"],
+        "oracle_text":"Flying\nShape Vibranium — {3}: Draw a card."});
+    let read = normalize_card(&card).unwrap();
+    assert_eq!(read.keywords, ["Flying", "Shape Resonantite"]);
+    let text = read.faces[0].rules_text.as_deref().unwrap();
+    assert!(text.contains("Shape Resonantite"), "{text}");
+}
+
 #[test]
 fn uuid_shape() {
     assert!(is_uuid_shape("0123abcd-0000-4000-8000-00000000000f"));

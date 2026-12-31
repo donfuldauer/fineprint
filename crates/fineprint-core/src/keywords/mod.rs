@@ -150,11 +150,12 @@ mod test_support;
 #[cfg(test)]
 mod triggers_tests;
 
-pub(crate) use actions::is_forage;
 pub use actions::{
     ACTION_IDS, ACTION_MACRO_IDS, ActionImpl, ActionMacro, action_impl, action_macro, expand_action,
 };
-pub(crate) use combat::is_training;
+pub(crate) use actions::{AIRBEND_KEY, EARTHBEND_VAR};
+pub(crate) use actions::{VILLAINOUS_A, is_adapt, is_forage};
+pub(crate) use combat::{BANDS_WITH_OTHER, is_training};
 pub use combat::{COMBAT_IDS, register_combat};
 pub use costs::{
     AdditionalPayment, COST_IDS, CostChoiceError, CostKind, check_cost_choice, cost_kind,
@@ -169,6 +170,7 @@ pub use ext_b::{EXT_B_IDS, register_ext_b};
 pub use ext_c::{EXT_C_IDS, register_ext_c};
 pub(crate) use ext_d::AT_LEAST;
 pub use ext_d::{EXT_D_IDS, register_ext_d};
+pub(crate) use ext_e::CANT_BE_BEAMED_UP;
 pub use ext_e::{EXT_E_IDS, register_ext_e};
 pub(crate) use instance::{ALL_KEYWORDS, check_instance, normalized};
 pub(crate) use mana_cost::{check_granted, mana_cost_param, with_card_cost};
@@ -201,6 +203,8 @@ pub enum ParamKind {
     Flag,
     /// A non-negative JSON integer.
     Count,
+    /// A `ValueExpressionAST`.
+    Value,
     /// A typed generic activation price adjustment (REQ-DSL-007).
     ActivationPrice,
     /// A `PlayerSelectorAST` (keyword actions, REQ-DSL-014).
@@ -552,6 +556,17 @@ impl<'a> KeywordArgs<'a> {
                 .map(Some)
                 .ok_or_else(|| self.bad(name, "must be a non-negative integer")),
         }
+    }
+
+    /// Parameter `name` as a [`ParamKind::Value`].
+    ///
+    /// # Errors
+    /// [`KeywordError::BadParam`] when present and not a value expression.
+    pub fn value(
+        &self,
+        name: &str,
+    ) -> Result<Option<fineprint_dsl::expr::ValueExpressionAST>, KeywordError> {
+        self.raw(name).map(|v| self.decode(name, v)).transpose()
     }
 
     /// Parameter `name` as a [`ParamKind::Cost`].

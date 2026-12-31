@@ -192,15 +192,29 @@ impl CanonicalEncode for SpellHistory {
 
 /// The keys of the words that a permanent keeps from a choice (CR 607.2d, CR 614.12c). A text token
 /// with one of these names reads the choice.
-pub(crate) const CHOSEN_WORDS: [&str; 7] = [
+pub(crate) const CHOSEN_WORDS: [&str; 8] = [
     "chosenColor",
     "chosenColor2",
     "chosenName",
     "chosenName2",
+    "chosenName3",
     "chosenType",
     "chosenType2",
     "chosenWord",
 ];
+
+/// What stands before the word in the key of a number that is 1 if a player chose that word for the
+/// source: `<store>.chose.<word>.player.<id>`.
+pub(crate) const CHOSE: &str = ".chose.";
+
+/// Whether `key` asks for the word that the controller of the affected object chose for the source
+/// (CR 607.2d): `<store>.chose.<word>.$affected`.
+pub(crate) fn asks_choice_of_affected(key: &str) -> bool {
+    key.contains(CHOSE) && key.ends_with(".$affected")
+}
+
+/// The keys under which the creature types noted for a permanent are kept, each with its name.
+pub(crate) const NOTED_TYPE: &str = "noted.type.";
 
 /// Whether `key` names a player that was chosen for the source (CR 607.2d).
 pub(crate) fn chosen_player_key(key: &str) -> bool {
@@ -534,7 +548,8 @@ impl MemoryTable {
             }
             // CR 400.7d. What the spell fixed as it was cast.
             for (key, value) in &old.choices {
-                if key.starts_with(CAST_FACT) {
+                // A creature type chosen as the spell was cast is chosen for the permanent too.
+                if key.starts_with(CAST_FACT) || key == "chosenType" {
                     fresh.set_choice(key, value.clone());
                 }
             }

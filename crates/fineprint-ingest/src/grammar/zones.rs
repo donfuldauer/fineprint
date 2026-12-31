@@ -1872,6 +1872,7 @@ fn keeps_linked_cards(i: &fineprint_dsl::effect::Instruction) -> bool {
         | Instruction::LoseLife { .. }
         | Instruction::LookAt { .. }
         | Instruction::PlayPermissionGrant { .. } => true,
+        Instruction::NativeEffect(call) => call.id == "native.mana.add",
         Instruction::May { body, .. } | Instruction::ForEach { body, .. } => {
             body.iter().all(keeps_linked_cards)
         }
@@ -1940,7 +1941,7 @@ fn link_one(
                     c,
                     CostAST::Behold { exile: true, .. }
                         | CostAST::ExileFromZone {
-                            zone: Zone::Hand | Zone::Graveyard,
+                            zone: Zone::Hand | Zone::Graveyard | Zone::Battlefield,
                             ..
                         }
                 )

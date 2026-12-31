@@ -1460,6 +1460,9 @@ fn search(selector: ObjectSelectorAST, count: i64, choice: Option<ChoiceSpec>) -
         different_names: None,
         shares: None,
         max_total_mana_value: None,
+        one_of_each: None,
+        named_as_each: None,
+        aura_for: None,
         remainder_zone: None,
         split_chooser: None,
         split_count: None,
@@ -1495,6 +1498,9 @@ fn search_each_player_is_one_batch() {
         different_names: None,
         shares: None,
         max_total_mana_value: None,
+        one_of_each: None,
+        named_as_each: None,
+        aura_for: None,
         remainder_zone: None,
         split_chooser: None,
         split_count: None,
@@ -1806,6 +1812,7 @@ fn exile_until() -> Instruction {
         objects: objs(),
         duration: DurationAST::WhileSourceOnBattlefield,
         face_down: None,
+        host: None,
     }
 }
 
@@ -1954,6 +1961,7 @@ fn zone_entry_rejects_other_families() {
     );
     let counters = Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects: objs(),
         kind: "test.counter".to_owned(),
@@ -2061,6 +2069,9 @@ fn search_by_reference_reveal_to_and_unsupported_destination() {
         different_names: None,
         shares: None,
         max_total_mana_value: None,
+        one_of_each: None,
+        named_as_each: None,
+        aura_for: None,
         remainder_zone: None,
         split_chooser: None,
         split_count: None,
