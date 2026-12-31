@@ -20380,3 +20380,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Decision:** The `define-cards` skill has a T1 agent write definitions for 12 cards at a time, many at once, and another T1 agent compare each with the printed line. A program compiles them, runs them in the engine, and points out where a definition doesn't look like its text, by rules that it learns from the lines that the grammar reads. The definitions stay in the user's own files; the repository holds only the process and the tools. `card-writer` and `card-checker` are roles of that skill and don't go through the `work-classifier`.
 **Rationale:** The engine ignores names that it doesn't know, so loading proves little. In a trial the T1 checker found all planted errors and most real ones; a T0 writer finished less in the same time.
 **Alternatives:** A T0 writer (fewer lines, more false "impossible"); a T2 writer for everything (slower, needed only for the rest); a model at build or play time (not deterministic).
+
+## CI — Engine changes build Lumen too
+
+**Decision:** the two Lumen workflows also start when a push to `main` changes one of the engine or card crates that Lumen is built from.
+
+**Rationale:** the clients contain the engine. A change to the engine alone started neither workflow, so the newest downloadable build lacked it.
+
+**Alternatives:** build on every push (needless for documents and tests elsewhere); start the workflows by hand (easily forgotten).
