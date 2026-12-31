@@ -106,7 +106,7 @@ impl World {
         }
         // The last draw of the match is then one of this turn.
         let log = self.events.log().batches();
-        let draws = log.iter().flat_map(|b| &b.events).filter_map(|event| {
+        let mut draws = log.iter().flat_map(|b| &b.events).filter_map(|event| {
             match (event.instance.event(), &event.outcome) {
                 (GameEvent::Draw { player: who }, Outcome::ZoneChange(moved)) if *who == player => {
                     Some(moved.new)
@@ -114,7 +114,7 @@ impl World {
                 _ => None,
             }
         });
-        draws.last()
+        draws.next_back()
     }
 
     fn combat_designations(&self, view: &mut ObjectView) {

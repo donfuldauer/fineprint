@@ -1020,9 +1020,7 @@ fn demand_targets<S: CastState>(
                     (1, 1),
                     ChoiceResponse::SubmitChoiceValue { value: first },
                     ChoiceOptions::Enumerated(
-                        (words.iter().cloned())
-                            .map(|w| ChoiceOption::Text(w))
-                            .collect(),
+                        (words.iter().cloned()).map(ChoiceOption::Text).collect(),
                     ),
                     ChoicePayload::ChooseOptionOrValue {
                         option_type: "TARGET_SLOT".into(),

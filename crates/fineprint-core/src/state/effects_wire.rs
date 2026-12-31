@@ -140,6 +140,8 @@ pub(super) enum AffectedWire {
 /// A [`LayerModification`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+// One value at a time is read or written, so its size does not matter.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum ModificationWire {
     CopyValues(CharacteristicsWire),
     CopyValuesWithProvenance {

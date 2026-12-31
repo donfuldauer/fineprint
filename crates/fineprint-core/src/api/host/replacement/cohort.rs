@@ -332,15 +332,15 @@ impl World {
                 limit(total)?;
                 self.check_objects(total as usize)?;
                 if let Some(host) = self.choose_host(choices, rule, p)? {
-                    for i in 0..events.len() {
-                        if !applies(self, rule, p, &events[i]) {
+                    for event in &mut events {
+                        if !applies(self, rule, p, event) {
                             continue;
                         }
                         // CR 707.2. Each token is a copy as the permanent is now.
                         let made = crate::effects::TokenHost::copy_token_card(self, host, &[])?;
                         let Some(card) = made else { continue };
-                        let applied = events[i].applied_effects().clone();
-                        events[i] = EventInstance::new(GameEvent::CreateToken {
+                        let applied = event.applied_effects().clone();
+                        *event = EventInstance::new(GameEvent::CreateToken {
                             owner: p,
                             controller: None,
                             card,

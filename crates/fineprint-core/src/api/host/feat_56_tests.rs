@@ -474,7 +474,7 @@ fn req_cast_001_land_exiled_by_cascade() {
             let picked = ChoiceResponse::SubmitObjectSelection {
                 objects: vec![land],
             };
-            Some(picked).filter(|_| q.default_on_timeout != ChoiceResponse::PassPriority)
+            (q.default_on_timeout != ChoiceResponse::PassPriority).then_some(picked)
         },
     );
     let id = w.zones.object_of_card(own).unwrap();

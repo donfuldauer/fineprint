@@ -728,8 +728,8 @@ impl World {
                 self.chosen_visit_roll(choices, controller)?;
             }
             crate::format::subgames::START => {
-                let store: Option<String> = super::shared_natives::read_opt(&call.params, "store")?;
-                super::shared_natives::only(&call.params, &["store"])?;
+                let store: Option<String> = super::shared_natives::read_opt(call.params, "store")?;
+                super::shared_natives::only(call.params, &["store"])?;
                 let sound =
                     |s: &String| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric());
                 if store.as_ref().is_some_and(|s| !sound(s)) {
@@ -1407,7 +1407,7 @@ impl World {
             "native.mana.note_spent" if call.params.is_empty() => {
                 self.note_spent_mana(ctx.source.ok_or_else(invalid)?);
             }
-            "native.mana.add_cost_of" => self.add_mana_of_cost(choices, &ctx, &call.params)?,
+            "native.mana.add_cost_of" => self.add_mana_of_cost(choices, &ctx, call.params)?,
             _ => return Err(invalid()),
         }
         if !batch.is_empty() {

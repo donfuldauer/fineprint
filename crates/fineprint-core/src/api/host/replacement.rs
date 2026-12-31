@@ -2402,7 +2402,12 @@ impl World {
     /// CR 111.2, 614.1. The batch without the tokens that a live rule exiles instead of letting
     /// them enter. Each token is looked at as it would be on the battlefield (CR 614.12).
     pub(super) fn without_exiled_tokens(&self, batch: EventBatch) -> Result<EventBatch, Interrupt> {
-        let rules: Vec<_> = (self.play.hooks.flow.post.rule_effects().into_iter())
+        let rules: Vec<_> = self
+            .play
+            .hooks
+            .flow
+            .post
+            .rule_effects()
             .filter(|(_, e)| {
                 e.modification.kind == fineprint_dsl::ability::RuleKind::ZoneRule
                     && (e.modification.params.get("action")).is_some_and(|a| a == "ENTER_TO_EXILE")
