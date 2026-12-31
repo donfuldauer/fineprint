@@ -112,7 +112,9 @@ pub(super) fn names_affected(raw: &serde_json::Value) -> bool {
         serde_json::Value::Object(map) => {
             // In `ATTR` it is the object that the rule judges, not its player.
             map.get("ref").is_some_and(|r| r == "AFFECTED")
-                || map.iter().any(|(key, v)| key != "ATTR" && names_affected(v))
+                || map
+                    .iter()
+                    .any(|(key, v)| key != "ATTR" && names_affected(v))
         }
         serde_json::Value::Array(all) => all.iter().any(names_affected),
         _ => false,
