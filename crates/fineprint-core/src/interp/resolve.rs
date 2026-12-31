@@ -131,6 +131,8 @@ fn resolve_slots(
             Some(id) if view_of(env, id).is_some() => out.push(Slot::Item(Referent::Object(id))),
             _ => unresolved(&mut out),
         },
+        // Its number is worked out for each object before the interpreter sees it.
+        ReferenceAST::Affected => unresolved(&mut out),
         ReferenceAST::Controller => push_player(env, &mut out, ctx.controller),
         ReferenceAST::Owner => match ctx.source.and_then(|id| view_of(env, id)) {
             Some(view) => push_player(env, &mut out, view.owner),

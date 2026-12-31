@@ -266,12 +266,14 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
         CostAST::ReturnToHand { .. }
         | CostAST::Reveal { .. }
         | CostAST::Behold { .. }
-        | CostAST::PutInLibrary { .. } => Some(1),
+        | CostAST::PutInLibrary { .. }
+        | CostAST::ExileToGraveyard { .. } => Some(1),
         CostAST::TapSource
         | CostAST::UntapSource
         | CostAST::ExertSource
         | CostAST::PayLife { .. }
-        | CostAST::PayEnergy { .. } => Some(0),
+        | CostAST::PayEnergy { .. }
+        | CostAST::PlayersGainLife { .. } => Some(0),
         _ => None,
     }
 }
@@ -469,6 +471,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::Blocked
         | PredicateAST::Unblocked
         | PredicateAST::EnteredThisTurn
+        | PredicateAST::PutIntoZoneThisTurn { .. }
         | PredicateAST::WasCast
         | PredicateAST::HasDesignation { .. }
         | PredicateAST::SameAs {
@@ -500,13 +503,17 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         }
         PredicateAST::SameAs { .. }
         | PredicateAST::AttachedTo { .. }
+        | PredicateAST::HasAttached { .. }
         | PredicateAST::Blocks { .. }
         | PredicateAST::BlockedBy { .. }
         | PredicateAST::AttackingPlayer { .. }
         | PredicateAST::AttackingLuminary { .. }
         | PredicateAST::DamageThisTurn { .. }
+        | PredicateAST::BlockPairThisTurn { .. }
+        | PredicateAST::CastFromZone { .. }
         | PredicateAST::ZonePosition { .. }
         | PredicateAST::Shares { .. }
+        | PredicateAST::SharesAny { .. }
         | PredicateAST::Controls { .. }
         | PredicateAST::PlayerHasMaxSpeed { .. }
         | PredicateAST::Compare { .. } => None,
@@ -544,6 +551,7 @@ fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
         | CostAST::ReturnToHand { selector }
         | CostAST::ReturnManyToHand { selector, .. }
         | CostAST::PutInLibrary { selector, .. }
+        | CostAST::ExileToGraveyard { selector }
         | CostAST::Behold { selector, .. }
         | CostAST::Reveal { selector }
         | CostAST::RevealMany { selector, .. }
@@ -558,6 +566,7 @@ fn amount_of(node: &CostAST) -> Option<&ValueExpressionAST> {
     match node {
         CostAST::PayLife { amount: v }
         | CostAST::PayEnergy { amount: v }
+        | CostAST::PlayersGainLife { amount: v, .. }
         | CostAST::TapObjects { count: v, .. }
         | CostAST::Sacrifice { count: v, .. }
         | CostAST::Discard { count: v, .. }
@@ -598,6 +607,10 @@ fn zones_of(node: &CostAST) -> (Vec<Zone>, &'static [Zone]) {
         CostAST::Behold { exile, .. } => {
             from.push(Zone::Hand);
             if *exile { &[Zone::Exile] } else { &[] }
+        }
+        CostAST::ExileToGraveyard { .. } => {
+            from.push(Zone::Exile);
+            &[Zone::Graveyard]
         }
         CostAST::PutInLibrary { zone, .. } => {
             from.push(*zone);
@@ -748,6 +761,8 @@ enum Item<'a> {
     Mill,
     /// Counters are removed in a division that isn't looked at (CR 122.1).
     Counters,
+    /// Other players gain life (CR 119.7).
+    LifeGain,
     /// Nothing to pay.
     Nothing,
     /// Can't be paid.
@@ -863,6 +878,9 @@ fn try_evaluate<'a, S: CostHost>(
             Some(selector),
             Goal::Count(count(k)?),
         ),
+        CostAST::ExileToGraveyard { selector } => {
+            pick(CostAction::ExileToGraveyard, Some(selector), Goal::Count(1))
+        }
         CostAST::PutInLibrary {
             zone,
             selector,
@@ -898,6 +916,13 @@ fn try_evaluate<'a, S: CostHost>(
             0 => Item::Nothing,
             _ => Item::Counters,
         },
+        CostAST::PlayersGainLife { .. } => {
+            if state.players_can_gain_life(by.player, by.source, &leaf.node) {
+                Item::LifeGain
+            } else {
+                Item::Unpayable
+            }
+        }
         CostAST::CollectEvidence { n } => {
             let zone = Zone::Graveyard;
             let goal = Goal::Total(i128::from(count(n)?));
@@ -1334,7 +1359,11 @@ impl Model {
                 Item::Unpayable => return None,
                 // None of the picks changes whether the library has the cards ([`movers`]).
                 Item::Mill if !can_pay_alone(board, by, leaf) => return None,
-                Item::Nothing | Item::Resource(..) | Item::Mill | Item::Counters => {
+                Item::Nothing
+                | Item::Resource(..)
+                | Item::Mill
+                | Item::Counters
+                | Item::LifeGain => {
                     not_entered |= enter.is_some();
                     continue;
                 }
@@ -2374,9 +2403,12 @@ fn pay_leaf<S: CostHost + PayState>(
         }
         Item::Nothing => Ok(super::ManaActivation::default()),
         Item::Unpayable => Err(PayError::Unpayable),
-        Item::Random { .. } | Item::Resource(..) | Item::Exert | Item::Mill | Item::Counters => {
-            pay_node(board, player, source, node, own)
-        }
+        Item::Random { .. }
+        | Item::Resource(..)
+        | Item::Exert
+        | Item::Mill
+        | Item::Counters
+        | Item::LifeGain => pay_node(board, player, source, node, own),
     }
 }
 

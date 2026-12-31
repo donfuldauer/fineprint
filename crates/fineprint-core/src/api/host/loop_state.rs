@@ -69,6 +69,10 @@ impl World {
             .encode_canonical(&mut data);
         self.play.pools.encode_canonical(&mut data);
         self.play.lands.encode_canonical(&mut data);
+        // Only whether the first activation has happened can matter to a cost.
+        for key in self.play.kind_uses.keys() {
+            key.encode_canonical(&mut data);
+        }
         // Project the ledger onto occurrence flags for this turn, never the
         // ever-growing number of events or the sequence of past turns.
         for player in self.game.turn_order() {
@@ -272,6 +276,9 @@ impl World {
                         Some(ExileInstead::Flashback) => 1,
                         Some(ExileInstead::Harmonize) => 2,
                     });
+                    if self.play.stack_enters_tapped.contains(&entry.id) {
+                        data.push(4);
+                    }
                     facts.is_copy.encode_canonical(&mut data);
                     facts.adventure.encode_canonical(&mut data);
                     facts.omen.encode_canonical(&mut data);
@@ -526,6 +533,12 @@ impl World {
             if let Some(player) = self.replacements.gain_prevented_life.get(&id) {
                 key.extend_from_slice(b"gainPreventedLife");
                 player.encode_canonical(&mut key);
+            }
+            if let Some(then) = self.replacements.regeneration_then.get(&id) {
+                key.extend_from_slice(b"regenerationThen");
+                rank(then.source).encode_canonical(&mut key);
+                then.controller.encode_canonical(&mut key);
+                crate::layers::put_typed(&mut key, &then.effect);
             }
             if let Some(group) = self.replacements.live_prevention.get(&id) {
                 key.extend_from_slice(b"livePrevention");
@@ -943,6 +956,9 @@ fn effect_conditions<'a>(effect: &'a [Instruction], out: &mut Vec<&'a PredicateA
                 }
                 effect_conditions(effect, out);
             }
+            Instruction::Regenerate {
+                then: Some(then), ..
+            } => effect_conditions(then, out),
             Instruction::ReflexiveTrigger {
                 if_action_taken,
                 effect,

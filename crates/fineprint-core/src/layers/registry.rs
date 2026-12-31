@@ -295,6 +295,15 @@ pub enum LayerModification {
         /// Added to toughness.
         toughness: i64,
     },
+    /// Layer 7b or 7c (CR 613.4b-c): a number of its own for each object, worked out from facts
+    /// about that object when the static abilities are installed. An object without one is
+    /// unchanged.
+    PtByObject {
+        /// The numbers become the power and toughness; otherwise they are added.
+        set: bool,
+        /// Power and toughness, by object.
+        values: BTreeMap<ObjectId, (i64, i64)>,
+    },
     /// Layer 7d (CR 613.4d): switches power and toughness.
     SwitchPt,
     /// Layer 2. Use the source's controller while the effect applies
@@ -333,6 +342,8 @@ impl LayerModification {
             | LayerModification::RemoveKeyword(_) => &[Layer::L6],
             LayerModification::SetPt { .. } => &[Layer::L7a, Layer::L7b],
             LayerModification::ModifyPt { .. } => &[Layer::L7c],
+            LayerModification::PtByObject { set: true, .. } => &[Layer::L7b],
+            LayerModification::PtByObject { set: false, .. } => &[Layer::L7c],
             LayerModification::SwitchPt => &[Layer::L7d],
         };
         allowed.contains(&layer)
@@ -363,7 +374,20 @@ pub struct ContinuousEffect {
     pub modification: LayerModification,
 }
 
-crate::rename::rename_ids!(ContinuousEffect { source, timestamp, origin, affected } keep { controller, layer, is_cda, modification });
+impl crate::rename::Rename for LayerModification {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        if let Self::PtByObject { values, .. } = self {
+            to.group();
+            *values = std::mem::take(values)
+                .into_iter()
+                .map(|(id, pt)| (to.object(id), pt))
+                .collect();
+            to.group();
+        }
+    }
+}
+
+crate::rename::rename_ids!(ContinuousEffect { source, timestamp, origin, affected, modification } keep { controller, layer, is_cda });
 
 /// Every registered continuous effect, keyed and iterated by ascending [`EffectId`]
 /// (REQ-LAYER-001). Whether an effect is currently in force (its source on the battlefield,

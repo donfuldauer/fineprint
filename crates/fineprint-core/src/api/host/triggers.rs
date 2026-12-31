@@ -74,6 +74,14 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                     .insert(k.clone(), interp::ChosenValue::Number(*n));
                 continue;
             }
+            // CR 603.12. A number of the resolution that created a reflexive trigger.
+            EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))
+                if k.starts_with(RESOLUTION_NUMBER) =>
+            {
+                ctx.chosen
+                    .insert(k.clone(), interp::ChosenValue::Number(*n));
+                continue;
+            }
             // CR 702.121a. Melee's own X, read after any X of its source.
             EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))
                 if k == "$entryX" || k == "$meleeOpponents" =>
@@ -500,7 +508,10 @@ impl Views<'_> {
                                             .any(|t| matches!(t.as_str(), "Persona" | "Intrigue"))
                                     })
                                 || zone == ZoneId::Stack
-                                    && scan.trigger_keywords.contains_key(&ability.base.ability_id)
+                                    && (scan
+                                        .trigger_keywords
+                                        .contains_key(&ability.base.ability_id)
+                                        || on_own_cast(&ability))
                         },
                         |zones| {
                             zones
@@ -549,6 +560,19 @@ impl Views<'_> {
         regs.retain_mut(|r| trigger_choice(w, r));
         regs
     }
+}
+
+/// CR 601.2i. "When you cast this spell": without other zones, such an ability functions on the
+/// stack, like the triggered abilities of casualty and demonstrate.
+fn on_own_cast(a: &TriggeredAbilityAST) -> bool {
+    use fineprint_dsl::ability::{EventKind, EventSubject};
+    matches!(&a.trigger, Trigger::Event(m) if m.kind == EventKind::Cast
+    && matches!(
+        m.subject,
+        Some(EventSubject::Object(ObjectSelectorAST::Ref(
+            fineprint_dsl::expr::ReferenceAST::SelfRef
+        )))
+    ))
 }
 
 impl TriggerEnv for Views<'_> {
@@ -784,6 +808,20 @@ impl PlacementEnv for World {
         legal: &[ChoiceTarget],
     ) -> Vec<Vec<ChoiceTarget>> {
         self.target_partitions(slot, legal)
+    }
+    fn slot_choosers(
+        &self,
+        t: &PendingTrigger,
+        slots: &[fineprint_dsl::ability::TargetSlotAST],
+        slot: usize,
+        chosen: &[Vec<ChoiceTarget>],
+    ) -> Vec<PlayerId> {
+        let mut ctx = EvalContext::new(t.controller);
+        ctx.source = t.source;
+        bind_fields(&mut ctx, &t.bindings);
+        self.install_links(&mut ctx);
+        let ctx = self.with_chosen_targets(ctx, slots, chosen);
+        self.slot_players(&ctx, &slots[slot])
     }
     fn mode_already_chosen(&self, t: &PendingTrigger, mode: u32) -> bool {
         t.source.is_some_and(|id| {
@@ -1133,16 +1171,28 @@ impl World {
         event
     }
 
-    // CR 603.2c. One announcement can have several targets but a single
-    // simultaneous batch. Record history even if its reader is not active yet.
+    #[cfg(test)]
     pub(super) fn targeted_set(
         &mut self,
         caster: PlayerId,
         by: ObjectId,
         targets: std::collections::BTreeSet<ObjectId>,
     ) -> Result<(), Interrupt> {
+        self.targeted_all(caster, by, targets, std::collections::BTreeSet::new())
+    }
+
+    // CR 603.2c. One announcement can have several targets but a single
+    // simultaneous batch. Record history even if its reader is not active yet.
+    // The players who became targets of it are in the same batch (CR 115.1).
+    pub(super) fn targeted_all(
+        &mut self,
+        caster: PlayerId,
+        by: ObjectId,
+        targets: std::collections::BTreeSet<ObjectId>,
+        players: std::collections::BTreeSet<PlayerId>,
+    ) -> Result<(), Interrupt> {
         use fineprint_dsl::ability::{EventKind, FilterValue};
-        if targets.is_empty() {
+        if targets.is_empty() && players.is_empty() {
             return Ok(());
         }
         let track = self.uses_turn_fact("firstByController");
@@ -1174,6 +1224,19 @@ impl World {
                 event.fields.insert(
                     "firstByController".into(),
                     EventField::Value(FilterValue::Bool(first)),
+                );
+            }
+            events.push(event);
+        }
+        for player in players {
+            let mut event = TriggerEvent::new(vec![EventKind::BecameTarget])
+                .with_player(player)
+                .with_field("by", EventField::Object(by))
+                .with_field("byController", EventField::Player(caster));
+            if let Some(spell) = spell {
+                event.fields.insert(
+                    "bySpell".into(),
+                    EventField::Value(FilterValue::Bool(spell)),
                 );
             }
             events.push(event);
@@ -1238,7 +1301,15 @@ impl World {
                 ChoiceTarget::Player(_) => None,
             })
             .collect::<std::collections::BTreeSet<_>>();
-        self.targeted_set(player, id, objects)?;
+        let players = groups
+            .iter()
+            .flatten()
+            .filter_map(|t| match t {
+                ChoiceTarget::Player(target) => Some(*target),
+                ChoiceTarget::Object(_) => None,
+            })
+            .collect();
+        self.targeted_all(player, id, objects, players)?;
         self.check_crime(player, groups)
     }
 
@@ -1641,6 +1712,29 @@ impl World {
         Ok(value)
     }
 
+    /// The player's unspent mana, of the type with that letter or of all (CR 106.4).
+    pub(super) fn unspent_mana(&self, player: PlayerId, kind: Option<&str>) -> i64 {
+        self.play.pools.get(&player).map_or(0, |pool| {
+            pool.units()
+                .iter()
+                .filter(|unit| {
+                    kind.is_none_or(|k| {
+                        let letter = unit.mana_type.color().map_or('C', |c| c.letter());
+                        k.chars().eq([letter])
+                    })
+                })
+                .count() as i64
+        })
+    }
+
+    /// Brings the P/T counts up to date after a mana pool changed, when a card counts mana.
+    pub(super) fn refresh_unspent(&mut self) -> Result<(), Interrupt> {
+        if self.uses_text(&["UNSPENT_MANA"]) {
+            self.refresh_counts()?;
+        }
+        Ok(())
+    }
+
     /// CR 611.3a, 613.5. Bring the P/T counts of static abilities up to date after a change
     /// that moved no object, such as the start or end of a control or type effect.
     pub(super) fn refresh_counts(&mut self) -> Result<(), Interrupt> {
@@ -1931,6 +2025,26 @@ impl World {
         let mut counters = BTreeMap::new();
         let mut entries = Vec::new();
         let mut counted = before.memories.clone();
+        // CR 400.7d. Before any trigger is checked.
+        let resolved: Vec<(ObjectId, ObjectId)> = self
+            .events
+            .log()
+            .batches()
+            .iter()
+            .skip(self.play.cursor)
+            .flat_map(|batch| &batch.events)
+            .filter_map(|e| match e.outcome {
+                crate::events::Outcome::ZoneChange(m)
+                    if m.from == ZoneId::Stack && m.to == ZoneId::Battlefield =>
+                {
+                    Some((m.old, m.new))
+                }
+                _ => None,
+            })
+            .collect();
+        for (old, new) in resolved {
+            self.carry_convokers(old, new);
+        }
         for i in self.play.cursor..self.events.log().len() {
             let batch = &self.events.log().batches()[i];
             let mut left = vec![];
@@ -2726,7 +2840,37 @@ impl World {
 
     /// CR 603.3c, 700.2b. How many modes can be chosen is settled as the ability is put onto the
     /// stack. A copy keeps the chosen modes, so the condition isn't read again.
-    fn settle_mode_bounds(&self, trigger: &mut PendingTrigger) {
+    fn settle_mode_bounds(&mut self, trigger: &mut PendingTrigger) {
+        use fineprint_dsl::ability::XBound;
+        if let Some(set) = &mut trigger.modes {
+            // The number of modes is X (CR 107.3m, 603.3c).
+            if let Some(bound) = set.x_bound.take() {
+                let x = match trigger.bindings.get("$entryX") {
+                    Some(EventField::Value(fineprint_dsl::ability::FilterValue::Int(x))) => {
+                        u32::try_from(*x).unwrap_or(0)
+                    }
+                    _ => 0,
+                };
+                if bound == XBound::Exact {
+                    (set.min, set.max) = (x, x);
+                } else {
+                    set.max = set.max.min(x);
+                }
+            }
+            // CR 603.3c. Drawn now, so that the choice is the same if the placement starts again.
+            if set.random == Some(true)
+                && !trigger.bindings.contains_key(crate::triggers::MODE_ROLL)
+                && let Some(n) = crate::triggers::mode_rolls(set.modes.len())
+            {
+                let roll = crate::effects::EffectHost::random_below(self, n.unsigned_abs());
+                trigger.bindings.insert(
+                    crate::triggers::MODE_ROLL.into(),
+                    EventField::Value(fineprint_dsl::ability::FilterValue::Int(
+                        i64::try_from(roll).unwrap_or(0),
+                    )),
+                );
+            }
+        }
         let Some(bounds) = trigger
             .modes
             .as_mut()

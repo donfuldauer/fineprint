@@ -389,7 +389,11 @@ pub(super) fn run_layer(
             let step = fixed
                 .as_ref()
                 .map_or(step, |(id, effect)| Step::Effect(*id, effect));
-            for (slot, applies) in slots.values_mut().zip(affected) {
+            for ((&id, slot), applies) in slots.iter_mut().zip(affected) {
+                let own = with_own_numbers(step, id);
+                let step = own
+                    .as_ref()
+                    .map_or(step, |(id, effect)| Step::Effect(*id, effect));
                 commit(slot, layer, step, selection, applies);
             }
         }
@@ -414,6 +418,32 @@ fn with_live_controller(
     let mut snapshot = effect.clone();
     snapshot.controller = controller;
     Some((eid, snapshot))
+}
+
+/// CR 613.4b-c. The step with the numbers of `object`, for an effect that has some for each.
+fn with_own_numbers(step: Step<'_>, object: ObjectId) -> Option<(EffectId, ContinuousEffect)> {
+    let Step::Effect(eid, effect) = step else {
+        return None;
+    };
+    let LayerModification::PtByObject { set, values } = &effect.modification else {
+        return None;
+    };
+    let &(power, toughness) = values.get(&object)?;
+    let modification = if *set {
+        LayerModification::SetPt {
+            power: Some(power),
+            toughness: Some(toughness),
+        }
+    } else {
+        LayerModification::ModifyPt { power, toughness }
+    };
+    Some((
+        eid,
+        ContinuousEffect {
+            modification,
+            ..effect.clone()
+        },
+    ))
 }
 
 fn commit(
@@ -781,7 +811,9 @@ fn trial(
         return None;
     }
     let mut copy = from.clone();
-    if let Some((id, fixed)) = with_live_controller(*step, env) {
+    if let Some((id, fixed)) =
+        with_live_controller(*step, env).or_else(|| with_own_numbers(*step, id))
+    {
         apply_step(&mut copy, &Step::Effect(id, &fixed));
     } else {
         apply_step(&mut copy, step);

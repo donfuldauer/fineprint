@@ -280,6 +280,7 @@ pub enum Ban {
     LoseLife(PlayerId),
     Draw(PlayerId),
     Sacrifice(ObjectId),
+    Discard(PlayerId),
     Counter(ObjectId),
     Regenerate(ObjectId),
     Destroy(ObjectId),
@@ -291,6 +292,7 @@ fn ban_of(p: &Prohibited) -> Ban {
         Prohibited::LoseLife(x) => Ban::LoseLife(*x),
         Prohibited::Draw(x) => Ban::Draw(*x),
         Prohibited::Sacrifice(x) => Ban::Sacrifice(*x),
+        Prohibited::Discard(x) => Ban::Discard(*x),
         Prohibited::Counter(x) => Ban::Counter(*x),
         Prohibited::Regenerate(x) => Ban::Regenerate(*x),
         Prohibited::Destroy(x) => Ban::Destroy(*x),
@@ -879,6 +881,7 @@ impl InterpEnv for Host {
             PlayerStat::LibrarySize => self.zones.len(ZoneId::Library(player)) as i64,
             PlayerStat::GraveyardSize => self.zones.len(ZoneId::Graveyard(player)) as i64,
             PlayerStat::Counters(k) => ps.counter(k),
+            PlayerStat::UnspentMana(_) => 0,
             PlayerStat::Speed => 0,
         })
     }

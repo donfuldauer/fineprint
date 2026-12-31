@@ -492,6 +492,7 @@ fn target0(predicate: PredicateAST) -> Option<Vec<TargetSlotAST>> {
         total: None,
         previous: None,
         stack_kind: None,
+        chooser: None,
         stack_targets: None,
         if_cost: None,
         slot: 0,
@@ -1104,9 +1105,15 @@ fn expand_transfigure(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         value: Box::new(attr(ReferenceAST::SourceLki, ObjectAttr::ManaValue)),
     };
     let search = Instruction::SearchLibrary {
+        attached_to: None,
+        entry_counters: None,
+        face_down: None,
+        link_id: None,
         different_names: None,
         remainder_zone: None,
         split_chooser: None,
+        split_count: None,
+        remainder_tapped: None,
         shuffle_first: None,
         include_graveyard: None,
         include_hand: None,
@@ -1452,6 +1459,7 @@ fn expand_champion(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             first_payer: None,
             cost_x: None,
             unpaid_bind: None,
+            mana_cost_of: None,
             if_paid: None,
             payer: controller(),
             cost: vec![exile_another],
@@ -1650,6 +1658,7 @@ fn expand_conspire(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: self_ref(),
             new_targets: Some(true),
             copier: None,
+            except: None,
         }],
     );
     k1.intervening_if = Some(paid(&key));
@@ -1694,6 +1703,7 @@ fn expand_rebound(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         REBOUND_VAR,
         |card| {
             you_may(vec![Instruction::CastFrom {
+                caster: None,
                 max_spells: None,
                 max_mana_value: None,
                 offer: None,
@@ -1846,6 +1856,7 @@ fn expand_miracle(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         with_link(in_zones(a.base(1), &[Zone::Hand]), &link),
         event(EventKind::Drawn, self_ref(), Some(revealed), None),
         vec![you_may(vec![Instruction::CastFrom {
+            caster: None,
             max_spells: None,
             max_mana_value: None,
             offer: None,

@@ -599,8 +599,11 @@ impl World {
                     let amount = set.contains_key("amount") || set.contains_key("counterCount");
                     let from = set.contains_key("counterCountFrom");
                     let filtered = matches!(set.get("counterMultiplier"),Some(FilterValue::Name(n)) if matches!(n.as_str(), "MATCHING_PERMANENTS"|"MATCHING_GRAVEYARD"|"MATCHING_HAND"));
+                    let named = |n: &str| matches!(set.get("counterMultiplier"),Some(FilterValue::Name(m)) if m == n);
                     let valid = !set.is_empty()
-                        && filtered == set.contains_key("counterFilter")
+                        && (filtered == set.contains_key("counterFilter")
+                            || named("CREATURES_DIED"))
+                        && named("VALUE") == set.contains_key("counterValue")
                         && set.contains_key("counterAggregate")
                             == set.contains_key("counterAttribute")
                         && counter == (amount || from)
@@ -615,6 +618,7 @@ impl World {
                                 n.as_str(),
                                 "flying"
                                     | "haste"
+                                    | "fear"
                                     | "first strike"
                                     | "double strike"
                                     | "trample"
@@ -645,7 +649,10 @@ impl World {
                             ("tapUnlessReveal" | "tapUnlessBehold", FilterValue::Predicate(_)) => {
                                 set.len() == 1
                             }
-                            ("counterFilter", FilterValue::Predicate(_)) => filtered,
+                            ("counterFilter", FilterValue::Predicate(_)) => {
+                                filtered || named("CREATURES_DIED")
+                            }
+                            ("counterValue", FilterValue::Value(_)) => true,
                             ("counterAggregate", FilterValue::Name(s)) => {
                                 filtered && fineprint_dsl::expr::AggregateOp::from_wire(s).is_some()
                             }
@@ -658,6 +665,11 @@ impl World {
                             }
                             ("tapUnlessPayLife", FilterValue::Int(n)) => *n > 0 && set.len() == 1,
                             ("counterKind", _) => counter,
+                            (super::replacement::MANA_SOURCE, FilterValue::Name(s)) => {
+                                fineprint_dsl::expr::MANA_SOURCES.contains(&s.as_str())
+                                    && matches!(set.get("counterMultiplier"),
+                                        Some(FilterValue::Name(n)) if n == "MANA_SPENT_TO_CAST")
+                            }
                             ("amount" | "counterCount", FilterValue::Int(n)) => *n > 0,
                             ("counterCountFrom", FilterValue::Name(n)) => {
                                 matches!(n.as_str(), "X" | "CHOSEN_CHAPTER")
@@ -673,6 +685,7 @@ impl World {
                                                 | "KICKER_PAID"
                                                 | "CREATURES_CONVOKED"
                                                 | "CREATURES_DIED"
+                                                | "VALUE"
                                                 | "MANA_SPENT_TO_CAST"
                                                 | "SOURCE_POWER"
                                                 | "SOURCE_TOUGHNESS"

@@ -66,6 +66,12 @@ impl World {
             std::cmp::Ordering::Less => "CANT_LOSE_LIFE",
             std::cmp::Ordering::Equal => return false,
         };
+        self.life_rule(p, action)
+    }
+
+    /// CR 119.3. Whether a LIFE_RULE with `action` applies to `p` or to a teammate, who shares the
+    /// life total.
+    pub(super) fn life_rule(&self, p: PlayerId, action: &str) -> bool {
         self.live_rules().is_ok_and(|rules| {
             std::iter::once(p)
                 .chain(crate::format::paired::partner(&self.game, p))
@@ -101,8 +107,45 @@ impl World {
         self.live_rules().is_ok_and(|rules| {
             rules
                 .applying(RuleKind::Prohibition, p)
-                .any(|e| e.action() == Some("SEARCH_LIBRARY"))
+                .any(|e| e.action() == Some("SEARCH_LIBRARY") && self.cause_matches(e, p))
         })
+    }
+
+    /// Whether the rule covers what is resolving now. Without `causes` it covers everything.
+    fn cause_matches(&self, entry: &crate::layers::RuleEntry, player: PlayerId) -> bool {
+        let Some(causes) = entry.modification.params.get("causes") else {
+            return true;
+        };
+        let Some(cause) = self.play.hooks.current.as_ref().map(|ctx| ctx.controller) else {
+            return false;
+        };
+        match causes.as_str() {
+            Some("OPPONENTS") => {
+                cause != player && crate::interp::InterpEnv::opponents(self, cause, player)
+            }
+            Some("CONTROLLER") => cause == player,
+            _ => false,
+        }
+    }
+
+    /// CR 101.2. Whether what is resolving now can't make `player` do `action`, to the permanent
+    /// `object` or, without one, at all.
+    pub(super) fn cause_prohibited(
+        &self,
+        action: &str,
+        player: PlayerId,
+        object: Option<ObjectId>,
+    ) -> bool {
+        self.play
+            .rules
+            .applying(RuleKind::Prohibition, player)
+            .any(|e| {
+                e.action() == Some(action)
+                    && e.modification.params.contains_key("causes")
+                    && self.cause_matches(e, player)
+                    && (!e.modification.params.contains_key("objects")
+                        || object.is_some_and(|id| self.combat_selects(e, "objects", id)))
+            })
     }
 
     // CR 702.94a. The first card a player draws in a turn may be revealed as it is drawn.
@@ -279,28 +322,61 @@ impl World {
         &self,
         entry: &crate::layers::RuleEntry,
         p: PlayerId,
+        view: crate::interp::ObjectView,
+    ) -> bool {
+        let id = view.id;
+        if !self.describes_spell(entry, p, view) {
+            return false;
+        }
+        // CR 601.2i. "The first ... each turn" counts the matching spells cast before this one.
+        let Some(raw) = entry.modification.params.get("castOrdinal") else {
+            return true;
+        };
+        let Some(ordinal @ (1 | 2)) = raw.as_u64() else {
+            return false;
+        };
+        let earlier = self
+            .play
+            .cast
+            .iter()
+            .filter(|(caster, spell)| {
+                *caster == p && spell.id != id && self.describes_spell(entry, p, spell.clone())
+            })
+            .take(ordinal as usize)
+            .count();
+        earlier + 1 == ordinal as usize
+    }
+
+    /// Whether `castOrigin` and `spells` of the entry describe the spell `view`.
+    fn describes_spell(
+        &self,
+        entry: &crate::layers::RuleEntry,
+        p: PlayerId,
         mut view: crate::interp::ObjectView,
     ) -> bool {
         use fineprint_dsl::expr::{ObjectSelectorAST, Zone};
         let params = &entry.modification.params;
         let id = view.id;
         if let Some(origin) = params.get("castOrigin") {
-            let Some(zone) = self.zones.object(id).map(|record| record.zone) else {
-                return false;
+            // A spell cast earlier can have left the stack since.
+            let from = match self.zones.object(id).map(|record| record.zone) {
+                Some(ZoneId::Stack) | None => self.recorded_cast_origin(id),
+                here => here,
             };
-            let from = if zone == ZoneId::Stack {
-                self.recorded_cast_origin(id)
+            if origin == "NOT_HAND" {
+                if from.is_none_or(|zone| zone == ZoneId::Hand(p)) {
+                    return false;
+                }
             } else {
-                Some(zone)
-            };
-            let expected = match origin.as_str() {
-                Some("HAND") => ZoneId::Hand(p),
-                Some("GRAVEYARD") => ZoneId::Graveyard(p),
-                Some("EXILE") => ZoneId::Exile,
-                _ => return false,
-            };
-            if from != Some(expected) {
-                return false;
+                let expected = match origin.as_str() {
+                    Some("HAND") => ZoneId::Hand(p),
+                    Some("GRAVEYARD") => ZoneId::Graveyard(p),
+                    Some("EXILE") => ZoneId::Exile,
+                    _ => return false,
+                };
+                if from != Some(expected) {
+                    return false;
+                }
             }
         }
         let Some(ObjectSelectorAST::Filter(filter)) = params
@@ -340,8 +416,10 @@ impl World {
                 continue;
             }
             let params = &entry.modification.params;
-            let Some(keyword @ ("STORM" | "CASCADE" | "GRAVESTORM")) =
-                params.get("keyword").and_then(|s| s.as_str())
+            let Some(keyword) = params
+                .get("keyword")
+                .and_then(|s| s.as_str())
+                .filter(|k| super::cast_grants::free_keyword(k))
             else {
                 continue;
             };
@@ -357,6 +435,7 @@ impl World {
                 )));
             }
         }
+        grants.extend(self.granted_cost_triggers(rules, id, controller));
         grants
     }
 

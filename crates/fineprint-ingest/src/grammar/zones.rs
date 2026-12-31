@@ -1860,6 +1860,23 @@ pub(super) fn link_producer(
     Some(())
 }
 
+/// Whether `i` moves no card, so that the cards exiled before it stay the ones that are linked.
+fn keeps_linked_cards(i: &fineprint_dsl::effect::Instruction) -> bool {
+    use fineprint_dsl::effect::Instruction;
+    match i {
+        Instruction::PutCounters { .. }
+        | Instruction::CreatePredefinedToken { .. }
+        | Instruction::PlayPermissionGrant { .. } => true,
+        Instruction::If {
+            then, otherwise, ..
+        } => then
+            .iter()
+            .chain(otherwise.iter().flatten())
+            .all(keeps_linked_cards),
+        _ => false,
+    }
+}
+
 /// `chosen` also accepts an exile action that picks its cards while it resolves.
 fn link_one(
     producer: &mut fineprint_dsl::ability::AbilityAST,
@@ -1872,6 +1889,31 @@ fn link_one(
     let (base, effect) = match producer {
         AbilityAST::Triggered(a) => (&mut a.base, &mut a.effect),
         AbilityAST::Activated(a) => (&mut a.base, &mut a.effect),
+        // CR 607.2q. The cards exiled to pay an additional cost of the spell.
+        AbilityAST::Static(a) => {
+            use fineprint_dsl::ability::{CostAST, RuleKind, StaticEffect};
+            let [StaticEffect::Rule(rule)] = a.effects.as_slice() else {
+                return None;
+            };
+            let exiles = |c: &CostAST| {
+                matches!(
+                    c,
+                    CostAST::Behold { exile: true, .. }
+                        | CostAST::ExileFromZone {
+                            zone: Zone::Hand | Zone::Graveyard,
+                            ..
+                        }
+                )
+            };
+            if rule.kind != RuleKind::AdditionalCostRequire
+                || rule.cost.iter().flatten().filter(|c| exiles(c)).count() != 1
+                || a.base.link_ids.is_some()
+            {
+                return None;
+            }
+            a.base.link_ids = Some(vec![link.into()]);
+            return Some(());
+        }
         _ => return None,
     };
     if base.link_ids.is_some() {
@@ -1892,7 +1934,58 @@ fn link_one(
         _ => effect,
     };
     // A hand that is revealed first adds nothing to what is exiled.
-    let start = usize::from(chosen && matches!(sequence.first(), Some(Instruction::Reveal { .. })));
+    let mut start =
+        usize::from(chosen && matches!(sequence.first(), Some(Instruction::Reveal { .. })));
+    // The cards that a search finds are known only after it.
+    if let [
+        Instruction::SearchLibrary {
+            to_zone: Zone::Exile,
+            remainder_zone: None,
+            link_id,
+            ..
+        },
+        rest @ ..,
+    ] = &mut sequence.as_mut_slice()[start..]
+        && chosen
+        && link_id.is_none()
+        && rest.iter().all(|i| {
+            matches!(
+                i,
+                Instruction::Shuffle { .. } | Instruction::GainLife { .. }
+            )
+        })
+    {
+        *link_id = Some(link.into());
+        base.link_ids = Some(vec![link.into()]);
+        return Some(());
+    }
+    // Cards of a library are named before they are exiled. That name is only for the move.
+    if let [
+        Instruction::Remember {
+            key: named,
+            into: MemoryStore::Memory,
+            source: RememberSource::Objects(_),
+        },
+        Instruction::Move {
+            objects: ObjectSelectorAST::Ref(ReferenceAST::Remembered { key }),
+            to_zone: Zone::Exile,
+            ..
+        },
+        rest @ ..,
+    ] = &sequence.as_slice()[start..]
+        && named == key
+    {
+        // A permission to play the cards finds them in exile, so it can still read the name.
+        let others: Vec<_> = rest
+            .iter()
+            .filter(|i| !matches!(i, Instruction::PlayPermissionGrant { .. }))
+            .collect();
+        let read = serde_json::to_string(&others).ok()?;
+        if !chosen || read.contains(key.as_str()) {
+            return None;
+        }
+        start += 1;
+    }
     let decided = matches!(
         sequence.get(start),
         Some(Instruction::Move {
@@ -1919,12 +2012,7 @@ fn link_one(
     else {
         return None;
     };
-    if !rest.iter().all(|i| {
-        matches!(
-            i,
-            Instruction::PutCounters { .. } | Instruction::CreatePredefinedToken { .. }
-        )
-    }) {
+    if !rest.iter().all(keeps_linked_cards) {
         return None;
     }
     // A selector is resolved once. The host records only new incarnations

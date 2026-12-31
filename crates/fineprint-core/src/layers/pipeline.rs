@@ -921,6 +921,7 @@ pub(crate) static SIEGE_DEFEAT: LazyLock<TriggeredAbilityAST> = LazyLock::new(||
                 bind: None,
                 player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
                 body: vec![Instruction::CastFrom {
+                    caster: None,
                     max_spells: None,
                     max_mana_value: None,
                     offer: None,
@@ -1177,6 +1178,8 @@ pub(super) fn apply_effect(
             }
             update_pt(state, *pt);
         }
+        // The step of each object holds its own numbers by now.
+        LayerModification::PtByObject { .. } => {}
         // CR 613.4d
         LayerModification::SwitchPt => {
             *pt = pt.map(|(p, t)| (t, p));

@@ -441,6 +441,7 @@ impl Fake {
         };
         let on_bf_controlled = o.zone == Zone::Battlefield && o.controller == player;
         match action {
+            CostAction::ExileToGraveyard => o.zone == Zone::Exile,
             CostAction::Detach => false, // This fixture has no attachments.
             CostAction::Tap => on_bf_controlled && !o.tapped,
             CostAction::Untap => on_bf_controlled && o.tapped,
@@ -664,6 +665,7 @@ impl CostHost for Fake {
         for &id in &ids {
             let o = self.objects.get_mut(&id).expect("checked");
             match action {
+                CostAction::ExileToGraveyard => o.zone = Zone::Graveyard,
                 CostAction::Detach => unreachable!("no attached objects"),
                 CostAction::Tap => o.tapped = true,
                 CostAction::Untap => o.tapped = false,

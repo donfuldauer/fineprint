@@ -823,6 +823,12 @@ pub enum Outcome {
         /// The life that the player lost.
         lost: i64,
     },
+    /// More damage was dealt to a permanent than was lethal for the creature, or than the
+    /// loyalty or defense that was left (CR 120.6, 702.2c).
+    ExcessDamage {
+        /// How much more.
+        excess: i64,
+    },
 }
 
 impl crate::rename::Rename for Outcome {
@@ -835,6 +841,7 @@ impl crate::rename::Rename for Outcome {
             | Self::TurnBegan { turn: _ }
             | Self::Applied
             | Self::DamageWithLifeLoss { lost: _ }
+            | Self::ExcessDamage { excess: _ }
             | Self::DamageWithoutLifeLoss => (),
         }
     }
@@ -869,7 +876,8 @@ impl CanonicalEncode for Outcome {
             }
             Outcome::Applied
             | Outcome::DamageWithoutLifeLoss
-            | Outcome::DamageWithLifeLoss { .. } => put_variant(out, 5),
+            | Outcome::DamageWithLifeLoss { .. }
+            | Outcome::ExcessDamage { .. } => put_variant(out, 5),
         }
     }
 }

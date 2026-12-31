@@ -190,11 +190,15 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::Cycled => (PlayerSubject::Named, true),
         // CR 701.43. The exerting player and the exerted permanent.
         K::Exerted | K::StickerPlaced => (PlayerSubject::Named, true),
+        // CR 115.1. A player who became a target. An object that did has no player here.
+        K::BecameTarget => (PlayerSubject::Named, true),
         // EXT-DIGITAL. The player and the post-action object.
         K::Sought | K::Conjured | K::Specialized => (PlayerSubject::Named, true),
         K::CardPlayed => (PlayerSubject::Named, true),
         K::SearchedLibrary | K::Shuffled => (PlayerSubject::Named, false),
-        K::DungeonCompleted | K::Proliferated => (PlayerSubject::Named, false),
+        K::DungeonCompleted | K::Proliferated | K::Clashed => (PlayerSubject::Named, false),
+        // The player who may cast it, and the card in exile.
+        K::Plotted => (PlayerSubject::Named, true),
         // CR 111.2: the creator of the token.
         K::TokenCreated => (PlayerSubject::Named, true),
         // CR 112.2: who cast the spell or activated the ability, or controlled the ability that
@@ -245,7 +249,6 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::LeavesGraveyard
         | K::Destroyed
         | K::Countered
-        | K::BecameTarget
         | K::Attacks
         | K::AttacksAlone
         | K::Blocks
@@ -394,13 +397,21 @@ fn trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Trigge
     }
     for record in &executed.unattached {
         // CR 701.3d, CR 603.10c
-        out.push(unattached_event(record.attachment));
+        out.push(unattached_event(record));
     }
 }
 
-/// The `UNATTACHED` occurrence of `attachment` (CR 701.3d, CR 603.10c).
-pub(crate) fn unattached_event(attachment: ObjectId) -> TriggerEvent {
-    TriggerEvent::new(vec![EventKind::Unattached]).with_same_object(attachment)
+/// The `UNATTACHED` occurrence of a removed link (CR 701.3d, CR 603.10c). Its field `host` is what
+/// the attachment was attached to.
+pub(crate) fn unattached_event(record: &crate::events::UnattachRecord) -> TriggerEvent {
+    use crate::permanent::AttachTarget;
+    let host = match record.host {
+        AttachTarget::Permanent(id) | AttachTarget::Card(id) => EventField::Object(id),
+        AttachTarget::Player(id) => EventField::Player(id),
+    };
+    TriggerEvent::new(vec![EventKind::Unattached])
+        .with_same_object(record.attachment)
+        .with_field("host", host)
 }
 
 /// Appends the occurrences of one executed event itself to `out` (none if no trigger can
@@ -464,6 +475,9 @@ fn own_trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Tr
                 .with_field("recipient", recipient.clone());
             if let Some(controller) = source_controller {
                 damage = damage.with_field("damageController", EventField::Player(*controller));
+            }
+            if let Outcome::ExcessDamage { excess } = executed.outcome {
+                damage = damage.with_int("excess", excess);
             }
             out.push(damage);
             // CR 120.3a, CR 120.4b/c: damage dealt to a player is then processed into that
@@ -561,7 +575,16 @@ fn own_trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Tr
         }
         // CR 701.3d, CR 603.10c: one occurrence for the event itself, whatever its records.
         GameEvent::Unattach { attachment } | GameEvent::UnattachFrom { attachment, .. } => {
-            unattached_event(*attachment)
+            match executed
+                .unattached
+                .iter()
+                .find(|r| r.attachment == *attachment)
+            {
+                Some(record) => unattached_event(record),
+                None => {
+                    TriggerEvent::new(vec![EventKind::Unattached]).with_same_object(*attachment)
+                }
+            }
         }
         // Turn structure, copy and face-down events have no event-matcher kind here.
         _ => return,

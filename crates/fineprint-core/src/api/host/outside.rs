@@ -637,10 +637,13 @@ impl World {
         let object = self.ids.issue().map_err(broken)?;
         self.grant_play_permission(
             PlayPermission {
+                limit: None,
                 object,
                 who: ctx.controller,
                 also_as: Some(OUTSIDE.into()),
                 exile_on_graveyard: false,
+                until_next_grant: false,
+                enters_tapped: false,
                 source: ctx.source,
                 granted_by: ctx.controller,
             },
@@ -694,10 +697,13 @@ impl World {
             .retain(|(g, _)| g.who != player || g.also_as.as_deref() != Some(OUTSIDE));
         self.play.hooks.grants.push((
             PlayPermission {
+                limit: None,
                 object: id,
                 who: player,
                 also_as: None,
                 exile_on_graveyard: false,
+                until_next_grant: false,
+                enters_tapped: false,
                 source: None,
                 granted_by: player,
             },

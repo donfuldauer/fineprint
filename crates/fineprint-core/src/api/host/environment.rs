@@ -456,6 +456,9 @@ impl InterpEnv for World {
         Some(view)
     }
     fn player_stat(&self, p: PlayerId, stat: &PlayerStat) -> Option<i64> {
+        if let PlayerStat::UnspentMana(kind) = stat {
+            return Some(self.unspent_mana(p, kind.as_deref()));
+        }
         if let Some(info) = self.play.last_players.get(&p) {
             match stat {
                 PlayerStat::HandSize => return i64::try_from(info.hand).ok(),
@@ -544,8 +547,46 @@ impl InterpEnv for World {
                 },
             )
     }
+    fn mana_spent_from(&self, id: ObjectId, source: &str) -> i64 {
+        self.lki
+            .get(id)
+            .and_then(|r| r.memory().spell_history())
+            .map_or_else(
+                || self.interp_env().mana_spent_from(id, source),
+                |h| h.mana_from(source),
+            )
+    }
     fn life_lost_this_way(&self) -> i64 {
         self.play.hooks.flow.life_lost
+    }
+    fn excess_damage_this_way(&self, creatures: bool) -> i64 {
+        use crate::events::{DamageTarget, GameEvent, Outcome};
+        let log = self.events.log();
+        let start = self.play.hooks.flow.effect_start.unwrap_or(log.len());
+        log.batches_since(start as u64)
+            .iter()
+            .flat_map(|b| &b.events)
+            .filter_map(|e| match (e.instance.event(), e.outcome) {
+                (
+                    GameEvent::Damage {
+                        target: DamageTarget::Object(id),
+                        ..
+                    },
+                    Outcome::ExcessDamage { excess },
+                ) if !creatures
+                    || self
+                        .object(*id)
+                        .or_else(|| self.lki(*id))
+                        .is_some_and(|v| v.characteristics.card_types.contains("Creature")) =>
+                {
+                    Some(excess)
+                }
+                _ => None,
+            })
+            .fold(0, i64::saturating_add)
+    }
+    fn block_pairs_this_turn(&self) -> &[(ObjectView, ObjectView)] {
+        &self.play.block_pairs
     }
     fn left_during_effect(&self, id: ObjectId) -> bool {
         self.effect_moves().any(|m| m.old == id)

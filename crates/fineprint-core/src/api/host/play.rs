@@ -326,6 +326,8 @@ pub(crate) struct Play {
     /// Whether a payment that a resolving spell or ability asks for is being made (CR 118.12).
     /// Set only during the payment: never encoded or hashed.
     pub(super) paying_on_resolution: bool,
+    /// Whether the cost paid during the resolution was announced with {X}.
+    pub(super) paying_x: bool,
     /// CR 702.33. Scope restricted mana to this announced kicked spell
     /// while paying. Never encoded or hashed.
     pub(super) paying_kicker: Option<ObjectId>,
@@ -348,8 +350,13 @@ pub(crate) struct Play {
     pub(super) cleanup_spells: BTreeSet<ObjectId>,
     /// CR 614.1a. The cast spell only, never copies or another incarnation.
     pub(super) stack_grave_exile: BTreeSet<ObjectId>,
+    /// CR 614.1c. The spells whose permission to cast says that they enter tapped.
+    pub(super) stack_enters_tapped: BTreeSet<ObjectId>,
     /// CR 608.2i. The unique declarations relevant to turn counts.
     pub(super) attack_history: BTreeSet<(ObjectId, PlayerId, Option<PlayerId>)>,
+    /// CR 509.1g, 608.2i. Each attacker and blocker of this turn's blocks as they were then, kept
+    /// only in a match with a card that asks for them.
+    pub(super) block_pairs: Vec<(crate::interp::ObjectView, crate::interp::ObjectView)>,
     /// CR 508.1, 608.2i. Power of each player's declared attackers this combat.
     pub(super) combat_power: BTreeMap<PlayerId, Option<i64>>,
     /// Players who declared attackers this turn, fixed at declaration time.
@@ -411,6 +418,9 @@ pub(crate) struct Play {
     pub(super) empty: ManaPool,
     pub(super) used_turn: BTreeMap<(ObjectId, String), u32>,
     pub(super) used_game: BTreeMap<(ObjectId, String), u32>,
+    /// How often each player has activated abilities of a keyword or loyalty abilities this turn,
+    /// while a card in the match asks.
+    pub(super) kind_uses: BTreeMap<(PlayerId, String), u32>,
     pub(super) loyalty: BTreeSet<ObjectId>,
     /// The permanents of `loyalty` that activated a loyalty ability twice this turn or more.
     pub(super) loyalty_again: BTreeSet<ObjectId>,
@@ -438,6 +448,9 @@ pub(crate) struct Play {
     pub(super) proposals: BTreeMap<ObjectId, casting::Proposal>,
     pub(super) slots: BTreeMap<ObjectId, Vec<TargetSlotAST>>,
     pub(super) target_controllers: BTreeMap<ObjectId, BTreeMap<ObjectId, PlayerId>>,
+    /// CR 601.2c. Who chose the targets of a slot, by its place, from its announcement until the
+    /// spell or ability has its script.
+    pub(super) target_choosers: BTreeMap<ObjectId, BTreeMap<u32, PlayerId>>,
     pub(super) cost_layers: BTreeMap<ObjectId, (String, fineprint_base::ids::EffectId)>,
     pub(super) delayed_costs: BTreeMap<ObjectId, (PlayerId, TriggeredAbilityAST)>,
     pub(super) waiting: Vec<(PendingTrigger, TriggeredAbilityAST)>,
@@ -453,7 +466,7 @@ pub(crate) struct Play {
     pub(super) links: super::keyword_links::KeywordLinks,
 }
 
-crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, attack_history, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, paying_on_resolution, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -586,6 +599,10 @@ impl Play {
             out.extend_from_slice(b"stack-grave-exile");
             self.stack_grave_exile.encode_canonical(out);
         }
+        if !self.stack_enters_tapped.is_empty() {
+            out.extend_from_slice(b"stack-enters-tapped");
+            self.stack_enters_tapped.encode_canonical(out);
+        }
         if !self.cleanup_spells.is_empty() {
             out.extend_from_slice(b"cleanup-spells");
             self.cleanup_spells.encode_canonical(out);
@@ -593,6 +610,14 @@ impl Play {
         if !self.attack_history.is_empty() {
             out.extend_from_slice(b"attack-history");
             self.attack_history.encode_canonical(out);
+        }
+        if !self.block_pairs.is_empty() {
+            out.extend_from_slice(b"block-pairs-this-turn");
+            fineprint_base::encode::put_len(out, self.block_pairs.len());
+            for (attacker, blocker) in &self.block_pairs {
+                encode_entrant(attacker, out);
+                encode_entrant(blocker, out);
+            }
         }
         if !self.combat_power.is_empty() {
             out.extend_from_slice(b"attack-power");
@@ -729,6 +754,10 @@ impl Play {
             out.extend_from_slice(b"loyalty-twice");
             self.loyalty_again.encode_canonical(out);
         }
+        if !self.kind_uses.is_empty() {
+            out.extend_from_slice(b"kind-uses");
+            self.kind_uses.encode_canonical(out);
+        }
         if !self.delayed_costs.is_empty() {
             out.extend_from_slice(b"delayed-costs");
             for (&id, (p, trigger)) in &self.delayed_costs {
@@ -780,6 +809,18 @@ impl Play {
                 }
                 g.source.encode_canonical(out);
                 g.granted_by.encode_canonical(out);
+                if let Some((group, left)) = g.limit {
+                    // Only for a permission with a limit, as above.
+                    out.extend_from_slice(b"limit");
+                    group.encode_canonical(out);
+                    left.encode_canonical(out);
+                }
+                if g.until_next_grant {
+                    out.extend_from_slice(b"until-next-grant");
+                }
+                if g.enters_tapped {
+                    out.extend_from_slice(b"enters-tapped");
+                }
                 encode_expiry(expiry, out);
             }
         }
@@ -830,6 +871,10 @@ impl Play {
         if !self.target_controllers.is_empty() {
             out.extend_from_slice(b"target-controller-bindings");
             self.target_controllers.encode_canonical(out);
+        }
+        if !self.target_choosers.is_empty() {
+            out.extend_from_slice(b"target-choosers");
+            self.target_choosers.encode_canonical(out);
         }
         // CR 730.5. The children that ended in the resolution that still asks something.
         if !self.returned_children.is_empty() {
@@ -1687,6 +1732,14 @@ impl World {
                 None,
             )
             | (
+                "tapped",
+                CostAST::TapObjects {
+                    count: V::Literal(1),
+                    ..
+                },
+                None,
+            )
+            | (
                 "exiled",
                 CostAST::ExileFromZone {
                     count: Some(V::Literal(1)),
@@ -2336,7 +2389,15 @@ impl World {
         self.play.costs = self.play.rules.cost_stages(p);
         match action {
             ChoiceResponse::PlayLand { object, face_index } => {
-                self.play_land(choices, p, *object, *face_index)?;
+                let spent = self.spent_grant(p, *object, None);
+                if self.tapped_by_grant(p, *object, None) {
+                    self.with_tapped_entries(BTreeSet::from([*object]), |w| {
+                        w.play_land(choices, p, *object, *face_index)
+                    })?;
+                } else {
+                    self.play_land(choices, p, *object, *face_index)?;
+                }
+                self.spend_grant(p, spent);
             }
             ChoiceResponse::InitiateCast {
                 object,
@@ -2558,6 +2619,11 @@ impl World {
     pub(super) fn refresh_rules(&mut self) -> Result<(), Interrupt> {
         self.play.rules = self.live_rules()?;
         let players = self.zones.players();
+        let tops = |w: &World| -> Vec<_> {
+            let players = w.zones.players().into_iter();
+            players.map(|p| w.revealed_library_top(p)).collect()
+        };
+        let before = tops(self);
         for &p in &players {
             let reveal = |action: &str| {
                 self.play
@@ -2591,6 +2657,10 @@ impl World {
                     }
                 }
             }
+        }
+        // CR 611.3a. A permanent can have the activated abilities of a revealed top card.
+        if tops(self) != before && self.uses_text(&["GAIN_ACTIVATIONS"]) {
+            self.refresh_counts()?;
         }
         Ok(())
     }
@@ -2646,12 +2716,19 @@ impl World {
             .chain(top)
             .filter_map(|id| {
                 let record = self.zones.object(id)?;
-                if record.owner != p || record.face_down {
+                if record.face_down {
                     return None;
                 }
+                let foreign = record.owner != p;
                 let zone = super::environment::zone(record.zone.kind());
                 crate::actions::scoped_permission(rules, p, kind, action, zone, id, |e| {
-                    if !crate::actions::reaches(e, zone) {
+                    // CR 601.3. Among the cards of other players, only those in exile that the
+                    // permission describes.
+                    if !crate::actions::reaches(e, zone)
+                        || foreign
+                            && (zone != Zone::Exile
+                                || !e.modification.params.contains_key("objects"))
+                    {
                         return false;
                     }
                     // The generator rechecks the chosen face and mode.
@@ -2731,6 +2808,15 @@ impl World {
                 };
                 if rule.kind != RuleKind::Prohibition {
                     return true;
+                }
+                // CR 601.3. "But not from anywhere else". The spell itself is on the stack already.
+                if let Some(raw) = rule.params.get("castOnlyFrom")
+                    && let Some(record) = self.zones.object(source)
+                    && record.zone != ZoneId::Stack
+                    && raw.as_str().and_then(Zone::from_wire)
+                        != Some(super::environment::zone(record.zone.kind()))
+                {
+                    return false;
                 }
                 let Some(window) = rule.params.get("castOnly") else {
                     return true;
@@ -2992,6 +3078,17 @@ impl World {
         } else {
             self.limited_cast_route(req, ctx)?
         };
+        let spent_grant = match &req.kind {
+            CastKind::Spell { .. } if !during_resolution => {
+                self.spent_grant(req.caster, req.object, Some(req))
+            }
+            _ => None,
+        };
+        let tapped = !during_resolution
+            && (self.tapped_by_grant(req.caster, req.object, Some(req))
+                || limited
+                    .as_ref()
+                    .is_some_and(|((source, key), _)| self.tapped_by_rule(*source, key)));
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
@@ -3058,6 +3155,15 @@ impl World {
             rule.params
                 .get("ifAdditional")
                 .is_none_or(|key| additional.iter().any(|p| key == &p.keyword))
+                && rule.params.get("ifTargetMatches").is_none_or(|raw| {
+                    // CR 601.3e. The announced targets decide whether the permission applies.
+                    let ctx = super::environment::context(req.caster, stack_object);
+                    proposal
+                        .targets
+                        .iter()
+                        .flatten()
+                        .any(|&target| txn.state().target_matches(&ctx, raw, target))
+                })
         });
         if outside
             && timing.iter().any(|rule| {
@@ -3241,8 +3347,12 @@ impl World {
             if let Some((key, _)) = &limited {
                 self.play.used_turn.insert(key.clone(), 1);
             }
+            self.spend_grant(req.caster, spent_grant);
             if exile || limited.is_some_and(|(_, redirect)| redirect) {
                 self.play.stack_grave_exile.insert(stack_object);
+            }
+            if tapped {
+                self.play.stack_enters_tapped.insert(stack_object);
             }
             // CR 601.2i. Keep mana abilities live throughout payment.
             if matches!(req.kind, CastKind::Spell { .. }) {
@@ -3260,6 +3370,83 @@ impl World {
         }
         Ok(())
     }
+}
+
+/// REQ-ING-008. What keeps `castOnlyFrom`, the only zone that a spell can be cast from, from being
+/// read: it belongs to a prohibition of casting the object itself.
+pub(super) fn cast_zone_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let zone = rule.params.get("castOnlyFrom")?;
+    let known = matches!(
+        zone.as_str(),
+        Some("HAND" | "GRAVEYARD" | "EXILE" | "COMMAND" | "LIBRARY")
+    );
+    let own = rule.kind == RuleKind::Prohibition
+        && rule.params.get("action").is_some_and(|v| v == "CAST")
+        && rule.params.get("objects") == Some(&serde_json::json!({"ref":"SELF"}))
+        && rule.params.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                "action" | "objects" | "castOnlyFrom" | "castOnly" | "castCondition"
+            )
+        });
+    (!known || !own)
+        .then(|| "castOnlyFrom needs a zone, in a PROHIBITION of CAST for SELF".to_owned())
+}
+
+/// REQ-ING-008. What keeps `entersTapped` of a permission from being read.
+pub(super) fn tapped_permission_fault(
+    rule: &fineprint_dsl::ability::RuleModification,
+) -> Option<String> {
+    let value = rule.params.get("entersTapped")?;
+    let read = rule.kind == RuleKind::CastPermission
+        && value == true
+        && rule.params.get("onceOnYourTurn").is_some_and(|v| v == true);
+    (!read).then(|| "entersTapped is true, in a CAST_PERMISSION with onceOnYourTurn".to_owned())
+}
+
+/// REQ-ING-008. Why play wouldn't read the limit `oncePerTurn` of a cast permission: it is `EACH`, for
+/// casts of the named cards in exile without paying their costs.
+pub(super) fn free_exile_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let limit = rule.params.get("oncePerTurn")?;
+    if rule.kind != RuleKind::CastPermission {
+        return None;
+    }
+    let has = |key: &str, value: &str| rule.params.get(key).is_some_and(|v| v == value);
+    let read = limit == "EACH"
+        && has("zone", "EXILE")
+        && has("onlyMode", "WITHOUT_PAYING")
+        && rule.params.contains_key("objects")
+        && !rule.params.contains_key("onceOnYourTurn");
+    (!read).then(|| {
+        "CAST_PERMISSION: oncePerTurn is EACH, with the zone EXILE, objects and onlyMode \
+         WITHOUT_PAYING"
+            .to_owned()
+    })
+}
+
+/// REQ-ING-008. Why the `objects` of a `PLAY_LAND` prohibition would never describe a land that could
+/// be played: they are a selector of cards where they are played from.
+pub(super) fn land_ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    if rule.kind != RuleKind::Prohibition
+        || rule.params.get("action")?.as_str() != Some(crate::actions::ACTION_PLAY_LAND)
+    {
+        return None;
+    }
+    let raw = rule.params.get("objects")?;
+    let read = match serde_json::from_value(raw.clone()) {
+        Ok(ObjectSelectorAST::Ref(_)) => true,
+        Ok(ObjectSelectorAST::Filter(f)) => {
+            let from = |z: &Zone| {
+                matches!(
+                    z,
+                    Zone::Hand | Zone::Library | Zone::Graveyard | Zone::Exile | Zone::Command
+                )
+            };
+            f.count.is_none() && f.zones.is_some_and(|zones| zones.iter().any(from))
+        }
+        _ => false,
+    };
+    (!read).then(|| "PLAY_LAND: objects need the zones that the lands are played from".to_owned())
 }
 
 /// The permission source and ability, plus its exile-on-graveyard rider.
@@ -3332,6 +3519,82 @@ impl World {
         )
     }
 
+    /// CR 601.3. The limited permission that `p` uses to play the land `object`, or to cast it as
+    /// `cast` says: the oldest one, and none if something else allows the same play.
+    fn spent_grant(
+        &self,
+        p: PlayerId,
+        object: ObjectId,
+        cast: Option<&CastRequest>,
+    ) -> Option<u64> {
+        let (group, _) = self.play.hooks.grants.iter().find_map(|(g, expiry)| {
+            let covers = match cast {
+                Some(req) => self.grant_supports_mode(req, g, expiry),
+                None => {
+                    g.who == p && g.object == object && self.may_use_play_grant(g, expiry, true)
+                }
+            };
+            g.limit.filter(|_| covers)
+        })?;
+        let mut other = self.clone();
+        other.play.hooks.grants.retain(|(g, _)| g.limit.is_none());
+        (!other.play_allowed(p, object, cast)).then_some(group)
+    }
+
+    /// Whether `p` may play the land `object`, or cast it as `cast` says.
+    fn play_allowed(&self, p: PlayerId, object: ObjectId, cast: Option<&CastRequest>) -> bool {
+        match cast.map(|req| &req.kind) {
+            Some(CastKind::Spell {
+                face_index,
+                cast_mode,
+            }) => self.cast_candidates(p).iter().any(|c| {
+                c.object == object && c.face_index == *face_index && c.cast_mode == *cast_mode
+            }),
+            _ => self.land_candidates(p).iter().any(|c| c.object == object),
+        }
+    }
+
+    /// CR 601.3, 614.1c. Whether only a permission after which the permanent enters tapped allows
+    /// this play.
+    fn tapped_by_grant(&self, p: PlayerId, object: ObjectId, cast: Option<&CastRequest>) -> bool {
+        let gives = |g: &crate::effects::PlayPermission| {
+            g.enters_tapped && g.who == p && g.object == object
+        };
+        if !self.play.hooks.grants.iter().any(|(g, _)| gives(g)) {
+            return false;
+        }
+        let mut other = self.clone();
+        other.play.hooks.grants.retain(|(g, _)| !gives(g));
+        !other.play_allowed(p, object, cast)
+    }
+
+    /// Whether the limited permission of `source` under `key` says that the permanent enters
+    /// tapped.
+    fn tapped_by_rule(&self, source: ObjectId, key: &str) -> bool {
+        let rules = self.play.rules.entries(RuleKind::CastPermission);
+        rules.iter().any(|entry| {
+            let params = &entry.modification.params;
+            entry.source == Some(source)
+                && params.get("usageKey").is_some_and(|k| k == key)
+                && params.get("entersTapped").is_some_and(|v| v == true)
+        })
+    }
+
+    /// Takes one play of `p` from the limited permission `group`, which ends with the last one.
+    fn spend_grant(&mut self, p: PlayerId, group: Option<u64>) {
+        let Some(group) = group else { return };
+        self.play
+            .hooks
+            .grants
+            .retain_mut(|(g, _)| match &mut g.limit {
+                Some((of, left)) if *of == group && g.who == p => {
+                    *left = left.saturating_sub(1);
+                    *left > 0
+                }
+                _ => true,
+            });
+    }
+
     // CR 601.3. Spending a permission is distinct from casting the
     // same card by another route. Choose before announcement, record
     // after a committed payment. Nested casts have their own permission.
@@ -3358,6 +3621,7 @@ impl World {
             {
                 "LIBRARY"
             }
+            Some(ZoneId::Exile) if cast_mode == "WITHOUT_PAYING" => "EXILE",
             _ => return Ok(None),
         };
         let routes: Vec<_> = self
@@ -3875,6 +4139,7 @@ impl ActionHost for World {
                         if let Some(mode) = match mode.as_str() {
                             Some("WARP") => Some("WARP"),
                             Some("BLITZ") => Some("BLITZ"),
+                            Some("MUTATE") => Some("MUTATE"),
                             _ => None,
                         } && rules.iter().any(|r| {
                             r.kind == RuleKind::AltCostGrant
@@ -4027,12 +4292,17 @@ impl ActionHost for World {
             let zone = match params.get("zone").and_then(serde_json::Value::as_str) {
                 Some("HAND") => Zone::Hand,
                 Some("LIBRARY") => Zone::Library,
+                Some("EXILE") => Zone::Exile,
                 _ => continue,
             };
-            let cards = if zone == Zone::Hand {
-                self.zones.contents(ZoneId::Hand(p))
-            } else {
-                self.library_top_seen(p).into_iter().collect()
+            let cards = match zone {
+                Zone::Hand => self.zones.contents(ZoneId::Hand(p)),
+                Zone::Exile => {
+                    let mut cards = self.zones.contents(ZoneId::Exile);
+                    cards.retain(|&id| self.zones.object(id).is_some_and(|o| !o.face_down));
+                    cards
+                }
+                _ => self.library_top_seen(p).into_iter().collect(),
             };
             for object in cards {
                 origins.push((object, zone, "WITHOUT_PAYING", Some("LIMITED_FREE".into())));
@@ -4080,10 +4350,10 @@ impl ActionHost for World {
                             params.contains_key("usageKey")
                                 && params.get("onlyMode").is_some_and(|m| m == mode)
                                 && params.get("zone").is_some_and(|z| {
-                                    z == if zone == Zone::Hand {
-                                        "HAND"
-                                    } else {
-                                        "LIBRARY"
+                                    z == match zone {
+                                        Zone::Hand => "HAND",
+                                        Zone::Exile => "EXILE",
+                                        _ => "LIBRARY",
                                     }
                                 })
                                 && self.permission_covers(entry, p, object, face_index, Some(mode))
@@ -4158,7 +4428,10 @@ impl ActionHost for World {
                                     key.as_str().is_some_and(|k| {
                                         self.offered_with_payment(&req, f, true, Some(k))
                                     })
-                                })
+                                }) && rule
+                                    .params
+                                    .get("ifTargetMatches")
+                                    .is_none_or(|raw| self.has_matching_target(&req, raw))
                             })),
                     own_permission,
                 })
@@ -4518,11 +4791,26 @@ impl World {
                 .grant_look(&self.zones, new, p)
                 .map_err(|e| failure(format!("{e:?}")))?;
         }
+        if action_kind == "PLOT" {
+            return self.plotted(p, new);
+        }
         self.play.exiled.insert(
             new,
             (p, self.game.turn().turn_number(), action_kind.to_owned()),
         );
         Ok(())
+    }
+    /// CR 702.170, 702.170d. The exiled card `id` becomes plotted: on a later turn `p` can cast it
+    /// without paying its mana cost.
+    pub(super) fn plotted(&mut self, p: PlayerId, id: ObjectId) -> Result<(), Interrupt> {
+        self.play
+            .exiled
+            .insert(id, (p, self.game.turn().turn_number(), "PLOT".into()));
+        self.detect_events(&[crate::triggers::TriggerEvent::new(vec![
+            fineprint_dsl::ability::EventKind::Plotted,
+        ])
+        .with_player(p)
+        .with_object(Some(id), Some(id))])
     }
     pub(super) fn alternative_cost(
         &self,

@@ -138,6 +138,7 @@ pub fn slot(n: u32, min: u32, max: u32) -> TargetSlotAST {
         total: None,
         previous: None,
         stack_kind: None,
+        chooser: None,
         stack_targets: None,
         if_cost: None,
         slot: n,
@@ -168,6 +169,8 @@ pub fn modeset(min: u32, max: u32, modes: Vec<ModeAST>) -> ModeSetAST {
         max,
         once_per: None,
         conditional: None,
+        x_bound: None,
+        random: None,
         repeats_allowed: None,
         modes,
     }

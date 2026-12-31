@@ -177,7 +177,7 @@ impl CopyState for World {
                 } else {
                     vec![]
                 };
-                let (min, mut max) = self.slot_bounds(&ctx, s);
+                let (mut min, mut max) = self.slot_bounds(&ctx, s);
                 if matches!(
                     &s.x_bound,
                     Some(fineprint_dsl::ability::XBound::UpToValue(_))
@@ -185,6 +185,13 @@ impl CopyState for World {
                     // CR 707.2. The number of targets was settled with the original.
                     let chosen = entry.targets.iter().filter(|t| t.slot == s.slot).count();
                     max = max.max(u32::try_from(chosen).unwrap_or(u32::MAX));
+                } else if matches!(
+                    &s.x_bound,
+                    Some(fineprint_dsl::ability::XBound::ExactValue(_))
+                ) {
+                    let chosen = entry.targets.iter().filter(|t| t.slot == s.slot).count();
+                    max = u32::try_from(chosen).unwrap_or(u32::MAX);
+                    min = max;
                 }
                 TargetSlotSpec {
                     distinct_groups: s.distinct_groups(),
@@ -284,12 +291,30 @@ impl CopyState for World {
                     _ => None,
                 })
                 .collect();
-            if let Err(err) = self.targeted_set(controller, id, new) {
+            let players = entry
+                .targets
+                .iter()
+                .filter_map(|r| match r.target {
+                    ChoiceTarget::Player(p) if !old.iter().any(|prev| prev.target == r.target) => {
+                        Some(p)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if let Err(err) = self.targeted_all(controller, id, new, players) {
                 self.play.error = Some(err);
             }
         }
     }
 }
+/// The exceptions of a copied spell (CR 707.9). A spell has its colors from its mana cost, so those
+/// can't be changed here.
+pub(super) fn spell_exceptions(
+    except: &BTreeMap<String, serde_json::Value>,
+) -> Result<Vec<crate::layers::CopyException>, Interrupt> {
+    crate::effects::value_exceptions(except, &["colors", "addColors", "noManaCost"])
+}
+
 impl World {
     fn create_stack_copy(
         &mut self,
@@ -475,19 +500,43 @@ impl World {
         ctx: &EvalContext,
         i: &Instruction,
     ) -> Result<bool, Interrupt> {
-        let Instruction::CastFrom { objects, .. } = i else {
+        let Instruction::CastFrom {
+            objects, caster, ..
+        } = i
+        else {
             return Ok(false);
         };
-        let local = Self::moved_source(ctx, objects);
+        let mut local = Self::moved_source(ctx, objects);
         let ids = interp::select_objects(self, &local, objects)
             .map_err(broken)?
             .items;
         let (remaining, budget) = self.casting_limits(&local, i)?;
+        let Some(caster) = self.caster_of(ctx, caster.as_ref())? else {
+            return Ok(false);
+        };
+        local.controller = caster;
         if remaining == 0 {
             return Ok(false);
         }
         self.cast_candidates(&local, i, &ids, budget)
             .map(|options| !options.is_empty())
+    }
+
+    /// Who casts the spells of a CAST_FROM: the controller of the effect unless it names another
+    /// player. `None` if that player isn't there.
+    fn caster_of(
+        &self,
+        ctx: &EvalContext,
+        caster: Option<&fineprint_dsl::expr::PlayerSelectorAST>,
+    ) -> Result<Option<PlayerId>, Interrupt> {
+        Ok(match caster {
+            None => Some(ctx.controller),
+            Some(who) => interp::resolve_players(self, ctx, who)
+                .map_err(broken)?
+                .items
+                .first()
+                .copied(),
+        })
     }
 
     // CR 608.2h. A dynamic upper bound is evaluated once, even if
@@ -623,6 +672,11 @@ impl World {
         (0..=1)
             .filter_map(|face_index| {
                 let face = self.face_at(object, face_index)?;
+                if crate::actions::land_prohibition(self, &self.play.rules, p, object, face_index)
+                    .is_some()
+                {
+                    return None;
+                }
                 super::play::has_type(face, "Land").then(|| {
                     let kind = CastKind::Spell {
                         face_index,
@@ -1039,6 +1093,22 @@ impl World {
                 .map_err(broken)?
                 .items
         };
+        // CR 608.2g. From here on the casting player is meant.
+        let cast_by;
+        let ctx = if let Instruction::CastFrom {
+            caster: Some(who), ..
+        } = i
+        {
+            let Some(caster) = self.caster_of(ctx, Some(who))? else {
+                return Ok(());
+            };
+            let mut local = ctx.clone();
+            local.controller = caster;
+            cast_by = local;
+            &cast_by
+        } else {
+            ctx
+        };
         if matches!(
             i,
             Instruction::CastFrom {
@@ -1077,7 +1147,16 @@ impl World {
             .flat_map(|p| ids.iter().copied().map(move |id| (p, id)))
         {
             match i {
-                Instruction::CopySpellOrAbility { new_targets, .. } => {
+                Instruction::CopySpellOrAbility {
+                    new_targets,
+                    except,
+                    ..
+                } => {
+                    let exceptions = except
+                        .as_ref()
+                        .map(spell_exceptions)
+                        .transpose()?
+                        .unwrap_or_default();
                     let epic = self.epic_original(ctx, objects);
                     let previous = self.play.hooks.active_storm;
                     self.play.hooks.active_storm = epic.or(previous);
@@ -1095,10 +1174,18 @@ impl World {
                         },
                     );
                     self.play.hooks.active_storm = previous;
-                    if let CopyOutcome::Copied { copy, .. } = result?
-                        && epic.is_some()
-                    {
-                        self.remove_epic(copy)?;
+                    if let CopyOutcome::Copied { copy, .. } = result? {
+                        // CR 707.9. An ability has no characteristics to change.
+                        if !exceptions.is_empty()
+                            && let Some(card) = self.zones.object(copy).map(|o| o.card)
+                            && let Some(def) = Arc::make_mut(&mut self.defs).get_mut(&card)
+                        {
+                            super::tokens::except_copy(def, &exceptions)
+                                .map_err(Interrupt::Error)?;
+                        }
+                        if epic.is_some() {
+                            self.remove_epic(copy)?;
+                        }
                     }
                     self.check_action()?;
                 }
@@ -1256,6 +1343,7 @@ impl World {
                 // decision. If not cast, it lasts until the next SBA.
                 let scope = super::environment::context(call.controller, copy);
                 let cast = Instruction::CastFrom {
+                    caster: None,
                     max_spells: None,
                     max_mana_value: None,
                     offer: None,
@@ -1280,6 +1368,7 @@ impl World {
             // CR 707.12, 704.5e. Every copy exists before the first cast. One that is not cast
             // lasts until the next SBA.
             let cast = Instruction::CastFrom {
+                caster: None,
                 max_spells: None,
                 max_mana_value,
                 offer,
@@ -1346,6 +1435,7 @@ impl World {
                 total: None,
                 previous: None,
                 stack_kind: None,
+                chooser: None,
                 stack_targets: None,
                 if_cost: None,
                 slot: 0,
@@ -1355,6 +1445,36 @@ impl World {
             });
         }
         (!slots.is_empty()).then_some(slots)
+    }
+
+    /// Whether the Aura `card` could enter attached to the host that the running search fixes
+    /// (CR 303.4g). True for every other card, and without such a host.
+    pub(super) fn entry_host_allows(&self, card: ObjectId) -> bool {
+        let Some([host]) = self
+            .play
+            .hooks
+            .entering
+            .as_ref()
+            .and_then(|plan| plan.attached_to.as_deref())
+        else {
+            return true;
+        };
+        let (Some(record), Some(face)) = (self.zones.object(card), self.face(card)) else {
+            return true;
+        };
+        if !face.subtypes.iter().any(|s| s == "Aura") {
+            return true;
+        }
+        let mut ctx = EvalContext::new(record.owner);
+        ctx.source = Some(card);
+        self.enchant_candidates(&ctx, face).into_iter().any(|t| {
+            *host
+                == match t {
+                    ChoiceTarget::Object(o) => AttachTarget::Permanent(o),
+                    ChoiceTarget::Player(p) => AttachTarget::Player(p),
+                }
+        }) && self.attachment_rules_allow(card, *host)
+            && self.sba_env.aura_can_enchant(card, *host)
     }
 
     pub(super) fn enchant_candidates(
@@ -1568,14 +1688,17 @@ impl World {
                 plan.attached_to.as_deref()
             });
             let requested = match specified {
-                Some([host])
+                Some([AttachTarget::Player(p)]) if !self.has_lost(*p) => {
+                    Some(AttachTarget::Player(*p))
+                }
+                Some([AttachTarget::Permanent(host)])
                     if self.permanents.get(*host).is_some()
                         && !batch.events().iter().any(|ev| {
                             matches!(ev.event(),
                         GameEvent::ZoneChange {object,..} if object==host)
                         }) =>
                 {
-                    Some(*host)
+                    Some(AttachTarget::Permanent(*host))
                 }
                 _ => None,
             };
@@ -1613,7 +1736,7 @@ impl World {
                     };
                     // CR 701.12e. The exchange fixes the host. It cannot
                     // silently move the Aura onto a different object.
-                    requested.is_none_or(|id| host == AttachTarget::Permanent(id))
+                    requested.is_none_or(|fixed| host == fixed)
                         && fixed.get(&card).is_none_or(|requested| host == *requested)
                         && view.attachment_rules_allow(aura,host)
                         && view.sba_env.aura_can_enchant(aura,host)
@@ -1673,7 +1796,7 @@ impl World {
                     },
                 ));
             } else if let Some((card, _, Some(id), face)) = entering
-                && let Some(host) = requested
+                && let Some(AttachTarget::Permanent(host)) = requested
                 && face
                     .subtypes
                     .iter()

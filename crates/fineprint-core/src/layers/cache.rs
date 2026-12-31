@@ -243,6 +243,7 @@ impl std::fmt::Debug for LayerChange {
 pub(crate) struct CachedProvider<'a> {
     life_rule: Option<&'a dyn Fn(fineprint_base::ids::PlayerId, i64) -> bool>,
     loss_rule: Option<&'a dyn Fn(fineprint_base::ids::PlayerId, i64) -> i64>,
+    floor_rule: Option<&'a dyn Fn(fineprint_base::ids::PlayerId) -> bool>,
     cache: RefCell<LayerCache>,
     effects: &'a ContinuousEffects,
     env: &'a dyn LayerEnvironment,
@@ -254,6 +255,7 @@ impl<'a> CachedProvider<'a> {
             env,
             life_rule: None,
             loss_rule: None,
+            floor_rule: None,
             cache: RefCell::default(),
         }
     }
@@ -262,6 +264,13 @@ impl<'a> CachedProvider<'a> {
         rule: &'a dyn Fn(fineprint_base::ids::PlayerId, i64) -> bool,
     ) -> Self {
         self.life_rule = Some(rule);
+        self
+    }
+    pub(crate) fn with_floor_rule(
+        mut self,
+        rule: &'a dyn Fn(fineprint_base::ids::PlayerId) -> bool,
+    ) -> Self {
+        self.floor_rule = Some(rule);
         self
     }
     pub(crate) fn with_loss_rule(
@@ -284,6 +293,9 @@ impl CharacteristicsProvider for CachedProvider<'_> {
     }
     fn loss_from_damage(&self, p: fineprint_base::ids::PlayerId, amount: i64) -> i64 {
         self.loss_rule.map_or(amount, |f| f(p, amount))
+    }
+    fn damage_leaves_one(&self, p: fineprint_base::ids::PlayerId) -> bool {
+        self.floor_rule.is_some_and(|f| f(p))
     }
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
         Some(self.evaluated(id)?.characteristics)

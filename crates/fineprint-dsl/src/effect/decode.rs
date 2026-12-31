@@ -289,13 +289,15 @@ fn take_unless(o: &mut Obj<'_>) -> JResult<Instruction> {
         .map(|items| instr_list(items, "ifPaid"))
         .transpose()?;
     let body = crate::ability::vec_of(o.req("body")?, "body", if_paid.is_none())?;
+    let mana_cost_of = opt(o, "manaCostOf")?;
     Ok(Instruction::Unless {
         mandatory: opt_bool(o, "mandatory")?,
         unpaid_bind: opt_string(o, "unpaidBind")?,
         first_payer: opt_string(o, "firstPayer")?,
         cost_x: opt(o, "costX")?,
         payer: req(o, "payer")?,
-        cost: costs(o, "cost")?,
+        cost: crate::ability::vec_of(o.req("cost")?, "cost", mana_cost_of.is_none())?,
+        mana_cost_of,
         body,
         if_paid,
     })
@@ -309,6 +311,21 @@ fn take_choose_mode(o: &mut Obj<'_>) -> JResult<Instruction> {
         max: u32_of(o.req("max")?, "max")?,
         modes: non_empty_vec(o.req("modes")?, "modes")?,
     })
+}
+
+/// The member `entryCounters` of an entry: the number of counters by kind.
+fn entry_counters(
+    o: &mut Obj<'_>,
+) -> JResult<Option<BTreeMap<String, crate::expr::ValueExpressionAST>>> {
+    o.opt("entryCounters")?
+        .map(|v| {
+            v.as_object()
+                .ok_or_else(|| "entryCounters must be an object".to_owned())?
+                .iter()
+                .map(|(k, v)| Ok((k.clone(), crate::expr::ValueExpressionAST::from_json(v)?)))
+                .collect()
+        })
+        .transpose()
 }
 
 /// Decodes the members of an op outside the set that [`nested_decoder`] handles.
@@ -332,19 +349,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "MOVE" => I::Move {
             attached_to: opt(o, "attachedTo")?,
-            entry_counters: o
-                .opt("entryCounters")?
-                .map(|v| {
-                    let map = v
-                        .as_object()
-                        .ok_or_else(|| "entryCounters must be an object".to_owned())?;
-                    map.iter()
-                        .map(|(k, v)| {
-                            Ok((k.clone(), crate::expr::ValueExpressionAST::from_json(v)?))
-                        })
-                        .collect::<JResult<BTreeMap<_, _>>>()
-                })
-                .transpose()?,
+            entry_counters: entry_counters(o)?,
             attacking: opt_bool(o, "attacking")?,
             objects: req(o, "objects")?,
             to_zone: req(o, "toZone")?,
@@ -356,9 +361,18 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             choice: opt(o, "choice")?,
         },
         "SEARCH_LIBRARY" => I::SearchLibrary {
+            attached_to: opt(o, "attachedTo")?,
+            entry_counters: entry_counters(o)?,
+            face_down: opt_bool(o, "faceDown")?,
+            link_id: opt_string(o, "linkId")?,
             different_names: opt_bool(o, "differentNames")?,
             remainder_zone: opt(o, "remainderZone")?,
             split_chooser: opt(o, "splitChooser")?,
+            split_count: o
+                .opt("splitCount")?
+                .map(|n| u32_of(n, "splitCount"))
+                .transpose()?,
+            remainder_tapped: opt_bool(o, "remainderTapped")?,
             shuffle_first: opt_bool(o, "shuffleFirst")?,
             include_graveyard: opt_bool(o, "includeGraveyard")?,
             include_hand: opt_bool(o, "includeHand")?,
@@ -395,6 +409,9 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             face_down: opt_bool(o, "faceDown")?,
         },
         "PLAY_PERMISSION_GRANT" => I::PlayPermissionGrant {
+            limit: o.opt("limit")?.map(max_iter).transpose()?,
+            until_next_grant: opt_bool(o, "untilNextGrant")?,
+            enters_tapped: opt_bool(o, "entersTapped")?,
             objects: req(o, "objects")?,
             duration: req(o, "duration")?,
             who: req(o, "who")?,
@@ -408,6 +425,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             amount: req(o, "amount")?,
             unpreventable: opt_bool(o, "unpreventable")?,
             divided: opt_bool(o, "divided")?,
+            excess_to: opt(o, "excessTo")?,
             choice: opt(o, "choice")?,
         },
         "FIGHT" => I::Fight {
@@ -474,9 +492,13 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "REGENERATE" => I::Regenerate {
             objects: req(o, "objects")?,
+            then: match o.opt("then")? {
+                Some(v) => Some(instr_list(v, "then")?),
+                None => None,
+            },
         },
         "COUNTER_SPELL" => I::CounterSpell {
-            abilities: opt_bool(o, "abilities")?,
+            abilities: opt(o, "abilities")?,
             destination: opt(o, "destination")?,
             generic_unless: opt(o, "genericUnless")?,
             objects: req(o, "objects")?,
@@ -490,7 +512,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
                 .transpose()?,
             divided: opt_bool(o, "divided")?,
             objects: req(o, "objects")?,
-            kind: string(o, "kind")?,
+            kind: crate::expr::counter_kind(o.req("kind")?)?,
             count: req(o, "count")?,
         },
         "REMOVE_COUNTERS" => I::RemoveCounters {
@@ -504,11 +526,27 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             count: opt(o, "count")?,
             up_to: opt_bool(o, "upTo")?,
         },
-        "COPY_COUNTERS" => I::CopyCounters {
-            from: opt(o, "from")?,
-            objects: req(o, "objects")?,
-            kind: opt_string(o, "kind")?,
-        },
+        "COPY_COUNTERS" => {
+            let each = o
+                .opt("each")?
+                .map(|n| match u32_of(n, "each")? {
+                    0 => Err("each must be at least 1".to_owned()),
+                    n => Ok(n),
+                })
+                .transpose()?;
+            let from = opt(o, "from")?;
+            let or_remove = opt_bool(o, "orRemove")?;
+            if or_remove.is_some_and(|flag| !flag || each.is_none() || from.is_some()) {
+                return Err("orRemove is true or absent, and needs each without from".to_owned());
+            }
+            I::CopyCounters {
+                each,
+                or_remove: or_remove.is_some(),
+                from,
+                objects: req(o, "objects")?,
+                kind: opt_string(o, "kind")?,
+            }
+        }
         "MOVE_COUNTERS" => I::MoveCounters {
             from: req(o, "from")?,
             to: req(o, "to")?,
@@ -548,12 +586,14 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             objects: req(o, "objects")?,
             new_targets: opt_bool(o, "newTargets")?,
             copier: opt(o, "copier")?,
+            except: opt_opaque(o, "except")?,
         },
         "CHANGE_TARGETS" => I::ChangeTargets {
             objects: req(o, "objects")?,
             choice: opt(o, "choice")?,
         },
         "CAST_FROM" => I::CastFrom {
+            caster: opt(o, "caster")?,
             lands: opt_bool(o, "lands")?,
             max_spells: opt(o, "maxSpells")?,
             max_mana_value: opt(o, "maxManaValue")?,
@@ -660,6 +700,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "VOTE" => I::Vote {
             controller_first: opt_bool(o, "controllerFirst")?,
             voters: req(o, "voters")?,
+            voter_bind: opt_string(o, "voterBind")?,
             choice: req(o, "choice")?,
             store: string(o, "store")?,
         },

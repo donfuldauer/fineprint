@@ -324,6 +324,10 @@ fn check_land(ctx: &Ctx<'_>, played: i64, c: &LandCandidate) -> Legality {
             .query(ctx.player, ACTION_PLAY_LAND, RuleKind::PlayPermission)
     {
         reasons.push(Reason::Prohibited { by });
+    } else if let Some(by) =
+        land_prohibition(ctx.host, ctx.rules, ctx.player, c.object, c.face_index)
+    {
+        reasons.push(Reason::Prohibited { by });
     }
     // CR 305.1: a land card from the hand; any other zone needs a permission.
     if c.zone == Zone::Hand {
@@ -374,6 +378,24 @@ fn check_land(ctx: &Ctx<'_>, played: i64, c: &LandCandidate) -> Legality {
         );
     }
     finish(reasons, basis)
+}
+
+/// CR 101.2. The first `PLAY_LAND` prohibition with `objects` that describes this land.
+pub(crate) fn land_prohibition(
+    host: &(impl ActionHost + ?Sized),
+    rules: &RuleSet,
+    player: PlayerId,
+    object: ObjectId,
+    face_index: u32,
+) -> Option<EffectId> {
+    rules
+        .applying(RuleKind::Prohibition, player)
+        .find(|e| {
+            e.action() == Some(ACTION_PLAY_LAND)
+                && e.modification.params.contains_key("objects")
+                && host.permission_covers(e, player, object, face_index, None)
+        })
+        .map(|e| e.id)
 }
 
 /// The number of additional land plays of an `ADDITIONAL_LAND_PLAY` entry (CR 305.2): `"count"`

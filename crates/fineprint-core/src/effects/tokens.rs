@@ -28,7 +28,9 @@ use super::{
 use crate::choice::definition_errors;
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
 use crate::events::{CounterTarget, GameEvent, Outcome};
-use crate::interp::{EvalContext, ObjectView, Referent, select_objects};
+use crate::interp::{
+    EvalContext, Ignored, ObjectView, Referent, resolve_reference, select_objects,
+};
 use crate::layers::CopyException;
 use crate::zones::ZoneId;
 
@@ -166,6 +168,19 @@ pub trait TokenHost: EffectHost {
         _player: Option<PlayerId>,
     ) -> Result<(), Interrupt> {
         Err(unsupported("tokens that enter attacking"))
+    }
+    /// The listed tokens enter blocking `attacker` (CR 509.4). They were never declared as blockers,
+    /// so nothing triggers on their block, but the attacker becomes blocked (CR 509.3c). A token
+    /// that can't be blocking it stays on the battlefield without blocking (CR 506.3c, 509.4b).
+    ///
+    /// # Errors
+    /// A host failure; hosts without combat refuse.
+    fn enter_blocking(
+        &mut self,
+        _tokens: &[ObjectId],
+        _attacker: ObjectId,
+    ) -> Result<(), Interrupt> {
+        Err(unsupported("tokens that enter blocking"))
     }
     /// The listed tokens attack the player that `player`, a reference, names now, this turn if
     /// able (CR 508.1d).
@@ -356,6 +371,9 @@ struct Extras {
     except_defender: bool,
     /// The tokens enter attacking (CR 508.4).
     attacking: Option<Attack>,
+    /// The attacker that the tokens enter blocking (CR 509.4), as written and as found.
+    blocking: Option<ReferenceAST>,
+    blocked: Option<ObjectId>,
     /// The tokens attack the player this reference names this turn if able (CR 508.1d).
     must_attack: Option<Value>,
     /// How the tokens enter.
@@ -572,8 +590,50 @@ pub(crate) fn inline_spec(map: &BTreeMap<String, Value>) -> Result<TokenSpec, In
     })
 }
 
+/// The `attachedTo` value: a reference to the one object the token enters attached to.
+fn attached_to_of(what: &str, key: &str, v: &Value) -> Result<ReferenceAST, Interrupt> {
+    let reference =
+        serde_json::from_value(v.clone()).map_err(|_| bad(what, key, "one object reference"))?;
+    if !matches!(
+        reference,
+        ReferenceAST::SelfRef
+            | ReferenceAST::SourceLki
+            | ReferenceAST::Equipped
+            | ReferenceAST::Enchanted
+            | ReferenceAST::AttachedTo
+            | ReferenceAST::Target { .. }
+            | ReferenceAST::Chosen { .. }
+            | ReferenceAST::Linked { .. }
+            | ReferenceAST::Bound { .. }
+            | ReferenceAST::Remembered { .. }
+    ) {
+        return Err(bad(what, key, "one object reference"));
+    }
+    Ok(reference)
+}
+
+/// The permanent on the battlefield that `reference` names, for a token to enter attached to.
+fn attachment_of<H: TokenHost>(
+    host: &H,
+    ctx: &EvalContext,
+    reference: ReferenceAST,
+) -> Result<Option<ObjectId>, Interrupt> {
+    let candidates = objects_of(host, ctx, &ObjectSelectorAST::Ref(reference))?;
+    match candidates.as_slice() {
+        [id] if host
+            .zones()
+            .object(*id)
+            .is_some_and(|o| o.zone == ZoneId::Battlefield) =>
+        {
+            Ok(Some(*id))
+        }
+        [] | [_] => Ok(None),
+        _ => Err(unsupported("attachedTo requires one permanent")),
+    }
+}
+
 /// The `CREATE_TOKEN.modifiers` map: `rememberAs`, `tapped` (bool), `attacking` (bool or
-/// variable) and `counters` (kind to integer).
+/// variable), `blocking` (a reference to the attacker) and `counters` (kind to integer).
 fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interrupt> {
     const WHAT: &str = "CREATE_TOKEN modifiers";
     let mut extras = Extras::default();
@@ -588,32 +648,17 @@ fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interru
                     _ => return Err(bad(WHAT, key, "REQUIRED or OPTIONAL")),
                 });
             }
-            "attachedTo" => {
-                let reference = serde_json::from_value(v.clone())
-                    .map_err(|_| bad(WHAT, key, "one object reference"))?;
-                if !matches!(
-                    reference,
-                    ReferenceAST::SelfRef
-                        | ReferenceAST::SourceLki
-                        | ReferenceAST::Equipped
-                        | ReferenceAST::Enchanted
-                        | ReferenceAST::AttachedTo
-                        | ReferenceAST::Target { .. }
-                        | ReferenceAST::Chosen { .. }
-                        | ReferenceAST::Linked { .. }
-                        | ReferenceAST::Bound { .. }
-                        | ReferenceAST::Remembered { .. }
-                ) {
-                    return Err(bad(WHAT, key, "one object reference"));
-                }
-                extras.attached_to = Some(reference);
-            }
+            "attachedTo" => extras.attached_to = Some(attached_to_of(WHAT, key, v)?),
             "rememberAs" => extras.remember = Some(memory_key(WHAT, key, v)?),
             "tapped" => extras.entry.tapped = bool_of(WHAT, key, v)?,
             "attacking" => extras.attacking = attack_of(WHAT, key, v)?,
+            "blocking" => extras.blocking = Some(attached_to_of(WHAT, key, v)?),
             "counters" => extras.entry.counters = counters_of(WHAT, key, v)?,
             other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
         }
+    }
+    if extras.attacking.is_some() && extras.blocking.is_some() {
+        return Err(bad(WHAT, "blocking", "absent with attacking"));
     }
     if extras.attach_source.is_some() && extras.attached_to.is_some() {
         return Err(bad(WHAT, "attachSource", "absent with attachedTo"));
@@ -640,13 +685,48 @@ pub(crate) fn copy_exceptions(
     exceptions_of(Some(map)).map(|(exceptions, _)| exceptions)
 }
 
+/// The copy exceptions of `map` for a copy that is no token this instruction creates: only the keys
+/// that change copiable values. `refused` names keys that this kind of copy can't carry out.
+pub(crate) fn value_exceptions(
+    map: &BTreeMap<String, Value>,
+    refused: &[&str],
+) -> Result<Vec<CopyException>, Interrupt> {
+    const VALUES: [&str; 14] = [
+        "names",
+        "colors",
+        "addColors",
+        "supertypes",
+        "addSupertypes",
+        "removeSupertypes",
+        "cardTypes",
+        "addCardTypes",
+        "subtypes",
+        "addSubtypes",
+        "power",
+        "toughness",
+        "noManaCost",
+        "compiledAbilities",
+    ];
+    if let Some(key) = map
+        .keys()
+        .find(|key| !VALUES.contains(&key.as_str()) || refused.contains(&key.as_str()))
+    {
+        return Err(unsupported(&format!("copy exception `{key}`")));
+    }
+    let exceptions = copy_exceptions(map)?;
+    if exceptions.is_empty() {
+        return Err(broken("`except` changes nothing"));
+    }
+    Ok(exceptions)
+}
+
 /// A set of strings.
 fn set_of(items: Vec<String>) -> BTreeSet<String> {
     items.into_iter().collect()
 }
 
 /// The `CREATE_COPY_TOKEN.except` map (CR 707.9): copy exceptions plus the additional
-/// effects `tapped`, `attacking` and `counters` (CR 707.9e), `rememberAs` with
+/// effects `attachedTo`, `tapped`, `attacking`, `blocking` and `counters` (CR 707.9e), `rememberAs` with
 /// `rememberAppend`, `attacksThisTurnIfAble` and `exceptDefendingPlayer`.
 fn exceptions_of(
     map: Option<&BTreeMap<String, Value>>,
@@ -667,6 +747,18 @@ fn exceptions_of(
                     bits |= color_bit(&w).bits();
                 }
                 CopyException::SetColors(ColorBitmask::new(bits).unwrap_or(ColorBitmask::NONE))
+            }
+            // "In addition to its other colors."
+            "addColors" => {
+                let words = colors_of(WHAT, key, v)?;
+                if words.is_empty() {
+                    return Err(bad(WHAT, key, "a non-empty array of colors"));
+                }
+                let mut bits: u8 = 0;
+                for w in words {
+                    bits |= color_bit(&w).bits();
+                }
+                CopyException::AddColors(ColorBitmask::new(bits).unwrap_or(ColorBitmask::NONE))
             }
             "supertypes" => CopyException::SetSupertypes(set_of(strings_of(WHAT, key, v)?)),
             "cardTypes" => CopyException::SetCardTypes(set_of(strings_of(WHAT, key, v)?)),
@@ -726,6 +818,10 @@ fn exceptions_of(
                 extras.include_controller = bool_of(WHAT, key, v)?;
                 continue;
             }
+            "attachedTo" => {
+                extras.attached_to = Some(attached_to_of(WHAT, key, v)?);
+                continue;
+            }
             "attacksThisTurnIfAble" => {
                 extras.must_attack = Some(v.clone());
                 continue;
@@ -736,6 +832,10 @@ fn exceptions_of(
             }
             "attacking" => {
                 extras.attacking = attack_of(WHAT, key, v)?;
+                continue;
+            }
+            "blocking" => {
+                extras.blocking = Some(attached_to_of(WHAT, key, v)?);
                 continue;
             }
             "rememberAppend" => {
@@ -753,6 +853,9 @@ fn exceptions_of(
             other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
         };
         out.push(e);
+    }
+    if extras.attacking.is_some() && extras.blocking.is_some() {
+        return Err(bad(WHAT, "blocking", "absent with attacking"));
     }
     if extras.include_controller && extras.creator.is_none() {
         return Err(bad(WHAT, "includeController", "used with creator"));
@@ -916,6 +1019,9 @@ fn create_cards<H: TokenHost>(
         };
         host.enter_attacking(choices, &present, player)?;
     }
+    if let Some(attacker) = extras.blocked {
+        host.enter_blocking(&present, attacker)?;
+    }
     for o in &present {
         if host.zones().object(*o).is_none() {
             continue;
@@ -999,18 +1105,13 @@ fn create_token<H: TokenHost>(
         if !spec.front.subtypes.iter().any(|s| s == "Aura") {
             return Err(unsupported("attachedTo requires an Aura token"));
         }
-        let candidates = objects_of(host, ctx, &ObjectSelectorAST::Ref(reference))?;
-        match candidates.as_slice() {
-            [id] if host
-                .zones()
-                .object(*id)
-                .is_some_and(|o| o.zone == ZoneId::Battlefield) =>
-            {
-                extras.attachment = Some(*id)
-            }
-            [] | [_] => n = 0,
-            _ => return Err(unsupported("attachedTo requires one permanent")),
+        extras.attachment = attachment_of(host, ctx, reference)?;
+        if extras.attachment.is_none() {
+            n = 0;
         }
+    }
+    if let Some(reference) = extras.blocking.take() {
+        extras.blocked = attachment_of(host, ctx, reference)?;
     }
     // CR 111.2: the creator owns the token; it enters under the named player's control.
     let under = if extras.created_by_controller {
@@ -1152,11 +1253,24 @@ fn create_copy<H: TokenHost>(
     if n == 0 {
         return Ok(());
     }
-    let mut sources = select_objects(env(host), ctx, of)
-        .map_err(interp_err)?
-        .items;
+    let mut sources = copy_originals(host, ctx, of)?;
     sources.sort_unstable();
     sources.dedup();
+    if let Some(reference) = extras.blocking.take() {
+        extras.blocked = attachment_of(host, ctx, reference)?;
+    }
+    if let Some(reference) = extras.attached_to.take() {
+        extras.attachment = attachment_of(host, ctx, reference)?;
+        // Without the permanent to enchant no copy of an Aura is created. A copy of an Equipment
+        // is, attached to nothing.
+        if extras.attachment.is_none() {
+            sources.retain(|&id| {
+                host.object(id)
+                    .or_else(|| host.lki(id))
+                    .is_some_and(|view| !view.characteristics.subtypes.contains("Aura"))
+            });
+        }
+    }
     let mut made = create_copies(host, choices, ctx, &sources, n, &exceptions, &extras)?;
     if let Some(player) = &extras.must_attack
         && !made.is_empty()
@@ -1175,6 +1289,30 @@ fn create_copy<H: TokenHost>(
             .map_err(Interrupt::Error)?;
     }
     Ok(())
+}
+
+/// CR 608.2h, 707.2. The objects of `of` that can be copied: those that are still there, and the ones
+/// that a trigger or an earlier step named and that left since, as they last existed. A target that
+/// left is an illegal target, so it isn't among them (CR 608.2b).
+pub(crate) fn copy_originals<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    of: &ObjectSelectorAST,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let mut found = select_objects(env(host), ctx, of)
+        .map_err(interp_err)?
+        .items;
+    if let ObjectSelectorAST::Ref(
+        r @ (ReferenceAST::Bound { .. } | ReferenceAST::Remembered { .. }),
+    ) = of
+    {
+        let named = resolve_reference(env(host), ctx, r).map_err(interp_err)?;
+        found.extend(named.ignored.into_iter().filter_map(|i| match i {
+            Ignored::Gone(Referent::Object(id)) if host.lki(id).is_some() => Some(id),
+            _ => None,
+        }));
+    }
+    Ok(found)
 }
 
 /// The battlefield objects controlled by `controller` (after layer 2, CR 613.1b) whose evaluated

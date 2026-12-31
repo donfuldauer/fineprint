@@ -296,6 +296,7 @@ impl World {
             previewed,
             activating,
             paying_on_resolution,
+            paying_x,
             paying_kicker,
             protected_spells,
             announced_sacrifices,
@@ -312,7 +313,9 @@ impl World {
             track_previous_casts,
             cleanup_spells,
             stack_grave_exile,
+            stack_enters_tapped,
             attack_history,
+            block_pairs,
             combat_declarations,
             combat_power,
             attacking_players,
@@ -349,6 +352,7 @@ impl World {
             used_turn,
             loyalty_again,
             used_game,
+            kind_uses,
             loyalty,
             attacked,
             awaken,
@@ -360,6 +364,7 @@ impl World {
             proposals,
             slots,
             target_controllers,
+            target_choosers,
             cost_layers,
             delayed_costs,
             knowledge,
@@ -385,10 +390,16 @@ impl World {
         if !target_controllers.is_empty() {
             put("targetControllers", target_controllers);
         }
+        if !target_choosers.is_empty() {
+            put("targetChoosers", target_choosers);
+        }
         put(
             "uses",
             &(used_turn, used_game, loyalty, state_triggers, state_keys),
         );
+        if !kind_uses.is_empty() {
+            put("kindUses", kind_uses);
+        }
         if !loyalty_again.is_empty() {
             put("loyaltyAgain", loyalty_again);
         }
@@ -426,7 +437,7 @@ impl World {
                     (entered, sacrificed),
                     (
                         attacked,
-                        (cleanup_spells, stack_grave_exile),
+                        (cleanup_spells, stack_grave_exile, stack_enters_tapped),
                         attack_history,
                         combat_declarations,
                         combat_power,
@@ -460,9 +471,17 @@ impl World {
             &(
                 (own_symbols, cost_actions, activating, nested_cost, spending),
                 (items_ahead, previewed),
-                (paying_on_resolution, announced_sacrifices, delayed_costs),
+                (
+                    paying_on_resolution,
+                    paying_x,
+                    announced_sacrifices,
+                    delayed_costs,
+                ),
             ),
         );
+        if !block_pairs.is_empty() {
+            put("block_pairs", block_pairs);
+        }
         if nested_x_limit.is_some() {
             put("nested_x_limit", nested_x_limit);
         }

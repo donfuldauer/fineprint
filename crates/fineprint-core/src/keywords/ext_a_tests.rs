@@ -334,7 +334,12 @@ fn want(id: &str) -> Want {
             "Suspend",
             "702.62",
             &["702.62a", "702.62b", "702.62c", "702.62d"],
-            &[NREQ, C, ("counterCountFromX", ParamKind::Flag, false)],
+            &[
+                NREQ,
+                C,
+                ("counterCountFromX", ParamKind::Flag, false),
+                ("countersOnly", ParamKind::Flag, false),
+            ],
             IND,
             &["STATIC", "TRIGGERED"],
         ),

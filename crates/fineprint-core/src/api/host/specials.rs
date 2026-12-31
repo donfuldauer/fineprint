@@ -302,6 +302,9 @@ impl World {
                 purpose.tags.insert("special:creature-up".into());
             }
         }
+        if kind == "FORETELL" {
+            purpose.tags.insert("special:foretell".into());
+        }
         self.spending_permissions(p, &mut purpose);
         purpose
     }

@@ -64,11 +64,68 @@ impl Instruction {
                 Ok(())
             }
             I::SearchLibrary {
+                link_id: Some(link),
+                to_zone,
+                ..
+            } if *to_zone != crate::expr::Zone::Exile || link.trim().is_empty() => {
+                Err("linkId needs a name and the destination EXILE".into())
+            }
+            I::SearchLibrary {
+                attached_to,
+                entry_counters,
+                to_zone,
+                remainder_zone,
+                ..
+            } if (attached_to.is_some() || entry_counters.is_some())
+                && (*to_zone != crate::expr::Zone::Battlefield
+                    || remainder_zone.is_some()
+                    || entry_counters.as_ref().is_some_and(|m| {
+                        m.is_empty() || m.keys().any(|k| k.trim().is_empty())
+                    })) =>
+            {
+                Err(
+                    "attachedTo and entryCounters of a search require BATTLEFIELD, no \
+                     remainderZone, and nonempty counter kinds"
+                        .into(),
+                )
+            }
+            I::SearchLibrary {
+                face_down: Some(face_down),
+                to_zone,
+                remainder_zone,
+                reveal,
+                ..
+            } if !face_down
+                || *to_zone != crate::expr::Zone::Exile
+                || remainder_zone.is_some()
+                || *reveal == Some(true) =>
+            {
+                Err(
+                    "faceDown of a search is true and requires EXILE, no remainderZone and no \
+                     reveal"
+                        .into(),
+                )
+            }
+            I::SearchLibrary {
                 under_control_of: Some(_),
                 to_zone,
                 ..
             } if *to_zone != crate::expr::Zone::Battlefield => {
                 Err("a search controller requires a battlefield destination".into())
+            }
+            I::SearchLibrary {
+                split_count: Some(n),
+                remainder_zone,
+                ..
+            } if *n < 2 || remainder_zone.is_none() => {
+                Err("splitCount is at least 2 and requires a remainderZone".into())
+            }
+            I::SearchLibrary {
+                remainder_tapped: Some(tapped),
+                remainder_zone,
+                ..
+            } if !tapped || *remainder_zone != Some(crate::expr::Zone::Battlefield) => {
+                Err("remainderTapped is true and requires the remainderZone BATTLEFIELD".into())
             }
             I::SearchLibrary {
                 split_chooser: Some(_),
@@ -90,6 +147,7 @@ impl Instruction {
                     crate::expr::Zone::Hand
                         | crate::expr::Zone::Graveyard
                         | crate::expr::Zone::Exile
+                        | crate::expr::Zone::Battlefield
                 )
                 || !matches!(
                     to_zone,
@@ -148,6 +206,14 @@ impl Instruction {
                 Err("AMASS subtype must be a creature subtype".into())
             }
             I::PlayPermissionGrant {
+                until_next_grant: Some(false),
+                ..
+            }
+            | I::PlayPermissionGrant {
+                enters_tapped: Some(false),
+                ..
+            } => Err("untilNextGrant and entersTapped are true or absent".into()),
+            I::PlayPermissionGrant {
                 also_as: Some(s), ..
             } => check_free_str(s, "alsoAs"),
             I::CounterSpell {
@@ -156,10 +222,24 @@ impl Instruction {
                 ..
             } => Err("choose only one counter payment".into()),
             I::CounterSpell {
-                abilities: Some(true),
+                abilities: Some(super::CounterAbilities::Also(true) | super::CounterAbilities::Only),
                 destination: Some(_),
                 ..
             } => Err("an ability has no alternate destination".into()),
+            I::CounterSpell {
+                abilities: Some(super::CounterAbilities::Also(true) | super::CounterAbilities::Only),
+                objects: crate::expr::ObjectSelectorAST::Filter(f),
+                ..
+            } if f.zones.as_deref() != Some(&[crate::expr::Zone::Stack])
+                || f.count.is_some()
+                || f.ordering.is_some()
+                || !f.predicate.as_deref().is_none_or(fits_abilities) =>
+            {
+                Err(
+                    "abilities are filtered by their controller and SELF alone, on the STACK"
+                        .into(),
+                )
+            }
             I::CounterSpell {
                 unless: Some(c), ..
             } => crate::ability::CostAST::ordinary(c, "unless"),
@@ -168,6 +248,12 @@ impl Instruction {
                 divided: Some(true),
                 ..
             } => Err("cannot divide a capped placement".into()),
+            I::CopyCounters {
+                or_remove: true,
+                each,
+                from,
+                ..
+            } if each.is_none() || from.is_some() => Err("orRemove needs each without from".into()),
             I::RemoveSelectedCounters {
                 kind: Some(kind), ..
             }
@@ -204,6 +290,9 @@ impl Instruction {
                 Ok(())
             }
             I::CreateCopyToken {
+                except: Some(e), ..
+            }
+            | I::CopySpellOrAbility {
                 except: Some(e), ..
             } => check_opaque_map(e, true, "except"),
             I::CastFrom {
@@ -259,6 +348,9 @@ impl Instruction {
                 }
                 Ok(())
             }
+            I::Regenerate {
+                then: Some(then), ..
+            } => check_non_empty(then, "then"),
             I::ReflexiveTrigger {
                 if_action_taken,
                 payment,
@@ -350,6 +442,17 @@ impl Instruction {
                             "CHOOSE_FROM needs one public word from the rules vocabulary".into(),
                         );
                     }
+                } else if choice.kind == ChoiceKind::CounterKind {
+                    let mut expected =
+                        crate::choice::ChoiceSpec::new(choice.chooser.clone(), choice.kind);
+                    expected.candidates.clone_from(&choice.candidates);
+                    if *choice != expected
+                        || !matches!(choice.candidates, Some(ChoiceCandidates::Selector(_)))
+                    {
+                        return Err(
+                            "CHOOSE_FROM needs one public COUNTER_KIND from a SELECTOR".into()
+                        );
+                    }
                 } else if choice.kind == ChoiceKind::Number {
                     if choice.candidates.is_some()
                         || choice.hidden == Some(true)
@@ -406,6 +509,11 @@ impl Instruction {
                 Ok(())
             }
             I::LibraryUntil { body, .. } => check_non_empty(body, "body"),
+            I::DealDamage {
+                divided: Some(true),
+                excess_to: Some(_),
+                ..
+            } => Err("excessTo needs damage that is not divided".into()),
             I::DealDamageGroup { body } => {
                 let forced = matches!(
                     body.first(),
@@ -431,6 +539,7 @@ impl Instruction {
                             part,
                             I::DealDamage {
                                 divided: None | Some(false),
+                                excess_to: None,
                                 choice: None,
                                 ..
                             }
@@ -516,6 +625,7 @@ impl Instruction {
                 unpaid_bind,
                 first_payer,
                 cost_x,
+                mana_cost_of,
                 payer,
             } => {
                 use crate::ability::CostAST as C;
@@ -545,11 +655,18 @@ impl Instruction {
                             C::PayLife {
                                 amount: crate::expr::ValueExpressionAST::X,
                             },
+                        ]
+                        | [
+                            C::PayEnergy {
+                                amount: crate::expr::ValueExpressionAST::X,
+                            },
                         ] => true,
                         _ => false,
                     };
                     if !variable || unpaid_bind.is_some() || *mandatory == Some(true) {
-                        return Err("costX requires a single optional X mana or life cost".into());
+                        return Err(
+                            "costX requires a single optional X mana, life or energy cost".into(),
+                        );
                     }
                 }
                 if let Some(var) = unpaid_bind {
@@ -571,7 +688,21 @@ impl Instruction {
                     }
                 }
                 use crate::expr::ValueExpressionAST::Literal;
-                C::ordinary(cost, "cost")?;
+                if mana_cost_of.is_some() {
+                    if !cost.is_empty()
+                        || first_payer.is_some()
+                        || unpaid_bind.is_some()
+                        || cost_x.is_some()
+                        || *mandatory == Some(true)
+                    {
+                        return Err(
+                            "manaCostOf is the whole of one optional cost of one payer".into()
+                        );
+                    }
+                } else if !matches!(cost.as_slice(), [C::PayOneOf { .. }]) {
+                    // CR 118.12a. The payer can choose which of several costs to pay.
+                    C::ordinary(cost, "cost")?;
+                }
                 // CR 118.12. A mandatory instruction that can be done
                 // partially cannot be modeled by a transactional payment.
                 use crate::mana::ManaSymbol;
@@ -594,6 +725,7 @@ impl Instruction {
                                 count: Some(Literal(1)),
                                 ..
                             }
+                            | C::CollectEvidence { .. }
                             | C::RemoveCounters {
                                 amount: Literal(1),
                                 ..
@@ -628,7 +760,14 @@ impl Instruction {
                 }
                 Ok(())
             }
-            I::Vote { store, .. } => check_free_str(store, "store"),
+            I::Vote {
+                store, voter_bind, ..
+            } => {
+                if let Some(bind) = voter_bind {
+                    check_bound_var(bind)?;
+                }
+                check_free_str(store, "store")
+            }
             I::Remember { key, .. } => check_free_str(key, "key"),
             I::NativeEffect(n) => n.check(),
             _ => Ok(()),
@@ -833,7 +972,9 @@ impl Instruction {
                 unpaid_bind,
                 first_payer,
                 cost_x,
+                mana_cost_of,
             } => {
+                put_opt(m, "manaCostOf", mana_cost_of.as_ref())?;
                 put_opt(m, "firstPayer", first_payer.as_ref())?;
                 put_opt(m, "costX", cost_x.as_ref())?;
                 put_opt(m, "unpaidBind", unpaid_bind.as_ref())?;
@@ -903,9 +1044,15 @@ impl Instruction {
                 put_opt(m, "choice", choice.as_ref())
             }
             I::SearchLibrary {
+                attached_to,
+                entry_counters,
+                face_down,
+                link_id,
                 different_names,
                 remainder_zone,
                 split_chooser,
+                split_count,
+                remainder_tapped,
                 shuffle_first,
                 include_graveyard,
                 include_hand,
@@ -919,9 +1066,15 @@ impl Instruction {
                 position,
                 choice,
             } => {
+                put_opt(m, "attachedTo", attached_to.as_ref())?;
+                put_opt(m, "entryCounters", entry_counters.as_ref())?;
+                put_opt(m, "faceDown", face_down.as_ref())?;
+                put_opt(m, "linkId", link_id.as_ref())?;
                 put_opt(m, "differentNames", different_names.as_ref())?;
                 put_opt(m, "remainderZone", remainder_zone.as_ref())?;
                 put_opt(m, "splitChooser", split_chooser.as_ref())?;
+                put_opt(m, "splitCount", split_count.as_ref())?;
+                put_opt(m, "remainderTapped", remainder_tapped.as_ref())?;
                 put_opt(m, "shuffleFirst", shuffle_first.as_ref())?;
                 put_opt(m, "includeGraveyard", include_graveyard.as_ref())?;
                 put_opt(m, "includeHand", include_hand.as_ref())?;
@@ -973,11 +1126,17 @@ impl Instruction {
                 who,
                 also_as,
                 exile_on_graveyard,
+                limit,
+                until_next_grant,
+                enters_tapped,
             } => {
                 m.serialize_entry("objects", objects)?;
                 m.serialize_entry("duration", duration)?;
                 m.serialize_entry("who", who)?;
                 put_opt(m, "exileOnGraveyard", exile_on_graveyard.as_ref())?;
+                put_opt(m, "limit", limit.as_ref())?;
+                put_opt(m, "untilNextGrant", until_next_grant.as_ref())?;
+                put_opt(m, "entersTapped", enters_tapped.as_ref())?;
                 put_opt(m, "alsoAs", also_as.as_ref())
             }
             I::DealDamage {
@@ -986,6 +1145,7 @@ impl Instruction {
                 amount,
                 unpreventable,
                 divided,
+                excess_to,
                 choice,
             } => {
                 m.serialize_entry("source", source)?;
@@ -993,6 +1153,7 @@ impl Instruction {
                 m.serialize_entry("amount", amount)?;
                 put_opt(m, "unpreventable", unpreventable.as_ref())?;
                 put_opt(m, "divided", divided.as_ref())?;
+                put_opt(m, "excessTo", excess_to.as_ref())?;
                 put_opt(m, "choice", choice.as_ref())
             }
             I::CreateEmblem { player, abilities } => {
@@ -1073,8 +1234,11 @@ impl Instruction {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "kind", kind.as_ref())
             }
-            I::Regenerate { objects }
-            | I::RemoveFromCombat { objects }
+            I::Regenerate { objects, then } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "then", then.as_ref())
+            }
+            I::RemoveFromCombat { objects }
             | I::BecomeBlocked { objects }
             | I::Transform { objects }
             | I::Convert { objects }
@@ -1109,7 +1273,7 @@ impl Instruction {
                 divided,
             } => {
                 m.serialize_entry("objects", objects)?;
-                m.serialize_entry("kind", kind)?;
+                crate::expr::put_counter_kind(m, kind)?;
                 m.serialize_entry("count", count)?;
                 put_opt(m, "maximumTotal", maximum_total.as_ref())?;
                 put_opt(m, "divided", divided.as_ref())
@@ -1138,7 +1302,11 @@ impl Instruction {
                 from,
                 objects,
                 kind,
+                each,
+                or_remove,
             } => {
+                put_opt(m, "each", each.as_ref())?;
+                put_opt(m, "orRemove", or_remove.then_some(&true))?;
                 put_opt(m, "from", from.as_ref())?;
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "kind", kind.as_ref())
@@ -1190,10 +1358,12 @@ impl Instruction {
                 objects,
                 new_targets,
                 copier,
+                except,
             } => {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "newTargets", new_targets.as_ref())?;
-                put_opt(m, "copier", copier.as_ref())
+                put_opt(m, "copier", copier.as_ref())?;
+                put_opt(m, "except", except.as_ref())
             }
             I::ChangeTargets { objects, choice } => {
                 m.serialize_entry("objects", objects)?;
@@ -1211,8 +1381,10 @@ impl Instruction {
                 alt_cost,
                 transformed,
                 lands,
+                caster,
             } => {
                 m.serialize_entry("objects", objects)?;
+                put_opt(m, "caster", caster.as_ref())?;
                 put_opt(m, "lands", lands.as_ref())?;
                 put_opt(m, "exileOnGraveyard", exile_on_graveyard.as_ref())?;
                 put_opt(m, "maxSpells", max_spells.as_ref())?;
@@ -1273,9 +1445,11 @@ impl Instruction {
                 choice,
                 store,
                 controller_first,
+                voter_bind,
             } => {
                 put_opt(m, "controllerFirst", controller_first.as_ref())?;
                 m.serialize_entry("voters", voters)?;
+                put_opt(m, "voterBind", voter_bind.as_ref())?;
                 m.serialize_entry("choice", choice)?;
                 m.serialize_entry("store", store)
             }
@@ -1302,5 +1476,17 @@ impl Instruction {
             | I::Unless { .. }
             | I::ChooseMode { .. } => self.nested_members(m),
         }
+    }
+}
+
+/// Whether `p` can be asked of an ability on the stack, which has no characteristics of a card.
+fn fits_abilities(p: &crate::expr::PredicateAST) -> bool {
+    use crate::expr::{PredicateAST as P, ReferenceAST};
+    match p {
+        P::And(ps) | P::Or(ps) => ps.iter().all(fits_abilities),
+        P::Not(p) => fits_abilities(p),
+        P::ControlledBy { .. } => true,
+        P::SameAs { reference } => *reference == ReferenceAST::SelfRef,
+        _ => false,
     }
 }

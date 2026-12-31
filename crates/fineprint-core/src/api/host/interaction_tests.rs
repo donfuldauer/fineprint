@@ -271,6 +271,9 @@ fn req_api_002_instructions_and_cleanup() {
         let exiled = w.zones.contents(ZoneId::Exile)[0];
         face_mut(w, exiled).card_types = vec!["Land".into()];
         let grant = Instruction::PlayPermissionGrant {
+            until_next_grant: None,
+            enters_tapped: None,
+            limit: None,
             exile_on_graveyard: None,
             objects: serde_json::from_value(json!({"zones":["EXILE"]})).expect("selector"),
             duration: DurationAST::UntilEndOfTurn,
@@ -726,6 +729,7 @@ fn req_api_002_regeneration_only_replaces_destruction() {
                 &ctx,
                 &Instruction::Regenerate {
                     objects: objects.clone(),
+                    then: None,
                 },
             )
             .unwrap();
@@ -3878,6 +3882,7 @@ fn req_event_001_regeneration_bans_check_the_destruction_batch() {
             &ctx,
             &Instruction::Regenerate {
                 objects: objects.clone(),
+                then: None,
             },
         )
         .unwrap();

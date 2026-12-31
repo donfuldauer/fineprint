@@ -60,6 +60,9 @@ fn bodies(i: &Instruction) -> Vec<&[Instruction]> {
             .collect(),
         ChooseMode { modes, .. } => modes.iter().map(|m| m.effect.as_slice()).collect(),
         CreateDelayedTrigger { effect, .. } => vec![effect],
+        Regenerate {
+            then: Some(then), ..
+        } => vec![then],
         ReflexiveTrigger {
             if_action_taken,
             effect,

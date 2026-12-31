@@ -113,6 +113,7 @@ impl<'a> Script<'a> {
         let mut modes = self.modes.clone();
         if let Some(set) = &mut modes {
             set.once_per = None;
+            set.random = None;
             for mode in &mut set.modes {
                 mode.cost = None;
             }
@@ -222,6 +223,7 @@ fn paid_verb(cost: &CostAST) -> Option<&'static str> {
     match cost {
         CostAST::Sacrifice { .. } => Some("sacrificed"),
         CostAST::Discard { .. } => Some("discarded"),
+        CostAST::TapObjects { .. } => Some("tapped"),
         CostAST::ExileFromZone { .. } => Some("exiled"),
         _ => None,
     }
@@ -266,6 +268,9 @@ impl Judge {
             AbilityAST::Activated(a) => a.cost.iter().filter_map(paid_verb).collect(),
             _ => BTreeSet::new(),
         };
+        if paid.contains("sacrificed") {
+            bound.insert("$costSacrificed".into());
+        }
         Judge {
             lenient,
             bound,

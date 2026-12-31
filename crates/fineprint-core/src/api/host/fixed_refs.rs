@@ -118,11 +118,35 @@ impl Fixing<'_> {
                 all.iter_mut().for_each(|p| self.predicate(p));
             }
             PredicateAST::Not(p) => self.predicate(p),
+            // A word chosen while the effect was made stays what it is.
             PredicateAST::HasCounter {
-                compare: Some((_, value)),
-                ..
+                kind,
+                compare: None,
+            } => {
+                if let Some(word) = self.ctx.counter_kind(kind) {
+                    *kind = word.to_owned();
+                }
             }
-            | PredicateAST::ZonePosition { value, .. }
+            PredicateAST::HasName { value }
+            | PredicateAST::HasColor { value }
+            | PredicateAST::HasSubtype { value }
+            | PredicateAST::HasCardType { value } => {
+                if let fineprint_dsl::expr::WordRef::Chosen(key) = value
+                    && let Some(crate::interp::ChosenValue::Word(word)) = self.ctx.chosen.get(key)
+                {
+                    *value = fineprint_dsl::expr::WordRef::Name(word.clone());
+                }
+            }
+            PredicateAST::HasCounter {
+                kind,
+                compare: Some((_, value)),
+            } => {
+                if let Some(word) = self.ctx.counter_kind(kind) {
+                    *kind = word.to_owned();
+                }
+                self.value(value);
+            }
+            PredicateAST::ZonePosition { value, .. }
             | PredicateAST::ManaValue { value, .. }
             | PredicateAST::Power { value, .. }
             | PredicateAST::Toughness { value, .. } => self.value(value),
@@ -131,11 +155,24 @@ impl Fixing<'_> {
             | PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player } => self.players(player),
+            PredicateAST::BlockPairThisTurn {
+                with: Some(with), ..
+            } => self.predicate(with),
+            PredicateAST::CastFromZone {
+                player: Some(player),
+                ..
+            } => self.players(player),
             PredicateAST::SameAs { reference }
-            | PredicateAST::AttachedTo { to: reference }
             | PredicateAST::Shares {
                 with: reference, ..
             } => self.reference(reference),
+            PredicateAST::AttachedTo { to: selector }
+            | PredicateAST::HasAttached { selector }
+            | PredicateAST::SharesAny {
+                with_any: selector, ..
+            } => {
+                self.selector(selector);
+            }
             PredicateAST::Controls { selector, player } => {
                 self.selector(selector);
                 if let Some(player) = player {
@@ -156,6 +193,11 @@ impl Fixing<'_> {
         let fixed = match v {
             ValueExpressionAST::Literal(_) => false,
             ValueExpressionAST::X | ValueExpressionAST::Memory(_) => true,
+            // Each tested object's own number, whenever it is tested.
+            ValueExpressionAST::Attr {
+                reference: ReferenceAST::Affected,
+                ..
+            } => false,
             ValueExpressionAST::Attr { reference, .. }
             | ValueExpressionAST::PlayerAttr { reference, .. } => !open_group(reference),
             ValueExpressionAST::Aggregate { selector: s, .. }
@@ -184,8 +226,18 @@ impl Fixing<'_> {
                 HistoryQuery::SpellsCastThisTurn { condition, .. }
                 | HistoryQuery::PermanentsSacrificedThisTurn { condition }
                 | HistoryQuery::PermanentsEnteredThisTurn { condition }
+                | HistoryQuery::ZoneChangesThisTurn { condition, .. }
                 | HistoryQuery::CreaturesDiedThisTurn { condition } => {
                     if let Some(p) = condition {
+                        self.predicate(p);
+                    }
+                    false
+                }
+                HistoryQuery::DamageThisTurn(query) => {
+                    for p in [&mut query.source, &mut query.recipient]
+                        .into_iter()
+                        .flatten()
+                    {
                         self.predicate(p);
                     }
                     false
@@ -243,6 +295,16 @@ impl World {
         ctx: &EvalContext,
         rule: &mut RuleModification,
     ) -> Result<(), String> {
+        // CR 305.2, 608.2h. So is a number of additional land plays.
+        if rule.kind == RuleKind::AdditionalLandPlay
+            && let Some(count) = rule.params.get_mut("count")
+            && !count.is_number()
+        {
+            let expr: ValueExpressionAST =
+                serde_json::from_value(count.clone()).map_err(|e| format!("{e:?}"))?;
+            let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
+            *count = json!(n.clamp(0, MAX_LITERAL));
+        }
         if rule.params.contains_key("amountFor") {
             return Ok(());
         }
@@ -272,7 +334,7 @@ impl World {
     /// `ctx` is applied: those inside filters ([`World::fix_references`]), and each parameter
     /// that is itself a reference, as `bound:<key>` and `boundPlayers:<key>`.
     pub(super) fn bind_rule_references(&self, ctx: &EvalContext, rule: &mut RuleModification) {
-        if self.fix_damage_rule(ctx, rule) {
+        if self.fix_damage_rule(ctx, rule) || self.fix_draw_rule(ctx, rule) {
             return;
         }
         self.fix_references(ctx, rule);

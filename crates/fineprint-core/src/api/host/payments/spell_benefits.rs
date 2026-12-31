@@ -5,7 +5,9 @@
 //! CR 106.6. Mana effects are fixed at production and apply per unit spent.
 use super::*;
 use crate::mana::ManaRider;
+use fineprint_dsl::card::ColorBitmask;
 use fineprint_dsl::effect::{Instruction, NativeEffectAST};
+use std::collections::BTreeSet;
 
 use crate::triggers::{PendingTrigger, TriggerOrigin, WaitingTrigger};
 use fineprint_dsl::ability::{
@@ -22,15 +24,34 @@ struct SpendingTrigger<'a> {
     threshold: Option<i64>,
 }
 
+/// The variable that names the spell the mana was spent on.
+const SPENT_ON: &str = "$triggerSubject";
+
+/// The spending tags of which a spell with the quality `subject` has one.
+fn spell_quality(subject: &str) -> Option<BTreeSet<String>> {
+    if let Some(color) = subject.strip_prefix("spell:color:") {
+        return matches!(color, "white" | "blue" | "black" | "red" | "green")
+            .then(|| BTreeSet::from([subject.to_owned()]));
+    }
+    if subject != "spell" && !subject.starts_with("spell:") {
+        return None;
+    }
+    let mut call = NativeEffectAST::new("native.mana.add", 1);
+    call.params.insert("spendOnly".into(), subject.into());
+    let restriction = World::mana_restriction(&call, true).ok()??;
+    let tags: BTreeSet<String> = restriction.tags().iter().map(|t| t.to_string()).collect();
+    (tags.contains(subject) || subject == "spell:instant-or-sorcery").then_some(tags)
+}
+
 impl<'a> SpendingTrigger<'a> {
     fn decode(text: &'a str) -> Option<Self> {
         let (verb, rest) = text.strip_prefix("trigger:")?.split_once(':')?;
-        if !matches!(verb, "draw" | "gain" | "scry" | "surveil") {
+        if !matches!(verb, "draw" | "gain" | "scry" | "surveil" | "copy") {
             return None;
         }
         let (raw, subject) = rest.split_once(':')?;
         let n = raw.parse::<u32>().ok()?;
-        if n == 0 || n.to_string() != raw {
+        if n == 0 || n.to_string() != raw || (verb == "copy" && n != 1) {
             return None;
         }
         let threshold = if let Some(number) = subject.strip_prefix("spell:mv-ge:") {
@@ -40,13 +61,11 @@ impl<'a> SpendingTrigger<'a> {
             }
             Some(i64::from(m))
         } else {
-            if subject != "spell" && !subject.starts_with("spell:") {
-                return None;
-            }
-            let mut call = NativeEffectAST::new("native.mana.add", 1);
-            call.params.insert("spendOnly".into(), subject.into());
-            let restriction = World::mana_restriction(&call, true).ok()??;
-            if !restriction.tags().contains(subject) {
+            // "A red instant or sorcery spell" joins two qualities with `+`.
+            let parts: BTreeSet<&str> = subject.split('+').collect();
+            if parts.len() != subject.split('+').count()
+                || !parts.iter().all(|part| spell_quality(part).is_some())
+            {
                 return None;
             }
             None
@@ -56,6 +75,13 @@ impl<'a> SpendingTrigger<'a> {
             n,
             subject,
             threshold,
+        })
+    }
+
+    /// Whether a spell with these spending tags has every quality of the subject.
+    fn describes(&self, tags: &BTreeSet<String>) -> bool {
+        self.subject.split('+').all(|part| {
+            spell_quality(part).is_some_and(|any| any.iter().any(|tag| tags.contains(tag)))
         })
     }
 
@@ -73,6 +99,14 @@ impl<'a> SpendingTrigger<'a> {
                 keyword.params = Some(BTreeMap::from([("n".into(), self.n.into())]));
                 crate::keywords::expand_action(&keyword).ok()
             }
+            "copy" => Some(vec![Instruction::CopySpellOrAbility {
+                objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
+                    var: SPENT_ON.into(),
+                }),
+                new_targets: Some(true),
+                copier: None,
+                except: None,
+            }]),
             _ => None,
         }
     }
@@ -109,9 +143,23 @@ impl World {
         let matches = if let Some(threshold) = trigger.threshold {
             spell.mana_value >= threshold
         } else {
-            PayState::purpose(self, payer, spell.id)
+            let mut tags: BTreeSet<String> = PayState::purpose(self, payer, spell.id)
                 .tags
-                .contains(trigger.subject)
+                .iter()
+                .map(|t| t.to_string())
+                .collect();
+            for (color, name) in [
+                (ColorBitmask::WHITE, "white"),
+                (ColorBitmask::BLUE, "blue"),
+                (ColorBitmask::BLACK, "black"),
+                (ColorBitmask::RED, "red"),
+                (ColorBitmask::GREEN, "green"),
+            ] {
+                if spell.characteristics.colors.bits() & color.bits() != 0 {
+                    tags.insert(format!("spell:color:{name}"));
+                }
+            }
+            trigger.describes(&tags)
         };
         if !matches {
             return Ok(());
@@ -130,13 +178,21 @@ impl World {
             modes: None,
             effect,
         };
+        // CR 603.7c. Only a copy refers to the spell.
+        let mut bindings = BTreeMap::new();
+        if trigger.verb == "copy" {
+            bindings.insert(
+                SPENT_ON.to_owned(),
+                crate::triggers::EventField::Object(spell.id),
+            );
+        }
         let waiting = WaitingTrigger {
             controller: payer,
             source: unit.source,
             ability_id,
             look_back: None,
             event_indices: vec![],
-            bindings: BTreeMap::new(),
+            bindings,
         };
         self.play.waiting.push((
             PendingTrigger::from_waiting(waiting, &a, TriggerOrigin::Delayed),

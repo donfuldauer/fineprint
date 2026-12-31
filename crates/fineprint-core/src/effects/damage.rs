@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
 use fineprint_dsl::ability::{CostAST, EventSubject};
 use fineprint_dsl::choice::ChoiceSpec;
-use fineprint_dsl::effect::{DurationAST, Instruction};
+use fineprint_dsl::effect::{CounterAbilities, DurationAST, Instruction};
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ValueExpressionAST};
 
 use super::{
@@ -75,6 +75,7 @@ fn dispatch<H: EffectHost>(
             amount,
             unpreventable,
             divided,
+            excess_to,
             choice,
         } => deal_damage(
             host,
@@ -85,6 +86,7 @@ fn dispatch<H: EffectHost>(
             amount,
             *unpreventable == Some(true),
             *divided == Some(true),
+            excess_to.as_ref(),
             choice.as_ref(),
         ),
         Instruction::Fight { first, second } => fight(host, choices, ctx, first, second),
@@ -116,7 +118,9 @@ fn dispatch<H: EffectHost>(
             count,
             choice,
         } => sacrifice(host, choices, ctx, player, selector, count, choice.as_ref()),
-        Instruction::Regenerate { objects } => regenerate(host, ctx, objects),
+        Instruction::Regenerate { objects, then } => {
+            regenerate(host, ctx, objects, then.as_deref())
+        }
         Instruction::CounterSpell { .. } => counter_spell(host, choices, ctx, instruction),
         other => Err(wrong_family("damage, life and removal", other.name())),
     }
@@ -344,6 +348,7 @@ fn deal_damage<H: EffectHost>(
     amount: &ValueExpressionAST,
     unpreventable: bool,
     divided: bool,
+    excess_to: Option<&EventSubject>,
     spec: Option<&ChoiceSpec>,
 ) -> Result<(), Interrupt> {
     // CR 120.2b: the effect names the object that deals the damage; without one there is none.
@@ -385,7 +390,17 @@ fn deal_damage<H: EffectHost>(
             })
             .collect()
     } else {
-        super::recipient_values(host, ctx, amount, targets, damage_referent)?
+        let mut shares: Vec<_> =
+            super::recipient_values(host, ctx, amount, targets, damage_referent)?
+                .into_iter()
+                .filter(|(_, n)| *n > 0)
+                .collect();
+        if let Some(to) = excess_to
+            && let Some(other) = damage_recipients(host, ctx, to)?.first().copied()
+        {
+            move_excess(host, src.id, &mut shares, other)?;
+        }
+        shares
             .into_iter()
             .filter(|(_, n)| *n > 0)
             .map(|(t, n)| damage_event(&src, controller, t, n))
@@ -395,6 +410,35 @@ fn deal_damage<H: EffectHost>(
         host.emit_unpreventable(choices, EventBatch::from_events(events))?;
     } else {
         emit_events(host, choices, events)?;
+    }
+    Ok(())
+}
+
+/// The excess of each share of a permanent is dealt to `other` instead, in the same batch
+/// (CR 120.6, 702.2c), before any replacement effect applies.
+fn move_excess<H: EffectHost>(
+    host: &H,
+    source: ObjectId,
+    shares: &mut Vec<(DamageTarget, i64)>,
+    other: DamageTarget,
+) -> Result<(), Interrupt> {
+    let mut moved = 0_i64;
+    for (target, n) in shares.iter_mut() {
+        if let DamageTarget::Object(id) = *target
+            && *target != other
+        {
+            let excess = host
+                .excess_of(source, id, *n)
+                .ok_or_else(|| super::unsupported("excessTo"))?;
+            *n = n.saturating_sub(excess);
+            moved = moved.saturating_add(excess);
+        }
+    }
+    if moved > 0 {
+        match shares.iter_mut().find(|(target, _)| *target == other) {
+            Some((_, n)) => *n = n.saturating_add(moved),
+            None => shares.push((other, moved)),
+        }
     }
     Ok(())
 }
@@ -426,6 +470,7 @@ fn damage_group<H: EffectHost>(
             recipients,
             amount,
             divided: None | Some(false),
+            excess_to: None,
             choice: None,
             unpreventable: forced,
         } = part
@@ -533,7 +578,7 @@ fn fight<H: EffectHost>(
 
 /// BITE (the CR has no rule for it; modelled as one-sided damage, CR 120.2b, CR 608.2h,
 /// CR 120.8): the source deals damage equal to its power (current, else last known) to the
-/// target, if the target is a legal damage recipient.
+/// target, if the target is a legal damage recipient. Several sources deal their damage at once.
 fn bite<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -541,23 +586,27 @@ fn bite<H: EffectHost>(
     source: &ObjectSelectorAST,
     target: &ObjectSelectorAST,
 ) -> Result<(), Interrupt> {
-    let Some(src) = first_view(host, ctx, source)? else {
-        return Ok(());
-    };
-    let power = src.power.unwrap_or(0);
-    if power <= 0 {
-        return Ok(());
-    }
+    let sources: Vec<ObjectView> = select_objects(env(host), ctx, source)
+        .map_err(interp_err)?
+        .items
+        .into_iter()
+        .filter_map(|id| view_of(host, id))
+        .collect();
     let recipients = damage_recipients(host, ctx, &EventSubject::Object(target.clone()))?;
     let Some(t) = recipients.first().copied() else {
         return Ok(());
     };
-    let controller = src.controller.unwrap_or(ctx.controller);
-    emit_events(
-        host,
-        choices,
-        vec![damage_event(&src, controller, t, power)],
-    )?;
+    let events: Vec<_> = sources
+        .iter()
+        .filter_map(|src| {
+            let power = src.power.filter(|n| *n > 0)?;
+            let controller = src.controller.unwrap_or(ctx.controller);
+            Some(damage_event(src, controller, t, power))
+        })
+        .collect();
+    if !events.is_empty() {
+        emit_events(host, choices, events)?;
+    }
     Ok(())
 }
 
@@ -1044,7 +1093,13 @@ fn destroy<H: EffectHost>(
             EventInstance::new(event).with_applied(applied)
         })
         .collect();
-    let report = host.emit(choices, EventBatch::new(instances))?;
+    // The printed abilities that regenerate are offered with the batch, and see this there.
+    if no_regeneration {
+        host.registry_mut().no_regeneration = ids.iter().copied().collect();
+    }
+    let report = host.emit(choices, EventBatch::new(instances));
+    host.registry_mut().no_regeneration.clear();
+    let report = report?;
     // CR 701.19a: the regenerated permanent loses its damage and leaves combat.
     let mut cleaned = BTreeSet::new();
     for applied in &report.applications {
@@ -1126,6 +1181,7 @@ fn regenerate<H: EffectHost>(
     host: &mut H,
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
+    then: Option<&[Instruction]>,
 ) -> Result<(), Interrupt> {
     let ids: Vec<ObjectId> = objects_of(host, ctx, objects)?
         .into_iter()
@@ -1153,6 +1209,17 @@ fn regenerate<H: EffectHost>(
         host.registry_mut()
             .add(effect)
             .map_err(|e| broken(format!("registering a regeneration shield: {e}")))?;
+        if let (Some(source), Some(then)) = (ctx.source, then) {
+            host.registry_mut().regeneration_then.insert(
+                id,
+                crate::replacement::RegenerationThen {
+                    source,
+                    object,
+                    controller: ctx.controller,
+                    effect: then.to_vec(),
+                },
+            );
+        }
         host.expire_effect(id, &DurationAST::UntilEndOfTurn)
             .map_err(host_err)?;
     }
@@ -1162,6 +1229,43 @@ fn regenerate<H: EffectHost>(
 // ---------------------------------------------------------------------------------------------
 // COUNTER_SPELL
 // ---------------------------------------------------------------------------------------------
+
+/// CR 113.9. Whether an ability on the stack that `controller` controls fits `p`. It has no
+/// characteristics, so only who controls it can be asked; the ability that asks is left out before.
+fn ability_fits<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    p: &PredicateAST,
+    controller: PlayerId,
+) -> Result<bool, Interrupt> {
+    use fineprint_dsl::expr::ReferenceAST;
+    Ok(match p {
+        PredicateAST::And(ps) => {
+            for p in ps {
+                if !ability_fits(host, ctx, p, controller)? {
+                    return Ok(false);
+                }
+            }
+            true
+        }
+        PredicateAST::Or(ps) => {
+            for p in ps {
+                if ability_fits(host, ctx, p, controller)? {
+                    return Ok(true);
+                }
+            }
+            false
+        }
+        PredicateAST::Not(p) => !ability_fits(host, ctx, p, controller)?,
+        PredicateAST::ControlledBy { player } => {
+            players_of(host, ctx, player)?.contains(&controller)
+        }
+        PredicateAST::SameAs {
+            reference: ReferenceAST::SelfRef,
+        } => false,
+        _ => return Err(broken("an ability is filtered by its controller alone")),
+    })
+}
 
 /// CR 113.9, 118.12a, 400.3, 701.6a. A countered ability leaves the
 /// stack without moving its source. A spell goes to its owner's graveyard
@@ -1185,22 +1289,45 @@ fn counter_spell<H: EffectHost>(
     else {
         return Err(wrong_family("counter", instruction.name()));
     };
-    let mut subjects: Vec<_> = objects_of(host, ctx, objects)?
+    let spells = if *abilities == Some(CounterAbilities::Only) {
+        Vec::new()
+    } else {
+        objects_of(host, ctx, objects)?
+    };
+    let mut subjects: Vec<_> = spells
         .into_iter()
         .filter_map(|id| {
             let r = host.zones().object(id)?;
             (r.zone == ZoneId::Stack).then_some((id, r.controller, false))
         })
         .collect();
-    // An ability has no zone card. Only an explicit stack reference
-    // can name one, and a spell-only instruction cannot affect it.
-    if *abilities == Some(true) {
+    // An ability has no zone card. Only an explicit stack reference or a filter of the whole
+    // stack can name one, and a spell-only instruction cannot affect it.
+    if matches!(
+        abilities,
+        Some(CounterAbilities::Also(true) | CounterAbilities::Only)
+    ) {
         let targets: Vec<_> = match objects {
             ObjectSelectorAST::Ref(ReferenceAST::Target { slot }) => {
                 ctx.slot_targets(*slot as usize).collect()
             }
             ObjectSelectorAST::Ref(ReferenceAST::Bound { var }) => {
                 ctx.bindings.get(var).cloned().unwrap_or_default()
+            }
+            // CR 405.1, 701.6a. Every ability on the stack but the one that resolves.
+            ObjectSelectorAST::Filter(f) => {
+                let mut found = Vec::new();
+                for id in host.stack_abilities(ctx) {
+                    if let Some(controller) = host.stack_ability_controller(id)
+                        && match f.predicate.as_deref() {
+                            Some(p) => ability_fits(host, ctx, p, controller)?,
+                            None => true,
+                        }
+                    {
+                        found.push(Referent::Object(id));
+                    }
+                }
+                found
             }
             _ => return Err(broken("countering abilities requires a stack reference")),
         };

@@ -275,6 +275,41 @@ pub trait CastState: Transactional {
     /// stop applying.
     fn prohibition_could_lapse(&self, entry: &RuleEntry, req: &CastRequest) -> bool;
 
+    /// The players of whom one chooses the targets of slot `slot`, once those of the earlier slots
+    /// are `chosen` (CR 601.2c); `None`: the caster does.
+    fn slot_choosers(
+        &self,
+        _req: &CastRequest,
+        _modes: &[u32],
+        _costs: &CostChoice,
+        _slot: usize,
+        _chosen: &[Vec<ChoiceTarget>],
+    ) -> Option<Vec<PlayerId>> {
+        None
+    }
+
+    /// Slot `slot` of [`CastState::target_slots`] as `chooser` sees it.
+    fn slot_chosen_by(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        costs: &CostChoice,
+        slot: usize,
+        _chooser: PlayerId,
+    ) -> TargetSlotSpec {
+        let mut slots = self.target_slots(req, modes, costs);
+        slots.swap_remove(slot)
+    }
+
+    /// Records that `chooser` chose the targets of slot `slot`.
+    fn settle_chooser(&mut self, _stack_object: ObjectId, _slot: usize, _chooser: PlayerId) {}
+
+    /// Whether X is the number of modes (`Some(true)`) or its limit (`Some(false)`). X is announced
+    /// first then (CR 601.2b).
+    fn modes_by_x(&self, _req: &CastRequest) -> Option<bool> {
+        None
+    }
+
     /// Whether the chosen targets are legal together across slots; `true` by default.
     fn proposal_combination_legal(
         &self,
@@ -500,8 +535,29 @@ fn run<S: CastState>(
     let stack_object = txn.state_mut().put_on_stack(req);
     let state = txn.state();
 
+    // CR 601.2b. X comes before the modes if it says how many there are.
+    let by_x = state.modes_by_x(req);
+    let early = if by_x.is_some() {
+        let spec = state.cost_spec(req, &[]);
+        let mut costs = choose_costs(state, ctx, req, stack_object, &[], &spec, hints)?;
+        costs.x = state.paid_x(req, &[], &costs).or(costs.x);
+        Some(costs)
+    } else {
+        None
+    };
+    let mut mode_spec = state.mode_spec(req);
+    if let (Some(exact), Some(costs), Some(spec)) = (by_x, &early, &mut mode_spec) {
+        let x = u32::try_from(costs.x.unwrap_or(0)).unwrap_or(u32::MAX);
+        if exact && x > spec.max {
+            return Ok(Err((CastStep::Choices, StopReason::NoLegalMode)));
+        }
+        spec.max = spec.max.min(x);
+        spec.min = if exact { x } else { 0 };
+    }
+
     // CR 601.2b, 700.2: step 2, the modes.
-    let modes = match state.mode_spec(req) {
+    let modes = match mode_spec {
+        Some(spec) if by_x.is_some() && spec.max == 0 => Vec::new(),
         Some(spec) => match ask_modes(
             state,
             ctx,
@@ -517,9 +573,14 @@ fn run<S: CastState>(
     };
 
     // CR 601.2b, 118.9: step 2, the costs, X and the symbols of the costs that will be paid.
-    let spec = state.cost_spec(req, &modes);
-    let mut costs = choose_costs(state, ctx, req, stack_object, &modes, &spec, hints)?;
-    costs.x = state.paid_x(req, &modes, &costs).or(costs.x);
+    let costs = if let Some(costs) = early {
+        costs
+    } else {
+        let spec = state.cost_spec(req, &modes);
+        let mut costs = choose_costs(state, ctx, req, stack_object, &modes, &spec, hints)?;
+        costs.x = state.paid_x(req, &modes, &costs).or(costs.x);
+        costs
+    };
 
     txn.state_mut()
         .choose_cost_objects(ctx, req, stack_object, &costs)?;
@@ -545,20 +606,9 @@ fn run<S: CastState>(
             ))
             .into());
         }
-        slots.push(
-            TargetSlot {
-                distinct_groups: slot.distinct_groups,
-                constraint: slot.constraint.clone(),
-                previous: slot.previous,
-                groups: slot.groups.clone(),
-                min: slot.min,
-                max: slot.max.min(usize_to_u64(legal.len())),
-                legal,
-                current: Vec::new(),
-            }
-            .constrain(),
-        );
+        slots.push(slot_request(slot, legal));
     }
+    let mut settled = Vec::new();
     let targets = if slots.is_empty() {
         Vec::new()
     } else {
@@ -572,8 +622,25 @@ fn run<S: CastState>(
                 },
             )));
         }
-        ask_targets(ctx, req, stack_object, slots)?
+        match ask_each_chooser(
+            state,
+            ctx,
+            req,
+            stack_object,
+            (&modes, &costs),
+            slots,
+            &mut settled,
+        )? {
+            Ok(targets) => targets,
+            Err(slot) => {
+                return Ok(Err((CastStep::Targets, StopReason::MissingTarget { slot })));
+            }
+        }
     };
+    for (slot, player) in settled {
+        txn.state_mut().settle_chooser(stack_object, slot, player);
+    }
+    let state = txn.state();
 
     // CR 601.2d: step 4, the division.
     let mut proposal = Proposal {
@@ -682,6 +749,7 @@ enum Keyword {
 enum TargetingEffect {
     Prohibit,
     IgnoreHexproof,
+    IgnoreShroud,
 }
 
 /// A parsed `TARGETING_RULE` entry: its keyword and effect; `None` from [`parse_targeting`]
@@ -721,6 +789,7 @@ fn parse_targeting(entry: &RuleEntry) -> Option<Targeting> {
     let effect = match opt_str(entry, "effect").ok()?.unwrap_or("PROHIBIT") {
         "PROHIBIT" => TargetingEffect::Prohibit,
         "IGNORE_HEXPROOF" => TargetingEffect::IgnoreHexproof,
+        "IGNORE_SHROUD" => TargetingEffect::IgnoreShroud,
         _ => return None,
     };
     Some(Targeting { keyword, effect })
@@ -809,13 +878,18 @@ pub(crate) fn targeting_allows<S: CastState>(
         .filter(|(e, _)| filter_admits(state, e, req, stack_object, target))
         .collect();
     // CR 702.11e: "as though it didn't have hexproof" (only for the caster it modifies).
-    let ignore_hexproof = applicable
-        .iter()
-        .any(|(e, t)| t.effect == TargetingEffect::IgnoreHexproof && e.applies_to(req.caster));
+    let ignored = |effect| {
+        let mut granted = applicable.iter();
+        granted.any(|(e, t)| t.effect == effect && e.applies_to(req.caster))
+    };
+    let ignore_hexproof = ignored(TargetingEffect::IgnoreHexproof);
+    // CR 702.18a. The same for shroud.
+    let ignore_shroud = ignored(TargetingEffect::IgnoreShroud);
     // CR 101.2: any remaining "can't" wins.
     !applicable.iter().any(|(_, t)| {
         t.effect == TargetingEffect::Prohibit
             && !(ignore_hexproof && t.keyword == Keyword::Hexproof)
+            && !(ignore_shroud && t.keyword == Keyword::Shroud)
     })
 }
 
@@ -1318,11 +1392,101 @@ fn ask_costs(
     }
 }
 
+/// The request for one slot with these legal targets.
+fn slot_request(slot: &TargetSlotSpec, legal: Vec<ChoiceTarget>) -> TargetSlot {
+    TargetSlot {
+        distinct_groups: slot.distinct_groups,
+        constraint: slot.constraint.clone(),
+        previous: slot.previous,
+        groups: slot.groups.clone(),
+        min: slot.min,
+        max: slot.max.min(usize_to_u64(legal.len())),
+        legal,
+        current: Vec::new(),
+    }
+    .constrain()
+}
+
+/// CR 601.2c. Asks for the targets in slot order: the caster for their slots together, and
+/// another chooser for a slot of theirs alone. Of several players the caster picks one who can
+/// choose. Those players are added to `settled`. Gives the slot nobody can fill as the error.
+#[allow(clippy::type_complexity, reason = "one list per slot, or a slot")]
+fn ask_each_chooser<S: CastState>(
+    state: &S,
+    ctx: &mut ChoiceContext<'_>,
+    req: &CastRequest,
+    stack_object: ObjectId,
+    (modes, costs): (&[u32], &CostChoice),
+    slots: Vec<TargetSlot>,
+    settled: &mut Vec<(usize, PlayerId)>,
+) -> Result<Result<Vec<Vec<ChoiceTarget>>, usize>, Interrupt> {
+    let mut targets = Vec::new();
+    let mut own = Vec::new();
+    for (i, slot) in slots.into_iter().enumerate() {
+        if state.slot_choosers(req, modes, costs, i, &[]).is_none() {
+            own.push(slot);
+            continue;
+        }
+        if !own.is_empty() {
+            let asked = std::mem::take(&mut own);
+            targets.extend(ask_targets(ctx, req, req.caster, stack_object, asked)?);
+        }
+        let mut able = Vec::new();
+        let choosers = state.slot_choosers(req, modes, costs, i, &targets);
+        for player in choosers.unwrap_or_default() {
+            let spec = state.slot_chosen_by(req, modes, costs, i, player);
+            let legal = legal_candidates(state, req, stack_object, &spec);
+            let slot = slot_request(&spec, legal);
+            if TargetSlot::minimum_answer(std::slice::from_ref(&slot)).is_some() {
+                able.push((player, slot));
+            }
+        }
+        let players: Vec<PlayerId> = able.iter().map(|(p, _)| *p).collect();
+        let player = match players.as_slice() {
+            [] => return Ok(Err(i)),
+            [only] => *only,
+            [first, ..] => {
+                let r = request(
+                    ctx,
+                    req,
+                    ChoiceType::ChoosePlayer,
+                    "CR 601.2c",
+                    stack_object,
+                    (1, 1),
+                    ChoiceResponse::SubmitPlayer { player: *first },
+                    ChoiceOptions::Enumerated(
+                        players.iter().copied().map(ChoiceOption::Player).collect(),
+                    ),
+                    ChoicePayload::ChoosePlayer {
+                        players: players.clone(),
+                    },
+                );
+                match ask_checked(ctx, r)? {
+                    ChoiceResponse::SubmitPlayer { player } => player,
+                    other => return Err(unexpected(&other, ChoiceType::ChoosePlayer)),
+                }
+            }
+        };
+        let Some((_, slot)) = able.into_iter().find(|(p, _)| *p == player) else {
+            return Err(procedure_error(
+                "the player can't choose the targets".into(),
+            ));
+        };
+        settled.push((i, player));
+        targets.extend(ask_targets(ctx, req, player, stack_object, vec![slot])?);
+    }
+    if !own.is_empty() {
+        targets.extend(ask_targets(ctx, req, req.caster, stack_object, own)?);
+    }
+    Ok(Ok(targets))
+}
+
 /// CR 601.2c, 115.3, 115.6: asks one target list per slot; within a slot no repeats, across
 /// slots the same target may be chosen again.
 fn ask_targets(
     ctx: &mut ChoiceContext<'_>,
     req: &CastRequest,
+    chooser: PlayerId,
     stack_object: ObjectId,
     slots: Vec<TargetSlot>,
 ) -> Result<Vec<Vec<ChoiceTarget>>, Interrupt> {
@@ -1355,6 +1519,7 @@ fn ask_targets(
             may_keep_illegal: false,
         },
     );
+    let r = PendingChoiceRequest { chooser, ..r };
     match ask_checked(ctx, r)? {
         ChoiceResponse::SelectTargets { targets } => Ok(targets
             .into_iter()

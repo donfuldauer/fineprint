@@ -91,11 +91,24 @@ fn dispatch<H: EffectHost>(
         // A generic host without that staging cannot imitate it with a tap event.
         Instruction::SearchLibrary {
             tapped: Some(true), ..
+        }
+        | Instruction::SearchLibrary {
+            remainder_tapped: Some(true),
+            ..
         } => Err(unsupported("tapped")),
+        Instruction::SearchLibrary {
+            attached_to: Some(_),
+            ..
+        }
+        | Instruction::SearchLibrary {
+            entry_counters: Some(_),
+            ..
+        } => Err(unsupported("battlefield entry modifiers")),
         Instruction::SearchLibrary {
             different_names,
             remainder_zone,
             split_chooser,
+            split_count,
             shuffle_first,
             include_graveyard,
             include_hand,
@@ -107,15 +120,18 @@ fn dispatch<H: EffectHost>(
             position,
             choice,
             reveal,
+            face_down,
             ..
         } => search_library(
             host,
             choices,
             ctx,
             &SearchSpec {
+                face_down: *face_down == Some(true),
                 different_names: *different_names == Some(true),
                 remainder: *remainder_zone,
                 split_chooser: split_chooser.as_ref(),
+                split_count: split_count.map_or(1, |n| n as usize),
                 shuffle_first: *shuffle_first == Some(true),
                 include_graveyard: *include_graveyard == Some(true),
                 include_hand: *include_hand == Some(true),
@@ -159,6 +175,9 @@ fn dispatch<H: EffectHost>(
             who,
             also_as,
             exile_on_graveyard,
+            limit,
+            until_next_grant,
+            enters_tapped,
         } => play_permission_grant(
             host,
             ctx,
@@ -167,6 +186,9 @@ fn dispatch<H: EffectHost>(
             who,
             also_as.as_ref(),
             *exile_on_graveyard == Some(true),
+            limit.map(std::num::NonZeroU32::get),
+            *until_next_grant == Some(true),
+            *enters_tapped == Some(true),
         ),
         other => Err(wrong_family("zone", other.name())),
     }
@@ -334,6 +356,10 @@ fn discard<H: EffectHost>(
         let mut hand = host.zones().contents(ZoneId::Hand(p));
         if let Some(allowed) = &eligible {
             hand.retain(|id| allowed.contains(id));
+        }
+        // CR 101.2.
+        if host.prohibited(&crate::effects::Prohibited::Discard(p)) {
+            hand.clear();
         }
         let picked = choose_objects(
             host,
@@ -737,9 +763,11 @@ fn keep_seen_picks<H: EffectHost>(
 
 /// The members of a `SEARCH_LIBRARY` instruction.
 struct SearchSpec<'a> {
+    face_down: bool,
     different_names: bool,
     remainder: Option<Zone>,
     split_chooser: Option<&'a PlayerSelectorAST>,
+    split_count: usize,
     shuffle_first: bool,
     include_graveyard: bool,
     include_hand: bool,
@@ -841,7 +869,7 @@ fn search_library<H: EffectHost>(
             || s.position.is_some()
             || !matches!(
                 other,
-                ZoneKind::Hand | ZoneKind::Graveyard | ZoneKind::Exile
+                ZoneKind::Hand | ZoneKind::Graveyard | ZoneKind::Exile | ZoneKind::Battlefield
             )
             || !matches!(
                 to,
@@ -895,6 +923,7 @@ fn search_library<H: EffectHost>(
         let candidates = matching
             .iter()
             .copied()
+            .filter(|id| host.may_be_found(*id))
             .filter(|id| match host.zones().object(*id).map(|card| card.zone) {
                 Some(ZoneId::Library(owner)) => owner == p,
                 Some(ZoneId::Hand(owner)) if s.include_hand => owner == p,
@@ -1029,8 +1058,9 @@ fn search_library<H: EffectHost>(
                     spec: None,
                     default_chooser: chooser,
                     candidates: found.clone(),
-                    min: 1,
-                    max: 1,
+                    // CR 609.3. As many as were found.
+                    min: s.split_count.min(found.len()),
+                    max: s.split_count.min(found.len()),
                     cr: "CR 608.2d",
                 },
             )?;
@@ -1053,8 +1083,19 @@ fn search_library<H: EffectHost>(
     let request = MoveRequest {
         position: position_of(s.position),
         controller,
+        face_down: s.face_down,
         ..MoveRequest::new(to)
     };
+    // CR 406.3. The searcher saw the cards, so they still know the ones exiled face down.
+    let mut known = Vec::new();
+    if s.face_down {
+        for (p, _, found) in &plans {
+            let searcher = super::chooser_of(host, ctx, s.choice, *p)?;
+            for id in found {
+                known.extend(host.zones().object(*id).map(|o| (o.card, vec![searcher])));
+            }
+        }
+    }
     // Keep the selected order. Only the cards that were found are shown.
     let found = plans
         .into_iter()
@@ -1063,6 +1104,7 @@ fn search_library<H: EffectHost>(
         .collect::<Vec<_>>();
     let seen = seen_picks(host, ctx, s.choice, &found)?;
     transfer(host, choices, found, request, s.reveal)?;
+    keep_seen_picks(host, &known)?;
     keep_seen_picks(host, &seen)
 }
 
@@ -1381,6 +1423,7 @@ fn exile_until<H: EffectHost>(
 
 /// PLAY_PERMISSION_GRANT (CR 601.3, CR 609.4, CR 611.2a, CR 701.18b): records one permission per
 /// (object, player); no game event.
+#[allow(clippy::too_many_arguments)]
 fn play_permission_grant<H: EffectHost>(
     host: &mut H,
     ctx: &EvalContext,
@@ -1389,9 +1432,16 @@ fn play_permission_grant<H: EffectHost>(
     who: &PlayerSelectorAST,
     also_as: Option<&String>,
     exile_on_graveyard: bool,
+    limit: Option<u32>,
+    until_next_grant: bool,
+    enters_tapped: bool,
 ) -> Result<(), Interrupt> {
     let ids = objects_of(host, ctx, objects)?;
     let players = players_of(host, ctx, who)?;
+    if until_next_grant && !ids.is_empty() {
+        host.end_previous_grants(ctx.source);
+    }
+    let group = host.next_play_group();
     for id in ids {
         for p in &players {
             host.grant_play_permission(
@@ -1402,6 +1452,9 @@ fn play_permission_grant<H: EffectHost>(
                     exile_on_graveyard,
                     source: ctx.source,
                     granted_by: ctx.controller,
+                    limit: limit.map(|n| (group, n)),
+                    until_next_grant,
+                    enters_tapped,
                 },
                 duration,
             )

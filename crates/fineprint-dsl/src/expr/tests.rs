@@ -270,6 +270,7 @@ pub(crate) fn gen_history(rng: &mut Pcg64Dxsm, depth: u32) -> HistoryQuery {
         _ => HistoryQuery::ManaSpentToCast {
             reference: gen_ref(rng),
             color: (pick(rng, 2) == 0).then(|| gen_word(rng)),
+            source: None,
         },
     }
 }
@@ -527,7 +528,7 @@ fn req_dsl_003_string_enums_exact() {
     assert_eq!(Zone::OutsideGame.as_str(), "OUTSIDE_GAME");
     assert_eq!(Cmp::ALL.len(), 6);
     assert_eq!(MathOp::ALL.len(), 7);
-    assert_eq!(DistinctAttr::ALL.len(), 8);
+    assert_eq!(DistinctAttr::ALL.len(), 9);
     assert_eq!(OrderKey::ALL.len(), 5);
 }
 

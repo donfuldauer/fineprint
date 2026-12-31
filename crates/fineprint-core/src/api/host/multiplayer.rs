@@ -118,6 +118,7 @@ impl World {
     /// before observing any departures or determining the surviving team.
     pub(super) fn result_effect(
         &mut self,
+        choices: &mut ChoiceContext<'_>,
         win: bool,
         mut players: Vec<PlayerId>,
     ) -> Result<(), Interrupt> {
@@ -169,8 +170,16 @@ impl World {
                 lost.extend(mate);
             }
         }
+        // CR 614.6. Something else happens instead, after the losses that aren't replaced.
+        let mut instead = Vec::new();
+        lost.retain(|&p| {
+            let found = self.loss_followup(p);
+            let replaced = found.is_some();
+            instead.extend(found.flatten());
+            !replaced
+        });
         if lost.is_empty() {
-            return Ok(());
+            return self.finish_instead(choices, instead);
         }
         for &player in &lost {
             if let Some(mut seat) = self.game.player_mut(player) {
@@ -187,6 +196,7 @@ impl World {
         self.check_result_after_losses(GameOverReason::Effect);
         if self.game_over.is_none() {
             self.return_exiled_unprompted()?;
+            self.finish_instead(choices, instead)?;
         }
         Ok(())
     }
@@ -358,11 +368,7 @@ impl World {
             .filter(|(_, phased_out)| !phased_out)
             .map(|&(id, _)| left_the_game(id))
             // CR 603.10c, 701.3d.
-            .chain(
-                unattached
-                    .into_iter()
-                    .map(crate::triggers::unattached_event),
-            )
+            .chain(unattached.iter().map(crate::triggers::unattached_event))
             .collect();
         if !events.is_empty() && !self.play.suppress_triggers {
             self.observe(&before, &events)?;
@@ -391,7 +397,7 @@ impl World {
     fn end_links(
         &mut self,
         links: Vec<(ObjectId, AttachTarget)>,
-        unattached: &mut Vec<ObjectId>,
+        unattached: &mut Vec<crate::events::UnattachRecord>,
     ) -> Result<(), Interrupt> {
         let phased_out = |w: &World, id| {
             let permanent = w.permanents.get(id);
@@ -411,7 +417,7 @@ impl World {
                 from: Some(crate::api::domain::attachment(host)),
                 to: None,
             });
-            unattached.push(attachment);
+            unattached.push(crate::events::UnattachRecord { attachment, host });
         }
         Ok(())
     }
@@ -598,12 +604,15 @@ mod tests {
             let card = exile_until(&mut w, jail);
             let hook = ExpiryHook::SourceLeavesBattlefield(jail);
             let grant = |object| PlayPermission {
+                limit: None,
                 object,
                 who: P2,
                 source: Some(jail),
                 granted_by: P1,
                 also_as: None,
                 exile_on_graveyard: false,
+                until_next_grant: false,
+                enters_tapped: false,
             };
             let kept = w.library(P2)[0];
             w.play.hooks.grants = vec![

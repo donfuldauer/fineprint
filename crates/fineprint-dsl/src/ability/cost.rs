@@ -274,6 +274,12 @@ pub enum CostAST {
         /// True for the bottom, false for the top.
         bottom: bool,
     },
+    /// `EXILE_TO_GRAVEYARD{selector}`: a card goes from exile to its owner's graveyard
+    /// (CR 400.3).
+    ExileToGraveyard {
+        /// The card, whoever owns it.
+        selector: ObjectSelectorAST,
+    },
     /// `RETURN_TO_HAND{selector}`.
     ReturnToHand {
         /// What is returned.
@@ -310,6 +316,15 @@ pub enum CostAST {
     PayEnergy {
         /// Energy paid.
         amount: ValueExpressionAST,
+    },
+    /// `PLAYERS_GAIN_LIFE{players,amount,choose?}`: other players gain life (CR 118.8, 119.7).
+    PlayersGainLife {
+        /// Who gains life, each of them unless `choose`.
+        players: crate::expr::PlayerSelectorAST,
+        /// How much each one gains.
+        amount: ValueExpressionAST,
+        /// `Some(true)`: only one of them, whom the payer chooses.
+        choose: Option<bool>,
     },
     /// Put -1/-1 counters on a creature the payer controls (CR 701.68).
     Blight {
@@ -361,7 +376,7 @@ impl CostAST {
     }
 
     /// Every cost node name, in declaration order (REQ-DSL-007).
-    pub const NAMES: [&'static str; 26] = [
+    pub const NAMES: [&'static str; 28] = [
         "PAY_MANA",
         "PAY_LIFE",
         "TAP_SOURCE",
@@ -388,6 +403,8 @@ impl CostAST {
         "BEHOLD",
         "PUT_IN_LIBRARY",
         "DETACH",
+        "PLAYERS_GAIN_LIFE",
+        "EXILE_TO_GRAVEYARD",
     ];
 
     /// The `cost` name of this node, e.g. `"PAY_MANA"` (REQ-DSL-007).
@@ -410,9 +427,11 @@ impl CostAST {
             CostAST::PutCounters { .. } => "PUT_COUNTERS",
             CostAST::ReturnToHand { .. } | CostAST::ReturnManyToHand { .. } => "RETURN_TO_HAND",
             CostAST::PutInLibrary { .. } => "PUT_IN_LIBRARY",
+            CostAST::ExileToGraveyard { .. } => "EXILE_TO_GRAVEYARD",
             CostAST::Reveal { .. } | CostAST::RevealMany { .. } => "REVEAL",
             CostAST::Behold { .. } => "BEHOLD",
             CostAST::PayEnergy { .. } => "PAY_ENERGY",
+            CostAST::PlayersGainLife { .. } => "PLAYERS_GAIN_LIFE",
             CostAST::Blight { .. } => "BLIGHT",
             CostAST::Mill { .. } => "MILL",
             CostAST::CollectEvidence { .. } => "COLLECT_EVIDENCE",
@@ -453,6 +472,16 @@ impl CostAST {
                 if costs.iter().any(|c| matches!(c, Self::PayOneOf { .. })) =>
             {
                 Err("PAY_ONE_OF must be a top-level activation cost".into())
+            }
+            CostAST::ExileToGraveyard { selector } => {
+                if matches!(selector, ObjectSelectorAST::Filter(f)
+                    if matches!(f.zones.as_deref(), Some([Zone::Exile]))
+                        && f.count.is_none() && f.ordering.is_none())
+                {
+                    Ok(())
+                } else {
+                    Err("EXILE_TO_GRAVEYARD needs a filter of cards in EXILE".into())
+                }
             }
             CostAST::PutInLibrary { zone, selector, .. } => {
                 let source = matches!(
@@ -596,6 +625,9 @@ impl FromJson for CostAST {
                 kind: free_str(o.req("kind")?, "counter kind")?,
                 amount: value_req(&mut o, "amount")?,
             },
+            "EXILE_TO_GRAVEYARD" => CostAST::ExileToGraveyard {
+                selector: sel_req(&mut o, "selector")?,
+            },
             "PUT_IN_LIBRARY" => CostAST::PutInLibrary {
                 zone: Zone::from_json(o.req("zone")?)?,
                 selector: sel_req(&mut o, "selector")?,
@@ -627,6 +659,11 @@ impl FromJson for CostAST {
             }
             "PAY_ENERGY" => CostAST::PayEnergy {
                 amount: value_req(&mut o, "amount")?,
+            },
+            "PLAYERS_GAIN_LIFE" => CostAST::PlayersGainLife {
+                players: crate::expr::PlayerSelectorAST::from_json(o.req("players")?)?,
+                amount: value_req(&mut o, "amount")?,
+                choose: super::common::opt_bool(&mut o, "choose")?,
             },
             "BLIGHT" => CostAST::Blight {
                 amount: value_req(&mut o, "amount")?,
@@ -722,6 +759,7 @@ impl Members for CostAST {
                 m.serialize_entry("selector", selector)?;
                 m.serialize_entry("exile", exile)
             }
+            CostAST::ExileToGraveyard { selector } => m.serialize_entry("selector", selector),
             CostAST::PutInLibrary {
                 zone,
                 selector,
@@ -733,6 +771,15 @@ impl Members for CostAST {
             }
             CostAST::ReturnToHand { selector } | CostAST::Reveal { selector } => {
                 m.serialize_entry("selector", selector)
+            }
+            CostAST::PlayersGainLife {
+                players,
+                amount,
+                choose,
+            } => {
+                m.serialize_entry("players", players)?;
+                m.serialize_entry("amount", amount)?;
+                put_opt(m, "choose", choose.as_ref())
             }
             CostAST::Blight { amount } | CostAST::Mill { amount } => {
                 m.serialize_entry("amount", amount)

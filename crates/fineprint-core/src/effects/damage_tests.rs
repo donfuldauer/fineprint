@@ -51,6 +51,7 @@ fn deal(recipients: EventSubject, amount: i64, divided: Option<bool>) -> Instruc
         source: self_ref(),
         recipients,
         amount: lit(amount),
+        excess_to: None,
         divided,
         choice: None,
     }
@@ -207,6 +208,7 @@ fn deal_divided_damage_random() {
         source: self_ref(),
         recipients: to_objs(),
         amount: lit(7),
+        excess_to: None,
         divided: Some(true),
         choice: Some(random_spec(ChoiceKind::Division)),
     };
@@ -725,7 +727,10 @@ fn destroy(no_regeneration: Option<bool>) -> Instruction {
 }
 
 fn regenerate() -> Instruction {
-    Instruction::Regenerate { objects: objs() }
+    Instruction::Regenerate {
+        objects: objs(),
+        then: None,
+    }
 }
 
 /// REQ-DSL-010, CR 701.8a: DESTROY moves permanents to their owners' graveyards in one batch,
@@ -1069,6 +1074,7 @@ fn deal_damage_without_source_does_nothing() {
         source: objs(),
         recipients: to_opponents(),
         amount: lit(2),
+        excess_to: None,
         divided: None,
         choice: None,
     };

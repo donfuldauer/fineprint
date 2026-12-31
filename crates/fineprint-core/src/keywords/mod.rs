@@ -645,6 +645,7 @@ impl<'a> KeywordArgs<'a> {
 }
 
 /// Refuses unknown parameters (ascending name), then missing required ones (declaration order).
+/// The declared flag `countersOnly` leaves out the ability that the required ones describe.
 fn check_declared(m: &KeywordMacro, k: &KeywordInstanceAST) -> Result<(), KeywordError> {
     if let Some(params) = &k.params
         && let Some(extra) = params
@@ -655,6 +656,12 @@ fn check_declared(m: &KeywordMacro, k: &KeywordInstanceAST) -> Result<(), Keywor
             keyword: k.keyword.clone(),
             param: extra.clone(),
         });
+    }
+    if k.params
+        .as_ref()
+        .is_some_and(|given| given.contains_key(ext_a::COUNTERS_ONLY))
+    {
+        return Ok(());
     }
     for p in m.params.iter().filter(|p| p.required) {
         if !k.params.as_ref().is_some_and(|ps| ps.contains_key(p.name)) {

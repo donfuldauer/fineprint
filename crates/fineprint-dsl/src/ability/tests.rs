@@ -373,7 +373,7 @@ fn req_dsl_005_kind_selects_variant() {
 /// REQ-DSL-006: EventKind is closed with exactly the 70 names, in order.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
-    const NAMES: [&str; 70] = [
+    const NAMES: [&str; 72] = [
         "ZONE_CHANGE",
         "ENTERS",
         "DIES",
@@ -444,8 +444,10 @@ fn req_dsl_006_event_kind_closed_set() {
         "DUNGEON_COMPLETED",
         "PROLIFERATED",
         "STICKER_PLACED",
+        "PLOTTED",
+        "CLASHED",
     ];
-    assert_eq!(EventKind::ALL.len(), 70);
+    assert_eq!(EventKind::ALL.len(), 72);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);
@@ -603,7 +605,7 @@ fn req_dsl_006_007_009_small_closed_sets() {
 // Costs (F)
 
 /// One valid document per cost node, in `CostAST::NAMES` order.
-const COST_DOCS: [&str; 26] = [
+const COST_DOCS: [&str; 28] = [
     r#"{"cost":"PAY_MANA","mana":"{1}{G}"}"#,
     r#"{"cost":"PAY_LIFE","amount":{"LITERAL":2}}"#,
     r#"{"cost":"TAP_SOURCE"}"#,
@@ -630,9 +632,11 @@ const COST_DOCS: [&str; 26] = [
     r#"{"cost":"BEHOLD","selector":{"zones":["HAND","BATTLEFIELD"],"pred":"IS_CREATURE"},"exile":false}"#,
     r#"{"cost":"PUT_IN_LIBRARY","zone":"GRAVEYARD","selector":{"ref":"SELF"},"bottom":true}"#,
     r#"{"cost":"DETACH","object":{"ref":"SELF"}}"#,
+    r#"{"cost":"PLAYERS_GAIN_LIFE","players":{"players":"OTHER_PLAYERS"},"amount":{"LITERAL":5}}"#,
+    r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"zones":["EXILE"],"pred":"OWNED_BY","player":{"ref":"EACH_OPPONENT"}}}"#,
 ];
 
-/// REQ-DSL-007: one node for each of the 26 cost names; `name()` matches `cost`.
+/// REQ-DSL-007: one node for each of the 28 cost names; `name()` matches `cost`.
 #[test]
 fn req_dsl_007_every_cost_node() {
     for bad in [
@@ -659,7 +663,9 @@ fn req_dsl_007_every_cost_node() {
         );
         assert!(serde_json::from_str::<CostAST>(&text).is_err());
     }
-    assert_eq!(CostAST::NAMES.len(), 26);
+    assert_eq!(CostAST::NAMES.len(), 28);
+    reject::<CostAST>(r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"ref":"SELF"}}"#);
+    reject::<CostAST>(r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"zones":["GRAVEYARD"]}}"#);
     reject::<CostAST>(r#"{"cost":"DETACH","object":{"ref":"EQUIPPED"}}"#);
     reject::<CostAST>(r#"{"cost":"DETACH"}"#);
     reject::<CostAST>(r#"{"cost":"DETACH","object":{"ref":"GRANT_SOURCE"},"count":1}"#);
@@ -1862,6 +1868,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         total: None,
         previous: None,
         stack_kind: None,
+        chooser: None,
         stack_targets: None,
         if_cost: None,
         slot: 0,
@@ -1891,6 +1898,8 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     s.modes = Some(ModeSetAST {
         once_per: None,
         conditional: None,
+        x_bound: None,
+        random: None,
         repeats_allowed: None,
         min: 1,
         max: 2,
@@ -1900,6 +1909,8 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     s.modes = Some(ModeSetAST {
         once_per: None,
         conditional: None,
+        x_bound: None,
+        random: None,
         repeats_allowed: None,
         min: 1,
         max: 1,
@@ -1909,6 +1920,8 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     s.modes = Some(ModeSetAST {
         once_per: None,
         conditional: None,
+        x_bound: None,
+        random: None,
         repeats_allowed: None,
         min: 0,
         max: 0,
@@ -1918,6 +1931,8 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     s.modes = Some(ModeSetAST {
         once_per: None,
         conditional: None,
+        x_bound: None,
+        random: None,
         repeats_allowed: None,
         min: 1,
         max: 0,

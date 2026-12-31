@@ -119,6 +119,34 @@ wire_enum! {
     }
 }
 
+/// What `COUNTER_SPELL.abilities` says about abilities on the stack: a boolean or `"ONLY"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CounterAbilities {
+    /// `true`: abilities as well as spells. `false`: spells alone, as without the member.
+    Also(bool),
+    /// `"ONLY"`: abilities but no spells.
+    Only,
+}
+
+impl FromJson for CounterAbilities {
+    fn from_json(v: &Value) -> JResult<Self> {
+        match v {
+            Value::Bool(also) => Ok(Self::Also(*also)),
+            Value::String(only) if only == "ONLY" => Ok(Self::Only),
+            _ => Err("abilities must be a boolean or \"ONLY\"".into()),
+        }
+    }
+}
+
+impl Serialize for CounterAbilities {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Also(also) => s.serialize_bool(*also),
+            Self::Only => s.serialize_str("ONLY"),
+        }
+    }
+}
+
 wire_enum! {
     /// Which of several dice gives the result of a `RANDOM_TRIAL`.
     TrialKeep {
@@ -436,14 +464,27 @@ pub enum Instruction {
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
-    /// `SEARCH_LIBRARY{player, selector, count, toZone, position?, choice?, tapped?, reveal?, shuffleFirst?, includeGraveyard?, includeHand?}`.
+    /// `SEARCH_LIBRARY{player, selector, count, toZone, position?, choice?, tapped?, reveal?, shuffleFirst?, includeGraveyard?, includeHand?, linkId?,
+    /// attachedTo?, entryCounters?, faceDown?}`.
     SearchLibrary {
+        /// The permanent or player to which the found card enters attached (JSON `attachedTo`).
+        attached_to: Option<ObjectSelectorAST>,
+        /// Counters with which the found cards enter (JSON `entryCounters`).
+        entry_counters: Option<BTreeMap<String, ValueExpressionAST>>,
+        /// `Some(true)`: the found cards are exiled face down (JSON `faceDown`).
+        face_down: Option<bool>,
+        /// The link that names the cards which the search exiled (JSON `linkId`, CR 607.2a).
+        link_id: Option<String>,
         /// Require pairwise disjoint nonempty names (CR 201.2b).
         different_names: Option<bool>,
         /// Move one found card to toZone, the other found cards here.
         remainder_zone: Option<Zone>,
         /// Who decides which single card goes to toZone after revealing.
         split_chooser: Option<PlayerSelectorAST>,
+        /// How many of the found cards the split puts in `toZone`; absent, one.
+        split_count: Option<u32>,
+        /// `Some(true)`: the rest enters the battlefield tapped.
+        remainder_tapped: Option<bool>,
         /// Shuffle the rest before putting the found cards on top (CR 701.24b).
         shuffle_first: Option<bool>,
         /// Include matching cards in that player's graveyard in the same decision.
@@ -508,8 +549,15 @@ pub enum Instruction {
         /// Exiled face down (JSON `faceDown`).
         face_down: Option<bool>,
     },
-    /// `PLAY_PERMISSION_GRANT{objects, duration, who, alsoAs?, exileOnGraveyard?}`.
+    /// `PLAY_PERMISSION_GRANT{objects, duration, who, alsoAs?, exileOnGraveyard?, limit?,
+    /// untilNextGrant?, entersTapped?}`.
     PlayPermissionGrant {
+        /// How many of the objects each player may play in all; without it, any number.
+        limit: Option<NonZeroU32>,
+        /// `Some(true)`: the next such permission of the same source ends this one.
+        until_next_grant: Option<bool>,
+        /// `Some(true)`: a permanent played with this permission enters tapped.
+        enters_tapped: Option<bool>,
         /// Replace stack-to-graveyard moves only for spells cast using this permission.
         exile_on_graveyard: Option<bool>,
         /// What may be played.
@@ -523,7 +571,7 @@ pub enum Instruction {
     },
 
     // --- Damage and life ---
-    /// `DEAL_DAMAGE{source, recipients, amount, divided?, choice?}`.
+    /// `DEAL_DAMAGE{source, recipients, amount, divided?, excessTo?, choice?}`.
     DealDamage {
         /// The damage source.
         source: ObjectSelectorAST,
@@ -535,6 +583,9 @@ pub enum Instruction {
         unpreventable: Option<bool>,
         /// Divided as the controller chooses.
         divided: Option<bool>,
+        /// Who is dealt the excess damage instead of the permanent (JSON member `excessTo`). Only
+        /// for damage that is not divided.
+        excess_to: Option<EventSubject>,
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
@@ -650,15 +701,19 @@ pub enum Instruction {
         /// Restrict to this kind, or allow every kind if absent.
         kind: Option<StickerKind>,
     },
-    /// `REGENERATE{objects}`.
+    /// `REGENERATE{objects, then?}`.
     Regenerate {
         /// What gets a regeneration shield.
         objects: ObjectSelectorAST,
+        /// What a triggered ability does each time an object regenerates this way (non-empty).
+        /// `$copied` is that object.
+        then: Option<Vec<Instruction>>,
     },
     /// Counter spells and, when specified, abilities on the stack.
     CounterSpell {
-        /// Also remove targeted activated or triggered abilities.
-        abilities: Option<bool>,
+        /// Also, or only, remove activated or triggered abilities: targeted ones or, with a filter
+        /// of the STACK, all that fit.
+        abilities: Option<CounterAbilities>,
         /// Countered spells go directly here instead of the graveyard.
         destination: Option<CounterDestination>,
         /// Computed generic mana payment, mutually exclusive with `unless`.
@@ -758,7 +813,7 @@ pub enum Instruction {
     },
 
     // --- Stack ---
-    /// `COPY_SPELL_OR_ABILITY{objects, newTargets?, copier?}`.
+    /// `COPY_SPELL_OR_ABILITY{objects, newTargets?, copier?, except?}`.
     CopySpellOrAbility {
         /// What is copied.
         objects: ObjectSelectorAST,
@@ -766,6 +821,8 @@ pub enum Instruction {
         new_targets: Option<bool>,
         /// CR 707.10. Defaults to the controller of the instruction.
         copier: Option<PlayerSelectorAST>,
+        /// CR 707.9. What the copy of a spell has different (a non-empty opaque object).
+        except: Option<BTreeMap<String, Value>>,
     },
     /// `CHANGE_TARGETS{objects, choice?}`.
     ChangeTargets {
@@ -774,8 +831,10 @@ pub enum Instruction {
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
-    /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?}`.
+    /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?, caster?}`.
     CastFrom {
+        /// Who casts, if it isn't the controller of the effect.
+        caster: Option<PlayerSelectorAST>,
         /// "Play" instead of "cast": a land card among the objects may be played too (CR 701.18b).
         lands: Option<bool>,
         /// Maximum number of spells cast (JSON `maxSpells`).
@@ -1049,6 +1108,8 @@ pub enum Instruction {
         first_payer: Option<String>,
         /// X defined by the payment instruction, scoped to this cost and either outcome.
         cost_x: Option<ValueExpressionAST>,
+        /// The cost is the mana cost of this object (CR 118.6); `cost` is then empty.
+        mana_cost_of: Option<crate::expr::ReferenceAST>,
         /// Who pays.
         payer: PlayerSelectorAST,
         /// The cost (non-empty).
@@ -1069,12 +1130,14 @@ pub enum Instruction {
         /// The modes (non-empty, distinct ids).
         modes: Vec<InstructionMode>,
     },
-    /// `VOTE{voters, choice, store, controllerFirst?}`.
+    /// `VOTE{voters, voterBind?, choice, store, controllerFirst?}`.
     Vote {
         /// Begin with the controller instead of the active player (CR 701.38a).
         controller_first: Option<bool>,
         /// Who votes.
         voters: PlayerSelectorAST,
+        /// The variable of the voter whose candidates are read (`$name`).
+        voter_bind: Option<String>,
         /// What each voter chooses.
         choice: ChoiceSpec,
         /// Where the result is stored (STR).
@@ -1130,7 +1193,7 @@ pub enum Instruction {
         /// The controller may choose fewer counters, including none.
         up_to: Option<bool>,
     },
-    /// `COPY_COUNTERS{from?, objects, kind?}` (CR 122.8, 608.2h).
+    /// `COPY_COUNTERS{from?, objects, kind?, each?, orRemove?}` (CR 122.8, 608.2h).
     CopyCounters {
         /// One object, using its last known information if it departed.
         /// When omitted, use each recipient's own counters.
@@ -1139,6 +1202,10 @@ pub enum Instruction {
         objects: ObjectSelectorAST,
         /// A counter kind to copy. When omitted, copy every kind.
         kind: Option<String>,
+        /// This many of each kind that is there, instead of as many as are there.
+        each: Option<u32>,
+        /// `orRemove`: the controller chooses for each kind whether they are put or removed.
+        or_remove: bool,
     },
 
     /// `LIBRARY_UNTIL{player,filter,count?,exile?,combined?,body}`. CR 701.13a, 701.20a-b.

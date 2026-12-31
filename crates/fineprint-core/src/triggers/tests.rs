@@ -3194,6 +3194,11 @@ fn unattached_occ(attachment: u64) -> TriggerEvent {
         .with_object(Some(o(attachment)), Some(o(attachment)))
 }
 
+/// The same, with the former host that a record names.
+fn unattached_from(attachment: u64, host: EventField) -> TriggerEvent {
+    unattached_occ(attachment).with_field("host", host)
+}
+
 fn attached_occ(attachment: u64) -> TriggerEvent {
     TriggerEvent::new(vec![EventKind::Attached])
         .with_object(Some(o(attachment)), Some(o(attachment)))
@@ -3258,7 +3263,7 @@ fn req_event_002_cr_701_3d_records_normalise_after_own_occurrences() {
             .with_field("recipient", EventField::Object(o(2)))
             .with_field("permanentHost", EventField::Value(FilterValue::Bool(true)))
     );
-    assert_eq!(got[1], unattached_occ(5));
+    assert_eq!(got[1], unattached_from(5, EventField::Object(o(1))));
     // A first attach is ATTACHED only.
     assert_eq!(
         got[2],
@@ -3267,10 +3272,10 @@ fn req_event_002_cr_701_3d_records_normalise_after_own_occurrences() {
     // The host's zone change, then its own link, then its attachments in record order.
     assert_eq!(got[3].subject_pre, Some(o(3)));
     assert!(got[3].kinds.contains(&EventKind::Dies));
-    assert_eq!(got[4], unattached_occ(3));
-    assert_eq!(got[5], unattached_occ(4));
-    assert_eq!(got[6], unattached_occ(7));
-    assert_eq!(got[7], unattached_occ(8));
+    assert_eq!(got[4], unattached_from(3, EventField::Object(o(1))));
+    assert_eq!(got[5], unattached_from(4, EventField::Object(o(3))));
+    assert_eq!(got[6], unattached_from(7, EventField::Object(o(3))));
+    assert_eq!(got[7], unattached_from(8, EventField::Player(p(2))));
 }
 
 // REQ-EVENT-002: CR 701.3d. Unattach and UnattachFrom yield exactly one UNATTACHED occurrence
@@ -3285,12 +3290,18 @@ fn req_event_002_cr_701_3d_explicit_unattach_not_duplicated() {
             host,
         },
     ] {
-        for records in [vec![], vec![unattach_rec(5, host)]] {
+        for (records, want) in [
+            (vec![], unattached_occ(5)),
+            (
+                vec![unattach_rec(5, host)],
+                unattached_from(5, EventField::Object(o(1))),
+            ),
+        ] {
             let got = one(with_records(
                 executed(event.clone(), Outcome::Applied),
                 records,
             ));
-            assert_eq!(got, vec![unattached_occ(5)], "{event:?}");
+            assert_eq!(got, vec![want], "{event:?}");
         }
     }
 }
@@ -3920,6 +3931,7 @@ fn target_slot(min: u32, max: u32) -> TargetSlotAST {
         total: None,
         previous: None,
         stack_kind: None,
+        chooser: None,
         stack_targets: None,
         if_cost: None,
         slot: 0,
@@ -3947,6 +3959,8 @@ fn modal(min: u32, max: u32, modes: Vec<ModeAST>) -> PendingTrigger {
         max,
         once_per: None,
         conditional: None,
+        x_bound: None,
+        random: None,
         repeats_allowed: None,
         modes,
     });

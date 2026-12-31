@@ -128,9 +128,15 @@ fn creatures_in_library() -> ObjectSelectorAST {
 
 fn search(count: i64, to: Zone, choice: Option<ChoiceSpec>) -> Instruction {
     Instruction::SearchLibrary {
+        attached_to: None,
+        entry_counters: None,
+        face_down: None,
+        link_id: None,
         different_names: None,
         remainder_zone: None,
         split_chooser: None,
+        split_count: None,
+        remainder_tapped: None,
         shuffle_first: None,
         include_graveyard: None,
         include_hand: None,
@@ -174,9 +180,15 @@ fn owners(r: &Run, events: &[GameEvent]) -> Vec<PlayerId> {
 /// Every player searches their own library.
 fn search_all(count: i64, to: Zone, position: Option<DslPosition>) -> Instruction {
     Instruction::SearchLibrary {
+        attached_to: None,
+        entry_counters: None,
+        face_down: None,
+        link_id: None,
         different_names: None,
         remainder_zone: None,
         split_chooser: None,
+        split_count: None,
+        remainder_tapped: None,
         shuffle_first: None,
         include_graveyard: None,
         include_hand: None,
@@ -1386,9 +1398,15 @@ fn zone_property_all_players_batch_equals_one_player_after_another() {
                 discard(player, n, Some(s))
             }
             _ => Instruction::SearchLibrary {
+                attached_to: None,
+                entry_counters: None,
+                face_down: None,
+                link_id: None,
                 different_names: None,
                 remainder_zone: None,
                 split_chooser: None,
+                split_count: None,
+                remainder_tapped: None,
                 shuffle_first: None,
                 include_graveyard: None,
                 include_hand: None,
@@ -1923,6 +1941,9 @@ fn z11_play_permission_grant_one_call_per_pair() {
     let e2 = h.add(ZoneKind::Exile, P1, Card::Land);
     let cx = bind(ctx_src(P1, src), "o", ro(&[e1, e2]));
     let instr = Instruction::PlayPermissionGrant {
+        until_next_grant: None,
+        enters_tapped: None,
+        limit: None,
         exile_on_graveyard: None,
         objects: sel("o"),
         duration: eot(),

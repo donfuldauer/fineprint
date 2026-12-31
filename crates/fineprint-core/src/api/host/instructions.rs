@@ -21,7 +21,7 @@ use fineprint_dsl::expr::{ReferenceAST, Zone};
 pub(super) struct MoveEntry {
     // None leaves host selection to the ordinary Aura entry rule. A
     // specified selector can resolve to no object, forbidding a fallback.
-    pub(super) attached_to: Option<Vec<ObjectId>>,
+    pub(super) attached_to: Option<Vec<crate::permanent::AttachTarget>>,
     pub(super) origins: std::collections::BTreeSet<ObjectId>,
     pub(super) counters: Vec<(String, i64)>,
     pub(super) tapped: bool,
@@ -215,6 +215,9 @@ fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
         }),
         ChooseMode { modes, .. } => first_unsupported(modes.iter().flat_map(|m| &m.effect)),
         CreateDelayedTrigger { effect, .. } => first_unsupported(effect),
+        Regenerate {
+            then: Some(then), ..
+        } => first_unsupported(then),
         ReflexiveTrigger {
             if_action_taken,
             effect,
@@ -329,6 +332,7 @@ pub(super) fn supported(i: &Instruction) -> bool {
     unsupported_in(i).is_none()
 }
 
+use super::replacement::AfterMove;
 use super::work_limits::fault_in;
 
 impl World {
@@ -939,8 +943,20 @@ impl World {
         i: &Instruction,
     ) -> Result<(), Interrupt> {
         if let Instruction::SearchLibrary {
+            attached_to: Some(_),
+            ..
+        }
+        | Instruction::SearchLibrary {
+            entry_counters: Some(_),
+            ..
+        }
+        | Instruction::SearchLibrary {
             tapped: Some(true),
             to_zone: Zone::Battlefield,
+            ..
+        }
+        | Instruction::SearchLibrary {
+            remainder_tapped: Some(true),
             ..
         } = i
         {
@@ -994,18 +1010,8 @@ impl World {
         }
         // CR 608.2h. The amounts and initial object identities are fixed
         // before any of the recipients moves or a replacement can intervene.
-        let mut counters = Vec::new();
-        for (kind, amount) in entry_counters.take().into_iter().flatten() {
-            let amount = interp::eval_value(self, &local, &amount).map_err(broken)?;
-            if amount > 0 {
-                counters.push((kind, amount));
-            }
-        }
-        let requested = attached_to
-            .take()
-            .map(|selector| interp::select_objects(self, &local, &selector).map(|r| r.items))
-            .transpose()
-            .map_err(broken)?;
+        let counters = self.entry_amounts(&local, entry_counters.take())?;
+        let requested = self.entry_hosts(&local, attached_to.take())?;
         let attacking = attacking.take() == Some(true);
         let tapped = step_tapped.take() == Some(true);
         let origins: std::collections::BTreeSet<_> = interp::select_objects(self, &local, objects)
@@ -1076,6 +1082,54 @@ impl World {
         self.place_entry_lore(choices)
     }
 
+    // The counters of each kind with which a card enters.
+    fn entry_amounts(
+        &self,
+        ctx: &EvalContext,
+        counters: Option<BTreeMap<String, fineprint_dsl::expr::ValueExpressionAST>>,
+    ) -> Result<Vec<(String, i64)>, Interrupt> {
+        let mut amounts = Vec::new();
+        for (kind, amount) in counters.into_iter().flatten() {
+            let amount = interp::eval_value(self, ctx, &amount).map_err(broken)?;
+            if amount > 0 {
+                amounts.push((kind, amount));
+            }
+        }
+        Ok(amounts)
+    }
+
+    // CR 303.4, 303.4b. The permanent or player to which a card enters attached.
+    fn entry_hosts(
+        &self,
+        ctx: &EvalContext,
+        selector: Option<ObjectSelectorAST>,
+    ) -> Result<Option<Vec<crate::permanent::AttachTarget>>, Interrupt> {
+        use crate::permanent::AttachTarget;
+        let host = |referent| match referent {
+            interp::Referent::Object(id) => AttachTarget::Permanent(id),
+            interp::Referent::Player(p) => AttachTarget::Player(p),
+        };
+        Ok(match selector {
+            None => None,
+            Some(ObjectSelectorAST::Ref(reference)) => Some(
+                interp::resolve_reference(self, ctx, &reference)
+                    .map_err(broken)?
+                    .items
+                    .into_iter()
+                    .map(host)
+                    .collect(),
+            ),
+            Some(selector) => Some(
+                interp::select_objects(self, ctx, &selector)
+                    .map_err(broken)?
+                    .items
+                    .into_iter()
+                    .map(AttachTarget::Permanent)
+                    .collect(),
+            ),
+        })
+    }
+
     // CR 614.12. Keep the seed scoped to the original identities and
     // restore the outer move even on an interrupted nested choice.
     pub(super) fn with_tapped_entries<R>(
@@ -1101,23 +1155,61 @@ impl World {
         i: &Instruction,
     ) -> Result<(), Interrupt> {
         let mut step = i.clone();
+        let mut all_tapped = false;
         if let Instruction::Move { tapped, .. } | Instruction::SearchLibrary { tapped, .. } =
             &mut step
         {
-            *tapped = None;
+            all_tapped = tapped.take() == Some(true);
+        }
+        let mut counters = Vec::new();
+        let mut attached_to = None;
+        let mut origins: std::collections::BTreeSet<_> = self
+            .game
+            .turn_order()
+            .iter()
+            .flat_map(|&player| self.zones.contents(ZoneId::Library(player)))
+            .collect();
+        if let Instruction::SearchLibrary {
+            attached_to: host,
+            entry_counters,
+            include_graveyard,
+            include_hand,
+            ..
+        } = &mut step
+        {
+            // CR 608.2h. The amounts and the host are fixed before the search.
+            counters = self.entry_amounts(local, entry_counters.take())?;
+            attached_to = self.entry_hosts(local, host.take())?;
+            for &player in self.game.turn_order() {
+                if *include_graveyard == Some(true) {
+                    origins.extend(self.zones.contents(ZoneId::Graveyard(player)));
+                }
+                if *include_hand == Some(true) {
+                    origins.extend(self.zones.contents(ZoneId::Hand(player)));
+                }
+            }
+        }
+        // Only the rest goes to the battlefield: a split has two different zones.
+        if let Instruction::SearchLibrary {
+            remainder_tapped, ..
+        } = &mut step
+        {
+            all_tapped |= remainder_tapped.take() == Some(true);
         }
         // CR 603.2e, 614.12. The permanents enter tapped. They do not become tapped, so the
         // status is set before the entry is observed, without a Tap event.
         let before = self.clone();
         let mark = self.events.log().len();
         self.assemble_entry(&before, |w| {
-            let origins = w
-                .game
-                .turn_order()
-                .iter()
-                .flat_map(|&player| w.zones.contents(ZoneId::Library(player)))
-                .collect();
-            w.with_tapped_entries(origins, |w| w.zone_action(choices, local, &step))?;
+            let previous = w.play.hooks.entering.replace(MoveEntry {
+                origins: origins.clone(),
+                attached_to: attached_to.clone(),
+                counters: counters.clone(),
+                tapped: all_tapped,
+            });
+            let result = w.zone_action(choices, local, &step);
+            w.play.hooks.entering = previous;
+            result?;
             let entered: Vec<_> = w
                 .events
                 .log()
@@ -1134,7 +1226,9 @@ impl World {
                 })
                 .collect();
             for id in entered {
-                if w.permanents.get(id).is_some() && w.zones.object(id).is_some_and(|o| o.face_down)
+                if all_tapped
+                    && w.permanents.get(id).is_some()
+                    && w.zones.object(id).is_some_and(|o| o.face_down)
                 {
                     w.permanents
                         .set_tapped(id, true)
@@ -1365,7 +1459,11 @@ impl World {
                         let target = match host {
                             AttachTarget::Permanent(target) => target,
                             // CR 702.16c. A player's protection from everything.
-                            AttachTarget::Player(player) => return !named(r, player),
+                            AttachTarget::Player(player) => {
+                                return !named(r, player)
+                                    || params.contains_key("attachments")
+                                        && !self.combat_selects(r, "attachments", id);
+                            }
                             AttachTarget::Card(_) => return true,
                         };
                         !self.combat_selects(r, "host", target)
@@ -1699,12 +1797,14 @@ impl World {
         for id in protection {
             registry.remove(id);
         }
-        for (id, healed) in destruction {
+        let mut regenerated = std::collections::BTreeSet::new();
+        for (id, saved) in destruction {
             registry.remove(id);
             if report.applications.contains(&id) {
-                for object in healed {
+                for object in saved.healed {
                     self.events.markers_mut().heal(object);
                 }
+                regenerated.extend(saved.regenerated);
             }
         }
         for (id, group) in &registry.live_prevention {
@@ -1721,6 +1821,10 @@ impl World {
         registry.blocked_regeneration.clear();
         registry.unpreventable.clear();
         self.replacements = registry;
+        for object in regenerated {
+            self.clear_damage_and_remove_from_combat(object)?;
+        }
+        self.regeneration_followups(&before, |id| report.applications.contains(&id))?;
         if !spent.is_empty() {
             self.expire_flow_with(None, spent)?;
         }
@@ -1789,8 +1893,12 @@ impl World {
         }
         // CR 701.24c. Shuffle after all simultaneous movers arrive and
         // after observation has recorded the previously visible cards.
-        for owner in shuffles {
-            self.shuffle_library(owner)?;
+        let mut more = Vec::new();
+        for after in shuffles {
+            match after {
+                AfterMove::Shuffle(owner) => self.shuffle_library(owner)?,
+                AfterMove::Do(done) => more.push(done),
+            }
         }
         self.place_entry_lore(choices)?;
         // A countered or moved spell no longer owns targets or a proposal.
@@ -1809,11 +1917,87 @@ impl World {
         }
         self.return_exiled(choices)?;
         self.follow_damage(&before, choices, consequences, handled)?;
+        for done in more {
+            self.after_move(choices, &done)?;
+        }
         Ok(report)
     }
 }
 
 impl World {
+    /// CR 118.12a, 608.2d. Which of several costs `payer` tries to pay, if any. A cost that no
+    /// mana ability could make payable isn't offered.
+    fn choose_payment<'a>(
+        &self,
+        choices: &mut ChoiceContext<'_>,
+        payer: PlayerId,
+        source: ObjectId,
+        options: &'a [CostAST],
+    ) -> Result<Option<&'a CostAST>, Interrupt> {
+        use crate::casting::PayState;
+        use crate::choice::*;
+        let mut offered = Vec::new();
+        for option in options {
+            let possible = matches!(option, CostAST::PayMana { .. })
+                || match option {
+                    CostAST::PayLife { amount } => u64::try_from(
+                        interp::eval_value(self, &self.linked_context(payer, source), amount)
+                            .map_err(broken)?,
+                    )
+                    .is_ok_and(|n| self.clone().pay_life(payer, n).is_ok()),
+                    _ => {
+                        let mut trial = self.clone();
+                        trial.play.paying_on_resolution = true;
+                        trial.pay_cost_item(payer, source, option).is_ok()
+                    }
+                };
+            if possible {
+                offered.push(option);
+            }
+        }
+        // The payment itself can be declined.
+        if offered.len() < 2 {
+            return Ok(offered.first().copied());
+        }
+        let label = |cost: &CostAST| serde_json::to_string(cost).map_err(broken);
+        let request = PendingChoiceRequest {
+            request_id: choices.next_request_id(),
+            chooser: payer,
+            choice_type: ChoiceType::ChooseModes,
+            reason: ChoiceReason {
+                cr: "CR 118.12a".into(),
+                source: Some(source),
+            },
+            min: 0,
+            max: 1,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::SelectModes { modes: vec![] },
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 0,
+                max: 1,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::ChooseModes {
+                labels: offered
+                    .iter()
+                    .copied()
+                    .map(label)
+                    .collect::<Result<_, _>>()?,
+                repeats_allowed: false,
+                mode_costs: vec![],
+            },
+        };
+        let answer = choices.ask(request.clone())?;
+        request.validate(&answer).map_err(failure)?;
+        let ChoiceResponse::SelectModes { modes } = answer else {
+            return Err(failure("expected a cost".into()));
+        };
+        Ok(modes
+            .first()
+            .and_then(|&index| offered.get(index as usize).copied()))
+    }
+
     fn pay_required_cost(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -1825,6 +2009,15 @@ impl World {
         let Some(source) = source else {
             return Ok(false);
         };
+        // CR 101.2, 118.3. A payment that the effect can't make the player do isn't possible.
+        let banned = match cost {
+            CostAST::Sacrifice { .. } => self.cause_prohibited("SACRIFICE", payer, None),
+            CostAST::Discard { .. } => self.cause_prohibited("DISCARD", payer, None),
+            _ => false,
+        };
+        if banned {
+            return Ok(false);
+        }
         if matches!(cost, CostAST::PayMana { .. }) {
             use crate::casting::{CostBasis, determine_total_cost, resolution_payment};
             // Only a single fixed mana price passes DSL validation.
@@ -1872,10 +2065,41 @@ impl EffectHost for World {
             .find(|e| e.id == id && !matches!(e.kind, crate::resolve::EntryKind::Spell(_)))
             .map(|e| e.controller)
     }
+    fn stack_abilities(&self, ctx: &EvalContext) -> Vec<ObjectId> {
+        let stack = &self.play.stack;
+        // CR 608.2n. The resolving ability is still on top of the stack.
+        let resolves = |i: usize, e: &crate::resolve::StackEntry| {
+            i + 1 == stack.len() && e.controller == ctx.controller && e.source == ctx.source
+        };
+        stack
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| {
+                !matches!(e.kind, crate::resolve::EntryKind::Spell(_)) && !resolves(*i, e)
+            })
+            .map(|(_, e)| e.id)
+            .collect()
+    }
     fn counter_stack_ability(&mut self, id: ObjectId) {
         self.pop_entry(id);
     }
 
+    fn excess_of(&self, source: ObjectId, target: ObjectId, amount: i64) -> Option<i64> {
+        let markers = self.events.markers();
+        let deathtouch = self
+            .combat_object(source)
+            .map(|c| c.characteristics)
+            .or_else(|| self.lki.get(source).map(|r| r.characteristics().clone()))
+            .is_some_and(|c| crate::events::damage_keywords(&c).deathtouch);
+        Some(crate::events::excess_damage(
+            &self.combat_object(target)?.characteristics,
+            |kind| markers.counter(target, kind),
+            markers.damage(target),
+            0,
+            deathtouch,
+            amount,
+        ))
+    }
     fn record_life_lost(&mut self, amount: i64) {
         self.play.hooks.flow.life_lost = amount;
     }
@@ -1975,6 +2199,9 @@ impl EffectHost for World {
             .map_err(super::flow::unasked)?;
         self.library_shuffled(player).map_err(super::flow::unasked)
     }
+    fn may_be_found(&self, card: ObjectId) -> bool {
+        self.entry_host_allows(card)
+    }
     fn cant_search(&self, player: PlayerId) -> bool {
         self.search_prohibited(player)
     }
@@ -1986,6 +2213,10 @@ impl EffectHost for World {
             Prohibited::GainLife(p) => self.life_prohibited(p, 1),
             Prohibited::LoseLife(p) => self.life_prohibited(p, -1),
             Prohibited::Draw(p) => self.draw_prohibited(p),
+            Prohibited::Sacrifice(id) => self
+                .live_controller(id)
+                .is_some_and(|p| self.cause_prohibited("SACRIFICE", p, Some(id))),
+            Prohibited::Discard(p) => self.cause_prohibited("DISCARD", p, None),
             Prohibited::Counter(id) if self.play.protected_spells.contains(&id) => true,
             Prohibited::Counter(id) => self.live_rules().is_ok_and(|rules| {
                 rules
@@ -2011,6 +2242,17 @@ impl EffectHost for World {
     fn duration_already_ended(&self, d: &DurationAST, source: Option<ObjectId>) -> bool {
         matches!(d, DurationAST::WhileSourceOnBattlefield)
             && source.is_none_or(|o| self.permanents.get(o).is_none())
+    }
+    fn end_previous_grants(&mut self, source: Option<ObjectId>) {
+        let ends =
+            |g: &PlayPermission| g.until_next_grant && g.source.is_some() && g.source == source;
+        self.play.hooks.grants.retain(|(g, _)| !ends(g));
+    }
+    fn next_play_group(&self) -> u64 {
+        let used = self.play.hooks.grants.iter().filter_map(|(g, _)| g.limit);
+        used.map(|(group, _)| group)
+            .max()
+            .map_or(0, |n| n.saturating_add(1))
     }
     fn grant_play_permission(
         &mut self,
@@ -2058,6 +2300,18 @@ impl EffectHost for World {
         let Some(source) = context.source else {
             return Ok(false);
         };
+        if let [CostAST::PayOneOf { options }] = cost {
+            let Some(chosen) = self.choose_payment(choices, payer, source, options)? else {
+                return Ok(false);
+            };
+            return self.pay_resolution_cost(
+                choices,
+                payer,
+                std::slice::from_ref(chosen),
+                mandatory,
+                context,
+            );
+        }
         // CR 118.12, 603.3. The offer and its actual payment share
         // this occurrence's amount, even when a choice suspends execution.
         use fineprint_dsl::expr::ValueExpressionAST as Expr;
@@ -2105,6 +2359,7 @@ impl EffectHost for World {
                     .chosen
                     .insert(key, interp::ChosenValue::Number(amount));
             }
+            super::payments::bind_sacrificed(context);
         }
         result
     }
@@ -2145,6 +2400,7 @@ impl EffectHost for World {
         // even when it is affordable. Restore the scope on suspension too.
         let outer = std::mem::replace(&mut choices.paying_unless, true);
         let resolving = std::mem::replace(&mut self.play.paying_on_resolution, true);
+        let with_x = std::mem::replace(&mut self.play.paying_x, super::symbols::has_x(items));
         // CR 601.2h, 118.3. The items are paid one by one, but the source's own {T} and {Q} belong
         // to the whole cost, as in the cost of an activated ability.
         let symbols = crate::casting::OwnSymbols::of(self.cost_source(source), cost.other());
@@ -2152,6 +2408,7 @@ impl EffectHost for World {
         let result = optional_payment(self, choices, p, source, &cost);
         self.play.own_symbols = paying;
         self.play.paying_on_resolution = resolving;
+        self.play.paying_x = with_x;
         choices.paying_unless = outer;
         result
     }

@@ -97,4 +97,5 @@ pub use types::{
 };
 pub(crate) use types::{
     Consequence, DamageAllowance, DamageResult, DamageResults, Handled, LivePrevention, Redirect,
+    RegenerationThen,
 };

@@ -416,7 +416,11 @@ fn shape(kind: ChoiceKind, r: &ResolvedChoice) -> Result<Shape, ChoiceError> {
                 }),
             }
         }
-        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::CardType | ChoiceKind::Pile => {
+        ChoiceKind::Color
+        | ChoiceKind::CreatureType
+        | ChoiceKind::CardType
+        | ChoiceKind::Pile
+        | ChoiceKind::CounterKind => {
             let values = want_strings(&r.candidates)?.to_vec();
             exactly_one_of(values.len())?;
             let first = values[0].clone();

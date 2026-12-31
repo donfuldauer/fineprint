@@ -93,6 +93,45 @@ struct Fixer<'a> {
     world: &'a World,
     ctx: &'a EvalContext,
     lists: Vec<Vec<Referent>>,
+    /// The names that the instructions around or before the current one give, as [`given_names`].
+    own: BTreeSet<String>,
+}
+
+/// The variables and memory keys that the instruction `map` gives to its own body, and those that
+/// stay for the instructions after it.
+fn given_names(map: &Map<String, Value>) -> (Vec<String>, Vec<String>) {
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
+    let mut inside: Vec<String> = match map.get("captures") {
+        Some(Value::Object(named)) => named.keys().cloned().collect(),
+        _ => vec![],
+    };
+    let event = map.get("trigger").and_then(|t| t.get("event"));
+    inside.extend(text(event.and_then(|e| e.get("bind"))));
+    let Some(op) = map.get("op").and_then(Value::as_str) else {
+        return (inside, vec![]);
+    };
+    for key in [
+        "bind",
+        "eachChooser",
+        "controllerBind",
+        "previousBind",
+        "unpaidBind",
+        "firstPayer",
+        "voterBind",
+    ] {
+        inside.extend(text(map.get(key)));
+    }
+    let mut after = vec![];
+    match op {
+        "FOR_EACH" if !map.contains_key("bind") => inside.push("$it".into()),
+        "LIBRARY_UNTIL" => {
+            inside.extend(["$libraryBatch", "$libraryMatched", "$libraryOther"].map(String::from));
+        }
+        "REMEMBER" => after.extend(text(map.get("key"))),
+        "VOTE" => after.extend(text(map.get("store")).map(|store| format!("{store}.winners"))),
+        _ => (),
+    }
+    (inside, after)
 }
 
 impl Fixer<'_> {
@@ -104,11 +143,13 @@ impl Fixer<'_> {
             Value::Object(map) => {
                 // An ability that the instructions create announces its own targets.
                 if map.contains_key("targets") || map.contains_key("captures") {
+                    let (inside, after) = self.enter(map);
                     self.fix_outer(map);
+                    self.leave(inside, after);
                     return;
                 }
                 if !self.reference(map, false) {
-                    map.values_mut().for_each(|v| self.fix(v));
+                    self.within(map, Self::fix);
                 }
             }
             _ => {}
@@ -129,11 +170,31 @@ impl Fixer<'_> {
             Value::Array(items) => items.iter_mut().for_each(|v| self.fix_untargeted(v)),
             Value::Object(map) => {
                 if !self.reference(map, true) {
-                    map.values_mut().for_each(|v| self.fix_untargeted(v));
+                    self.within(map, Self::fix_untargeted);
                 }
             }
             _ => {}
         }
+    }
+
+    /// Runs `step` on every member of `map`, which knows the names that `map` gives.
+    fn within(&mut self, map: &mut Map<String, Value>, step: fn(&mut Self, &mut Value)) {
+        let (inside, after) = self.enter(map);
+        map.values_mut().for_each(|v| step(self, v));
+        self.leave(inside, after);
+    }
+
+    fn enter(&mut self, map: &Map<String, Value>) -> (Vec<String>, Vec<String>) {
+        let (mut inside, after) = given_names(map);
+        inside.retain(|name| self.own.insert(name.clone()));
+        (inside, after)
+    }
+
+    fn leave(&mut self, inside: Vec<String>, after: Vec<String>) {
+        for name in inside {
+            self.own.remove(&name);
+        }
+        self.own.extend(after);
     }
 
     /// Fixes `map` if it is a reference, alone or as the member of a predicate. Whether it is one.
@@ -154,6 +215,15 @@ impl Fixer<'_> {
             return true;
         };
         if stays(&reference) {
+            return true;
+        }
+        // CR 608.2h. What the instructions themselves choose or remember is known only then.
+        let given = match &reference {
+            ReferenceAST::Bound { var } => self.own.contains(var),
+            ReferenceAST::Remembered { key } => self.own.contains(key),
+            _ => false,
+        };
+        if given {
             return true;
         }
         let named =
@@ -213,7 +283,129 @@ pub(super) fn damage_rule_fault(rule: &RuleModification) -> Option<String> {
         .then(|| "DAMAGE_RULE: this change can't be limited to an amount of damage".into())
 }
 
+/// REQ-ING-008. Why play would never apply the `DRAW_RULE` `rule` of a resolved effect, or would
+/// apply it too often. One with an `ability` replaces draws; `uses` is 1 for "the next time".
+pub(super) fn draw_rule_fault(rule: &RuleModification) -> Option<String> {
+    if rule.kind != RuleKind::DrawRule
+        || !(rule.params.contains_key(ABILITY) || rule.params.contains_key(USES))
+    {
+        return None;
+    }
+    let Some(a) = ability_of(rule) else {
+        return Some("DRAW_RULE needs a REPLACEMENT ability".into());
+    };
+    if a.matcher.event != fineprint_dsl::ability::EventKind::Drawn {
+        return Some("DRAW_RULE replaces draws only".into());
+    }
+    if !matches!(
+        a.replace_with.as_slice(),
+        [ReplacementOp::Skip | ReplacementOp::Instead { .. }]
+    ) || a.matcher.filters.as_ref().is_some_and(|f| !f.is_empty())
+    {
+        return Some("DRAW_RULE: this change isn't supported".into());
+    }
+    (rule.params.keys().any(|k| k != ABILITY && k != USES)
+        || rule.params.get(USES).is_some_and(|n| *n != 1))
+    .then(|| "DRAW_RULE has a limit that a match doesn't read".into())
+}
+
+/// CR 107.3. Writes the announced `x` for every X among the numbers of `v`. An ability inside `v`
+/// keeps its own.
+fn write_x(v: &mut Value, x: i64) {
+    match v {
+        Value::Array(items) => items.iter_mut().for_each(|v| write_x(v, x)),
+        Value::Object(map) if !map.contains_key("abilityId") => {
+            for (key, v) in map.iter_mut() {
+                if *v == "X" && !matches!(key.as_str(), "name" | "names" | "kind" | "id") {
+                    *v = json!({"LITERAL": x.clamp(-MAX_LITERAL, MAX_LITERAL)});
+                } else {
+                    write_x(v, x);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A replacement of draws that a resolved effect made: its effect, whether applying it uses it up,
+/// the context with what its references name, and the ability.
+pub(super) struct DrawRule {
+    pub(super) origin: EffectId,
+    pub(super) once: bool,
+    pub(super) ctx: EvalContext,
+    pub(super) ability: ReplacementAbilityAST,
+}
+
 impl World {
+    /// CR 608.2h, 611.2a. As [`World::fix_damage_rule`], for a `DRAW_RULE` with an ability.
+    pub(super) fn fix_draw_rule(&self, ctx: &EvalContext, rule: &mut RuleModification) -> bool {
+        if rule.kind != RuleKind::DrawRule {
+            return false;
+        }
+        let Some(ability) = rule.params.get_mut(ABILITY) else {
+            return false;
+        };
+        if let Some(x) = ctx.x
+            && let Some(ops) = ability.get_mut("replaceWith")
+        {
+            write_x(ops, x);
+        }
+        let mut fixer = Fixer {
+            world: self,
+            ctx,
+            lists: vec![],
+            own: BTreeSet::new(),
+        };
+        fixer.fix(ability);
+        let lists = fixer.lists;
+        self.store_references(rule, &lists);
+        true
+    }
+
+    /// The replacements of draws of `player` that resolved effects made and that are in force.
+    /// CR 614.5. Each effect gets an ability id of its own, so two of them both apply.
+    pub(super) fn draw_rules(&self, player: PlayerId) -> Vec<DrawRule> {
+        let mut found = Vec::new();
+        for (origin, effect) in self.play.hooks.flow.post.rule_effects() {
+            if effect.modification.kind != RuleKind::DrawRule {
+                continue;
+            }
+            let Some(mut ability) = ability_of(&effect.modification) else {
+                continue;
+            };
+            let ctx = Self::rule_context(&RuleEntry {
+                id: origin,
+                players: BTreeSet::new(),
+                controller: effect.controller,
+                source: effect.source,
+                timestamp: effect.timestamp,
+                modification: effect.modification.clone(),
+            });
+            // CR 608.2h. Who a target or another reference names was fixed on resolution.
+            if let fineprint_dsl::ability::EventSubject::Object(
+                fineprint_dsl::expr::ObjectSelectorAST::Ref(r @ ReferenceAST::Linked { .. }),
+            ) = &ability.matcher.affected
+            {
+                if !resolve_reference(self, &ctx, r)
+                    .is_ok_and(|named| named.items.contains(&Referent::Player(player)))
+                {
+                    continue;
+                }
+                ability.matcher.affected = fineprint_dsl::ability::EventSubject::Players(
+                    fineprint_dsl::expr::PlayerGroup::AllPlayers,
+                );
+            }
+            ability.base.ability_id = format!("{}#{}", ability.base.ability_id, origin.get());
+            found.push(DrawRule {
+                origin,
+                once: effect.modification.params.contains_key(USES),
+                ctx,
+                ability,
+            });
+        }
+        found
+    }
+
     /// CR 608.2h, 611.2a. Fixes what the ability of a `DAMAGE_RULE` refers to, as the effect of
     /// `ctx` is applied. Its filters stay live (CR 611.2c). Returns whether `rule` is one.
     pub(super) fn fix_damage_rule(&self, ctx: &EvalContext, rule: &mut RuleModification) -> bool {
@@ -251,6 +443,7 @@ impl World {
             world: self,
             ctx,
             lists: vec![],
+            own: BTreeSet::new(),
         };
         fixer.fix(ability);
         let lists = fixer.lists;

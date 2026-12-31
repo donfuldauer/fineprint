@@ -29,6 +29,7 @@ fn deal(amount: i64, divided: Option<bool>, choice: Option<ChoiceSpec>) -> Instr
         source: self_sel(),
         recipients: EventSubject::Object(sel("r")),
         amount: lit(amount),
+        excess_to: None,
         divided,
         choice,
     }
@@ -100,7 +101,10 @@ fn destroy(var: &str, no_regeneration: Option<bool>) -> Instruction {
 }
 
 fn regenerate(var: &str) -> Instruction {
-    Instruction::Regenerate { objects: sel(var) }
+    Instruction::Regenerate {
+        objects: sel(var),
+        then: None,
+    }
 }
 
 fn creatures() -> ObjectSelectorAST {

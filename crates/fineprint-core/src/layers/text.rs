@@ -230,9 +230,26 @@ pub fn resolve_predicate_words(
             lhs: value(lhs)?,
             rhs: value(rhs)?,
         },
+        PredicateAST::BlockPairThisTurn { role, with } => PredicateAST::BlockPairThisTurn {
+            role: *role,
+            with: match with {
+                Some(p) => Some(Box::new(resolve_predicate_words(p, stream)?)),
+                None => None,
+            },
+        },
         PredicateAST::Controls { selector, player } => PredicateAST::Controls {
             selector: Box::new(resolve_selector_words(selector, stream)?),
             player: player.clone(),
+        },
+        PredicateAST::AttachedTo { to } => PredicateAST::AttachedTo {
+            to: Box::new(resolve_selector_words(to, stream)?),
+        },
+        PredicateAST::SharesAny { attr, with_any } => PredicateAST::SharesAny {
+            attr: *attr,
+            with_any: Box::new(resolve_selector_words(with_any, stream)?),
+        },
+        PredicateAST::HasAttached { selector } => PredicateAST::HasAttached {
+            selector: Box::new(resolve_selector_words(selector, stream)?),
         },
         // Leaves without word references, TEXT_TOKEN_MATCH (read by `text_token_matches`),
         // SAME_AS references and player selectors (which carry no predicates).
@@ -354,8 +371,35 @@ pub fn resolve_value_words(
                     condition: pred(condition)?,
                 }
             }
-            HistoryQuery::ManaSpentToCast { reference, color } => HistoryQuery::ManaSpentToCast {
+            HistoryQuery::ZoneChangesThisTurn {
+                from,
+                to,
+                arrived,
+                condition,
+            } => HistoryQuery::ZoneChangesThisTurn {
+                from: *from,
+                to: *to,
+                arrived: *arrived,
+                condition: pred(condition)?,
+            },
+            HistoryQuery::DamageThisTurn(q) => {
+                let part = |p: &Option<Box<PredicateAST>>| match p {
+                    Some(p) => resolve_predicate_words(p, stream).map(|p| Some(Box::new(p))),
+                    None => Ok(None),
+                };
+                HistoryQuery::DamageThisTurn(fineprint_dsl::expr::DamageHistory {
+                    source: part(&q.source)?,
+                    recipient: part(&q.recipient)?,
+                    ..q.clone()
+                })
+            }
+            HistoryQuery::ManaSpentToCast {
+                reference,
+                color,
+                source,
+            } => HistoryQuery::ManaSpentToCast {
                 reference: reference.clone(),
+                source: source.clone(),
                 color: match color {
                     Some(w) => Some(word(w)?),
                     None => None,

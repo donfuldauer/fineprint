@@ -357,6 +357,70 @@ impl World {
         })
     }
 
+    /// CR 115.1. A resolved TARGETING_RULE about a group stands for one rule about each member of
+    /// the group as it is now. Any other effect stays as it is.
+    fn targeting_parts(&self, origin: EffectId, effect: RuleEffect) -> Vec<RuleEffect> {
+        let params = &effect.modification.params;
+        if effect.modification.kind != RuleKind::TargetingRule {
+            return vec![effect];
+        }
+        let entry = crate::layers::RuleEntry {
+            id: origin,
+            players: BTreeSet::new(),
+            controller: effect.controller,
+            source: effect.source,
+            timestamp: effect.timestamp,
+            modification: effect.modification.clone(),
+        };
+        let (key, members): (_, Vec<u64>) = if let Some(raw) = params.get("objects") {
+            let named = match params.get("bound:objects") {
+                Some(serde_json::Value::Array(ids)) => {
+                    ids.iter().filter_map(serde_json::Value::as_u64).collect()
+                }
+                Some(one) => one.as_u64().into_iter().collect(),
+                None => serde_json::from_value::<ObjectSelectorAST>(raw.clone())
+                    .ok()
+                    .and_then(|s| select_objects(self, &Self::rule_context(&entry), &s).ok())
+                    .map_or(vec![], |set| set.items.iter().map(|id| id.get()).collect()),
+            };
+            ("target_object", named)
+        } else if let Some(raw) = params.get("target_player").filter(|v| !v.is_u64()) {
+            let named = match params.get("boundPlayers:target_player") {
+                Some(serde_json::Value::Array(ids)) => {
+                    ids.iter().filter_map(serde_json::Value::as_u64).collect()
+                }
+                _ => self.targeted_seats(raw, effect.controller, effect.source),
+            };
+            ("target_player", named)
+        } else {
+            return vec![effect];
+        };
+        let parts = members.into_iter().map(|id| {
+            let mut one = effect.clone();
+            one.modification.params.remove("objects");
+            one.modification.params.insert(key.into(), id.into());
+            one
+        });
+        parts.collect()
+    }
+
+    /// The players that the selector `raw` of a TARGETING_RULE names now.
+    fn targeted_seats(
+        &self,
+        raw: &serde_json::Value,
+        controller: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Vec<u64> {
+        let Ok(selector) = serde_json::from_value::<PlayerSelectorAST>(raw.clone()) else {
+            return vec![];
+        };
+        let seats = self.game.turn_order().iter();
+        seats
+            .filter(|&&p| self.matches_player(&selector, controller, source, p))
+            .map(|p| p.get())
+            .collect()
+    }
+
     /// Rebuild from the layer-evaluated board at every declaration and priority window.
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
         let mut effects = self.live_player_effects()?;
@@ -377,9 +441,11 @@ impl World {
                     .params
                     .insert("resolvedPriceId".into(), origin.get().into());
             }
-            effects
-                .register_rule(EffectId::new(effects.len() as u64), entry)
-                .map_err(|e| failure(format!("resolved rule: {e:?}")))?;
+            for entry in self.targeting_parts(origin, entry) {
+                effects
+                    .register_rule(EffectId::new(effects.len() as u64), entry)
+                    .map_err(|e| failure(format!("resolved rule: {e:?}")))?;
+            }
         }
         let board = Board::of(self);
         let layers = self.game.effects();
@@ -465,6 +531,18 @@ impl World {
                             }
                             m.params.insert("usageKey".into(), key.into());
                         }
+                    }
+                    // CR 601.3, 400.7. The same, once each turn for a free cast from exile.
+                    if m.kind == RuleKind::CastPermission && m.params.contains_key("oncePerTurn") {
+                        if super::play::free_exile_fault(&m).is_some() {
+                            continue;
+                        }
+                        m.params.remove("oncePerTurn");
+                        let key = format!("turn.accepted.cast.{}.grant", ability.base().ability_id);
+                        if self.play.used_turn.contains_key(&(id, key.clone())) {
+                            continue;
+                        }
+                        m.params.insert("usageKey".into(), key.into());
                     }
                     // CR 601.3, 400.7. The grant belongs to this ability
                     // on this permanent, independently of the chosen card.
@@ -686,6 +764,14 @@ impl World {
                             m.params
                                 .insert("target_player".into(), controller.get().into());
                         }
+                        if let Some(raw) = m.params.get("target_player").filter(|v| !v.is_u64()) {
+                            for seat in self.targeted_seats(raw, controller, Some(id)) {
+                                let mut single = m.clone();
+                                single.params.insert("target_player".into(), seat.into());
+                                bound.push(single);
+                            }
+                            continue;
+                        }
                         if !m.params.contains_key("target_player")
                             && !m.params.contains_key("target_object")
                         {
@@ -719,17 +805,23 @@ impl World {
                             continue;
                         };
                         if modification.kind == RuleKind::Prohibition
+                            && matches!(
+                                modification.params.get("action").and_then(|v| v.as_str()),
+                                Some("CAST" | "ACTIVATE")
+                            )
+                            && let Some(phase) = modification.params.get("duringCombat")
+                            && (phase != true
+                                || self.events.phase() != Some(crate::events::Phase::Combat))
+                        {
+                            continue;
+                        }
+                        if modification.kind == RuleKind::Prohibition
                             && modification
                                 .params
                                 .get("action")
                                 .is_some_and(|v| v == "CAST")
                         {
-                            use crate::events::{HistoryQuery, HistoryScope, HistoryStat, Phase};
-                            if let Some(phase) = modification.params.get("duringCombat")
-                                && (phase != true || self.events.phase() != Some(Phase::Combat))
-                            {
-                                continue;
-                            }
+                            use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
                             if let Some(raw) = modification.params.get("maxSpellsPerTurn") {
                                 let Some(limit) = raw.as_u64() else { continue };
                                 let reached = self
@@ -2094,6 +2186,70 @@ impl World {
         Ok(())
     }
 
+    /// CR 509.4: `entrants` enter blocking `attacker`. They aren't declared, so block restrictions,
+    /// requirements, costs and "blocks" triggers don't apply (CR 509.4b). One that isn't a creature
+    /// of the player whom `attacker` attacks, or an attacker that has left combat, makes no block
+    /// (CR 506.3c). The attacker becomes blocked, and with it its band (CR 509.1h, 702.22i).
+    pub(super) fn put_blocking(
+        &mut self,
+        entrants: &[ObjectId],
+        attacker: ObjectId,
+    ) -> Result<(), Interrupt> {
+        if self.events.phase() != Some(crate::events::Phase::Combat)
+            || !DamageHost::attackers(self).contains(&attacker)
+        {
+            return Ok(());
+        }
+        let Some(defender) = self.permanents.defending_player(attacker) else {
+            return Ok(());
+        };
+        let blockers: Vec<ObjectId> = entrants
+            .iter()
+            .copied()
+            .filter(|&id| {
+                self.combat_object(id).is_some_and(|card| {
+                    let types = &card.characteristics.card_types;
+                    types.contains("Creature")
+                        && !types.contains("Battle")
+                        && card.controller.is_some_and(|p| {
+                            crate::format::paired::members(&self.game, defender).any(|q| p == q)
+                        })
+                })
+            })
+            .collect();
+        if blockers.is_empty() {
+            return Ok(());
+        }
+        let mut events = Vec::new();
+        // CR 509.3c. Only an attacker that no creature blocked before becomes blocked now.
+        let mut before =
+            self.permanents.blocked(attacker) || self.play.combat.seen_blocked.contains(&attacker);
+        for blocker in blockers {
+            self.permanents
+                .set_blocking(blocker, &[attacker])
+                .map_err(|e| failure(e.to_string()))?;
+            events.push(
+                combat_event(EventKind::BecomesBlocked, attacker)
+                    .with_field(
+                        "alreadyBlocked",
+                        EventField::Value(fineprint_dsl::ability::FilterValue::Bool(before)),
+                    )
+                    .with_field("by", EventField::Object(blocker)),
+            );
+            before = true;
+        }
+        for member in self.attacking_band(attacker) {
+            if member != attacker && self.permanents.unblocked(member) {
+                events.push(combat_event(EventKind::BecomesBlocked, member));
+            }
+            self.permanents
+                .set_blocked(member, true)
+                .map_err(|e| failure(e.to_string()))?;
+            self.play.combat.seen_blocked.insert(member);
+        }
+        self.detect_events(&events)
+    }
+
     // CR 702.22c-k. The same "bands with other" quality selector is
     // applied to the holder and to each other creature in the group.
     fn banding_right(&self, group: &BTreeSet<ObjectId>, declaration: bool) -> bool {
@@ -2940,6 +3096,14 @@ impl BlockState for World {
         // Each pair has its own "by" binding. The detector groups ONE_OR_MORE
         // registrations across the simultaneous declaration, including multiple blockers.
         let previous = self.play.combat.seen_blocked.clone();
+        if !events.blocked_by.is_empty() && self.uses_turn_fact("BLOCK_PAIR_THIS_TURN") {
+            for &(attacker, blocker) in &events.blocked_by {
+                let view = |id| crate::interp::InterpEnv::object(self, id);
+                if let (Some(attacker), Some(blocker)) = (view(attacker), view(blocker)) {
+                    self.play.block_pairs.push((attacker, blocker));
+                }
+            }
+        }
         for &(attacker, blocker) in &events.blocked_by {
             self.play.combat.seen_blocked.insert(attacker);
             self.publish(Domain::BlockDeclared { attacker, blocker });

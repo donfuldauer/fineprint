@@ -391,6 +391,7 @@ pub(super) fn copy_self_times(times: ValueExpressionAST) -> Instruction {
             objects: self_ref(),
             new_targets: Some(true),
             copier: None,
+            except: None,
         }],
     }
 }
@@ -546,6 +547,7 @@ fn expand_cascade(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     // CR 702.85a, 608.2g: "You may cast that card without paying its mana cost if the resulting
     // spell's mana value is less than this spell's mana value."
     let cast = Instruction::CastFrom {
+        caster: None,
         max_spells: None,
         max_mana_value: None,
         offer: None,
@@ -643,6 +645,7 @@ fn expand_increment(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         ValueExpressionAST::History(Box::new(HistoryQuery::ManaSpentToCast {
             reference: bound(INCREMENT_VAR),
             color: None,
+            source: None,
         }))
     };
     let condition = PredicateAST::And(vec![
@@ -832,6 +835,7 @@ fn expand_modular(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         total: None,
         previous: None,
         stack_kind: None,
+        chooser: None,
         stack_targets: None,
         if_cost: None,
         slot: 0,

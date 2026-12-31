@@ -237,6 +237,7 @@ fn permissions(pair: Pair<'_, Rule>) -> Option<Vec<Value>> {
                 "exile" => ("EXILE", None),
                 "your graveyard using its blitz ability" => ("GRAVEYARD", Some("BLITZ")),
                 "your graveyard using its warp ability" => ("GRAVEYARD", Some("WARP")),
+                "your graveyard using its mutate ability" => ("GRAVEYARD", Some("MUTATE")),
                 _ => return None,
             };
             let mut rule = json!({"type":"RULE","kind":"CAST_PERMISSION","action":"CAST","zone":zone,"objects":{"ref":"SELF"}});

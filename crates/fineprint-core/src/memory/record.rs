@@ -14,6 +14,9 @@ use super::error::MemoryError;
 use super::linked::{DurableRef, LinkEntry, LinkedStore};
 use crate::zones::{Moved, ZoneKind, Zones};
 
+/// What the keys of the numbers start with that a spell fixes as it is cast.
+pub(crate) const CAST_FACT: &str = "cast.fact.";
+
 /// A value chosen for an object, for example as it entered the battlefield or as it resolved
 /// (REQ-CORE-007, CR 607.2d, CR 614.12a). Read back by the linked ability that refers to "the
 /// chosen [value]".
@@ -115,6 +118,23 @@ pub struct SpellHistory {
     pub cast_face: Option<String>,
     /// The cards exiled to pay its cost, by durable reference (CR 607.2q).
     pub exiled_to_pay: Vec<DurableRef>,
+}
+
+impl SpellHistory {
+    /// The mana from sources of one quality that was spent (CR 106.3, 400.7d).
+    #[must_use]
+    pub fn mana_from(&self, source: &str) -> i64 {
+        if source == "snow" {
+            return self
+                .mana_spent
+                .iter()
+                .filter(|((_, kind), _)| kind == source)
+                .map(|(_, n)| n)
+                .sum();
+        }
+        let key = format!("manaFrom.{source}");
+        i64::try_from(self.costs_paid.iter().filter(|k| **k == key).count()).unwrap_or(i64::MAX)
+    }
 }
 
 crate::rename::rename_ids!(SpellHistory { exiled_to_pay } keep { costs_paid, mana_spent, additional_costs, x_value, cast_face });
@@ -431,6 +451,12 @@ impl MemoryTable {
                     .is_some_and(|h| crate::keywords::was_cast_with(h, "gift"))
             {
                 fresh.set_choice("gift", ChoiceValue::Player(*player));
+            }
+            // CR 400.7d. What the spell fixed as it was cast.
+            for (key, value) in &old.choices {
+                if key.starts_with(CAST_FACT) {
+                    fresh.set_choice(key, value.clone());
+                }
             }
             fresh.spell_history = old.spell_history;
         }

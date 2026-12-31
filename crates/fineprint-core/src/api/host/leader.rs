@@ -278,7 +278,11 @@ impl World {
         }
         Ok(moved)
     }
-    pub(super) fn command_losses(&mut self, out: &mut SbaOutcome) {
+    pub(super) fn command_losses(
+        &mut self,
+        out: &mut SbaOutcome,
+        live: &mut super::replacement::LiveRedirects<'_>,
+    ) {
         let Some(limit) = self
             .format
             .leader
@@ -292,6 +296,10 @@ impl World {
             if !self.has_lost(p)
                 && !self.sba_env.cannot_lose.contains(&p)
                 && damage.values().any(|&n| n >= limit)
+                && !(live.replace_loss(p) && {
+                    out.performed = true;
+                    true
+                })
                 && let Some(mut s) = self.game.player_mut(p)
             {
                 s.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);

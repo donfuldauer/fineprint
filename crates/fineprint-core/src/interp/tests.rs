@@ -1827,7 +1827,13 @@ fn history_list_queries() {
         eval_value(&env, &c, &instants(None).clone()).map(|n| n > 0),
         Ok(true)
     );
-    let spent = |reference, color| h(HistoryAST::ManaSpentToCast { reference, color });
+    let spent = |reference, color| {
+        h(HistoryAST::ManaSpentToCast {
+            reference,
+            color,
+            source: None,
+        })
+    };
     let red_word = Some(WordRef::Name("R".into()));
     let token_word = Some(WordRef::TextToken("c".into()));
     assert_eq!(val(&env, &c, &spent(ReferenceAST::SelfRef, None)), 4);
@@ -2357,6 +2363,7 @@ fn mana_spent_to_cast_uses_lki_for_self_source_lki_and_trigger_subject() {
         ValueExpressionAST::History(Box::new(HistoryAST::ManaSpentToCast {
             reference,
             color: None,
+            source: None,
         }))
     };
     assert_eq!(val(&env, &c, &h(ReferenceAST::SelfRef)), 4);
@@ -2600,7 +2607,7 @@ fn req_dsl_003_attached_to_names_the_host() {
             &env,
             &c,
             &PredicateAST::AttachedTo {
-                to: ReferenceAST::Target { slot },
+                to: Box::new(ObjectSelectorAST::Ref(ReferenceAST::Target { slot })),
             },
             view,
         )

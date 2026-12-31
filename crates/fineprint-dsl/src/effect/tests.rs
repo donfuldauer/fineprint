@@ -289,7 +289,11 @@ fn catalogue() -> Vec<Case> {
         case(
             "COPY_SPELL_OR_ABILITY",
             vec![("objects", obj())],
-            vec![("newTargets", json!(true)), ("copier", plr())],
+            vec![
+                ("newTargets", json!(true)),
+                ("copier", plr()),
+                ("except", json!({"": true})),
+            ],
         ),
         case(
             "CHANGE_TARGETS",
@@ -488,7 +492,11 @@ fn catalogue() -> Vec<Case> {
         case(
             "COPY_COUNTERS",
             vec![("objects", obj())],
-            vec![("from", obj()), ("kind", json!("charge"))],
+            vec![
+                ("from", obj()),
+                ("kind", json!("charge")),
+                ("each", json!(1)),
+            ],
         ),
         case(
             "LIBRARY_UNTIL",
@@ -768,6 +776,7 @@ fn req_dsl_010_typed_fields() {
                 slot: 0
             })),
             amount: ValueExpressionAST::Literal(2),
+            excess_to: None,
             divided: None,
             choice: Some(ChoiceSpec::new(ctrl(), ChoiceKind::Division)),
         }
@@ -1480,6 +1489,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             unless: Some(vec![]),
         },
         Instruction::CastFrom {
+            caster: None,
             max_spells: None,
             max_mana_value: None,
             offer: None,
@@ -1497,6 +1507,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             first_payer: None,
             cost_x: None,
             unpaid_bind: None,
+            mana_cost_of: None,
             if_paid: None,
             payer: ctrl(),
             cost: vec![],
@@ -1507,6 +1518,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             first_payer: None,
             cost_x: None,
             unpaid_bind: None,
+            mana_cost_of: None,
             if_paid: None,
             payer: ctrl(),
             cost: cost.clone(),
@@ -1619,6 +1631,9 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             except: Some(BTreeMap::new()),
         },
         Instruction::PlayPermissionGrant {
+            until_next_grant: None,
+            enters_tapped: None,
+            limit: None,
             exile_on_graveyard: None,
             objects: self_sel(),
             duration: DurationAST::Permanent,
@@ -1635,6 +1650,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
         },
         Instruction::Vote {
             controller_first: None,
+            voter_bind: None,
             voters: ctrl(),
             choice: ChoiceSpec::new(ctrl(), ChoiceKind::Player),
             store: String::new(),
@@ -2131,6 +2147,7 @@ fn req_dsl_010_hand_built_round_trip() {
             source: self_sel(),
             recipients: EventSubject::Players(PlayerGroup::AllPlayers),
             amount: ValueExpressionAST::X,
+            excess_to: None,
             divided: Some(false),
             choice: None,
         },
@@ -2147,6 +2164,7 @@ fn req_dsl_010_hand_built_round_trip() {
         },
         Instruction::Vote {
             controller_first: None,
+            voter_bind: None,
             voters: PlayerSelectorAST::Players(PlayerGroup::AllPlayers),
             choice: ChoiceSpec::new(ctrl(), ChoiceKind::Player),
             store: "test.v".to_owned(),
@@ -2552,7 +2570,7 @@ fn req_dsl_010_search_different_names_and_remainder() {
     for (key, value) in [
         ("reveal", json!(false)),
         ("remainderZone", json!("HAND")),
-        ("remainderZone", json!("BATTLEFIELD")),
+        ("remainderZone", json!("LIBRARY")),
         ("includeGraveyard", json!(true)),
         ("includeHand", json!(true)),
         ("shuffleFirst", json!(true)),
@@ -2563,6 +2581,9 @@ fn req_dsl_010_search_different_names_and_remainder() {
         bad[key] = value;
         assert!(serde_json::from_value::<Instruction>(bad).is_err(), "{key}");
     }
+    let mut entering = valid.clone();
+    entering["remainderZone"] = json!("BATTLEFIELD");
+    assert!(serde_json::from_value::<Instruction>(entering).is_ok());
     let mut bad = valid;
     bad.as_object_mut().unwrap().remove("remainderZone");
     assert!(serde_json::from_value::<Instruction>(bad).is_err());

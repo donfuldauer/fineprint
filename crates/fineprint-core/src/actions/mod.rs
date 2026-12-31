@@ -40,7 +40,9 @@
 //!   absent means every kind; any other value matches nothing.
 //! - Only entries that modify the rules for the asked player count
 //!   ([`RuleSet::applying`](crate::layers::RuleSet::applying)); "earliest" is application order.
-//! - `PLAY_LAND` prohibitions and the land count come unfiltered from
+//! - A `PLAY_LAND` prohibition with `"objects"` applies to the lands that this selector describes in
+//!   the zone they would be played from.
+//! - Other `PLAY_LAND` prohibitions and the land count come unfiltered from
 //!   [`RuleSet::query`](crate::layers::RuleSet::query) and
 //!   [`RuleSet::land_plays_allowed`](crate::layers::RuleSet::land_plays_allowed) (one source of
 //!   truth); the `"zone"` / `"object"` filters are honoured on `PLAY_PERMISSION` entries only.
@@ -61,8 +63,8 @@ mod types;
 mod tests;
 
 pub(crate) use generate::{
-    activation_prohibition, cast_prohibition, cast_timing_allows, describes_objects, names_library,
-    prohibits_ability, prohibits_from, reaches, scoped_permission,
+    activation_prohibition, cast_prohibition, cast_timing_allows, describes_objects,
+    land_prohibition, names_library, prohibits_ability, prohibits_from, reaches, scoped_permission,
 };
 pub use generate::{explain, legal_actions, priority_actions, priority_payload};
 pub use registry::{SpecialActionKind, SpecialActionRegistry, SpecialTiming};

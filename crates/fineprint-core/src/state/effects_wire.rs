@@ -190,6 +190,11 @@ pub(super) enum ModificationWire {
         power: i64,
         toughness: i64,
     },
+    /// Object, power and toughness; objects strictly ascending.
+    PtByObject {
+        set: bool,
+        values: Vec<(u64, i64, i64)>,
+    },
     SwitchPt,
     SetSourceController,
     RemoveCardTypes(BTreeSet<String>),
@@ -267,6 +272,7 @@ pub(super) enum CopyExceptionWire {
     SetToughness(ValueExpressionAST),
     NotCopied(CopiedWire),
     RemoveSupertypes(BTreeSet<String>),
+    AddColors(ColorBitmask),
 }
 
 /// A [`CopiedCharacteristic`].
@@ -439,6 +445,7 @@ impl From<&CopyException> for CopyExceptionWire {
             CopyException::SetNames(s) => CopyExceptionWire::SetNames(s.clone()),
             CopyException::SetManaCost(c) => CopyExceptionWire::SetManaCost(c.clone()),
             CopyException::SetColors(c) => CopyExceptionWire::SetColors(*c),
+            CopyException::AddColors(c) => CopyExceptionWire::AddColors(*c),
             CopyException::SetSupertypes(s) => CopyExceptionWire::SetSupertypes(s.clone()),
             CopyException::SetCardTypes(s) => CopyExceptionWire::SetCardTypes(s.clone()),
             CopyException::SetSubtypes(s) => CopyExceptionWire::SetSubtypes(s.clone()),
@@ -460,6 +467,7 @@ impl From<CopyExceptionWire> for CopyException {
             CopyExceptionWire::SetNames(s) => CopyException::SetNames(s),
             CopyExceptionWire::SetManaCost(c) => CopyException::SetManaCost(c),
             CopyExceptionWire::SetColors(c) => CopyException::SetColors(c),
+            CopyExceptionWire::AddColors(c) => CopyException::AddColors(c),
             CopyExceptionWire::SetSupertypes(s) => CopyException::SetSupertypes(s),
             CopyExceptionWire::SetCardTypes(s) => CopyException::SetCardTypes(s),
             CopyExceptionWire::SetSubtypes(s) => CopyException::SetSubtypes(s),
@@ -551,6 +559,13 @@ fn modification_to_wire(m: &LayerModification) -> ModificationWire {
         LayerModification::ModifyPt { power, toughness } => ModificationWire::ModifyPt {
             power: *power,
             toughness: *toughness,
+        },
+        LayerModification::PtByObject { set, values } => ModificationWire::PtByObject {
+            set: *set,
+            values: values
+                .iter()
+                .map(|(id, (p, t))| (id.get(), *p, *t))
+                .collect(),
         },
         LayerModification::SwitchPt => ModificationWire::SwitchPt,
         LayerModification::GrantScavengeAtManaCost => ModificationWire::GrantScavengeAtManaCost,
@@ -788,6 +803,16 @@ fn modification_from_wire(m: ModificationWire) -> Result<LayerModification, Stat
         }
         ModificationWire::ModifyPt { power, toughness } => {
             LayerModification::ModifyPt { power, toughness }
+        }
+        ModificationWire::PtByObject { set, values } => {
+            strictly_ascending(values.iter().map(|v| v.0), "objects with their own numbers")?;
+            LayerModification::PtByObject {
+                set,
+                values: values
+                    .into_iter()
+                    .map(|(id, p, t)| (ObjectId::new(id), (p, t)))
+                    .collect(),
+            }
         }
         ModificationWire::SwitchPt => LayerModification::SwitchPt,
         ModificationWire::GrantScavengeAtManaCost => LayerModification::GrantScavengeAtManaCost,

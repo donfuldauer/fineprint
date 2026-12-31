@@ -494,12 +494,15 @@ fn req_core_005_grant_digest_includes_expiry() {
     let before = w.state_hash();
     w.play.hooks.grants.push((
         PlayPermission {
+            limit: None,
             object,
             who: P1,
             source: Some(source),
             granted_by: P1,
             also_as: None,
             exile_on_graveyard: false,
+            until_next_grant: false,
+            enters_tapped: false,
         },
         ExpiryHook::EndOfTurnCleanup,
     ));

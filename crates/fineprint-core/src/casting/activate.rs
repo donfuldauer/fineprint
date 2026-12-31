@@ -242,6 +242,8 @@ pub enum CostAction {
         /// Put it on the bottom instead of on top.
         bottom: bool,
     },
+    /// Put a card from exile into its owner's graveyard (CR 400.3).
+    ExileToGraveyard,
     /// Return to its owner's hand (CR 400.3).
     ReturnToHand,
     /// Reveal a hand card or designate a controlled permanent (CR 701.4).
@@ -481,6 +483,7 @@ pub(super) fn moves(action: &CostAction) -> bool {
             | CostAction::ReturnToHand
             | CostAction::Exile { .. }
             | CostAction::PutInLibrary { .. }
+            | CostAction::ExileToGraveyard
             | CostAction::Behold { exile: true }
     )
 }
@@ -494,6 +497,7 @@ fn uses_up(action: &CostAction) -> bool {
         CostAction::Exile { zone } | CostAction::PutInLibrary { zone, .. } => {
             *zone == Zone::Battlefield
         }
+        CostAction::ExileToGraveyard => false,
         _ => moves(action),
     }
 }
@@ -541,6 +545,24 @@ pub trait CostHost {
     ) -> Result<ManaActivation, PayError> {
         Err(PayError::Unpayable)
     }
+    /// Whether the players of a `PLAYERS_GAIN_LIFE` cost can gain that life (CR 119.7).
+    fn players_can_gain_life(&self, _player: PlayerId, _source: ObjectId, _item: &CostAST) -> bool {
+        false
+    }
+
+    /// Pay a `PLAYERS_GAIN_LIFE` cost.
+    ///
+    /// # Errors
+    /// Refuse an unsupported operation or players who can't gain life.
+    fn players_gain_life(
+        &mut self,
+        _player: PlayerId,
+        _source: ObjectId,
+        _item: &CostAST,
+    ) -> Result<ManaActivation, PayError> {
+        Err(PayError::Unpayable)
+    }
+
     /// Place -1/-1 counters and record the keyword action (CR 701.68).
     ///
     /// # Errors
@@ -1574,6 +1596,8 @@ pub(super) fn pay_node<S: CostHost + PayState>(
             }
             state.remove_selected_counters(player, source, from, kind.as_deref(), n, *among)
         }
+        // CR 118.3, 119.7.
+        CostAST::PlayersGainLife { .. } => state.players_gain_life(player, source, node),
         // CR 701.17, 701.68.
         CostAST::Blight { amount } | CostAST::Mill { amount } => {
             let n = count_amount(state, player, source, amount)?;
@@ -1612,6 +1636,16 @@ pub(super) fn pay_node<S: CostHost + PayState>(
                 own,
             )
         }
+        CostAST::ExileToGraveyard { selector } => pick_and_apply(
+            state,
+            player,
+            source,
+            &CostAction::ExileToGraveyard,
+            selector,
+            1,
+            planned,
+            own,
+        ),
         CostAST::PutInLibrary {
             zone,
             selector,

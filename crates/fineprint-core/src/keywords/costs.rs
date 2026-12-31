@@ -861,6 +861,7 @@ fn expand_casualty(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         objects: self_ref(),
         new_targets: Some(true),
         copier: None,
+        except: None,
     };
     let k1 = triggered(
         a,
@@ -1304,6 +1305,7 @@ fn expand_madness(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                 bind: None,
                 player: PlayerSelectorAST::Ref(ReferenceAST::Owner),
                 body: vec![Instruction::CastFrom {
+                    caster: None,
                     max_spells: None,
                     max_mana_value: None,
                     offer: None,

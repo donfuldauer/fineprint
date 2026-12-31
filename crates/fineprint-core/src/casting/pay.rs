@@ -789,7 +789,7 @@ fn pay_in_place<S: PayState>(
             // CR 601.2h, 602.2b. One actual payment contributes once
             // to each applicable source quality. Preserve normal spell
             // benefits and the snow and colored mana breakdown.
-            for key in ["manaFrom.treasure", "manaFrom.creature"] {
+            for key in crate::mana::MANA_FROM {
                 if unit.riders.iter().any(|rider| rider.id == key) {
                     history.costs_paid.push(key.into());
                 }

@@ -34,6 +34,7 @@ use fineprint_dsl::ability::{
     TriggeredAbilityAST,
 };
 use fineprint_dsl::canonical::to_canonical_vec;
+use fineprint_dsl::choice::{ChoiceCandidates, ChoiceKind, ChoiceSpec};
 use fineprint_dsl::effect::{
     DesignationValue, DurationAST, Instruction, NativeEffectAST, TokenSource,
 };
@@ -1113,6 +1114,7 @@ fn expand_reconfigure(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         total: None,
         previous: None,
         stack_kind: None,
+        chooser: None,
         stack_targets: None,
         if_cost: None,
         slot: 0,
@@ -1321,7 +1323,8 @@ fn expand_saddle(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 // CR 702.144a
 /// DEMONSTRATE (CR 702.144): k0 TRIGGERED on `CAST` (subject `{"ref":"SELF"}`, CR 601.2i).
 /// Effect: `MAY{player: CONTROLLER, body: [COPY_SPELL_OR_ABILITY{SELF, newTargets: true},
-/// COPY_SPELL_OR_ABILITY{SELF, newTargets: true}]}` (the second copy is the chosen opponent's).
+/// CHOOSE_FROM{one PLAYER of EACH_OPPONENT, bind: "$demonstrate", body:
+/// [COPY_SPELL_OR_ABILITY{SELF, newTargets: true, copier: $demonstrate}]}]}`.
 const DEMONSTRATE: KeywordMacro = KeywordMacro {
     id: "DEMONSTRATE",
     name: "Demonstrate",
@@ -1334,17 +1337,42 @@ const DEMONSTRATE: KeywordMacro = KeywordMacro {
 
 /// CR 702.144a.
 fn expand_demonstrate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
-    let copy = || Instruction::CopySpellOrAbility {
+    const OPPONENT: &str = "$demonstrate";
+    let copy = |copier| Instruction::CopySpellOrAbility {
         objects: self_ref(),
         new_targets: Some(true),
-        copier: None,
+        copier,
+        except: None,
     };
     // "you may copy it ... If you copy the spell, choose an opponent. That player copies the
     // spell and may choose new targets for that copy."
+    let theirs = Instruction::ChooseFrom {
+        each_chooser: None,
+        also_choose: None,
+        start_with_controller: None,
+        pile_chooser: None,
+        choice: ChoiceSpec {
+            chooser: controller(),
+            kind: ChoiceKind::Player,
+            candidates: Some(ChoiceCandidates::Players(PlayerSelectorAST::Ref(
+                ReferenceAST::EachOpponent,
+            ))),
+            min: Some(literal(1)),
+            max: Some(literal(1)),
+            up_to: None,
+            hidden: None,
+            random: None,
+            reveal_to: None,
+        },
+        bind: OPPONENT.to_owned(),
+        body: vec![copy(Some(PlayerSelectorAST::Ref(ReferenceAST::Bound {
+            var: OPPONENT.to_owned(),
+        })))],
+    };
     let body = Instruction::May {
         bind: None,
         player: controller(),
-        body: vec![copy(), copy()],
+        body: vec![copy(None), theirs],
     };
     let cast = event(EventKind::Cast, self_ref(), None, None);
     Ok(expansion(vec![AbilityAST::Triggered(triggered(
@@ -1480,6 +1508,7 @@ fn expand_backup(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         total: None,
         previous: None,
         stack_kind: None,
+        chooser: None,
         stack_targets: None,
         if_cost: None,
         slot: 0,

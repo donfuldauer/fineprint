@@ -238,6 +238,8 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
                 _ => player.counter("speed"),
             },
             PlayerStat::Counters(k) => player.counter(k),
+            // Only the match keeps the mana pools.
+            PlayerStat::UnspentMana(_) => return None,
             PlayerStat::HandSize => i64::try_from(self.zones.len(ZoneId::Hand(p))).ok()?,
             PlayerStat::LibrarySize => i64::try_from(self.zones.len(ZoneId::Library(p))).ok()?,
             PlayerStat::GraveyardSize => {
@@ -329,6 +331,11 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
                     .map(|(_, n)| n)
                     .sum()
             })
+    }
+    fn mana_spent_from(&self, id: ObjectId, source: &str) -> i64 {
+        self.memory(id)
+            .and_then(Memory::spell_history)
+            .map_or(0, |h| h.mana_from(source))
     }
     fn text_token_value(&self, id: ObjectId, key: &str) -> Option<String> {
         // CR 607.2d. A word that was chosen for the source. An object without that choice has a

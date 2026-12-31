@@ -90,6 +90,7 @@ pub fn unless(payer: PlayerSelectorAST, cost: Vec<CostAST>, body: Vec<Instructio
         first_payer: None,
         cost_x: None,
         unpaid_bind: None,
+        mana_cost_of: None,
         if_paid: None,
         payer,
         cost,
@@ -130,6 +131,7 @@ pub fn choose_mode(
 pub fn vote(voters: PlayerSelectorAST, choice: ChoiceSpec, store: &str) -> Instruction {
     Instruction::Vote {
         controller_first: None,
+        voter_bind: None,
         voters,
         choice,
         store: store.to_owned(),

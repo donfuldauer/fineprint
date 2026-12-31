@@ -29,6 +29,8 @@ pub const BATCH_PLAYER: &str = "$batch.player";
 
 /// Numeric amount of an event, independent of the source's X.
 pub(crate) const EVENT_AMOUNT: &str = "$eventAmount";
+/// The start of the names of the numbers that a resolution notes for its own instructions.
+pub(crate) const RESOLUTION_NUMBER: &str = "resolution.";
 
 /// A triggered ability as registered on an object (REQ-EVENT-002). Only abilities with a
 /// [`Trigger::Event`] trigger are considered by [`detect`]; others are ignored.
@@ -284,8 +286,26 @@ fn matches(
     first_block: bool,
     attackers: usize,
 ) -> bool {
+    // CR 115.1. The target is a player, whom only a subject that can be a player matches.
+    let target_player = (matcher.kind == EventKind::BecameTarget
+        && event.subject_pre.or(event.subject_post).is_none())
+    .then_some(event.subject_player)
+    .flatten();
     let subject_ok = match &matcher.subject {
-        None => true,
+        None => target_player.is_none(),
+        Some(EventSubject::Object(ObjectSelectorAST::Filter(filter)))
+            if target_player.is_some() =>
+        {
+            filter.zones.is_none()
+                && filter.count.is_none()
+                && target_player.is_some_and(|p| {
+                    let field = EventField::Player(p);
+                    filter
+                        .predicate
+                        .as_deref()
+                        .is_some_and(|pred| env.predicate_holds(view, reg, pred, Some(&field)))
+                })
+        }
         // CR 603.2: a reference names the subject object, or the player who acted or was affected
         // if the matcher's own kind has one. The creator of a token is no subject of ENTERS.
         Some(EventSubject::Object(sel)) => {
@@ -311,6 +331,10 @@ fn matches(
             use fineprint_dsl::expr::Zone;
             matches!(event.fields.get("to"), Some(EventField::Value(FilterValue::Zone(to)))
                 if !matches!(to, Zone::Battlefield | Zone::Graveyard))
+        }
+        // CR 701.21a. A sacrifice is a cause of the move, known with the event.
+        FilterValue::Bool(true) if key == "notSacrificed" && matcher.kind == EventKind::Dies => {
+            !event.kinds.contains(&EventKind::Sacrificed)
         }
         FilterValue::Int(n) if key == "threshold" && matches!(matcher.kind, EventKind::ManaExpended | EventKind::CountersPut) => {
             matches!(
@@ -346,6 +370,9 @@ fn matches(
         }
         FilterValue::Bool(true) if key == "otherSource" && matcher.kind == EventKind::DamageDealt => {
             event.subject_post.is_some_and(|id| id != reg.source)
+        }
+        FilterValue::Bool(test) if key == "excess" && matcher.kind == EventKind::DamageDealt => {
+            event.fields.contains_key("excess") == *test
         }
         FilterValue::Int(minimum) if key == "minimumDamage" && matcher.kind == EventKind::DamageDealt => {
             matches!(event.fields.get("amount"), Some(EventField::Value(FilterValue::Int(n))) if *minimum > 0 && n >= minimum)
@@ -395,6 +422,7 @@ fn matches(
         FilterValue::Bool(_)
         | FilterValue::Int(_)
         | FilterValue::Zone(_)
+        | FilterValue::Value(_)
         | FilterValue::Name(_) => {
             matches!(event.fields.get(key), Some(EventField::Value(v)) if v == want)
         }
@@ -830,16 +858,18 @@ pub(crate) fn detect_in_scope(
         // Simultaneous damage from several sources can be a single
         // occurrence for one recipient. Other named captures retain their
         // existing first-match or list semantics.
-        if cand
-            .reg
-            .matcher
-            .bind
-            .as_ref()
-            .and_then(|b| b.get("amount"))
-            .is_some_and(|var| var == EVENT_AMOUNT)
-        {
+        let summed = ["amount", "excess"].into_iter().find(|key| {
+            cand.reg
+                .matcher
+                .bind
+                .as_ref()
+                .and_then(|b| b.get(*key))
+                .is_some_and(|var| var == EVENT_AMOUNT)
+        });
+        if let Some(key) = summed {
             let total = cand.indices.iter().try_fold(0i64, |sum, &index| {
-                match events[index].fields.get("amount") {
+                match events[index].fields.get(key) {
+                    None if key == "excess" => Some(sum),
                     Some(EventField::Value(FilterValue::Int(n))) if *n >= 0 => {
                         Some(sum.saturating_add(*n))
                     }

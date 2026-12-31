@@ -101,7 +101,9 @@ pub use tokens::{
     TokenEntry, TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction,
     token_spec_from_vocabulary,
 };
-pub(crate) use tokens::{check_modifiers, copy_exceptions, inline_template};
+pub(crate) use tokens::{
+    check_modifiers, copy_exceptions, copy_originals, inline_template, value_exceptions,
+};
 pub(crate) use zones::choose_evidence;
 pub use zones::execute_zone_instruction;
 
@@ -144,9 +146,16 @@ pub struct PlayPermission {
     pub source: Option<ObjectId>,
     /// The controller of the granting ability.
     pub granted_by: PlayerId,
+    /// CR 601.3. For a permission to play only some of several objects, the number of that
+    /// permission and how many of its objects may still be played.
+    pub limit: Option<(u64, u32)>,
+    /// The next permission of this kind from the same source ends this one.
+    pub until_next_grant: bool,
+    /// CR 614.1c. A permanent played with this permission enters tapped.
+    pub enters_tapped: bool,
 }
 
-crate::rename::rename_ids!(PlayPermission { object, source } keep { who, also_as, exile_on_graveyard, granted_by });
+crate::rename::rename_ids!(PlayPermission { object, source } keep { who, also_as, exile_on_graveyard, granted_by, limit, until_next_grant, enters_tapped });
 
 /// A return an `EXILE_UNTIL` instruction scheduled (REQ-DSL-010; CR 610.3, CR 610.3c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,6 +186,8 @@ pub enum Prohibited {
     Draw(PlayerId),
     /// The permanent can't be sacrificed.
     Sacrifice(ObjectId),
+    /// What is resolving can't make the player discard cards.
+    Discard(PlayerId),
     /// The spell can't be countered (CR 113.6g).
     Counter(ObjectId),
     /// The permanent can't be regenerated (CR 701.19c).
@@ -195,9 +206,19 @@ pub trait EffectHost: InterpEnv {
     /// Notes how much life the running LOSE_LIFE instruction made players lose, for
     /// [`InterpEnv::life_lost_this_way`].
     fn record_life_lost(&mut self, _amount: i64) {}
+    /// How much of `amount` damage from `source` to the permanent `target` would be excess damage.
+    /// `None` for a host that can't tell.
+    fn excess_of(&self, _source: ObjectId, _target: ObjectId, _amount: i64) -> Option<i64> {
+        None
+    }
     /// CR 101.2, 701.23. Whether the player can't search libraries.
     fn cant_search(&self, _player: PlayerId) -> bool {
         false
+    }
+    /// Whether a search may find this card: an Aura that must enter attached to a given host has
+    /// to be able to enchant it.
+    fn may_be_found(&self, _card: ObjectId) -> bool {
+        true
     }
     /// CR 122.5. Whether the destination can receive this counter
     /// before moving it. Hosts without placement restrictions allow it.
@@ -306,11 +327,22 @@ pub trait EffectHost: InterpEnv {
         None
     }
 
+    /// The abilities on the stack from the bottom up, without the one that resolves with `ctx`.
+    fn stack_abilities(&self, _ctx: &EvalContext) -> Vec<ObjectId> {
+        Vec::new()
+    }
+
     /// CR 701.6a. Remove this instance without resolving it or moving its source.
     fn counter_stack_ability(&mut self, _id: ObjectId) {}
     /// Whether the "until" event of `duration` already happened since the resolving spell or
     /// ability was put on the stack or triggered (CR 610.3a, CR 610.3b).
     fn duration_already_ended(&self, duration: &DurationAST, source: Option<ObjectId>) -> bool;
+    /// Ends the permissions of `source` that last until its next one.
+    fn end_previous_grants(&mut self, _source: Option<ObjectId>) {}
+    /// A number that no limited play permission in force has.
+    fn next_play_group(&self) -> u64 {
+        0
+    }
     /// Records a play permission that lasts for `duration` (CR 611.2a).
     ///
     /// # Errors

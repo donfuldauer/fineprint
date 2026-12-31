@@ -365,6 +365,15 @@ fineprint_base::impl_canonical_struct!(ManaUnit {
     riders,
 });
 
+/// The riders that note a quality of the source of a unit of mana (CR 106.3).
+pub(crate) const MANA_FROM: [&str; 5] = [
+    "manaFrom.treasure",
+    "manaFrom.creature",
+    "manaFrom.artifact",
+    "manaFrom.desert",
+    "manaFrom.cave",
+];
+
 /// What mana is being spent on, as a set of opaque generic tags (CR 106.6).
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SpendPurpose {

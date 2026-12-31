@@ -97,6 +97,37 @@ pub(crate) fn damage_keywords(
     facts
 }
 
+/// CR 120.6, 702.2c. How much of `amount` is more than what was lethal for the permanent `c`, or
+/// than what was left of its loyalty or defense: the greatest of these for one with several types.
+/// `held` gives the counters of a kind on it; `gone` is damage that left no mark on it yet.
+pub(crate) fn excess_damage(
+    c: &Characteristics,
+    held: impl Fn(&str) -> i64,
+    marked: i64,
+    gone: i64,
+    deathtouch: bool,
+    amount: i64,
+) -> i64 {
+    let has = |t: &str| c.card_types.contains(t);
+    let mut room: Option<i64> = None;
+    let mut least = |n: i64| {
+        let n = n.max(0);
+        room = Some(room.map_or(n, |r| r.min(n)));
+    };
+    if has("Creature")
+        && let Some(toughness) = c.toughness.as_ref().and_then(crate::layers::literal_of)
+    {
+        let left = toughness.saturating_sub(marked);
+        least(if deathtouch { left.min(1) } else { left });
+    }
+    for (ty, kind) in [("Luminary", "loyalty"), ("Battle", "defense")] {
+        if has(ty) {
+            least(held(kind).saturating_sub(gone));
+        }
+    }
+    room.map_or(0, |room| amount.saturating_sub(room).max(0))
+}
+
 /// A clone of every component of an [`EventContext`], for all-or-nothing execution.
 #[derive(Clone)]
 struct Snapshot {
@@ -445,9 +476,13 @@ impl EventContext<'_> {
         let mut executed = Vec::new();
         for (index, instance) in batch.events().iter().enumerate() {
             let mut unattached = Vec::new();
-            if let Some((outcome, lki_captured)) =
+            let excess = self.excess(instance.event(), &executed);
+            if let Some((mut outcome, lki_captured)) =
                 self.apply(instance.event(), mode, &mut unattached)?
             {
+                if excess > 0 && outcome == Outcome::Applied {
+                    outcome = Outcome::ExcessDamage { excess };
+                }
                 if let LkiMode::On(_) = mode {
                     for (_, copied) in copies.iter().filter(|(i, _)| *i == index) {
                         self.enter_as_copy(outcome, *copied)?;
@@ -462,6 +497,64 @@ impl EventContext<'_> {
             }
         }
         Ok(executed)
+    }
+
+    /// The excess of the damage event `event` (0 for any other), before it is executed. `earlier`
+    /// are the events of the same batch that were executed already.
+    fn excess(&self, event: &GameEvent, earlier: &[ExecutedEvent]) -> i64 {
+        let GameEvent::Damage {
+            source,
+            target: DamageTarget::Object(object),
+            amount,
+            ..
+        } = *event
+        else {
+            return 0;
+        };
+        if amount <= 0 {
+            return 0;
+        }
+        let Some(c) = self.provider.characteristics(object) else {
+            return 0;
+        };
+        let keywords = |source: Option<ObjectId>| {
+            source
+                .and_then(|id| {
+                    self.provider
+                        .characteristics(id)
+                        .or_else(|| self.lki.get(id).map(|r| r.characteristics().clone()))
+                })
+                .map_or_else(crate::keywords::KeywordFacts::default, |c| {
+                    damage_keywords(&c)
+                })
+        };
+        // The counters that damage puts or removes follow after the batch.
+        let (mut gone, mut unmarked) = (0_i64, 0_i64);
+        for entry in earlier {
+            if let GameEvent::Damage {
+                source,
+                target,
+                amount,
+                ..
+            } = *entry.instance.event()
+                && target == DamageTarget::Object(object)
+            {
+                gone = gone.saturating_add(amount);
+                let facts = keywords(source);
+                if facts.infect || facts.wither {
+                    unmarked = unmarked.saturating_add(amount);
+                }
+            }
+        }
+        let markers = self.events.markers();
+        excess_damage(
+            &c,
+            |kind| markers.counter(object, kind),
+            markers.damage(object).saturating_add(unmarked),
+            gone,
+            keywords(source).deathtouch,
+            amount,
+        )
     }
 
     /// Executes one event; `None` for a no-op. The flag is whether LKI was stored. Every
@@ -781,7 +874,16 @@ impl EventContext<'_> {
                     outcome = Outcome::DamageWithoutLifeLoss;
                     self.events.sum(amount, toxic).ok_or(EventError::Overflow)?
                 } else {
-                    let lost = self.provider.loss_from_damage(p, amount);
+                    let mut lost = self.provider.loss_from_damage(p, amount);
+                    // CR 120.3a. The losses of a batch add up, so each one starts from the life
+                    // that the earlier ones left.
+                    if let Some(life) = self.game.player(p).map(|seat| seat.life())
+                        && life >= 1
+                        && lost >= life
+                        && self.provider.damage_leaves_one(p)
+                    {
+                        lost = life - 1;
+                    }
                     if self.life_change(p, lost.saturating_neg())?.is_none() {
                         outcome = Outcome::DamageWithoutLifeLoss;
                     } else if lost != amount {

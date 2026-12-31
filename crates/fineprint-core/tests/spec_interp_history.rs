@@ -368,6 +368,7 @@ fn req_dsl_003_mana_spent_to_cast() {
         history(HistoryQuery::ManaSpentToCast {
             reference: r,
             color,
+            source: None,
         })
     };
     assert_eq!(val(&env, &c, &q(ReferenceAST::SelfRef, None)), 5);
@@ -497,6 +498,7 @@ fn req_dsl_003_mana_spent_absent_source_uses_lki() {
         history(HistoryQuery::ManaSpentToCast {
             reference: r,
             color,
+            source: None,
         })
     };
     let c = ctx_src(P1, oid(5));

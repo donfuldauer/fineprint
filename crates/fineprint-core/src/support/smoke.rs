@@ -15,7 +15,9 @@ use crate::zones::{MoveRequest, ZoneKind, Zones, ZonesConfig};
 use fineprint_base::ids::{IdGenerator, PlayerId};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL};
 use fineprint_dsl::card::{FaceKind, LayoutBehavior, ValueExpressionAST};
-use fineprint_dsl::expr::{DamageRole, ObjectSelectorAST, PredicateAST, Zone};
+use fineprint_dsl::expr::{
+    DamageRole, ObjectAttr, ObjectSelectorAST, PredicateAST, ReferenceAST, Zone,
+};
 use fineprint_dsl::vocab::RulesVocabulary;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -101,7 +103,9 @@ impl TrialPermanent {
                 }))
             }
             // A different object cannot stand in for this spell.
-            DamageRole::DealtToSource | DamageRole::ReceivedFromSource => return None,
+            DamageRole::DealtToSource
+            | DamageRole::DealtToCreature
+            | DamageRole::ReceivedFromSource => return None,
         };
         Some(GameEvent::Damage {
             source: player.map(|_| object),
@@ -1044,6 +1048,11 @@ fn permanent_helper(
     Ok(Some(helper))
 }
 
+/// Whether `value` is the attribute `attr` of the tested object itself.
+fn own_number(value: &ValueExpressionAST, attr: &ObjectAttr) -> bool {
+    matches!(value, ValueExpressionAST::Attr { reference: ReferenceAST::Affected, attr: a } if a == attr)
+}
+
 // Choose a witness for one numeric restriction. The normal legality check
 // still rejects contradictory restrictions and missing values.
 fn witness(cmp: fineprint_dsl::expr::Cmp, value: &ValueExpressionAST, default: i64) -> Option<i64> {
@@ -1198,6 +1207,25 @@ impl Wanted {
                         self.toughness = n.checked_add(1);
                     }
                 }
+                return;
+            }
+            // Compared with its own other number: the toughness stays, so that it survives.
+            PredicateAST::Power { cmp, value } if own_number(value, &ObjectAttr::Toughness) => {
+                let n = ValueExpressionAST::Literal(self.toughness.unwrap_or(1));
+                self.power = witness(*cmp, &n, self.power.unwrap_or(1));
+                return;
+            }
+            PredicateAST::Toughness { cmp, value } if own_number(value, &ObjectAttr::Power) => {
+                use fineprint_dsl::expr::Cmp;
+                let n = ValueExpressionAST::Literal(self.toughness.unwrap_or(1));
+                let flipped = match cmp {
+                    Cmp::Lt => Cmp::Gt,
+                    Cmp::Le => Cmp::Ge,
+                    Cmp::Gt => Cmp::Lt,
+                    Cmp::Ge => Cmp::Le,
+                    other => *other,
+                };
+                self.power = witness(flipped, &n, self.power.unwrap_or(1));
                 return;
             }
             PredicateAST::Power { cmp, value } => {
@@ -1385,6 +1413,9 @@ fn required_permanents(
                 // CR 601.2c. Each target needs another controller.
                 let apart =
                     slot.group == Some(fineprint_dsl::ability::TargetGroup::DifferentControllers);
+                // They need one and the same controller.
+                wanted.opposing |=
+                    slot.group == Some(fineprint_dsl::ability::TargetGroup::SameController);
                 (wanted, slot.min, apart)
             })
     };

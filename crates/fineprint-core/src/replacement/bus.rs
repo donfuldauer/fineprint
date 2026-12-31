@@ -11,8 +11,9 @@ use fineprint_base::encode::CanonicalEncode;
 use fineprint_base::ids::{EffectId, IdGenerator, ObjectId, PlayerId};
 
 use super::types::{
-    Action, BusError, BusEventKind, BusInterrupt, EventMatcher, Modification, ReplacementEffect,
-    ReplacementRegistry, Shield, affected_object, affected_player, required_objects,
+    Action, AmountOp, BusError, BusEventKind, BusInterrupt, EventMatcher, Modification,
+    ReplacementEffect, ReplacementRegistry, Shield, affected_object, affected_player,
+    required_objects,
 };
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason,
@@ -2251,6 +2252,9 @@ fn modify(event: &mut GameEvent, m: Modification) -> bool {
         ) => {
             *amount = op.apply(*amount);
             return *amount > 0;
+        }
+        (GameEvent::LifeChange { delta, .. }, Modification::Amount(AmountOp::Mul(-1))) => {
+            *delta = delta.saturating_neg();
         }
         (GameEvent::LifeChange { delta, .. }, Modification::Amount(op)) => {
             let magnitude = op.apply(delta.saturating_abs());

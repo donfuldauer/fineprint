@@ -51,6 +51,8 @@ wire_enum! {
         Division => "DIVISION",
         /// `PILE`.
         Pile => "PILE",
+        /// `COUNTER_KIND`.
+        CounterKind => "COUNTER_KIND",
     }
 }
 

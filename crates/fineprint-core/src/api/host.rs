@@ -38,6 +38,7 @@ pub(crate) use payments::check_cost_sizes;
 pub(crate) use silent_shapes::check_mode_counts;
 mod awaken;
 mod carnival;
+mod cast_grants;
 mod casual;
 #[cfg(test)]
 mod checkpoint_tests;
@@ -51,6 +52,7 @@ mod subgame;
 mod variants;
 pub(super) use leader::Command;
 mod become_copy;
+mod cast_facts;
 mod entry_ban;
 mod extra_turns;
 mod layouts;
@@ -224,6 +226,9 @@ impl crate::layers::statics::StaticFacts for World {
     fn leader_identity(&self, player: PlayerId) -> u8 {
         World::leader_identity(self, player)
     }
+    fn unspent_mana(&self, player: PlayerId, kind: Option<&str>) -> i64 {
+        World::unspent_mana(self, player, kind)
+    }
     fn crime_this_turn(&self, player: PlayerId) -> bool {
         self.play.crimes.contains(&player)
     }
@@ -233,8 +238,17 @@ impl crate::layers::statics::StaticFacts for World {
     fn sacrifices(&self) -> &[crate::interp::ObjectView] {
         &self.play.sacrificed
     }
+    fn spells_cast(&self) -> &[(PlayerId, crate::interp::ObjectView)] {
+        &self.play.cast
+    }
     fn turn_events(&self) -> &crate::events::EventLog {
         self.events.log()
+    }
+    fn departed(&self, id: ObjectId) -> Option<crate::interp::ObjectView> {
+        crate::interp::InterpEnv::lki(self, id)
+    }
+    fn revealed_top(&self, player: PlayerId) -> Option<ObjectId> {
+        self.revealed_library_top(player)
     }
     fn linked_exiles(&self, source: ObjectId, link: &str) -> Vec<ObjectId> {
         let Some(id) = self
@@ -708,8 +722,10 @@ impl World {
         let env = GameEnvironment::new(&snap.game, &board);
         let life_rule = |p, delta| snap.life_prohibited(p, delta);
         let loss_rule = |p, amount| snap.loss_from_damage(p, amount);
+        let floor_rule = |p| snap.life_rule(p, "DAMAGE_LEAVES_ONE");
         let provider = LayeredProvider::new(snap.game.effects(), &env)
             .with_life_rule(&life_rule)
+            .with_floor_rule(&floor_rule)
             .with_loss_rule(&loss_rule);
         // CR 120.4c. `apply_damage_results` puts these counters through the live replacements.
         self.events.defer_damage_counters();
@@ -1417,28 +1433,32 @@ impl World {
                 self.report_definition(&e);
             }
         }
-        let LiveRedirects {
-            followups, limits, ..
-        } = live;
-        for limit in &limits {
+        for limit in &live.limits {
             self.report_limit(limit);
         }
         self.report_saturation();
         self.replacements.command_choices.clear();
         self.replacements.blocked_regeneration.clear();
         // An applied effect used itself up; the others last for this pass only.
-        for (id, healed) in destruction {
+        for (id, saved) in destruction {
             if self.replacements.remove(id).is_none() && out.is_ok() {
-                for object in healed {
+                for object in saved.healed {
                     self.events.markers_mut().heal(object);
+                }
+                for object in saved.regenerated {
+                    use crate::effects::EffectHost;
+                    if let Err(e) = self.clear_damage_and_remove_from_combat(object) {
+                        self.play.error = Some(Interrupt::Error(e));
+                    }
                 }
             }
         }
         let mut out = out;
         if let Ok(result) = &mut out {
             result.performed |= returned;
-            self.command_losses(result);
+            self.command_losses(result, &mut live);
         }
+        let followups = live.followups;
         self.sba_env.cannot_lose.clear();
         self.sba_env.legend_exempt.clear();
         if out.is_ok() {
@@ -1468,6 +1488,10 @@ impl World {
                 {
                     self.play.error = Some(Interrupt::Error(e));
                 }
+            }
+            let left: std::collections::BTreeSet<_> = self.replacements.ids().into_iter().collect();
+            if let Err(e) = self.regeneration_followups(&snap, |id| !left.contains(&id)) {
+                self.play.error = Some(e);
             }
         }
         self.sba_env.illegal_aura_targets = old_aura;
@@ -1544,6 +1568,7 @@ impl TurnHost for World {
         self.play.track_previous_casts =
             !self.play.previous_casts.is_empty() && self.uses_turn_fact("turn.lastMaxSpells");
         self.play.attack_history.clear();
+        self.play.block_pairs.clear();
         self.play.combat_power.clear();
         self.play.attacking_players.clear();
         self.play.crimes.clear();
@@ -1564,6 +1589,7 @@ impl TurnHost for World {
         self.play.sacrificed.clear();
         self.play.entered.clear();
         self.play.used_turn.clear();
+        self.play.kind_uses.clear();
         self.play.attacked.clear();
         self.play.combat_declarations.clear();
         self.play.loyalty.clear();
@@ -1654,7 +1680,7 @@ impl TurnHost for World {
             // combat and unrestricted retention paths.
             combat || !pool.is_empty() || Self::keep_mana(&rules, p, None)
         });
-        Ok(())
+        self.refresh_unspent()
     }
 
     fn apply_phasing(&mut self, active: PlayerId) -> Result<(), Interrupt> {
@@ -2148,6 +2174,24 @@ mod transformed_tests;
 
 #[cfg(test)]
 mod back_face_entry_tests;
+#[cfg(test)]
+mod feat_1_tests;
+#[cfg(test)]
+mod feat_2_tests;
+#[cfg(test)]
+mod feat_3_tests;
+#[cfg(test)]
+mod feat_4_tests;
+#[cfg(test)]
+mod feat_5_tests;
+#[cfg(test)]
+mod feat_6_tests;
+#[cfg(test)]
+mod feat_7_tests;
+#[cfg(test)]
+mod feat_8_tests;
+#[cfg(test)]
+mod feat_9_tests;
 #[cfg(test)]
 mod shared_shapes_tests;
 

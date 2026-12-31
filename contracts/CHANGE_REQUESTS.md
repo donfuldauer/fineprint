@@ -5599,3 +5599,111 @@ Requested by: parser (REQ-DSL-010, REQ-ING-005)   Kind: additive   Status: open
 Change:
 - The first instruction of `FOLLOW_MOVE` may be a face-up `MOVE` to any zone. It may also be a `CHOOSE_FROM`, a `MAY` or an `IF` without `else` whose only instruction is such a movement. Before, only a public movement without anything around it was accepted.
 - `resolution.movedCount` can be read in every body and counts tokens and cards in hidden zones too. `bind` still names only cards that can be seen. `before`, `controllerBind` and `previousBind` need a departure from the battlefield, as before.
+
+## CR-400 — Shapes that skipped card lines share
+Requested by: parser (REQ-ING-007, REQ-DSL-003, REQ-DSL-010, REQ-DSL-014)   Kind: additive   Status: open
+Change:
+- **Copies and reflexive triggers:**
+  - `native.permanent.become_copy` takes optional `except` and `keepThisAbility`.
+  - REFLEXIVE_TRIGGER captures every named binding and `resolution.*` number that it uses; no new member.
+  - `except.addColors` in CREATE_COPY_TOKEN, COPY_ENTRY and become_copy.
+  - New optional member `except` of COPY_SPELL_OR_ABILITY.
+  - `except.attachedTo` in CREATE_COPY_TOKEN.
+  - GRANT_CAST_TRIGGER accepts four more keywords, `params`, `castOrigin: NOT_HAND` and `castOrdinal`; the DEMONSTRATE macro lets the chosen opponent make the second copy.
+  - `spellBenefit` verb `copy`, color and instant-or-sorcery qualities, joined with `+`.
+- **What happened this turn:**
+  - Added predicate PUT_INTO_ZONE_THIS_TURN (`from`|`notFrom`, `cause`).
+  - Added history ZONE_CHANGES_THIS_TURN (`from`, `to`, `where`).
+  - Added history DAMAGE_THIS_TURN; added role DEALT_TO_CREATURE; player subjects for received damage.
+  - Added DEAL_DAMAGE `excessTo`, memory keys resolution.excessDamage[.creature], DAMAGE_DEALT filter and bind `excess`; event outcome ExcessDamage (canonical tag 5) replaces Applied for such damage.
+  - Added predicate BLOCK_PAIR_THIS_TURN (`role`, `with`).
+  - Added predicate CAST_FROM_ZONE (`zone`, `player`).
+  - `counterFilter` with CREATURES_DIED; multiplier VALUE with `counterValue`.
+- **Values, attachments, forms:**
+  - SET_BASE_POWER and SET_BASE_TOUGHNESS accept a value expression in `value`.
+  - New reference AFFECTED, valid only in the numbers of MODIFY_PT and SET_BASE_PT; new layer modification PtByObject (canonical tag 24).
+  - ATTACHED_TO.to accepts an object selector; new predicate HAS_ATTACHED{selector}.
+  - New ZONE_RULE action REMEMBER_AT_CAST{key,value}; new memory keys cast.fact.*.
+  - New memory keys cost.object.tapped.*, cost.object.discarded.type.* and cost.object.<verb>.colorCount.
+  - REGENERATE gains the optional member `then`; REGENERATE is allowed in INSTEAD of a DESTROYED replacement.
+  - New replacement operation ENTER_AS{forms:[{id,except?,grants?}]}.
+- **Exile links, permissions, replacements:**
+  - SEARCH_LIBRARY gets the optional `linkId`; `linkIds` of an additional cost links the exiled cards to the permanent.
+  - Ingest links all abilities of a face that exile to one "exiled with" link.
+  - PLAY_PERMISSION_GRANT gets the optional `limit`; a permission with `objects` reaches any owner's cards in exile.
+  - New memory keys `cost.object.revealed.{power,toughness,manaValue}`.
+  - New object attribute ZONE_POSITION.
+  - New DIES filter `notSacrificed`.
+  - `onlyMode` MUTATE, mandatory COLLECT_EVIDENCE, ENCORE and graveyard activated abilities granted to graveyard cards, PROHIBITION parameter `castOnlyFrom`.
+  - DRAW_RULE gets `ability` and `uses`, like DAMAGE_RULE.
+  - New LIFE_RULE action DAMAGE_LEAVES_ONE.
+  - A ZONE_CHANGE replacement may be MODIFY_EVENT `to` followed by INSTEAD; new variables `$replacedObject`, `$replacedBefore`.
+  - New ZONE_RULE action DIES_TO_EXILE.
+  - REPLACEMENT on PLAYER_LOST with INSTEAD is read.
+  - TARGETING_RULE effect IGNORE_SHROUD; `target_player` takes a player selector; `objects` works in resolved effects.
+  - `multiply` of LIFE_GAINED takes -1.
+- **Costs, mana, restrictions:**
+  - MANA_SPENT_TO_CAST has an optional `source`; entry counters have `counterManaSource`.
+  - UNLESS has `manaCostOf`; costX takes PAY_ENERGY X.
+  - New cost PLAYERS_GAIN_LIFE.
+  - `activationOrdinal`, and `optional` COST_SET for activations.
+  - Amount values and a tail in triggered mana abilities.
+  - Two spending tags.
+  - Player attr UNSPENT_MANA.
+  - Chosen words are fixed when the effect is applied.
+  - PROHIBITION `causes`.
+  - `attachments` is read for players too.
+  - `ifTargetMatches` on TIMING_PERMISSION.
+  - `duringCombat` works for ACTIVATE.
+  - `perAttacker` with `blockers`, obeyed once.
+  - Param `exceptSpells`.
+  - GrantKeyword takes fear.
+  - BITE reads every source.
+  - `splitCount`, `remainderTapped`, remainderZone BATTLEFIELD.
+  - ADD_TYPES chosenSubtype off the battlefield.
+  - Choice kind COUNTER_KIND and chosen counter kinds.
+  - `sameAmount` on PRODUCE_INSTEAD.
+- **Targets, grants, votes:**
+  - Target slots have an optional `chooser`.
+  - `nextCast` on GRANT_SPELL_METHOD and GRANT_CAST_TRIGGER.
+  - Static modification GAIN_ACTIVATIONS.
+  - BECAME_TARGET has a player as its subject too.
+  - Memory link `cast.convokers`.
+  - Target group SAME_CONTROLLER, xBound `exact`, spending tag ability:of-chosen-type.
+  - `xBound` and `random` on mode sets.
+  - VOTE has `voterBind`, a player predicate as candidates, and the keys above.
+- **Events and counts:**
+  - AFFECTED is allowed in the value of POWER and TOUGHNESS tests.
+  - UNATTACHED has the field `host`.
+  - Event PLOTTED, native.action.plot v1.
+  - Token modifier `blocking`.
+  - Reserved binding `$costSacrificed`.
+  - COPY_COUNTERS has `each`.
+  - `abilities` takes "ONLY" and a filter.
+  - Event CLASHED with `won`.
+  - Static conditions may filter SPELLS_CAST_THIS_TURN.
+  - ZONE_RULE ENTER_TAPPED; computed `count` of ADDITIONAL_LAND_PLAY in effects.
+  - DISTINCT attr CREATURE_TYPE.
+- **Searches, suspend, payments:**
+  - SEARCH_LIBRARY has `attachedTo`, `entryCounters`, `faceDown`; MOVE `attachedTo` takes a player.
+  - SUSPEND has `countersOnly`.
+  - SHARES has `withAny`.
+  - UNLESS takes one PAY_ONE_OF.
+  - Linked exile counts take a quality.
+  - PLAY_PERMISSION_GRANT has `untilNextGrant` and `entersTapped`; CAST_PERMISSION has `entersTapped`.
+  - CAST_FROM has `caster`.
+  - New cost EXILE_TO_GRAVEYARD (28 costs).
+- **Follow-ups:**
+  - Native.permanent.become_copy reads last known information.
+  - TextToken chosenColor, chosenType and chosenName work in static power and toughness values.
+  - ZONE_CHANGES_THIS_TURN has `as`.
+  - COPY_COUNTERS has `orRemove`.
+  - CAST_PERMISSION has `oncePerTurn`.
+  - PRODUCE_INSTEAD has mana CHOSEN and `onlyColored`; the order of several rules is a choice.
+  - PLAY_LAND prohibitions read `objects`.
+Behaviour of existing definitions that changes:
+- `BITE` uses every object that its source selector picks; before, it used the first one.
+- Damage to a permanent beyond what is lethal is recorded as `ExcessDamage` (canonical tag 5).
+- A trigger on casting the object itself functions on the stack without `functionsIn`.
+- A `PLAY_PERMISSION` or `CAST_PERMISSION` with `objects` reaches face-up cards of any owner in exile.
+- A `TARGETING_RULE` with an unknown `effect`, and a `PLAY_LAND` prohibition whose `objects` name no zone that lands are played from, are refused.

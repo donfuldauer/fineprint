@@ -91,6 +91,9 @@ impl World {
                             pending.extend(modes.iter().flat_map(|m| &m.effect))
                         }
                         CreateDelayedTrigger { effect, .. } => pending.extend(effect),
+                        Regenerate {
+                            then: Some(then), ..
+                        } => pending.extend(then),
                         ReflexiveTrigger {
                             if_action_taken,
                             effect,
@@ -224,7 +227,9 @@ fn inline(f: &TokenFaceSpec) -> Result<CardFaceDSL, ChoiceError> {
 }
 
 /// The characteristics a face-down permanent was given (CR 701.58a, 702.168a, 708.2a).
-fn face_down_profile(p: &crate::permanent::Permanent) -> crate::layouts::FaceDownProfile {
+pub(super) fn face_down_profile(
+    p: &crate::permanent::Permanent,
+) -> crate::layouts::FaceDownProfile {
     match p.designation("faceDownProfile") {
         Some(crate::state::DesignationValue::Text(t))
             if matches!(t.as_str(), "CLOAK" | "DISGUISE") =>
@@ -374,6 +379,58 @@ pub(super) fn check_copy(exceptions: &[CopyException]) -> Result<(), ChoiceError
     definition(LayoutBehavior::Token, copy_face(&copy), None).map(|_| ())
 }
 
+/// `exceptions` for the copy of an object with `abilities`. A copy of a copy keeps its earlier
+/// grants. A new grant that would otherwise shadow an existing ability gets a fresh id.
+pub(super) fn with_fresh_ids(
+    abilities: &[AbilityAST],
+    exceptions: &[CopyException],
+) -> Vec<CopyException> {
+    let mut exceptions = exceptions.to_vec();
+    let mut ids: std::collections::BTreeSet<_> = abilities
+        .iter()
+        .map(|a| a.base().ability_id.clone())
+        .collect();
+    for exception in &mut exceptions {
+        let CopyException::GainAbility(ability) = exception else {
+            continue;
+        };
+        let base = match ability {
+            AbilityAST::Spell(a) => &mut a.base,
+            AbilityAST::Activated(a) => &mut a.base,
+            AbilityAST::Triggered(a) => &mut a.base,
+            AbilityAST::Static(a) => &mut a.base,
+            AbilityAST::Replacement(a) => &mut a.base,
+            AbilityAST::Keyword(a) => &mut a.base,
+        };
+        let mut n = ids.len();
+        while !ids.insert(base.ability_id.clone()) {
+            base.ability_id = format!("copygrant{n}");
+            n += 1;
+        }
+    }
+    exceptions
+}
+
+/// CR 707.9, 707.10. Gives the copy of a spell with the definition `def` what `exceptions` change,
+/// on every face. The token that the copy of a permanent spell becomes has them too.
+pub(super) fn except_copy(
+    def: &mut CardDefinitionDSL,
+    exceptions: &[CopyException],
+) -> Result<(), ChoiceError> {
+    let vocabulary =
+        RulesVocabulary::bundled().map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+    for face in &mut def.faces {
+        let c = crate::objects::Characteristics::from_face(face, vocabulary)
+            .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+        let values = CopiableValues::plain(c);
+        let fresh = with_fresh_ids(&values.characteristics.abilities, exceptions);
+        let mut changed = copy_face(&values.copy_with(&values.characteristics, &fresh));
+        changed.face_kind = face.face_kind;
+        *face = changed;
+    }
+    Ok(())
+}
+
 impl TokenHost for World {
     fn emit_entering_tokens(
         &mut self,
@@ -452,6 +509,9 @@ impl TokenHost for World {
         player: Option<PlayerId>,
     ) -> Result<(), Interrupt> {
         self.put_attacking(choices, tokens, player)
+    }
+    fn enter_blocking(&mut self, tokens: &[ObjectId], attacker: ObjectId) -> Result<(), Interrupt> {
+        self.put_blocking(tokens, attacker)
     }
     fn require_attack(
         &mut self,
@@ -554,39 +614,13 @@ impl TokenHost for World {
                 None => copiable_values(world.game.effects(), &env, source)
                     .map_err(|e| ChoiceError::Procedure(e.to_string()))?,
             };
-            // A copy of a copy keeps its earlier grants. Give a fresh id to
-            // any new grant that would otherwise shadow an existing ability.
             if !exceptions
                 .iter()
                 .any(|e| matches!(e, CopyException::GainAbility(_)))
             {
                 return Ok::<_, ChoiceError>(values.copy_with(&values.characteristics, exceptions));
             }
-            let mut exceptions = exceptions.to_vec();
-            let mut ids: std::collections::BTreeSet<_> = values
-                .characteristics
-                .abilities
-                .iter()
-                .map(|a| a.base().ability_id.clone())
-                .collect();
-            for exception in &mut exceptions {
-                let CopyException::GainAbility(ability) = exception else {
-                    continue;
-                };
-                let base = match ability {
-                    AbilityAST::Spell(a) => &mut a.base,
-                    AbilityAST::Activated(a) => &mut a.base,
-                    AbilityAST::Triggered(a) => &mut a.base,
-                    AbilityAST::Static(a) => &mut a.base,
-                    AbilityAST::Replacement(a) => &mut a.base,
-                    AbilityAST::Keyword(a) => &mut a.base,
-                };
-                let mut n = ids.len();
-                while !ids.insert(base.ability_id.clone()) {
-                    base.ability_id = format!("copygrant{n}");
-                    n += 1;
-                }
-            }
+            let exceptions = with_fresh_ids(&values.characteristics.abilities, exceptions);
             Ok(values.copy_with(&values.characteristics, &exceptions))
         };
         let values = snapshot(self, physical.as_ref())?;

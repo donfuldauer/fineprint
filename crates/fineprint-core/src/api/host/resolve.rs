@@ -375,11 +375,17 @@ impl World {
 
     /// Puts the number in the place of the value that limits `slot`, if there is one.
     pub(super) fn settle_slot(&self, ctx: &EvalContext, slot: &mut TargetSlotAST) {
-        let Some(fineprint_dsl::ability::XBound::UpToValue(value)) = &slot.x_bound else {
-            return;
+        use fineprint_dsl::ability::XBound;
+        let (value, exact) = match &slot.x_bound {
+            Some(XBound::UpToValue(value)) => (value, false),
+            Some(XBound::ExactValue(value)) => (value, true),
+            _ => return,
         };
         let n = interp::eval_value(self, ctx, value).unwrap_or_default();
         slot.max = u32::try_from(n.max(0)).unwrap_or(u32::MAX);
+        if exact {
+            slot.min = slot.max;
+        }
         slot.x_bound = None;
     }
 
@@ -472,6 +478,7 @@ impl World {
                 total: None,
                 previous: None,
                 stack_kind: None,
+                chooser: None,
                 stack_targets: None,
                 if_cost: None,
                 slot: 0,
@@ -510,6 +517,7 @@ impl World {
                 total: None,
                 previous: None,
                 stack_kind: None,
+                chooser: None,
                 stack_targets: None,
                 if_cost: None,
                 slot: 0,
@@ -664,7 +672,7 @@ impl World {
                     }
                 }
                 G::EqualManaValue | G::DifferentManaValues => add(o.mana_value.to_string()),
-                G::DifferentControllers => {
+                G::DifferentControllers | G::SameController => {
                     if let Some(p) = self.live_controller(id) {
                         add(p.get().to_string())
                     }
@@ -846,6 +854,13 @@ impl World {
         ctx: &EvalContext,
         slot: &TargetSlotAST,
     ) -> Vec<ChoiceTarget> {
+        let mut named = None;
+        if let Some(player) = slot.settled_chooser() {
+            let player = Referent::Player(PlayerId::new(player));
+            let ctx = named.insert(ctx.clone());
+            ctx.bindings.insert("$chooser".into(), vec![player]);
+        }
+        let ctx = named.as_ref().unwrap_or(ctx);
         let mixed = super::event_clauses::mixed_scope(&slot.selector);
         if let Some(scope) = slot.stack_kind.or(mixed) {
             // CR 113.9, 115.5, 405.4. These are stack identities, not
@@ -928,12 +943,136 @@ impl World {
         )
     }
 
+    /// The players of whom one chooses the targets of `slot` (CR 601.2c, 603.3d), in turn order.
+    /// If the player isn't there any more, the controller chooses.
+    pub(super) fn slot_players(&self, ctx: &EvalContext, slot: &TargetSlotAST) -> Vec<PlayerId> {
+        let Some(chooser) = &slot.chooser else {
+            return vec![ctx.controller];
+        };
+        let there = InterpEnv::players(self);
+        let named = match slot.settled_chooser() {
+            Some(player) => vec![PlayerId::new(player)],
+            None => {
+                let chooser = fineprint_dsl::expr::PlayerSelectorAST::Ref(chooser.clone());
+                interp::resolve_players(self, ctx, &chooser)
+                    .map(|found| found.items)
+                    .unwrap_or_default()
+            }
+        };
+        let found: Vec<_> = there.into_iter().filter(|p| named.contains(p)).collect();
+        if found.is_empty() {
+            vec![ctx.controller]
+        } else {
+            found
+        }
+    }
+
+    /// As [`Self::slot_players`], or everybody while the earlier target that says who it is
+    /// isn't chosen yet.
+    fn possible_choosers(&self, ctx: &EvalContext, slot: &TargetSlotAST) -> Vec<PlayerId> {
+        fn earlier(r: &ReferenceAST) -> Option<u32> {
+            match r {
+                ReferenceAST::Target { slot } => Some(*slot),
+                ReferenceAST::ControllerOf { of } | ReferenceAST::OwnerOf { of } => earlier(of),
+                _ => None,
+            }
+        }
+        match slot.chooser.as_ref().and_then(earlier) {
+            Some(n) if ctx.slot_targets(n as usize).next().is_none() => InterpEnv::players(self),
+            _ => self.slot_players(ctx, slot),
+        }
+    }
+
+    /// `ctx` with the targets chosen for the first of `slots`.
+    pub(super) fn with_chosen_targets(
+        &self,
+        mut ctx: EvalContext,
+        slots: &[TargetSlotAST],
+        chosen: &[Vec<ChoiceTarget>],
+    ) -> EvalContext {
+        for (slot, targets) in slots.iter().zip(chosen) {
+            for target in targets {
+                let target = match *target {
+                    ChoiceTarget::Player(p) => Referent::Player(p),
+                    ChoiceTarget::Object(o) => Referent::Object(o),
+                };
+                ctx.add_target(slot.slot as usize, target);
+            }
+        }
+        ctx
+    }
+
+    /// CR 601.2b-c, 702.33. Puts how often each announced cost will be paid in the place of
+    /// `costPaid` in the number of targets of `slot`: the history of the spell isn't there yet.
+    fn count_announced_costs(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        costs: &CostChoice,
+        slot: &mut TargetSlotAST,
+    ) {
+        use fineprint_dsl::ability::XBound;
+        fn put(v: &mut serde_json::Value, paid: &impl Fn(&str) -> u64) {
+            match v {
+                serde_json::Value::Object(map) => {
+                    let key = map.get("MEMORY").and_then(|k| k.as_str());
+                    if let Some(name) = key.and_then(|k| k.strip_prefix("costPaid.")) {
+                        *v = serde_json::json!({"LITERAL": paid(name)});
+                    } else {
+                        map.values_mut().for_each(|v| put(v, paid));
+                    }
+                }
+                serde_json::Value::Array(items) => items.iter_mut().for_each(|v| put(v, paid)),
+                _ => (),
+            }
+        }
+        if !matches!(req.kind, CastKind::Spell { .. })
+            || !matches!(
+                slot.x_bound,
+                Some(XBound::UpToValue(_) | XBound::ExactValue(_))
+            )
+        {
+            return;
+        }
+        let Ok(mut raw) = serde_json::to_value(&*slot) else {
+            return;
+        };
+        let proposal = Proposal {
+            modes: modes.to_vec(),
+            costs: costs.clone(),
+            ..Proposal::default()
+        };
+        let history =
+            <Self as crate::casting::ActivateState>::base_history(self, req, req.object, &proposal);
+        if let Some(bound) = raw.get_mut("xBound") {
+            put(bound, &|name| crate::keywords::paid_times(&history, name));
+        }
+        if let Ok(counted) = serde_json::from_value(raw) {
+            *slot = counted;
+        }
+    }
+
     fn filtered_candidates(
         &self,
         ctx: &EvalContext,
         slot: &TargetSlotAST,
         kind: CastKind,
     ) -> Vec<ChoiceTarget> {
+        if slot.chooser.is_some() && slot.settled_chooser().is_none() {
+            // CR 601.2c. Whatever one of the players who might choose can choose.
+            let mut out = Vec::new();
+            for player in self.possible_choosers(ctx, slot) {
+                let mut slot = slot.clone();
+                slot.settle_chooser(player.get());
+                let found = self.filtered_candidates(ctx, &slot, kind.clone());
+                if found.len() >= self.slot_bounds(ctx, &slot).0 as usize {
+                    out.extend(found);
+                }
+            }
+            out.sort();
+            out.dedup();
+            return out;
+        }
         let mut out = self.raw_candidates(ctx, slot);
         if slot.per_opponent == Some(true) {
             out.retain(|t| matches!(t, ChoiceTarget::Object(id)
@@ -1381,6 +1520,11 @@ impl World {
             .or_else(|| self.awaken_instance(req, proposal.costs.alternative));
         let script = self.script_with(req, awaken.as_deref());
         let mut script = script.select(&proposal.modes);
+        for (slot, player) in self.play.target_choosers.remove(&id).unwrap_or_default() {
+            if let Some(slot) = script.slots.get_mut(slot as usize) {
+                slot.settle_chooser(player.get());
+            }
+        }
         if let CastKind::Spell { cast_mode, .. } = &req.kind
             && matches!(cast_mode.as_str(), "OVERLOAD" | "BESTOW" | "CLEAVE")
         {
@@ -1862,6 +2006,7 @@ impl World {
     pub(super) fn pop_entry(&mut self, id: ObjectId) {
         self.play.cleanup_spells.remove(&id);
         self.play.stack_grave_exile.remove(&id);
+        self.play.stack_enters_tapped.remove(&id);
         self.play.sneak.remove(&id);
         self.play.awaken.remove(&id);
         self.play.links.entry_left(id);
@@ -1889,6 +2034,7 @@ impl World {
         }
         self.play.slots.remove(&id);
         self.play.target_controllers.remove(&id);
+        self.play.target_choosers.remove(&id);
         self.play.trigger_modes.remove(&id);
         self.play.announced.remove(&id);
         self.play.flip_snapshot.remove(&id);
@@ -1988,58 +2134,43 @@ impl CastState for World {
         modes: &[u32],
         costs: &CostChoice,
     ) -> Vec<TargetSlotSpec> {
-        if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="OVERLOAD") {
-            return vec![];
-        }
-        let mut ctx = self.linked_context(req.caster, req.object);
-        ctx.x = costs.x.and_then(|n| i64::try_from(n).ok());
+        self.slot_specs(req, modes, costs, None)
+    }
+    fn slot_chosen_by(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        costs: &CostChoice,
+        slot: usize,
+        chooser: PlayerId,
+    ) -> TargetSlotSpec {
+        self.slot_specs(req, modes, costs, Some((slot, chooser)))
+            .swap_remove(slot)
+    }
+    fn slot_choosers(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        costs: &CostChoice,
+        slot: usize,
+        chosen: &[Vec<ChoiceTarget>],
+    ) -> Option<Vec<PlayerId>> {
         let awaken = self.awaken_instance(req, costs.alternative);
         let script = self.script_with(req, awaken.as_deref()).select(modes);
-        let spell = matches!(req.kind, CastKind::Spell { .. });
-        let selected = script
-            .slots
-            .iter()
-            .find_map(|s| s.if_cost)
-            .is_some_and(|condition| self.announces_cost(req, modes, costs, condition.keyword()));
-        let inactive = |s: &TargetSlotAST| {
-            s.if_cost
-                .is_some_and(|condition| condition.requires_payment() != selected)
-        };
-        if script.slots.iter().all(inactive) {
-            return Vec::new();
+        let ast = script.slots.get(slot).filter(|s| s.chooser.is_some())?;
+        let ctx = self.linked_context(req.caster, req.object);
+        let ctx = self.with_chosen_targets(ctx, &script.slots, chosen);
+        Some(self.slot_players(&ctx, ast))
+    }
+    fn settle_chooser(&mut self, stack_object: ObjectId, slot: usize, chooser: PlayerId) {
+        if let Ok(slot) = u32::try_from(slot) {
+            let settled = self.play.target_choosers.entry(stack_object).or_default();
+            settled.insert(slot, chooser);
         }
-        script
-            .slots
-            .iter()
-            .map(|s| {
-                if inactive(s) {
-                    return TargetSlotSpec {
-                        min: 0,
-                        max: 0,
-                        candidates: vec![],
-                        distinct_groups: false,
-                        constraint: None,
-                        previous: None,
-                        groups: vec![],
-                    };
-                }
-                let candidates = self.script_candidates(&ctx, s, &script.effect, spell);
-                let (min, max) = self.slot_bounds(&ctx, s);
-                TargetSlotSpec {
-                    distinct_groups: s.distinct_groups(),
-                    constraint: self.slot_constraint(s, candidates.iter().copied(), ctx.x),
-                    previous: s.previous,
-                    groups: self.target_partitions(s, &candidates),
-                    min: if s.per_opponent == Some(true) && min > 0 {
-                        self.opponent_target_count(req.caster) as u64
-                    } else {
-                        min.into()
-                    },
-                    max: max.into(),
-                    candidates,
-                }
-            })
-            .collect()
+    }
+    fn modes_by_x(&self, req: &CastRequest) -> Option<bool> {
+        let bound = self.script(req).modes?.x_bound?;
+        Some(bound == fineprint_dsl::ability::XBound::Exact)
     }
     fn division_total(&self, req: &CastRequest, proposal: &Proposal) -> Option<u64> {
         self.division_groups(req, proposal).first().map(|(_, n)| *n)
@@ -2107,6 +2238,75 @@ impl CastState for World {
 }
 
 impl World {
+    /// The target slots of an announcement, with one slot as its chooser sees it (CR 601.2c).
+    fn slot_specs(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        costs: &CostChoice,
+        settled: Option<(usize, PlayerId)>,
+    ) -> Vec<TargetSlotSpec> {
+        if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="OVERLOAD") {
+            return vec![];
+        }
+        let mut ctx = self.linked_context(req.caster, req.object);
+        ctx.x = costs.x.and_then(|n| i64::try_from(n).ok());
+        let awaken = self.awaken_instance(req, costs.alternative);
+        let mut script = self.script_with(req, awaken.as_deref()).select(modes);
+        for slot in &mut script.slots {
+            self.count_announced_costs(req, modes, costs, slot);
+        }
+        if let Some((slot, chooser)) = settled
+            && let Some(slot) = script.slots.get_mut(slot)
+        {
+            slot.settle_chooser(chooser.get());
+        }
+        let spell = matches!(req.kind, CastKind::Spell { .. });
+        let selected = script
+            .slots
+            .iter()
+            .find_map(|s| s.if_cost)
+            .is_some_and(|condition| self.announces_cost(req, modes, costs, condition.keyword()));
+        let inactive = |s: &TargetSlotAST| {
+            s.if_cost
+                .is_some_and(|condition| condition.requires_payment() != selected)
+        };
+        if script.slots.iter().all(inactive) {
+            return Vec::new();
+        }
+        script
+            .slots
+            .iter()
+            .map(|s| {
+                if inactive(s) {
+                    return TargetSlotSpec {
+                        min: 0,
+                        max: 0,
+                        candidates: vec![],
+                        distinct_groups: false,
+                        constraint: None,
+                        previous: None,
+                        groups: vec![],
+                    };
+                }
+                let candidates = self.script_candidates(&ctx, s, &script.effect, spell);
+                let (min, max) = self.slot_bounds(&ctx, s);
+                TargetSlotSpec {
+                    distinct_groups: s.distinct_groups(),
+                    constraint: self.slot_constraint(s, candidates.iter().copied(), ctx.x),
+                    previous: s.previous,
+                    groups: self.target_partitions(s, &candidates),
+                    min: if s.per_opponent == Some(true) && min > 0 {
+                        self.opponent_target_count(req.caster) as u64
+                    } else {
+                        min.into()
+                    },
+                    max: max.into(),
+                    candidates,
+                }
+            })
+            .collect()
+    }
     /// CR 101.2, 601.2e, 601.3. Whether `e` prohibits this cast or activation. `object` is the
     /// card to cast, or the spell it has become.
     fn prohibits(&self, e: &RuleEntry, req: &CastRequest, object: ObjectId) -> bool {
@@ -2275,7 +2475,7 @@ impl World {
                     interp::ChosenValue::Number(i64::from(index)),
                 );
             }
-            for key in ["manaFrom.treasure", "manaFrom.creature"] {
+            for key in crate::mana::MANA_FROM {
                 let count = crate::keywords::paid_times(history, key);
                 if count > 0 {
                     ctx.chosen.insert(
@@ -2301,6 +2501,7 @@ impl World {
                 }
             }
         }
+        super::payments::bind_sacrificed(&mut ctx);
         // CR 702.174a–j. A permanent's gift is a separate trigger.
         // Consult its exact source identity even if it already left play.
         let recipient = self.memories.get(e.id).and_then(|m| m.choice("gift")).or_else(|| {
@@ -2775,7 +2976,15 @@ impl ResolveState for World {
             .transpose()?
             .unwrap_or_default();
         let grant = history.as_ref().and_then(|h| self.kept_granted_cost(id, h));
-        let new = self.resolve_permanent_entry(&entry, controller, mode)?;
+        self.linked_spell_enters(id);
+        let entered = self.resolve_permanent_entry(&entry, controller, mode);
+        if let Ok(new) = &entered
+            && self.permanents.get(*new).is_some()
+        {
+            self.craft_returned(*new);
+        }
+        self.play.links.entry_ended();
+        let new = entered?;
         if self.zones.object(new).is_some_and(|o| o.face_down) {
             self.pop_entry(id);
             return Ok(true);

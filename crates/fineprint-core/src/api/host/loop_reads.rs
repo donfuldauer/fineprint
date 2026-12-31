@@ -262,7 +262,9 @@ struct Reads<'a> {
 
 impl Reads<'_> {
     fn kind(&self, kind: &str) -> bool {
-        self.kinds.iter().any(|k| k.eq_ignore_ascii_case(kind))
+        // A chosen kind can be any of them.
+        kind.starts_with('$') && !self.kinds.is_empty()
+            || self.kinds.iter().any(|k| k.eq_ignore_ascii_case(kind))
     }
 
     /// CR 604.3, 208.2.
@@ -434,7 +436,9 @@ impl Reads<'_> {
                 ReplacementOp::Prevent { amount } => amount.as_ref().is_some_and(|v| self.value(v)),
                 ReplacementOp::ChangeAmount { add } => self.value(add),
                 // It asks a player or draws a random number, and either ends the run.
-                ReplacementOp::Choose { .. } | ReplacementOp::CopyEntry { .. } => true,
+                ReplacementOp::Choose { .. }
+                | ReplacementOp::CopyEntry { .. }
+                | ReplacementOp::EnterAs { .. } => true,
             })
     }
 
@@ -450,6 +454,7 @@ impl Reads<'_> {
                     // The kind of counters being put isn't how many there are.
                     FilterValue::Name(name) => key != "kind" && self.word(name),
                     FilterValue::Predicate(p) => self.predicate(p),
+                    FilterValue::Value(v) => self.value(v),
                 }
         })
     }
@@ -510,6 +515,7 @@ impl Reads<'_> {
                 CopyException::SetNames(_)
                 | CopyException::SetManaCost(_)
                 | CopyException::SetColors(_)
+                | CopyException::AddColors(_)
                 | CopyException::SetSupertypes(_)
                 | CopyException::SetCardTypes(_)
                 | CopyException::SetSubtypes(_)
@@ -535,6 +541,7 @@ impl Reads<'_> {
             | LayerModification::RemoveAbility { .. }
             | LayerModification::SetPt { .. }
             | LayerModification::ModifyPt { .. }
+            | LayerModification::PtByObject { .. }
             | LayerModification::GrantScavengeAtManaCost
             | LayerModification::InsertNameSticker { .. }
             | LayerModification::SetSourceController
@@ -611,6 +618,7 @@ impl Reads<'_> {
             // Last known information, a stored choice and what is remembered are memory. It doesn't
             // change while only numbers grow, so this is a precaution.
             ReferenceAST::SourceLki
+            | ReferenceAST::Affected
             | ReferenceAST::Chosen { key: _ }
             | ReferenceAST::Linked { link_id: _ }
             | ReferenceAST::ControllerOf { .. }
@@ -655,7 +663,11 @@ impl Reads<'_> {
                 value: _,
             } => false,
             // The history of the spell it was. It doesn't change either.
-            PredicateAST::DamageThisTurn { .. } | PredicateAST::WasCast => true,
+            PredicateAST::DamageThisTurn { .. }
+            | PredicateAST::PutIntoZoneThisTurn { .. }
+            | PredicateAST::BlockPairThisTurn { .. }
+            | PredicateAST::CastFromZone { .. }
+            | PredicateAST::WasCast => true,
             PredicateAST::HasCounter { kind, compare } => {
                 self.kind(kind) || compare.as_ref().is_some_and(|(_, v)| self.value(v))
             }
@@ -674,10 +686,14 @@ impl Reads<'_> {
             PredicateAST::Blocks { reference }
             | PredicateAST::BlockedBy { reference }
             | PredicateAST::SameAs { reference }
-            | PredicateAST::AttachedTo { to: reference }
             | PredicateAST::Shares {
                 with: reference, ..
             } => self.reference(reference),
+            PredicateAST::AttachedTo { to: selector }
+            | PredicateAST::HasAttached { selector }
+            | PredicateAST::SharesAny {
+                with_any: selector, ..
+            } => self.objects(selector),
             PredicateAST::Controls { selector, player } => {
                 self.objects(selector) || player.as_ref().is_some_and(|p| self.players(p))
             }
@@ -696,6 +712,8 @@ impl Reads<'_> {
                     || match attr {
                         // As for the predicates.
                         ObjectAttr::Power | ObjectAttr::Toughness => self.hidden,
+                        // Every card that a run puts on top changes it.
+                        ObjectAttr::ZonePosition => true,
                         // What decides them is an effect or a counter that is looked at itself.
                         ObjectAttr::ManaValue
                         | ObjectAttr::BlockerCount
@@ -711,6 +729,8 @@ impl Reads<'_> {
                         PlayerAttr::Life => true,
                         // Counters put on a player are no growth, so only its name can match.
                         PlayerAttr::Counters(kind) => self.kind(kind),
+                        // Mana is no part of the growth that a loop is measured by.
+                        PlayerAttr::UnspentMana(_) => true,
                         PlayerAttr::Speed
                         | PlayerAttr::HandSize
                         | PlayerAttr::LibrarySize
@@ -744,6 +764,7 @@ impl Reads<'_> {
                         DistinctAttr::Power | DistinctAttr::Toughness => hidden,
                         DistinctAttr::CardType
                         | DistinctAttr::Subtype
+                        | DistinctAttr::CreatureType
                         | DistinctAttr::Supertype
                         | DistinctAttr::Color
                         | DistinctAttr::Name
@@ -767,13 +788,14 @@ impl Reads<'_> {
             CostAST::TapObjects { selector, count }
             | CostAST::ReturnManyToHand { selector, count }
             | CostAST::Sacrifice { selector, count } => self.objects(selector) || self.value(count),
-            CostAST::PutInLibrary { selector, .. } | CostAST::ReturnToHand { selector } => {
-                self.objects(selector)
-            }
+            CostAST::PutInLibrary { selector, .. }
+            | CostAST::ExileToGraveyard { selector }
+            | CostAST::ReturnToHand { selector } => self.objects(selector),
             // CR 119.4, 122.1. Whether they can be paid depends on a life total or on counters.
             CostAST::PayLife { .. }
             | CostAST::RemoveCounters { .. }
             | CostAST::PayEnergy { .. }
+            | CostAST::PlayersGainLife { .. }
             | CostAST::Loyalty { .. } => true,
             CostAST::Discard { .. }
             | CostAST::ExileFromZone { .. }
@@ -848,9 +870,11 @@ impl Reads<'_> {
                 recipients,
                 amount,
                 divided: _,
+                excess_to,
                 choice,
             } => {
                 choice.is_some()
+                    || excess_to.as_ref().is_some_and(|to| self.subject(to))
                     || self.objects(source)
                     || self.subject(recipients)
                     || self.value(amount)
@@ -859,7 +883,7 @@ impl Reads<'_> {
                 objects,
                 no_regeneration: _,
             }
-            | Instruction::Regenerate { objects }
+            | Instruction::Regenerate { objects, then: _ }
             | Instruction::RemoveFromCombat { objects }
             | Instruction::BecomeBlocked { objects }
             | Instruction::PutSticker { objects, kind: _ }
