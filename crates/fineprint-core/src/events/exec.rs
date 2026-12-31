@@ -174,6 +174,10 @@ impl CharacteristicsProvider for LkiProvider<'_> {
         self.inner.base_size(id)
     }
 
+    fn fixed_mana_value(&self, id: ObjectId) -> Option<i64> {
+        self.inner.fixed_mana_value(id)
+    }
+
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
         self.inner.characteristics(id)
     }

@@ -517,6 +517,9 @@ impl InterpEnv for World {
     fn history(&self) -> &History {
         self.events.history()
     }
+    fn cards_moved_with(&self, id: ObjectId) -> &[ObjectId] {
+        self.events.other_cards(id)
+    }
     fn attached_to(&self, id: ObjectId) -> Option<Referent> {
         self.interp_env().attached_to(id)
     }

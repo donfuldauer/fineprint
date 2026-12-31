@@ -20662,3 +20662,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** CR 613.1b, 613.8a. In a chain of such Auras, the one in the middle waits for the last one. Without the dependency, the first one was applied by its timestamp with a controller that its source no longer has at the end, so a player kept a creature through an Aura of another player.
 
 **Alternatives:** evaluating layer 2 again until nothing changes (the base controllers stay the same, so the order and the result do too).
+
+## Bug hunt D039/D040 — both cards of a melded permanent that left
+
+**Decision:** `objectAfter` of a leaves-the-battlefield event names every card of a melded or merged permanent that went to the same zone. A history query counts one permanent when it asks what moved from the battlefield, and every card when it asks what was put into a zone (`from` missing or `as: "ARRIVED"`).
+
+**Rationale:** CR 731.3a. One permanent leaves, but an effect that follows it finds each of its cards, as FOLLOW_MOVE already does.
+
+**Alternatives:** a second trigger for the other card (the permanent died only once).

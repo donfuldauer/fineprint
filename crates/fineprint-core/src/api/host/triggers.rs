@@ -2309,6 +2309,20 @@ impl World {
                     e.fields
                         .insert("eventController".into(), EventField::Player(player));
                 }
+                // CR 731.3a. An effect that follows the permanent finds each of its cards.
+                if e.kinds.contains(&EventKind::LeavesBattlefield)
+                    && let Some(id) = e.subject_post
+                {
+                    let zone = self.zones.object(id).map(|o| o.zone);
+                    let mut others = self.events.other_cards(id).to_vec();
+                    others.retain(|&id| self.zones.object(id).map(|o| o.zone) == zone);
+                    if !others.is_empty() {
+                        e.fields.insert(
+                            crate::triggers::OTHER_CARDS.into(),
+                            EventField::Objects(others),
+                        );
+                    }
+                }
                 // CR 702.110b. Only a completed sacrifice during resolution
                 // of this exploit instance counts, including self-sacrifice.
                 if e.kinds.contains(&EventKind::Sacrificed)

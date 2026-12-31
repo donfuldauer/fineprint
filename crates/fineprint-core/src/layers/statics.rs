@@ -44,6 +44,7 @@ pub(crate) trait StaticFacts {
     fn turn_events(&self) -> &crate::events::EventLog;
     /// CR 608.2i. An object as it last was, only for questions about this turn's events.
     fn departed(&self, id: ObjectId) -> Option<ObjectView>;
+    fn cards_moved_with(&self, id: ObjectId) -> &[ObjectId];
     fn command_casts(&self, player: PlayerId) -> i64;
     /// CR 903.4. The colors in the identity of the player's leaders, as a mask.
     fn leader_identity(&self, player: PlayerId) -> u8;
@@ -723,6 +724,11 @@ impl InterpEnv for StaticEnv<'_> {
     }
     fn event_log(&self) -> Option<&crate::events::EventLog> {
         self.board.starting.map(|facts| facts.turn_events())
+    }
+    fn cards_moved_with(&self, id: ObjectId) -> &[ObjectId] {
+        self.board
+            .starting
+            .map_or(&[], |facts| facts.cards_moved_with(id))
     }
     fn history(&self) -> &crate::events::History {
         self.board.history

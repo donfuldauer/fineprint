@@ -135,11 +135,16 @@ impl ManaValueProvenance {
     /// [`ValueSource::CopyOfBackFaceOrMelded`] 0 (CR 202.3b, 202.3c).
     #[must_use]
     pub fn mana_value(&self, c: &Characteristics, ctx: ManaValueContext) -> i64 {
+        self.fixed_mana_value().unwrap_or_else(|| c.mana_value(ctx))
+    }
+
+    /// The mana value that does not come from the characteristics, if so.
+    pub(crate) fn fixed_mana_value(&self) -> Option<i64> {
         match self.source {
-            ValueSource::Plain => c.mana_value(ctx),
-            ValueSource::Fixed { mana_value } => mana_value,
+            ValueSource::Plain => None,
+            ValueSource::Fixed { mana_value } => Some(mana_value),
             // CR 202.3b, 202.3c: a copy of a nonmodal back face or of a melded permanent is 0.
-            ValueSource::CopyOfBackFaceOrMelded => 0,
+            ValueSource::CopyOfBackFaceOrMelded => Some(0),
         }
     }
 }
