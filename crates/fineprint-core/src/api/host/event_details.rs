@@ -18,6 +18,9 @@ const COUNTERED: &str = "controller.creatureSpellsCounteredByOpponentsThisTurn";
 /// Noncreature permanents of a player that a spell or ability of an opponent destroyed this turn.
 const DESTROYED: &str = "controller.noncreaturePermanentsDestroyedByOpponentsThisTurn";
 
+/// The predefined token that investigating creates (CR 701.16a).
+const CLUE: &str = "Clue";
+
 /// How many of waterbending, earthbending, firebending and airbending a player did this turn.
 pub(super) const BENDS: &str = "controller.bendsThisTurn";
 
@@ -139,6 +142,26 @@ impl World {
         if has(EventKind::Enters) {
             let played = e.subject_pre.is_some() && e.subject_pre == self.play.hooks.playing_land;
             found.push(("landPlayed", truth(played)));
+            // CR 303.4. What the entering Aura or Equipment is attached to at that time.
+            if let Some(crate::permanent::AttachTarget::Permanent(host)) =
+                (e.subject_post).and_then(|id| self.permanents.attached_to(id))
+            {
+                found.push(("host", EventField::Object(host)));
+            }
+            // CR 608.2. The ability whose resolution puts it onto the battlefield.
+            if let Some((source, name)) = self.resolving_ability() {
+                found.push(("putBy", EventField::Object(source)));
+                let name = EventField::Value(FilterValue::Name(name));
+                found.push(("putByAbility", name));
+            }
+        }
+        // CR 603.10a, 608.2h. What was attached to the creature as it died.
+        if has(EventKind::Dies)
+            && self.asks_for(&["attachments"])
+            && let Some(id) = e.subject_pre
+        {
+            let held = InterpEnv::last_attachments(self, id);
+            found.push(("attachments", EventField::Objects(held)));
         }
         if has(EventKind::ZoneChange) || has(EventKind::Exiled) {
             // CR 608.2. The controller of the spell or ability that is resolving.
@@ -230,6 +253,16 @@ impl World {
         })
     }
 
+    /// The source and the id of the ability that is resolving.
+    fn resolving_ability(&self) -> Option<(ObjectId, String)> {
+        let id = self.play.hooks.resolving?;
+        let entry = self.play.stack.iter().find(|e| e.id == id)?;
+        let EntryKind::Triggered(t) = &entry.kind else {
+            return None;
+        };
+        Some((entry.source?, t.ability_id.clone()))
+    }
+
     /// CR 702.1. The keyword of the triggered ability that is resolving.
     pub(super) fn resolving_keyword(&self) -> Option<String> {
         let id = self.play.hooks.resolving?;
@@ -311,9 +344,29 @@ impl World {
             {
                 EventKind::Airbend
             }
+            // CR 701.16a. Only the keyword action leaves the number of tokens out.
+            I::CreatePredefinedToken { kind, count: None } if kind == CLUE => {
+                return self.investigated(player);
+            }
             _ => return Ok(()),
         };
         self.player_did(kind, player)
+    }
+
+    /// CR 701.16a. `player` investigated, for the first time this turn or again.
+    fn investigated(&mut self, player: PlayerId) -> Result<(), Interrupt> {
+        let kind = EventKind::Investigated;
+        if !self.asks_for(&[kind.as_str()]) {
+            return Ok(());
+        }
+        let done = (self.play.chronicle.deeds)
+            .entry((player, kind.as_str().into()))
+            .or_default();
+        *done = done.saturating_add(1);
+        let first = EventField::Value(FilterValue::Bool(*done == 1));
+        self.detect_events(&[TriggerEvent::new(vec![kind])
+            .with_player(player)
+            .with_field(super::past_events::FIRST_THIS_TURN, first)])
     }
 
     /// CR 702.24a. `player` paid a cost while the ability that is resolving made it.
@@ -436,6 +489,21 @@ impl World {
                 }
                 continue;
             }
+            // CR 122.1. Counters removed from a permanent, as an effect or a cost.
+            if event.kinds.contains(&EventKind::CountersRemoved)
+                && self.uses_fact_prefix(crate::interp::COUNTERS_REMOVED)
+                && let Some(player) = event.subject_post.and_then(|id| self.live_controller(id))
+                && let (
+                    Some(EventField::Value(FilterValue::Name(kind))),
+                    Some(EventField::Value(FilterValue::Int(amount))),
+                ) = (event.fields.get("kind"), event.fields.get("amount"))
+            {
+                let key = format!("{}{kind}", crate::interp::COUNTERS_REMOVED);
+                let n = (self.play.chronicle.deeds)
+                    .entry((player, key))
+                    .or_default();
+                *n = n.saturating_add(*amount);
+            }
             let own = event.kinds.contains(&EventKind::CardPlayed)
                 || event.kinds.contains(&EventKind::Activated) && is(event, "exhaust");
             changed |= own;
@@ -550,7 +618,8 @@ pub(super) fn detail_fault(kind: EventKind, key: &str, value: &FilterValue) -> b
         "hasTargets" | "modal" | "putIntoHandThisTurn" => !flag || kind != K::Cast,
         "foughtAlone" => !flag || kind != K::Dies,
         "lastOfRoll" => value != &FilterValue::Bool(true) || kind != K::RolledDie,
-        "landPlayed" => !flag || kind != K::Enters,
+        "landPlayed" | "putByThisAbility" => !flag || kind != K::Enters,
+        "lost" => value != &FilterValue::Bool(true) || kind != K::ControlChanged,
         "equalsToughness" | "onlyTargetOfSource" => !flag || kind != K::DamageDealt,
         "finalChapter" => {
             value != &FilterValue::Bool(true) || !matches!(kind, K::Resolved | K::Triggered)

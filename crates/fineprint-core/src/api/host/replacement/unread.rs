@@ -95,6 +95,7 @@ fn saves(instructions: &[Instruction]) -> bool {
                     .is_some_and(|v| serde_json::from_value::<ObjectSelectorAST>(v.clone()).is_ok())
         }
         Instruction::Regenerate { then, .. } => then.is_none(),
+        Instruction::RemoveCounters { .. } => true,
         _ => false,
     })
 }
@@ -226,7 +227,7 @@ fn damage(a: &ReplacementAbilityAST, filters: &BTreeMap<String, Field>) -> Optio
     if a.base
         .functions_in
         .as_ref()
-        .is_some_and(|zones| !zones.contains(&Zone::Battlefield))
+        .is_some_and(|zones| !zones.contains(&Zone::Battlefield) && **zones != [Zone::Command])
     {
         return Some("a change of damage outside the battlefield");
     }

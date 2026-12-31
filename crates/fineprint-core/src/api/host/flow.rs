@@ -821,6 +821,10 @@ impl World {
 }
 
 impl FlowHost for World {
+    fn note_piles(&mut self) {
+        self.note_division();
+    }
+
     fn card_names_of_type(&self, filter: &fineprint_dsl::expr::PredicateAST) -> Vec<String> {
         self.registered_face_names(Some(filter))
             .into_iter()

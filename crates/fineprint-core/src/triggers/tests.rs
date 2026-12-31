@@ -3960,6 +3960,7 @@ fn modal(min: u32, max: u32, modes: Vec<ModeAST>) -> PendingTrigger {
     a.modes = Some(ModeSetAST {
         max_value: None,
         different_targets: None,
+        or_none: None,
         min,
         max,
         once_per: None,

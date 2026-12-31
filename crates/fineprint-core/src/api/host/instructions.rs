@@ -2066,7 +2066,12 @@ impl World {
         let Some(active) = self.active_player() else {
             return Ok(());
         };
-        for player in crate::format::paired::members(&self.game, active) {
+        let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+        for player in team {
+            // Nothing untapped in this step, so nothing has returned these yet.
+            for id in self.untap_returns(player) {
+                self.move_card(id, ZoneKind::Hand, None, ZoneChangeCause::Other)?;
+            }
             self.clear_untap_restrictions(player)?;
         }
         Ok(())
@@ -2860,6 +2865,9 @@ impl EffectHost for World {
     }
     fn search_master(&self, searcher: PlayerId) -> Option<PlayerId> {
         self.controls_searches(searcher)
+    }
+    fn search_depth(&self, searcher: PlayerId) -> Option<usize> {
+        self.searched_top(searcher)
     }
     fn can_put_counter(&self, object: ObjectId, kind: &str) -> bool {
         self.counter_placement_allowed(crate::events::CounterTarget::Object(object), kind)

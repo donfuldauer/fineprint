@@ -586,6 +586,8 @@ fn damage_history(
     let mut sources: std::collections::BTreeMap<ObjectId, i64> = std::collections::BTreeMap::new();
     let mut recipients: std::collections::BTreeMap<DamageTarget, i64> =
         std::collections::BTreeMap::new();
+    let mut pairs: std::collections::BTreeMap<(Option<ObjectId>, DamageTarget), i64> =
+        std::collections::BTreeMap::new();
     let log = env
         .event_log()
         .ok_or_else(|| InterpError::UnboundVariable("turn.damage".into()))?;
@@ -643,12 +645,15 @@ fn damage_history(
             let sum = sources.entry(id).or_default();
             *sum = sum.saturating_add(n);
         }
+        let sum = pairs.entry((source, target)).or_default();
+        *sum = sum.saturating_add(n);
         let sum = recipients.entry(target).or_default();
         *sum = sum.saturating_add(n);
     }
     Ok(match (q.per, q.count) {
         (Some(DamagePer::Source), _) => sources.into_values().max().unwrap_or(0),
         (Some(DamagePer::Recipient), _) => recipients.into_values().max().unwrap_or(0),
+        (Some(DamagePer::Pair), _) => pairs.into_values().max().unwrap_or(0),
         (None, Some(DamageCount::Sources)) => len_i64(sources.len()),
         (None, Some(DamageCount::Recipients)) => len_i64(recipients.len()),
         (None, None) => total,
@@ -766,6 +771,9 @@ fn enchants(k: &fineprint_dsl::ability::KeywordInstanceAST, kind: &str) -> bool 
         })
 }
 
+/// The designation of an object that shares a color with the spell cast last this turn.
+pub(crate) const COLOR_OF_LAST_SPELL: &str = "SHARES_COLOR_WITH_LAST_SPELL_THIS_TURN";
+
 /// The designation of an object without a name.
 pub(crate) const NAMELESS: &str = "NAMELESS";
 /// The memory key with the mana value of the card that the source discovered last (CR 701.57c).
@@ -776,6 +784,13 @@ pub(crate) const TURNED_FACE_UP: &str = "TURNED_FACE_UP_THIS_TURN";
 
 /// The start of the memory key for how often a player rolled a certain number this turn.
 pub(crate) const ROLLED: &str = "controller.rolledThisTurn.";
+
+/// The memory key for how many spells and abilities made a player guess or make piles this turn.
+pub(crate) const PILES_AND_GUESSES: &str = "game.causesOfPilesAndGuessesThisTurn";
+
+/// The start of the memory key for how many counters of a kind were removed this turn from the
+/// permanents that a player controlled then.
+pub(crate) const COUNTERS_REMOVED: &str = "controller.countersRemovedThisTurn.";
 
 /// CR 706.3. The number that `key` asks for, if it starts with [`ROLLED`].
 pub(crate) fn rolled_result(key: &str) -> Option<i64> {
@@ -1396,6 +1411,16 @@ fn eval_pred(
         // object with the same physical card identity.
         PredicateAST::HasDesignation { kind } if kind == "HAS_COUNTERS" => {
             obj(&|s| s.counters.values().any(|&n| n > 0))
+        }
+        // CR 105.2, 601.2i. As the last spell of the turn was cast, whoever cast it.
+        PredicateAST::HasDesignation { kind } if kind == COLOR_OF_LAST_SPELL => {
+            let last = env.spells_cast_this_turn().pop();
+            obj(&|s| {
+                last.as_ref().is_some_and(|(_, spell)| {
+                    spell.id != s.id
+                        && spell.characteristics.colors.bits() & s.characteristics.colors.bits() != 0
+                })
+            })
         }
         // CR 201.2. An object without a name.
         PredicateAST::HasDesignation { kind } if kind == NAMELESS => {
@@ -2245,6 +2270,10 @@ pub fn eval_value(
                 || key.starts_with("controller.spellsCastThisGame.")
                 || key.starts_with("controller.cyclesThisGame.")
                 || rolled_result(key).is_some()
+                || key
+                    .strip_prefix(COUNTERS_REMOVED)
+                    .is_some_and(|kind| !kind.is_empty())
+                || key == PILES_AND_GUESSES
                 || key.starts_with("controller.attackedWith.")
                 || key.starts_with("controller.completedDungeon.") =>
         {

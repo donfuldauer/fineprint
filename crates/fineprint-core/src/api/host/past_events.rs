@@ -510,6 +510,14 @@ impl World {
             let n = self.play.chronicle.deeds.entry(key).or_default();
             *n = n.saturating_add(1);
         }
+        if event.kinds.contains(&EventKind::RolledDie)
+            && self.asks_for(&[super::replacement::ENTRY_ROLLED])
+            && let Some(EventField::Value(FilterValue::Int(result))) = event.fields.get("result")
+        {
+            let key = (p, super::replacement::ENTRY_ROLLED.to_owned());
+            let sum = self.play.chronicle.deeds.entry(key).or_default();
+            *sum = sum.saturating_add(*result);
+        }
         let numbered = self.asks_for(&["turnOrdinal"]);
         if !event.kinds.contains(&EventKind::RolledDie) || !(numbered || self.reads_dice()) {
             return;
@@ -520,6 +528,12 @@ impl World {
         if numbered {
             event.fields.insert("turnOrdinal".into(), n);
         }
+    }
+
+    /// The total of the dice that `player` rolled this turn, if something asks for it.
+    pub(super) fn rolled_total(&self, player: PlayerId) -> i64 {
+        let key = (player, super::replacement::ENTRY_ROLLED.to_owned());
+        self.play.chronicle.deeds.get(&key).copied().unwrap_or(0)
     }
 
     /// Whether a card of the match asks how many dice its controller has rolled this turn.
@@ -813,9 +827,14 @@ impl World {
 
     /// The number that [`World::count_deeds`] or [`World::record_dungeon`] keeps under `key`.
     pub(super) fn deed_count(&self, player: PlayerId, key: &str) -> Option<i64> {
-        let named = [COMPLETED, CAST_NAMED, CYCLED_NAMED]
-            .iter()
-            .any(|start| key.starts_with(start));
+        let named = [
+            COMPLETED,
+            CAST_NAMED,
+            CYCLED_NAMED,
+            crate::interp::COUNTERS_REMOVED,
+        ]
+        .iter()
+        .any(|start| key.starts_with(start));
         if !named
             && DEEDS.iter().all(|(_, known)| *known != key)
             && !super::TURN_DEEDS.contains(&key)
@@ -1032,7 +1051,7 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         FIRST_THIS_TURN => {
             !truth(value)
                 || match matcher.kind {
-                    K::CountersPut | K::BecameTarget | K::Tapped => false,
+                    K::CountersPut | K::BecameTarget | K::Tapped | K::Investigated => false,
                     K::Resolved => !filters.contains_key("keyword"),
                     _ => true,
                 }

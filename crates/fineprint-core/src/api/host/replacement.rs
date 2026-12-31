@@ -299,7 +299,35 @@ fn replacing_rule(
                     "affected":{"op":"OR","conditions":spells}},
                 "replaceWith":with})
         }
-        "COUNTERS_PUT" => {
+        // CR 614.1a. What would enter from `from`, or as a spell cast from `castFrom`, is shuffled
+        // into its owner's library instead.
+        "ENTER_TO_LIBRARY" => {
+            let objects = param("objects").filter(|v| {
+                matches!(serde_json::from_value((*v).clone()), Ok(ObjectSelectorAST::Filter(f))
+                    if f.count.is_none() && f.zones.is_none())
+            });
+            let place = ["from", "castFrom"]
+                .into_iter()
+                .filter_map(|key| Some((key, param(key)?.clone())))
+                .collect::<Vec<_>>();
+            let (Some(objects), [(key, zone)], true) = (
+                objects,
+                place.as_slice(),
+                only(&["objects", "from", "castFrom"]),
+            ) else {
+                return refuse(
+                    "it needs a filter of objects without zones, and one of from and castFrom",
+                );
+            };
+            let mut filters = json!({"to":"BATTLEFIELD"});
+            filters[*key] = zone.clone();
+            json!({"kind":"REPLACEMENT","abilityId":"rule",
+                "match":{"event":"ZONE_CHANGE","affected":objects,"filters":filters},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"LIBRARY"}},
+                    {"op":"INSTEAD","instructions":[{"op":"SHUFFLE","player":
+                        {"ref":"OWNER_OF","of":{"ref":"BOUND","var":"$replacedObject"}}}]}]})
+        }
+        "COUNTERS_PUT" | "TOKEN_CREATED" | "PLAYER_LOST" => {
             // Its references are read as in an ability of the source, not as the effect resolves.
             fn resolving(v: &Value) -> bool {
                 match v {
@@ -313,7 +341,13 @@ fn replacing_rule(
                     _ => false,
                 }
             }
-            let (Some(ability), true) = (param("ability"), only(&["ability"])) else {
+            let (Some(ability), true) = (
+                param("ability"),
+                only(&["ability"])
+                    || action == "PLAYER_LOST"
+                        && only(&["ability", "uses"])
+                        && param("uses").is_some_and(|n| *n == 1),
+            ) else {
                 return refuse("it needs a REPLACEMENT ability, and nothing else");
             };
             if ability.get("match").is_none_or(resolving) || ability.get("condition").is_some() {
@@ -326,10 +360,19 @@ fn replacing_rule(
     let event = match action {
         "ENTER_WITH_COUNTERS" => EventKind::Enters,
         "COUNTERS_PUT" => EventKind::CountersPut,
+        "TOKEN_CREATED" => EventKind::TokenCreated,
+        "PLAYER_LOST" => EventKind::PlayerLost,
         _ => EventKind::ZoneChange,
     };
     match serde_json::from_value(ability) {
-        Ok(AbilityAST::Replacement(a)) if a.matcher.event == event => Some(Ok(a)),
+        Ok(AbilityAST::Replacement(a)) if a.matcher.event == event => {
+            if matches!(action, "TOKEN_CREATED" | "PLAYER_LOST")
+                && let Some(why) = unread::unread(&a)
+            {
+                return refuse(&why);
+            }
+            Some(Ok(a))
+        }
         Ok(_) => refuse("its ability replaces another event"),
         Err(why) => refuse(&why.to_string()),
     }
@@ -907,13 +950,17 @@ pub(super) fn counter_modes(
     Some((choice, labels, *n as u64))
 }
 
+/// The total of the dice that the controller rolled as the object enters (CR 706.3).
+pub(super) const ENTRY_ROLLED: &str = "entry.rolled";
+
 /// The numbers that instructions carried out as an object enters leave for its counters.
-const ENTRY_TALLIES: [&str; 5] = [
+const ENTRY_TALLIES: [&str; 6] = [
     "entry.moved",
     "entry.removed",
     "entry.lifePaid",
     "entry.sacrificedPower",
     "entry.sacrificedToughness",
+    ENTRY_ROLLED,
 ];
 
 /// What the name of the number of devoured permanents with a subtype begins with. The subtype
@@ -1545,65 +1592,89 @@ impl World {
             {
                 continue;
             }
-            let ctx = self.linked_context(rule.controller, rule.source);
-            let mut saved = Saved::default();
-            let mut events = vec![];
-            let mut known = true;
-            for i in instructions {
-                match i {
-                    // CR 101.2, 614.6. A part of the new event that can't happen is ignored.
-                    Instruction::Destroy {
-                        objects,
-                        no_regeneration: None | Some(false),
-                    } => events.extend(
-                        select(&ctx, objects)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter(|&id| {
-                                !self.prohibited(&crate::effects::Prohibited::Destroy(id))
-                            })
-                            .map(|object| GameEvent::ZoneChange {
-                                object,
-                                request: MoveRequest::new(ZoneKind::Graveyard),
-                                cause: ZoneChangeCause::Destroy,
-                            }),
-                    ),
-                    Instruction::NativeEffect(n) if n.id == "native.damage.remove_all" => {
-                        let objects = n
-                            .params
-                            .get("objects")
-                            .and_then(|v| serde_json::from_value(v.clone()).ok());
-                        match objects {
-                            Some(sel) => {
-                                saved.healed.extend(select(&ctx, &sel).unwrap_or_default())
-                            }
-                            None => known = false,
-                        }
-                    }
-                    // CR 614.8, 701.19b-c. An object that can't be regenerated is destroyed.
-                    Instruction::Regenerate {
-                        objects,
-                        then: None,
-                    } => {
-                        for object in select(&ctx, objects).unwrap_or_default() {
-                            if registry.no_regeneration.contains(&object)
-                                || self.prohibited(&crate::effects::Prohibited::Regenerate(object))
-                            {
-                                known = false;
-                            } else {
-                                events.push(GameEvent::Tap { object });
-                                saved.regenerated.push(object);
-                            }
-                        }
-                    }
-                    _ => known = false,
-                }
-            }
-            if !known {
-                continue;
-            }
+            let mut ctx = self.linked_context(rule.controller, rule.source);
             for object in select(&ctx, affected).unwrap_or_default() {
                 if !rule.matches(self, object) {
+                    continue;
+                }
+                // CR 614.6. "It" in the new event is the permanent that would be destroyed.
+                ctx.bindings.insert(
+                    "$replacedObject".into(),
+                    vec![crate::interp::Referent::Object(object)],
+                );
+                let mut saved = Saved::default();
+                let mut events = vec![];
+                let mut known = true;
+                for i in instructions {
+                    match i {
+                        // CR 101.2, 614.6. A part of the new event that can't happen is ignored.
+                        Instruction::Destroy {
+                            objects,
+                            no_regeneration: None | Some(false),
+                        } => events.extend(
+                            select(&ctx, objects)
+                                .unwrap_or_default()
+                                .into_iter()
+                                .filter(|&id| {
+                                    !self.prohibited(&crate::effects::Prohibited::Destroy(id))
+                                })
+                                .map(|object| GameEvent::ZoneChange {
+                                    object,
+                                    request: MoveRequest::new(ZoneKind::Graveyard),
+                                    cause: ZoneChangeCause::Destroy,
+                                }),
+                        ),
+                        Instruction::NativeEffect(n) if n.id == "native.damage.remove_all" => {
+                            let objects = n
+                                .params
+                                .get("objects")
+                                .and_then(|v| serde_json::from_value(v.clone()).ok());
+                            match objects {
+                                Some(sel) => {
+                                    saved.healed.extend(select(&ctx, &sel).unwrap_or_default())
+                                }
+                                None => known = false,
+                            }
+                        }
+                        // CR 614.8, 701.19b-c. An object that can't be regenerated is destroyed.
+                        Instruction::Regenerate {
+                            objects,
+                            then: None,
+                        } => {
+                            for object in select(&ctx, objects).unwrap_or_default() {
+                                if registry.no_regeneration.contains(&object)
+                                    || self
+                                        .prohibited(&crate::effects::Prohibited::Regenerate(object))
+                                {
+                                    known = false;
+                                } else {
+                                    events.push(GameEvent::Tap { object });
+                                    saved.regenerated.push(object);
+                                }
+                            }
+                        }
+                        // CR 122.1. "Remove all counters of that kind from it."
+                        Instruction::RemoveCounters {
+                            objects,
+                            kind,
+                            count,
+                        } => {
+                            let most = crate::interp::eval_value(self, &ctx, count).unwrap_or(0);
+                            for object in select(&ctx, objects).unwrap_or_default() {
+                                let amount = self.events.markers().counter(object, kind).min(most);
+                                if amount > 0 {
+                                    events.push(GameEvent::RemoveCounters {
+                                        target: crate::events::CounterTarget::Object(object),
+                                        kind: kind.clone(),
+                                        amount,
+                                    });
+                                }
+                            }
+                        }
+                        _ => known = false,
+                    }
+                }
+                if !known {
                     continue;
                 }
                 // CR 701.8b. Both an effect and lethal damage or deathtouch destroy.
@@ -1933,6 +2004,21 @@ impl World {
                 })
             })
             .collect()
+    }
+
+    /// CR 614.3. "The next time": the live rule that `rule` stands for is gone once it was used.
+    fn use_up_rule(&mut self, rule: &Rule) -> Result<(), Interrupt> {
+        let id = &rule.ability.base.ability_id;
+        let Some(n) = id.strip_prefix(EFFECT_RULE).and_then(|n| n.parse().ok()) else {
+            return Ok(());
+        };
+        let used = fineprint_base::ids::EffectId::new(n);
+        let once = (self.play.hooks.flow.post.rule_effects())
+            .any(|(id, effect)| id == used && effect.modification.params.contains_key("uses"));
+        if once {
+            self.expire_flow_with(None, vec![used])?;
+        }
+        Ok(())
     }
 
     /// CR 611.2c. The permanents that a live rule of a resolved effect exiles instead of letting
@@ -4481,7 +4567,12 @@ impl World {
                             }
                             let held = self.permanents.ids();
                             let mark = self.events.log().len() as u64;
-                            let ctx = self.linked_context(controller, object);
+                            let rolled = self.rolled_total(controller);
+                            let mut ctx = self.linked_context(controller, object);
+                            // CR 107.3m. X is what was announced for the spell that becomes it.
+                            ctx.x = (self.memories.get(object))
+                                .and_then(|m| m.spell_history())
+                                .and_then(|h| h.x_value);
                             let id = &rule.ability.base.ability_id;
                             self.perform_replacement(c, ctx, id, instructions)?;
                             if let Some(base) = base.as_deref_mut() {
@@ -4503,7 +4594,9 @@ impl World {
                                     chosen.insert(name, n);
                                 }
                             }
+                            let rolled = self.rolled_total(controller).saturating_sub(rolled);
                             let done = self.tallied_since(mark, controller);
+                            let done = done.into_iter().chain([rolled.max(0)]);
                             chosen.extend(tallies.iter().zip(done));
                         }
                         // CR 614.12a. The form is chosen before the permanent enters.

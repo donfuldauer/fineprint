@@ -241,6 +241,10 @@ pub trait EffectHost: InterpEnv {
     fn search_master(&self, _searcher: PlayerId) -> Option<PlayerId> {
         None
     }
+    /// CR 614.1a. How many of the top cards of a library `searcher` searches instead of all of it.
+    fn search_depth(&self, _searcher: PlayerId) -> Option<usize> {
+        None
+    }
     /// Whether a search may find this card: an Aura that must enter attached to a given host has
     /// to be able to enchant it.
     fn may_be_found(&self, _card: ObjectId) -> bool {

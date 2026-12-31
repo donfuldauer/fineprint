@@ -972,7 +972,9 @@ fn create_delayed<H: ContinuousHost>(
         }
     }
     let mut controllers = vec![ctx.controller];
+    let mut others: &[Trigger] = &[];
     if let Some(terms) = terms {
+        others = terms.or_triggers.as_deref().unwrap_or_default();
         use fineprint_dsl::ability::{ActivationLimit, FilterValue};
         let flag = || EventField::Value(FilterValue::Bool(true));
         ability.intervening_if.clone_from(&terms.intervening_if);
@@ -1001,9 +1003,19 @@ fn create_delayed<H: ContinuousHost>(
     }
     // CR 603.7a: it exists (and can trigger) only from now on; the host's store owns that.
     for controller in controllers {
-        let (ability, captured) = (ability.clone(), captured.clone());
-        host.register_delayed_trigger(source, controller, ability, captured, one_shot)
-            .map_err(host_err)?;
+        for (i, event) in std::iter::once(trigger).chain(others).enumerate() {
+            let (mut ability, mut captured) = (ability.clone(), captured.clone());
+            ability.trigger = event.clone();
+            if !others.is_empty() {
+                let place = i64::try_from(i).unwrap_or(i64::MAX);
+                captured.insert(
+                    crate::triggers::ONE_OF.into(),
+                    EventField::Value(fineprint_dsl::ability::FilterValue::Int(place)),
+                );
+            }
+            host.register_delayed_trigger(source, controller, ability, captured, one_shot)
+                .map_err(host_err)?;
+        }
     }
     Ok(())
 }

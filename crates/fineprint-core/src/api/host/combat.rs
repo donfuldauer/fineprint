@@ -1969,6 +1969,30 @@ impl World {
         // applicable source-specific protection too.
         let mut next = u64::MAX;
         self.register_damage_rules(&batch_sources, registry, &mut next, &mut ids)?;
+        // CR 113.6p, 114.4. The abilities of an emblem function in the command zone.
+        for id in self.zones.contents(crate::zones::ZoneId::Command) {
+            let Some(controller) = self.zones.object(id).map(|o| o.controller) else {
+                continue;
+            };
+            let mut abilities = self.face(id).map_or(vec![], |f| f.abilities.clone());
+            abilities.retain_mut(|a| match a {
+                AbilityAST::Replacement(r) => {
+                    (r.base.functions_in.take()).is_some_and(|zones| zones.contains(&Zone::Command))
+                }
+                _ => false,
+            });
+            if !abilities.is_empty() {
+                let ctx = self.linked_context(controller, id);
+                self.printed_damage_replacements(
+                    &ctx,
+                    &abilities,
+                    &batch_sources,
+                    registry,
+                    &mut next,
+                    &mut ids,
+                )?;
+            }
+        }
         for id in self.permanents.ids() {
             let Some(card) = self.combat_object(id) else {
                 continue;
@@ -2728,6 +2752,13 @@ impl World {
                 self.permanents
                     .set_blocked(id, false)
                     .map_err(|e| failure(e.to_string()))?;
+            }
+            let entered = EventKind::EnteredAttacking;
+            if self.asks_for(&[entered.as_str()]) {
+                let event = crate::triggers::TriggerEvent::new(vec![entered])
+                    .with_player(chooser)
+                    .with_object(Some(id), Some(id));
+                self.detect_events(&[event])?;
             }
         }
         Ok(())

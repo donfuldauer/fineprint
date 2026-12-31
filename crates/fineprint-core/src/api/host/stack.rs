@@ -1325,7 +1325,10 @@ impl World {
                     .collect::<Vec<_>>()
             } else if let ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Bound { var }) =
                 objects
-                && matches!(i, Instruction::CopySpellOrAbility { .. })
+                && matches!(
+                    i,
+                    Instruction::CopySpellOrAbility { .. } | Instruction::ChangeTargets { .. }
+                )
             {
                 // CR 602.2a. An ability has a stack identity but no card
                 // in the stack zone. Never substitute the source card.

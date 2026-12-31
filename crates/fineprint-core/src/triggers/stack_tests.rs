@@ -369,6 +369,7 @@ fn req_event_002_pending_from_waiting_and_description() {
     a.modes = Some(ModeSetAST {
         max_value: None,
         different_targets: None,
+        or_none: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1287,6 +1288,7 @@ fn modal(source: u64, id: &str, min: u32, max: u32, modes: Vec<ModeAST>) -> Pend
         modes: Some(ModeSetAST {
             max_value: None,
             different_targets: None,
+            or_none: None,
             min,
             max,
             once_per: None,

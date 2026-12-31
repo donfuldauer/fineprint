@@ -103,6 +103,11 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.text.exchange",
             "native.zone.random_pile",
             "native.zone.reorder_graveyard",
+            "native.choice.guess",
+            "native.copy.abilities",
+            "native.stack.choose_new_targets",
+            "native.zone.return_in_untap_step",
+            "native.zone.sacrifice_and_return",
         ]
         .map(|id| {
             NativeSpec::new(

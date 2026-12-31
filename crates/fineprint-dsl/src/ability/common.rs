@@ -1132,6 +1132,9 @@ pub struct ModeSetAST {
     /// Every chosen mode needs a target of its own that no other chosen mode has. Only `true`, for
     /// a triggered ability whose modes each have one required target.
     pub different_targets: Option<bool>,
+    /// "You may choose two": no mode at all, or from `min` to `max` of them. Only `true`, for a
+    /// triggered ability with a `min` of 2 or more (JSON `orNone`).
+    pub or_none: Option<bool>,
     /// Each selection is an independent occurrence (CR 700.2d).
     pub repeats_allowed: Option<bool>,
     /// The modes, in printed order.
@@ -1195,6 +1198,15 @@ impl ModeSetAST {
         {
             return Err("random modes need random: true and one fixed number of modes".into());
         }
+        if self.or_none.is_some()
+            && (self.or_none != Some(true)
+                || self.min < 2
+                || self.random.is_some()
+                || self.repeats_allowed == Some(true)
+                || self.conditional.is_some())
+        {
+            return Err("orNone of modes is true and needs a fixed min of 2 or more".into());
+        }
         if self.different_targets.is_some()
             && (self.different_targets != Some(true)
                 || self.max < 2
@@ -1253,6 +1265,7 @@ impl FromJson for ModeSetAST {
                 .transpose()?,
             random: opt_bool(&mut o, "random")?,
             different_targets: opt_bool(&mut o, "differentTargets")?,
+            or_none: opt_bool(&mut o, "orNone")?,
             modes: vec_of(o.req("modes")?, "modes", true)?,
         };
         o.finish()?;
@@ -1273,6 +1286,7 @@ impl Members for ModeSetAST {
         put_opt(m, "maxValue", self.max_value.as_ref())?;
         put_opt(m, "random", self.random.as_ref())?;
         put_opt(m, "differentTargets", self.different_targets.as_ref())?;
+        put_opt(m, "orNone", self.or_none.as_ref())?;
         m.serialize_entry("modes", &self.modes)
     }
 }

@@ -56,7 +56,7 @@
 //! `ORDER_SIMULTANEOUS_TRIGGERS` (CR 101.4c). It asks nothing for a single trigger.
 
 mod delayed;
-pub(crate) use delayed::{AFTER_TURN, BOON, LIMITED_USES, TURN_PLAYER, TURN_SCOPE};
+pub(crate) use delayed::{AFTER_TURN, BOON, LIMITED_USES, ONE_OF, TURN_PLAYER, TURN_SCOPE};
 mod detect;
 mod event;
 mod lookback;

@@ -152,6 +152,7 @@ fn gen_modes(rng: &mut Pcg64Dxsm) -> Option<ModeSetAST> {
         ModeSetAST {
             max_value: None,
             different_targets: None,
+            or_none: None,
             once_per: None,
             conditional: None,
             x_bound: None,

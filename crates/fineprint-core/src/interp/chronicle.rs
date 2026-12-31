@@ -87,6 +87,8 @@ pub struct Chronicle {
     pub(crate) deemed: BTreeSet<String>,
     /// CR 508.1. The attackers of the last combat in which each player declared attackers.
     pub(crate) last_combat: BTreeMap<PlayerId, Attacks>,
+    /// CR 700.3. The spells and abilities that made a player guess or make piles this turn.
+    pub(crate) divisions: BTreeSet<ObjectId>,
     /// CR 601.2i. The spells cast lately: the turn, who cast it, and the spell.
     pub(crate) casts: BTreeSet<(u64, PlayerId, ObjectId)>,
     /// How many of this turn's blocks are older than the present combat phase.
@@ -102,7 +104,7 @@ pub struct Chronicle {
     pub(crate) aims: BTreeSet<(ObjectId, (PlayerId, bool), ObjectId)>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims, regenerated, ignored, last_combat, casts, foretold, exilers } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed, old_blocks });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims, regenerated, ignored, last_combat, casts, foretold, exilers, divisions } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed, old_blocks });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -134,6 +136,7 @@ impl Chronicle {
         self.aims.clear();
         self.regenerated.clear();
         self.ignored.clear();
+        self.divisions.clear();
         self.old_blocks = 0;
     }
 
@@ -339,6 +342,10 @@ impl CanonicalEncode for Chronicle {
         if !self.ignored.is_empty() {
             out.extend_from_slice(b"IGNORED");
             self.ignored.encode_canonical(out);
+        }
+        if !self.divisions.is_empty() {
+            out.extend_from_slice(b"DIVISIONS");
+            self.divisions.encode_canonical(out);
         }
     }
 }

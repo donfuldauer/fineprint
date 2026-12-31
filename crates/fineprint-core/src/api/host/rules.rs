@@ -129,6 +129,8 @@ pub(super) fn further_spells_fault(
 
 /// The action of a rule by which players draw from the bottom of their library (CR 121.1).
 pub(super) const DRAW_FROM_BOTTOM: &str = "DRAW_FROM_BOTTOM";
+/// The action of a rule whose players search only the top `count` cards of a library (CR 614.1a).
+pub(super) const SEARCH_TOP: &str = "SEARCH_TOP";
 /// The action of a rule by which its controller creates the tokens of other players (CR 111.2).
 pub(super) const TAKE_TOKENS: &str = "TAKE_TOKENS";
 /// The action of a rule by which players face each villainous choice once more (CR 701.55c).
@@ -379,6 +381,16 @@ impl World {
             .filter(|e| e.action() == Some("CONTROL_SEARCHES"))
             .last()?;
         Some(newest.controller).filter(|&p| p != searcher)
+    }
+
+    /// CR 614.1a. How many of the top cards of a library `searcher` searches instead of all of it.
+    pub(super) fn searched_top(&self, searcher: PlayerId) -> Option<usize> {
+        let rules = self.live_rules().ok()?;
+        rules
+            .applying(RuleKind::ZoneRule, searcher)
+            .filter(|e| e.action() == Some(SEARCH_TOP))
+            .filter_map(|e| usize::try_from(e.modification.params.get("count")?.as_u64()?).ok())
+            .min()
     }
 
     /// Whether the rule covers what is resolving now. Without `causes` it covers everything.

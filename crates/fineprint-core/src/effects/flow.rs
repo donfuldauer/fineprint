@@ -74,6 +74,9 @@ pub trait FlowHost: ContinuousHost {
         Vec::new()
     }
 
+    /// The resolving spell or ability had a player make piles (CR 700.3).
+    fn note_piles(&mut self) {}
+
     /// Registered face names meeting a requirement on types and supertypes (CR 201.4).
     fn card_names_of_type(&self, _filter: &fineprint_dsl::expr::PredicateAST) -> Vec<String> {
         Vec::new()
@@ -344,6 +347,14 @@ fn dispatch<H: FlowHost>(
             };
             for kind in counter_kinds(host, ctx, selector)? {
                 let mut inner = ctx.clone();
+                // CR 122.6. How many of that kind the event of the trigger put.
+                if let ObjectSelectorAST::Ref(ReferenceAST::Bound { var }) = selector
+                    && let Some(put @ crate::interp::ChosenValue::Number(_)) =
+                        ctx.chosen.get(&crate::triggers::event_kind_key(var, &kind))
+                {
+                    let key = format!("resolution.number.{bind}");
+                    inner.chosen.insert(key, put.clone());
+                }
                 inner
                     .chosen
                     .insert(bind.clone(), crate::interp::ChosenValue::Word(kind));
@@ -934,6 +945,7 @@ fn choose_from<H: FlowHost>(
         let Some(divider) = first_player(host, ctx, &spec.chooser)? else {
             return Ok(());
         };
+        host.note_piles();
         let mut inner = ctx.clone();
         inner.bindings.insert(
             bind.to_owned(),

@@ -848,7 +848,13 @@ impl World {
                         .map(|o| o.owner)
                         .or_else(|| self.lki(object).map(|o| o.owner))
                 } else {
-                    self.live_controller(object)
+                    // CR 404.1. A card in a graveyard is in "that player's graveyard".
+                    self.live_controller(object).or_else(|| {
+                        let card = self.zones.object(object)?;
+                        (link == PreviousTarget::SameController
+                            && card.zone == ZoneId::Graveyard(card.owner))
+                        .then_some(card.owner)
+                    })
                 };
                 if let Some(p) = player {
                     let bucket = groups

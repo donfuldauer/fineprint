@@ -102,6 +102,14 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                     .insert(k.clone(), interp::ChosenValue::Word(word.clone()));
                 continue;
             }
+            // CR 122.6. How many counters of a kind the event put.
+            EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))
+                if k.contains(crate::triggers::EVENT_KIND) =>
+            {
+                ctx.chosen
+                    .insert(k.clone(), interp::ChosenValue::Number(*n));
+                continue;
+            }
             // CR 122.6. A kind of counter that the event put.
             EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true))
                 if k.contains(crate::triggers::EVENT_KIND) =>
@@ -3308,9 +3316,12 @@ impl World {
                         };
                         bindings.insert("$stepEnchanted".into(), EventField::Object(id));
                     }
-                    if r.ability.intervening_if.as_ref().is_none_or(|pred| {
-                        view.condition_holds(StateView::PostEvent, &r, pred, &bindings)
-                    }) {
+                    let conditions = [&r.ability.base.condition, &r.ability.intervening_if];
+                    if conditions
+                        .into_iter()
+                        .flatten()
+                        .all(|pred| view.condition_holds(StateView::PostEvent, &r, pred, &bindings))
+                    {
                         // A delayed trigger is no ability of its source (CR 603.7).
                         let delayed = &self.play.hooks.flow.delayed;
                         let copies = if delayed
