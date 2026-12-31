@@ -159,6 +159,8 @@ pub fn match_request(value: &Value) -> Result<MatchRequest, String> {
             .iter()
             .map(seat)
             .collect::<Result<_, _>>()?,
+        // The game says -1 when chance decides.
+        first: value["first"].as_u64(),
         preferences: preferences(&value["preferences"]),
     })
 }

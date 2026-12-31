@@ -20711,3 +20711,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** CR 731.3a. One permanent leaves, but an effect that follows it finds each of its cards, as FOLLOW_MOVE already does.
 
 **Alternatives:** a second trigger for the other card (the permanent died only once).
+
+## Lumen matches — best of 3
+
+**Decision:** Both Lumen clients keep the score of a match of several games themselves and start one engine game after another, each with the seed after the last one. Only tables with two seats offer best of 3. The first player with two wins takes the match, and a drawn game counts for nobody and is played again. The loser of the last game with a winner chooses who starts, by the `startingPlayer` of the game's configuration. Chance decides while no game has had a winner. Computer players keep their decks and choose to start. The replay of a game is offered when that game ends, also while the match goes on.
+
+**Rationale:** Each game has its own log, which is gone once the next game begins. The engine's configuration describes one game, and it already takes the starting player and checks each deck with its sideboard. No contract had to change.
+
+**Alternatives:** a match object in the engine (a contract change with nothing to gain for one client on one device); sideboarding for computer players (they have no plan for it, and random swaps weaken their decks); matches for more than two seats (no agreed way to count).

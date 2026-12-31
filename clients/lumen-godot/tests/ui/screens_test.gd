@@ -168,10 +168,16 @@ func _play(menus: Menus) -> void:
 	start.pressed.emit()
 	var setup := _got[0] as UiTypes.MatchSetup
 	check("start", setup.format == "core-duel" and setup.seed == 9223372036854775807 and setup.seats.size() == 2 and setup.seats[0].human and setup.seats[0].deck == 3 and not setup.seats[1].human and setup.seats[1].difficulty == "archmage" and setup.battlefield == "auto", inst_to_dict(setup))
+	check("one game at first", setup.best_of == 1)
+	(menus.find_child("Length", true, false) as Segments).buttons[1].pressed.emit()
+	_got.clear()
+	start.pressed.emit()
+	check("best of three", menus.state.loadout.best_of == 3 and (_got[0] as UiTypes.MatchSetup).best_of == 3)
 	var formats: Segments = menus.find_child("Formats", true, false)
 	formats.buttons[1].pressed.emit()
 	await settle()
 	check("format", menus.plan.format == "core-free-for-all" and menus.plan.seats.size() == 3 and menus.plan.seats[0].deck == 3 and menus.plan.seats[1].difficulty == "archmage")
+	check("no match length for three", not (menus.find_child("LengthRow", true, false) as Control).visible)
 	(menus.find_child("Players", true, false) as Segments).buttons[1].pressed.emit()
 	await settle()
 	check("players", menus.plan.seats.size() == 4 and menus.find_child("Seats", true, false).get_child_count() == 3)
@@ -319,6 +325,59 @@ func _choices() -> void:
 		hud.queue_free()
 		await settle()
 
+func _press(node: Node, label: String) -> void:
+	for b in UiKit.buttons(node): if b.accessibility_name == label or (b is Button and (b as Button).text == label):
+		b.pressed.emit()
+		return
+	check("button " + label, false)
+
+## Cards change places between two games, and only a legal deck goes on.
+func _sideboard(hud: Hud) -> void:
+	for scale: float in [1.0, 1.4]: for room in ROOMS:
+		root.size = room
+		UiKit.text_scale = scale
+		hud.sideboard(UiSamples.sideboard())
+		await settle(4)
+		inspect("sideboard %s x%.1f" % [room, scale], hud)
+		_press(hud, "Leave the match")
+		await settle()
+	root.size = ROOMS[0]
+	UiKit.text_scale = 1.0
+	_got.clear()
+	var ask := UiSamples.sideboard()
+	ask.check = func(deck: Dictionary) -> Dictionary: return {"valid": deck.sideboard.size() == 2, "errors": [{"code": "SIZE", "message": "one more"}]}
+	var run := func() -> void: _got.append(await hud.sideboard(ask))
+	run.call()
+	await settle()
+	var sheet: SideboardSheet = hud.get_children().filter(func(c: Node) -> bool: return c is SideboardSheet)[0]
+	var start: PrimaryButton = sheet.get_node(^"%Start")
+	var moth := UiSamples.face("mourning_moth").name
+	_press(sheet, "Move one %s to the sideboard" % moth)
+	await settle()
+	check("not legal", start.disabled and "one more" in _words(sheet), _words(sheet))
+	_press(sheet, "Reset to original deck")
+	await settle()
+	check("legal again", not start.disabled and "Main deck · 20" in _words(sheet), _words(sheet))
+	var spare := UiSamples.face("kaida_nine").name
+	_press(sheet, "Move one %s to the main deck" % spare)
+	await settle()
+	(sheet.get_node(^"%Who") as Segments).buttons[1].pressed.emit()
+	start.pressed.emit()
+	await settle()
+	check("answer", _got.size() == 1 and _got[0].first == false and _got[0].deck.main.size() == 6 and {"cardDefId": "kaida_nine", "count": 1} in _got[0].deck.sideboard, _got)
+	# Two people share the device.
+	_got.clear()
+	ask.cover = true
+	run.call()
+	await settle()
+	check("covered", "Main deck" not in _words(hud))
+	for b in UiKit.buttons(hud): if b is PrimaryButton and (b as PrimaryButton).title == "Show my deck": b.pressed.emit()
+	await settle()
+	check("uncovered", "Main deck" in _words(hud))
+	_press(hud, "Leave the match")
+	await settle()
+	check("left", _got == [{}], _got)
+
 func _hud() -> void:
 	for scale: float in [1.0, 1.4]: for room in ROOMS:
 		root.size = room
@@ -382,6 +441,14 @@ func _hud() -> void:
 	check("replay after a match", _got == ["replay"], _got)
 	hud.game_over(null)
 	await settle()
+	result.score = "You lead 1–0"
+	result.goes_on = true
+	hud.game_over(result)
+	await settle()
+	check("next game", "You lead 1–0" in _words(hud) and UiKit.buttons(hud).any(func(b: BaseButton) -> bool: return b is PrimaryButton and (b as PrimaryButton).title == "Next game"))
+	hud.game_over(null)
+	await settle()
+	await _sideboard(hud)
 	# The match menu, and the question before conceding.
 	_got.clear()
 	hud.open_menu()

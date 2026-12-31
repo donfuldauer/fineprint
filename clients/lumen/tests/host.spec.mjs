@@ -471,6 +471,35 @@ test("saving a replay or asking a question keeps the moment that is already play
   expect(replies.at(-1).value.seq).toBe(2);
 });
 
+test("the requested seat starts a game", () => {
+  for (const first of [0, 1]) {
+    let { host, frame } = match([false, false], { first });
+    while (!frame.view.turnInfo.activePlayerId) frame = host.next();
+    expect(frame.view.turnInfo.activePlayerId).toBe("PLAYER_" + (first + 1));
+  }
+});
+
+test("a match of three games counts wins, and a drawn game is played again", async () => {
+  const { newSeries, record, goesOn, score } = await server.ssrLoadModule("/src/game/series.ts");
+  const names = ["Wren", "Tamsin"], decks = [pack.decks[0].deck, pack.decks[1].deck];
+  const series = newSeries(3, 1n, [], decks);
+  record(series, []);
+  expect([series.wins, series.chooser, goesOn(series)]).toEqual([[0, 0], null, true]);
+  record(series, [0]);
+  expect(series.chooser).toBe(1);
+  expect(score(series, names, 0)).toBe("You lead 1–0");
+  // The start still belongs to the last player who lost.
+  record(series, []);
+  expect([series.wins, series.chooser]).toEqual([[1, 0], 1]);
+  record(series, [1]);
+  expect([score(series, names, null), series.chooser, goesOn(series)]).toEqual(["The match is tied 1–1", 0, true]);
+  record(series, [1]);
+  expect([score(series, names, 0), goesOn(series)]).toEqual(["Tamsin wins the match 2–1", false]);
+  // One game, or a table for more than two, has no match to count.
+  expect(goesOn(newSeries(1, 1n, [], decks))).toBe(false);
+  expect(newSeries(3, 1n, [], [...decks, decks[0]]).bestOf).toBe(1);
+});
+
 test("a land shows every color it makes and a searching land shows none", async () => {
   const { landColors } = await server.ssrLoadModule("/src/game/reading.ts");
   expect(landColors([], "{T}: Add {G} or {W}.")).toEqual(["W", "G"]);

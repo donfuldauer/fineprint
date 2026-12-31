@@ -40,6 +40,7 @@ export function restore(): Saved {
       styles: Object.fromEntries(entries(l.styles).filter(([, x]) => STYLES.includes(x as CardStyle))) as Record<string, CardStyle>,
       foils: Object.fromEntries(entries(l.foils).filter(([, x]) => typeof x === "boolean")) as Record<string, boolean>,
       deck: num(l.deck, 0, 199, 0) | 0,
+      bestOf: pick([1, 3] as const, l.bestOf, 1),
     },
     settings: {
       volumes: {

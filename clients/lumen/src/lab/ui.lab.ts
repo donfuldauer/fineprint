@@ -4,8 +4,8 @@
 
 // Every screen of the UI with stand-in data from the showcase table.
 //   m=ui&id=home|play|gallery|cosmetics|settings|help|error        menus
-//   m=ui&id=hud|hud2|hud4|hud7|spectate|emotes|log|inspect|banner|toast|pause|concede|zone|detail|handoff
-//   m=ui&id=gameover[&won=0|draw]   m=ui&id=decision:<TYPE>[&v=<variant>]   m=ui&id=selftest
+//   m=ui&id=hud|hud2|hud4|hud7|spectate|emotes|log|inspect|banner|toast|pause|concede|zone|detail|handoff|sideboard
+//   m=ui&id=gameover[&won=0|draw][&match]   m=ui&id=decision:<TYPE>[&v=<variant>]   m=ui&id=selftest
 // Add &real to use the finished card painter instead of the stand-in.
 import type { Answer, PendingChoice } from "@fineprint/wasm";
 import type { CardFace, Cards, ManaColor, Rarity } from "../contracts";
@@ -230,7 +230,7 @@ const seat = (n: number, change: Partial<SeatState> = {}): SeatState => ({
 });
 const table = (foes: number, change: Partial<HudState> = {}): HudState => ({
   seats: [seat(1, { mana: [{ color: "G", amount: 2 }, { color: "W", amount: 1, restricted: true }], exile: 1, marks: ["Lands 1/1", "No hand limit"] }), ...Array.from({ length: foes }, (_, i) => seat(i + 2, i === 1 ? { life: 4, counters: { POISON: 3 } } : i === 4 ? { lost: true, life: 0 } : {}))],
-  turn: 7, mine: true, step: "PRECOMBAT_MAIN", dayNight: "NIGHT", stack: [], status: "", spectating: false, hands: true, paused: false, canConcede: true, autoPass: true,
+  turn: 7, mine: true, step: "PRECOMBAT_MAIN", dayNight: "NIGHT", stack: [], status: "", spectating: false, hands: true, paused: false, canConcede: true, series: false, autoPass: true,
   log: [
     { id: 1, text: "The match begins. Wren takes the first turn.", tone: "system" }, { id: 2, text: "Wren plays Greenhollow.", tone: "mine" }, { id: 3, text: "Wren casts Bramblehide Cub for {G}.", tone: "mine" },
     { id: 4, text: "Countess casts Sanguine Courtier for {2}{B}.", tone: "theirs" }, { id: 5, text: "Sanguine Courtier attacks Wren. Wren loses 3 life.", tone: "theirs" }, { id: 6, text: "Wren casts Gilded Antlerking for {2}{G}{W}.", tone: "mine" },
@@ -271,7 +271,7 @@ export async function run(lab: Lab) {
   const state: MenuState = {
     decks, decksFor: () => ({ decks, defaults: [0, 1, 2, 3, 0, 1, 2, 3] }), cards: FACES, collection: "Showcase set", resumable: params.has("resume"),
     formats: [{ id: "core-duel", name: "Duel", blurb: "Two players, 20 life, 60 cards.", min: 2, max: 2 }, { id: "core-free-for-all", name: "Free for all", blurb: "Everyone against everyone.", min: 3, max: 8 }],
-    loadout: { name: "Wren", battlefield: "auto", companion: "ember", avatar: "ixaru", sleeve: "gilded", styles: {}, foils: {}, deck: 0 },
+    loadout: { name: "Wren", battlefield: "auto", companion: "ember", avatar: "ixaru", sleeve: "gilded", styles: {}, foils: {}, deck: 0, bestOf: 1 },
     settings: { volumes: { master: 0.8, music: 0.6, effects: 0.8, ambience: 0.5 }, quality: "auto", reducedMotion: false, textScale: Number(params.get("scale") ?? 1), autoPass: true, autoTap: true, orderGraveyard: false, stopOwnSpell: false, stopEndStep: false, speed: 1, patternHalos: false },
   };
   if (["home", "play", "gallery", "cosmetics", "settings", "help", "error"].includes(id)) {
@@ -321,9 +321,17 @@ export async function run(lab: Lab) {
   else if (id === "zone") hud.zone("Countess’s graveyard", ["sanguine_courtier", "rite_of_ashen_roses", "mourning_moth", "duskfen", "vesper_duelist"].map(face));
   else if (id === "detail") hud.detail({ ...face(params.get("card") ?? "countess_orsolya"), power: 5, toughness: 5, basePower: 4, baseToughness: 4 }, ["Gets +1/+1 from Sunken Sanctum", "Attacking Wren"]);
   else if (id === "handoff") hud.handoff("Tamsin");
+  else if (id === "sideboard") {
+    const rows = (slugs: string[], count: number) => slugs.map((cardDefId) => ({ cardDefId, count }));
+    const deck = { main: rows(["sanguine_courtier", "vesper_duelist", "mourning_moth", "rite_of_ashen_roses", "duskfen"], 4), sideboard: rows(["countess_orsolya", "kaida_nine"], 2) };
+    hud.sideboard({
+      player: "Wren", cover: params.has("cover"), title: "Before game 2", score: "Countess leads 1–0", action: "Start game 2", deck, original: deck, face,
+      check: async () => ({ valid: true, errors: [], warnings: [], gaps: {} }), opponent: params.has("chance") ? null : "Countess", starts: "Chance decides who starts.", done: () => {}, leave: () => {},
+    });
+  }
   else if (id === "gameover") {
     const w = params.get("won");
-    hud.gameOver({ won: w === "0" ? false : w === "draw" ? null : true, title: w === "0" ? "Defeat" : w === "draw" ? "Draw" : "Victory", reason: w === "0" ? "Your life total reached zero." : "Countess ran out of life on turn 9.", turns: 9, hash: "9f31c2d8a7e4b016", stats: [["Damage dealt", "24"], ["Spells cast", "11"], ["Biggest hit", "9"]] });
+    hud.gameOver({ won: w === "0" ? false : w === "draw" ? null : true, title: w === "0" ? "Defeat" : w === "draw" ? "Draw" : "Victory", reason: w === "0" ? "Your life total reached zero." : "Countess ran out of life on turn 9.", turns: 9, hash: "9f31c2d8a7e4b016", stats: [["Damage dealt", "24"], ["Spells cast", "11"], ["Biggest hit", "9"]], match: params.has("match") ? { score: "You lead 1–0", goesOn: true } : undefined });
   }
 }
 

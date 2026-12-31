@@ -20,6 +20,7 @@ class Seat:
 	var life := 0
 
 var setup: UiTypes.MatchSetup
+var series: MatchSeries
 var pack: CardPack
 var loadout: UiTypes.Loadout
 var seats: Array[Seat] = []
@@ -43,6 +44,10 @@ func seat(id: String) -> Seat:
 	return null
 func name_of(id: String) -> String: return seat(id).name if seat(id) else id
 func people() -> int: return seats.reduce(func(n: int, s: Seat) -> int: return n + int(s.human), 0)
+## The score of a match of several games in words.
+func score() -> String:
+	var names := PackedStringArray(seats.map(func(s: Seat) -> String: return s.name))
+	return series.score(names, seats.find_custom(func(s: Seat) -> bool: return s.human) if people() == 1 else -1)
 func is_mine(id: String) -> bool: return viewer != "" and id == viewer
 
 ## `by` is a seat, or "" for the match itself.

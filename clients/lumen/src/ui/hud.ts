@@ -7,6 +7,7 @@ import type { Decision, Hud, HudHandlers, HudState, SeatState, StackItem, UiDeps
 import { artwork, attrs, button, byKeyboard, dismiss, el, hue, iconButton, modal, picture, plural, rich, sounds, still, toggle, words } from "./dom";
 import { icon, type IconName } from "./icons";
 import { ask, showDetail, showZone } from "./sheets";
+import { showSideboard } from "./sideboard";
 import { KEYWORDS, keywordsOf, phaseIndex, PHASES, stepName } from "./words";
 
 const EMOTES: { kind: "hello" | "cheer" | "gasp" | "taunt"; icon: IconName; text: string }[] = [
@@ -183,7 +184,7 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
   sounds(hud, deps.sound);
 
   let state: HudState | null = null;
-  let bannerTimer = 0, tickerTimer = 0, inspected: CardFace | null = null, cover: HTMLDialogElement | null = null, over: HTMLDialogElement | null = null, broken: HTMLDialogElement | null = null;
+  let bannerTimer = 0, tickerTimer = 0, inspected: CardFace | null = null, cover: HTMLDialogElement | null = null, over: HTMLDialogElement | null = null, side: HTMLDialogElement | null = null, broken: HTMLDialogElement | null = null;
 
   hud.addEventListener("keydown", (e) => {
     if ((e.key === "Enter" || e.key === " ") && (e.target as Element).closest("button, input")) e.stopPropagation();
@@ -229,7 +230,7 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
       go("Match log", "log", () => setLog(true)),
       go("Main menu and settings", "gear", () => on.menu()),
       toggle("Automatic pass", s?.autoPass ?? false, (v) => on.autoPass(v), "Skips stops where you can do nothing"),
-      s?.canConcede ? go("Concede", "flag", () => ask(hud, deps, "Concede this match?", "Your opponents win and the match ends now.", "Concede", () => on.concede(), true), "danger") : null));
+      s?.canConcede ? go("Concede", "flag", () => ask(hud, deps, s.series ? "Concede this game?" : "Concede this match?", s.series ? "Your opponent wins this game. The match goes on unless this decides it." : "Your opponents win and the match ends now.", "Concede", () => on.concede(), true), "danger") : null));
     sheet.showModal();
   }
 
@@ -454,11 +455,18 @@ export function createHud(root: HTMLElement, deps: UiDeps, on: HudHandlers): Hud
       hash.title = "Two players with the same record saw exactly the same game.";
       sheet.append(el("i", "rays"), el("div", "box",
         el("span", "seal", icon(result.won ? "trophy" : result.won === null ? "table" : "moon")),
-        el("h2", "", result.title), el("p", "prose", result.reason),
+        el("h2", "", result.title), result.match && el("p", "score", result.match.score), el("p", "prose", result.reason),
         el("dl", "figures", ...([["Turns", String(result.turns)], ...result.stats] as [string, string][]).map(([k, v]) => el("div", "", el("dd", "", v), el("dt", "", k)))),
-        el("div", "row", button("lx-primary", leave(() => on.rematch()), el("b", "", "Play again")), button("lx-button", () => on.saveReplay(), "Save replay"), button("lx-button", leave(() => on.leave()), "Main menu")),
+        el("div", "row", button("lx-primary", leave(() => on.rematch()), el("b", "", result.match?.goesOn ? "Next game" : "Play again")), button("lx-button", () => on.saveReplay(), "Save replay"), button("lx-button", leave(() => on.leave()), result.match?.goesOn ? "Leave the match" : "Main menu")),
         hash));
       sheet.showModal();
+    },
+    sideboard(request) {
+      dismiss(side);
+      side = null;
+      if (!request) return;
+      inspect(null);
+      side = showSideboard(hud, deps, request);
     },
     anchor(player) {
       const r = plates.get(player)?.face.getBoundingClientRect();

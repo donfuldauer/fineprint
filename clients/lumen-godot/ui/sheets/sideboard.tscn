@@ -1,0 +1,171 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/sheets/sideboard.gd" id="1_sideboard"]
+[ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
+[ext_resource type="PackedScene" path="res://ui/parts/primary_button.tscn" id="3_primary_button"]
+[ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="4_ui_button"]
+[ext_resource type="Script" path="res://ui/parts/glass_panel.gd" id="5_glass_panel"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/glass.tres" id="6_glass"]
+[ext_resource type="Script" path="res://ui/parts/segments.gd" id="7_segments"]
+
+[sub_resource type="Gradient" id="sg"]
+colors = PackedColorArray(0.039, 0.031, 0.055, 0.8, 0.016, 0.012, 0.027, 0.95)
+
+[sub_resource type="GradientTexture2D" id="shade"]
+gradient = SubResource("sg")
+fill = 1
+fill_from = Vector2(0.5, 0.42)
+fill_to = Vector2(1.2, 0.42)
+
+[node name="Sideboard" type="Control"]
+script = ExtResource("1_sideboard")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+sticky = true
+focus_target = NodePath("Scroll/Page/Column/Buttons/Start")
+
+[node name="Shade" type="TextureRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = SubResource("shade")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="Scroll" type="ScrollContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+offset_left = 16
+offset_top = 16
+offset_right = -16
+offset_bottom = -16
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Page" type="MarginContainer" parent="Scroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+size_flags_vertical = 3
+
+[node name="Column" type="VBoxContainer" parent="Scroll/Page"]
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="Scroll/Page/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"SheetName"
+theme_override_font_sizes/font_size = 27
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Score" type="Label" parent="Scroll/Page/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Piles" type="BoxContainer" parent="Scroll/Page/Column"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+theme_override_constants/separation = 16
+
+[node name="Main" type="PanelContainer" parent="Scroll/Page/Column/Piles"]
+script = ExtResource("5_glass_panel")
+theme_type_variation = &"GlassWide"
+material = ExtResource("6_glass")
+size_flags_horizontal = 3
+size_flags_vertical = 3
+
+[node name="Column" type="VBoxContainer" parent="Scroll/Page/Column/Piles/Main"]
+theme_override_constants/separation = 8
+
+[node name="MainTitle" type="Label" parent="Scroll/Page/Column/Piles/Main/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Strong"
+
+[node name="Scroll" type="ScrollContainer" parent="Scroll/Page/Column/Piles/Main/Column"]
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="MainRows" type="VBoxContainer" parent="Scroll/Page/Column/Piles/Main/Column/Scroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="Side" type="PanelContainer" parent="Scroll/Page/Column/Piles"]
+script = ExtResource("5_glass_panel")
+theme_type_variation = &"GlassWide"
+material = ExtResource("6_glass")
+size_flags_horizontal = 3
+size_flags_vertical = 3
+
+[node name="Column" type="VBoxContainer" parent="Scroll/Page/Column/Piles/Side"]
+theme_override_constants/separation = 8
+
+[node name="SideTitle" type="Label" parent="Scroll/Page/Column/Piles/Side/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Strong"
+
+[node name="Scroll" type="ScrollContainer" parent="Scroll/Page/Column/Piles/Side/Column"]
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="SideRows" type="VBoxContainer" parent="Scroll/Page/Column/Piles/Side/Column/Scroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="Report" type="Label" parent="Scroll/Page/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+text = "Click an arrow to move a card."
+horizontal_alignment = 1
+autowrap_mode = 3
+accessibility_live = 1
+
+[node name="Starts" type="Label" parent="Scroll/Page/Column"]
+unique_name_in_owner = true
+theme_type_variation = &"Hint"
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Who" type="PanelContainer" parent="Scroll/Page/Column"]
+unique_name_in_owner = true
+script = ExtResource("7_segments")
+theme_type_variation = &"SegmentsBox"
+size_flags_horizontal = 4
+wrap = true
+
+[node name="Buttons" type="HFlowContainer" parent="Scroll/Page/Column"]
+alignment = 1
+theme_override_constants/h_separation = 10
+theme_override_constants/v_separation = 8
+
+[node name="Leave" type="Button" parent="Scroll/Page/Column/Buttons"]
+unique_name_in_owner = true
+script = ExtResource("4_ui_button")
+text = "Leave the match"
+least = Vector2(0, 36)
+size_flags_vertical = 4
+
+[node name="Reset" type="Button" parent="Scroll/Page/Column/Buttons"]
+unique_name_in_owner = true
+script = ExtResource("4_ui_button")
+text = "Reset to original deck"
+least = Vector2(0, 36)
+size_flags_vertical = 4
+
+[node name="Start" parent="Scroll/Page/Column/Buttons" instance=ExtResource("3_primary_button")]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(240, 54.4)
+least = Vector2(240, 54.4)

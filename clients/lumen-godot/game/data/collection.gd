@@ -136,9 +136,11 @@ func card_gaps(ids: PackedStringArray) -> Dictionary:
 	return reply.value if reply.ok() else {}
 
 ## await. The same for every card of the decks of a match.
-func deck_gaps(format: String, choices: PackedInt32Array) -> Dictionary:
+func deck_gaps(format: String, choices: PackedInt32Array) -> Dictionary: return await gaps_of(pack.seat_decks(format, choices))
+
+func gaps_of(decks: Array[Dictionary]) -> Dictionary:
 	var ids := {}
-	for deck in pack.seat_decks(format, choices):
+	for deck in decks:
 		for c: Dictionary in deck.main + deck.get("sideboard", []): ids[c.cardDefId] = true
 		for id: String in deck.get("commandZone", []): ids[id] = true
 	return await card_gaps(PackedStringArray(ids.keys()))
