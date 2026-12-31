@@ -82,6 +82,9 @@ pub(super) struct Hooks {
     pub(super) resolved_spell: Option<ObjectId>,
     pub(super) revealed_on_draw: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,
+    // The card that is being played as a land (CR 116.2a), only while it enters. Never encoded or
+    // hashed: a choice made meanwhile starts the action again.
+    pub(super) playing_land: Option<ObjectId>,
     // The entry of the stack whose instruction is being carried out: a spell that it casts lies
     // above it. Empty between two decisions, so it is never encoded or hashed.
     pub(super) resolving: Option<ObjectId>,
@@ -125,6 +128,7 @@ pub(super) struct Hooks {
 }
 
 crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, playing_land, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
 
 pub(super) use crate::interp::moved_key;
 

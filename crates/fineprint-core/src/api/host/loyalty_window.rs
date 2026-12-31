@@ -18,6 +18,7 @@ const TWICE: &str = "LOYALTY_TWICE";
 const BOAST_TWICE: &str = "BOAST_TWICE";
 /// `n` more activations of the loyalty abilities of `objects`; several of them add up.
 pub(super) const MORE: &str = "LOYALTY_MORE";
+const EXHAUST_AGAIN: &str = "EXHAUST_AGAIN";
 
 /// REQ-ING-008. What keeps a `LOYALTY` permission from being carried out.
 pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
@@ -25,7 +26,7 @@ pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
         && rule
             .params
             .get("action")
-            .is_some_and(|v| v == TWICE || v == BOAST_TWICE);
+            .is_some_and(|v| v == TWICE || v == BOAST_TWICE || v == EXHAUST_AGAIN);
     if twice {
         let sound = rule.cost.is_none()
             && rule
@@ -36,7 +37,7 @@ pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
                 serde_json::from_value::<ObjectSelectorAST>(raw.clone()).is_ok()
             });
         return (!sound).then(|| {
-            "TIMING_PERMISSION LOYALTY_TWICE, BOAST_TWICE: they need objects, and nothing else"
+            "TIMING_PERMISSION LOYALTY_TWICE, BOAST_TWICE, EXHAUST_AGAIN: they need objects, and nothing else"
                 .into()
         });
     }
@@ -117,6 +118,16 @@ impl World {
             .applying(RuleKind::TimingPermission, p)
             .any(|e| e.action() == Some(BOAST_TWICE) && self.combat_selects(e, "objects", id))
             && self.is_keyword_activation(id, name, "BOAST")
+    }
+
+    /// CR 702.177a, 101.1. Whether `p` may activate the exhaust ability `name` of `id` as though it
+    /// hadn't been activated.
+    pub(super) fn exhausts_again(&self, p: PlayerId, id: ObjectId, name: &str) -> bool {
+        self.play
+            .rules
+            .applying(RuleKind::TimingPermission, p)
+            .any(|e| e.action() == Some(EXHAUST_AGAIN) && self.combat_selects(e, "objects", id))
+            && self.is_keyword_activation(id, name, "EXHAUST")
     }
 
     /// CR 606.3. Whether `id` may not activate another loyalty ability this turn.

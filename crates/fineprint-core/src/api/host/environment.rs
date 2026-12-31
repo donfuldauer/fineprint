@@ -309,6 +309,8 @@ impl InterpEnv for World {
             {
                 self.deed_count(player, key)
             }
+            _ if super::TURN_DEEDS.contains(&key) => self.deed_count(player, key),
+            _ if key.starts_with("controller.completedDungeon.") => self.deed_count(player, key),
             "turn.attackers"
             | "combat.attackers"
             | "controller.declaredAttackers"
@@ -534,10 +536,11 @@ impl InterpEnv for World {
             }
             "game.maxCreatures"
             | "opponent.maxLands"
+            | "opponent.maxNonbasicLands"
             | "opponent.maxCreatures"
             | "opponent.maxArtifacts" => {
                 let ty = match key {
-                    "opponent.maxLands" => "Land",
+                    "opponent.maxLands" | "opponent.maxNonbasicLands" => "Land",
                     "game.maxCreatures" | "opponent.maxCreatures" => "Creature",
                     _ => "Artifact",
                 };
@@ -547,6 +550,8 @@ impl InterpEnv for World {
                         && let Some(p) = o.controller
                         && (key == "game.maxCreatures" || self.opponents(player, p))
                         && o.characteristics.card_types.contains(ty)
+                        && !(key == "opponent.maxNonbasicLands"
+                            && o.characteristics.supertypes.contains("Basic"))
                     {
                         *totals.entry(p).or_default() += 1;
                     }

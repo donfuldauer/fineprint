@@ -482,7 +482,16 @@ impl World {
                     "player" | "controller" | "eventController" | "byPlayer" | "by" | "caster"
                     | "defendingPlayer" | "attackingPlayer" => EventField::Player(player),
                     "recipient" | "defender" | "causedBy" => EventField::Player(opponent),
-                    "amount" | "batchCount" | "castX" | "remaining" | "turnOrdinal" => number(),
+                    "amount"
+                    | "batchCount"
+                    | "castX"
+                    | "remaining"
+                    | "turnOrdinal"
+                    | "targetCount"
+                    | "modeCount"
+                    | "kickCount"
+                    | "earlierInstantsAndSorceries"
+                    | "ownEarlierInstantsAndSorceries" => number(),
                     _ => EventField::Object(subject),
                 };
                 (var, value)

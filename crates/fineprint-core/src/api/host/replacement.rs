@@ -117,7 +117,8 @@ fn replacing_rule(
                 kind,
                 count,
                 filter,
-                only(&["objects", "counterKind", "count"]),
+                only(&["objects", "counterKind", "count", "once"])
+                    && param("once").is_none_or(|v| v == true),
             ) else {
                 return refuse(
                     "it needs a filter of permanents, a counterKind and a positive count",
@@ -132,6 +133,19 @@ fn replacing_rule(
                 "match":{"event":"ENTERS","affected":objects},
                 "replaceWith":[{"op":"MODIFY_EVENT",
                     "set":{"counterKind":kind,"counterCount":count}}]})
+        }
+        "ENTER_TO_EXILE" => {
+            let objects = param("objects").filter(|v| {
+                matches!(serde_json::from_value((*v).clone()), Ok(ObjectSelectorAST::Filter(f))
+                    if f.count.is_none() && f.zones.is_none())
+            });
+            let (Some(objects), true) = (objects, only(&["objects"])) else {
+                return refuse("it needs a filter of objects without zones, and nothing else");
+            };
+            json!({"kind":"REPLACEMENT","abilityId":"rule",
+                "match":{"event":"ZONE_CHANGE","affected":objects,
+                    "filters":{"to":"BATTLEFIELD","cast":false}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]})
         }
         "GRAVEYARD_TO_EXILE" => {
             let players = param("players").filter(|v| {
@@ -268,6 +282,11 @@ pub(super) fn is_replacing_rule(rule: &fineprint_dsl::ability::RuleModification)
     replacing_rule(rule).is_some()
 }
 
+/// Whether `rule` gives counters only to what enters next (CR 614.1c).
+pub(super) fn is_single_entry_rule(rule: &fineprint_dsl::ability::RuleModification) -> bool {
+    is_replacing_rule(rule) && rule.params.get("once").is_some_and(|v| v == true)
+}
+
 pub(super) fn replacing_rule_fault(
     rule: &fineprint_dsl::ability::RuleModification,
 ) -> Option<String> {
@@ -350,6 +369,10 @@ impl Rule {
         let source = match self.filter("damagedBySourceThisTurn") {
             None => return true,
             Some(Field::Bool(true)) => self.source,
+            // CR 608.2i. Who controlled the source as it dealt the damage.
+            Some(Field::Name(whose)) if whose == "CONTROLLED" => {
+                return w.damaged_by_player_this_turn(self.controller, target);
+            }
             Some(Field::Name(relation)) if relation == "ATTACHED" => {
                 let Some(crate::permanent::AttachTarget::Permanent(id)) =
                     w.permanents.attached_to(self.source)
@@ -1759,6 +1782,23 @@ impl World {
             })
     }
 
+    /// Whether a source that `player` controlled dealt damage to `object` this turn (CR 120.8).
+    fn damaged_by_player_this_turn(&self, player: PlayerId, object: ObjectId) -> bool {
+        let turn = self.game.turn().turn_number();
+        (self.events.log().batches().iter().rev())
+            .take_while(|batch| batch.turn == turn)
+            .flat_map(|batch| &batch.events)
+            .any(|record| {
+                matches!(*record.instance.event(),
+                GameEvent::Damage {
+                    source_controller: Some(p),
+                    target: crate::events::DamageTarget::Object(target),
+                    amount,
+                    ..
+                } if p == player && target == object && amount > 0)
+            })
+    }
+
     /// Whether the zone-change ability `r` functions for a move out of a zone of kind `from`,
     /// whatever its destination. `spell` is the moving object where it can be a spell.
     fn zone_rule_runs(&self, r: &Rule, spell: Option<ObjectId>, from: ZoneKind) -> bool {
@@ -1789,6 +1829,12 @@ impl World {
         // CR 608.2n. Only the last step of a spell that resolved.
         if let Some(Field::Bool(resolving)) = r.filter("resolving")
             && *resolving != (spell.is_some() && self.play.hooks.resolved_spell == spell)
+        {
+            return false;
+        }
+        // CR 608.3. Only a spell that resolves enters from the stack.
+        if let Some(Field::Bool(cast)) = r.filter("cast")
+            && *cast != (from == ZoneKind::Stack)
         {
             return false;
         }
@@ -2139,6 +2185,12 @@ impl World {
             .filter(|r| {
                 actor.map_or_else(|| r.matches_player(self, player), |id| r.matches(self, id))
                     && self.rule_condition_holds(r)
+                    // The replacement bus changes the amount of a gain.
+                    && (kind != EventKind::LifeGained
+                        || matches!(
+                            r.ability.replace_with.as_slice(),
+                            [ReplacementOp::Instead { .. }]
+                        ))
             })
             .collect();
         // The first thing that the action does to the permanent stands for the event.
@@ -2613,7 +2665,7 @@ impl World {
         changes.sort_by_key(|change| match change {
             AmountOp::Mul(_) => 0,
             AmountOp::Add(_) => 1,
-            AmountOp::Set(_) => 2,
+            AmountOp::Set(_) | AmountOp::Half(_) => 2,
         });
         changes
             .into_iter()
@@ -2749,6 +2801,19 @@ impl World {
                 GameEvent::Draw { player } if self.draw_prohibited(*player) => continue,
                 GameEvent::LifeChange { player, delta }
                     if self.life_prohibited(*player, *delta) =>
+                {
+                    continue;
+                }
+                // CR 614.6, 119.9. Something else happens instead of the gain.
+                GameEvent::LifeChange { player, delta }
+                    if *delta > 0
+                        && (self.replace_action(
+                            c,
+                            EventKind::LifeGained,
+                            (None, *player),
+                            Some(*delta),
+                        )?)
+                        .is_none() =>
                 {
                     continue;
                 }

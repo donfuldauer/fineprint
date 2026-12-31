@@ -1079,6 +1079,9 @@ impl InterpEnv for StaticEnv<'_> {
             }
             "game.dayNight" => return Some(self.board.starting?.day_night_fact()),
             "controller.startedGame" => return self.board.starting?.started_game(player),
+            _ if crate::api::TURN_DEEDS.contains(&key) => {
+                return self.board.starting?.noted_fact(player, key);
+            }
             "controller.boons"
             | "controller.spellsCastNotFromStartingDeck"
             | "controller.startingDeckSize"
@@ -3220,6 +3223,11 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
         ValueExpressionAST::Memory(key) if key.starts_with("controller.attackedWith") => true,
         // CR 706.3. Settled as the dice were rolled.
         ValueExpressionAST::Memory(key) if crate::interp::rolled_result(key).is_some() => true,
+        ValueExpressionAST::Memory(key)
+            if crate::api::TURN_DEEDS.contains(&key.as_str()) =>
+        {
+            true
+        }
         ValueExpressionAST::Memory(key) => matches!(
             key.as_str(),
             "controller.partySize"

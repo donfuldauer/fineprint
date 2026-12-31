@@ -288,6 +288,35 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
         RuleKind::AttackRequirement if param("ifAttacking").is_some() => {
             crate::combat::attack::requirement_fault(rule)
         }
+        RuleKind::TriggerRule if param("keyword").is_some() || param("rooms").is_some() => {
+            let only = |keys: &[&str]| {
+                (rule.params.keys()).all(|k| k == "action" || keys.contains(&k.as_str()))
+            };
+            let ward = param("keyword").is_some_and(|k| k == "WARD")
+                && param("action").is_some_and(|a| a == "SUPPRESS")
+                && param("objects").is_some()
+                && only(&["keyword", "objects", "players"]);
+            let rooms = param("rooms").is_some_and(|r| r == true)
+                && param("action").is_some_and(|a| a == "ADDITIONAL")
+                && only(&["rooms", "players"]);
+            (!ward && !rooms).then(|| {
+                "TRIGGER_RULE: keyword is WARD, to SUPPRESS those of objects, and rooms is true, \
+                 with ADDITIONAL"
+                    .into()
+            })
+        }
+        RuleKind::TriggerRule if param("recipients").is_some() => {
+            let sound = param("toPlayer").is_none()
+                && param("combat").is_none_or(Value::is_boolean)
+                && param("recipients").is_some_and(|v| {
+                    serde_json::from_value::<fineprint_dsl::expr::ObjectSelectorAST>(v.clone())
+                        .is_ok()
+                })
+                && param("kinds").is_some_and(|k| *k == serde_json::json!(["DAMAGE_DEALT"]));
+            (!sound).then(|| {
+                "TRIGGER_RULE: recipients is a selector, for the kinds [DAMAGE_DEALT] alone".into()
+            })
+        }
         RuleKind::TriggerRule if param("combat").is_some() || param("toPlayer").is_some() => {
             let sound = param("combat").is_none_or(Value::is_boolean)
                 && param("toPlayer").is_none_or(|v| v == true)

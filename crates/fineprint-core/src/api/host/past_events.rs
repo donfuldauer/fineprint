@@ -33,12 +33,25 @@ const GRAVE_ABILITIES: &str = "controller.graveyardAbilitiesThisTurn";
 /// over the whole match.
 const DEEDS: [(EventKind, &str); 5] = [
     (EventKind::TurnedFaceUp, "controller.turnedFaceUpThisTurn"),
+const DEEDS: [(EventKind, &str); 7] = [
     (EventKind::Cast, "controller.spellsCastThisGame"),
     (EventKind::Cycled, "controller.cyclesThisTurn"),
     (EventKind::Explore, "controller.exploresThisTurn"),
     (
         EventKind::Activated,
         "controller.loyaltyActivationsThisTurn",
+    ),
+    (
+        EventKind::Activated,
+        "controller.exhaustActivationsThisTurn",
+    ),
+    (
+        EventKind::CardPlayed,
+        "controller.cardsPlayedOutsideHandThisTurn",
+    ),
+    (
+        EventKind::CardPlayed,
+        "controller.cardsPlayedFromExileThisTurn",
     ),
 ];
 
@@ -454,9 +467,8 @@ impl World {
                 self.count_cast_name(player, event.subject_post);
             }
             for (kind, key) in DEEDS {
-                let counts = event.kinds.contains(&kind)
-                    && (kind != EventKind::Activated
-                        || event.fields.get("loyalty") == Some(&truth(true)));
+                let counts =
+                    event.kinds.contains(&kind) && super::event_details::counts_for(event, key);
                 if counts && self.uses_turn_fact(key) {
                     let record = &mut self.play.chronicle;
                     let all = if key.ends_with("ThisTurn") {
@@ -507,6 +519,10 @@ impl World {
     pub(super) fn deed_count(&self, player: PlayerId, key: &str) -> Option<i64> {
         let named = key.starts_with(COMPLETED) || key.starts_with(CAST_NAMED);
         if !named && DEEDS.iter().all(|(_, known)| *known != key) {
+        if !key.starts_with(COMPLETED)
+            && DEEDS.iter().all(|(_, known)| *known != key)
+            && !super::TURN_DEEDS.contains(&key)
+        {
             return None;
         }
         let record = &self.play.chronicle;
@@ -735,7 +751,7 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
             matches!(value, FilterValue::Name(name) if name != "ATTACHED") // guard-allow: card-branch (a role)
                 || matcher.kind != K::Dies
         }
-        _ => false,
+        _ => super::event_details::detail_fault(matcher.kind, key, value),
     };
     let (key, _) = filters.iter().find(|entry| faulty(*entry))?;
     Some(format!(

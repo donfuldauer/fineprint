@@ -3831,13 +3831,14 @@ impl World {
         let key = (id, self.uses_key(id, a));
         let perm = self.permanents.get(id);
         let twice = a.limits.is_some() && self.boasts_twice(p, id, &a.base.ability_id);
+        let again = a.limits.is_some() && self.exhausts_again(p, id, &a.base.ability_id);
         let limits = a.limits.as_ref().map(|v| ActivationLimit {
             per_turn: v
                 .iter()
                 .filter_map(|l| l.per_turn)
                 .min()
                 .map(|n| if twice { n.max(2) } else { n }),
-            per_game: v.iter().filter_map(|l| l.per_game).min(),
+            per_game: (v.iter().filter_map(|l| l.per_game).min()).filter(|_| !again),
         });
         let ctx = self.linked_context(p, id);
         let only_if_met = a

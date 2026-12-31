@@ -138,10 +138,12 @@ impl World {
     }
 
     /// Queue every crossed number once, even for a single multi-counter event.
-    pub(super) fn crossed(&mut self, source: ObjectId, previous: i64, current: i64) {
+    /// Whether the final chapter ability is one of them (CR 715.2d).
+    pub(super) fn crossed(&mut self, source: ObjectId, previous: i64, current: i64) -> bool {
         let Some(saga) = self.saga(source) else {
-            return;
+            return false;
         };
+        let mut last = false;
         for (number, a) in saga.abilities {
             if (self.play.read_ahead.contains(&source) && current != number)
                 || previous >= number
@@ -158,11 +160,13 @@ impl World {
                 event_indices: Vec::new(),
                 bindings: BTreeMap::new(),
             };
+            last |= self.is_final_chapter(source, &a);
             self.play.waiting.push((
                 PendingTrigger::from_waiting(waiting, &a, TriggerOrigin::Event),
                 a,
             ));
         }
+        last
     }
 
     /// CR 704.5s checks both triggers waiting for APNAP placement and

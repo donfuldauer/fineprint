@@ -1380,6 +1380,7 @@ impl World {
             };
             use crate::replacement::{AmountOp, Modification};
             let mut change = None;
+            let mut raised = None;
             let mut instead = false;
             let mut measured = None;
             let consequence = super::damage_rules::consequence(rule, ctx);
@@ -1439,6 +1440,17 @@ impl World {
                     }
                     Some(("amount", FilterValue::Int(n))) if *n >= 0 => {
                         Modification::Amount(AmountOp::Set(*n))
+                    }
+                    Some(("half", FilterValue::Name(rounded))) => {
+                        Modification::Amount(AmountOp::Half(rounded == "UP"))
+                    }
+                    // CR 614.1a. Less damage than the power of this object becomes that much.
+                    Some(("raiseTo", FilterValue::Name(_))) => {
+                        let Some(power) = self.object(id).and_then(|o| o.power) else {
+                            continue;
+                        };
+                        raised = Some(power);
+                        Modification::Amount(AmountOp::Set(power))
                     }
                     Some(("recipient", FilterValue::Predicate(named))) => {
                         let Some(target) = self.redirected_to(ctx, named) else {
@@ -1512,6 +1524,7 @@ impl World {
                     .of_object(Some(id))
             };
             let mut matcher = EventMatcher::new(BusEventKind::Damage);
+            matcher.amount_below = raised;
             let mut sources = None;
             let mut leave = None;
             let mut half = None;

@@ -740,7 +740,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/activated_keywords.rs", "attack_requirement") => kind == "AttackRequirement",
         ("api/host/rules.rs", "loss_immunity") => kind == "WinLoseRule",
         ("api/host/rules.rs", "damage_floor" | "life_floor_fault") => kind == "LifeRule",
-        ("api/host/loyalty_window.rs", "boasts_twice") => kind == "TimingPermission",
+        ("api/host/loyalty_window.rs", "boasts_twice" | "exhausts_again") => {
+            kind == "TimingPermission"
+        }
+        ("api/host/event_details.rs", "ward_silenced" | "extra_rooms") => kind == "TriggerRule",
         ("api/host/play.rs", "exile_look_fault") => kind == "ZoneRule",
         ("api/host/rules.rs", "graveyard_abilities_lost")
         | ("layers/post/rules.rs", "removes_graveyard_abilities") => kind == "ZoneRule",

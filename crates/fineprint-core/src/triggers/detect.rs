@@ -153,6 +153,18 @@ pub trait TriggerEnv {
         self.predicate_holds(view, reg, pred, field)
     }
 
+    /// CR 400.7, 607.2a. Is the card that was played, `old` where it was played from and now `new`,
+    /// as `test` says: a predicate, or the name of a link of the source?
+    fn played_card(
+        &self,
+        _view: StateView,
+        _reg: &TriggerRegistration,
+        _test: Result<&PredicateAST, &str>,
+        (_old, _new): (ObjectId, ObjectId),
+    ) -> bool {
+        false
+    }
+
     /// Does the intervening "if" condition (CR 603.4) hold, with the event's `bindings`?
     fn condition_holds(
         &self,
@@ -470,6 +482,15 @@ fn matches(
                 name.starts_with("announced.") && env.predicate_holds(view, reg, p, Some(field))
             })
         }
+        FilterValue::Predicate(p) if key == "playedCard" => {
+            played(event).is_some_and(|ids| env.played_card(view, reg, Ok(p), ids))
+        }
+        FilterValue::Name(link) if key == "exiledWith" => {
+            played(event).is_some_and(|ids| env.played_card(view, reg, Err(link), ids))
+        }
+        FilterValue::Name(from) if key == "yours" && matcher.kind == EventKind::Exiled => {
+            exiled_from_you(event, from, reg.controller)
+        }
         FilterValue::Predicate(p) => {
             env.predicate_about(view, reg, p, event.fields.get(key), subject_object(event, view))
         }
@@ -481,6 +502,32 @@ fn matches(
             matches!(event.fields.get(key), Some(EventField::Value(v)) if v == want)
         }
     })
+}
+
+/// The card that was played, as the object that it was and as the one that it became (CR 400.7).
+fn played(event: &TriggerEvent) -> Option<(ObjectId, ObjectId)> {
+    match event.fields.get("playedCard") {
+        Some(EventField::Object(old)) => Some((*old, event.subject_post?)),
+        _ => None,
+    }
+}
+
+/// Whether a card was exiled from `you`: from your hand, or from the battlefield by a spell or
+/// ability of yours (`HAND_OR_EFFECT`); or your permanent, or from your graveyard (CR 400.7).
+fn exiled_from_you(event: &TriggerEvent, from: &str, you: PlayerId) -> bool {
+    use fineprint_dsl::expr::Zone;
+    let yours = |key: &str| event.fields.get(key) == Some(&EventField::Player(you));
+    let Some(EventField::Value(FilterValue::Zone(zone))) = event.fields.get("from") else {
+        return false;
+    };
+    match (from, zone) {
+        ("HAND_OR_EFFECT", Zone::Hand) | ("BATTLEFIELD_OR_GRAVEYARD", Zone::Graveyard) => {
+            yours("owner")
+        }
+        ("HAND_OR_EFFECT", Zone::Battlefield) => yours("causedBy"),
+        ("BATTLEFIELD_OR_GRAVEYARD", Zone::Battlefield) => yours("eventController"),
+        _ => false,
+    }
 }
 
 /// For “a creature is dealt damage” or “one or more counters on a creature”

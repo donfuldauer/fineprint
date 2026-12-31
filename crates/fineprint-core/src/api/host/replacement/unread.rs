@@ -53,6 +53,15 @@ pub(super) fn life_filters(event: EventKind, filters: &BTreeMap<String, Field>) 
         event == EventKind::LifeGained && key == "byController" && matches!(v, Field::Bool(true))
     };
     filters.iter().all(known)
+/// Whether `change` halves damage, or raises it to the power of the object.
+fn measured_amount(change: Option<(&str, &Field)>) -> bool {
+    matches!(change, Some(("half", Field::Name(v))) if v == "UP" || v == "DOWN")
+        || matches!(change, Some(("raiseTo", Field::Name(v))) if v == "POWER")
+}
+
+/// Whether `i` makes a player gain life, also in an instruction within it.
+fn gains_life(i: &Instruction) -> bool {
+    serde_json::to_string(i).is_ok_and(|text| text.contains("\"GAIN_LIFE\""))
 }
 
 /// Whether the subject of `a` can be a player (`Rule::matches_player`).
@@ -124,7 +133,13 @@ fn unknown_filter<'a>(
                 matches!(v, Field::Name(by) if matches!(by.as_str(), "EFFECT" | "OPPONENT"))
                     && matches!(filters.get("from"), Some(Field::Zone(Zone::Hand)))
             }
-            "damagedBySourceThisTurn" => damaged(v),
+            "damagedBySourceThisTurn" => {
+                damaged(v) || matches!(v, Field::Name(by) if by == "CONTROLLED")
+            }
+            "cast" => {
+                matches!(v, Field::Bool(_))
+                    && matches!(filters.get("to"), Some(Field::Zone(Zone::Battlefield)))
+            }
             _ => false,
         },
         EventKind::Drawn => match key {
@@ -186,7 +201,7 @@ fn damage(a: &ReplacementAbilityAST, filters: &BTreeMap<String, Field>) -> Optio
         a.replace_with.as_slice(),
         [ReplacementOp::ChangeAmount { .. }]
     );
-    let changes = !measured && (amount(change) || redirects || adds);
+    let changes = !measured && (amount(change) || measured_amount(change) || redirects || adds);
     if !followed && !measured && !changes && prevents.is_none() && prevention_counter(a).is_none() {
         return Some("this change of damage");
     }
@@ -208,6 +223,8 @@ fn damage(a: &ReplacementAbilityAST, filters: &BTreeMap<String, Field>) -> Optio
             ("leaveHalf", Field::Name(rounded)) => {
                 matches!(rounded.as_str(), "UP" | "DOWN") && prevents == Some(false)
             }
+            // It has a limit of its own.
+            ("amountBelow", _) if matches!(change, Some(("raiseTo", _))) => false,
             ("amountBelow" | "amountAtLeast", Field::Int(1..)) => true,
             ("sourceZone", Field::Zone(Zone::Stack | Zone::Battlefield)) => {
                 matches!(filters.get("source"), Some(Field::Predicate(_)))
@@ -340,6 +357,14 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
                 Some("an optional change")
             } else if !life_filters(event, filters) {
                 Some("a filter")
+            } else if let (EventKind::LifeGained, [ReplacementOp::Instead { instructions }]) =
+                (event, ops)
+            {
+                // CR 614.5, 614.6. It would replace a gain that it causes itself.
+                instructions
+                    .iter()
+                    .any(gains_life)
+                    .then_some("a gain of life")
             } else {
                 // "Lose that much life instead" (World::life_adjustments).
                 let turned = event == EventKind::LifeGained

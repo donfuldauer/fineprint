@@ -249,7 +249,7 @@ impl CanonicalEncode for EventMatcher {
 /// How an amount modification changes an amount (REQ-EVENT-001). The result saturates and is
 /// never below 0; `Mul` requires a factor of at least 0.
 ///
-/// Canonical tags: `Add` 0, `Mul` 1, `Set` 2, then the operand.
+/// Canonical tags: `Add` 0, `Mul` 1, `Set` 2, `Half` 3, then the operand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AmountOp {
     /// Adds `n` (may be negative).
@@ -258,6 +258,8 @@ pub enum AmountOp {
     Mul(i64),
     /// Sets the amount to `n`.
     Set(i64),
+    /// Half of the amount, rounded up (`true`) or down (CR 107.1a).
+    Half(bool),
 }
 
 impl AmountOp {
@@ -268,6 +270,7 @@ impl AmountOp {
             AmountOp::Add(n) => amount.saturating_add(n),
             AmountOp::Mul(n) => amount.saturating_mul(n),
             AmountOp::Set(n) => n,
+            AmountOp::Half(up) => amount / 2 + i64::from(up && amount % 2 == 1),
         }
         .max(0)
     }
@@ -277,9 +280,10 @@ impl CanonicalEncode for AmountOp {
     /// The tag listed on the type, then the operand.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         let (tag, n) = match self {
-            AmountOp::Add(n) => (0, n),
-            AmountOp::Mul(n) => (1, n),
-            AmountOp::Set(n) => (2, n),
+            AmountOp::Add(n) => (0, *n),
+            AmountOp::Mul(n) => (1, *n),
+            AmountOp::Set(n) => (2, *n),
+            AmountOp::Half(up) => (3, i64::from(*up)),
         };
         put_variant(out, tag);
         n.encode_canonical(out);
