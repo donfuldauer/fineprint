@@ -20670,3 +20670,27 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** REQ-ING-006. The entry replacement matcher knows a cast by the controller, from the hand or from anywhere. It has no negated test and no other origin, and an unread line is better than one read as its opposite.
 
 **Alternatives:** new matcher filters like those of enters triggers (an engine extension, not a fix of the reading).
+
+## Bug hunt D010, D011 — a bot whose answers are refused
+
+**Decision:** `RandomLegal::retry` and `DemoBot::retry` take the number of refusals of the open request. Every second refused number and every sixteenth other refused answer is followed by the request's own default. `play`, the bindings and the CLI use them.
+
+**Rationale:** REQ-TEST-001. The chance that a random answer is legal falls exponentially with the number of creatures that must attack or block. The default is legal by construction, and the same seed still gives the same answers.
+
+**Alternatives:** counting inside `answer` (it can't tell a refusal from a caller that draws many samples of one request, which must stay uniform); a larger budget.
+
+## Bug hunt D025 — companions in a determinized fork
+
+**Decision:** A fork for one player offers another player only companions that are public: the revealed one, or all with open deck lists. If that player is being asked, the question stays with an empty offer. If they are still to be asked, the fork doesn't ask them.
+
+**Rationale:** REQ-API-004, REQ-CORE-004, CR 103.2b. The host prior describes no sideboard, so nothing can be sampled. An offer, or a later question, would tell something of the real sideboard.
+
+**Alternatives:** an invented companion from the registered cards (most decks have none); hiding the options in the views only (the question itself still offered an id that the fork couldn't use).
+
+## Bug hunt D026 — the id in `StackResolvedEvent`
+
+**Decision:** `objectId` is always the id of the entry that left the stack, for every viewer.
+
+**Rationale:** REQ-NET-004, REQ-CORE-004. Events are redacted against the state after the call, where the entry is gone, so the id was always `null`. Everybody saw the entry with its id on the stack. For a face-down spell the event holds the id only.
+
+**Alternatives:** redacting against the state before the call (it lacks entries that were put on the stack and resolved in the same call).

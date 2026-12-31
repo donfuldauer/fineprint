@@ -2167,7 +2167,14 @@ impl World {
                     let mut observers = vec![];
                     let mut indexed = vec![];
                     let mut shifted = vec![];
-                    if self.play.hooks.revealed_shuffles.remove(&m.old) {
+                    // CR 701.20a. Everyone sees which card leaves a revealed hand.
+                    let revealed_hand = m.from != m.to
+                        && matches!(m.from, ZoneId::Hand(p) if before
+                            .play
+                            .rules
+                            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, p)
+                            .any(|r| r.action() == Some("REVEAL_HAND")));
+                    if self.play.hooks.revealed_shuffles.remove(&m.old) || revealed_hand {
                         observers = self.zones.players();
                     } else if self.play.hooks.revealed_draws.remove(&m.old) {
                         observers = self.zones.players();

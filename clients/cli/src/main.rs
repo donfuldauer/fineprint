@@ -260,8 +260,8 @@ fn play(engine: &mut RulesEngine, s: MatchSessionId, seed: u64, selected: &str) 
         }
         let mut attempts = 0;
         loop {
+            let response = bot.retry(&q, attempts).ok_or("no legal answer")?;
             attempts += 1;
-            let response = bot.answer(&q).ok_or("no legal answer")?;
             let action = PlayerAction::Respond {
                 request_id: q.request_id,
                 response,

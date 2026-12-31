@@ -856,6 +856,15 @@ fn solve_max(model: &Model<'_>) -> u64 {
 /// [`solve_max`], and with `trace` a declaration that reaches it.
 fn solve(model: &Model<'_>, trace: bool) -> (u64, BlockDeclaration) {
     let host = model.host;
+    let wanted: Vec<&RuleEntry> = model
+        .requirements
+        .iter()
+        .copied()
+        .filter(|e| model.eligible.iter().any(|&b| selects_blocker(host, e, b)))
+        .collect();
+    if wanted.is_empty() && model.per_attacker.is_empty() && model.by_quality.is_empty() {
+        return (0, BlockDeclaration::new());
+    }
     let blockers: Vec<ObjectId> = model.eligible.iter().copied().collect();
     let blocker_count = len64(blockers.len());
     // The constrained attackers and their bounds.
@@ -879,7 +888,13 @@ fn solve(model: &Model<'_>, trace: bool) -> (u64, BlockDeclaration) {
         let hi = hi.filter(|&h| h < blocker_count);
         let bonus = model.per_attacker.get(&a).copied().unwrap_or(0);
         let named = model.by_quality.iter().any(|&(id, _)| id == a);
-        if lo >= 2 || hi.is_some() || bonus != 0 || named {
+        // Blocks of an attacker that no requirement can count never raise the score. Only a
+        // creature that can't block alone can need them, so without one its bounds don't matter.
+        let counts = bonus != 0
+            || named
+            || !model.alones.is_empty()
+            || wanted.iter().any(|e| selects_attacker(host, e, a));
+        if counts && (lo >= 2 || hi.is_some() || bonus != 0 || named) {
             let cap = hi
                 .map_or(lo, |h| h.max(lo))
                 .max(1)
