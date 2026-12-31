@@ -49,6 +49,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.action.learn",
             "native.action.meld",
             "native.action.open_a_venue",
+            "native.action.plot",
             "native.action.roll_to_visit_your_venues",
             "native.action.set_in_motion",
             "native.action.time_travel",

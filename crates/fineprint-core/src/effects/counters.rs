@@ -112,7 +112,16 @@ fn dispatch<H: TokenHost>(
             from,
             objects,
             kind,
-        } => copy_counters(host, choices, ctx, from.as_ref(), objects, kind.as_deref()),
+            each,
+        } => copy_counters(
+            host,
+            choices,
+            ctx,
+            from.as_ref(),
+            objects,
+            kind.as_deref(),
+            each.map(i64::from),
+        ),
         Instruction::MoveCounters {
             from,
             to,
@@ -524,6 +533,7 @@ fn copy_counters<H: TokenHost>(
     from: Option<&ObjectSelectorAST>,
     objects: &ObjectSelectorAST,
     kind: Option<&str>,
+    each: Option<i64>,
 ) -> Result<(), Interrupt> {
     let shared = if let Some(source) = from {
         let counters = match source {
@@ -569,7 +579,7 @@ fn copy_counters<H: TokenHost>(
             events.push(GameEvent::AddCounters {
                 target,
                 kind: name.clone(),
-                amount,
+                amount: each.unwrap_or(amount),
             });
             if let CounterTarget::Object(id) = target {
                 additions.push((id, name.clone()));

@@ -492,7 +492,11 @@ fn catalogue() -> Vec<Case> {
         case(
             "COPY_COUNTERS",
             vec![("objects", obj())],
-            vec![("from", obj()), ("kind", json!("charge"))],
+            vec![
+                ("from", obj()),
+                ("kind", json!("charge")),
+                ("each", json!(1)),
+            ],
         ),
         case(
             "LIBRARY_UNTIL",

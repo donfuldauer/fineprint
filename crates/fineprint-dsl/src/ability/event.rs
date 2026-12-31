@@ -165,6 +165,10 @@ wire_enum! {
         Proliferated => "PROLIFERATED",
         /// CR 123.3. A player puts a sticker on an owned object.
         StickerPlaced => "STICKER_PLACED",
+        /// CR 702.170. A card in exile became plotted, by the special action or by an effect.
+        Plotted => "PLOTTED",
+        /// CR 701.30. A player clashed: one occurrence for each of the two (filter `won`).
+        Clashed => "CLASHED",
     }
 }
 

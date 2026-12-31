@@ -38,6 +38,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 /// A position without that metadata cannot invent a starting total.
 pub(crate) trait StaticFacts {
     fn sacrifices(&self) -> &[ObjectView];
+    /// The spells cast this turn, as they were cast.
+    fn spells_cast(&self) -> &[(PlayerId, ObjectView)];
     fn turn_events(&self) -> &crate::events::EventLog;
     /// CR 608.2i. An object as it last was, only for questions about this turn's events.
     fn departed(&self, id: ObjectId) -> Option<ObjectView>;
@@ -865,7 +867,9 @@ impl InterpEnv for StaticEnv<'_> {
         None
     }
     fn spells_cast_this_turn(&self) -> Vec<(PlayerId, ObjectView)> {
-        Vec::new()
+        self.board
+            .starting
+            .map_or_else(Vec::new, |facts| facts.spells_cast().to_vec())
     }
     fn creatures_died_this_turn(&self) -> Vec<ObjectView> {
         Vec::new()
@@ -970,6 +974,7 @@ fn expression(
         V::Distinct {
             attr:
                 attr @ (DistinctAttr::CardType
+                | DistinctAttr::CreatureType
                 | DistinctAttr::Color
                 | DistinctAttr::Name
                 | DistinctAttr::ManaValue),
@@ -2262,9 +2267,34 @@ fn gate_links<'a>(p: &'a PredicateAST, out: &mut Vec<&'a str>) {
     }
 }
 
+/// Whether `p` asks only what the frozen view of a spell tells, whatever the layers do now.
+fn frozen_spell_test(p: &PredicateAST) -> bool {
+    use PredicateAST as P;
+    use fineprint_dsl::expr::WordRef;
+    match p {
+        P::And(ps) | P::Or(ps) => ps.iter().all(frozen_spell_test),
+        P::Not(inner) => frozen_spell_test(inner),
+        P::IsCreature | P::IsLand | P::IsColorless | P::IsMulticolored => true,
+        P::HasCardType { value }
+        | P::HasSubtype { value }
+        | P::HasSupertype { value }
+        | P::HasColor { value } => matches!(value, WordRef::Name(_)),
+        P::ManaValue { value, .. } => matches!(value.as_ref(), ValueExpressionAST::Literal(_)),
+        _ => false,
+    }
+}
+
 fn gate_value(expr: &ValueExpressionAST) -> bool {
     use fineprint_dsl::expr::HistoryQuery;
     match expr {
+        // CR 601.2i. The spells as they were cast.
+        ValueExpressionAST::History(query)
+            if matches!(query.as_ref(), HistoryQuery::SpellsCastThisTurn {
+                condition: Some(p), ..
+            } if frozen_spell_test(p)) =>
+        {
+            true
+        }
         ValueExpressionAST::Count(sel) | ValueExpressionAST::Distinct { selector: sel, .. }
             if linked_exile(sel).is_some() =>
         {
@@ -2324,6 +2354,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
         | ValueExpressionAST::Distinct {
             attr:
                 DistinctAttr::CardType
+                | DistinctAttr::CreatureType
                 | DistinctAttr::Color
                 | DistinctAttr::Name
                 | DistinctAttr::ManaValue,

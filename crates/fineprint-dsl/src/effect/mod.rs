@@ -119,6 +119,34 @@ wire_enum! {
     }
 }
 
+/// What `COUNTER_SPELL.abilities` says about abilities on the stack: a boolean or `"ONLY"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CounterAbilities {
+    /// `true`: abilities as well as spells. `false`: spells alone, as without the member.
+    Also(bool),
+    /// `"ONLY"`: abilities but no spells.
+    Only,
+}
+
+impl FromJson for CounterAbilities {
+    fn from_json(v: &Value) -> JResult<Self> {
+        match v {
+            Value::Bool(also) => Ok(Self::Also(*also)),
+            Value::String(only) if only == "ONLY" => Ok(Self::Only),
+            _ => Err("abilities must be a boolean or \"ONLY\"".into()),
+        }
+    }
+}
+
+impl Serialize for CounterAbilities {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Also(also) => s.serialize_bool(*also),
+            Self::Only => s.serialize_str("ONLY"),
+        }
+    }
+}
+
 wire_enum! {
     /// Which of several dice gives the result of a `RANDOM_TRIAL`.
     TrialKeep {
@@ -671,8 +699,9 @@ pub enum Instruction {
     },
     /// Counter spells and, when specified, abilities on the stack.
     CounterSpell {
-        /// Also remove targeted activated or triggered abilities.
-        abilities: Option<bool>,
+        /// Also, or only, remove activated or triggered abilities: targeted ones or, with a filter
+        /// of the STACK, all that fit.
+        abilities: Option<CounterAbilities>,
         /// Countered spells go directly here instead of the graveyard.
         destination: Option<CounterDestination>,
         /// Computed generic mana payment, mutually exclusive with `unless`.
@@ -1150,7 +1179,7 @@ pub enum Instruction {
         /// The controller may choose fewer counters, including none.
         up_to: Option<bool>,
     },
-    /// `COPY_COUNTERS{from?, objects, kind?}` (CR 122.8, 608.2h).
+    /// `COPY_COUNTERS{from?, objects, kind?, each?}` (CR 122.8, 608.2h).
     CopyCounters {
         /// One object, using its last known information if it departed.
         /// When omitted, use each recipient's own counters.
@@ -1159,6 +1188,8 @@ pub enum Instruction {
         objects: ObjectSelectorAST,
         /// A counter kind to copy. When omitted, copy every kind.
         kind: Option<String>,
+        /// This many of each kind that is there, instead of as many as are there.
+        each: Option<u32>,
     },
 
     /// `LIBRARY_UNTIL{player,filter,count?,exile?,combined?,body}`. CR 701.13a, 701.20a-b.

@@ -238,6 +238,9 @@ impl crate::layers::statics::StaticFacts for World {
     fn sacrifices(&self) -> &[crate::interp::ObjectView] {
         &self.play.sacrificed
     }
+    fn spells_cast(&self) -> &[(PlayerId, crate::interp::ObjectView)] {
+        &self.play.cast
+    }
     fn turn_events(&self) -> &crate::events::EventLog {
         self.events.log()
     }
@@ -2183,6 +2186,8 @@ mod feat_4_tests;
 mod feat_5_tests;
 #[cfg(test)]
 mod feat_6_tests;
+#[cfg(test)]
+mod feat_7_tests;
 #[cfg(test)]
 mod shared_shapes_tests;
 

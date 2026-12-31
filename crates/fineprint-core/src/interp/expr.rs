@@ -491,6 +491,38 @@ fn block_pair(
     Ok(false)
 }
 
+/// CR 208.1, 208.3. `value`, the other side of a test of power or toughness, for the tested object
+/// itself: a number of `AFFECTED` is that object's own. `None` if it has no such number.
+fn of_candidate<'a>(
+    value: &'a ValueExpressionAST,
+    s: &ObjectView,
+) -> Option<std::borrow::Cow<'a, ValueExpressionAST>> {
+    use std::borrow::Cow;
+    Some(match value {
+        ValueExpressionAST::Attr {
+            reference: ReferenceAST::Affected,
+            attr,
+        } => Cow::Owned(ValueExpressionAST::Literal(match attr {
+            ObjectAttr::Power => s.power?,
+            ObjectAttr::Toughness => s.toughness?,
+            ObjectAttr::ManaValue => s.mana_value,
+            ObjectAttr::Counters(kind) => s.counters.get(kind).copied().unwrap_or(0),
+            _ => return None,
+        })),
+        ValueExpressionAST::Math { op, lhs, rhs } => {
+            match (of_candidate(lhs, s)?, of_candidate(rhs, s)?) {
+                (Cow::Borrowed(_), Cow::Borrowed(_)) => Cow::Borrowed(value),
+                (lhs, rhs) => Cow::Owned(ValueExpressionAST::Math {
+                    op: *op,
+                    lhs: Box::new(lhs.into_owned()),
+                    rhs: Box::new(rhs.into_owned()),
+                }),
+            }
+        }
+        _ => Cow::Borrowed(value),
+    })
+}
+
 fn eval_pred(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
@@ -720,7 +752,10 @@ fn eval_pred(
         PredicateAST::Power { cmp, value } | PredicateAST::Toughness { cmp, value } => {
             match subject {
                 Subject::Object(s) => {
-                    let rhs = eval_value(env, ctx, value)?;
+                    let Some(value) = of_candidate(value, s) else {
+                        return Ok(false);
+                    };
+                    let rhs = eval_value(env, ctx, &value)?;
                     let own = if matches!(p, PredicateAST::Power { .. }) {
                         s.power
                     } else {
@@ -1792,6 +1827,18 @@ fn distinct(attr: DistinctAttr, views: &[ObjectView]) -> i64 {
                         _ => &c.names,
                     }
                 })
+                .collect();
+            len_i64(set.len())
+        }
+        // CR 205.3m. Artifact, enchantment and land types are no creature types.
+        DistinctAttr::CreatureType => {
+            let Ok(vocab) = fineprint_dsl::vocab::RulesVocabulary::bundled() else {
+                return 0;
+            };
+            let set: BTreeSet<&String> = views
+                .iter()
+                .flat_map(|v| &v.characteristics.subtypes)
+                .filter(|name| vocab.is_subtype_of("Creature", name))
                 .collect();
             len_i64(set.len())
         }

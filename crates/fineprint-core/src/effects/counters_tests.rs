@@ -813,6 +813,7 @@ fn req_dsl_010_copy_counters_locks_each_amount_before_one_batch() {
         ],
     );
     let op = Instruction::CopyCounters {
+        each: None,
         from: None,
         objects: objs(),
         kind: None,
@@ -832,6 +833,7 @@ fn req_dsl_010_copy_counters_locks_each_amount_before_one_batch() {
     let mut ctx = ctx_refs(1, vec![Referent::Object(second)]);
     ctx.source = Some(first);
     let op = Instruction::CopyCounters {
+        each: None,
         from: Some(fineprint_dsl::expr::ObjectSelectorAST::Ref(
             fineprint_dsl::expr::ReferenceAST::SelfRef,
         )),

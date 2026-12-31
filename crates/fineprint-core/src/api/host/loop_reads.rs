@@ -762,6 +762,7 @@ impl Reads<'_> {
                         DistinctAttr::Power | DistinctAttr::Toughness => hidden,
                         DistinctAttr::CardType
                         | DistinctAttr::Subtype
+                        | DistinctAttr::CreatureType
                         | DistinctAttr::Supertype
                         | DistinctAttr::Color
                         | DistinctAttr::Name

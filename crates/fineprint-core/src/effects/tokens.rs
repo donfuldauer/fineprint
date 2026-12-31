@@ -167,6 +167,19 @@ pub trait TokenHost: EffectHost {
     ) -> Result<(), Interrupt> {
         Err(unsupported("tokens that enter attacking"))
     }
+    /// The listed tokens enter blocking `attacker` (CR 509.4). They were never declared as blockers,
+    /// so nothing triggers on their block, but the attacker becomes blocked (CR 509.3c). A token
+    /// that can't be blocking it stays on the battlefield without blocking (CR 506.3c, 509.4b).
+    ///
+    /// # Errors
+    /// A host failure; hosts without combat refuse.
+    fn enter_blocking(
+        &mut self,
+        _tokens: &[ObjectId],
+        _attacker: ObjectId,
+    ) -> Result<(), Interrupt> {
+        Err(unsupported("tokens that enter blocking"))
+    }
     /// The listed tokens attack the player that `player`, a reference, names now, this turn if
     /// able (CR 508.1d).
     ///
@@ -356,6 +369,9 @@ struct Extras {
     except_defender: bool,
     /// The tokens enter attacking (CR 508.4).
     attacking: Option<Attack>,
+    /// The attacker that the tokens enter blocking (CR 509.4), as written and as found.
+    blocking: Option<ReferenceAST>,
+    blocked: Option<ObjectId>,
     /// The tokens attack the player this reference names this turn if able (CR 508.1d).
     must_attack: Option<Value>,
     /// How the tokens enter.
@@ -615,7 +631,7 @@ fn attachment_of<H: TokenHost>(
 }
 
 /// The `CREATE_TOKEN.modifiers` map: `rememberAs`, `tapped` (bool), `attacking` (bool or
-/// variable) and `counters` (kind to integer).
+/// variable), `blocking` (a reference to the attacker) and `counters` (kind to integer).
 fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interrupt> {
     const WHAT: &str = "CREATE_TOKEN modifiers";
     let mut extras = Extras::default();
@@ -634,9 +650,13 @@ fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interru
             "rememberAs" => extras.remember = Some(memory_key(WHAT, key, v)?),
             "tapped" => extras.entry.tapped = bool_of(WHAT, key, v)?,
             "attacking" => extras.attacking = attack_of(WHAT, key, v)?,
+            "blocking" => extras.blocking = Some(attached_to_of(WHAT, key, v)?),
             "counters" => extras.entry.counters = counters_of(WHAT, key, v)?,
             other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
         }
+    }
+    if extras.attacking.is_some() && extras.blocking.is_some() {
+        return Err(bad(WHAT, "blocking", "absent with attacking"));
     }
     if extras.attach_source.is_some() && extras.attached_to.is_some() {
         return Err(bad(WHAT, "attachSource", "absent with attachedTo"));
@@ -704,7 +724,7 @@ fn set_of(items: Vec<String>) -> BTreeSet<String> {
 }
 
 /// The `CREATE_COPY_TOKEN.except` map (CR 707.9): copy exceptions plus the additional
-/// effects `attachedTo`, `tapped`, `attacking` and `counters` (CR 707.9e), `rememberAs` with
+/// effects `attachedTo`, `tapped`, `attacking`, `blocking` and `counters` (CR 707.9e), `rememberAs` with
 /// `rememberAppend`, `attacksThisTurnIfAble` and `exceptDefendingPlayer`.
 fn exceptions_of(
     map: Option<&BTreeMap<String, Value>>,
@@ -812,6 +832,10 @@ fn exceptions_of(
                 extras.attacking = attack_of(WHAT, key, v)?;
                 continue;
             }
+            "blocking" => {
+                extras.blocking = Some(attached_to_of(WHAT, key, v)?);
+                continue;
+            }
             "rememberAppend" => {
                 extras.append = bool_of(WHAT, key, v)?;
                 continue;
@@ -827,6 +851,9 @@ fn exceptions_of(
             other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
         };
         out.push(e);
+    }
+    if extras.attacking.is_some() && extras.blocking.is_some() {
+        return Err(bad(WHAT, "blocking", "absent with attacking"));
     }
     if extras.include_controller && extras.creator.is_none() {
         return Err(bad(WHAT, "includeController", "used with creator"));
@@ -990,6 +1017,9 @@ fn create_cards<H: TokenHost>(
         };
         host.enter_attacking(choices, &present, player)?;
     }
+    if let Some(attacker) = extras.blocked {
+        host.enter_blocking(&present, attacker)?;
+    }
     for o in &present {
         if host.zones().object(*o).is_none() {
             continue;
@@ -1077,6 +1107,9 @@ fn create_token<H: TokenHost>(
         if extras.attachment.is_none() {
             n = 0;
         }
+    }
+    if let Some(reference) = extras.blocking.take() {
+        extras.blocked = attachment_of(host, ctx, reference)?;
     }
     // CR 111.2: the creator owns the token; it enters under the named player's control.
     let under = if extras.created_by_controller {
@@ -1223,6 +1256,9 @@ fn create_copy<H: TokenHost>(
         .items;
     sources.sort_unstable();
     sources.dedup();
+    if let Some(reference) = extras.blocking.take() {
+        extras.blocked = attachment_of(host, ctx, reference)?;
+    }
     if let Some(reference) = extras.attached_to.take() {
         extras.attachment = attachment_of(host, ctx, reference)?;
         // Without the permanent to enchant no copy of an Aura is created. A copy of an Equipment

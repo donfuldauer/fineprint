@@ -508,6 +508,9 @@ impl TokenHost for World {
     ) -> Result<(), Interrupt> {
         self.put_attacking(choices, tokens, player)
     }
+    fn enter_blocking(&mut self, tokens: &[ObjectId], attacker: ObjectId) -> Result<(), Interrupt> {
+        self.put_blocking(tokens, attacker)
+    }
     fn require_attack(
         &mut self,
         choices: &mut ChoiceContext<'_>,

@@ -229,6 +229,21 @@ impl World {
                     self.refresh_statics(&flipped)?;
                 }
             }
+            // CR 702.170. Only a face-up card in exile can become plotted, and its owner may cast it.
+            "native.action.plot" if call.params.len() == 1 => {
+                for id in objects(self, "objects")? {
+                    let owner = self
+                        .zones
+                        .object(id)
+                        .filter(|o| o.zone == ZoneId::Exile && !o.face_down)
+                        .map(|o| o.owner);
+                    if let Some(owner) = owner
+                        && !self.play.exiled.get(&id).is_some_and(|e| e.2 == "PLOT")
+                    {
+                        self.plotted(owner, id)?;
+                    }
+                }
+            }
             "native.permanent.become_copy" => {
                 self.become_copy_native(&ctx, call.params)?;
             }
@@ -369,14 +384,26 @@ impl World {
                 if !bottom.is_empty() {
                     self.put_library_bottom(&bottom)?;
                 }
+                // CR 701.30d. The one with the greater mana value wins, if any.
+                let won = |player: PlayerId| {
+                    revealed.iter().any(|&(p, _, v)| {
+                        p == player && revealed.iter().all(|&(q, _, w)| q == p || w < v)
+                    })
+                };
                 if let Some(source) = ctx.source {
-                    let won = revealed.iter().any(|&(p, _, v)| {
-                        p == controller && revealed.iter().all(|&(q, _, w)| q == p || w < v)
-                    });
-                    self.memories
-                        .get_mut_or_default(source)
-                        .set_choice("action.clash.won", ChoiceValue::Number(i64::from(won)));
+                    self.memories.get_mut_or_default(source).set_choice(
+                        "action.clash.won",
+                        ChoiceValue::Number(i64::from(won(controller))),
+                    );
                 }
+                use crate::triggers::{EventField, TriggerEvent};
+                use fineprint_dsl::ability::{EventKind, FilterValue};
+                let events = [controller, other].map(|p| {
+                    TriggerEvent::new(vec![EventKind::Clashed])
+                        .with_player(p)
+                        .with_field("won", EventField::Value(FilterValue::Bool(won(p))))
+                });
+                self.detect_events(&events)?;
             }
             // CR 701.48a. A player may also decline both branches.
             "native.action.learn" if call.params.is_empty() => {

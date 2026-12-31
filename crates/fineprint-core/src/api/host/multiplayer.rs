@@ -368,11 +368,7 @@ impl World {
             .filter(|(_, phased_out)| !phased_out)
             .map(|&(id, _)| left_the_game(id))
             // CR 603.10c, 701.3d.
-            .chain(
-                unattached
-                    .into_iter()
-                    .map(crate::triggers::unattached_event),
-            )
+            .chain(unattached.iter().map(crate::triggers::unattached_event))
             .collect();
         if !events.is_empty() && !self.play.suppress_triggers {
             self.observe(&before, &events)?;
@@ -401,7 +397,7 @@ impl World {
     fn end_links(
         &mut self,
         links: Vec<(ObjectId, AttachTarget)>,
-        unattached: &mut Vec<ObjectId>,
+        unattached: &mut Vec<crate::events::UnattachRecord>,
     ) -> Result<(), Interrupt> {
         let phased_out = |w: &World, id| {
             let permanent = w.permanents.get(id);
@@ -421,7 +417,7 @@ impl World {
                 from: Some(crate::api::domain::attachment(host)),
                 to: None,
             });
-            unattached.push(attachment);
+            unattached.push(crate::events::UnattachRecord { attachment, host });
         }
         Ok(())
     }

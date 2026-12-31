@@ -2500,6 +2500,7 @@ impl World {
                 }
             }
         }
+        super::payments::bind_sacrificed(&mut ctx);
         // CR 702.174a–j. A permanent's gift is a separate trigger.
         // Consult its exact source identity even if it already left play.
         let recipient = self.memories.get(e.id).and_then(|m| m.choice("gift")).or_else(|| {

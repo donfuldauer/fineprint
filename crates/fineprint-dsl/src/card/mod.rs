@@ -841,7 +841,8 @@ fn validate_grant_sources(value: &Value) -> Result<(), String> {
 }
 
 // CR 613.4b-c. AFFECTED names one object at a time, so only a number that is worked out for each
-// changed object can read it, and only from facts that are settled before layer 7.
+// changed object can read it, and only from facts that are settled before layer 7. In a test of
+// power or toughness it is the tested object, whose own power and toughness can be read too.
 fn validate_affected(value: &Value) -> Result<(), String> {
     fn count(v: &Value) -> usize {
         match v {
@@ -853,13 +854,18 @@ fn validate_affected(value: &Value) -> Result<(), String> {
             _ => 0,
         }
     }
-    fn number(v: &Value) -> usize {
+    fn number(v: &Value, tested: bool) -> usize {
         if let Some(math) = v.get("MATH") {
-            return number(&math["lhs"]) + number(&math["rhs"]);
+            return number(&math["lhs"], tested) + number(&math["rhs"], tested);
         }
         let read = &v["ATTR"];
         let settled = read["attr"].get("COUNTERS").is_some()
-            || matches!(read["attr"].as_str(), Some("MANA_VALUE" | "COLOR_COUNT"));
+            || match read["attr"].as_str() {
+                Some("MANA_VALUE") => true,
+                Some("COLOR_COUNT") => !tested,
+                Some("POWER" | "TOUGHNESS") => tested,
+                _ => false,
+            };
         usize::from(read["ref"] == "AFFECTED" && settled)
     }
     fn allowed(v: &Value) -> usize {
@@ -872,8 +878,13 @@ fn validate_affected(value: &Value) -> Result<(), String> {
                     ["power", "toughness"]
                         .iter()
                         .filter_map(|key| m.get(*key))
-                        .map(number)
+                        .map(|v| number(v, false))
                         .sum()
+                } else if m
+                    .get("pred")
+                    .is_some_and(|p| p == "POWER" || p == "TOUGHNESS")
+                {
+                    m.get("value").map_or(0, |v| number(v, true))
                 } else {
                     0
                 };
@@ -888,7 +899,8 @@ fn validate_affected(value: &Value) -> Result<(), String> {
     } else {
         Err(
             "AFFECTED is only the object of a COUNTERS, MANA_VALUE or COLOR_COUNT attribute in \
-             the power or toughness of MODIFY_PT or SET_BASE_PT"
+             the power or toughness of MODIFY_PT or SET_BASE_PT, or of a POWER, TOUGHNESS, \
+             MANA_VALUE or COUNTERS attribute in the value of a POWER or TOUGHNESS test"
                 .into(),
         )
     }

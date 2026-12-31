@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
 use fineprint_dsl::ability::{CostAST, EventSubject};
 use fineprint_dsl::choice::ChoiceSpec;
-use fineprint_dsl::effect::{DurationAST, Instruction};
+use fineprint_dsl::effect::{CounterAbilities, DurationAST, Instruction};
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ValueExpressionAST};
 
 use super::{
@@ -1230,6 +1230,43 @@ fn regenerate<H: EffectHost>(
 // COUNTER_SPELL
 // ---------------------------------------------------------------------------------------------
 
+/// CR 113.9. Whether an ability on the stack that `controller` controls fits `p`. It has no
+/// characteristics, so only who controls it can be asked; the ability that asks is left out before.
+fn ability_fits<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    p: &PredicateAST,
+    controller: PlayerId,
+) -> Result<bool, Interrupt> {
+    use fineprint_dsl::expr::ReferenceAST;
+    Ok(match p {
+        PredicateAST::And(ps) => {
+            for p in ps {
+                if !ability_fits(host, ctx, p, controller)? {
+                    return Ok(false);
+                }
+            }
+            true
+        }
+        PredicateAST::Or(ps) => {
+            for p in ps {
+                if ability_fits(host, ctx, p, controller)? {
+                    return Ok(true);
+                }
+            }
+            false
+        }
+        PredicateAST::Not(p) => !ability_fits(host, ctx, p, controller)?,
+        PredicateAST::ControlledBy { player } => {
+            players_of(host, ctx, player)?.contains(&controller)
+        }
+        PredicateAST::SameAs {
+            reference: ReferenceAST::SelfRef,
+        } => false,
+        _ => return Err(broken("an ability is filtered by its controller alone")),
+    })
+}
+
 /// CR 113.9, 118.12a, 400.3, 701.6a. A countered ability leaves the
 /// stack without moving its source. A spell goes to its owner's graveyard
 /// unless the instruction specifies a different destination. No costs are
@@ -1252,22 +1289,45 @@ fn counter_spell<H: EffectHost>(
     else {
         return Err(wrong_family("counter", instruction.name()));
     };
-    let mut subjects: Vec<_> = objects_of(host, ctx, objects)?
+    let spells = if *abilities == Some(CounterAbilities::Only) {
+        Vec::new()
+    } else {
+        objects_of(host, ctx, objects)?
+    };
+    let mut subjects: Vec<_> = spells
         .into_iter()
         .filter_map(|id| {
             let r = host.zones().object(id)?;
             (r.zone == ZoneId::Stack).then_some((id, r.controller, false))
         })
         .collect();
-    // An ability has no zone card. Only an explicit stack reference
-    // can name one, and a spell-only instruction cannot affect it.
-    if *abilities == Some(true) {
+    // An ability has no zone card. Only an explicit stack reference or a filter of the whole
+    // stack can name one, and a spell-only instruction cannot affect it.
+    if matches!(
+        abilities,
+        Some(CounterAbilities::Also(true) | CounterAbilities::Only)
+    ) {
         let targets: Vec<_> = match objects {
             ObjectSelectorAST::Ref(ReferenceAST::Target { slot }) => {
                 ctx.slot_targets(*slot as usize).collect()
             }
             ObjectSelectorAST::Ref(ReferenceAST::Bound { var }) => {
                 ctx.bindings.get(var).cloned().unwrap_or_default()
+            }
+            // CR 405.1, 701.6a. Every ability on the stack but the one that resolves.
+            ObjectSelectorAST::Filter(f) => {
+                let mut found = Vec::new();
+                for id in host.stack_abilities(ctx) {
+                    if let Some(controller) = host.stack_ability_controller(id)
+                        && match f.predicate.as_deref() {
+                            Some(p) => ability_fits(host, ctx, p, controller)?,
+                            None => true,
+                        }
+                    {
+                        found.push(Referent::Object(id));
+                    }
+                }
+                found
             }
             _ => return Err(broken("countering abilities requires a stack reference")),
         };

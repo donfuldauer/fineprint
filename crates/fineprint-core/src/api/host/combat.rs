@@ -2174,6 +2174,70 @@ impl World {
         Ok(())
     }
 
+    /// CR 509.4: `entrants` enter blocking `attacker`. They aren't declared, so block restrictions,
+    /// requirements, costs and "blocks" triggers don't apply (CR 509.4b). One that isn't a creature
+    /// of the player whom `attacker` attacks, or an attacker that has left combat, makes no block
+    /// (CR 506.3c). The attacker becomes blocked, and with it its band (CR 509.1h, 702.22i).
+    pub(super) fn put_blocking(
+        &mut self,
+        entrants: &[ObjectId],
+        attacker: ObjectId,
+    ) -> Result<(), Interrupt> {
+        if self.events.phase() != Some(crate::events::Phase::Combat)
+            || !DamageHost::attackers(self).contains(&attacker)
+        {
+            return Ok(());
+        }
+        let Some(defender) = self.permanents.defending_player(attacker) else {
+            return Ok(());
+        };
+        let blockers: Vec<ObjectId> = entrants
+            .iter()
+            .copied()
+            .filter(|&id| {
+                self.combat_object(id).is_some_and(|card| {
+                    let types = &card.characteristics.card_types;
+                    types.contains("Creature")
+                        && !types.contains("Battle")
+                        && card.controller.is_some_and(|p| {
+                            crate::format::paired::members(&self.game, defender).any(|q| p == q)
+                        })
+                })
+            })
+            .collect();
+        if blockers.is_empty() {
+            return Ok(());
+        }
+        let mut events = Vec::new();
+        // CR 509.3c. Only an attacker that no creature blocked before becomes blocked now.
+        let mut before =
+            self.permanents.blocked(attacker) || self.play.combat.seen_blocked.contains(&attacker);
+        for blocker in blockers {
+            self.permanents
+                .set_blocking(blocker, &[attacker])
+                .map_err(|e| failure(e.to_string()))?;
+            events.push(
+                combat_event(EventKind::BecomesBlocked, attacker)
+                    .with_field(
+                        "alreadyBlocked",
+                        EventField::Value(fineprint_dsl::ability::FilterValue::Bool(before)),
+                    )
+                    .with_field("by", EventField::Object(blocker)),
+            );
+            before = true;
+        }
+        for member in self.attacking_band(attacker) {
+            if member != attacker && self.permanents.unblocked(member) {
+                events.push(combat_event(EventKind::BecomesBlocked, member));
+            }
+            self.permanents
+                .set_blocked(member, true)
+                .map_err(|e| failure(e.to_string()))?;
+            self.play.combat.seen_blocked.insert(member);
+        }
+        self.detect_events(&events)
+    }
+
     // CR 702.22c-k. The same "bands with other" quality selector is
     // applied to the holder and to each other creature in the group.
     fn banding_right(&self, group: &BTreeSet<ObjectId>, declaration: bool) -> bool {

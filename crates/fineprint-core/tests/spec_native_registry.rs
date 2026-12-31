@@ -296,6 +296,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.action.learn", 1),
             key("native.action.meld", 1),
             key("native.action.open_a_venue", 1),
+            key("native.action.plot", 1),
             key("native.action.roll_to_visit_your_venues", 1),
             key("native.action.set_in_motion", 1),
             key("native.action.time_travel", 1),

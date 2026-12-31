@@ -73,19 +73,33 @@ pub(super) fn is_dying_rule(rule: &fineprint_dsl::ability::RuleModification) -> 
             .is_some_and(|a| a == "DIES_TO_EXILE")
 }
 
-/// REQ-ING-008. Why play would never apply the `DIES_TO_EXILE` rule `rule`, or not as written.
+/// Whether `rule` makes what its filter selects enter tapped.
+pub(super) fn is_entry_rule(rule: &fineprint_dsl::ability::RuleModification) -> bool {
+    rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
+        && rule
+            .params
+            .get("action")
+            .is_some_and(|a| a == "ENTER_TAPPED")
+}
+
+/// The start of the ability id of a [`Rule`] that stands for a live rule of a resolved effect.
+/// Its source needn't be on the battlefield.
+const EFFECT_RULE: &str = "effect.enter_tapped:";
+
+/// REQ-ING-008. Why play would never apply the `DIES_TO_EXILE` or `ENTER_TAPPED` rule `rule`, or
+/// not as written.
 pub(super) fn dying_rule_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
     let filter = |v: &serde_json::Value| {
         matches!(serde_json::from_value(v.clone()), Ok(ObjectSelectorAST::Filter(f))
             if f.count.is_none()
                 && f.zones.as_deref().is_none_or(|z| z == [fineprint_dsl::expr::Zone::Battlefield]))
     };
-    (is_dying_rule(rule)
+    ((is_dying_rule(rule) || is_entry_rule(rule))
         && (rule.params.len() != 2
             || rule.cost.is_some()
             || rule.fallback_cost.is_some()
             || !rule.params.get("objects").is_some_and(filter)))
-    .then(|| "DIES_TO_EXILE needs a filter of permanents, and nothing else".into())
+    .then(|| "DIES_TO_EXILE and ENTER_TAPPED need a filter of permanents, and nothing else".into())
 }
 
 #[derive(Clone)]
@@ -121,6 +135,10 @@ impl Rule {
     }
     fn filter(&self, key: &str) -> Option<&Field> {
         self.ability.matcher.filters.as_ref()?.get(key)
+    }
+    /// Whether it stands for a rule of a resolved effect, which outlasts its source.
+    fn of_effect(&self) -> bool {
+        self.ability.base.ability_id.starts_with(EFFECT_RULE)
     }
     fn self_only(&self) -> bool {
         matches!(
@@ -1331,6 +1349,9 @@ impl World {
             }
         }
         rules.extend(self.keyword_rules(event));
+        if event == EventKind::Enters {
+            rules.extend(self.entering_tapped());
+        }
         // CR 614.5. Children of a replacement cannot choose it again.
         rules.retain(|r| {
             !self
@@ -1341,6 +1362,33 @@ impl World {
                 .any(|(s, id)| *s == r.source && *id == r.ability.base.ability_id)
         });
         rules
+    }
+
+    /// CR 611.2c, 614.1d. The live rules of resolved effects by which permanents enter tapped, each
+    /// as the replacement of the entry that it is.
+    fn entering_tapped(&self) -> Vec<Rule> {
+        let rules = self.play.hooks.flow.post.rule_effects();
+        rules
+            .into_iter()
+            .filter(|(_, effect)| is_entry_rule(&effect.modification))
+            .filter_map(|(id, effect)| {
+                let ability = serde_json::from_value(serde_json::json!({
+                    "abilityId": format!("{EFFECT_RULE}{}", id.get()),
+                    "match": {"event": "ENTERS",
+                        "affected": effect.modification.params.get("objects")?},
+                    "replaceWith": [{"op": "MODIFY_EVENT", "set": {"tapped": true}}],
+                    "kind": "REPLACEMENT",
+                }));
+                let Ok(AbilityAST::Replacement(ability)) = ability else {
+                    return None;
+                };
+                Some(Rule {
+                    source: effect.source?,
+                    controller: effect.controller,
+                    ability,
+                })
+            })
+            .collect()
     }
 
     /// CR 611.2c. The permanents that a live rule of a resolved effect exiles instead of letting
@@ -3036,7 +3084,7 @@ impl World {
                             if template != r.source {
                                 return false;
                             }
-                        } else if sources.permanents.get(r.source).is_none() {
+                        } else if !r.of_effect() && sources.permanents.get(r.source).is_none() {
                             return false;
                         }
                         match r.filter("from") {
@@ -3173,7 +3221,10 @@ impl World {
                     }
                     // Remove departed sources before recomputing the remaining offers.
                     rules.retain(|r| {
-                        r.source == object || r.self_only() || self.zones.object(r.source).is_some()
+                        r.source == object
+                            || r.self_only()
+                            || r.of_effect()
+                            || self.zones.object(r.source).is_some()
                     });
                 }
                 continue;

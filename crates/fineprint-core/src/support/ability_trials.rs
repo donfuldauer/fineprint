@@ -268,6 +268,9 @@ impl Judge {
             AbilityAST::Activated(a) => a.cost.iter().filter_map(paid_verb).collect(),
             _ => BTreeSet::new(),
         };
+        if paid.contains("sacrificed") {
+            bound.insert("$costSacrificed".into());
+        }
         Judge {
             lenient,
             bound,

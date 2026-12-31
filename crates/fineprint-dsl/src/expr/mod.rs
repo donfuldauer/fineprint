@@ -148,6 +148,8 @@ wire_enum! {
         Power => "POWER",
         /// `TOUGHNESS`.
         Toughness => "TOUGHNESS",
+        /// `CREATURE_TYPE`: the subtypes that are creature types.
+        CreatureType => "CREATURE_TYPE",
     }
 }
 

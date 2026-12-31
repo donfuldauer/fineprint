@@ -4673,11 +4673,26 @@ impl World {
                 .grant_look(&self.zones, new, p)
                 .map_err(|e| failure(format!("{e:?}")))?;
         }
+        if action_kind == "PLOT" {
+            return self.plotted(p, new);
+        }
         self.play.exiled.insert(
             new,
             (p, self.game.turn().turn_number(), action_kind.to_owned()),
         );
         Ok(())
+    }
+    /// CR 702.170, 702.170d. The exiled card `id` becomes plotted: on a later turn `p` can cast it
+    /// without paying its mana cost.
+    pub(super) fn plotted(&mut self, p: PlayerId, id: ObjectId) -> Result<(), Interrupt> {
+        self.play
+            .exiled
+            .insert(id, (p, self.game.turn().turn_number(), "PLOT".into()));
+        self.detect_events(&[crate::triggers::TriggerEvent::new(vec![
+            fineprint_dsl::ability::EventKind::Plotted,
+        ])
+        .with_player(p)
+        .with_object(Some(id), Some(id))])
     }
     pub(super) fn alternative_cost(
         &self,

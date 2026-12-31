@@ -1913,6 +1913,21 @@ impl EffectHost for World {
             .find(|e| e.id == id && !matches!(e.kind, crate::resolve::EntryKind::Spell(_)))
             .map(|e| e.controller)
     }
+    fn stack_abilities(&self, ctx: &EvalContext) -> Vec<ObjectId> {
+        let stack = &self.play.stack;
+        // CR 608.2n. The resolving ability is still on top of the stack.
+        let resolves = |i: usize, e: &crate::resolve::StackEntry| {
+            i + 1 == stack.len() && e.controller == ctx.controller && e.source == ctx.source
+        };
+        stack
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| {
+                !matches!(e.kind, crate::resolve::EntryKind::Spell(_)) && !resolves(*i, e)
+            })
+            .map(|(_, e)| e.id)
+            .collect()
+    }
     fn counter_stack_ability(&mut self, id: ObjectId) {
         self.pop_entry(id);
     }
@@ -2172,6 +2187,7 @@ impl EffectHost for World {
                     .chosen
                     .insert(key, interp::ChosenValue::Number(amount));
             }
+            super::payments::bind_sacrificed(context);
         }
         result
     }
