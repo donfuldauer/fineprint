@@ -13762,7 +13762,7 @@ mod printed_cost_tests {
                     labels.len()
                 };
                 assert_eq!(additional_costs.len(), listed);
-                if slots.len() > listed {
+                if slots.iter().any(|&i| i as usize >= listed) {
                     continue;
                 }
                 let mut answer = first.default_on_timeout.clone();

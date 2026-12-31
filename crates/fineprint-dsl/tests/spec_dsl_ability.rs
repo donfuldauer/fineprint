@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 // ---------------------------------------------------------------- vocabulary from the contract
 
-const EVENT_KINDS: [&str; 92] = [
+const EVENT_KINDS: [&str; 93] = [
     "ZONE_CHANGE",
     "ENTERS",
     "DIES",
@@ -118,6 +118,7 @@ const EVENT_KINDS: [&str; 92] = [
     "INVESTIGATED",
     "EMPOWERED_ALLY",
     "LEARNED",
+    "CHANCE_DECIDED",
 ];
 
 const RULE_KINDS: [&str; 36] = [
