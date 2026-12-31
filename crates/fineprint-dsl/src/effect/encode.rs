@@ -1477,9 +1477,17 @@ impl Instruction {
                 put_opt(m, "excessTo", excess_to.as_ref())?;
                 put_opt(m, "choice", choice.as_ref())
             }
-            I::CreateEmblem { player, abilities } => {
+            I::CreateEmblem {
+                player,
+                abilities,
+                until_end_of_turn,
+            } => {
                 m.serialize_entry("player", player)?;
-                m.serialize_entry("abilities", abilities)
+                m.serialize_entry("abilities", abilities)?;
+                if *until_end_of_turn {
+                    m.serialize_entry("untilEndOfTurn", &true)?;
+                }
+                Ok(())
             }
             I::RedirectDamage {
                 from,

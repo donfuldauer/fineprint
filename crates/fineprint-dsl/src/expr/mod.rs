@@ -1103,7 +1103,8 @@ pub enum HistoryQuery {
         reference: ReferenceAST,
         /// Only mana of this color.
         color: Option<WordRef>,
-        /// Only mana from sources of this quality, one of [`MANA_SOURCES`] (never with `color`).
+        /// Only mana from sources of this quality, one of [`MANA_SOURCES`], or `"this"` for mana
+        /// that the source of the ability made (never with `color`).
         source: Option<String>,
     },
 }
@@ -2431,7 +2432,7 @@ impl FromJson for HistoryQuery {
                     .map(|v| free_str(v, "source"))
                     .transpose()?;
                 if let Some(s) = &source
-                    && (color.is_some() || !MANA_SOURCES.contains(&s.as_str()))
+                    && (color.is_some() || s != "this" && !MANA_SOURCES.contains(&s.as_str()))
                 {
                     return Err(format!("bad mana source {s:?}, or a source and a color"));
                 }

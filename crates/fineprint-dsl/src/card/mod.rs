@@ -932,6 +932,19 @@ fn validate_affected(value: &Value) -> Result<(), String> {
             _ => 0,
         }
     }
+    // The controller of the tested object, in the number that its mana value is compared with.
+    fn controller(v: &Value) -> usize {
+        match v {
+            Value::Object(m) => {
+                let of_object = v["pred"] == "CONTROLLED_BY" || v["pred"] == "OWNED_BY";
+                let its =
+                    v["player"]["ref"] == "CONTROLLER_OF" && v["player"]["of"]["ref"] == "AFFECTED";
+                usize::from(of_object && its) + m.values().map(controller).sum::<usize>()
+            }
+            Value::Array(a) => a.iter().map(controller).sum(),
+            _ => 0,
+        }
+    }
     fn allowed(v: &Value) -> usize {
         match v {
             Value::Object(m) => {
@@ -955,6 +968,8 @@ fn validate_affected(value: &Value) -> Result<(), String> {
                         .is_some_and(|p| p == "POWER" || p == "TOUGHNESS")
                     {
                         m.get("value").map_or(0, |v| number(v, true))
+                    } else if v["pred"] == "MANA_VALUE" && v["value"].get("COUNT").is_some() {
+                        controller(&v["value"]["COUNT"])
                     } else if v["pred"] == "COMPARE" {
                         player(&v["lhs"]) + player(&v["rhs"])
                     } else if v["pred"] == "HAS_MOST" {
@@ -979,7 +994,8 @@ fn validate_affected(value: &Value) -> Result<(), String> {
              MANA_VALUE or COUNTERS attribute in the value of a POWER or TOUGHNESS test, or the \
              object in the genericAmount of an ATTACK_COST, or the \
              player of a CONTROLLED_BY or OWNED_BY test, of a PLAYER_ATTR or of a HISTORY of \
-             life, draws or spells in a COMPARE or in \
+             life, draws or spells in a COMPARE, or the CONTROLLER_OF it in a COUNT that a \
+             MANA_VALUE test compares with, or in \
              the value of a MANA_VALUE test of a PROHIBITION of CAST"
                 .into(),
         )

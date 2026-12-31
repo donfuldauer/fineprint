@@ -19,6 +19,9 @@ use fineprint_dsl::card::{
 use fineprint_dsl::effect::{Instruction, TokenSource};
 use fineprint_dsl::expr::ValueExpressionAST;
 
+/// The mark in the memory of an emblem that is there only until end of turn.
+pub(super) const BRIEF_EMBLEM: &str = "emblem.untilEndOfTurn";
+
 impl World {
     /// Include only reachable definitions in the origin, including tokens
     /// created by other tokens. This also bounds cyclic references.
@@ -811,9 +814,10 @@ impl World {
         &mut self,
         players: &[PlayerId],
         abilities: &[AbilityAST],
-    ) -> Result<(), Interrupt> {
+    ) -> Result<Vec<ObjectId>, Interrupt> {
+        let mut made = vec![];
         if players.is_empty() {
-            return Ok(());
+            return Ok(made);
         }
         let face = CardFaceDSL {
             face_kind: FaceKind::Main,
@@ -846,6 +850,26 @@ impl World {
                 .map_err(|e| failure(e.to_string()))?;
             self.game
                 .stamp_object(id, crate::layers::StampReason::EntersZone)
+                .map_err(|e| failure(e.to_string()))?;
+            made.push(id);
+        }
+        self.rebuild_statics()?;
+        Ok(made)
+    }
+
+    /// CR 514.2. Ends what [`BRIEF_EMBLEM`] marks.
+    pub(super) fn end_brief_emblems(&mut self) -> Result<(), Interrupt> {
+        let mut brief = self.zones.contents(ZoneId::Command);
+        brief.retain(|&id| {
+            let memory = self.memories.get(id);
+            memory.is_some_and(|m| m.choice(BRIEF_EMBLEM).is_some())
+        });
+        if brief.is_empty() {
+            return Ok(());
+        }
+        for id in brief {
+            self.zones
+                .cease_to_exist(id)
                 .map_err(|e| failure(e.to_string()))?;
         }
         self.rebuild_statics()

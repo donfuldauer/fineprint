@@ -825,6 +825,9 @@ pub enum Instruction {
         player: PlayerSelectorAST,
         /// The emblem's own abilities, active in the command zone.
         abilities: Vec<crate::ability::AbilityAST>,
+        /// It is there only this turn (JSON `untilEndOfTurn`): an effect that lets a player do
+        /// something for that long.
+        until_end_of_turn: bool,
     },
     /// `CREATE_PREDEFINED_TOKEN{kind, count?}`.
     CreatePredefinedToken {

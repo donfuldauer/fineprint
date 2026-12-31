@@ -823,6 +823,18 @@ fn evaluate<'a, S: CostHost>(state: &S, by: Payer, leaves: &'a [Leaf], at: usize
     match rule {
         PickRule::Met(true) => return Item::Nothing,
         PickRule::Met(false) => return Item::Unpayable,
+        // Any number of objects with a total of its own kind: the host's rule has shown that some pay.
+        PickRule::Total { values, .. } if let CostAST::Grouped { cost, .. } = node => {
+            return match (cost.as_ref(), leaf.selector()) {
+                (CostAST::ExileFromZone { zone, .. }, selector @ Some(_)) => Item::Pick {
+                    action: CostAction::Exile { zone: *zone },
+                    selector,
+                    goal: Goal::Count(1),
+                    rule: PickRule::Only(values.iter().map(|(id, _)| *id).collect()),
+                },
+                _ => Item::Unpayable,
+            };
+        }
         PickRule::Total { least, .. } => {
             return match leaf.selector() {
                 selector @ Some(_) => Item::Pick {

@@ -834,13 +834,47 @@ impl World {
             }
             "native.mana.add" => self.add_native_mana(call, &ctx)?,
             // CR 106.4. The player loses all unspent mana.
-            "native.mana.lose" if call.params.len() == 1 => {
+            "native.mana.lose"
+                if call.params.keys().all(|key| {
+                    matches!(
+                        key.as_str(),
+                        "player" | "activateLands" | "giveTo" | "countAs"
+                    )
+                }) =>
+            {
                 let raw = call.params.get("player").ok_or_else(invalid)?;
                 let sel: PlayerSelectorAST =
                     serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
                 let players = interp::resolve_players(self, &ctx, &sel)
                     .map_err(|_| invalid())?
                     .items;
+                match call.params.get("activateLands") {
+                    None => {}
+                    Some(v) if v == true => {
+                        for &p in &players {
+                            self.activate_each_land(choices, p)?;
+                        }
+                    }
+                    Some(_) => return Err(invalid()),
+                }
+                let taker = match call.params.get("giveTo") {
+                    None => None,
+                    Some(raw) => {
+                        let sel: PlayerSelectorAST =
+                            serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+                        let found = interp::resolve_players(self, &ctx, &sel);
+                        found.map_err(|_| invalid())?.items.first().copied()
+                    }
+                };
+                let key = match call.params.get("countAs") {
+                    None => None,
+                    Some(raw) => Some(
+                        raw.as_str()
+                            .filter(|key| !key.is_empty())
+                            .ok_or_else(invalid)?,
+                    ),
+                };
+                let (mut count, mut given) = (0, vec![]);
                 let rules = self.live_rules()?;
                 for p in players {
                     let becomes = super::cost_laws::lost_becomes(&rules, p);
@@ -848,12 +882,34 @@ impl World {
                         continue;
                     };
                     let lost = pool.empty();
+                    // Mana that becomes other mana instead is not lost.
+                    if becomes.is_none() {
+                        count += i64::try_from(lost.len()).unwrap_or(i64::MAX);
+                        given.extend(lost.iter().map(|unit| unit.mana_type));
+                    }
                     if let Some(mana) = becomes {
                         for mut unit in lost {
                             unit.mana_type = mana;
                             pool.add(unit);
                         }
                     }
+                }
+                if let Some(p) = taker {
+                    let source = ctx.source.ok_or_else(invalid)?;
+                    let pool = self.play.pools.entry(p).or_default();
+                    for mana in given {
+                        pool.add(crate::mana::ManaUnit::new(mana, source));
+                    }
+                }
+                if let Some(key) = key {
+                    use crate::effects::FlowHost;
+                    self.remember(
+                        ctx.source,
+                        key,
+                        fineprint_dsl::effect::MemoryStore::Memory,
+                        effects::Remembered::Value(count),
+                    )
+                    .map_err(Interrupt::Error)?;
                 }
                 self.refresh_unspent()?;
             }
@@ -864,6 +920,31 @@ impl World {
                 .push(self.emit(choices, EventBatch::from_events(batch))?);
         }
         Ok(out)
+    }
+
+    /// CR 605.3a. The player activates a mana ability of each land they control that has one they
+    /// can activate now.
+    fn activate_each_land(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        p: PlayerId,
+    ) -> Result<(), Interrupt> {
+        for land in self.lands_and_types(p).into_keys() {
+            let mut names = self.mana_abilities(p);
+            names.retain(|(id, _)| *id == land);
+            let index = if names.len() > 1 {
+                let labels = names.iter().map(|(_, name)| name.clone()).collect();
+                let picks = Self::payment_modes(choices, p, land, "CR 605.3a", labels, 1)?;
+                picks.first().map_or(0, |pick| *pick as usize)
+            } else {
+                0
+            };
+            if let Some((_, name)) = names.get(index) {
+                // One whose costs turn out not to be payable is not activated.
+                let _ = self.activate_mana_atomically(choices, p, land, name, None)?;
+            }
+        }
+        Ok(())
     }
 
     // CR 106.3, 702.189a. Limit per-call expansion just as the fixed mana ability adapter does.

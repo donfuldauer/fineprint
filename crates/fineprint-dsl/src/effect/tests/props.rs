@@ -801,6 +801,7 @@ for_each_target: None,
         83 => I::CreateEmblem {
             player: gen_player(rng),
             abilities: vec![serde_json::from_value(json!({"abilityId":"watch","kind":"TRIGGERED","functionsIn":["COMMAND"],"trigger":{"mode":"EVENT","event":{"kind":"DIES"}},"effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]})).unwrap()],
+            until_end_of_turn: false,
         },
         82 => I::RedirectDamage {
             from: gen_subject(rng),

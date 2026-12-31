@@ -71,6 +71,9 @@ fn follows_mana(instruction: &Instruction) -> bool {
             lock_affected_set: None,
         } => matches!(effects.as_slice(), [StaticEffect::Rule(rule)]
             if stays_tapped(rule, &serde_json::json!({"ref":"BOUND","var":"$triggerSubject"}))),
+        Instruction::NativeEffect(call) => {
+            call.id == "native.digital" && call.params.get("kind").is_some_and(|v| v == "INTENSIFY")
+        }
         _ => false,
     }
 }

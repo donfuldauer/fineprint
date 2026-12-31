@@ -159,6 +159,10 @@ fn payable_item(cost: &CostAST, zone: Zone) -> bool {
             amount: n,
             ..
         } => finds_in(from, Battlefield) && amount(n),
+        CostAST::Grouped {
+            group: fineprint_dsl::ability::CostGroup::UpTo,
+            cost,
+        } => return payable_item(cost, zone),
         CostAST::ExileFromZone { .. }
         | CostAST::Grouped { .. }
         | CostAST::TapPower { .. }
@@ -217,7 +221,7 @@ impl World {
         // {T} alone is by far the most frequent.
         let zone = match a.base.functions_in.as_deref() {
             None | Some([Zone::Battlefield]) => Zone::Battlefield,
-            Some([zone @ (Zone::Hand | Zone::Graveyard)]) => *zone,
+            Some([zone @ (Zone::Hand | Zone::Graveyard | Zone::Command)]) => *zone,
             Some(_) => return Some(CostFault::Zone),
         };
         if counters || zone == Zone::Battlefield && a.cost == [CostAST::TapSource] {
@@ -241,6 +245,16 @@ impl World {
             return Some(CostFault::Item(None));
         }
         // CR 113.6b, 602.2. Outside the battlefield the card itself has to pay.
+        // An emblem never moves, so its owner pays with something that is no part of it.
+        if zone == Zone::Command {
+            let own = |c: &&CostAST| {
+                !matches!(
+                    c,
+                    CostAST::PayLife { .. } | CostAST::PayMana { .. } | CostAST::PayEnergy { .. }
+                )
+            };
+            return items.iter().any(own).then_some(CostFault::Zone);
+        }
         if zone != Zone::Battlefield && !items.iter().any(|c| leaves(c, zone)) {
             return Some(CostFault::Zone);
         }

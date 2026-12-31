@@ -1318,6 +1318,10 @@ impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
         self.inner.mana_spent_on_cast(player, stack_object, spent)
     }
 
+    fn notes_mana_makers(&self) -> bool {
+        self.inner.notes_mana_makers()
+    }
+
     fn queue_cast_triggers(&mut self, player: PlayerId, stack_object: ObjectId) {
         self.inner.queue_cast_triggers(player, stack_object);
     }
@@ -1462,6 +1466,7 @@ pub(crate) fn group_action(
             count: Some(count),
             ..
         } => (CostAction::Exile { zone: *zone }, selector, count),
+        CostAST::RevealMany { selector, count } => (CostAction::Reveal, selector, count),
         _ => return None,
     };
     let ValueExpressionAST::Literal(n) = count else {
@@ -1745,6 +1750,27 @@ pub(super) fn pay_node<S: CostHost + PayState>(
             let from = Some(selector);
             act_on_picked(state, player, source, &CostAction::Tap, from, &picked, own)
         }
+        CostAST::Grouped { group, cost } if group.is_total() => {
+            let CostAST::ExileFromZone { zone, selector, .. } = cost.as_ref() else {
+                return Err(PayError::Unpayable);
+            };
+            let rule = state.pick_rule(player, source, source, node, &|| 0);
+            let PickRule::Total { values, .. } = rule else {
+                return Err(PayError::Unpayable);
+            };
+            let picked: Vec<_> = values
+                .iter()
+                .filter(|(_, n)| *n > 0)
+                .map(|(id, _)| *id)
+                .collect();
+            let action = CostAction::Exile { zone: *zone };
+            act_on_picked(state, player, source, &action, Some(selector), &picked, own)
+        }
+        // Without a question, none of up to so many is used.
+        CostAST::Grouped {
+            group: fineprint_dsl::ability::CostGroup::UpTo,
+            ..
+        } => Ok(done),
         CostAST::Grouped { cost, .. } => {
             let (action, selector, n) = group_action(cost).ok_or(PayError::Unpayable)?;
             let rule = state.pick_rule(player, source, source, node, &|| 0);

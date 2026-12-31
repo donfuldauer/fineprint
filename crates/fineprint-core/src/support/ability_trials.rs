@@ -232,6 +232,8 @@ fn paid_verb(cost: &CostAST) -> Option<&'static str> {
         CostAST::Grouped { cost, .. } => paid_verb(cost),
         CostAST::Behold { exile: false, .. } => Some("beheld"),
         CostAST::RemoveCounters { .. } => Some("countersRemoved"),
+        CostAST::RevealMany { .. } => Some("revealed"),
+        CostAST::Mill { .. } => Some("milled"),
         _ => None,
     }
 }
@@ -281,10 +283,14 @@ impl Judge {
         }
         if paid.contains("tapped") {
             bound.insert("$costTapped".into());
+            bound.insert("$costTappedAll".into());
+            bound.insert("$costTapped1".into());
+            bound.insert("$costTapped2".into());
         }
         if paid.contains("exiled") {
             bound.insert("$costExiled".into());
             bound.insert("$costExiledBefore".into());
+            bound.insert("$costExiledAll".into());
         }
         Judge {
             lenient,

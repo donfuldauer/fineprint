@@ -200,7 +200,7 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::BecameTarget => (PlayerSubject::Named, true),
         // EXT-DIGITAL. The player and the post-action object.
         K::Sought | K::Conjured | K::Specialized => (PlayerSubject::Named, true),
-        K::CardPlayed => (PlayerSubject::Named, true),
+        K::CardPlayed | K::EchoPaid => (PlayerSubject::Named, true),
         K::SearchedLibrary | K::Shuffled => (PlayerSubject::Named, false),
         K::DungeonCompleted
         | K::Proliferated
