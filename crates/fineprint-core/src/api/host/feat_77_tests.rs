@@ -9,7 +9,7 @@ use super::super::test_support::{P1, P2, defs};
 use super::host_tests::world;
 use super::*;
 use crate::api::IRulesEngine;
-use crate::choice::{ChoiceResponse, ChoiceSession, PendingChoiceRequest, Status};
+use crate::choice::{ChoicePayload, ChoiceResponse, ChoiceSession, PendingChoiceRequest, Status};
 use crate::effects::{EffectHost, FlowHost};
 use crate::events::{DamageTarget, GameEvent};
 use crate::interp::{EvalContext, InterpEnv};
@@ -197,8 +197,15 @@ fn size(w: &World, id: ObjectId) -> (Option<i64>, Option<i64>) {
     (view.power, view.toughness)
 }
 
-/// Says yes to what is no by default.
+/// Says yes to what is no by default, and pays what can be paid.
 fn agree(q: &PendingChoiceRequest) -> Option<ChoiceResponse> {
+    if matches!(q.payload, ChoicePayload::PayManaAndCosts { .. }) {
+        return Some(ChoiceResponse::PayCosts {
+            auto_pay: true,
+            methods: vec![],
+            mana_abilities: vec![],
+        });
+    }
     (q.default_on_timeout == ChoiceResponse::No).then_some(ChoiceResponse::Yes)
 }
 
@@ -283,7 +290,7 @@ fn req_layer_001_only_triggered_abilities_of_linked_cards() {
     let gain = json!({"op":"GAIN_LIFE","player":me(),"amount":{"LITERAL":1}});
     let mut both = at_entry(gain.clone());
     let using = json!({"kind":"ACTIVATED","abilityId":"test.use",
-        "cost":{"cost":"PAY_MANA","mana":"{0}"},"effect":[gain]});
+        "cost":[{"cost":"PAY_MANA","mana":"{0}"}],"effect":[gain]});
     both.as_array_mut().unwrap().push(using);
     set(&mut w, donor, both);
     let linked = crate::effects::Remembered::Objects(vec![donor]);
@@ -321,6 +328,14 @@ fn req_dsl_013_protection_keeps_attachments_of_the_givers_controller() {
             "keepAttached":permanents("Enchantment", Some(of_giver))}}),
     ));
     assert!(!refused("Enchantment", gives.clone()));
+    let mut chosen = gives.clone();
+    chosen[0]["effects"][0]["modification"]["params"]["from"] =
+        json!([{"pred":"HAS_COLOR","value":{"textToken":"chosenColor"}}]);
+    assert!(!refused("Enchantment", chosen));
+    // Nobody gives what an object has by itself.
+    let mut own = gives.clone();
+    own[0]["effects"][0]["affected"] = itself();
+    assert!(refused("Enchantment", own));
     let (mut w, source) = main_phase();
     let host = AttachTarget::Permanent(source);
     let [giver, theirs] = [P1, P2].map(|p| {
@@ -389,7 +404,8 @@ fn req_dsl_010_words_chosen_in_the_open() {
     let mut abilities = rule(change(
         "7c",
         permanents("Creature", None),
-        json!({"op":"MODIFY_PT","power":chosen("hush"),"toughness":chosen("speak")}),
+        json!({"op":"MODIFY_PT","power":{"MATH":{"op":"MUL","lhs":{"LITERAL":3},
+            "rhs":chosen("hush")}},"toughness":chosen("speak")}),
     ));
     let entry = json!([{"op":"INSTEAD","instructions":[step(json!(true))]}]);
     let entry = as_enters(itself(), Value::Null, entry);
@@ -409,7 +425,7 @@ fn req_dsl_010_words_chosen_in_the_open() {
         let modes = vec![u32::from(q.chooser == P2)];
         Some(ChoiceResponse::SelectModes { modes })
     });
-    assert_eq!(size(&w, source), (old.0.map(|n| n + 1), old.1));
+    assert_eq!(size(&w, source), (old.0.map(|n| n + 3), old.1));
     assert_eq!(size(&w, theirs), (Some(2), Some(3)));
 }
 

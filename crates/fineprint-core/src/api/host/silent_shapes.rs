@@ -448,6 +448,18 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
     };
     let only = |keys: &[&str]| rule.params.keys().all(|k| keys.contains(&k.as_str()));
     let whole = |key: &str| param(key).is_none_or(Value::is_u64);
+    // Which players are attacked is a test of a player.
+    let unread = |v: &Value| {
+        ["attackedPlayer", "defendingPlayer"]
+            .iter()
+            .filter_map(|key| v.get(key))
+            .any(|v| {
+                serde_json::from_value::<fineprint_dsl::expr::PredicateAST>(v.clone()).is_err()
+            })
+    };
+    if param("attackTarget").is_some_and(unread) {
+        return Some("attackTarget: an unreadable test of the attacked player".into());
+    }
     match rule.kind {
         RuleKind::BlockCapacity => {
             let sound = param("additional").is_none_or(|v| {

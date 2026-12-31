@@ -883,10 +883,21 @@ const BUSHIDO_PARAMS: &[ParamSpec] = &[
     },
 ];
 
+/// Whether `value` has an X of its own.
+fn names_x(value: &ValueExpressionAST) -> bool {
+    match value {
+        ValueExpressionAST::X => true,
+        ValueExpressionAST::Math { lhs, rhs, .. } => names_x(lhs) || names_x(rhs),
+        _ => false,
+    }
+}
+
 /// CR 702.45a.
 fn expand_bushido(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let n = match a.value(VALUE)? {
-        Some(value) if a.raw(N).is_none() => PtValue::Expr(value),
+        // The text says what this X is; nobody chooses it.
+        Some(value) if a.raw(N).is_none() && !names_x(&value) => PtValue::Expr(value),
+        Some(_) if a.raw(N).is_none() => return Err(a.bad(VALUE, "says what X is")),
         Some(_) => return Err(a.bad(VALUE, "can't stand beside n")),
         None => PtValue::Int(count_n(a)?),
     };

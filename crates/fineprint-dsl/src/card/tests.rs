@@ -2327,6 +2327,30 @@ fn req_dsl_003_grant_provenance_is_reserved_to_live_attachment_grants() {
     assert!(standalone.seal().is_err());
 }
 
+/// REQ-DSL-003. A protection that a static ability gives to another object can name its giver.
+#[test]
+fn req_dsl_003_grant_source_in_a_given_protection() {
+    let sealed = |kind: &str, affected: Value| {
+        let effect = json!({"type":"CHAR","layer":"6","affected":affected,"modification":{
+            "op":"ADD_KEYWORD","keyword":"PROTECTION","params":{"from":[{"pred":"IS_CREATURE"}],
+            "keepAttached":{"pred":"CONTROLLED_BY","player":
+                {"ref":"CONTROLLER_OF","of":{"ref":"GRANT_SOURCE"}}}}}});
+        let mut def = definition();
+        def.faces[0].abilities = vec![ability_of(match kind {
+            "STATIC" => json!({"kind":"STATIC","abilityId":"test.a","effects":[effect]}),
+            _ => json!({"kind":"SPELL","abilityId":"test.a","effect":[
+                {"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"PERMANENT"},
+                 "effects":[effect]}]}),
+        })];
+        def.seal()
+    };
+    let enchanted = || json!({"ref":"ENCHANTED"});
+    assert!(sealed("STATIC", enchanted()).is_ok());
+    assert!(sealed("STATIC", json!({"ref":"SELF"})).is_err());
+    // Only a static ability pins it.
+    assert!(sealed("SPELL", enchanted()).is_err());
+}
+
 /// REQ-DSL-004, REQ-DSL-002 (CR 109.5): in a comparison AFFECTED can be the tested player, and
 /// nowhere else in a target.
 #[test]
