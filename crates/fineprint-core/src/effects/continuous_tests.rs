@@ -1633,6 +1633,7 @@ fn reflexive_trigger_runs_actions_through_execute_nested() {
         gain(1),
         Instruction::PutCounters {
             maximum_total: None,
+            up_to: false,
             divided: None,
             objects: objs(),
             kind: "+1/+1".to_owned(),

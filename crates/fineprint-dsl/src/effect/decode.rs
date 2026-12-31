@@ -245,6 +245,7 @@ fn take_choose_from(o: &mut Obj<'_>) -> JResult<Instruction> {
             .map(|v| non_empty_vec(v, "alsoChoose"))
             .transpose()?,
         start_with_controller: opt_bool(o, "startWithController")?,
+        each: only_true(o, "each")?,
         pile_chooser: opt(o, "pileChooser")?,
         choice: req(o, "choice")?,
         bind: string(o, "bind")?,
@@ -548,6 +549,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
                 .opt("maximumTotal")?
                 .map(|n| u32_of(n, "maximumTotal"))
                 .transpose()?,
+            up_to: only_true(o, "upTo")?,
             divided: opt_bool(o, "divided")?,
             objects: req(o, "objects")?,
             kind: crate::expr::counter_kind(o.req("kind")?)?,

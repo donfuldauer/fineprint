@@ -279,6 +279,8 @@ impl CostGroup {
             CostGroup::GreenSymbols => Some(Color::Green),
             _ => None,
         }
+        /// They share a card type.
+        SharesCardType => "SHARES_CARD_TYPE",
     }
 }
 

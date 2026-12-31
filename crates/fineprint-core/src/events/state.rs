@@ -330,6 +330,8 @@ pub struct EventState {
     all_wither: bool,
     /// The players to whom every source deals damage as though it had infect. As `all_wither`.
     infected: BTreeSet<PlayerId>,
+    /// The players who draw from the bottom of their library. As `all_wither`.
+    bottom_draws: BTreeSet<PlayerId>,
     /// Whether a number that leaves the 64-bit range stays at its end instead of failing. Set
     /// before every live execution, so it is not game state and is never encoded.
     saturates: bool,
@@ -337,7 +339,7 @@ pub struct EventState {
     saturated: bool,
 }
 
-crate::rename::rename_ids!(EventState { markers, log, other_cards } keep { history, phase, step, empty_library_draws, damage_counters_deferred, all_wither, infected, saturates, saturated });
+crate::rename::rename_ids!(EventState { markers, log, other_cards } keep { history, phase, step, empty_library_draws, damage_counters_deferred, all_wither, infected, saturates, saturated, bottom_draws });
 
 impl EventState {
     /// Leaves the counters of CR 120.3b, 120.3d and 120.3g to the caller, which proposes them
@@ -352,6 +354,15 @@ impl EventState {
 
     pub(crate) fn set_infected(&mut self, players: BTreeSet<PlayerId>) {
         self.infected = players;
+    }
+
+    pub(crate) fn set_bottom_draws(&mut self, players: BTreeSet<PlayerId>) {
+        self.bottom_draws = players;
+    }
+
+    /// CR 121.1. Whether `player` draws from the bottom of their library.
+    pub(super) fn draws_from_bottom(&self, player: PlayerId) -> bool {
+        self.bottom_draws.contains(&player)
     }
 
     /// CR 702.90b. Whether damage of a source with `facts` gives `player` poison counters instead of

@@ -331,6 +331,26 @@ fn dispatch<H: FlowHost>(
             each_chooser: Some(_),
             ..
         } => gather_objects(host, choices, ctx, instruction),
+        // CR 122.1. Every kind of counter in turn, without a question.
+        Instruction::ChooseFrom {
+            each: true,
+            choice,
+            bind,
+            body,
+            ..
+        } => {
+            let Some(ChoiceCandidates::Selector(selector)) = &choice.candidates else {
+                return Err(broken("each kind of counter needs a SELECTOR"));
+            };
+            for kind in counter_kinds(host, ctx, selector)? {
+                let mut inner = ctx.clone();
+                inner
+                    .chosen
+                    .insert(bind.clone(), crate::interp::ChosenValue::Word(kind));
+                run_body(host, choices, &inner, body)?;
+            }
+            Ok(())
+        }
         Instruction::ChooseFrom {
             choice,
             bind,
@@ -642,6 +662,7 @@ fn gather_objects<H: FlowHost>(
         also_choose,
         start_with_controller,
         pile_chooser: None,
+        each: _,
     } = instruction
     else {
         return Err(broken("expected per-player selections"));
@@ -690,6 +711,43 @@ fn gather_objects<H: FlowHost>(
         selected.into_iter().map(Referent::Object).collect(),
     );
     run_body(host, choices, &result, body)
+}
+
+/// CR 122.1. The kinds of counters on the objects and players of `selector` now. The variable that a
+/// trigger bound to the `kinds` of its event names those kinds instead (CR 603.2c).
+fn counter_kinds<H: FlowHost>(
+    host: &mut H,
+    ctx: &EvalContext,
+    selector: &ObjectSelectorAST,
+) -> Result<std::collections::BTreeSet<String>, Interrupt> {
+    if let ObjectSelectorAST::Ref(ReferenceAST::Bound { var }) = selector {
+        let prefix = crate::triggers::event_kind_key(var, "");
+        let put: std::collections::BTreeSet<String> = (ctx.chosen.keys())
+            .filter_map(|key| key.strip_prefix(&prefix))
+            .map(str::to_owned)
+            .collect();
+        if !put.is_empty() {
+            return Ok(put);
+        }
+    }
+    let mut kinds = std::collections::BTreeSet::new();
+    for id in objects_of(host, ctx, selector)? {
+        if let Some(view) = host.object(id) {
+            let held = view.counters.into_iter().filter(|(_, n)| *n > 0);
+            kinds.extend(held.map(|(kind, _)| kind));
+        }
+    }
+    // A reference can name a player, who has counters too.
+    if let ObjectSelectorAST::Ref(reference) = selector {
+        let named = crate::interp::resolve_reference(super::env(host), ctx, reference)
+            .map_err(super::interp_err)?;
+        for item in named.items {
+            if let Referent::Player(p) = item {
+                kinds.extend(host.player_counter_kinds(p));
+            }
+        }
+    }
+    Ok(kinds)
 }
 
 /// CR 115.10, 608.2d, 608.2h. A single resolution decision, independent
@@ -768,28 +826,7 @@ fn choose_from<H: FlowHost>(
     if let (ChoiceKind::CounterKind, Some(ChoiceCandidates::Selector(selector))) =
         (spec.kind, &spec.candidates)
     {
-        // CR 122.1. The kinds that are on the objects as the choice is made.
-        let mut kinds = std::collections::BTreeSet::new();
-        for id in objects_of(host, ctx, selector)? {
-            if let Some(view) = host.object(id) {
-                kinds.extend(
-                    view.counters
-                        .into_iter()
-                        .filter(|(_, n)| *n > 0)
-                        .map(|(k, _)| k),
-                );
-            }
-        }
-        // A reference can name a player, who has counters too.
-        if let ObjectSelectorAST::Ref(reference) = selector {
-            let named = crate::interp::resolve_reference(super::env(host), ctx, reference)
-                .map_err(super::interp_err)?;
-            for item in named.items {
-                if let crate::interp::Referent::Player(p) = item {
-                    kinds.extend(host.player_counter_kinds(p));
-                }
-            }
-        }
+        let kinds = counter_kinds(host, ctx, selector)?;
         let Some(chooser) = first_player(host, ctx, &spec.chooser)? else {
             return Ok(());
         };

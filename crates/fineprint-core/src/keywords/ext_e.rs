@@ -703,6 +703,7 @@ fn expand_station(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     };
     let counters = Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects: self_ref(),
         kind: CHARGE.to_owned(),

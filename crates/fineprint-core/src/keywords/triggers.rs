@@ -278,6 +278,7 @@ fn count_n(a: &KeywordArgs<'_>) -> Result<i64, KeywordError> {
 fn put_counters(objects: ObjectSelectorAST, kind: &str, count: ValueExpressionAST) -> Instruction {
     Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects,
         kind: kind.to_owned(),

@@ -410,6 +410,7 @@ fn expansion(abilities: Vec<AbilityAST>) -> Expansion {
 fn plus_counters(objects: ObjectSelectorAST, count: ValueExpressionAST) -> Instruction {
     Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects,
         kind: PLUS_ONE.to_owned(),

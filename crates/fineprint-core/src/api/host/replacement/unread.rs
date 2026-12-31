@@ -7,7 +7,8 @@
 //! know. [`unread`] tells registration about those shapes. It follows the readers one by one, so a
 //! change of what one of them takes belongs here too.
 use super::{
-    ENTRY_SIZES, ENTRY_TALLIES, Field, face_up_change, prevention_counter, valid_extra_tokens,
+    ENTRY_SIZES, Field, face_up_change, is_entry_tally, prevention_counter, unsound_entry_changes,
+    valid_extra_tokens,
 };
 use crate::api::host::entry_choices::settles;
 use fineprint_base::ids::PlayerId;
@@ -313,7 +314,10 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
         },
         // World::zone_rule_runs. Only the sandbox can make an object skip a move.
         EventKind::ZoneChange => {
-            if !matches!(a.matcher.affected, EventSubject::Object(_)) {
+            let unsound = |op: &ReplacementOp| matches!(op, ReplacementOp::ModifyEvent { set } if unsound_entry_changes(set));
+            if ops.iter().any(unsound) {
+                Some("an added type that is no word, or a base size that is not two numbers")
+            } else if !matches!(a.matcher.affected, EventSubject::Object(_)) {
                 Some("a player")
             } else {
                 let extra = ops.len() > 1
@@ -431,11 +435,11 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
                 untallied |= !acted
                     && matches!(op, ReplacementOp::ModifyEvent { set }
                         if matches!(set.get("counterMultiplier"), Some(Field::Name(n))
-                            if ENTRY_TALLIES.contains(&n.as_str()))
+                            if is_entry_tally(n))
                             || ENTRY_SIZES.iter().any(|m| set.contains_key(*m)));
                 missized |= matches!(op, ReplacementOp::ModifyEvent { set }
                     if ENTRY_SIZES.iter().any(|m| set.get(*m).is_some_and(|v| !matches!(v, Field::Name(n)
-                        if own && ENTRY_TALLIES.contains(&n.as_str())))));
+                        if own && is_entry_tally(n)))));
             }
             if !matches!(a.matcher.affected, EventSubject::Object(_)) {
                 Some("a player")

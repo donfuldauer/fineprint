@@ -1954,6 +1954,7 @@ fn zone_entry_rejects_other_families() {
     );
     let counters = Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects: objs(),
         kind: "test.counter".to_owned(),

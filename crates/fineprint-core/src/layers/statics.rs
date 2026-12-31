@@ -2256,6 +2256,9 @@ fn compile_parts(
         let triggered = m.params.get("andTriggered");
         if m.params.len() != 1 + usize::from(ty.is_some()) + usize::from(triggered.is_some())
             || triggered.is_some_and(|v| *v != serde_json::Value::Bool(true))
+        let once = m.params.get("oncePerTurn");
+        if m.params.len() != 1 + usize::from(ty.is_some()) + usize::from(once.is_some())
+            || once.is_some_and(|v| v != true)
             || m.power.is_some()
             || m.toughness.is_some()
             || part.layer != Layer::L6
@@ -2265,6 +2268,19 @@ fn compile_parts(
             return Err(invalid());
         }
         return known.linked_activations(link, ty, triggered.is_some());
+        let mut gained = known.linked_activations(link, ty)?;
+        // CR 602.5b. "Only once each turn", beside a limit of its own.
+        for change in gained.iter_mut().filter(|_| once.is_some()) {
+            if let LayerModification::AddAbility(AbilityAST::Activated(a)) = change {
+                a.limits
+                    .get_or_insert_default()
+                    .push(fineprint_dsl::ability::ActivationLimit {
+                        per_turn: Some(1),
+                        per_game: None,
+                    });
+            }
+        }
+        return Ok(gained);
     }
     if m.op == "GAIN_GRAVEYARD_ACTIVATIONS" {
         let invalid = || unsupported("STATIC graveyard activation selector");
@@ -2648,7 +2664,21 @@ pub(super) fn cda_parts(ability: &AbilityAST, text: &TextTokenStream) -> Vec<(La
         return Vec::new();
     };
     // CR 604.3a (5), 113.6b.
-    if a.base.condition.is_some() || a.base.functions_in.is_some() {
+    // CR 113.6b. One that functions in every zone but the battlefield applies wherever this is read.
+    let elsewhere = a.base.functions_in.as_deref().is_none_or(|zones| {
+        !zones.contains(&Zone::Battlefield)
+            && [
+                Zone::Hand,
+                Zone::Library,
+                Zone::Graveyard,
+                Zone::Exile,
+                Zone::Stack,
+                Zone::Command,
+            ]
+            .iter()
+            .all(|zone| zones.contains(zone))
+    });
+    if a.base.condition.is_some() || !elsewhere {
         return Vec::new();
     }
     let cdas = || {

@@ -129,7 +129,7 @@ impl World {
             })
     }
     /// The card that `id` is or was in the command zone, and how often it was cast from there.
-    fn taxed_card(&self, id: ObjectId) -> Option<(CardId, u64)> {
+    pub(super) fn taxed_card(&self, id: ObjectId) -> Option<(CardId, u64)> {
         let command = &self.play.command;
         let card = command.announcing.get(&id).copied().or_else(|| {
             self.zones

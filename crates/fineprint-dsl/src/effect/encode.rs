@@ -367,6 +367,19 @@ impl Instruction {
                 divided: Some(true),
                 ..
             } => Err("cannot divide a capped placement".into()),
+            I::PutCounters {
+                up_to: true,
+                divided,
+                objects,
+                ..
+            } if *divided != Some(true)
+                || !matches!(
+                    objects,
+                    crate::expr::ObjectSelectorAST::Ref(crate::expr::ReferenceAST::Target { .. })
+                ) =>
+            {
+                Err("PUT_COUNTERS upTo needs divided among the objects of a TARGET slot".into())
+            }
             I::CopyCounters {
                 or_remove: true,
                 each,
@@ -582,6 +595,7 @@ impl Instruction {
                 each_chooser,
                 also_choose,
                 start_with_controller,
+                each,
             } => {
                 use crate::choice::{ChoiceCandidates, ChoiceKind};
                 if let Some(player) = each_chooser {
@@ -600,6 +614,9 @@ impl Instruction {
                     }
                 } else if also_choose.is_some() || start_with_controller.is_some() {
                     return Err("alsoChoose and startWithController require eachChooser".into());
+                }
+                if *each && choice.kind != ChoiceKind::CounterKind {
+                    return Err("CHOOSE_FROM each is only for COUNTER_KIND".into());
                 }
                 if pile_chooser.is_some()
                     && (choice.kind != ChoiceKind::Objects
@@ -1162,7 +1179,9 @@ impl Instruction {
                 each_chooser,
                 also_choose,
                 start_with_controller,
+                each,
             } => {
+                put_opt(m, "each", each.then_some(&true))?;
                 put_opt(m, "eachChooser", each_chooser.as_ref())?;
                 put_opt(m, "alsoChoose", also_choose.as_ref())?;
                 put_opt(m, "startWithController", start_with_controller.as_ref())?;
@@ -1647,10 +1666,12 @@ impl Instruction {
                 kind,
                 count,
                 divided,
+                up_to,
             } => {
                 m.serialize_entry("objects", objects)?;
                 crate::expr::put_counter_kind(m, kind)?;
                 m.serialize_entry("count", count)?;
+                put_opt(m, "upTo", up_to.then_some(&true))?;
                 put_opt(m, "maximumTotal", maximum_total.as_ref())?;
                 put_opt(m, "divided", divided.as_ref())
             }

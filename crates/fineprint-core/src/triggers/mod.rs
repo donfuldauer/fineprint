@@ -75,6 +75,15 @@ pub use detect::{
     BATCH_PLAYER, TriggerEnv, TriggerRegistration, WaitingTrigger, detect,
     detect_with_pre_event_memory,
 };
+/// What stands between the variable of a trigger's `kinds` and a kind of counter that its event put.
+pub(crate) const EVENT_KIND: &str = ".kind.";
+
+/// The binding that stands for the kind of counter `kind` of the variable `var`. No variable of a
+/// definition has a period.
+pub(crate) fn event_kind_key(var: &str, kind: &str) -> String {
+    format!("{var}{EVENT_KIND}{kind}")
+}
+
 pub use event::{EventField, TriggerEvent, events_from_batch, events_from_batch_with_lki};
 pub(crate) use event::{PlayerSubject, dsl_zone, subject_shape, unattached_event};
 pub use lookback::{LookBackKind, StateView, look_back_kind};

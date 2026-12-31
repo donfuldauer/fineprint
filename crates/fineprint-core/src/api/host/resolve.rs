@@ -262,6 +262,13 @@ impl Script {
             })
             .collect()
     }
+    /// Whether the controller may divide less than the total among the targets at `index`.
+    pub(super) fn divides_up_to(&self, index: usize) -> bool {
+        self.effect.iter().any(|i| {
+            matches!(i, Instruction::PutCounters { up_to: true, .. })
+                && divided_slot(i, &self.slots) == Some(index)
+        })
+    }
     fn uses_x_for(&self, i: &Instruction) -> bool {
         divided_slot(i, &self.slots).is_some()
             && division(i).is_some_and(|(_, amount)| super::undefined_x::uses_x(amount))
@@ -3039,6 +3046,7 @@ impl World {
         use fineprint_dsl::expr::ValueExpressionAST;
         if let Instruction::PutCounters {
             maximum_total: None,
+            up_to: false,
             divided: None | Some(false),
             objects,
             kind,
@@ -3056,6 +3064,7 @@ impl World {
                 &ctx,
                 &Instruction::PutCounters {
                     maximum_total: None,
+                    up_to: false,
                     divided: None,
                     objects: objects.clone(),
                     kind: kind.clone(),

@@ -2774,6 +2774,10 @@ impl World {
     ) -> Option<Vec<CostAST>> {
         let n = if let Some(raw) = rule.params.get("genericAmount") {
             self.price_amount(req, ctx, raw)?
+        } else if let Some(per) = rule.params.get("genericPerCommandCast") {
+            // CR 903.8. How often this very leader was cast from the command zone.
+            let (_, casts) = self.taxed_card(req.object)?;
+            per.as_i64()?.checked_mul(i64::try_from(casts).ok()?)?
         } else {
             let per = rule.params.get("genericPerOpponent")?.as_i64()?;
             let opponents = resolve_reference(self, ctx, &ReferenceAST::EachOpponent).ok()?;

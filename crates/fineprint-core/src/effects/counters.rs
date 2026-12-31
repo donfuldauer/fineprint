@@ -72,8 +72,10 @@ fn dispatch<H: TokenHost>(
     instruction: &Instruction,
 ) -> Result<(), Interrupt> {
     match instruction {
+        // How many of an "up to" total are put is settled as the ability goes on the stack.
         Instruction::PutCounters {
             maximum_total,
+            up_to: _,
             divided,
             objects,
             kind,

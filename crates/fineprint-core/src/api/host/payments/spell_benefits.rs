@@ -48,7 +48,9 @@ fn spell_quality(subject: &str) -> Option<BTreeSet<String>> {
 impl<'a> SpendingTrigger<'a> {
     fn decode(text: &'a str) -> Option<Self> {
         let (verb, rest) = text.strip_prefix("trigger:")?.split_once(':')?;
-        if !matches!(verb, "draw" | "gain" | "scry" | "surveil" | "copy") {
+        if !matches!(verb, "draw" | "gain" | "scry" | "surveil" | "copy")
+            && spent_token(verb).is_none()
+        {
             return None;
         }
         let (raw, subject) = rest.split_once(':')?;
@@ -111,7 +113,11 @@ impl<'a> SpendingTrigger<'a> {
                 copier: None,
                 except: None,
             }]),
-            _ => None,
+            verb => {
+                let mut token = spent_token(verb)?;
+                token["count"] = serde_json::json!({"LITERAL": self.n});
+                serde_json::from_value(token).ok().map(|step| vec![step])
+            }
         }
     }
 }
@@ -121,6 +127,39 @@ const COUNTER_AND_HEXPROOF: &str = "creature_counter_hexproof";
 /// A leader of the player who spends the mana enters with an additional +1/+1 counter for each time
 /// it was cast from the command zone.
 const LEADER_COUNTERS: &str = "leader_counters";
+/// The CREATE_TOKEN of the verb `token=<power>/<toughness>/<color>/<creature type>`, without its
+/// count (CR 111.4).
+fn spent_token(verb: &str) -> Option<serde_json::Value> {
+    let parts: Vec<&str> = verb.strip_prefix("token=")?.split('/').collect();
+    let [power, toughness, color, subtype] = parts[..] else {
+        return None;
+    };
+    let size = |raw: &str| {
+        raw.parse::<u32>()
+            .ok()
+            .filter(|n| *n < 100 && n.to_string() == raw)
+    };
+    let color = match color {
+        "white" => "W",
+        "blue" => "U",
+        "black" => "B",
+        "red" => "R",
+        "green" => "G",
+        _ => return None,
+    };
+    let known = fineprint_dsl::vocab::RulesVocabulary::bundled()
+        .ok()?
+        .subtypes_of("Creature")
+        .any(|name| name == subtype);
+    if !known {
+        return None;
+    }
+    Some(
+        serde_json::json!({"op":"CREATE_TOKEN","inline":{"cardTypes":["Creature"],
+        "subtypes":[subtype],"colors":[color],
+        "power":size(power)?,"toughness":size(toughness)?}}),
+    )
+}
 
 /// The quality of a spell with two or more colors.
 const MULTICOLORED: &str = "multicolored";
@@ -193,7 +232,10 @@ impl World {
         let effect = trigger
             .effect()
             .ok_or_else(|| failure("invalid mana effect".to_owned()))?;
-        let ability_id = format!("mana.spend.{}", trigger.verb);
+        let ability_id = format!(
+            "mana.spend.{}",
+            trigger.verb.split('=').next().unwrap_or_default()
+        );
         let a = TriggeredAbilityAST {
             base: AbilityBase::new(ability_id.clone()),
             trigger: Trigger::Event(EventMatcher::new(EventKind::Cast)),

@@ -776,6 +776,9 @@ pub enum Instruction {
         maximum_total: Option<u32>,
         /// Divide the total among recipients instead of giving it to each.
         divided: Option<bool>,
+        /// The controller may divide a smaller number (JSON `upTo`). Only when divided among
+        /// targets.
+        up_to: bool,
         /// Where the counters go.
         objects: ObjectSelectorAST,
         /// Counter kind (STR).
@@ -1261,6 +1264,9 @@ pub enum Instruction {
         also_choose: Option<Vec<ObjectSelectorAST>>,
         /// Begin in the controller's seat instead of the active player's.
         start_with_controller: Option<bool>,
+        /// CR 122.1. Not one kind is chosen: the body runs once for each kind of counter (JSON
+        /// `each`). Only for COUNTER_KIND.
+        each: bool,
         /// A second player who chooses between the selected pile
         /// and its complement (CR 700.3). With hidden true only
         /// the selected subset becomes public before that decision.

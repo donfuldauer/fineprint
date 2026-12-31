@@ -137,7 +137,11 @@ fn replacing_rule(
     let ability = match action {
         "ENTER_WITH_COUNTERS" => {
             let kind = param("counterKind").and_then(Value::as_str);
-            let count = param("count").and_then(Value::as_i64);
+            // CR 608.2h. A number that the effect still has to work out is a number here.
+            let open = param("count").filter(|v| !v.is_number()).is_some_and(|v| {
+                serde_json::from_value::<fineprint_dsl::expr::ValueExpressionAST>(v.clone()).is_ok()
+            });
+            let count = param("count").and_then(Value::as_i64).or(open.then_some(1));
             let filter = param("objects").filter(|v| {
                 matches!(serde_json::from_value((*v).clone()), Ok(ObjectSelectorAST::Filter(f))
                     if f.count.is_none()
@@ -880,6 +884,73 @@ pub(super) fn counter_modes(
 
 /// The numbers that instructions carried out as an object enters leave for its counters.
 const ENTRY_TALLIES: [&str; 3] = ["entry.moved", "entry.removed", "entry.lifePaid"];
+
+/// The start of the tallies that are 1 if a card moved as the object enters has a keyword ability,
+/// for example `entry.movedKeyword.FLYING`, and 0 if none has it.
+const MOVED_KEYWORD: &str = "entry.movedKeyword.";
+
+/// Whether `name` is a number that instructions carried out as an object enters leave.
+fn is_entry_tally(name: &str) -> bool {
+    ENTRY_TALLIES.contains(&name)
+        || (name.strip_prefix(MOVED_KEYWORD))
+            .is_some_and(|id| crate::keywords::ALL_KEYWORDS.get(id).is_some())
+}
+
+/// What MODIFY_EVENT adds to the types of a permanent as it enters, and its base size. It lasts as
+/// long as the permanent does (CR 611.2c, 613.1).
+const ENTRY_CHANGES: [&str; 4] = ["addCardType", "addSubtype", "setPower", "setToughness"];
+
+/// The effects that the [`ENTRY_CHANGES`] of `set` stand for.
+fn entry_changes(
+    set: &BTreeMap<String, Field>,
+) -> Vec<(
+    fineprint_dsl::ability::Layer,
+    crate::layers::LayerModification,
+)> {
+    use crate::layers::LayerModification as M;
+    use fineprint_dsl::ability::Layer;
+    let word = |key: &str| match set.get(key) {
+        Some(Field::Name(word)) => std::collections::BTreeSet::from([word.clone()]),
+        _ => std::collections::BTreeSet::new(),
+    };
+    let size = |key: &str| match set.get(key) {
+        Some(Field::Int(n)) => Some(*n),
+        _ => None,
+    };
+    let mut out = vec![];
+    let (card_types, subtypes) = (word("addCardType"), word("addSubtype"));
+    if !(card_types.is_empty() && subtypes.is_empty()) {
+        out.push((
+            Layer::L4,
+            M::AddTypes {
+                supertypes: std::collections::BTreeSet::new(),
+                card_types,
+                subtypes,
+            },
+        ));
+    }
+    if let (Some(power), Some(toughness)) = (size("setPower"), size("setToughness")) {
+        out.push((
+            Layer::L7b,
+            M::SetPt {
+                power: Some(power),
+                toughness: Some(toughness),
+            },
+        ));
+    }
+    out
+}
+
+/// Whether the [`ENTRY_CHANGES`] of `set` can't be carried out as written.
+fn unsound_entry_changes(set: &BTreeMap<String, Field>) -> bool {
+    set.contains_key("setPower") != set.contains_key("setToughness")
+        || ENTRY_CHANGES.iter().any(|key| {
+            set.get(*key).is_some_and(|v| {
+                let number = key.starts_with("set");
+                !matches!((number, v), (true, Field::Int(_)) | (false, Field::Name(_)))
+            })
+        })
+}
 
 /// The members of MODIFY_EVENT that name a tally as the power or toughness (CR 208.2b, 614.1c).
 const ENTRY_SIZES: [&str; 2] = ["basePower", "baseToughness"];
@@ -2529,6 +2600,30 @@ impl World {
         Ok(None)
     }
 
+    /// CR 111.2, 614.1. Tokens that are created under the control of another player instead.
+    fn tokens_taken(&self, batch: EventBatch) -> EventBatch {
+        let events = batch.events().iter().map(|event| {
+            let GameEvent::CreateToken {
+                owner,
+                card,
+                controller,
+            } = event.event()
+            else {
+                return event.clone();
+            };
+            let Some(taker) = self.token_taker(controller.unwrap_or(*owner)) else {
+                return event.clone();
+            };
+            let taken = GameEvent::CreateToken {
+                owner: taker,
+                card: *card,
+                controller: Some(taker),
+            };
+            EventInstance::new(taken).with_applied(event.applied_effects().clone())
+        });
+        EventBatch::new(events.collect())
+    }
+
     // CR 111.2, 614.5, 614.12. Unconditional multiplicative changes
     // commute. Determine the entire cohort on the pre-event board before
     // issuing identities. No token can multiply its simultaneous siblings.
@@ -2546,6 +2641,7 @@ impl World {
         {
             return Ok(batch);
         }
+        let batch = self.tokens_taken(batch);
         let rules=self.rules_for(EventKind::TokenCreated).into_iter().filter(|rule|{
             self.rule_condition_holds(rule) && (
                 (rule.token_template() && valid_extra_tokens(&rule.ability))
@@ -3935,6 +4031,22 @@ impl World {
         };
         let own: Vec<_> = rules.iter().filter(|r| !lost(r)).cloned().collect();
         (own.len() != rules.len()).then_some(own)
+    /// Whether a card that has moved since `mark` has the keyword ability `keyword` where it is now.
+    fn moved_keyword_since(&self, mark: u64, keyword: &str) -> bool {
+        let has = |entry: &crate::events::ExecutedEvent| {
+            matches!(&entry.outcome, crate::events::Outcome::ZoneChange(m) if m.old != m.new
+            && crate::interp::InterpEnv::object(self, m.new).is_some_and(|card| {
+                card.characteristics.abilities.iter().any(|a| {
+                    matches!(a, AbilityAST::Keyword(k) if k.keyword == keyword)
+                })
+            }))
+        };
+        for batch in self.events.log().batches_since(mark) {
+            if batch.events.iter().any(has) {
+                return true;
+            }
+        }
+        false
     }
 
     /// How many objects changed zones, and how many counters were removed, since `mark`.
@@ -4335,6 +4447,15 @@ impl World {
                                     || r.of_effect()
                                     || self.zones.object(r.source).is_some()
                             });
+                            for next in &rule.ability.replace_with[at + 1..] {
+                                if let ReplacementOp::ModifyEvent { set } = next
+                                    && let Some(Field::Name(name)) = set.get("counterMultiplier")
+                                    && let Some(id) = name.strip_prefix(MOVED_KEYWORD)
+                                {
+                                    let n = i64::from(self.moved_keyword_since(mark, id));
+                                    chosen.insert(name, n);
+                                }
+                            }
                             let done = self.tallied_since(mark, controller);
                             chosen.extend(tallies.iter().zip(done));
                         }
@@ -4365,6 +4486,7 @@ impl World {
                             copy_counters,
                             gains_this_turn,
                             this_turn,
+                            except_if,
                         } => {
                             // CR 614.12, 616.1c, 707.5. The controller
                             // chooses before the move. Never include other
@@ -4413,6 +4535,16 @@ impl World {
                                 crate::layers::copiable_values(world.game.effects(), &env, source)
                                     .map_err(|e| failure(e.to_string()))?;
                             let mut except = except.clone().unwrap_or_default();
+                            if let Some((when, more)) = except_if.as_deref()
+                                && crate::interp::InterpEnv::object(self, object).is_some_and(
+                                    |own| {
+                                        crate::interp::eval_predicate_object(self, &ctx, when, &own)
+                                            .unwrap_or(false)
+                                    },
+                                )
+                            {
+                                except.extend(more.clone());
+                            }
                             // CR 707.9c. It keeps the size that it has itself.
                             let mut own = Vec::new();
                             except.retain(|key, value| {
@@ -4662,6 +4794,7 @@ impl World {
                             if matches!(set.get("prepared"), Some(Field::Bool(true))) {
                                 plan.prepared = true;
                             }
+                            plan.becomes.extend(entry_changes(set));
                             if let Some(Field::Name(name)) = set.get("grantKeyword") {
                                 plan.grants.push(name.clone());
                             }
