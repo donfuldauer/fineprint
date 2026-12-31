@@ -220,7 +220,11 @@ fn prop3_phase_out_indirect_once_never_direct_req_dsl_010_cr_702_26g_cr_702_26h(
         let r = srun(
             h,
             &cx(P1, &selected),
-            &Instruction::PhaseOut { objects: x() },
+            &Instruction::PhaseOut {
+                objects: x(),
+                until_source_leaves: false,
+                tap_on_phase_in: false,
+            },
         )
         .ok();
         assert!(r.batches().is_empty(), "seed {seed}: no event");

@@ -373,7 +373,7 @@ fn req_dsl_005_kind_selects_variant() {
 /// REQ-DSL-006: EventKind is closed with exactly the 70 names, in order.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
-    const NAMES: [&str; 74] = [
+    const NAMES: [&str; 78] = [
         "ZONE_CHANGE",
         "ENTERS",
         "DIES",
@@ -448,8 +448,12 @@ fn req_dsl_006_event_kind_closed_set() {
         "CONNIVED",
         "VOTED",
         "CLASHED",
+        "EVIDENCE_COLLECTED",
+        "FORAGED",
+        "TRAINED",
+        "FOUGHT",
     ];
-    assert_eq!(EventKind::ALL.len(), 74);
+    assert_eq!(EventKind::ALL.len(), 78);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);
@@ -568,7 +572,7 @@ fn req_dsl_006_007_009_small_closed_sets() {
     check_wire_enum(EventBatch::ALL, EventBatch::as_str, EventBatch::from_wire);
     assert_eq!(BatchBy::ALL.len(), 2);
     check_wire_enum(BatchBy::ALL, BatchBy::as_str, BatchBy::from_wire);
-    assert_eq!(ActivationTiming::ALL.len(), 13);
+    assert_eq!(ActivationTiming::ALL.len(), 18);
     assert_eq!(
         ActivationTiming::ALL
             .iter()
@@ -587,7 +591,12 @@ fn req_dsl_006_007_009_small_closed_sets() {
             "DECLARE_ATTACKERS",
             "DECLARE_BLOCKERS",
             "END_OF_COMBAT",
-            "YOUR_DRAW"
+            "YOUR_DRAW",
+            "BEFORE_ATTACKERS",
+            "OPPONENT_BEFORE_ATTACKERS",
+            "OPPONENT_BEFORE_COMBAT",
+            "BEFORE_BLOCKERS",
+            "BEFORE_END_OF_COMBAT"
         ]
     );
     check_wire_enum(
@@ -607,12 +616,13 @@ fn req_dsl_006_007_009_small_closed_sets() {
 // Costs (F)
 
 /// One valid document per cost node, in `CostAST::NAMES` order.
-const COST_DOCS: [&str; 28] = [
+const COST_DOCS: [&str; 29] = [
     r#"{"cost":"PAY_MANA","mana":"{1}{G}"}"#,
     r#"{"cost":"PAY_LIFE","amount":{"LITERAL":2}}"#,
     r#"{"cost":"TAP_SOURCE"}"#,
     r#"{"cost":"UNTAP_SOURCE"}"#,
     r#"{"cost":"TAP_OBJECTS","selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},"count":{"LITERAL":2}}"#,
+    r#"{"cost":"UNTAP_OBJECTS","selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},"count":{"LITERAL":1}}"#,
     r#"{"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}}"#,
     r#"{"cost":"DISCARD","selector":{"zones":["HAND"]},"count":"X","random":true}"#,
     r#"{"cost":"EXILE_FROM_ZONE","zone":"GRAVEYARD","selector":{"zones":["GRAVEYARD"]},"minTotalMV":{"LITERAL":4}}"#,
@@ -638,7 +648,7 @@ const COST_DOCS: [&str; 28] = [
     r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"zones":["EXILE"],"pred":"OWNED_BY","player":{"ref":"EACH_OPPONENT"}}}"#,
 ];
 
-/// REQ-DSL-007: one node for each of the 28 cost names; `name()` matches `cost`.
+/// REQ-DSL-007: one node for each of the 29 cost names; `name()` matches `cost`.
 #[test]
 fn req_dsl_007_every_cost_node() {
     for bad in [
@@ -665,7 +675,7 @@ fn req_dsl_007_every_cost_node() {
         );
         assert!(serde_json::from_str::<CostAST>(&text).is_err());
     }
-    assert_eq!(CostAST::NAMES.len(), 28);
+    assert_eq!(CostAST::NAMES.len(), 29);
     reject::<CostAST>(r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"ref":"SELF"}}"#);
     reject::<CostAST>(r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"zones":["GRAVEYARD"]}}"#);
     reject::<CostAST>(r#"{"cost":"DETACH","object":{"ref":"EQUIPPED"}}"#);
@@ -1866,6 +1876,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        only_as_chosen: None,
         group: None,
         total: None,
         previous: None,
@@ -1899,6 +1910,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         effect: Vec::new(),
     };
     s.modes = Some(ModeSetAST {
+        different_targets: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1910,6 +1922,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        different_targets: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1921,6 +1934,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        different_targets: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1932,6 +1946,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        different_targets: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -2546,7 +2561,7 @@ fn req_dsl_007_pay_one_of_requires_one_finite_choice() {
     let mut repeated = choices(5);
     repeated["options"][4] = payment(1);
     assert!(serde_json::from_value::<CostAST>(repeated).is_err());
-    let group = COST_DOCS[22];
+    let group = COST_DOCS[23];
     let mana = r#"{"cost":"PAY_MANA","mana":"{3}"}"#;
     for list in [
         String::new(),
@@ -2574,7 +2589,7 @@ fn req_dsl_007_pay_one_of_requires_one_finite_choice() {
 /// reference to a specific object can replace the printed quality.
 #[test]
 fn req_dsl_007_behold_requires_both_domains_and_a_quality() {
-    let valid: serde_json::Value = serde_json::from_str(COST_DOCS[23]).unwrap();
+    let valid: serde_json::Value = serde_json::from_str(COST_DOCS[24]).unwrap();
     for invalid in [
         serde_json::json!({"ref":"SELF"}),
         serde_json::json!({"zones":["HAND","BATTLEFIELD"]}),

@@ -621,6 +621,7 @@ fn delayed_at(
     effect: Vec<Instruction>,
 ) -> Instruction {
     Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: Trigger::PhaseStep {
             step,
@@ -986,6 +987,7 @@ fn expand_encore(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     // "For each opponent, create a token that's a copy of this card that attacks that opponent
     // this turn if able."
     let tokens = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(reference(ReferenceAST::EachOpponent)),
         bind: Some(opponent.to_owned()),
         body: vec![Instruction::CreateCopyToken {
@@ -1111,6 +1113,7 @@ fn expand_reconfigure(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        only_as_chosen: None,
         group: None,
         total: None,
         previous: None,
@@ -1250,6 +1253,7 @@ fn expand_craft(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects: self_ref(),
         to_zone: Zone::Battlefield,
         position: None,
@@ -1342,6 +1346,7 @@ const DEMONSTRATE: KeywordMacro = KeywordMacro {
 fn expand_demonstrate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     const OPPONENT: &str = "$demonstrate";
     let copy = |copier| Instruction::CopySpellOrAbility {
+        grants: None,
         for_each_target: None,
         objects: self_ref(),
         new_targets: Some(true),
@@ -1508,6 +1513,7 @@ fn expand_backup(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        only_as_chosen: None,
         group: None,
         total: None,
         previous: None,

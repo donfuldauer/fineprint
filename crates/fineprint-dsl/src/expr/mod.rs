@@ -369,6 +369,37 @@ wire_enum! {
 }
 
 wire_enum! {
+    /// A kind of ability that `HAS_ABILITY` asks for (REQ-DSL-003).
+    AbilityKindWanted {
+        /// A mana ability, those of the basic land types included (CR 605.1a, 605.1b).
+        Mana => "MANA",
+        /// An activated ability that isn't a mana ability, also one that a keyword stands for.
+        NonmanaActivated => "NONMANA_ACTIVATED",
+        /// An exhaust ability.
+        Exhaust => "EXHAUST",
+    }
+}
+
+/// Refuses the predicate `COULD_BE_TARGET_OF` in `v`. What a target, a keyword or a rule is about
+/// is read to find the legal targets, so there the predicate would ask about itself.
+pub(crate) fn check_no_target_test(v: &Value, what: &str) -> JResult<()> {
+    fn found(v: &Value) -> bool {
+        match v {
+            Value::Object(map) => {
+                map.get("pred").is_some_and(|p| p == "COULD_BE_TARGET_OF")
+                    || map.values().any(found)
+            }
+            Value::Array(items) => items.iter().any(found),
+            _ => false,
+        }
+    }
+    if found(v) {
+        return Err(format!("COULD_BE_TARGET_OF can't stand in {what}"));
+    }
+    Ok(())
+}
+
+wire_enum! {
     /// The candidate's relationship to an executed damage event (REQ-DSL-003).
     DamageRole {
         /// The candidate dealt damage.
@@ -509,6 +540,19 @@ pub enum PredicateAST {
     IsColorless,
     /// `HAS_ADVENTURE`: the card has an Adventure, whatever it is now (CR 715.2a).
     HasAdventure,
+    /// `IS_DOUBLE_FACED`: the card or token has a face on each side, a meld card not.
+    IsDoubleFaced,
+    /// `HAS_ABILITY` with `kind`: the object has an ability of that kind.
+    HasAbility {
+        /// The kind.
+        kind: AbilityKindWanted,
+    },
+    /// `COULD_BE_TARGET_OF` with a reference written flat: the spell or ability that the reference
+    /// names could have this object as the target of each of its slots, and doesn't target it.
+    CouldBeTargetOf {
+        /// The spell or ability on the stack.
+        reference: ReferenceAST,
+    },
     /// `IS_MULTICOLORED`.
     IsMulticolored,
     /// `FACE_UP`.
@@ -736,6 +780,9 @@ pub enum PredicateAST {
         attr: SharedAttr,
         /// The comparison objects (JSON `withAny`).
         with_any: Box<ObjectSelectorAST>,
+        /// The subject has instead one of the creature types that the most of the comparison
+        /// objects have (JSON `mostCommon`, only with `CREATURE_TYPE`).
+        most_common: bool,
     },
     /// `CONTROLS` with `selector` and optionally `player`.
     Controls {
@@ -1400,6 +1447,9 @@ impl PredicateAST {
             PredicateAST::IsToken => "IS_TOKEN",
             PredicateAST::IsColorless => "IS_COLORLESS",
             PredicateAST::HasAdventure => "HAS_ADVENTURE",
+            PredicateAST::IsDoubleFaced => "IS_DOUBLE_FACED",
+            PredicateAST::HasAbility { .. } => "HAS_ABILITY",
+            PredicateAST::CouldBeTargetOf { .. } => "COULD_BE_TARGET_OF",
             PredicateAST::IsMulticolored => "IS_MULTICOLORED",
             PredicateAST::FaceUp => "FACE_UP",
             PredicateAST::FaceDown => "FACE_DOWN",
@@ -1482,6 +1532,15 @@ impl PredicateAST {
             "IS_TOKEN" => PredicateAST::IsToken,
             "IS_COLORLESS" => PredicateAST::IsColorless,
             "HAS_ADVENTURE" => PredicateAST::HasAdventure,
+            "IS_DOUBLE_FACED" => PredicateAST::IsDoubleFaced,
+            "HAS_ABILITY" => PredicateAST::HasAbility {
+                kind: AbilityKindWanted::from_json(o.req("kind")?)?,
+            },
+            "COULD_BE_TARGET_OF" => {
+                let reference = ReferenceAST::take_from(o)?;
+                ReferenceAST::object_name(reference.name())?;
+                PredicateAST::CouldBeTargetOf { reference }
+            }
             "NO_ABILITIES" => PredicateAST::NoAbilities,
             "IS_MULTICOLORED" => PredicateAST::IsMulticolored,
             "FACE_UP" => PredicateAST::FaceUp,
@@ -1619,10 +1678,21 @@ impl PredicateAST {
             "HAS_ATTACHED" => PredicateAST::HasAttached {
                 selector: Box::new(ObjectSelectorAST::from_json(o.req("selector")?)?),
             },
-            "SHARES" if o.has("withAny") => PredicateAST::SharesAny {
-                attr: SharedAttr::from_json(o.req("attr")?)?,
-                with_any: Box::new(ObjectSelectorAST::from_json(o.req("withAny")?)?),
-            },
+            "SHARES" if o.has("withAny") => {
+                let attr = SharedAttr::from_json(o.req("attr")?)?;
+                let most_common = match o.opt("mostCommon")? {
+                    None => false,
+                    Some(Value::Bool(true)) if attr == SharedAttr::CreatureType => true,
+                    Some(_) => {
+                        return Err("mostCommon can only be true, with CREATURE_TYPE".into());
+                    }
+                };
+                PredicateAST::SharesAny {
+                    attr,
+                    with_any: Box::new(ObjectSelectorAST::from_json(o.req("withAny")?)?),
+                    most_common,
+                }
+            }
             "SHARES" => PredicateAST::Shares {
                 attr: SharedAttr::from_json(o.req("attr")?)?,
                 with: ReferenceAST::from_json(o.req("with")?)?,
@@ -1720,6 +1790,7 @@ impl Members for PredicateAST {
             | PredicateAST::HasSubtype { value }
             | PredicateAST::HasSupertype { value }
             | PredicateAST::HasColor { value } => m.serialize_entry("value", value),
+            PredicateAST::HasAbility { kind } => m.serialize_entry("kind", kind),
             PredicateAST::HasKeyword { keyword } => {
                 ser_check(check_free_str(keyword, "keyword"))?;
                 m.serialize_entry("keyword", keyword)
@@ -1764,6 +1835,7 @@ impl Members for PredicateAST {
             PredicateAST::AttackedLastTurn { defender } => m.serialize_entry("defender", defender),
             PredicateAST::Blocks { reference }
             | PredicateAST::BlockedBy { reference }
+            | PredicateAST::CouldBeTargetOf { reference }
             | PredicateAST::CrewedThisTurn { reference } => {
                 ser_check(ReferenceAST::object_name(reference.name()))?;
                 reference.members(m)
@@ -1814,9 +1886,17 @@ impl Members for PredicateAST {
                 m.serialize_entry("attr", attr)?;
                 m.serialize_entry("with", with)
             }
-            PredicateAST::SharesAny { attr, with_any } => {
+            PredicateAST::SharesAny {
+                attr,
+                with_any,
+                most_common,
+            } => {
                 m.serialize_entry("attr", attr)?;
-                m.serialize_entry("withAny", with_any)
+                m.serialize_entry("withAny", with_any)?;
+                if *most_common {
+                    m.serialize_entry("mostCommon", most_common)?;
+                }
+                Ok(())
             }
             PredicateAST::Controls { selector, player } => {
                 m.serialize_entry("selector", selector)?;

@@ -521,3 +521,24 @@ fn req_ing_006_pregame_permissions_are_not_play_effects() {
         assert!(b.definitions[ID].leader_eligibility.is_none());
     }
 }
+
+/// REQ-ING-010. CR 208.2b, 614.12a. The permanent's own entry can define a printed star.
+#[test]
+fn req_ing_010_entry_defines_a_printed_star() {
+    let ability = |affected: Value| {
+        serde_json::from_value::<fineprint_dsl::ability::AbilityAST>(json!({
+            "kind":"REPLACEMENT","abilityId":"test.size",
+            "match":{"event":"ENTERS","affected":affected},
+            "replaceWith":[{"op":"INSTEAD","instructions":[{"op":"DESTROY",
+                "objects":{"zones":["BATTLEFIELD"],"pred":"IS_LAND"}}]},
+                {"op":"MODIFY_EVENT","set":{"basePower":"entry.moved"}}]}))
+        .unwrap()
+    };
+    let own = [ability(json!({"ref":"SELF"}))];
+    assert!(parse::entry_sizes(&own, "basePower"));
+    assert!(!parse::entry_sizes(&own, "baseToughness"));
+    let others = [ability(
+        json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}),
+    )];
+    assert!(!parse::entry_sizes(&others, "basePower"));
+}

@@ -173,6 +173,14 @@ wire_enum! {
         Voted => "VOTED",
         /// CR 701.30. A player clashed: one occurrence for each of the two (filter `won`).
         Clashed => "CLASHED",
+        /// CR 701.59. A player collected evidence, as a cost or by an instruction.
+        EvidenceCollected => "EVIDENCE_COLLECTED",
+        /// CR 701.61. A player foraged, as a cost or by an instruction.
+        Foraged => "FORAGED",
+        /// CR 702.149. A training ability resolved and put a counter on the subject.
+        Trained => "TRAINED",
+        /// CR 701.14a. The subject fought: one occurrence for each fighter.
+        Fought => "FOUGHT",
     }
 }
 
@@ -471,6 +479,13 @@ impl EventMatcher {
     fn check(&self) -> JResult<()> {
         if let Some(f) = &self.filters {
             check_filters(f, "filters", true)?;
+            // CR 701.44a. What kind of card the exploring permanent's controller revealed.
+            if self.kind == EventKind::Explore
+                && let Some(card) = f.get("card")
+                && !matches!(card, FilterValue::Name(n) if n == "LAND" || n == "NONLAND")
+            {
+                return Err("`card` of EXPLORE is LAND or NONLAND".to_owned());
+            }
         }
         if let Some(b) = &self.bind {
             check_bind(b)?;

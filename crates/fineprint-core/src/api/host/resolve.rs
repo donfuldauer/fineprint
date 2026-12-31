@@ -201,6 +201,11 @@ impl Script {
                             }
                         }
                     }
+                    if set.different_targets == Some(true) && i != &indices[0] {
+                        for slot in &mut slots {
+                            slot.previous = Some(fineprint_dsl::ability::PreviousTarget::Different);
+                        }
+                    }
                     self.slots.extend(slots);
                     self.effect.extend(effect);
                 }
@@ -286,6 +291,18 @@ pub(super) enum Announce {
     NoTargets,
     /// The modes that can be chosen (CR 700.2a), if there are any.
     Legal(Vec<u32>),
+}
+
+/// CR 608.2b. `slot` as the targets are checked on resolution: without the condition that only
+/// their choice has to meet.
+fn checked_slot(slot: &TargetSlotAST) -> std::borrow::Cow<'_, TargetSlotAST> {
+    if slot.only_as_chosen.is_none() {
+        return std::borrow::Cow::Borrowed(slot);
+    }
+    std::borrow::Cow::Owned(TargetSlotAST {
+        only_as_chosen: None,
+        ..slot.clone()
+    })
 }
 
 impl World {
@@ -499,6 +516,7 @@ impl World {
                 x_bound: None,
                 single_graveyard: None,
                 per_opponent: None,
+                only_as_chosen: None,
                 group: None,
                 total: None,
                 previous: None,
@@ -539,6 +557,7 @@ impl World {
                 x_bound: None,
                 single_graveyard: None,
                 per_opponent: None,
+                only_as_chosen: None,
                 group: None,
                 total: None,
                 previous: None,
@@ -708,6 +727,8 @@ impl World {
                     }
                 }
                 G::EqualManaValue | G::DifferentManaValues => add(o.mana_value.to_string()),
+                // CR 201.2b. An object without a name is alike with the others that have none.
+                G::DifferentNames => add(c.names.iter().cloned().collect::<Vec<_>>().join("\n")),
                 G::DifferentControllers | G::SameController => {
                     if let Some(p) = self.live_controller(id) {
                         add(p.get().to_string())
@@ -774,7 +795,11 @@ impl World {
         if let Some(group) = slot.group {
             return self.characteristic_groups(group, targets);
         }
-        if let Some(link @ (PreviousTarget::OwnedBy | PreviousTarget::ControlledBy)) = slot.previous
+        if let Some(
+            link @ (PreviousTarget::OwnedBy
+            | PreviousTarget::ControlledBy
+            | PreviousTarget::SameController),
+        ) = slot.previous
         {
             let mut groups = std::collections::BTreeMap::new();
             for &target in targets {
@@ -797,6 +822,19 @@ impl World {
                         bucket.push(target);
                     }
                 }
+            }
+            if link == PreviousTarget::SameController {
+                // CR 601.2c. A permanent stands for its controller.
+                let mut out = Vec::new();
+                for id in self.permanents.ids() {
+                    let of = self.live_controller(id).and_then(|p| groups.get(&p));
+                    if let Some(group) = of {
+                        let first = std::iter::once(ChoiceTarget::Object(id));
+                        out.push(first.chain(group[1..].iter().copied()).collect());
+                    }
+                }
+                out.extend(groups.into_values());
+                return out;
             }
             return groups.into_values().collect();
         }
@@ -890,6 +928,19 @@ impl World {
         ctx: &EvalContext,
         slot: &TargetSlotAST,
     ) -> Vec<ChoiceTarget> {
+        // CR 115.1. A condition for the choice alone narrows the selector for as long as the slot
+        // has it; the check on resolution takes it away first ([`checked_slot`]).
+        let mut narrowed = None;
+        if let (Some(also), ObjectSelectorAST::Filter(f)) = (&slot.only_as_chosen, &slot.selector) {
+            let mut filter = f.clone();
+            let both = filter.predicate.take().into_iter().map(|p| *p);
+            let both = both.chain([also.clone()]).collect();
+            filter.predicate = Some(Box::new(PredicateAST::And(both)));
+            let mut slot = slot.clone();
+            slot.selector = ObjectSelectorAST::Filter(filter);
+            narrowed = Some(slot);
+        }
+        let slot = narrowed.as_ref().unwrap_or(slot);
         let mut named = None;
         if let Some(player) = slot.settled_chooser() {
             let player = Referent::Player(PlayerId::new(player));
@@ -1211,9 +1262,10 @@ impl World {
                         return [false, false];
                     };
                     let legal = self.script_candidates(ctx, slot, effect, spell);
+                    let (min, max) = self.slot_bounds(ctx, slot);
                     let follower = crate::choice::TargetSlot {
-                        min: u64::from(slot.min),
-                        max: u64::from(slot.max),
+                        min: u64::from(min),
+                        max: u64::from(max),
                         previous: slot.previous,
                         groups: self.target_partitions(slot, &legal),
                         distinct_groups: false,
@@ -1253,9 +1305,9 @@ impl World {
                                         .legal
                                         .iter()
                                         .filter(|&&t| follower.follows(Some(&[a]), &[t]))
-                                        .take(slot.min as usize)
+                                        .take(min as usize)
                                         .count()
-                                        >= slot.min as usize
+                                        >= min as usize
                             })
                     {
                         // CR 601.2b–c. A conditional follower only
@@ -2444,6 +2496,28 @@ fn resolution_ordinal(entry: &StackEntry) -> Option<(ObjectId, String)> {
 }
 
 impl World {
+    fn plus_counters(&self, id: ObjectId) -> i64 {
+        let counters = self.events.markers().counters(id);
+        counters.get("+1/+1").copied().unwrap_or(0)
+    }
+
+    /// The source of the resolving training ability `e`, with the +1/+1 counters on it.
+    fn training_source(&self, e: &StackEntry, index: usize) -> Option<(ObjectId, i64)> {
+        let EntryKind::Triggered(t) = &e.kind else {
+            return None;
+        };
+        if index != 0 || !matches!(e.instructions.as_slice(), [Instruction::PutCounters { .. }]) {
+            return None;
+        }
+        let source = e.source?;
+        let ability = t
+            .snapshot
+            .as_deref()
+            .cloned()
+            .or_else(|| self.triggered(source, &t.ability_id))?;
+        crate::keywords::is_training(&ability).then(|| (source, self.plus_counters(source)))
+    }
+
     /// Instruction `index` of the resolving object, special forms of it first.
     fn carry_out_step(
         &mut self,
@@ -2910,7 +2984,7 @@ impl ResolveState for World {
                                 .and_then(|m| m.get(&object))
                                 .is_some_and(|player| self.seat_of_target(object) == Some(*player))))
                     && self
-                        .script_candidates(&ctx, s, &e.instructions, spell)
+                        .script_candidates(&ctx, &checked_slot(s), &e.instructions, spell)
                         .contains(&t.target)
             })
         })
@@ -2943,7 +3017,20 @@ impl ResolveState for World {
         let name = e.instructions[index].name();
         let source = e.source.or(Some(e.id));
         self.leaving_out(choices, Some(name), source, |w, choices| {
-            w.carry_out_step(choices, e, index, check)
+            let trained = w.training_source(e, index);
+            let outer = w.play.hooks.resolving.replace(e.id);
+            let done = w.carry_out_step(choices, e, index, check);
+            w.play.hooks.resolving = outer;
+            done?;
+            match trained {
+                // CR 702.149. Only if at least one counter was put on it.
+                Some((id, n)) if w.plus_counters(id) > n => crate::effects::EffectHost::note_deeds(
+                    w,
+                    fineprint_dsl::ability::EventKind::Trained,
+                    &[(e.controller, Some(id))],
+                ),
+                _ => Ok(()),
+            }
         })
     }
     fn remove_ability(&mut self, id: ObjectId) {
@@ -3093,6 +3180,9 @@ impl ResolveState for World {
         if self.zones.object(new).is_some_and(|o| o.face_down) {
             self.pop_entry(id);
             return Ok(true);
+        }
+        if self.permanents.attached_to(new).is_some() {
+            self.as_becomes(choices, new, fineprint_dsl::ability::EventKind::Attached)?;
         }
         use crate::objects::SplitHalf;
         if self.room_half(new, SplitHalf::Left).is_some() {

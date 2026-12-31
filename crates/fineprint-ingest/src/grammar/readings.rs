@@ -9,7 +9,7 @@
 
 use super::Grammar;
 use crate::import::normalize::NormalizedCardRecord;
-use crate::tokenize::{AbilityKind, TokenizedAbility, tokenize_record};
+use crate::tokenize::{AbilityKind, TokenizedAbility, TokenizedFace, tokenize_record};
 use fineprint_base::hash::sha256;
 use fineprint_dsl::canonical::parse_checked;
 use fineprint_dsl::card::AbilityAST;
@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const VERSION: u64 = 1;
 const MAX_LINES: usize = 100_000;
+const MAX_COVERED: u64 = 30;
 
 #[derive(Clone, Debug)]
 enum Reading {
@@ -32,10 +33,15 @@ type Key = (String, usize, usize, String);
 
 /// Readings by the line they stand for.
 #[derive(Clone, Debug, Default)]
-pub struct Readings(BTreeMap<Key, Reading>);
+pub struct Readings {
+    lines: BTreeMap<Key, Reading>,
+    /// How many of the lines after it a reading also stands for.
+    covers: BTreeMap<Key, usize>,
+}
 
-/// `{sourceId, face, ability, textHash}` with either `words` or `abilities`.
-fn entry(mut fields: Map<String, Value>) -> Option<(Key, Reading)> {
+/// `{sourceId, face, ability, textHash}` with either `words` or `abilities`. With `covers`, the
+/// number of following lines that belong to the line, the hash is that of all of them.
+fn entry(mut fields: Map<String, Value>) -> Option<(Key, Reading, usize)> {
     let mut text = |key: &str| match fields.remove(key) {
         Some(Value::String(s)) if !s.trim().is_empty() => Some(s),
         _ => None,
@@ -43,12 +49,16 @@ fn entry(mut fields: Map<String, Value>) -> Option<(Key, Reading)> {
     let (id, hash) = (text("sourceId")?, text("textHash")?);
     let mut index = |key: &str| usize::try_from(fields.remove(key)?.as_u64()?).ok();
     let key = (id, index("face")?, index("ability")?, hash);
+    let covers = match fields.remove("covers") {
+        None => 0,
+        Some(n) => usize::try_from(n.as_u64().filter(|n| (1..=MAX_COVERED).contains(n))?).ok()?,
+    };
     let reading = match (fields.remove("words"), fields.remove("abilities")) {
         (Some(Value::String(words)), None) if !words.trim().is_empty() => Reading::Words(words),
         (None, Some(Value::Array(nodes))) if !nodes.is_empty() => Reading::Abilities(nodes),
         _ => return None,
     };
-    fields.is_empty().then_some((key, reading))
+    fields.is_empty().then_some((key, reading, covers))
 }
 
 impl Readings {
@@ -71,24 +81,34 @@ impl Readings {
         if lines.len() > MAX_LINES {
             return Err("too many readings".into());
         }
-        let mut out = BTreeMap::new();
+        let mut out = Self::default();
         for (n, line) in lines.into_iter().enumerate() {
             let entry = match line {
                 Value::Object(fields) => entry(fields),
                 _ => None,
             };
-            let (key, reading) = entry.ok_or_else(|| format!("invalid reading {n}"))?;
-            if out.insert(key, reading).is_some() {
+            let (key, reading, covers) = entry.ok_or_else(|| format!("invalid reading {n}"))?;
+            if covers > 0 {
+                out.covers.insert(key.clone(), covers);
+            }
+            if out.lines.insert(key, reading).is_some() {
                 return Err(format!("reading {n} is for a line that has one"));
             }
         }
-        Ok(Self(out))
+        Ok(out)
+    }
+
+    /// The reading of a line with this key. The entry can number the line without regard to the
+    /// `joined` lines before it that are options of a line above them.
+    fn of(&self, (card, face, at, hash): &Key, joined: usize) -> Option<&Reading> {
+        (*at..=at.saturating_add(joined))
+            .find_map(|at| self.lines.get(&(card.clone(), *face, at, hash.clone())))
     }
 
     /// The number of lines.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.lines.len()
     }
 
     /// The lines whose ability nodes aren't in the definition language, with the reason. Their
@@ -96,7 +116,7 @@ impl Readings {
     #[must_use]
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
-        for ((card, face, ability, _), reading) in &self.0 {
+        for ((card, face, ability, _), reading) in &self.lines {
             let Reading::Abilities(nodes) = reading else {
                 continue;
             };
@@ -117,7 +137,7 @@ impl Readings {
     /// Whether there are no readings.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.lines.is_empty()
     }
 }
 
@@ -178,9 +198,52 @@ impl Grammar<'_> {
 
     /// Leaves out the readings of `card`, and says whether there were any.
     pub(crate) fn drop_readings(&mut self, card: &str) -> bool {
-        let before = self.readings.0.len();
-        self.readings.0.retain(|(id, ..), _| id != card);
-        self.readings.0.len() < before
+        let before = self.readings.lines.len();
+        self.readings.lines.retain(|(id, ..), _| id != card);
+        self.readings.covers.retain(|(id, ..), _| id != card);
+        self.readings.lines.len() < before
+    }
+
+    /// Joins the lines that a reading with `covers` stands for, as options of the first one.
+    pub(super) fn join_covered(
+        &self,
+        record: &NormalizedCardRecord,
+        f: usize,
+        face: &mut TokenizedFace,
+    ) {
+        if self.readings.covers.is_empty() {
+            return;
+        }
+        let first = (record.card_def_id.clone(), f, 0, String::new());
+        let entries = self
+            .readings
+            .covers
+            .range(first..)
+            .take_while(|((c, g, ..), _)| *c == record.card_def_id && *g == f)
+            .collect::<Vec<_>>();
+        // From the last line to the first, so that the indices stay those of the printed lines.
+        for ((_, _, a, hash), covers) in entries.into_iter().rev() {
+            let Some(lines) = face.abilities.get(*a..=a.saturating_add(*covers)) else {
+                continue;
+            };
+            let text: Vec<_> = lines.iter().map(|l| l.original.as_str()).collect();
+            let text = text.join("\n");
+            if sha256(text.as_bytes()).to_hex() != *hash
+                || lines.iter().any(|l| {
+                    l.section != lines[0].section || matches!(l.kind, AbilityKind::Modal { .. })
+                })
+            {
+                continue;
+            }
+            let modes: Vec<_> = face
+                .abilities
+                .drain(a + 1..=a + covers)
+                .map(|l| l.body)
+                .collect();
+            let line = &mut face.abilities[*a];
+            line.original = text;
+            line.kind = AbilityKind::Modal { modes };
+        }
     }
 
     /// The written reading of an unread line, checked against the types of the format.
@@ -188,16 +251,21 @@ impl Grammar<'_> {
         &self,
         record: &NormalizedCardRecord,
         (f, a): (usize, usize),
-        line: &TokenizedAbility,
+        lines: &[TokenizedAbility],
         mode_costs: &mut BTreeMap<String, fineprint_dsl::ability::CostAST>,
     ) -> Option<Vec<AbilityAST>> {
         if self.readings.is_empty() {
             return None;
         }
+        let line = lines.get(a)?;
+        let joined = lines[..a]
+            .iter()
+            .map(|l| l.original.matches('\n').count())
+            .sum();
         let hash = sha256(line.original.as_bytes()).to_hex();
         let key = (record.card_def_id.clone(), f, a, hash);
         let id = format!("f{f}a{a}");
-        let mut nodes = match self.readings.0.get(&key)? {
+        let mut nodes = match self.readings.of(&key, joined)? {
             Reading::Abilities(nodes) => {
                 let mut nodes = nodes.clone();
                 nodes.iter_mut().for_each(|n| name_ids(n, &id));

@@ -404,6 +404,9 @@ fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
     if set.is_some_and(|m| m.random.is_some()) {
         return Err("random modes require a triggered ability".into());
     }
+    if set.is_some_and(|m| m.different_targets.is_some()) {
+        return Err("differentTargets requires a triggered ability".into());
+    }
     Ok(())
 }
 
@@ -573,6 +576,14 @@ impl TriggeredAbilityAST {
         if out.modes.is_some() && slots.any(|slot| slot.random.is_some()) {
             return Err("random targets need a triggered ability without modes".into());
         }
+        if out.targets.is_some()
+            && out
+                .modes
+                .as_ref()
+                .is_some_and(|m| m.different_targets.is_some())
+        {
+            return Err("differentTargets leaves no targets outside the modes".into());
+        }
         Ok(out)
     }
 }
@@ -726,6 +737,9 @@ impl FromJson for AbilityAST {
     fn from_json(v: &Value) -> JResult<Self> {
         let mut o = Obj::new(v, "ability")?;
         let kind = str_of(o.req("kind")?, "ability kind")?;
+        if matches!(kind, "KEYWORD" | "STATIC") {
+            crate::expr::check_no_target_test(v, "a static or keyword ability")?;
+        }
         let base = AbilityBase::take_from(&mut o)?;
         let out = take_kind(&mut o, kind, base)?;
         o.finish()?;

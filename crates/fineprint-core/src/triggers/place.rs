@@ -410,6 +410,7 @@ fn legal_for<E: PlacementEnv + ?Sized>(
 /// One slot to fill: the AST slot and its legal targets.
 struct SlotChoice<'a> {
     ast: &'a TargetSlotAST,
+    previous: Option<fineprint_dsl::ability::PreviousTarget>,
     constraint: Option<crate::choice::TargetConstraint>,
     legal: Vec<ChoiceTarget>,
     groups: Vec<Vec<ChoiceTarget>>,
@@ -426,7 +427,7 @@ impl SlotChoice<'_> {
         TargetSlot {
             distinct_groups: self.ast.distinct_groups(),
             constraint: self.constraint.clone(),
-            previous: self.ast.previous,
+            previous: self.previous,
             groups: self.groups.clone(),
             min: if self.ast.per_opponent == Some(true) && self.ast.min > 0 {
                 to_u64(self.groups.len()).max(1)
@@ -556,12 +557,14 @@ fn ask_modes(
     trigger: &PendingTrigger,
     set: &ModeSetAST,
     legal: &[usize],
+    most: usize,
 ) -> Result<Vec<usize>, Interrupt> {
     let labels: Vec<String> = legal
         .iter()
         .filter_map(|&i| set.modes.get(i).map(|m| m.id.clone()))
         .collect();
-    ask_indices(ctx, trigger, legal, labels, set.min, set.max, "CR 603.3c")
+    let max = set.max.min(u32::try_from(most).unwrap_or(u32::MAX));
+    ask_indices(ctx, trigger, legal, labels, set.min, max, "CR 603.3c")
 }
 
 /// The binding of a random number for a choice of modes at random. It is drawn before placement,
@@ -936,6 +939,46 @@ fn remove(placement: &mut TriggerPlacement, trigger: PendingTrigger) -> Result<(
     Ok(())
 }
 
+/// CR 700.2, 115.3. The relation of the target of `mode` to those of the modes chosen before it, if
+/// each of them needs another target.
+fn apart(
+    set: Option<&ModeSetAST>,
+    mode: Option<usize>,
+    chosen: &[usize],
+) -> Option<fineprint_dsl::ability::PreviousTarget> {
+    let differ = set.is_some_and(|set| set.different_targets == Some(true));
+    (differ && mode.is_some() && mode != chosen.first().copied())
+        .then_some(fineprint_dsl::ability::PreviousTarget::Different)
+}
+
+/// How many of the `legal` modes can be chosen together: each needs a target of its own if the set
+/// says so.
+fn most_modes<E: PlacementEnv + ?Sized>(
+    env: &E,
+    trigger: &PendingTrigger,
+    set: &ModeSetAST,
+    legal: &[usize],
+    stacked: &[StackedTrigger],
+) -> usize {
+    if set.different_targets != Some(true) || legal.len() > 12 {
+        return legal.len();
+    }
+    (1u32..1 << legal.len())
+        .filter_map(|bits| {
+            let some: Vec<usize> = (0..legal.len())
+                .filter(|i| bits & (1 << i) != 0)
+                .map(|i| legal[i])
+                .collect();
+            let slots: Vec<TargetSlot> = slot_choices(env, trigger, &some, stacked)
+                .iter()
+                .map(SlotChoice::request_slot)
+                .collect();
+            TargetSlot::minimum_answer(&slots).map(|_| some.len())
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// The ability-level slots, then the slots of each of these modes, with their legal targets.
 fn slot_choices<'a, E: PlacementEnv + ?Sized>(
     env: &E,
@@ -954,6 +997,9 @@ fn slot_choices<'a, E: PlacementEnv + ?Sized>(
             let legal = legal_for(env, trigger, mode, j, stacked);
             SlotChoice {
                 ast,
+                previous: ast
+                    .previous
+                    .or_else(|| apart(trigger.modes.as_ref(), mode, modes)),
                 constraint: env.target_constraint(trigger, ast, &legal),
                 groups: env.target_groups(ast, &legal),
                 legal,
@@ -1043,6 +1089,7 @@ fn put_one<E: PlacementEnv + ?Sized>(
                     let legal = legal_for(env, &trigger, Some(i), j, &placement.stacked);
                     SlotChoice {
                         ast,
+                        previous: ast.previous,
                         constraint: env.target_constraint(&trigger, ast, &legal),
                         groups: env.target_groups(ast, &legal),
                         legal,
@@ -1055,7 +1102,8 @@ fn put_one<E: PlacementEnv + ?Sized>(
                 legal_modes.push(i);
             }
         }
-        if legal_modes.is_empty() || legal_modes.len() < to_usize(set.min) {
+        let most = most_modes(env, &trigger, set, &legal_modes, &placement.stacked);
+        if most == 0 || most < to_usize(set.min) {
             if costed {
                 let why = "too few modes without a cost can be chosen";
                 return Err(crate::choice::DefinitionError::new(why).into());
@@ -1066,7 +1114,7 @@ fn put_one<E: PlacementEnv + ?Sized>(
             (Some(true), Some(EventField::Value(FilterValue::Int(roll)))) => {
                 roll_modes(*roll, legal_modes, to_usize(set.min))
             }
-            _ => ask_modes(ctx, &trigger, set, &legal_modes)?,
+            _ => ask_modes(ctx, &trigger, set, &legal_modes, most)?,
         };
         trigger.bindings.remove(MODE_ROLL);
         if chosen_modes.is_empty() {

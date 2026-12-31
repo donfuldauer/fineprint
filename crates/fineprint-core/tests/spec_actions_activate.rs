@@ -112,7 +112,29 @@ fn timing_ok(t: Option<ActivationTiming>, s: &Sit) -> Result<(), TimingRequireme
         }
         Some(ActivationTiming::DeclareBlockers) if s.step == Some(Step::DeclareBlockers) => Ok(()),
         Some(ActivationTiming::EndOfCombat) if s.step == Some(Step::EndOfCombat) => Ok(()),
-        Some(timing) => Err(TimingRequirement::ActivationWindow(timing)),
+        Some(timing) => {
+            let early = matches!(s.phase, Phase::Beginning | Phase::PrecombatMain);
+            let in_step = |steps: &[Step]| s.step.is_some_and(|step| steps.contains(&step));
+            let open = match timing {
+                ActivationTiming::BeforeAttackers => early || in_step(&[Step::BeginningOfCombat]),
+                ActivationTiming::OpponentBeforeAttackers => {
+                    !s.own && (early || in_step(&[Step::BeginningOfCombat]))
+                }
+                ActivationTiming::OpponentBeforeCombat => !s.own && early,
+                ActivationTiming::BeforeBlockers => {
+                    early || in_step(&[Step::BeginningOfCombat, Step::DeclareAttackers])
+                }
+                ActivationTiming::BeforeEndOfCombat => {
+                    early || s.combat && !in_step(&[Step::EndOfCombat])
+                }
+                _ => false,
+            };
+            if open {
+                Ok(())
+            } else {
+                Err(TimingRequirement::ActivationWindow(timing))
+            }
+        }
     }
 }
 

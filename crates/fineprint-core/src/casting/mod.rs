@@ -115,6 +115,8 @@ pub(crate) use announce::{PROBE_BUDGET, legal_candidates, targeting_allows};
 mod copies;
 mod cost;
 mod pay;
+mod repeated;
+pub(crate) use repeated::repeated_cost;
 
 #[cfg(test)]
 mod activate_tests;
@@ -138,12 +140,12 @@ pub(crate) use assign::{
     Budget, Mana, Outlook, Usable, outlook, payable, reads, reads_status, take_turn, usable,
 };
 pub use assign::{ItemsAhead, PickRule};
-pub(crate) use copies::change_targets_with_requirement;
 pub use copies::{
     ChangeMode, ChangeOutcome, ChangeRequest, CopyForEachOutcome, CopyForEachRequest, CopyOutcome,
     CopyRefusal, CopyRequest, CopyState, NewTargets, StackObjectKind, StackObjectView,
     change_targets, copy_for_each, copy_spell_or_ability,
 };
+pub(crate) use copies::{change_targets_with_requirement, could_be_every_target};
 pub use cost::{
     CostBasis, CostError, LockedCost, ManaComponent, ManaPart, ReductionStep, SymbolChoice,
     determine_total_cost,

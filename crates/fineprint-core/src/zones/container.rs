@@ -369,6 +369,20 @@ impl Zones {
         );
     }
 
+    /// Turns the face-down exiled card `id` face up, as the same object. Whether it was one.
+    pub(crate) fn turn_exiled_up(&mut self, id: ObjectId) -> bool {
+        if let Some(record) = Arc::make_mut(&mut self.objects).get_mut(&id)
+            && record.zone == ZoneId::Exile
+            && record.face_down
+        {
+            record.face_down = false;
+            self.layer_change
+                .mark(crate::layers::Invalidation::ZoneChange);
+            return true;
+        }
+        false
+    }
+
     // CR 905.4a. An agenda reveal is not a zone change.
     pub(crate) fn reveal_command(&mut self, id: ObjectId) {
         if let Some(record) = Arc::make_mut(&mut self.objects).get_mut(&id)
@@ -723,6 +737,35 @@ impl Zones {
                 if let Some(&(next, _)) = order.next() {
                     *id = next;
                 }
+            }
+        }
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
+    }
+
+    /// CR 701.24a. The face-down cards of `pile` in exile change places: the card at each place of
+    /// `order` lies at the same place of `pile` afterwards, so that no id tells which card it is.
+    pub(crate) fn rearrange_pile(&mut self, pile: &[ObjectId], order: &[ObjectId]) {
+        let cards: Vec<_> = order.iter().filter_map(|id| self.object(*id)).collect();
+        if cards.len() != pile.len()
+            || cards
+                .iter()
+                .any(|r| r.zone != ZoneId::Exile || !r.face_down)
+        {
+            return;
+        }
+        let cards: Vec<_> = cards
+            .into_iter()
+            .map(|r| (r.card, r.owner, r.controller))
+            .collect();
+        let objects = Arc::make_mut(&mut self.objects);
+        let by_card = Arc::make_mut(&mut self.cards);
+        for (&id, (card, owner, controller)) in pile.iter().zip(cards) {
+            if let Some(record) = objects.get_mut(&id) {
+                record.card = card;
+                record.owner = owner;
+                record.controller = controller;
+                by_card.insert(card, id);
             }
         }
         self.layer_change

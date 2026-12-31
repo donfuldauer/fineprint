@@ -137,12 +137,48 @@ impl Serialize for ChoiceCandidates {
     }
 }
 
+/// Whether a card face with these card types and supertypes passes `filter`, a restriction of
+/// [`ChoiceSpec::card_name_type`].
+#[must_use]
+pub fn face_fits(
+    filter: &crate::expr::PredicateAST,
+    card_types: &[String],
+    supertypes: &[String],
+) -> bool {
+    use crate::expr::{PredicateAST, WordRef};
+    let fits = |p: &PredicateAST| face_fits(p, card_types, supertypes);
+    match filter {
+        PredicateAST::And(ps) => ps.iter().all(fits),
+        PredicateAST::Or(ps) => ps.iter().any(fits),
+        PredicateAST::Not(p) => !fits(p),
+        PredicateAST::HasCardType {
+            value: WordRef::Name(name),
+        } => card_types.contains(name),
+        PredicateAST::HasSupertype {
+            value: WordRef::Name(name),
+        } => supertypes.contains(name),
+        _ => false,
+    }
+}
+
 impl ChoiceSpec {
-    /// A type restriction on a public card name (CR 201.4). The flag
-    /// specifies whether the face must have that type.
+    /// The restriction on a public card name (CR 201.4): tests of the card types and supertypes
+    /// of the face with the name, which [`face_fits`] answers.
     #[must_use]
-    pub fn card_name_type(&self) -> Option<(&str, bool)> {
+    pub fn card_name_type(&self) -> Option<&crate::expr::PredicateAST> {
         use crate::expr::{ObjectSelectorAST, PredicateAST, SelectorFilter, WordRef};
+        fn of_types(p: &PredicateAST) -> bool {
+            match p {
+                PredicateAST::And(ps) | PredicateAST::Or(ps) => {
+                    !ps.is_empty() && ps.iter().all(of_types)
+                }
+                PredicateAST::Not(p) => of_types(p),
+                PredicateAST::HasCardType { value } | PredicateAST::HasSupertype { value } => {
+                    matches!(value, WordRef::Name(_))
+                }
+                _ => false,
+            }
+        }
         if self.kind != ChoiceKind::CardName {
             return None;
         }
@@ -155,17 +191,7 @@ impl ChoiceSpec {
         else {
             return None;
         };
-        let (p, required) = match p.as_ref() {
-            PredicateAST::Not(inner) => (inner.as_ref(), false),
-            other => (other, true),
-        };
-        let PredicateAST::HasCardType {
-            value: WordRef::Name(kind),
-        } = p
-        else {
-            return None;
-        };
-        Some((kind.as_str(), required))
+        of_types(p).then_some(p)
     }
 
     /// A spec with only `chooser` and `kind` (REQ-DSL-011); every optional member absent.

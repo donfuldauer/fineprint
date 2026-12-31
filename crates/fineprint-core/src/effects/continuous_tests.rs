@@ -1390,6 +1390,7 @@ fn delayed_trigger_captures_objects_now() {
         }),
     );
     let ins = Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: test_trigger(),
         effect: vec![gain(1)],
@@ -1435,6 +1436,7 @@ fn delayed_trigger_without_captures_and_gone_objects() {
         &h,
         &c,
         &Instruction::CreateDelayedTrigger {
+            terms: None,
             targets: None,
             trigger: test_trigger(),
             effect: vec![gain(1)],
@@ -1453,6 +1455,7 @@ fn delayed_trigger_without_captures_and_gone_objects() {
         &h,
         &c,
         &Instruction::CreateDelayedTrigger {
+            terms: None,
             targets: None,
             trigger: test_trigger(),
             effect: vec![gain(1)],
@@ -1507,6 +1510,7 @@ fn delayed_trigger_captures_players_now() {
         &h,
         &c,
         &Instruction::CreateDelayedTrigger {
+            terms: None,
             targets: None,
             trigger: test_trigger(),
             effect: vec![gain(1)],
@@ -1535,6 +1539,7 @@ fn delayed_trigger_needs_a_source() {
         &h,
         &sctx(1, None, &[]),
         &Instruction::CreateDelayedTrigger {
+            terms: None,
             targets: None,
             trigger: test_trigger(),
             effect: vec![gain(1)],

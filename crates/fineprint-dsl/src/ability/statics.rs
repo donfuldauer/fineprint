@@ -14,7 +14,7 @@ use serde::ser::{SerializeMap, Serializer};
 use serde_json::Value;
 
 use super::common::{
-    check_params, check_upper_name, object_of, opt_bool, put_opt, rest_params, write_params,
+    check_params, check_upper_name, object_of, opt_bool, put_opt, rest_params, vec_of, write_params,
 };
 use super::cost::{CostAST, costs_from};
 use crate::expr::json::{
@@ -548,7 +548,12 @@ impl RuleModification {
 
     /// Checks the parameter model.
     fn check(&self) -> JResult<()> {
-        if let Some(cost) = &self.cost {
+        // CR 202.3. The mana value of the card can be the whole cost.
+        let from_value = self.kind == RuleKind::AltCostGrant
+            && self.params.get("costFromManaValue") == Some(&Value::Bool(true));
+        if let Some(cost) = &self.cost
+            && !(from_value && cost.is_empty())
+        {
             CostAST::ordinary(cost, "RULE cost")?;
         }
         if let Some(cost) = &self.fallback_cost {
@@ -612,6 +617,7 @@ impl StaticEffect {
 
 impl FromJson for StaticEffect {
     fn from_json(v: &Value) -> JResult<Self> {
+        crate::expr::check_no_target_test(v, "a static effect")?;
         let map = object_of(v, "static effect")?;
         let ty = map
             .get("type")
@@ -649,7 +655,8 @@ impl FromJson for StaticEffect {
                     Some(Value::Null) => {
                         return Err("RULE member \"cost\" must be omitted rather than null".into());
                     }
-                    Some(c) => Some(costs_from(c, "RULE cost")?),
+                    // `check` refuses an empty list where the rule needs a cost.
+                    Some(c) => Some(vec_of(c, "RULE cost", false)?),
                 };
                 let fallback_cost = map
                     .get("fallbackCost")

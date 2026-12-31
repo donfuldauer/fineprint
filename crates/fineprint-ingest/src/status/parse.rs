@@ -255,7 +255,12 @@ pub(super) fn candidate(
         let has_base_stats = defines_stats(&abilities);
         let mut number = |field: &Option<String>, label: &str| {
             field.as_ref().and_then(|v| {
-                if has_base_stats && matches!(label, "power" | "toughness") && v.contains('*') {
+                let defined = match label {
+                    "power" => has_base_stats || entry_sizes(&abilities, "basePower"),
+                    "toughness" => has_base_stats || entry_sizes(&abilities, "baseToughness"),
+                    _ => false,
+                };
+                if defined && v.contains('*') {
                     return None;
                 }
                 v.parse::<i64>()
@@ -416,6 +421,23 @@ fn prototype_face(main: &CardFaceDSL) -> Option<CardFaceDSL> {
 
 fn defines_stats(abilities: &[fineprint_dsl::card::AbilityAST]) -> bool {
     crate::grammar::defined_stats(abilities) == (1, 1) || abilities.iter().any(enters_with_stats)
+}
+
+/// CR 208.2b, 614.12a. Whether the permanent's own entry sets `member` from what was done then.
+pub(super) fn entry_sizes(abilities: &[fineprint_dsl::card::AbilityAST], member: &str) -> bool {
+    use fineprint_dsl::ability::{AbilityAST, EventKind, EventSubject, ReplacementOp};
+    use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST};
+    abilities.iter().any(|a| {
+        matches!(a, AbilityAST::Replacement(a)
+        if a.base.condition.is_none()
+            && a.optional != Some(true)
+            && a.matcher.event == EventKind::Enters
+            && a.matcher.affected
+                == EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+            && a.replace_with.iter().any(|op| {
+                matches!(op, ReplacementOp::ModifyEvent { set } if set.contains_key(member))
+            }))
+    })
 }
 
 /// CR 614.12. Whether the permanent enters as one of several forms, each with a power and a toughness.

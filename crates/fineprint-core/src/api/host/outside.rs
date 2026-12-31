@@ -210,6 +210,7 @@ impl World {
         pool: OutsidePool,
         request: MoveRequest,
     ) -> Result<ObjectId, Interrupt> {
+        self.add_later(card);
         let id = self
             .zones
             .enter_from_outside(&mut self.ids, player, card, pool, request)
@@ -644,6 +645,7 @@ impl World {
                 exile_on_graveyard: false,
                 until_next_grant: false,
                 enters_tapped: false,
+                only_if: None,
                 source: ctx.source,
                 granted_by: ctx.controller,
             },
@@ -704,6 +706,7 @@ impl World {
                 exile_on_graveyard: false,
                 until_next_grant: false,
                 enters_tapped: false,
+                only_if: None,
                 source: None,
                 granted_by: player,
             },

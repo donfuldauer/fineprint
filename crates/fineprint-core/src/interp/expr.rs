@@ -7,9 +7,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_dsl::card::AbilityAST;
 use fineprint_dsl::expr::{
-    Cmp, DistinctAttr, HistoryQuery as HistoryAST, MathOp, ObjectAttr, ObjectSelectorAST,
-    PlayerAttr, PlayerSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, WordRef, Zone,
+    AbilityKindWanted, Cmp, DistinctAttr, HistoryQuery as HistoryAST, MathOp, ObjectAttr,
+    ObjectSelectorAST, PlayerAttr, PlayerSelectorAST, PredicateAST, ReferenceAST,
+    ValueExpressionAST, WordRef, Zone,
 };
 
 use super::resolve::{resolve_players, resolve_reference, select_objects, view_of};
@@ -193,6 +195,26 @@ fn attached_state(
 // CR 105.2, 201.2, 205.2, 205.3. An empty set shares nothing,
 // even with another empty set. Only subtypes of the requested class
 // participate, regardless of the combination of card types.
+/// The creature types that the most of the objects have (CR 205.3m), several with a tie.
+pub(crate) fn most_common_types(
+    env: &dyn InterpEnv,
+    ids: &[ObjectId],
+) -> std::collections::BTreeSet<String> {
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    if let Ok(vocab) = fineprint_dsl::vocab::RulesVocabulary::bundled() {
+        for view in ids.iter().filter_map(|&id| env.object(id)) {
+            for name in &view.characteristics.subtypes {
+                if vocab.is_subtype_of("Creature", name) {
+                    *counts.entry(name.clone()).or_default() += 1;
+                }
+            }
+        }
+    }
+    let most = counts.values().max().copied();
+    counts.retain(|_, n| Some(*n) == most);
+    counts.into_keys().collect()
+}
+
 fn shares(a: &ObjectView, b: &ObjectView, attr: fineprint_dsl::expr::SharedAttr) -> bool {
     use fineprint_dsl::expr::SharedAttr as A;
     let x = &a.characteristics;
@@ -572,6 +594,38 @@ fn block_pair(
 /// The mark of a view that lists only some abilities of an object that has any.
 pub(crate) const HAS_ABILITIES: &str = "HAS_ABILITIES";
 
+/// The mark on an object, shown without the bodies of its abilities, that has one of `kind`.
+pub(crate) fn ability_mark(kind: AbilityKindWanted) -> &'static str {
+    match kind {
+        AbilityKindWanted::Mana => "HAS_MANA_ABILITY",
+        AbilityKindWanted::NonmanaActivated => "HAS_NONMANA_ACTIVATED_ABILITY",
+        AbilityKindWanted::Exhaust => "HAS_EXHAUST_ABILITY",
+    }
+}
+
+/// CR 602.1, 605.1. Whether `a` is an ability of `kind`, or a keyword that stands for one.
+pub(crate) fn is_of_kind(a: &AbilityAST, kind: AbilityKindWanted) -> bool {
+    match a {
+        AbilityAST::Keyword(k) if kind == AbilityKindWanted::Exhaust => k.keyword == "EXHAUST",
+        AbilityAST::Keyword(k) => crate::keywords::ALL_KEYWORDS.expand(k).is_ok_and(|e| {
+            e.abilities
+                .iter()
+                .any(|a| !matches!(a, AbilityAST::Keyword(_)) && is_of_kind(a, kind))
+        }),
+        _ => {
+            let activated = matches!(a, AbilityAST::Activated(_));
+            let mana = a.base().is_mana_ability == Some(true);
+            match kind {
+                AbilityKindWanted::Mana => mana,
+                AbilityKindWanted::NonmanaActivated => activated && !mana,
+                AbilityKindWanted::Exhaust => {
+                    activated && a.base().ability_word.as_deref() == Some("Exhaust")
+                }
+            }
+        }
+    }
+}
+
 /// CR 208.1, 208.3. `value`, the other side of a test of power or toughness, for the tested object
 /// itself: a number of `AFFECTED` is that object's own. `None` if it has no such number.
 fn of_candidate<'a>(
@@ -650,6 +704,23 @@ fn eval_pred(
             s.characteristics.abilities.is_empty() && !s.designations.contains(HAS_ABILITIES)
         }),
         PredicateAST::IsColorless => obj(&|s| s.characteristics.colors.bits() == 0),
+        PredicateAST::IsDoubleFaced => obj(&|s| !s.face_down && env.is_double_faced(s.id)),
+        PredicateAST::HasAbility { kind } => obj(&|s| {
+            s.designations.contains(ability_mark(*kind))
+                || s.characteristics
+                    .abilities
+                    .iter()
+                    .any(|a| is_of_kind(a, *kind))
+        }),
+        // CR 115.10. The spell or ability is one of the stack, so nothing else names a target.
+        PredicateAST::CouldBeTargetOf { reference } => {
+            let Subject::Object(candidate) = subject else {
+                return Ok(false);
+            };
+            information_sources(env, ctx, reference)?.into_iter().any(
+                |r| matches!(r, Referent::Object(spell) if env.could_target(spell, candidate.id)),
+            )
+        }
         PredicateAST::HasAdventure => obj(&|s| !s.face_down && env.has_adventure(s.id)),
         PredicateAST::IsMulticolored => obj(&|s| s.characteristics.colors.bits().count_ones() >= 2),
         // The environment supplies the status flags. FaceUp is simply "not face down": it is true
@@ -905,10 +976,19 @@ fn eval_pred(
             }
         }
         // CR 201.2. The subject itself is no object to share with.
-        PredicateAST::SharesAny { attr, with_any } => {
+        PredicateAST::SharesAny {
+            attr,
+            with_any,
+            most_common,
+        } => {
             let Subject::Object(candidate) = subject else {
                 return Ok(false);
             };
+            if *most_common {
+                let ids = select_objects(env, ctx, with_any)?.items;
+                let types = most_common_types(env, &ids);
+                return Ok(!types.is_disjoint(&candidate.characteristics.subtypes));
+            }
             select_objects(env, ctx, with_any)?
                 .items
                 .into_iter()
@@ -1028,7 +1108,11 @@ pub fn eval_value(
             .ok_or(InterpError::MissingX),
         ValueExpressionAST::Count(sel) => match last_known_count(env, ctx, sel)? {
             Some(n) => Ok(n),
-            None => Ok(len_i64(select_objects(env, ctx, sel)?.items.len())),
+            None => {
+                let mut found = select_objects(env, ctx, sel)?.items;
+                found.extend(departed_crew(env, ctx, sel, &found)?);
+                Ok(len_i64(found.len()))
+            }
         },
         ValueExpressionAST::Attr { reference, attr } => {
             let items = information_sources(env, ctx, reference)?;
@@ -1141,8 +1225,18 @@ pub fn eval_value(
             // The same lookup policy as ATTR: a SOURCE_LKI selector reads the captured view of
             // the source (CR 608.2h, CR 113.7a, CR 608.2b).
             let source_lki = matches!(&**selector, ObjectSelectorAST::Ref(ReferenceAST::SourceLki));
-            let views: Vec<ObjectView> = select_objects(env, ctx, selector)?
-                .items
+            // CR 608.2h: as in AGGREGATE, a reference also gives the objects that have gone.
+            let ids: Vec<ObjectId> = match &**selector {
+                ObjectSelectorAST::Ref(reference) => information_sources(env, ctx, reference)?
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        Referent::Object(id) => Some(id),
+                        Referent::Player(_) => None,
+                    })
+                    .collect(),
+                ObjectSelectorAST::Filter(_) => select_objects(env, ctx, selector)?.items,
+            };
+            let views: Vec<ObjectView> = ids
                 .into_iter()
                 .filter_map(|id| reference_view(env, ctx, source_lki, id))
                 .collect();
@@ -1445,6 +1539,8 @@ pub fn eval_value(
                 key.as_str(),
                 "game.dayNight"
                     | "controller.startedGame"
+                    | "controller.boons"
+                    | "controller.spellsCastNotFromStartingDeck"
                     | "controller.turnsTaken"
                     | "controller.startingLife"
                     | "controller.permanentLeft"
@@ -1455,6 +1551,10 @@ pub fn eval_value(
                     | "turn.controllerUpkeep"
                     | "turn.controllerDraw"
                     | "turn.controllerEnd"
+                    | "turn.firstUpkeep"
+                    | "turn.firstEnd"
+                    | "controller.ringTempts"
+                    | "controller.venuesVisitedThisTurn"
                     | "turn.controllerCombat"
                     | "turn.attackers"
                     | "controller.declaredAttackers"
@@ -1493,7 +1593,7 @@ pub fn eval_value(
                     | "game.maxCreatures"
                     | "opponent.maxCreatures"
                     | "opponent.maxArtifacts"
-            ) =>
+            ) || key.starts_with("controller.attackedWith.") =>
         {
             env.condition_fact(ctx.controller, key)
                 .ok_or_else(|| InterpError::UnboundVariable(key.clone()))
@@ -1652,6 +1752,16 @@ pub fn eval_value(
             })))
         }
         // CR 702.101a: "the total life lost this way".
+        // The number that a delayed trigger captured as it was created.
+        ValueExpressionAST::Memory(key)
+            if key.starts_with(crate::triggers::RESOLUTION_NUMBER)
+                && matches!(ctx.chosen.get(key), Some(super::ChosenValue::Number(_))) =>
+        {
+            match ctx.chosen.get(key) {
+                Some(super::ChosenValue::Number(n)) => Ok(*n),
+                _ => Err(InterpError::UnboundVariable(key.clone())),
+            }
+        }
         ValueExpressionAST::Memory(key) if key == "resolution.lifeLostThisWay" => {
             Ok(env.life_lost_this_way())
         }
@@ -1724,6 +1834,10 @@ fn reference_view(
 /// Marks the context of an instruction that is being carried out. The DSL allows no `.` in a
 /// variable name, so card data cannot bind the names that hold one (R12).
 pub(crate) const CARRYING_OUT: &str = "$effect.running";
+
+/// The binding of the card in the graveyard that the source of an ability became, an Aura whose
+/// enchanted permanent left the battlefield (CR 400.7f).
+pub(crate) const AURA_CARD: &str = "$source.auraCard";
 
 /// The binding `[old, followed]` of an ability whose source moved: the source as the ability had
 /// it, and the object that it was when the resolution began or that the effect follows now.
@@ -1838,6 +1952,43 @@ const LAST_KNOWN: &str = "LAST_KNOWN";
 /// count of `{"op":"AND","conditions":[SAME_AS reference, HAS_DESIGNATION LAST_KNOWN, ...]}` tests
 /// the other conditions on the view that `ATTR` reads through the same reference. `None` for every
 /// other selector.
+/// CR 608.2h, 702.122. "Creatures that crewed it this turn" counts also those that have left the
+/// battlefield, as they last were. Only for a filter that asks for them and names no zone.
+fn departed_crew(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    selector: &ObjectSelectorAST,
+    found: &[ObjectId],
+) -> Result<Vec<ObjectId>, InterpError> {
+    let ObjectSelectorAST::Filter(filter) = selector else {
+        return Ok(Vec::new());
+    };
+    let crewed = |p: &PredicateAST| matches!(p, PredicateAST::CrewedThisTurn { .. });
+    let (Some(predicate), None, None) = (&filter.predicate, &filter.zones, &filter.count) else {
+        return Ok(Vec::new());
+    };
+    let asks = match predicate.as_ref() {
+        PredicateAST::And(all) => all.iter().any(crewed),
+        one => crewed(one),
+    };
+    let Some(record) = env.chronicle().filter(|_| asks) else {
+        return Ok(Vec::new());
+    };
+    let crew: std::collections::BTreeSet<_> = record.crewed.iter().map(|(_, id)| *id).collect();
+    let mut departed = Vec::new();
+    for id in crew {
+        if found.contains(&id) || env.object(id).is_some() {
+            continue;
+        }
+        if let Some(view) = env.lki(id)
+            && eval_predicate_object(env, ctx, predicate, &view)?
+        {
+            departed.push(id);
+        }
+    }
+    Ok(departed)
+}
+
 fn last_known_count(
     env: &dyn InterpEnv,
     ctx: &EvalContext,

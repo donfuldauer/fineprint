@@ -102,7 +102,8 @@ pub use tokens::{
     token_spec_from_vocabulary,
 };
 pub(crate) use tokens::{
-    check_modifiers, copy_exceptions, copy_originals, inline_template, value_exceptions,
+    check_modifiers, chosen_qualities, copy_exceptions, copy_originals, freeze_size,
+    inline_template, value_exceptions,
 };
 pub(crate) use zones::choose_evidence;
 pub use zones::execute_zone_instruction;
@@ -153,9 +154,11 @@ pub struct PlayPermission {
     pub until_next_grant: bool,
     /// CR 614.1c. A permanent played with this permission enters tapped.
     pub enters_tapped: bool,
+    /// CR 601.3. A condition about the player of the permission, tested whenever it is used.
+    pub only_if: Option<fineprint_dsl::expr::PredicateAST>,
 }
 
-crate::rename::rename_ids!(PlayPermission { object, source } keep { who, also_as, exile_on_graveyard, granted_by, limit, until_next_grant, enters_tapped });
+crate::rename::rename_ids!(PlayPermission { object, source } keep { who, also_as, exile_on_graveyard, granted_by, limit, until_next_grant, enters_tapped, only_if });
 
 /// A return an `EXILE_UNTIL` instruction scheduled (REQ-DSL-010; CR 610.3, CR 610.3c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,9 +206,25 @@ pub enum Prohibited {
 /// [`EffectHost::emit`] is the only way an instruction changes the game, apart from the
 /// bookkeeping calls below (knowledge, registry, permissions, scheduled returns).
 pub trait EffectHost: InterpEnv {
+    /// Observes a keyword action that has no event of its own: who did it, or whose creature did,
+    /// and that creature. All of `deeds` happened at once.
+    ///
+    /// # Errors
+    /// Trigger detection failures of a live match.
+    fn note_deeds(
+        &mut self,
+        _kind: fineprint_dsl::ability::EventKind,
+        _deeds: &[(PlayerId, Option<ObjectId>)],
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
     /// Notes how much life the running LOSE_LIFE instruction made players lose, for
     /// [`InterpEnv::life_lost_this_way`].
     fn record_life_lost(&mut self, _amount: i64) {}
+    /// CR 407.2. Puts a card of a library into the ante, if this game has one.
+    fn ante_card(&mut self, _card: ObjectId) -> Result<(), Interrupt> {
+        Err(unsupported("MOVE to ANTE"))
+    }
     /// How much of `amount` damage from `source` to the permanent `target` would be excess damage.
     /// `None` for a host that can't tell.
     fn excess_of(&self, _source: ObjectId, _target: ObjectId, _amount: i64) -> Option<i64> {

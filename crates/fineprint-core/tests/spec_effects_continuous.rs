@@ -1149,6 +1149,7 @@ fn dt1_captures_source_controller_one_shot_req_dsl_010_req_event_002_cr_603_7d_c
         ]
         .into();
         let i = Instruction::CreateDelayedTrigger {
+            terms: None,
             targets: None,
             trigger: end_trigger(),
             effect: effect.clone(),
@@ -1188,6 +1189,7 @@ fn dt2_no_captures_and_event_trigger_passed_through_req_dsl_010_req_event_002_cr
     let src = h.artifact(P1);
     let trig = Trigger::State(truth());
     let i = Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: trig.clone(),
         effect: vec![gain(2)],
@@ -1215,6 +1217,7 @@ fn dt2_no_captures_and_event_trigger_passed_through_req_dsl_010_req_event_002_cr
 fn dt3_needs_a_source_req_dsl_010_cr_603_7d() {
     let h = CHost::new();
     let i = Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: end_trigger(),
         effect: vec![gain(1)],
@@ -1239,6 +1242,7 @@ fn dt4_capture_keeps_old_id_after_zone_change_req_dsl_010_req_event_002_cr_603_7
     let o1 = h.creature(P1);
     let c = bind(sctx(P1, src), "x", ro(&[o1]));
     let i = Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: end_trigger(),
         effect: vec![gain(1)],

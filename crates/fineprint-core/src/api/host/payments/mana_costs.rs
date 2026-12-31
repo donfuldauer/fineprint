@@ -113,6 +113,7 @@ fn payable_item(cost: &CostAST, zone: Zone) -> bool {
             );
         }
         CostAST::TapObjects { selector, count }
+        | CostAST::UntapObjects { selector, count }
         | CostAST::Sacrifice { selector, count }
         | CostAST::ReturnManyToHand { selector, count } => {
             finds_in(selector, Battlefield) && countable(selector, count)
@@ -335,6 +336,7 @@ impl World {
                 CostAST::ReturnToHand { selector } if of_itself(selector) => picks += 1,
                 CostAST::Sacrifice { count, .. }
                 | CostAST::TapObjects { count, .. }
+                | CostAST::UntapObjects { count, .. }
                 | CostAST::ExileFromZone {
                     count: Some(count),
                     min_total_mv: None,

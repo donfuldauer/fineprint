@@ -9,9 +9,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
-use fineprint_dsl::ability::{CostAST, EventKind, RuleKind, StaticEffect};
+use fineprint_dsl::ability::{CostAST, EventKind, RuleKind, RuleModification, StaticEffect};
 use fineprint_dsl::card::AbilityAST;
-use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionAST, Zone};
+use fineprint_dsl::expr::{
+    ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ValueExpressionAST, Zone,
+};
 
 use super::{Board, Domain, World, failure};
 use crate::casting::{CostAction, CostHost, PayError};
@@ -52,6 +54,9 @@ pub(super) struct Combat {
     // a declare blockers step.
     pub(super) blockers_step_begun: bool,
     seen_blocked: BTreeSet<ObjectId>,
+    /// Which creatures blocked each attacker this combat, itself for an effect that made it
+    /// blocked. Kept only for a card that can make attackers unblocked.
+    blocked_by: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
     luminaries: BTreeSet<ObjectId>,
     /// Whether each attacked permanent was a luminary and a battle at the last check of its
     /// types ([`World::leave_combat_by_type`]). Never encoded or hashed: every decision follows a
@@ -72,7 +77,7 @@ pub(super) struct Combat {
     pub(super) paying: Option<(String, ObjectId)>,
 }
 
-crate::rename::rename_ids!(Combat { seen_blocked, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
+crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
 
 fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
     card.characteristics
@@ -99,6 +104,21 @@ fn facts(card: &Evaluated) -> KeywordFacts {
         }
     }
     facts
+}
+
+/// Whether the JSON text of a rule's member names the player whom the rule is applied to.
+pub(super) fn names_affected(raw: &serde_json::Value) -> bool {
+    match raw {
+        serde_json::Value::Object(map) => {
+            // In `ATTR` it is the object that the rule judges, not its player.
+            map.get("ref").is_some_and(|r| r == "AFFECTED")
+                || map
+                    .iter()
+                    .any(|(key, v)| key != "ATTR" && names_affected(v))
+        }
+        serde_json::Value::Array(all) => all.iter().any(names_affected),
+        _ => false,
+    }
 }
 
 impl PostLayerEnvironment for World {
@@ -147,6 +167,7 @@ impl World {
             "turn.attackers",
             "controller.declaredAttackers",
             "controller.attackedOpponents",
+            "controller.attackedWith.",
             "attackedLastTurn",
             "ATTACKED_LAST_TURN",
         ]
@@ -179,6 +200,23 @@ impl World {
     }
     pub(super) fn attack_fact(&self, player: PlayerId, key: &str) -> Option<i64> {
         let history = &self.play.attack_history;
+        // CR 508.1. Attackers with a creature type, as they are now or were last.
+        if let Some(name) = key.strip_prefix("controller.attackedWith.") {
+            use crate::interp::InterpEnv;
+            let found: BTreeSet<_> = history
+                .iter()
+                .filter(|(_, p, _)| *p == player)
+                .map(|(id, _, _)| *id)
+                .filter(|&id| {
+                    let view = self.object(id).or_else(|| self.lki(id));
+                    view.is_some_and(|v| {
+                        let types = &v.characteristics.subtypes;
+                        types.iter().any(|t| t.eq_ignore_ascii_case(name))
+                    })
+                })
+                .collect();
+            return i64::try_from(found.len()).ok();
+        }
         let count=match key{
             "turn.attackers"|"controller.declaredAttackers"=>history.iter().filter(|(_,p,_)|key=="turn.attackers" || *p==player).map(|(id,_,_)|id).collect::<BTreeSet<_>>().len(),
             "controller.attackedOpponents"=>history.iter().filter(|(_,p,_)|*p==player).filter_map(|(_,_,other)|*other).collect::<BTreeSet<_>>().len(),
@@ -231,7 +269,7 @@ impl World {
     /// The rules that `ability` of `id` states and that function in `zone` with their conditions
     /// met. A keyword stands for the abilities it expands to, each with its own zones and
     /// condition (CR 113.6b, 702.41a, 702.61a).
-    fn functioning_rules(
+    pub(super) fn functioning_rules(
         &self,
         ability: &AbilityAST,
         id: ObjectId,
@@ -337,6 +375,36 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// The predicate that describes the `players` of `rule`, instead of a reference or a group.
+    pub(super) fn described_players(rule: &RuleModification) -> Option<PredicateAST> {
+        let raw = rule.params.get("players")?;
+        if serde_json::from_value::<PlayerSelectorAST>(raw.clone()).is_ok() {
+            return None;
+        }
+        serde_json::from_value(raw.clone()).ok()
+    }
+
+    /// Puts in `raw` the present number for each `value` that names the affected player of `ctx`.
+    /// `false` if one can't be worked out.
+    fn fix_affected(&self, ctx: &EvalContext, raw: &mut serde_json::Value) -> bool {
+        match raw {
+            serde_json::Value::Object(map) => map.iter_mut().all(|(key, value)| {
+                if key != "value" || !names_affected(value) {
+                    return self.fix_affected(ctx, value);
+                }
+                let number = serde_json::from_value(value.clone())
+                    .ok()
+                    .and_then(|v| crate::interp::eval_value(self, ctx, &v).ok());
+                number.is_some_and(|n| {
+                    *value = serde_json::json!({ "LITERAL": n });
+                    true
+                })
+            }),
+            serde_json::Value::Array(all) => all.iter_mut().all(|v| self.fix_affected(ctx, v)),
+            _ => true,
+        }
     }
 
     /// The players a rule without `players` applies to: a permission is its controller's, any
@@ -546,6 +614,7 @@ impl World {
                 // CR 702.11, 702.16, 702.18: bind the protected object
                 // and expand the current player set into concrete caster ids.
                 let mut bound = Vec::new();
+                let mut described_for: Vec<(PlayerId, RuleModification)> = Vec::new();
                 for mut m in rules {
                     // CR 118.9a, 400.7. A single-use alternative is a
                     // payment route, independent of zone permissions.
@@ -840,10 +909,57 @@ impl World {
                             continue;
                         }
                     }
+                    if m.kind == RuleKind::Prohibition
+                        && m.params.get("objects").is_some_and(names_affected)
+                    {
+                        // A number about the player that the rule is applied to.
+                        let Some(selector) = m.params.get("players").and_then(|raw| {
+                            serde_json::from_value::<PlayerSelectorAST>(raw.clone()).ok()
+                        }) else {
+                            continue;
+                        };
+                        for &p in self.game.turn_order() {
+                            if self.matches_player(&selector, controller, Some(id), p) {
+                                let mut ctx = self.linked_context(controller, id);
+                                ctx.bindings.insert(
+                                    crate::interp::AFFECTED_PLAYER.into(),
+                                    vec![crate::interp::Referent::Player(p)],
+                                );
+                                let mut single = m.clone();
+                                let sound = single
+                                    .params
+                                    .get_mut("objects")
+                                    .is_some_and(|raw| self.fix_affected(&ctx, raw));
+                                if sound {
+                                    described_for.push((p, single));
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     bound.push(m);
                 }
-                for modification in bound {
-                    let players = if let Some(raw) = modification.params.get("players") {
+                let own = described_for.drain(..).map(|(p, m)| (Some(p), m));
+                let bound: Vec<_> = bound.into_iter().map(|m| (None, m)).chain(own).collect();
+                for (only, modification) in bound {
+                    // CR 611.3a. Players described by a predicate, tested again on every view.
+                    let described = (modification.kind == RuleKind::Prohibition)
+                        .then(|| Self::described_players(&modification))
+                        .flatten();
+                    let players = if let Some(test) = described {
+                        let ctx = self.linked_context(controller, id);
+                        let fits = |p: &PlayerId| {
+                            crate::interp::eval_predicate_player(self, &ctx, &test, *p) == Ok(true)
+                        };
+                        PlayerAffected::Fixed(
+                            self.game
+                                .turn_order()
+                                .iter()
+                                .copied()
+                                .filter(fits)
+                                .collect(),
+                        )
+                    } else if let Some(raw) = modification.params.get("players") {
                         let Ok(selector) = serde_json::from_value::<PlayerSelectorAST>(raw.clone())
                         else {
                             continue;
@@ -917,6 +1033,10 @@ impl World {
                         }
                     } else {
                         self.unnamed_rule_players(modification.kind, controller)
+                    };
+                    let players = match only {
+                        Some(p) => PlayerAffected::Fixed([p].into()),
+                        None => players,
                     };
                     let effect = RuleEffect {
                         source: Some(id),
@@ -1745,6 +1865,56 @@ impl World {
         }
     }
 
+    /// Whether `target` is the nearest opponent of the attacker's controller in the direction that
+    /// the source of `entry` keeps as `store`, or a luminary of that opponent. Without such a
+    /// choice nothing is restricted.
+    fn nearest_attack(
+        &self,
+        entry: &RuleEntry,
+        store: Option<&str>,
+        creature: ObjectId,
+        target: AttackTarget,
+    ) -> bool {
+        use crate::memory::ChoiceValue;
+        let Some(direction) = store.zip(entry.source).and_then(|(store, source)| {
+            let live = self.memories.get(source).and_then(|m| m.choice(store));
+            match live.or_else(|| self.lki.get(source)?.memory().choice(store))? {
+                ChoiceValue::Anchor(word) => Some(word.to_ascii_uppercase()),
+                _ => None,
+            }
+        }) else {
+            return true;
+        };
+        let Some(attacker) = self.combat_object(creature).and_then(|o| o.controller) else {
+            return true;
+        };
+        // The turn order goes to the left.
+        let mut seats = self.game.turn_order().to_vec();
+        match direction.as_str() {
+            "LEFT" => {}
+            "RIGHT" => seats.reverse(),
+            _ => return true,
+        }
+        let Some(own) = seats.iter().position(|&p| p == attacker) else {
+            return true;
+        };
+        let nearest = seats
+            .iter()
+            .cycle()
+            .skip(own + 1)
+            .take(seats.len())
+            .find(|&&p| {
+                !self.has_lost(p) && crate::interp::InterpEnv::opponents(self, attacker, p)
+            });
+        match target {
+            AttackTarget::Player(p) => nearest == Some(&p),
+            AttackTarget::Permanent(id) => self.combat_object(id).is_some_and(|o| {
+                o.characteristics.card_types.contains("Luminary")
+                    && o.controller.as_ref() == nearest
+            }),
+        }
+    }
+
     /// CR 506.4, 506.4c-e. Removes from combat what no longer has the card types its place in
     /// combat needs. Call it whenever continuous effects may have changed: a permanent that
     /// regains the type later does not return to combat.
@@ -2315,10 +2485,42 @@ impl World {
                 .set_blocked(attacker, true)
                 .map_err(|e| failure(e.to_string()))?;
             self.play.combat.seen_blocked.insert(attacker);
+            self.note_blocker(attacker, attacker);
             events.push(combat_event(EventKind::BecomesBlocked, attacker));
         }
         if !events.is_empty() {
             self.detect_events(&events)?;
+        }
+        Ok(())
+    }
+
+    /// Remembers that `blocker` blocked `attacker`, if a card of the match can ask.
+    fn note_blocker(&mut self, attacker: ObjectId, blocker: ObjectId) {
+        if self.uses_text(&["\"unblocks\""]) {
+            let blockers = &mut self.play.combat.blocked_by;
+            blockers.entry(attacker).or_default().insert(blocker);
+        }
+    }
+
+    /// The attackers that only `blocker`, which has just left combat, blocked this combat become
+    /// unblocked.
+    pub(super) fn unblock_from(&mut self, blocker: ObjectId) -> Result<(), Interrupt> {
+        let only = BTreeSet::from([blocker]);
+        let freed: Vec<_> = self
+            .play
+            .combat
+            .blocked_by
+            .iter()
+            .filter(|(_, by)| **by == only)
+            .map(|(&attacker, _)| attacker)
+            .collect();
+        for attacker in freed {
+            self.play.combat.blocked_by.remove(&attacker);
+            if self.permanents.blocked(attacker) {
+                self.permanents
+                    .set_blocked(attacker, false)
+                    .map_err(|e| failure(e.to_string()))?;
+            }
         }
         Ok(())
     }
@@ -2361,9 +2563,23 @@ impl World {
         // CR 509.3c. Only an attacker that no creature blocked before becomes blocked now.
         let mut before =
             self.permanents.blocked(attacker) || self.play.combat.seen_blocked.contains(&attacker);
+        let band = self.attacking_band(attacker);
         for blocker in blockers {
+            // One that already blocks blocks this attacker too.
+            let mut blocks: BTreeSet<_> = self
+                .permanents
+                .get(blocker)
+                .map(|p| p.combat().blocking.iter().copied().collect())
+                .unwrap_or_default();
+            if !blocks.insert(attacker) {
+                continue;
+            }
+            for &member in &band {
+                self.note_blocker(member, blocker);
+            }
+            let blocks: Vec<_> = blocks.into_iter().collect();
             self.permanents
-                .set_blocking(blocker, &[attacker])
+                .set_blocking(blocker, &blocks)
                 .map_err(|e| failure(e.to_string()))?;
             events.push(
                 combat_event(EventKind::BecomesBlocked, attacker)
@@ -2375,7 +2591,7 @@ impl World {
             );
             before = true;
         }
-        for member in self.attacking_band(attacker) {
+        for member in band {
             if member != attacker && self.permanents.unblocked(member) {
                 events.push(combat_event(EventKind::BecomesBlocked, member));
             }
@@ -2661,6 +2877,10 @@ impl Combat {
             out.extend_from_slice(b"ATTACKED-THIS-STEP");
             self.attacked_this_step.encode_canonical(out);
         }
+        if !self.blocked_by.is_empty() {
+            out.extend_from_slice(b"BLOCKED-BY");
+            self.blocked_by.encode_canonical(out);
+        }
         permanents.encode_defenders(out);
         self.luminaries.encode_canonical(out);
         if !self.bands.is_empty() {
@@ -2775,9 +2995,17 @@ impl AttackHost for World {
 
     fn attacker_matches(&self, entry: &RuleEntry, creature: ObjectId) -> bool {
         self.combat_selects(entry, "attackers", creature)
+            && !self.combat_selects(entry, "exceptAttackers", creature)
     }
 
-    fn target_matches(&self, entry: &RuleEntry, _creature: ObjectId, target: AttackTarget) -> bool {
+    fn attacker_alongside(&self, entry: &RuleEntry, creature: ObjectId) -> bool {
+        self.combat_selects(entry, "alongside", creature)
+    }
+
+    fn target_matches(&self, entry: &RuleEntry, creature: ObjectId, target: AttackTarget) -> bool {
+        if let Some(store) = entry.modification.params.get(combat::attack::ONLY_NEAREST) {
+            return !self.nearest_attack(entry, store.as_str(), creature, target);
+        }
         if let Some(predicate) = entry
             .modification
             .params
@@ -3119,6 +3347,9 @@ impl BlockHost for World {
             })
             .collect()
     }
+    fn blocker_alongside(&self, entry: &RuleEntry, blocker: ObjectId) -> bool {
+        self.combat_selects(entry, "alongside", blocker)
+    }
     fn blocker_matches(&self, entry: &RuleEntry, blocker: ObjectId) -> bool {
         self.combat_selects(entry, "blockers", blocker)
     }
@@ -3246,6 +3477,9 @@ impl BlockState for World {
         }
         for &(attacker, blocker) in &events.blocked_by {
             self.play.combat.seen_blocked.insert(attacker);
+            for member in self.attacking_band(attacker) {
+                self.note_blocker(member, blocker);
+            }
             self.publish(Domain::BlockDeclared { attacker, blocker });
             self.play.combat.triggers.push(
                 combat_event(EventKind::BecomesBlocked, attacker)

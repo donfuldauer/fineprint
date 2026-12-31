@@ -347,18 +347,15 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
     fn text_token_value(&self, id: ObjectId, key: &str) -> Option<String> {
         // CR 607.2d. A word that was chosen for the source. An object without that choice has a
         // word that nothing matches.
-        if matches!(key, "chosenType" | "chosenColor" | "chosenName") {
-            use crate::memory::ChoiceValue as Stored;
+        if crate::memory::CHOSEN_WORDS.contains(&key) {
             // CR 608.2h. A source that has left keeps the word it had.
-            return Some(match self.memory(id).and_then(|m| m.choice(key)) {
-                Some(
-                    Stored::Color(word)
-                    | Stored::CreatureType(word)
-                    | Stored::CardType(word)
-                    | Stored::CardName(word),
-                ) => word.clone(),
-                _ => String::new(),
-            });
+            return Some(
+                self.memory(id)
+                    .and_then(|m| m.choice(key))
+                    .and_then(crate::memory::ChoiceValue::word)
+                    .unwrap_or_default()
+                    .to_owned(),
+            );
         }
         let view = self.object(id).or_else(|| self.lki(id))?;
         match view.characteristics.rules_text.find(key)? {

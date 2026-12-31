@@ -234,11 +234,13 @@ impl ParsedAbility {
                 "native.action.learn"
                     | "native.copy.cast_copy_of_card"
                     | "native.action.open_a_venue"
+                    | "native.action.foretell"
                     | "native.action.plot"
                     | "native.action.roll_to_visit_your_venues"
                     | "native.action.travel"
                     | "native.action.assemble"
                     | "native.action.behold"
+                    | "native.action.claim_prize"
                     | "native.action.clash"
                     | "native.action.time_travel"
                     | "native.action.heal"
@@ -263,13 +265,15 @@ impl ParsedAbility {
         }) || (self
             .required_native
             .iter()
-            .all(|id| id == "native.choice.store")
+            .all(|id| matches!(id.as_str(), "native.choice.store" | "native.choice.reveal"))
             // CR 607.2d. Only an ability of a permanent has a place to keep its choice.
-            && self.ast.iter().all(|node| matches!(node, AbilityAST::Triggered(_))))
+            && self.ast.iter().all(|node| {
+                matches!(node, AbilityAST::Triggered(_) | AbilityAST::Activated(_))
+            }))
             || (self
             .required_native
             .iter()
-            .all(|id| id == "native.mana.add")
+            .all(|id| matches!(id.as_str(), "native.mana.add" | "native.digital"))
             && self.ast.iter().all(|node| match node {
                 // CR 605.1a. A disqualifying cost, effect or target means
                 // production resolves like the same instruction on a spell.
@@ -295,9 +299,30 @@ impl ParsedAbility {
                         }
                 }
                 AbilityAST::Spell(_) => true,
+                AbilityAST::Static(rule) => limits_own_x(rule, &self.ast),
                 _ => false,
             }))
     }
+}
+
+/// CR 107.3a. Whether `a` only states the least X of an activated ability among `line`, as "X can't
+/// be 0" does in the line of that ability.
+fn limits_own_x(a: &fineprint_dsl::ability::StaticAbilityAST, line: &[AbilityAST]) -> bool {
+    use fineprint_dsl::ability::{RuleKind, StaticEffect};
+    !a.effects.is_empty()
+        && a.effects.iter().all(|effect| {
+            let StaticEffect::Rule(rule) = effect else {
+                return false;
+            };
+            let about = rule.params.get("ability").and_then(Value::as_str);
+            rule.kind == RuleKind::Prohibition
+                && rule.params.get("action").is_some_and(|v| v == "ACTIVATE")
+                && rule.params.contains_key("xMin")
+                && line.iter().any(|other| {
+                    matches!(other, AbilityAST::Activated(b)
+                        if Some(b.base.ability_id.as_str()) == about)
+                })
+        })
 }
 
 // A granted or created ability has its own source. The tokenizer marks
@@ -432,6 +457,7 @@ impl<'a> Grammar<'a> {
                 amounts::group_alternatives(face);
             }
             modal::group_spree(face);
+            self.join_covered(record, index, face);
         }
         let mut keywords = self.binder.card(&faces, &record.keywords);
         let mut fragments = keywords.fragments.as_slice();
@@ -484,7 +510,7 @@ impl<'a> Grammar<'a> {
                     })
                     .or_else(|| {
                         mode_costs.clear();
-                        let ast = self.written(record, (f, a), ability, &mut mode_costs)?;
+                        let ast = self.written(record, (f, a), &face.abilities, &mut mode_costs)?;
                         covered.push(a);
                         Some(ast)
                     })
@@ -540,25 +566,7 @@ impl<'a> Grammar<'a> {
             let read: Vec<_> = lines.iter().map(|line| !line.ast.is_empty()).collect();
             amounts::check_paid_references(face, &mut lines, &covered);
             // A person may have read a line whose own words name a payment that isn't there.
-            let mut again = false;
-            for (a, ability) in face.abilities.iter().enumerate() {
-                if !read[a] || !lines[a].ast.is_empty() || covered.contains(&a) {
-                    continue;
-                }
-                let mut mode_costs = std::collections::BTreeMap::new();
-                if let Some(ast) = self.written(record, (f, a), ability, &mut mode_costs) {
-                    lines[a] = ParsedAbility {
-                        mode_costs,
-                        required_native: activated::native_dependencies(&ast),
-                        ast,
-                        confidence: 100,
-                        residue: String::new(),
-                    };
-                    covered.push(a);
-                    again = true;
-                }
-            }
-            if again {
+            if self.written_again(record, (f, face), &read, &mut lines, &mut covered) {
                 amounts::check_paid_references(face, &mut lines, &covered);
             }
             if !face.sections.is_empty() {
@@ -573,12 +581,34 @@ impl<'a> Grammar<'a> {
             {
                 activated::class_lines(face, f, &mut lines);
             }
-            for (line, input) in lines.iter_mut().zip(&face.abilities) {
-                if self
+            for (a, (line, input)) in lines.iter_mut().zip(&face.abilities).enumerate() {
+                let mut bound = self
                     .names
                     .bind(record, line, &input.original, &mut keywords.unsupported)
-                    .is_none()
-                {
+                    .is_some();
+                if !bound && !covered.contains(&a) {
+                    // A person may have read a line whose digital instruction can't be linked.
+                    let mut mode_costs = std::collections::BTreeMap::new();
+                    if let Some(ast) =
+                        self.written(record, (f, a), &face.abilities, &mut mode_costs)
+                    {
+                        *line = ParsedAbility {
+                            mode_costs,
+                            required_native: activated::native_dependencies(&ast),
+                            ast,
+                            confidence: 100,
+                            residue: String::new(),
+                        };
+                        bound = self
+                            .names
+                            .bind(record, line, &input.original, &mut keywords.unsupported)
+                            .is_some();
+                        if bound {
+                            covered.push(a);
+                        }
+                    }
+                }
+                if !bound {
                     line.ast.clear();
                     line.required_native.clear();
                     line.mode_costs.clear();
@@ -658,7 +688,12 @@ impl<'a> Grammar<'a> {
                 }
             }
             statics::bind_soulbond(&mut lines);
+            let read: Vec<_> = lines.iter().map(|line| !line.ast.is_empty()).collect();
             zones::bind_linked_returns(&mut lines, face);
+            // The same for words that name cards which nothing in the grammar's reading exiles.
+            if face.sections.is_empty() && record.layout != "class" {
+                self.written_again(record, (f, face), &read, &mut lines, &mut covered);
+            }
             trigger::bind_haunt(&mut lines, face);
             modal::bind_read_ahead(&mut lines, face);
             if face.abilities.iter().zip(&lines).any(|(input, line)| {
@@ -712,6 +747,37 @@ impl<'a> Grammar<'a> {
             keywords,
             abilities,
         }
+    }
+
+    /// Takes the written reading of each line that was `read` but whose nodes a later check has
+    /// removed, and says whether there was one.
+    fn written_again(
+        &self,
+        record: &NormalizedCardRecord,
+        (f, face): (usize, &TokenizedFace),
+        read: &[bool],
+        lines: &mut [ParsedAbility],
+        covered: &mut Vec<usize>,
+    ) -> bool {
+        let mut again = false;
+        for a in 0..face.abilities.len() {
+            if !read[a] || !lines[a].ast.is_empty() || covered.contains(&a) {
+                continue;
+            }
+            let mut mode_costs = std::collections::BTreeMap::new();
+            if let Some(ast) = self.written(record, (f, a), &face.abilities, &mut mode_costs) {
+                lines[a] = ParsedAbility {
+                    mode_costs,
+                    required_native: activated::native_dependencies(&ast),
+                    ast,
+                    confidence: 100,
+                    residue: String::new(),
+                };
+                covered.push(a);
+                again = true;
+            }
+        }
+        again
     }
 
     /// CR 608.2c. The lines of a spell are followed in order, so that "that creature" in a later one
@@ -853,6 +919,9 @@ impl<'a> Grammar<'a> {
         }
         if line.anchor.as_deref() == Some("Visit") {
             return trigger::visit(self.vocab, line, id, span, venue_lights?);
+        }
+        if line.anchor.as_deref() == Some("Prize") && venue_lights.is_some() {
+            return trigger::prize(self.vocab, line, id, span);
         }
         // CR 103.6a, 903.3a. Only complete printed permissions grant
         // pregame actions. Keep the span for coverage and edition changes.

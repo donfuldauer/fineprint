@@ -251,6 +251,7 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
     };
     match node {
         CostAST::TapObjects { count, .. }
+        | CostAST::UntapObjects { count, .. }
         | CostAST::Sacrifice { count, .. }
         | CostAST::ReturnManyToHand { count, .. }
         | CostAST::RevealMany { count, .. }
@@ -380,6 +381,7 @@ fn same_pick(a: &CostAST, b: &CostAST) -> bool {
     match (a, b) {
         (CostAST::Sacrifice { selector: a, .. }, CostAST::Sacrifice { selector: b, .. })
         | (CostAST::TapObjects { selector: a, .. }, CostAST::TapObjects { selector: b, .. })
+        | (CostAST::UntapObjects { selector: a, .. }, CostAST::UntapObjects { selector: b, .. })
         | (CostAST::ReturnToHand { selector: a }, CostAST::ReturnToHand { selector: b })
         | (CostAST::Reveal { selector: a }, CostAST::Reveal { selector: b })
         | (
@@ -442,15 +444,22 @@ pub(crate) fn reads(selector: &ObjectSelectorAST) -> Option<Layer> {
 }
 
 fn predicate(p: &PredicateAST) -> Option<Layer> {
-    let fixed = |v: &ValueExpressionAST| matches!(v, ValueExpressionAST::Literal(_));
+    // CR 607.2d. No layer changes what was chosen for the source.
+    let fixed = |v: &ValueExpressionAST| match v {
+        ValueExpressionAST::Literal(_) => true,
+        ValueExpressionAST::Memory(key) => key == "chosenNumber",
+        _ => false,
+    };
     let player = |s: &PlayerSelectorAST| match s {
-        PlayerSelectorAST::Ref(r) => matches!(
-            r,
-            ReferenceAST::Controller
-                | ReferenceAST::Owner
-                | ReferenceAST::ActivePlayer
-                | ReferenceAST::EachOpponent
-        ),
+        PlayerSelectorAST::Ref(r) => {
+            matches!(
+                r,
+                ReferenceAST::Controller
+                    | ReferenceAST::Owner
+                    | ReferenceAST::ActivePlayer
+                    | ReferenceAST::EachOpponent
+            ) || matches!(r, ReferenceAST::Remembered { key } if crate::memory::chosen_player_key(key))
+        }
         PlayerSelectorAST::Players(_) => true,
     };
     match p {
@@ -477,6 +486,9 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::SameAs {
             reference: ReferenceAST::SelfRef,
         } => Some(Layer::L2),
+        PredicateAST::SameAs {
+            reference: ReferenceAST::Remembered { key },
+        } if key == "chosenObject" => Some(Layer::L2),
         PredicateAST::HasCounter { compare, .. } => compare
             .as_ref()
             .is_none_or(|(_, v)| fixed(v))
@@ -489,6 +501,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::HasName { .. } => Some(Layer::L3),
         PredicateAST::ManaValue { value, .. } => fixed(value).then_some(Layer::L3),
         PredicateAST::HasAdventure
+        | PredicateAST::IsDoubleFaced
         | PredicateAST::IsCreature
         | PredicateAST::IsLand
         | PredicateAST::IsPermanent
@@ -498,12 +511,15 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         PredicateAST::IsColorless
         | PredicateAST::IsMulticolored
         | PredicateAST::HasColor { .. } => Some(Layer::L5),
-        PredicateAST::HasKeyword { .. } | PredicateAST::NoAbilities => Some(Layer::L6),
+        PredicateAST::HasKeyword { .. }
+        | PredicateAST::HasAbility { .. }
+        | PredicateAST::NoAbilities => Some(Layer::L6),
         PredicateAST::Power { value, .. }
         | PredicateAST::Toughness { value, .. }
         | PredicateAST::BasePower { value, .. }
         | PredicateAST::BaseToughness { value, .. } => fixed(value).then_some(Layer::L7d),
         PredicateAST::SameAs { .. }
+        | PredicateAST::CouldBeTargetOf { .. }
         | PredicateAST::AttachedTo { .. }
         | PredicateAST::HasAttached { .. }
         | PredicateAST::Blocks { .. }
@@ -551,6 +567,7 @@ pub(crate) fn reads_status(selector: &ObjectSelectorAST) -> bool {
 fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
     match node {
         CostAST::TapObjects { selector, .. }
+        | CostAST::UntapObjects { selector, .. }
         | CostAST::Sacrifice { selector, .. }
         | CostAST::Discard { selector, .. }
         | CostAST::ExileFromZone { selector, .. }
@@ -574,6 +591,7 @@ fn amount_of(node: &CostAST) -> Option<&ValueExpressionAST> {
         | CostAST::PayEnergy { amount: v }
         | CostAST::PlayersGainLife { amount: v, .. }
         | CostAST::TapObjects { count: v, .. }
+        | CostAST::UntapObjects { count: v, .. }
         | CostAST::Sacrifice { count: v, .. }
         | CostAST::Discard { count: v, .. }
         | CostAST::ReturnManyToHand { count: v, .. }
@@ -824,6 +842,9 @@ fn try_evaluate<'a, S: CostHost>(
         CostAST::UntapSource => Item::Symbol(CostAction::Untap),
         CostAST::TapObjects { selector, count: k } => {
             pick(CostAction::Tap, Some(selector), Goal::Count(count(k)?))
+        }
+        CostAST::UntapObjects { selector, count: k } => {
+            pick(CostAction::Untap, Some(selector), Goal::Count(count(k)?))
         }
         CostAST::Sacrifice { selector, count: k } => pick(
             CostAction::Sacrifice,
@@ -2025,7 +2046,11 @@ impl Step {
         ) = (&mut self.kind, other)
             && a == b
             && x == y
-            && (moves(x) || matches!(x, CostAction::Tap | CostAction::Discard { .. }))
+            && (moves(x)
+                || matches!(
+                    x,
+                    CostAction::Tap | CostAction::Untap | CostAction::Discard { .. }
+                ))
         {
             *n = n.saturating_add(*m);
             return true;

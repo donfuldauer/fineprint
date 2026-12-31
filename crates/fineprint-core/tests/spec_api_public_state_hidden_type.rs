@@ -107,13 +107,20 @@ fn req_core_004_a_fork_for_the_opponent_does_not_know_the_type() {
 /// is refused at registration with a message, and not silently misread.
 #[test]
 fn req_ing_008_members_that_an_entry_choice_ignores_are_refused() {
-    for ok in [json!({}), json!({"hidden": true}), json!({"hidden": false})] {
+    for ok in [
+        json!({}),
+        json!({"hidden": true}),
+        json!({"hidden": false}),
+        json!({"chooser": foes()}),
+        json!({"min": lit(2), "max": lit(2)}),
+    ] {
         let (_, faults) = register(&[chooser(&ok)]);
         assert!(faults.is_empty(), "{ok}: {faults:?}");
     }
     for bad in [
-        json!({"chooser": foes()}),
-        json!({"min": lit(2), "max": lit(2)}),
+        json!({"chooser": foes(), "random": true}),
+        json!({"min": lit(3), "max": lit(3)}),
+        json!({"min": lit(1), "max": lit(2)}),
         json!({"upTo": true, "max": lit(1)}),
         json!({"random": true}),
     ] {

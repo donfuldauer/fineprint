@@ -100,6 +100,7 @@ impl<'a> SpendingTrigger<'a> {
                 crate::keywords::expand_action(&keyword).ok()
             }
             "copy" => Some(vec![Instruction::CopySpellOrAbility {
+                grants: None,
                 for_each_target: None,
                 objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
                     var: SPENT_ON.into(),

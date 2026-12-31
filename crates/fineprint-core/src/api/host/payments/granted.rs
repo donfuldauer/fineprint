@@ -85,6 +85,11 @@ impl World {
         )
     }
 
+    /// CR 702.94a. The miracle abilities that effects give the card `id`, with their costs.
+    pub(in crate::api::host) fn granted_miracles(&self, id: ObjectId) -> Vec<AbilityAST> {
+        self.granted_keywords(id, &["MIRACLE"])
+    }
+
     /// The abilities with an alternative cost that effects give the card `id`, for casting its face
     /// `index`. A back face is cast this way only from a graveyard, as with a printed keyword.
     fn granted_costs(&self, id: ObjectId, index: u32) -> Vec<AbilityAST> {
@@ -246,13 +251,36 @@ impl World {
         spell: ObjectId,
         ability: AbilityAST,
     ) -> Result<(), Interrupt> {
+        self.keep_granted_abilities(spell, req.caster, vec![ability])
+    }
+
+    /// The object `id` has `abilities`, which effects gave its card in the zone it comes from, for
+    /// as long as it is this object (CR 400.7).
+    pub(in crate::api::host) fn keep_granted_abilities(
+        &mut self,
+        id: ObjectId,
+        controller: PlayerId,
+        abilities: Vec<AbilityAST>,
+    ) -> Result<(), Interrupt> {
+        for ability in abilities {
+            self.keep_granted_ability(id, controller, ability)?;
+        }
+        Ok(())
+    }
+
+    fn keep_granted_ability(
+        &mut self,
+        spell: ObjectId,
+        controller: PlayerId,
+        ability: AbilityAST,
+    ) -> Result<(), Interrupt> {
         let timestamp = self
             .game
             .stamp_resolved_effect()
             .map_err(|e| failure(e.to_string()))?;
         let effect = ContinuousEffect {
             source: Some(spell),
-            controller: req.caster,
+            controller,
             timestamp,
             origin: EffectOrigin::Resolved,
             layer: fineprint_dsl::ability::Layer::L6,

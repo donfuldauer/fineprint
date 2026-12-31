@@ -375,6 +375,7 @@ fn only_an_effect_specific_spell_scenario_promotes() {
         panic!("expected a spell")
     };
     ability.modes = Some(fineprint_dsl::ability::ModeSetAST {
+        different_targets: None,
         once_per: None,
         conditional: None,
         x_bound: None,

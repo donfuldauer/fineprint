@@ -78,12 +78,15 @@ thread_local! {
 }
 
 impl FlowHost for CHost {
-    fn card_names_of_type(&self, kind: &str, required: bool) -> Vec<String> {
-        match (kind, required) {
-            ("Land", false) | ("Artifact", true) => vec!["Synthetic, Test's Instrument".into()],
-            ("Land", true) => vec!["Sample".into()],
-            _ => vec![],
-        }
+    fn card_names_of_type(&self, filter: &fineprint_dsl::expr::PredicateAST) -> Vec<String> {
+        [
+            ("Artifact", "Synthetic, Test's Instrument"),
+            ("Land", "Sample"),
+        ]
+        .into_iter()
+        .filter(|(kind, _)| fineprint_dsl::choice::face_fits(filter, &[(*kind).to_owned()], &[]))
+        .map(|(_, name)| name.to_owned())
+        .collect()
     }
 
     fn resolution_words(&self, kind: ChoiceKind) -> Vec<String> {
@@ -267,6 +270,7 @@ fn mode(id: &str, effect: Vec<Instruction>) -> InstructionMode {
 
 fn choose_mode(min: u32, max: u32, chooser: PlayerSelectorAST) -> Instruction {
     Instruction::ChooseMode {
+        hidden: None,
         chooser,
         min,
         max,
@@ -424,6 +428,7 @@ fn for_each_objects_in_ascending_order() {
     c.bindings
         .insert("$it".to_owned(), vec![Referent::Player(p(2))]);
     let ins = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(objs()),
         bind: None,
         body: vec![remember_bound("each", "$it")],
@@ -444,6 +449,7 @@ fn for_each_objects_in_ascending_order() {
             .collect::<Vec<_>>()
     );
     let ins = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(objs()),
         bind: Some("$x".to_owned()),
         body: vec![remember_bound("each", "$x")],
@@ -470,6 +476,7 @@ fn for_each_players_in_apnap_order() {
     let h = CHost::with_players(3, 2);
     let c = sctx(1, None, &[]);
     let ins = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Players(PlayerGroup::AllPlayers),
         bind: None,
         body: vec![marker()],
@@ -510,6 +517,7 @@ fn for_each_players_of_a_reference() {
     ] {
         for bind in [None, Some("$x")] {
             let ins = Instruction::ForEach {
+                include_gone: false,
                 iterator: EventSubject::Object(named.clone()),
                 bind: bind.map(str::to_owned),
                 body: vec![marker()],
@@ -533,6 +541,7 @@ fn for_each_skips_an_object_that_is_gone() {
     c.bindings
         .insert("$other".to_owned(), vec![Referent::Object(second)]);
     let ins = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(objs()),
         bind: None,
         body: vec![Instruction::Destroy {
@@ -694,6 +703,7 @@ fn unless(payer: PlayerSelectorAST) -> Instruction {
         mandatory: None,
         first_payer: None,
         cost_x: None,
+        cost_times: None,
         unpaid_bind: None,
         mana_cost_of: None,
         if_paid: None,
@@ -792,11 +802,13 @@ fn used_up_budget_ends_for_each_and_choose_mode_at_once() {
     let mut h = CHost::new();
     let all: Vec<_> = (0..50).map(|_| h.creature(1)).collect();
     let each = Instruction::ForEach {
+        include_gone: false,
         iterator: EventSubject::Object(objs()),
         bind: None,
         body: vec![marker()],
     };
     let modes = Instruction::ChooseMode {
+        hidden: None,
         chooser: controller(),
         min: 50,
         max: 50,
@@ -1399,6 +1411,7 @@ fn req_dsl_010_first_payer_stops_and_replays() {
     let ins = Instruction::Unless {
         first_payer: Some("$first".into()),
         cost_x: None,
+        cost_times: None,
         unpaid_bind: None,
         mana_cost_of: None,
         mandatory: None,
@@ -1430,6 +1443,7 @@ fn req_dsl_010_unpaid_group_stays_simultaneous_and_replays() {
     let ins = Instruction::Unless {
         first_payer: None,
         cost_x: None,
+        cost_times: None,
         unpaid_bind: Some("$unpaid".into()),
         mana_cost_of: None,
         mandatory: None,

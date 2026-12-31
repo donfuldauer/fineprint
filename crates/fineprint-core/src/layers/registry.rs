@@ -213,6 +213,8 @@ pub enum LayerModification {
     SetController(PlayerId),
     /// Layer 3 (CR 613.1c): replaces the rules text.
     SetText(TextTokenStream),
+    /// CR 613.1c. The object's one name is this one.
+    SetName(String),
     /// CR 123.6. Insert after a fixed number of words in the current name.
     InsertNameSticker {
         /// The original insertion point, retained through text and copy changes.
@@ -327,6 +329,7 @@ impl LayerModification {
                 &[Layer::L2]
             }
             LayerModification::SetText(_)
+            | LayerModification::SetName(_)
             | LayerModification::InsertNameSticker { .. }
             | LayerModification::ReplaceTextWord { .. } => &[Layer::L3],
             LayerModification::AddTypes { .. }

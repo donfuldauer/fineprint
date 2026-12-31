@@ -197,7 +197,7 @@ impl TriggerScan {
             .object(id)
             .is_some_and(|object| matches!(object.zone, ZoneId::Hand(_)))
         {
-            granted = world.granted_keywords(id, &["MIRACLE"]);
+            granted = world.granted_miracles(id);
         }
         // CR 310.12b. Without continuous effects the printed type line is the evaluated one.
         let siege = world.permanents.get(id).is_some()
@@ -391,6 +391,39 @@ fn trigger_choice(w: &World, registration: &mut TriggerRegistration) -> bool {
             return false;
         }
     }
+    if let Some(step) = matcher
+        .filters
+        .as_mut()
+        .and_then(|f| f.remove("duringStep"))
+    {
+        let FilterValue::Name(name) = step else {
+            return false;
+        };
+        if super::past_events::step_named(&name).is_none_or(|step| {
+            let now = match w.events.step() {
+                Some(crate::events::Step::FirstStrikeDamage) => {
+                    Some(crate::events::Step::CombatDamage)
+                }
+                now => now,
+            };
+            now != Some(step)
+        }) {
+            return false;
+        }
+    }
+    if let Some(value) = matcher
+        .filters
+        .as_mut()
+        .and_then(|f| f.remove("duringUntapStep"))
+        && value != FilterValue::Bool(w.events.step() == Some(crate::events::Step::Untap))
+    {
+        return false;
+    }
+    if let Some(gained) = matcher.filters.as_mut().and_then(|f| f.remove("gained"))
+        && gained != FilterValue::Bool(true)
+    {
+        return false;
+    }
     let Some(value) = matcher.filters.as_mut().and_then(|f| f.remove("ofChoice")) else {
         return true;
     };
@@ -423,6 +456,14 @@ fn trigger_choice(w: &World, registration: &mut TriggerRegistration) -> bool {
         predicate
     }));
     true
+}
+
+/// Whether `a` triggers when its controller loses control of its source.
+fn loses_control(a: &TriggeredAbilityAST) -> bool {
+    use fineprint_dsl::ability::{EventKind, EventSubject};
+    matches!(&a.trigger, Trigger::Event(m) if m.kind == EventKind::ControlChanged
+        && matches!(&m.subject, Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))))
+        && m.filters.as_ref().is_none_or(|f| !f.contains_key("gained")))
 }
 
 struct Views<'a> {
@@ -481,9 +522,16 @@ impl Views<'_> {
                     .is_none_or(|zones| zones.contains(&fineprint_dsl::expr::Zone::Battlefield))
                     && a.effect.iter().all(super::instructions::supported)
                 {
+                    // CR 603.10d. Who loses control of the source controls that ability.
+                    let former = w
+                        .play
+                        .hooks
+                        .former_controllers
+                        .get(&source)
+                        .filter(|_| v == StateView::PreEvent && loses_control(&a));
                     regs.push(TriggerRegistration {
                         source,
-                        controller,
+                        controller: former.copied().unwrap_or(controller),
                         ability: a,
                     });
                 }
@@ -693,8 +741,22 @@ impl TriggerEnv for Views<'_> {
         pred: &PredicateAST,
         field: Option<&EventField>,
     ) -> bool {
+        self.predicate_about(v, r, pred, field, None)
+    }
+    fn predicate_about(
+        &self,
+        v: StateView,
+        r: &TriggerRegistration,
+        pred: &PredicateAST,
+        field: Option<&EventField>,
+        subject: Option<ObjectId>,
+    ) -> bool {
         let w = self.at(v);
-        let ctx = matcher_context(w, r);
+        let mut ctx = matcher_context(w, r);
+        if let Some(id) = subject {
+            ctx.bindings
+                .insert("$eventSubject".into(), vec![Referent::Object(id)]);
+        }
         let id = match field {
             Some(EventField::Player(p)) => {
                 return interp::eval_predicate_player(w, &ctx, pred, *p) == Ok(true);
@@ -878,16 +940,8 @@ impl PlacementEnv for World {
         bind_fields(&mut ctx, &t.bindings);
         self.install_links(&mut ctx);
         s.filter(|s| s.min <= s.max).map_or_else(Vec::new, |s| {
-            let candidates = self.candidates(&ctx, s);
-            if s.per_opponent == Some(true)
-                && s.min > 0
-                && self.controller_groups(&candidates, None).len()
-                    != self.opponent_target_count(t.controller)
-            {
-                vec![]
-            } else {
-                candidates
-            }
+            // CR 603.3d. With `perOpponent` only the opponents who have a target count.
+            self.candidates(&ctx, s)
         })
     }
     fn announce_x(
@@ -1543,6 +1597,34 @@ impl World {
         }
         self.observe(&snap, events)
     }
+    /// Control changes that just happened, with who controlled each object before.
+    pub(super) fn detect_control(
+        &mut self,
+        events: &[TriggerEvent],
+        former: BTreeMap<ObjectId, PlayerId>,
+    ) -> Result<(), Interrupt> {
+        if events.is_empty() {
+            return Ok(());
+        }
+        let mut before = self.clone();
+        before.play.hooks.former_controllers = former;
+        self.observe(&before, events)
+    }
+    /// CR 116.2h. The player foretold the card, which is now the object `new` in exile.
+    pub(super) fn special_action_taken(
+        &mut self,
+        p: PlayerId,
+        old: ObjectId,
+        new: ObjectId,
+        kind: &str,
+    ) -> Result<(), Interrupt> {
+        use fineprint_dsl::ability::{EventKind, FilterValue};
+        self.detect_events(&[TriggerEvent::new(vec![EventKind::SpecialActionTaken])
+            .with_player(p)
+            .with_object(Some(old), Some(new))
+            .with_field("player", EventField::Player(p))
+            .with_field("kind", EventField::Value(FilterValue::Name(kind.into())))])
+    }
     /// CR 601.2a. Only use an actual move onto the stack. Neither a
     /// copied spell nor a missing event is evidence of a non-hand cast.
     pub(super) fn recorded_cast_origin(&self, stack: ObjectId) -> Option<ZoneId> {
@@ -1774,6 +1856,26 @@ impl World {
         Ok(())
     }
 
+    /// CR 611.3a. Brings the static abilities up to date that hold only in a step or phase, as one
+    /// begins.
+    pub(in crate::api) fn refresh_turn_windows(&mut self) -> Result<(), Interrupt> {
+        use crate::layers::statics::TURN_WINDOWS;
+        let windowed = |a: &fineprint_dsl::ability::AbilityBase| {
+            a.condition.as_ref().is_some_and(|c| {
+                serde_json::to_string(c)
+                    .is_ok_and(|text| TURN_WINDOWS.iter().any(|key| text.contains(key)))
+            })
+        };
+        let read = self.defs.values().any(|d| {
+            let mut abilities = d.faces.iter().flat_map(|f| &f.abilities);
+            abilities.any(|a| matches!(a, AbilityAST::Static(s) if windowed(&s.base)))
+        });
+        if read {
+            self.refresh_counts()?;
+        }
+        Ok(())
+    }
+
     /// CR 611.3a, 613.5. Bring the P/T counts of static abilities up to date after a change
     /// that moved no object, such as the start or end of a control or type effect.
     pub(super) fn refresh_counts(&mut self) -> Result<(), Interrupt> {
@@ -1840,10 +1942,19 @@ impl World {
     }
 
     /// Whether an effect of its own gives the card `id` in a graveyard an ability there
-    /// (CR 113.6b, 702.178b).
+    /// (CR 113.6b, 702.178b), or an effect gives the exiled card `id` a triggered ability.
     fn has_graveyard_grant(&self, id: ObjectId) -> bool {
         use crate::layers::{Affected, LayerModification};
         let zone = self.zones.object(id).map(|o| o.zone);
+        if zone == Some(ZoneId::Exile) {
+            return self.game.effects().iter().any(|(_, e)| {
+                matches!(&e.affected, Affected::Objects(ids) if ids.contains(&id))
+                    && matches!(
+                        e.modification,
+                        LayerModification::AddAbility(AbilityAST::Triggered(_))
+                    )
+            });
+        }
         matches!(zone, Some(ZoneId::Graveyard(_)))
             && self.game.effects().iter().any(|(_, e)| {
                 e.source == Some(id)
@@ -1852,7 +1963,7 @@ impl World {
             })
     }
 
-    /// The card `id` in a graveyard after the layers, if [`World::has_graveyard_grant`].
+    /// The card `id` in a graveyard or in exile after the layers, if [`World::has_graveyard_grant`].
     fn graveyard_view(&self, id: ObjectId) -> Option<crate::layers::Evaluated> {
         self.has_graveyard_grant(id)
             .then(|| Board::of(self).live_value(id))
@@ -2086,6 +2197,7 @@ impl World {
         for (old, new) in resolved {
             self.carry_convokers(old, new);
         }
+        self.carry_entry_exiles()?;
         for i in self.play.cursor..self.events.log().len() {
             let batch = &self.events.log().batches()[i];
             let mut left = vec![];
@@ -2650,18 +2762,18 @@ impl World {
         source: ObjectId,
         controller: PlayerId,
     ) -> Result<(), Interrupt> {
-        let Some(keyword) = self.face(source).and_then(|f| {
-            f.abilities.iter().find_map(|a| match a {
-                AbilityAST::Keyword(k) if k.keyword == "MADNESS" => Some(k),
-                _ => None,
-            })
-        }) else {
+        let given = self.granted_keywords(source, &["MADNESS"]);
+        let printed = self.face(source).into_iter().flat_map(|f| &f.abilities);
+        let found = printed.chain(&given).find_map(|a| match a {
+            AbilityAST::Keyword(k) if k.keyword == "MADNESS" => Some(k.clone()),
+            _ => None,
+        });
+        let Some(keyword) = found else {
             return Ok(());
         };
-        let expansion = match crate::keywords::ALL_KEYWORDS.expand(keyword) {
+        let expansion = match crate::keywords::ALL_KEYWORDS.expand(&keyword) {
             Ok(expansion) => expansion,
             Err(e) => {
-                let keyword = keyword.clone();
                 self.report_keyword(source, &keyword, &e.to_string());
                 return Ok(());
             }
@@ -3089,6 +3201,8 @@ impl World {
             let source = t.source.filter(|_| t.origin == TriggerOrigin::State)?;
             Some(w.limit_key(source, &t.ability_id))
         };
+        // The abilities whose older mode choices are forgotten. Those placed together keep theirs.
+        let mut renewed = std::collections::BTreeSet::new();
         for (n, s) in placement.stacked.iter().enumerate() {
             let t = &s.trigger;
             self.report_costed_modes(t);
@@ -3096,6 +3210,14 @@ impl World {
                 && let Some(source) = t.source
             {
                 let key = self.limit_key(source, &t.ability_id);
+                if period == fineprint_dsl::ability::ModePeriod::LastCombat
+                    && !s.modes.is_empty()
+                    && renewed.insert((source, key.clone()))
+                {
+                    self.play
+                        .chosen_modes
+                        .retain(|(id, ability, _), _| *id != source || *ability != key);
+                }
                 for &mode in &s.modes {
                     self.play.chosen_modes.insert(
                         (source, key.clone(), mode),
@@ -6587,7 +6709,7 @@ mod registration_tests {
     fn req_event_002_mode_history_is_committed_on_placement() {
         use crate::choice::{ChoiceSession, Status};
         use fineprint_dsl::ability::ModePeriod;
-        for period in [ModePeriod::Object, ModePeriod::Turn] {
+        for period in [ModePeriod::Object, ModePeriod::Turn, ModePeriod::LastCombat] {
             let mut ability = modal(enters(), json!([gains("a", false), gains("b", false)]));
             let AbilityAST::Triggered(a) = &mut ability else {
                 unreachable!()
@@ -6623,7 +6745,7 @@ mod registration_tests {
             other.ability_id.push_str(".another");
             assert!(!w.mode_already_chosen(&other, 0));
             w.begin_turn(P2).unwrap();
-            assert_eq!(w.mode_already_chosen(&t, 1), period == ModePeriod::Object);
+            assert_eq!(w.mode_already_chosen(&t, 1), period != ModePeriod::Turn);
             let away = w
                 .move_card(source, ZoneKind::Exile, None, ZoneChangeCause::Other)
                 .unwrap();

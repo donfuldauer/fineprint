@@ -489,6 +489,7 @@ fn target0(predicate: PredicateAST) -> Option<Vec<TargetSlotAST>> {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        only_as_chosen: None,
         group: None,
         total: None,
         previous: None,
@@ -575,6 +576,7 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
         entry_counters: None,
         attacking: None,
         face_down_as: None,
+        enter_as: None,
         objects,
         to_zone,
         position: None,
@@ -642,6 +644,7 @@ fn delayed_on_self(
     then: impl FnOnce(ObjectSelectorAST) -> Instruction,
 ) -> Instruction {
     Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger,
         effect: vec![then(bound(var))],
@@ -1461,6 +1464,7 @@ fn expand_champion(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             mandatory: None,
             first_payer: None,
             cost_x: None,
+            cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
             if_paid: None,
@@ -1482,6 +1486,7 @@ fn expand_champion(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: ObjectSelectorAST::Ref(linked(&link)),
             to_zone: Zone::Battlefield,
             position: None,
@@ -1556,6 +1561,7 @@ fn expand_hideaway(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: select(&[Zone::Library], Some(1), looked()),
             to_zone: Zone::Exile,
             position: None,
@@ -1579,6 +1585,7 @@ fn expand_hideaway(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             entry_counters: None,
             attacking: None,
             face_down_as: None,
+            enter_as: None,
             objects: select(&[Zone::Library], None, looked()),
             to_zone: Zone::Library,
             position: Some(Position::Bottom),
@@ -1661,6 +1668,7 @@ fn expand_conspire(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         in_zones(a.base(1), &[Zone::Stack]),
         self_event(EventKind::Cast),
         vec![Instruction::CopySpellOrAbility {
+            grants: None,
             for_each_target: None,
             objects: self_ref(),
             new_targets: Some(true),
@@ -1831,6 +1839,9 @@ fn expand_living_weapon(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> 
 /// revealed, CR 702.94b). k1 TRIGGERED on `DRAWN` of SELF with the filter `miracle: true` ("when
 /// you reveal this card this way"): `MAY{CONTROLLER, [CAST_FROM{objects: SELF, altCost:
 /// [cost]}]}`.
+///
+/// A grant can have `costFromMana: true` in place of `cost`, with `reduce: n`: the mana cost of the
+/// card, less n generic mana. [`super::mana_cost`] puts that cost in before the keyword is expanded.
 const MIRACLE: KeywordMacro = KeywordMacro {
     id: "MIRACLE",
     name: "Miracle",

@@ -9,7 +9,7 @@ use super::instructions::moved_key;
 use super::*;
 use crate::choice::{ChoiceContext, Interrupt};
 use crate::events::Step;
-use crate::interp::{EvalContext, FORMER_HOST, InterpEnv, Referent, SOURCE_OBJECTS};
+use crate::interp::{AURA_CARD, EvalContext, FORMER_HOST, InterpEnv, Referent, SOURCE_OBJECTS};
 use crate::memory::ChoiceValue;
 use crate::resolve::{EntryKind, StackEntry};
 use fineprint_dsl::ability::{
@@ -511,6 +511,32 @@ impl World {
                             Some(LookBackKind::LeavesBattlefield | LookBackKind::Sacrificed)
                         )
                 );
+                // CR 400.7f. An Aura finds its own card in the graveyard, if it went there with or
+                // after the permanent that it enchanted.
+                let host_left = matches!(
+                    t.snapshot.as_ref().map(|a| &a.trigger),
+                    Some(Trigger::Event(m))
+                        if matches!(
+                            m.subject,
+                            Some(EventSubject::Object(ObjectSelectorAST::Ref(
+                                ReferenceAST::Enchanted | ReferenceAST::AttachedTo
+                            )))
+                        ) && matches!(
+                            look_back_kind(m),
+                            Some(LookBackKind::LeavesBattlefield | LookBackKind::Sacrificed)
+                        )
+                );
+                let aura_card = (host_left && !present)
+                    .then(|| self.public_successor(source))
+                    .flatten()
+                    .filter(|&id| {
+                        let zone = self.zones.object(id).map(|o| o.zone.kind());
+                        zone == Some(crate::zones::ZoneKind::Graveyard)
+                    });
+                if let Some(card) = aura_card {
+                    ctx.bindings
+                        .insert(AURA_CARD.into(), vec![Referent::Object(card)]);
+                }
                 // CR 400.7j. What the event that this triggered on made of the source.
                 if left && let Some(first) = self.moved_before_effect(source) {
                     note_source_objects(ctx, source, first);
@@ -527,7 +553,8 @@ impl World {
                 let found = match ours {
                     Some(old) => self.public_successor(old),
                     None if present => Some(source),
-                    None => self.public_successor(source).filter(|_| left),
+                    None if left => self.public_successor(source),
+                    None => aura_card,
                 };
                 let Some(found) = found else {
                     return;

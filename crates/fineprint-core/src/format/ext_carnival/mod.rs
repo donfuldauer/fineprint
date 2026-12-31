@@ -34,6 +34,7 @@ pub(crate) fn exclusive_action(id: &str) -> bool {
     matches!(
         id,
         "native.action.augment"
+            | "native.action.claim_prize"
             | "native.action.open_a_venue"
             | "native.action.roll_to_visit_your_venues"
             | "native.action.assemble"

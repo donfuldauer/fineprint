@@ -69,32 +69,81 @@ pub(super) fn lasting_test(test: Value, own: bool) -> Value {
     }
 }
 
-/// CR 113.7a. Whether an instruction does something to a targeted ability on the stack that is only
-/// possible with its source, as when an ability of an artifact is countered and "that artifact" is
-/// destroyed. The slot names the ability, so the instruction would do nothing.
-fn treats_ability_as_permanent(node: &Value) -> bool {
-    fn used(node: &Value, slot: &Value) -> bool {
-        let here = matches!(
-            node["op"].as_str(),
-            Some("DESTROY" | "SACRIFICE" | "TAP" | "UNTAP" | "PUT_COUNTERS" | "GAIN_CONTROL")
-        ) && node["objects"]["ref"] == "TARGET"
-            && node["objects"]["slot"] == *slot;
-        here || match node {
-            Value::Object(fields) => fields.values().any(|v| used(v, slot)),
-            Value::Array(items) => items.iter().any(|v| used(v, slot)),
-            _ => false,
+/// CR 113.7a, 701.6a. An ability of an artifact is countered, then "that artifact" is destroyed.
+/// The slot names the ability, so an instruction that is only possible with its source
+/// needs the source that the counter action remembers. `None` if nothing before it does so.
+fn bind_countered_sources(node: &mut Value) -> Option<()> {
+    const KEY: &str = "countered";
+    fn used(node: &mut Value, slot: &Value, countered: bool) -> Option<()> {
+        match node {
+            Value::Object(fields) => {
+                let here = matches!(
+                    fields.get("op").and_then(Value::as_str),
+                    Some(
+                        "DESTROY"
+                            | "SACRIFICE"
+                            | "TAP"
+                            | "UNTAP"
+                            | "TAP_OR_UNTAP"
+                            | "PUT_COUNTERS"
+                            | "GAIN_CONTROL"
+                    )
+                ) && fields
+                    .get("objects")
+                    .is_some_and(|o| o["ref"] == "TARGET" && o["slot"] == *slot);
+                if here {
+                    if !countered {
+                        return None;
+                    }
+                    fields.insert("objects".into(), json!({"ref":"REMEMBERED","key":KEY}));
+                }
+                fields
+                    .values_mut()
+                    .try_for_each(|v| used(v, slot, countered))
+            }
+            Value::Array(items) => items.iter_mut().try_for_each(|v| used(v, slot, countered)),
+            _ => Some(()),
         }
     }
-    let slots = node.get("targets").and_then(Value::as_array);
-    slots.into_iter().flatten().any(|t| {
-        matches!(
-            t["stackKind"].as_str(),
-            Some("ABILITY" | "ACTIVATED" | "TRIGGERED")
-        ) && used(&node["effect"], &t["slot"])
-    }) || match node {
-        Value::Object(fields) => fields.values().any(treats_ability_as_permanent),
-        Value::Array(items) => items.iter().any(treats_ability_as_permanent),
-        _ => false,
+    let slots: Vec<Value> = node
+        .get("targets")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|t| {
+            matches!(
+                t["stackKind"].as_str(),
+                Some("ABILITY" | "ACTIVATED" | "TRIGGERED")
+            )
+        })
+        .map(|t| t["slot"].clone())
+        .collect();
+    for slot in slots {
+        let Some(steps) = node.get_mut("effect").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let counter = steps.iter().position(|s| {
+            s["op"] == "COUNTER_SPELL"
+                && s["objects"]["ref"] == "TARGET"
+                && s["objects"]["slot"] == slot
+                && s.get("abilities").is_some()
+                && s.get("rememberSources").is_none()
+        });
+        let (first, rest) = steps.split_at_mut(counter.map_or(0, |at| at + 1));
+        first.iter_mut().try_for_each(|s| used(s, &slot, false))?;
+        let before = json!(rest);
+        rest.iter_mut()
+            .try_for_each(|s| used(s, &slot, counter.is_some()))?;
+        if let Some(step) = first.last_mut()
+            && before != json!(rest)
+        {
+            step["rememberSources"] = json!(KEY);
+        }
+    }
+    match node {
+        Value::Object(fields) => fields.values_mut().try_for_each(bind_countered_sources),
+        Value::Array(items) => items.iter_mut().try_for_each(bind_countered_sources),
+        _ => Some(()),
     }
 }
 
@@ -128,11 +177,14 @@ pub(super) fn bind_lasting_tests(ast: Vec<AbilityAST>) -> Option<Vec<AbilityAST>
         }
     }
     let mut nodes = serde_json::to_value(&ast).ok()?;
-    if treats_ability_as_permanent(&nodes) {
-        return None;
-    }
+    let own = nodes.clone();
+    bind_countered_sources(&mut nodes)?;
     if !nodes.to_string().contains("FOR_AS_LONG_AS") {
-        return Some(ast);
+        return if own == nodes {
+            Some(ast)
+        } else {
+            serde_json::from_value(nodes).ok()
+        };
     }
     bind(&mut nodes)?;
     serde_json::from_value(nodes).ok()
@@ -415,6 +467,33 @@ fn compile_header(
     compile_modes(vocab, line, id, span, costs, header, &[])
 }
 
+/// A header that ends with a full stop as one that ends with a dash, and whether each mode must have
+/// a different player as its target (CR 700.2).
+fn plain_header(header: String) -> (String, bool) {
+    const APART: &str = " each mode must target a different player.";
+    let (text, apart) = match header.strip_suffix(APART) {
+        Some(text) => (text, true),
+        None => (header.as_str(), false),
+    };
+    let counted = text.strip_suffix('.').filter(|t| {
+        t.rsplit_once("choose ").is_some_and(|(_, count)| {
+            matches!(
+                count,
+                "one or both"
+                    | "one or more"
+                    | "any number"
+                    | "one at random"
+                    | "one that hasn't been chosen"
+                    | "one that hasn't been chosen this turn"
+            ) || quantity(count.strip_prefix("up to ").unwrap_or(count)).is_some()
+        })
+    });
+    match counted {
+        Some(t) => (format!("{t} —"), apart),
+        None => (header, false),
+    }
+}
+
 /// `other` has another text for some of the modes.
 fn compile_modes(
     vocab: &RulesVocabulary,
@@ -428,7 +507,9 @@ fn compile_modes(
     let AbilityKind::Modal { modes } = &line.kind else {
         return None;
     };
-    let spree = header == "spree";
+    let tiered = header == "tiered";
+    let spree = header == "spree" || tiered;
+    let (header, apart) = plain_header(header);
     let mut envelope = json!({"abilityId":id,"kind":"SPELL","effect":[]});
     if let Some(anchor) = &line.anchor {
         envelope["abilityWord"] = json!(anchor);
@@ -440,6 +521,7 @@ fn compile_modes(
     let mut immediate = false;
     let mut once_per = None;
     let mut conditional = None;
+    let mut random = false;
     // CR 700.2d. Preserve the printed modes. Each chosen occurrence
     // gets its own targets when the host expands the proposal.
     let repeated = header
@@ -473,7 +555,7 @@ fn compile_modes(
         conditional = Some(choice_bounds(&bounds, modes.len(), true)?);
         (1, 1)
     } else if spree {
-        (1, modes.len())
+        (1, if tiered { 1 } else { modes.len() })
     } else {
         let mut fields = Core::parse(Rule::mode_header, &header)
             .ok()?
@@ -495,8 +577,13 @@ fn compile_modes(
             Rule::mode_number => beginning,
             _ => return None,
         };
-        let choice = count.as_str().strip_prefix("choose ")?.strip_suffix(" —")?;
+        let choice = count.as_str().strip_prefix("choose ")?;
+        let choice = choice.strip_suffix(" —").unwrap_or(choice);
         match choice {
+            "one at random" if targets.event => {
+                random = true;
+                (1, 1)
+            }
             "one or both" if modes.len() == 2 => (1, 2),
             "one or more" => (1, modes.len()),
             "any number" => (0, modes.len()),
@@ -531,6 +618,11 @@ fn compile_modes(
         let text = match other.get(i) {
             Some(Some(text)) => text.clone(),
             _ => render_tokens(&mode.tokens, "~").to_ascii_lowercase(),
+        };
+        // CR 702.183a. A name stands before the cost of each mode.
+        let text = match text.split_once(" — ") {
+            Some((name, rest)) if tiered && !name.starts_with('{') => rest.to_owned(),
+            _ => text,
         };
         full_text.push(' ');
         full_text.push_str(&text);
@@ -576,7 +668,7 @@ fn compile_modes(
     if spree {
         nodes.push(
             serde_json::from_value(json!({"abilityId":format!("{id}.spree"),
-            "textSpan":span,"kind":"KEYWORD","keyword":"SPREE"}))
+            "textSpan":span,"kind":"KEYWORD","keyword":if tiered { "TIERED" } else { "SPREE" }}))
             .ok()?,
         );
     }
@@ -587,6 +679,12 @@ fn compile_modes(
     }
     if let Some(bounds) = conditional {
         envelope["modes"]["conditional"] = bounds;
+    }
+    if random {
+        envelope["modes"]["random"] = json!(true);
+    }
+    if apart {
+        envelope["modes"]["differentTargets"] = json!(true);
     }
     if let Some(period) = once_per {
         envelope["modes"]["oncePer"] = json!(period);
@@ -783,6 +881,62 @@ mod tests {
         assert!(
             modal(&text.replace("you control a leader", "Synthetic Mode Source was kicked"))
                 .is_none()
+        );
+    }
+
+    /// REQ-ING-009. CR 700.2, 702.183a. More headers of modes, and what they say about the choice.
+    #[test]
+    fn req_ing_009_other_headers_of_modes() {
+        let two = "\n• Target player draws a card.\n• Target player gains 3 life.";
+        let a = modal(&format!(
+            "{{4}}: Choose one. Activate only as a sorcery.{two}"
+        ))
+        .unwrap();
+        assert_eq!(a["kind"], "ACTIVATED");
+        assert_eq!(a["modes"]["max"], 1);
+        assert!(a.to_string().contains("SORCERY"), "{a}");
+        let enters = "When Synthetic Mode Source enters, choose";
+        let a = modal(&format!("{enters} one at random —{two}")).unwrap();
+        assert_eq!(a["modes"]["random"], true);
+        let apart = "Each mode must target a different player.";
+        let a = modal(&format!("{enters} one or both. {apart}{two}")).unwrap();
+        assert_eq!(a["modes"]["differentTargets"], true);
+        assert_eq!(a["modes"]["max"], 2);
+        assert!(modal(&format!("Choose one or both. {apart}{two}")).is_none());
+        assert!(
+            modal(&format!(
+                "{enters} one or both. {apart}\n• Draw a card.\n• You gain 3 life."
+            ))
+            .is_none()
+        );
+        assert!(modal(&format!("Choose one at random —{two}")).is_none());
+        let tiered =
+            "Tiered\n• First Step — {0} — Draw a card.\n• Next Step — {2} — Draw two cards.";
+        let nodes = modal_nodes(tiered).unwrap();
+        assert_eq!(nodes[0]["keyword"], "TIERED");
+        assert_eq!(nodes[1]["modes"]["max"], 1);
+        assert_eq!(nodes[1]["modes"]["modes"][1]["cost"][0]["mana"], "{2}");
+        assert!(
+            modal_nodes("Tiered\n• First Step — Draw a card.\n• Next Step — {2} — Draw two cards.")
+                .is_none()
+        );
+    }
+
+    /// REQ-ING-009. CR 113.7a. "That permanent" after a countered ability is its source.
+    #[test]
+    fn req_ing_009_source_of_a_countered_ability() {
+        let mut a = json!({"targets":[{"slot":0,"stackKind":"ABILITY"}],"effect":[
+            {"op":"COUNTER_SPELL","objects":{"ref":"TARGET","slot":0},"abilities":"ONLY"},
+            {"op":"TAP_OR_UNTAP","action":"TAP","objects":{"ref":"TARGET","slot":0}}]});
+        let mut wrong = a.clone();
+        wrong["effect"].as_array_mut().unwrap().remove(0);
+        assert!(bind_countered_sources(&mut wrong).is_none());
+        bind_countered_sources(&mut a).unwrap();
+        assert_eq!(a["effect"][0]["rememberSources"], "countered");
+        assert_eq!(a["effect"][0]["objects"]["ref"], "TARGET");
+        assert_eq!(
+            a["effect"][1]["objects"],
+            json!({"ref":"REMEMBERED","key":"countered"})
         );
     }
 

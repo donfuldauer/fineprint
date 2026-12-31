@@ -11,14 +11,17 @@ use crate::choice::{
 use crate::effects::{EffectHost, PlayPermission};
 use crate::format::{
     digital_1::Edit,
-    digital_2::{Action, AfterSeek, CardChange, Destination, Entry, PhysicalChoice},
+    digital_2::{
+        Action, AfterSeek, Amount, CardChange, Destination, Entry, EntryCounters, PhysicalChoice,
+    },
 };
 use crate::interp::{self, EvalContext, InterpEnv};
 use crate::native::NativeOutput;
 use crate::triggers::TriggerEvent;
-use fineprint_dsl::ability::EventKind;
+use fineprint_dsl::ability::{AbilityAST, EventKind};
 use fineprint_dsl::effect::DurationAST;
-use serde_json::Value;
+use fineprint_dsl::expr::PlayerSelectorAST;
+use serde_json::{Map, Value};
 
 #[derive(Default, Clone, Debug)]
 pub(super) struct Digital {
@@ -30,23 +33,36 @@ pub(super) struct Digital {
     /// restart replaced some of them, for the header of a replay. It is a note next to the state:
     /// never encoded or hashed.
     replaced: Arc<BTreeMap<String, String>>,
+    /// The cards that came into the game after it began: conjured ones and those from outside.
+    /// A card never joins or leaves them later, so its id says the same.
+    added: std::collections::BTreeSet<CardId>,
+    /// Spells each player cast this game that aren't from the starting deck.
+    foreign_casts: BTreeMap<PlayerId, i64>,
+    /// The cards that the last action found or made, as they were and as they are, for the
+    /// FOLLOW_MOVE around it. Empty between two decisions, so it is never encoded or hashed.
+    results: Vec<(ObjectId, ObjectId)>,
 }
 
 impl crate::rename::Rename for Edit {
     fn rename(&mut self, _: &mut dyn crate::rename::Names) {}
 }
 
-crate::rename::rename_ids!(Digital { base, edits, changed, specialized } keep { replaced });
+crate::rename::rename_ids!(Digital { base, edits, changed, specialized, added, results } keep { replaced, foreign_casts });
 
 impl Digital {
     /// What a restarted game keeps: only the note of the replaced definitions.
     pub(super) fn restarted(&self) -> Digital {
         Digital {
             replaced: Arc::clone(&self.replaced),
+            added: self.added.clone(),
             ..Digital::default()
         }
     }
     pub(super) fn encode(&self, out: &mut Vec<u8>) {
+        if !self.foreign_casts.is_empty() {
+            out.extend_from_slice(b"ext.digital.casts");
+            self.foreign_casts.encode_canonical(out);
+        }
         if self.changed.is_empty() {
             return;
         }
@@ -66,6 +82,7 @@ fn invalid() -> Interrupt {
 fn pick(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
+    chooser: PlayerId,
     label: &str,
     values: Vec<String>,
 ) -> Result<usize, Interrupt> {
@@ -74,7 +91,7 @@ fn pick(
     };
     let answer = choices.ask(PendingChoiceRequest {
         request_id: choices.next_request_id(),
-        chooser: ctx.controller,
+        chooser,
         choice_type: default.choice_type(),
         reason: ChoiceReason {
             cr: "EXT-DIGITAL 1.0".into(),
@@ -83,7 +100,7 @@ fn pick(
         min: 1,
         max: 1,
         hidden: true,
-        reveal_to: vec![ctx.controller],
+        reveal_to: vec![chooser],
         default_on_timeout: default,
         options: ChoiceOptions::Validator(ValidatorContract {
             min: 1,
@@ -147,6 +164,151 @@ impl World {
             .base
             .get(&card)
             .or_else(|| self.defs.get(&card))
+    }
+
+    /// Notes a card that wasn't in the game as it began.
+    pub(super) fn add_later(&mut self, card: CardId) {
+        self.play.digital.added.insert(card);
+    }
+    /// Whether `card` was in the deck of its owner as the game began.
+    pub(super) fn in_starting_deck(&self, card: CardId) -> bool {
+        let marks = self.events.markers();
+        !marks.is_token(card) && !marks.is_copy(card) && !self.play.digital.added.contains(&card)
+    }
+    /// Counts a cast spell that isn't from the starting deck of its caster.
+    pub(super) fn note_foreign_cast(&mut self, caster: PlayerId, spell: ObjectId) {
+        if self.format.digital_extensions.enabled
+            && self
+                .zones
+                .object(spell)
+                .is_some_and(|o| o.owner != caster || !self.in_starting_deck(o.card))
+        {
+            let n = self.play.digital.foreign_casts.entry(caster).or_default();
+            *n = n.saturating_add(1);
+        }
+    }
+    pub(super) fn foreign_casts(&self, player: PlayerId) -> i64 {
+        let casts = &self.play.digital.foreign_casts;
+        casts.get(&player).copied().unwrap_or_default()
+    }
+    /// What the last digital action found or made, for the FOLLOW_MOVE around it.
+    pub(super) fn digital_results(&self) -> Vec<(ObjectId, Option<ObjectId>)> {
+        let results = self.play.digital.results.iter();
+        results.map(|&(old, new)| (old, Some(new))).collect()
+    }
+    /// The physical card of `ctx.source`, also after the object has left. An edit belongs to
+    /// the card, not to the object.
+    fn source_card(&self, ctx: &EvalContext) -> Option<CardId> {
+        let id = ctx.source?;
+        self.zones
+            .object(id)
+            .map(|o| o.card)
+            .or_else(|| self.lki.get(id).map(crate::memory::LkiRecord::card))
+    }
+    /// The ability that is resolving, as the card of its source has it, and that card.
+    fn this_ability(&self) -> Option<(CardId, AbilityAST)> {
+        use crate::resolve::EntryKind;
+        let stack = &self.play.stack;
+        let entry = match self.play.hooks.resolving {
+            Some(id) => stack.iter().find(|e| e.id == id)?,
+            None => stack.last()?,
+        };
+        let source = entry.source?;
+        let card = self
+            .zones
+            .object(source)
+            .map(|o| o.card)
+            .or_else(|| self.lki.get(source).map(crate::memory::LkiRecord::card))?;
+        let found = |a: &&AbilityAST| match (&entry.kind, a) {
+            (EntryKind::Triggered(t), AbilityAST::Triggered(a)) => {
+                a.base.ability_id == t.ability_id
+            }
+            (EntryKind::Activated, AbilityAST::Activated(a)) => a.effect == entry.instructions,
+            _ => false,
+        };
+        let def = self.defs.get(&card)?;
+        let own = def.faces.iter().flat_map(|f| &f.abilities).find(found);
+        own.cloned().map(|a| (card, a))
+    }
+    /// The registered cards among `keys` whose printed characteristics match `filter`.
+    fn registered_matching<'a>(
+        &self,
+        ctx: &EvalContext,
+        filter: &Map<String, Value>,
+        keys: impl Iterator<Item = &'a String>,
+    ) -> Result<Vec<String>, Interrupt> {
+        use crate::layouts::LayoutQuery;
+        use crate::objects::ManaValueContext;
+        let whole = serde_json::from_value(Value::Object(filter.clone())).map_err(|_| invalid())?;
+        let ObjectSelectorAST::Filter(selector) = whole else {
+            return Err(invalid());
+        };
+        if selector.zones.is_some() {
+            return Err(invalid());
+        }
+        let mut out = Vec::new();
+        for key in keys {
+            let Some(def) = self.catalog.get(key) else {
+                continue;
+            };
+            let query = LayoutQuery::new(ZoneKind::Library);
+            let Ok(printed) = crate::layouts::base_characteristics(def, &query, self.vocabulary)
+            else {
+                continue;
+            };
+            let size = |v: &Option<fineprint_dsl::expr::ValueExpressionAST>| match v {
+                Some(fineprint_dsl::expr::ValueExpressionAST::Literal(n)) => Some(*n),
+                Some(_) => Some(0),
+                None => None,
+            };
+            let mut view = interp::ObjectView::new(
+                ObjectId::new(u64::MAX),
+                fineprint_dsl::expr::Zone::Library,
+                ctx.controller,
+                printed,
+            );
+            let c = &view.characteristics;
+            view.mana_value = c.mana_value(ManaValueContext::OffStack);
+            (view.power, view.toughness) = (size(&c.power), size(&c.toughness));
+            view.keywords = c
+                .abilities
+                .iter()
+                .filter_map(|a| match a {
+                    AbilityAST::Keyword(k) => Some(k.keyword.clone()),
+                    _ => None,
+                })
+                .collect();
+            let fits = match &selector.predicate {
+                None => true,
+                Some(p) => {
+                    interp::eval_predicate_object(self, ctx, p, &view).map_err(|_| invalid())?
+                }
+            };
+            if fits {
+                out.push(key.clone());
+            }
+        }
+        Ok(out)
+    }
+    /// The definitions that a random card can come from: complete cards that a deck can hold.
+    fn random_cards(&self) -> impl Iterator<Item = &String> {
+        use fineprint_dsl::card::{LayoutBehavior, SupportStatus};
+        let whole = |d: &CardDefinitionDSL| {
+            matches!(
+                d.support_status,
+                SupportStatus::AutoParsed | SupportStatus::Verified
+            ) && !matches!(d.layout, LayoutBehavior::Token | LayoutBehavior::DfcToken)
+                && !crate::format::persona_intrigue::supplementary(d)
+                && !crate::format::ext_carnival::supplementary(d)
+                && !d.faces.first().is_none_or(|f| {
+                    f.card_types.is_empty()
+                        || f.card_types
+                            .iter()
+                            .any(|t| matches!(t.as_str(), "Dungeon" | "Emblem" | "Stickers"))
+                })
+        };
+        let cards = self.catalog.iter();
+        cards.filter(move |(_, d)| whole(d)).map(|(key, _)| key)
     }
 
     fn digital_base(&self, card: CardId) -> Result<CardDefinitionDSL, Interrupt> {
@@ -249,7 +411,7 @@ impl World {
         def: CardDefinitionDSL,
         destination: Destination,
     ) -> Result<CardId, Interrupt> {
-        let created = self.conjure_group(out, c, p, std::iter::once(def), destination)?;
+        let created = self.conjure_group(out, c, p, std::iter::once(def), (destination, vec![]))?;
         created.into_iter().next().ok_or_else(invalid)
     }
 
@@ -261,7 +423,7 @@ impl World {
         c: &mut ChoiceContext<'_>,
         p: PlayerId,
         defs: impl ExactSizeIterator<Item = CardDefinitionDSL>,
-        destination: Destination,
+        (destination, counters): (Destination, Vec<(String, i64)>),
     ) -> Result<Vec<CardId>, Interrupt> {
         let count = defs.len();
         if count == 0 {
@@ -285,6 +447,7 @@ impl World {
         let mut entries = Vec::new();
         for (index, def) in defs.enumerate() {
             let card = self.game.issue_card_id().map_err(|_| invalid())?;
+            self.add_later(card);
             self.play
                 .digital
                 .changed
@@ -328,12 +491,22 @@ impl World {
             let before = self.clone();
             self.assemble_entry(&before, |w| {
                 let batch = EventBatch::from_events(entries);
-                let report = if matches!(destination, Destination::BattlefieldTapped) {
-                    let origins = created
-                        .iter()
-                        .filter_map(|&card| w.zones.object_of_card(card))
-                        .collect();
-                    w.with_tapped_entries(origins, |w| w.emit(c, batch))?
+                let tapped = matches!(destination, Destination::BattlefieldTapped);
+                let report = if tapped || !counters.is_empty() {
+                    let seed = super::instructions::MoveEntry {
+                        attached_to: None,
+                        origins: created
+                            .iter()
+                            .filter_map(|&card| w.zones.object_of_card(card))
+                            .collect(),
+                        counters,
+                        tapped,
+                        becomes: Vec::new(),
+                    };
+                    let previous = w.play.hooks.entering.replace(seed);
+                    let report = w.emit(c, batch);
+                    w.play.hooks.entering = previous;
+                    report?
                 } else {
                     w.emit(c, batch)?
                 };
@@ -359,6 +532,16 @@ impl World {
             abilities,
             remove_abilities,
             base_power,
+            base_toughness,
+            set_card_types,
+            set_subtypes,
+            add_card_types,
+            add_subtypes,
+            add_supertypes,
+            colors,
+            mana_cost,
+            gain_this_ability,
+            lose_this_ability,
         } = change;
         // Evaluate both deltas before editing any of the selected
         // cards. Only a single source of each delta is permitted.
@@ -373,9 +556,41 @@ impl World {
             };
         let power = delta(power, power_change)?;
         let toughness = delta(toughness, toughness_change)?;
+        let base = |amount: Option<Amount>| match amount {
+            None => Ok(None),
+            Some(Amount::Fixed(n)) => Ok(Some(n)),
+            Some(Amount::Expr(expr)) => {
+                let n = interp::eval_value(self, ctx, &expr).map_err(|_| invalid())?;
+                i32::try_from(n).map(Some).map_err(|_| invalid())
+            }
+        };
+        let base_power = base(base_power)?;
+        let base_toughness = base(base_toughness)?;
+        let mut abilities = abilities;
+        let mut lost = None;
+        if gain_this_ability || lose_this_ability {
+            let (card, own) = self.this_ability().ok_or_else(invalid)?;
+            if gain_this_ability {
+                abilities.push(own.clone());
+            }
+            if lose_this_ability {
+                lost = Some((self.digital_base(card)?, own.base().ability_id.clone()));
+            }
+        }
         if abilities.iter().any(|a| {
-            use fineprint_dsl::ability::AbilityAST;
-            matches!(a, AbilityAST::Keyword(_) | AbilityAST::Spell(_))
+            // A keyword that no rule carries out is refused, with its parameters.
+            matches!(a, AbilityAST::Spell(_))
+                || matches!(a, AbilityAST::Keyword(k) if {
+                    let mut probe = k.clone();
+                    if crate::format::digital_1::priced_from_card(k)
+                        && let Some(params) = &mut probe.params
+                    {
+                        params.remove("costFromMana");
+                        let cost = crate::keywords::mana_cost_param(&k.keyword, &serde_json::json!("{1}"));
+                        params.insert("cost".into(), cost);
+                    }
+                    crate::keywords::ALL_KEYWORDS.expand(&probe).is_err()
+                })
                 || a.base().link_ids.is_some()
                 || serde_json::to_string(a).is_ok_and(|s| s.contains("ability.resolutionThisTurn."))
         }) {
@@ -410,15 +625,60 @@ impl World {
         }) {
             return Err(invalid());
         }
+        let known = [
+            "Artifact",
+            "Battle",
+            "Creature",
+            "Enchantment",
+            "Instant",
+            "Land",
+            "Luminary",
+            "Sorcery",
+            "Kindred",
+        ];
+        let types = set_card_types.iter().flatten().chain(&add_card_types);
+        if types.into_iter().any(|t| !known.contains(&t.as_str()))
+            || set_card_types.as_ref().is_some_and(Vec::is_empty)
+            || colors
+                .iter()
+                .flatten()
+                .any(|c| !matches!(c.as_str(), "W" | "U" | "B" | "R" | "G"))
+        {
+            return Err(invalid());
+        }
+        let types = crate::format::digital_1::TypeChange {
+            set_card_types,
+            set_subtypes,
+            card_types: add_card_types,
+            subtypes: add_subtypes,
+            supertypes: add_supertypes,
+        };
+        let types = (types != Default::default()).then_some(types);
         Ok(move |e: &mut Edit| {
             if let Some(value) = base_power {
                 e.base_power = Some(value);
                 e.power = 0;
             }
+            if let Some(value) = base_toughness {
+                e.base_toughness = Some(value);
+                e.toughness = 0;
+            }
+            e.types.extend(types.clone());
+            if colors.is_some() {
+                e.colors.clone_from(&colors);
+            }
+            if mana_cost.is_some() {
+                e.mana_cost.clone_from(&mana_cost);
+                e.mana.clear();
+            }
+            if let Some((printed, id)) = &lost {
+                e.lose(printed, id);
+            }
             if remove_abilities {
                 e.remove_abilities = true;
                 e.keywords.clear();
                 e.grants.clear();
+                e.dropped.clear();
             }
             e.grants.extend(abilities.iter().cloned());
             e.keywords.extend(keywords.iter().cloned());
@@ -437,9 +697,8 @@ impl World {
         if !self.format.digital_extensions.enabled {
             return Err(invalid());
         }
-        let action: Action =
-            serde_json::from_value(Value::Object(params.clone().into_iter().collect()))
-                .map_err(|_| invalid())?;
+        let action = crate::format::digital_2::parse(params).ok_or_else(invalid)?;
+        self.play.digital.results.clear();
         let p = ctx.controller;
         let selected = |w: &World, s: &ObjectSelectorAST| -> Result<Vec<CardId>, Interrupt> {
             Ok(interp::select_objects(w, ctx, s)
@@ -456,8 +715,34 @@ impl World {
             let n = interp::eval_value(w, ctx, &expr).map_err(|_| invalid())?;
             usize::try_from(n.max(0)).map_err(|_| invalid())
         };
+        // Who makes the cards: the controller, unless the action names players.
+        let makers =
+            |w: &World, player: Option<PlayerSelectorAST>| -> Result<Vec<PlayerId>, Interrupt> {
+                let Some(selector) = player else {
+                    return Ok(vec![p]);
+                };
+                Ok(interp::resolve_players(w, ctx, &selector)
+                    .map_err(|_| invalid())?
+                    .items)
+            };
+        // The counters matter only on the battlefield.
+        let with = |w: &World,
+                    zone: Option<Destination>,
+                    counters: Option<EntryCounters>|
+         -> Result<(Destination, Vec<(String, i64)>), Interrupt> {
+            let zone = zone.unwrap_or_default();
+            let entering = matches!(
+                zone,
+                Destination::Battlefield | Destination::BattlefieldTapped
+            );
+            if counters.is_some() && !entering {
+                return Err(invalid());
+            }
+            Ok((zone, w.entry_amounts(ctx, counters)?))
+        };
         let draft = matches!(&action, Action::Draft { .. });
-        let mut created = Vec::new();
+        // The new cards, each with the player who made it.
+        let mut created: Vec<(PlayerId, CardId)> = Vec::new();
         let mut then_edit = None;
         let mut deploy = None;
         match action {
@@ -465,38 +750,75 @@ impl World {
                 definition,
                 zone,
                 count,
+                player,
+                entry_counters,
                 then_edit: change,
             } => {
                 then_edit = change
                     .map(|edit| self.card_change(ctx, *edit))
                     .transpose()?;
                 let count = quantity(self, count)?;
+                let to = with(self, zone, entry_counters)?;
                 let def = self.catalog.get(&definition).cloned().ok_or_else(invalid)?;
-                self.reserve_objects(count)?;
-                created = self.conjure_group(
-                    out,
-                    c,
-                    p,
-                    std::iter::repeat_n(def, count),
-                    zone.unwrap_or_default(),
-                )?;
+                for who in makers(self, player)? {
+                    self.reserve_objects(count)?;
+                    let defs = std::iter::repeat_n(def.clone(), count);
+                    let cards = self.conjure_group(out, c, who, defs, to.clone())?;
+                    created.extend(cards.into_iter().map(|card| (who, card)));
+                }
+            }
+            Action::ConjureRandom {
+                objects,
+                zone,
+                count,
+                player,
+                entry_counters,
+                then_edit: change,
+            } => {
+                then_edit = change
+                    .map(|edit| self.card_change(ctx, *edit))
+                    .transpose()?;
+                let count = quantity(self, count)?;
+                let to = with(self, zone, entry_counters)?;
+                let pool = self.registered_matching(ctx, &objects, self.random_cards())?;
+                if pool.is_empty() || count == 0 {
+                    return Ok(());
+                }
+                for who in makers(self, player)? {
+                    self.reserve_objects(count)?;
+                    // Each one is picked anew, so two can be the same.
+                    let defs = (0..count)
+                        .map(|_| {
+                            let at = self.random_below(pool.len() as u64) as usize;
+                            self.catalog[&pool[at]].clone()
+                        })
+                        .collect::<Vec<_>>();
+                    let cards = self.conjure_group(out, c, who, defs.into_iter(), to.clone())?;
+                    created.extend(cards.into_iter().map(|card| (who, card)));
+                }
             }
             Action::Duplicate {
                 objects,
                 zone,
+                player,
+                entry_counters,
                 then_edit: change,
             } => {
                 then_edit = change
                     .map(|edit| self.card_change(ctx, *edit))
                     .transpose()?;
                 let cards = selected(self, &objects)?;
-                self.reserve_objects(cards.len())?;
+                let to = with(self, zone, entry_counters)?;
                 let defs = cards
                     .into_iter()
                     .map(|card| self.digital_base(card))
                     .collect::<Result<Vec<_>, _>>()?;
-                created =
-                    self.conjure_group(out, c, p, defs.into_iter(), zone.unwrap_or_default())?;
+                for who in makers(self, player)? {
+                    self.reserve_objects(defs.len())?;
+                    let new = defs.clone().into_iter();
+                    let cards = self.conjure_group(out, c, who, new, to.clone())?;
+                    created.extend(cards.into_iter().map(|card| (who, card)));
+                }
             }
             Action::Seek {
                 top,
@@ -624,6 +946,8 @@ impl World {
                     })
                     .collect::<Vec<_>>();
                 self.detect_events(&events)?;
+                self.play.digital.results =
+                    found.iter().map(|&(_, old, new, _)| (old, new)).collect();
                 if let Some(change) = change {
                     for (_, _, _, card) in found {
                         self.digital_edit(card, &change)?;
@@ -658,6 +982,10 @@ impl World {
                     out.bus.push(report);
                     Ok(())
                 })?;
+                self.play.digital.results = found
+                    .iter()
+                    .filter_map(|&(_, old, _, card)| Some((old, self.zones.object_of_card(card)?)))
+                    .collect();
             }
             Action::ConjureFromBook {
                 spellbook,
@@ -665,6 +993,10 @@ impl World {
                 random,
                 all,
                 zone,
+                player,
+                count,
+                filter,
+                entry_counters,
                 then_edit: change,
             } => {
                 then_edit = change
@@ -682,26 +1014,36 @@ impl World {
                 {
                     return Err(invalid());
                 }
-                if all {
-                    if random || !matches!(zone, Some(Destination::Library)) {
-                        return Err(invalid());
+                if all && (random || count.is_some()) {
+                    return Err(invalid());
+                }
+                let to = with(self, zone, entry_counters)?;
+                let count = quantity(self, count)?;
+                if let Some(filter) = filter {
+                    pool = self.registered_matching(ctx, &filter, pool.iter())?;
+                }
+                for who in makers(self, player)? {
+                    let mut left = pool.clone();
+                    let mut keys = Vec::new();
+                    if all {
+                        keys = std::mem::take(&mut left);
                     }
-                    self.reserve_objects(pool.len())?;
-                    let defs = pool
+                    // The cards of one instruction differ. A short book gives what it has.
+                    while !all && keys.len() < count && !left.is_empty() {
+                        let at = if random {
+                            self.random_below(left.len() as u64) as usize
+                        } else {
+                            pick(c, ctx, p, &spellbook, left.clone())?
+                        };
+                        keys.push(left.remove(at));
+                    }
+                    self.reserve_objects(keys.len())?;
+                    let defs = keys
                         .iter()
                         .map(|key| self.catalog[key].clone())
                         .collect::<Vec<_>>();
-                    created =
-                        self.conjure_group(out, c, p, defs.into_iter(), Destination::Library)?;
-                } else {
-                    self.reserve_objects(1)?;
-                    let chosen = if random {
-                        self.random_below(pool.len() as u64) as usize
-                    } else {
-                        pick(c, ctx, &spellbook, pool.clone())?
-                    };
-                    let def = self.catalog[&pool[chosen]].clone();
-                    created.push(self.conjure(out, c, p, def, zone.unwrap_or_default())?);
+                    let cards = self.conjure_group(out, c, who, defs.into_iter(), to.clone())?;
+                    created.extend(cards.into_iter().map(|card| (who, card)));
                 }
             }
             Action::Draft {
@@ -710,6 +1052,7 @@ impl World {
                 twice,
                 put_onto_battlefield,
                 choose_one,
+                player,
                 then_edit: change,
             } => {
                 if (choose_one && (!twice || put_onto_battlefield.is_none()))
@@ -723,29 +1066,33 @@ impl World {
                 then_edit = change
                     .map(|edit| self.card_change(ctx, *edit))
                     .transpose()?;
-                let count = if twice { 2 } else { 1 };
-                self.reserve_objects(count)?;
+                let count: usize = if twice { 2 } else { 1 };
                 pool.sort();
                 pool.dedup();
-                for _ in 0..count {
+                let drafters = makers(self, player)?;
+                self.reserve_objects(count.checked_mul(drafters.len()).ok_or_else(invalid)?)?;
+                for who in drafters
+                    .into_iter()
+                    .flat_map(|who| std::iter::repeat_n(who, count))
+                {
                     // Each offer samples the same full book independently.
                     let mut offer = pool.clone();
                     self.game.prng_mut().shuffle(&mut offer);
                     offer.truncate(3);
-                    let chosen = pick(c, ctx, &spellbook, offer.clone())?;
+                    let chosen = pick(c, ctx, who, &spellbook, offer.clone())?;
                     let card = self.conjure(
                         out,
                         c,
-                        p,
+                        who,
                         self.catalog[&offer[chosen]].clone(),
                         Destination::Hand,
                     )?;
                     // Drafting twice is two occurrences, even if their
                     // follow-up deploys both results simultaneously.
                     self.detect_events(&[TriggerEvent::new(vec![EventKind::Conjured])
-                        .with_player(p)
+                        .with_player(who)
                         .with_object(None, self.zones.object_of_card(card))])?;
-                    created.push(card);
+                    created.push((who, card));
                 }
                 deploy = put_onto_battlefield.map(|entry| (entry, choose_one));
             }
@@ -794,7 +1141,7 @@ impl World {
                     let key = if let Some(choice) = &paid {
                         variants.get(choice)
                     } else {
-                        let i = pick(c, ctx, "Specialize", variants.keys().cloned().collect())?;
+                        let i = pick(c, ctx, p, "Specialize", variants.keys().cloned().collect())?;
                         variants.values().nth(i)
                     }
                     .ok_or_else(invalid)?;
@@ -828,47 +1175,28 @@ impl World {
                         .digital
                         .edits
                         .get(&card)
-                        .is_some_and(|e| e.team_spent)
+                        .is_some_and(|e| e.team_spent && !e.has_team())
                 {
                     self.reserve_objects(1)?;
                     let other =
                         self.conjure(out, c, p, self.digital_base(card)?, Destination::Hand)?;
-                    created.push(other);
+                    created.push((p, other));
                     for id in [card, other] {
-                        self.digital_edit(id, |e| e.team_spent = true)?;
+                        self.digital_edit(id, Edit::spend_team)?;
                     }
                 }
             }
             Action::Perpetual {
                 objects,
-                power,
-                toughness,
-                power_change,
-                toughness_change,
                 choose,
-                keywords,
-                abilities,
-                remove_abilities,
-                base_power,
+                change,
             } => {
                 use crate::effects::{ObjectChoice, choose_objects};
                 use fineprint_dsl::{
                     choice::{ChoiceKind, ChoiceSpec},
-                    expr::{PlayerSelectorAST, ReferenceAST},
+                    expr::ReferenceAST,
                 };
-                let change = self.card_change(
-                    ctx,
-                    CardChange {
-                        power,
-                        toughness,
-                        power_change,
-                        toughness_change,
-                        keywords,
-                        abilities,
-                        remove_abilities,
-                        base_power,
-                    },
-                )?;
+                let change = self.card_change(ctx, *change)?;
                 let cards = if let Some(choice) = choose {
                     let mut spec = ChoiceSpec::new(
                         PlayerSelectorAST::Ref(ReferenceAST::Controller),
@@ -918,20 +1246,17 @@ impl World {
                     })?;
                 }
             }
-            Action::Intensify { group } => {
+            Action::Intensify { group, amount } => {
                 use crate::format::digital_2::IntensityGroup;
-                let source = ctx
-                    .source
-                    .and_then(|id| self.zones.object(id))
-                    .ok_or_else(invalid)?;
-                let original = self
-                    .defs
-                    .get(&source.card)
-                    .and_then(|d| d.faces.first())
-                    .ok_or_else(invalid)?;
-                if crate::format::digital_1::starting_intensity(&original.abilities).is_none() {
-                    return Err(invalid());
-                }
+                let amount = quantity(self, amount)?;
+                let amount = i32::try_from(amount).map_err(|_| invalid())?;
+                // The value belongs to the card, wherever that is by now. A token has none.
+                let Some(source) = self.source_card(ctx) else {
+                    return Ok(());
+                };
+                let Some(original) = self.defs.get(&source).and_then(|d| d.faces.first()) else {
+                    return Ok(());
+                };
                 let mut selected = Vec::new();
                 // Record recipients before applying the first edit. Each
                 // Chorus card has a separate printed starting intensity.
@@ -948,22 +1273,21 @@ impl World {
                         continue;
                     };
                     let affected = match group {
-                        IntensityGroup::SelfCard => card.card == source.card,
+                        IntensityGroup::SelfCard => card.card == source,
                         IntensityGroup::SameName => card.owner == p && face.name == original.name,
                         IntensityGroup::Chorus => {
                             card.owner == p && face.subtypes.iter().any(|t| t == "Chorus")
                         }
                     };
-                    if affected
-                        && let Some(initial) =
-                            crate::format::digital_1::starting_intensity(&face.abilities)
-                    {
+                    if affected {
+                        let initial = crate::format::digital_1::initial_intensity(&face.abilities);
                         selected.push((card.card, initial));
                     }
                 }
                 for (card, initial) in selected {
                     self.digital_edit(card, |edit| {
-                        edit.intensity = Some(edit.intensity.unwrap_or(initial).saturating_add(1));
+                        edit.intensity =
+                            Some(edit.intensity.unwrap_or(initial).saturating_add(amount));
                     })?;
                 }
             }
@@ -1008,7 +1332,7 @@ impl World {
                             ))
                         })
                         .collect::<Result<_, Interrupt>>()?;
-                    let i = pick(c, ctx, "Heist", labels)?;
+                    let i = pick(c, ctx, p, "Heist", labels)?;
                     // The choice is private, so the card stays face down. CR 406.3: its
                     // chooser may keep looking at it.
                     let request = MoveRequest {
@@ -1037,6 +1361,7 @@ impl World {
                                 exile_on_graveyard: false,
                                 until_next_grant: false,
                                 enters_tapped: false,
+                                only_if: None,
                                 source: ctx.source,
                                 granted_by: p,
                             },
@@ -1049,31 +1374,32 @@ impl World {
         if !created.is_empty() && !draft {
             let events = created
                 .iter()
-                .copied()
-                .map(|card| {
+                .map(|&(who, card)| {
                     TriggerEvent::new(vec![EventKind::Conjured])
-                        .with_player(p)
+                        .with_player(who)
                         .with_object(None, self.zones.object_of_card(card))
                 })
                 .collect::<Vec<_>>();
             self.detect_events(&events)?;
         }
         if let Some(change) = then_edit {
-            for &card in &created {
+            for &(_, card) in &created {
                 self.digital_edit(card, &change)?;
             }
         }
+        let made: Vec<CardId> = created.iter().map(|&(_, card)| card).collect();
         if let Some((entry, choose_one)) = deploy {
             let mut results = created
                 .into_iter()
-                .filter_map(|card| self.zones.object_of_card(card))
-                .filter(|id| self.zones.contents(ZoneId::Hand(p)).contains(id))
+                .filter_map(|(who, card)| Some((who, self.zones.object_of_card(card)?)))
+                .filter(|(who, id)| self.zones.contents(ZoneId::Hand(*who)).contains(id))
+                .map(|(_, id)| id)
                 .collect::<Vec<_>>();
             if choose_one && results.len() > 1 {
                 use crate::effects::{ObjectChoice, choose_objects};
                 use fineprint_dsl::{
                     choice::{ChoiceKind, ChoiceSpec},
-                    expr::{PlayerSelectorAST, ReferenceAST},
+                    expr::ReferenceAST,
                 };
                 let mut spec = ChoiceSpec::new(
                     PlayerSelectorAST::Ref(ReferenceAST::Controller),
@@ -1117,6 +1443,13 @@ impl World {
                     Ok(())
                 })?;
             }
+        }
+        if !made.is_empty() {
+            self.play.digital.results = made
+                .into_iter()
+                .filter_map(|card| self.zones.object_of_card(card))
+                .map(|id| (id, id))
+                .collect();
         }
         Ok(())
     }

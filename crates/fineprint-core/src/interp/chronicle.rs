@@ -30,9 +30,13 @@ pub struct Chronicle {
     pub(crate) mutations: BTreeMap<ObjectId, i64>,
     /// CR 120.1. The sources that have dealt damage, with whether it was combat damage.
     pub(crate) dealt: BTreeSet<(ObjectId, bool)>,
+    /// CR 500.9. How many upkeep steps (`false`) and end steps (`true`) this turn has had.
+    pub(crate) steps: BTreeMap<bool, i64>,
+    /// CR 701.52a. How many venues each player has visited this turn.
+    pub(crate) venues: BTreeMap<PlayerId, i64>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt } keep { looks });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt } keep { looks, steps, venues });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -46,6 +50,8 @@ impl Chronicle {
         self.counters.clear();
         self.looks.clear();
         self.targeted.clear();
+        self.steps.clear();
+        self.venues.clear();
     }
 
     /// The number of counters put on `object` this turn, of `kind` and by one of `by` if given.
@@ -103,5 +109,13 @@ impl CanonicalEncode for Chronicle {
         self.attacks.encode_canonical(out);
         self.mutations.encode_canonical(out);
         self.dealt.encode_canonical(out);
+        if !self.steps.is_empty() {
+            out.extend_from_slice(b"STEPS");
+            self.steps.encode_canonical(out);
+        }
+        if !self.venues.is_empty() {
+            out.extend_from_slice(b"VENUES");
+            self.venues.encode_canonical(out);
+        }
     }
 }

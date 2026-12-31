@@ -26,6 +26,7 @@ enum Lands {
 fn output_set(a: &ActivatedAbilityAST) -> Option<(Lands, &[InstructionMode])> {
     let [
         Instruction::ChooseMode {
+            hidden: None,
             chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
             min: 1,
             max: 1,

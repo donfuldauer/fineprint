@@ -790,6 +790,7 @@ fn req_dsl_014_cumulative_upkeep_expansion_shape() {
         json!([
             {"op": "PUT_COUNTERS", "objects": s(), "kind": "age", "count": {"LITERAL": 1}},
             {"op": "UNLESS", "payer": {"ref": "CONTROLLER"}, "cost": [mana("{1}")],
+                "costTimes": {"ATTR": {"ref": "SELF", "attr": {"COUNTERS": "age"}}},
                 "body": [sacrifice_self()]},
         ])
     );

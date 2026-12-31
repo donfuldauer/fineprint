@@ -22,12 +22,15 @@ use fineprint_dsl::ability::{
     StepId, TargetSlotAST, Trigger, TriggeredAbilityAST,
 };
 use fineprint_dsl::effect::{DurationAST, Instruction};
-use fineprint_dsl::expr::{Cmp, ObjectSelectorAST, PredicateAST, ValueExpressionAST, Zone};
+use fineprint_dsl::expr::{
+    Cmp, ObjectSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
+};
 
 use super::flow::FlowHost;
 use super::state::StateHost;
 use super::{
-    EffectHost, broken, env, first_player, interp_err, objects_of, players_of, wrong_family,
+    EffectHost, broken, env, first_player, interp_err, objects_of, players_of, value_of,
+    wrong_family,
 };
 use crate::choice::definition_errors;
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
@@ -415,6 +418,7 @@ fn dispatch<H: FlowHost>(
             one_shot,
             this_turn,
             duration,
+            terms,
         } => create_delayed(
             host,
             ctx,
@@ -422,7 +426,12 @@ fn dispatch<H: FlowHost>(
             effect,
             targets.as_deref(),
             captures.as_ref(),
-            (*one_shot, *this_turn == Some(true), duration.as_ref()),
+            (
+                *one_shot,
+                *this_turn == Some(true),
+                duration.as_ref(),
+                terms.as_deref(),
+            ),
         ),
         Instruction::ReflexiveTrigger {
             if_action_taken,
@@ -731,6 +740,13 @@ fn delayed_ability(
     }
 }
 
+/// The numbers that are read from what the current resolution did.
+const LIVE_NUMBERS: [&str; 3] = [
+    "resolution.lifeLostThisWay",
+    "resolution.excessDamage",
+    "resolution.excessDamage.creature",
+];
+
 /// CREATE_DELAYED_TRIGGER (CR 603.7, 603.7a, 603.7b, 603.7c, 603.7d, 603.7e): the captured
 /// objects and players are fixed now, objects by their current ids, and never re-resolved
 /// (CR 603.7c, CR 400.7). Capture naming: the first one under `name`, the k-th (k >= 1) under
@@ -743,7 +759,12 @@ fn create_delayed<H: ContinuousHost>(
     effect: &[Instruction],
     targets: Option<&[TargetSlotAST]>,
     captures: Option<&BTreeMap<String, ObjectSelectorAST>>,
-    (one_shot, this_turn, duration): (bool, bool, Option<&DurationAST>),
+    (one_shot, this_turn, duration, terms): (
+        bool,
+        bool,
+        Option<&DurationAST>,
+        Option<&fineprint_dsl::effect::DelayedTerms>,
+    ),
 ) -> Result<(), Interrupt> {
     // CR 603.7d, CR 603.7e: the source of the creating spell or ability.
     let source = ctx
@@ -751,6 +772,16 @@ fn create_delayed<H: ContinuousHost>(
         .ok_or_else(|| broken("CREATE_DELAYED_TRIGGER needs a source"))?;
     let mut captured = BTreeMap::new();
     for (name, sel) in captures.into_iter().flatten() {
+        // CR 400.7f. An Aura that went to the graveyard with what it enchanted is the card there.
+        if *sel == ObjectSelectorAST::Ref(ReferenceAST::SelfRef)
+            && let Some([Referent::Object(aura)]) = ctx
+                .bindings
+                .get(crate::interp::AURA_CARD)
+                .map(Vec::as_slice)
+        {
+            captured.insert(name.clone(), EventField::Object(*aura));
+            continue;
+        }
         let mut objects = objects_of(host, ctx, sel)?;
         objects.sort_unstable();
         let mut players = BTreeSet::new();
@@ -804,10 +835,56 @@ fn create_delayed<H: ContinuousHost>(
             EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true)),
         );
     }
-    let ability = delayed_ability(trigger, effect, targets);
+    let mut ability = delayed_ability(trigger, effect, targets);
+    // CR 603.7c, 608.2h. A number of this resolution is what it is now, also if the trigger
+    // resolves much later. Without such a number the trigger keeps its recorded form.
+    if let Ok(text) = serde_json::to_string(&ability)
+        && text.contains(crate::triggers::RESOLUTION_NUMBER)
+    {
+        let names = |key: &str| text.contains(&format!("\"{key}\""));
+        capture_numbers(ctx, &names, &mut captured);
+        for key in LIVE_NUMBERS {
+            if names(key) {
+                let n = value_of(host, ctx, &ValueExpressionAST::Memory(key.into()))?;
+                let n = fineprint_dsl::ability::FilterValue::Int(n);
+                captured.insert(key.into(), EventField::Value(n));
+            }
+        }
+    }
+    let mut controllers = vec![ctx.controller];
+    if let Some(terms) = terms {
+        use fineprint_dsl::ability::{ActivationLimit, FilterValue};
+        let flag = || EventField::Value(FilterValue::Bool(true));
+        ability.intervening_if.clone_from(&terms.intervening_if);
+        if let Some(uses) = terms.uses {
+            ability.limit = Some(ActivationLimit {
+                per_turn: None,
+                per_game: Some(uses),
+            });
+            captured.insert(crate::triggers::LIMITED_USES.into(), flag());
+        }
+        if let Some(player) = &terms.player {
+            controllers = crate::interp::resolve_players(env(host), ctx, player)
+                .map_err(interp_err)?
+                .items;
+        }
+        if terms.not_this_turn == Some(true) {
+            let turn = i64::try_from(env(host).turn_number()).unwrap_or(i64::MAX);
+            captured.insert(
+                crate::triggers::AFTER_TURN.into(),
+                EventField::Value(FilterValue::Int(turn)),
+            );
+        }
+        if terms.boon == Some(true) {
+            captured.insert(crate::triggers::BOON.into(), flag());
+        }
+    }
     // CR 603.7a: it exists (and can trigger) only from now on; the host's store owns that.
-    host.register_delayed_trigger(source, ctx.controller, ability, captured, one_shot)
-        .map_err(host_err)?;
+    for controller in controllers {
+        let (ability, captured) = (ability.clone(), captured.clone());
+        host.register_delayed_trigger(source, controller, ability, captured, one_shot)
+            .map_err(host_err)?;
+    }
     Ok(())
 }
 
@@ -883,6 +960,15 @@ fn capture_named(
             }
         }
     }
+    capture_numbers(ctx, &names, captured);
+}
+
+/// CR 608.2h. Captures every number of this resolution that `names` accepts.
+fn capture_numbers(
+    ctx: &EvalContext,
+    names: &impl Fn(&str) -> bool,
+    captured: &mut BTreeMap<String, EventField>,
+) {
     for (key, value) in &ctx.chosen {
         if let crate::interp::ChosenValue::Number(n) = value
             && key.starts_with(crate::triggers::RESOLUTION_NUMBER)

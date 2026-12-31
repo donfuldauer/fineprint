@@ -544,6 +544,7 @@ impl Reads<'_> {
             | LayerModification::ModifyPt { .. }
             | LayerModification::PtByObject { .. }
             | LayerModification::GrantScavengeAtManaCost
+            | LayerModification::SetName(_)
             | LayerModification::InsertNameSticker { .. }
             | LayerModification::SetSourceController
             | LayerModification::SwitchPt => false,
@@ -645,6 +646,8 @@ impl Reads<'_> {
             | PredicateAST::NoAbilities
             | PredicateAST::IsMulticolored
             | PredicateAST::HasAdventure
+            | PredicateAST::IsDoubleFaced
+            | PredicateAST::HasAbility { .. }
             | PredicateAST::FaceUp
             | PredicateAST::FaceDown
             | PredicateAST::Tapped
@@ -675,6 +678,7 @@ impl Reads<'_> {
             | PredicateAST::AttackedLastTurn { .. }
             | PredicateAST::ControlledSinceTurnBegan
             | PredicateAST::CastFromZone { .. }
+            | PredicateAST::CouldBeTargetOf { .. }
             | PredicateAST::WasCast => true,
             PredicateAST::HasCounter { kind, compare } => {
                 self.kind(kind) || compare.as_ref().is_some_and(|(_, v)| self.value(v))
@@ -799,6 +803,7 @@ impl Reads<'_> {
             | CostAST::Forage => false,
             CostAST::Detach { object } => self.reference(object),
             CostAST::TapObjects { selector, count }
+            | CostAST::UntapObjects { selector, count }
             | CostAST::ReturnManyToHand { selector, count }
             | CostAST::Sacrifice { selector, count } => self.objects(selector) || self.value(count),
             CostAST::PutInLibrary { selector, .. }
@@ -858,6 +863,7 @@ impl Reads<'_> {
                 entry_counters,
                 attacking,
                 face_down_as,
+                enter_as,
                 objects,
                 to_zone: _,
                 position: _,
@@ -873,6 +879,7 @@ impl Reads<'_> {
                         .as_ref()
                         .is_some_and(fineprint_dsl::effect::EnterAttacking::attacks)
                     || face_down_as.is_some()
+                    || enter_as.is_some()
                     || attached_to.as_ref().is_some_and(|s| self.objects(s))
                     || entry_counters
                         .as_ref()
@@ -901,8 +908,8 @@ impl Reads<'_> {
                 no_regeneration: _,
             }
             | Instruction::Regenerate { objects, then: _ }
-            | Instruction::RemoveFromCombat { objects }
-            | Instruction::BecomeBlocked { objects }
+            | Instruction::RemoveFromCombat { objects, .. }
+            | Instruction::BecomeBlocked { objects, .. }
             | Instruction::PutSticker { objects, kind: _ }
             | Instruction::TapOrUntap { objects, action: _ } => self.objects(objects),
             Instruction::If {
@@ -917,6 +924,7 @@ impl Reads<'_> {
             Instruction::ForEach {
                 iterator,
                 bind: _,
+                include_gone: _,
                 body,
             } => {
                 // The body names each object it finds by a variable.

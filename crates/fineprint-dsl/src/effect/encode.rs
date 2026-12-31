@@ -18,9 +18,12 @@ fn movement(step: &Instruction) -> Option<&Instruction> {
     use Instruction as I;
     match step {
         I::Mill { .. }
+        | I::Draw { .. }
         | I::Discard { .. }
         | I::Sacrifice { .. }
         | I::Destroy { .. }
+        | I::Manifest { .. }
+        | I::Cloak { .. }
         | I::CounterSpell {
             abilities: None, ..
         }
@@ -30,10 +33,27 @@ fn movement(step: &Instruction) -> Option<&Instruction> {
             shuffle_first: None | Some(false),
             ..
         } => Some(step),
-        I::Move {
-            face_down: None | Some(false),
-            ..
-        } => Some(step),
+        I::Move { .. } => Some(step),
+        // docs/EXT-DIGITAL.md. The cards that these actions find or make.
+        I::NativeEffect(n)
+            if n.id == "native.digital"
+                && n.params
+                    .get("kind")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|k| {
+                        matches!(
+                            k,
+                            "CONJURE"
+                                | "CONJURE_RANDOM"
+                                | "CONJURE_FROM_BOOK"
+                                | "DUPLICATE"
+                                | "DRAFT"
+                                | "SEEK"
+                        )
+                    }) =>
+        {
+            Some(step)
+        }
         I::ChooseFrom { body, .. }
         | I::May { body, .. }
         | I::If {
@@ -75,9 +95,13 @@ impl Instruction {
                 to_zone,
                 face_down,
                 face_down_as,
+                enter_as,
                 transformed,
                 ..
             } => {
+                if enter_as.is_some() && (face_down.is_some() || *transformed == Some(true)) {
+                    return Err("enterAs excludes faceDown and transformed".to_owned());
+                }
                 if face_down_as.is_some()
                     && (*face_down != Some(true) || *transformed == Some(true))
                 {
@@ -86,6 +110,7 @@ impl Instruction {
                 if attached_to.is_some()
                     || entry_counters.is_some()
                     || face_down_as.is_some()
+                    || enter_as.is_some()
                     || attacking
                         .as_ref()
                         .is_some_and(super::EnterAttacking::attacks)
@@ -244,6 +269,10 @@ impl Instruction {
             {
                 Err("AMASS subtype must be a creature subtype".into())
             }
+            I::Amass {
+                remember_as: Some(key),
+                ..
+            } => check_free_str(key, "rememberAs"),
             I::PlayPermissionGrant {
                 until_next_grant: Some(false),
                 ..
@@ -326,12 +355,13 @@ impl Instruction {
                 let mut ids = std::collections::BTreeSet::new();
                 check_non_empty(abilities, "abilities")?;
                 for a in abilities {
-                    if !matches!(a, AbilityAST::Triggered(_) | AbilityAST::Static(_))
+                    if matches!(a, AbilityAST::Keyword(_) | AbilityAST::Spell(_))
                         || a.base().functions_in.as_deref() != Some(&[crate::expr::Zone::Command])
                         || !ids.insert(&a.base().ability_id)
                     {
                         return Err(
-                            "expected distinct static or triggered command abilities".into()
+                            "expected distinct static, triggered or activated command abilities"
+                                .into(),
                         );
                     }
                 }
@@ -383,9 +413,25 @@ impl Instruction {
                 captures,
                 this_turn,
                 duration,
+                terms,
+                one_shot,
                 ..
             } => {
                 use super::DurationAST as D;
+                if let Some(terms) = terms {
+                    if **terms == super::DelayedTerms::default() {
+                        return Err("empty terms of a delayed trigger".to_owned());
+                    }
+                    if terms.uses.is_some_and(|n| n < 2) || terms.uses.is_some() && *one_shot {
+                        return Err("`uses` is 2 or more and excludes `oneShot`".to_owned());
+                    }
+                    if [terms.not_this_turn, terms.boon].contains(&Some(false)) {
+                        return Err("`notThisTurn` and `boon` are true or absent".to_owned());
+                    }
+                    if terms.not_this_turn.is_some() && *this_turn == Some(true) {
+                        return Err("`notThisTurn` contradicts `thisTurn`".to_owned());
+                    }
+                }
                 if duration.is_some()
                     && (*this_turn == Some(true)
                         || !matches!(
@@ -514,10 +560,13 @@ impl Instruction {
                 ) {
                     let mut expected =
                         crate::choice::ChoiceSpec::new(choice.chooser.clone(), choice.kind);
+                    // A SELECTOR stands for the most common creature types of those cards.
                     let closed =
                         matches!(choice.kind, ChoiceKind::CreatureType | ChoiceKind::CardType)
                             && matches!(&choice.candidates, Some(ChoiceCandidates::Enum(words))
-                        if !words.is_empty());
+                        if !words.is_empty())
+                            || choice.kind == ChoiceKind::CreatureType
+                                && matches!(choice.candidates, Some(ChoiceCandidates::Selector(_)));
                     if choice.card_name_type().is_some()
                         || closed
                         || choice.kind == ChoiceKind::Color
@@ -554,12 +603,23 @@ impl Instruction {
                     }
                 } else if choice.kind == ChoiceKind::Player {
                     use crate::expr::ValueExpressionAST::Literal;
-                    if !matches!(choice.candidates, Some(ChoiceCandidates::Players(_)))
+                    // The players of a predicate, which says nothing about zones or an order.
+                    let described = matches!(&choice.candidates,
+                        Some(ChoiceCandidates::Selector(crate::expr::ObjectSelectorAST::Filter(f)))
+                            if f.predicate.is_some()
+                                && f.zones.is_none()
+                                && f.count.is_none()
+                                && f.ordering.is_none());
+                    if !(described
+                        || matches!(choice.candidates, Some(ChoiceCandidates::Players(_))))
                         || !matches!(choice.min, Some(Literal(1)))
                         || !matches!(choice.max, Some(Literal(1)))
                         || choice.up_to == Some(true)
                     {
-                        return Err("CHOOSE_FROM needs exactly one PLAYER from PLAYERS".into());
+                        return Err(
+                            "CHOOSE_FROM needs exactly one PLAYER from PLAYERS or a predicate"
+                                .into(),
+                        );
                     }
                 } else if choice.kind != ChoiceKind::Objects
                     || !matches!(choice.candidates, Some(ChoiceCandidates::Selector(_)))
@@ -662,8 +722,17 @@ impl Instruction {
                 before,
                 controller_bind,
                 previous_bind,
+                bind_hidden,
             } => {
                 check_bound_var(bind)?;
+                if bind_hidden == &Some(false)
+                    || bind_hidden.is_some()
+                        && (before.is_some()
+                            || controller_bind.is_some()
+                            || previous_bind.is_some())
+                {
+                    return Err("bindHidden is true or absent, and stands alone".into());
+                }
                 if let Some(player) = controller_bind {
                     check_bound_var(player)?;
                     if player == bind {
@@ -686,7 +755,9 @@ impl Instruction {
                             I::Mill { .. }
                                 | I::Discard { .. }
                                 | I::CounterSpell { .. }
+                                | I::Draw { .. }
                                 | I::SearchLibrary { .. }
+                                | I::NativeEffect(_)
                                 | I::Move {
                                     to_zone: crate::expr::Zone::Battlefield,
                                     ..
@@ -696,10 +767,39 @@ impl Instruction {
                 {
                     return Err("FOLLOW_MOVE needs a battlefield departure for this filter".into());
                 }
+                // CR 406.3, 708.2. Nobody could name the cards otherwise.
+                if bind_hidden.is_none()
+                    && matches!(
+                        action,
+                        Some(I::Move {
+                            face_down: Some(true),
+                            ..
+                        })
+                    )
+                {
+                    return Err("FOLLOW_MOVE of a face-down movement needs bindHidden".into());
+                }
                 if body.len() < 2 || action.is_none() {
                     return Err("FOLLOW_MOVE needs a movement followed by an effect".into());
                 }
                 Ok(())
+            }
+            I::ForEach {
+                iterator,
+                include_gone: true,
+                ..
+            } if !matches!(
+                iterator,
+                crate::ability::EventSubject::Object(crate::expr::ObjectSelectorAST::Ref(
+                    crate::expr::ReferenceAST::Bound { .. }
+                        | crate::expr::ReferenceAST::Remembered { .. }
+                        | crate::expr::ReferenceAST::Linked { .. }
+                        | crate::expr::ReferenceAST::Chosen { .. }
+                        | crate::expr::ReferenceAST::Target { .. }
+                ))
+            ) =>
+            {
+                Err("includeGone needs an iterator that refers to objects".into())
             }
             I::ForEach { bind, body, .. } | I::May { bind, body, .. } => {
                 if let Some(b) = bind {
@@ -716,10 +816,20 @@ impl Instruction {
                 unpaid_bind,
                 first_payer,
                 cost_x,
+                cost_times,
                 mana_cost_of,
                 payer,
             } => {
                 use crate::ability::CostAST as C;
+                if cost_times.is_some()
+                    && (first_payer.is_some()
+                        || unpaid_bind.is_some()
+                        || cost_x.is_some()
+                        || mana_cost_of.is_some()
+                        || *mandatory == Some(true))
+                {
+                    return Err("costTimes needs a written, optional cost of one payer".into());
+                }
                 if let Some(var) = first_payer {
                     check_bound_var(var)?;
                     if unpaid_bind.is_some()
@@ -831,8 +941,15 @@ impl Instruction {
                 }
             }
             I::ChooseMode {
-                min, max, modes, ..
+                min,
+                max,
+                modes,
+                hidden,
+                ..
             } => {
+                if *hidden == Some(false) {
+                    return Err("`hidden` is true or absent".into());
+                }
                 check_non_empty(modes, "modes")?;
                 let mut seen = std::collections::BTreeSet::new();
                 for mode in modes {
@@ -919,6 +1036,7 @@ impl Instruction {
                 one_shot,
                 this_turn,
                 duration,
+                terms,
             } => {
                 crate::ability::put_targets(m, targets.as_ref())?;
                 m.serialize_entry("trigger", trigger)?;
@@ -926,6 +1044,16 @@ impl Instruction {
                 put_opt(m, "captures", captures.as_ref())?;
                 put_opt(m, "thisTurn", this_turn.as_ref())?;
                 put_opt(m, "duration", duration.as_ref())?;
+                if let Some(terms) = terms {
+                    put_opt(m, "uses", terms.uses.as_ref())?;
+                    put_opt(m, "player", terms.player.as_ref())?;
+                    put_opt(m, "interveningIf", terms.intervening_if.as_ref())?;
+                    put_opt(m, "notThisTurn", terms.not_this_turn.as_ref())?;
+                    put_opt(m, "boon", terms.boon.as_ref())?;
+                }
+                if terms.as_ref().is_some_and(|t| t.uses.is_some()) {
+                    return Ok(());
+                }
                 m.serialize_entry("oneShot", one_shot)
             }
             I::ReflexiveTrigger {
@@ -1015,7 +1143,9 @@ impl Instruction {
                 before,
                 controller_bind,
                 previous_bind,
+                bind_hidden,
             } => {
+                put_opt(m, "bindHidden", bind_hidden.as_ref())?;
                 put_opt(m, "before", before.as_ref())?;
                 put_opt(m, "controllerBind", controller_bind.as_ref())?;
                 put_opt(m, "previousBind", previous_bind.as_ref())?;
@@ -1025,10 +1155,12 @@ impl Instruction {
             I::ForEach {
                 iterator,
                 bind,
+                include_gone,
                 body,
             } => {
                 m.serialize_entry("iterator", iterator)?;
                 put_opt(m, "bind", bind.as_ref())?;
+                put_opt(m, "includeGone", include_gone.then_some(&true))?;
                 m.serialize_entry("body", body)
             }
             I::Repeat {
@@ -1063,11 +1195,13 @@ impl Instruction {
                 unpaid_bind,
                 first_payer,
                 cost_x,
+                cost_times,
                 mana_cost_of,
             } => {
                 put_opt(m, "manaCostOf", mana_cost_of.as_ref())?;
                 put_opt(m, "firstPayer", first_payer.as_ref())?;
                 put_opt(m, "costX", cost_x.as_ref())?;
+                put_opt(m, "costTimes", cost_times.as_ref())?;
                 put_opt(m, "unpaidBind", unpaid_bind.as_ref())?;
                 put_opt(m, "mandatory", mandatory.as_ref())?;
                 put_opt(m, "ifPaid", if_paid.as_ref())?;
@@ -1080,7 +1214,9 @@ impl Instruction {
                 min,
                 max,
                 modes,
+                hidden,
             } => {
+                put_opt(m, "hidden", hidden.as_ref())?;
                 m.serialize_entry("chooser", chooser)?;
                 m.serialize_entry("min", min)?;
                 m.serialize_entry("max", max)?;
@@ -1118,6 +1254,7 @@ impl Instruction {
                 position,
                 face_down,
                 face_down_as,
+                enter_as,
                 tapped,
                 under_control_of,
                 transformed,
@@ -1128,6 +1265,7 @@ impl Instruction {
                 put_opt(m, "position", position.as_ref())?;
                 put_opt(m, "faceDown", face_down.as_ref())?;
                 put_opt(m, "faceDownAs", face_down_as.as_ref())?;
+                put_opt(m, "enterAs", enter_as.as_ref())?;
                 put_opt(m, "tapped", tapped.as_ref())?;
                 put_opt(m, "underControlOf", under_control_of.as_ref())?;
                 put_opt(m, "transformed", transformed.as_ref())?;
@@ -1222,6 +1360,7 @@ impl Instruction {
                 limit,
                 until_next_grant,
                 enters_tapped,
+                only_if,
             } => {
                 m.serialize_entry("objects", objects)?;
                 m.serialize_entry("duration", duration)?;
@@ -1230,6 +1369,7 @@ impl Instruction {
                 put_opt(m, "limit", limit.as_ref())?;
                 put_opt(m, "untilNextGrant", until_next_grant.as_ref())?;
                 put_opt(m, "entersTapped", enters_tapped.as_ref())?;
+                put_opt(m, "onlyIf", only_if.as_ref())?;
                 put_opt(m, "alsoAs", also_as.as_ref())
             }
             I::DealDamage {
@@ -1333,19 +1473,51 @@ impl Instruction {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "then", then.as_ref())
             }
-            I::RemoveFromCombat { objects }
-            | I::BecomeBlocked { objects }
-            | I::Transform { objects }
+            I::RemoveFromCombat { objects, unblocks } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "unblocks", unblocks.then_some(&true))
+            }
+            I::BecomeBlocked { objects, by } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "by", by.as_ref())
+            }
+            I::PhaseOut {
+                objects,
+                until_source_leaves,
+                tap_on_phase_in,
+            } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "until", until_source_leaves.then_some(&"SOURCE_LEAVES"))?;
+                put_opt(m, "tapOnPhaseIn", tap_on_phase_in.then_some(&true))
+            }
+            I::Transform { objects }
             | I::Convert { objects }
-            | I::PhaseOut { objects }
             | I::Goad { objects }
             | I::Meld { objects }
-            | I::Cloak { objects }
-            | I::Explore { objects }
-            | I::Connive { objects } => m.serialize_entry("objects", objects),
-            I::Manifest { objects, player } => {
+            | I::Explore { objects } => m.serialize_entry("objects", objects),
+            I::Connive { objects, n } => {
                 m.serialize_entry("objects", objects)?;
-                put_opt(m, "player", player.as_ref())
+                put_opt(m, "n", n.as_ref())
+            }
+            I::Cloak {
+                objects,
+                shuffled,
+                tapped,
+            } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "shuffled", shuffled.then_some(&true))?;
+                put_opt(m, "tapped", tapped.then_some(&true))
+            }
+            I::Manifest {
+                objects,
+                player,
+                shuffled,
+                tapped,
+            } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "player", player.as_ref())?;
+                put_opt(m, "shuffled", shuffled.then_some(&true))?;
+                put_opt(m, "tapped", tapped.then_some(&true))
             }
             I::CounterSpell {
                 objects,
@@ -1444,9 +1616,14 @@ impl Instruction {
                 put_opt(m, "except", except.as_ref())
             }
             I::Populate | I::ChaosEnsues | I::Venture | I::RingTempts => Ok(()),
-            I::Amass { n, subtype } => {
+            I::Amass {
+                n,
+                subtype,
+                remember_as,
+            } => {
                 m.serialize_entry("n", n)?;
-                put_opt(m, "subtype", subtype.as_ref())
+                put_opt(m, "subtype", subtype.as_ref())?;
+                put_opt(m, "rememberAs", remember_as.as_ref())
             }
             I::Incubate { n } | I::EmpowerAlly { n } | I::Discover { n } | I::Blight { n } => {
                 m.serialize_entry("n", n)
@@ -1457,12 +1634,14 @@ impl Instruction {
                 for_each_target,
                 copier,
                 except,
+                grants,
             } => {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "newTargets", new_targets.as_ref())?;
                 put_opt(m, "forEachTarget", for_each_target.as_ref())?;
                 put_opt(m, "copier", copier.as_ref())?;
-                put_opt(m, "except", except.as_ref())
+                put_opt(m, "except", except.as_ref())?;
+                put_opt(m, "grants", grants.as_ref())
             }
             I::ChangeTargets { objects, choice } => {
                 m.serialize_entry("objects", objects)?;

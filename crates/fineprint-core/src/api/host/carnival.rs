@@ -14,7 +14,37 @@ use fineprint_dsl::ability::{AbilityAST, EventKind};
 pub(super) fn augment(script: &[fineprint_dsl::effect::Instruction]) -> bool {
     script.iter().any(|i|matches!(i,fineprint_dsl::effect::Instruction::NativeEffect(n) if n.id=="native.action.augment"))
 }
+/// Whether an ability among `abilities` is the one of a visit with the number of `label`.
+fn lights(abilities: &[AbilityAST], label: &str) -> bool {
+    use fineprint_dsl::ability::{FilterValue, Trigger};
+    abilities.iter().any(|a| {
+        matches!(a, AbilityAST::Triggered(t) if matches!(&t.trigger, Trigger::Event(m)
+            if m.kind == EventKind::RolledDie
+                && m.filters.as_ref().and_then(|f| f.get("variant"))
+                    == Some(&FilterValue::Name(label.to_owned()))))
+    })
+}
 impl World {
+    /// The controller of the venue `source` claims its prize.
+    pub(super) fn claim_prize(
+        &mut self,
+        p: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Result<(), Interrupt> {
+        let venue = source.filter(|&id| {
+            self.combat_object(id)
+                .is_some_and(|e| e.characteristics.subtypes.contains("Venue"))
+        });
+        match venue {
+            Some(id) if enabled(&self.format) => self.detect_events(&[variants::occurrence(
+                EventKind::DesignationGained,
+                p,
+                id,
+                "PRIZE_CLAIMED",
+            )]),
+            _ => Ok(()),
+        }
+    }
     pub(super) fn can_augment(&self, target: ObjectId) -> bool {
         enabled(&self.format)
             && self
@@ -190,6 +220,22 @@ impl World {
                     .fields
                     .insert(field.to_owned(), EventField::Value(value));
             }
+        }
+        // CR 701.52a. A venue is visited if the number rolled is lit on it.
+        let mut visited = 0;
+        for event in &mut events {
+            let lit = event
+                .subject_post
+                .and_then(|id| self.combat_object(id))
+                .is_some_and(|e| lights(&e.characteristics.abilities, &label));
+            visited += i64::from(lit);
+            event
+                .fields
+                .insert("visited".into(), EventField::Value(FilterValue::Bool(lit)));
+        }
+        if visited > 0 && self.uses_turn_fact("controller.venuesVisitedThisTurn") {
+            let n = self.play.chronicle.venues.entry(p).or_default();
+            *n = n.saturating_add(visited);
         }
         // One roll, however many venues it visits.
         if let Some(roll) = events.first() {

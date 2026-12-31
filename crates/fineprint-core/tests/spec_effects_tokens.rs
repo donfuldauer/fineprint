@@ -62,6 +62,7 @@ fn copy_of(except: Option<Value>) -> Instruction {
 
 fn amass(n: i64) -> Instruction {
     Instruction::Amass {
+        remember_as: None,
         n: lit(n),
         subtype: None,
     }
@@ -272,6 +273,7 @@ fn req_dsl_010_cr_111_3_inline_token_exact_characteristics() {
     assert_eq!(r.after.owner_controller(new[0]), (P1, Some(P1)));
     let want = TokenSpec {
         front: TokenFaceSpec {
+            mana_cost: None,
             name: "test.token_a".to_string(),
             colors: vec!["white".to_string(), "green".to_string()],
             supertypes: vec!["Legendary".to_string()],

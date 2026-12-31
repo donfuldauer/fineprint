@@ -889,28 +889,40 @@ fn validate_affected(value: &Value) -> Result<(), String> {
             _ => 0,
         }
     }
+    // CR 601.3. The player who would cast it, in the number that a mana value is compared with.
+    fn caster(v: &Value) -> usize {
+        match v {
+            Value::Object(_) if v["pred"] == "MANA_VALUE" => player(&v["value"]),
+            Value::Object(m) => m.values().map(caster).sum(),
+            Value::Array(a) => a.iter().map(caster).sum(),
+            _ => 0,
+        }
+    }
     fn allowed(v: &Value) -> usize {
         match v {
             Value::Object(m) => {
-                let here = if m
-                    .get("op")
-                    .is_some_and(|op| op == "MODIFY_PT" || op == "SET_BASE_PT")
-                {
-                    ["power", "toughness"]
-                        .iter()
-                        .filter_map(|key| m.get(*key))
-                        .map(|v| number(v, false))
-                        .sum()
-                } else if m
-                    .get("pred")
-                    .is_some_and(|p| p == "POWER" || p == "TOUGHNESS")
-                {
-                    m.get("value").map_or(0, |v| number(v, true))
-                } else if v["pred"] == "COMPARE" {
-                    player(&v["lhs"]) + player(&v["rhs"])
-                } else {
-                    0
-                };
+                let here =
+                    if v["type"] == "RULE" && v["kind"] == "PROHIBITION" && v["action"] == "CAST" {
+                        caster(&v["objects"])
+                    } else if m
+                        .get("op")
+                        .is_some_and(|op| op == "MODIFY_PT" || op == "SET_BASE_PT")
+                    {
+                        ["power", "toughness"]
+                            .iter()
+                            .filter_map(|key| m.get(*key))
+                            .map(|v| number(v, false))
+                            .sum()
+                    } else if m
+                        .get("pred")
+                        .is_some_and(|p| p == "POWER" || p == "TOUGHNESS")
+                    {
+                        m.get("value").map_or(0, |v| number(v, true))
+                    } else if v["pred"] == "COMPARE" {
+                        player(&v["lhs"]) + player(&v["rhs"])
+                    } else {
+                        0
+                    };
                 here + m.values().map(allowed).sum::<usize>()
             }
             Value::Array(a) => a.iter().map(allowed).sum(),
@@ -924,7 +936,8 @@ fn validate_affected(value: &Value) -> Result<(), String> {
             "AFFECTED is only the object of a COUNTERS, MANA_VALUE or COLOR_COUNT attribute in \
              the power or toughness of MODIFY_PT or SET_BASE_PT, or of a POWER, TOUGHNESS, \
              MANA_VALUE or COUNTERS attribute in the value of a POWER or TOUGHNESS test, or the \
-             player of a CONTROLLED_BY or OWNED_BY test or of a PLAYER_ATTR in a COMPARE"
+             player of a CONTROLLED_BY or OWNED_BY test or of a PLAYER_ATTR in a COMPARE or in \
+             the value of a MANA_VALUE test of a PROHIBITION of CAST"
                 .into(),
         )
     }

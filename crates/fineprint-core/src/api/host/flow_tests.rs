@@ -93,6 +93,7 @@ fn req_event_002_delayed_and_reflexive_snapshots_outlive_source() {
     with_choices(w, |w, c| {
         let ctx = environment::context(P1, id);
         let delayed = Instruction::CreateDelayedTrigger {
+            terms: None,
             targets: None,
             trigger: serde_json::from_value(
                 json!({"mode":"PHASE_STEP","step":"UPKEEP","whose":{"ref":"CONTROLLER"}}),
