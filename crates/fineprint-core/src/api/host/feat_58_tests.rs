@@ -200,6 +200,10 @@ fn on_stack(w: &mut World, x: Option<u64>) -> ObjectId {
     let spell = w.put_on_stack(&req);
     let mut proposal = Proposal::default();
     proposal.costs.x = x;
+    let history = crate::casting::ActivateState::base_history(w, &req, spell, &proposal);
+    w.memories
+        .get_mut_or_default(spell)
+        .set_spell_history(history);
     w.finish_entry(&req, spell, &proposal).unwrap();
     spell
 }
@@ -288,7 +292,7 @@ fn req_turn_002_a_permanent_becomes_an_attacker() {
             json!({"objects":creatures()})
         )]))
     ));
-    let attacks = |w: &World| crate::combat::BlockHost::attackers(w).contains(&joining);
+    let attacks = |w: &World| crate::combat::DamageHost::attackers(w).contains(&joining);
     run_as(&mut w, &naming(source, joining), step.clone());
     assert!(!attacks(&w));
     w.begin_phase(Phase::Combat).unwrap();
@@ -313,12 +317,11 @@ fn req_cast_001_x_becomes_a_number() {
     }
     assert_eq!((x(&w, with), x(&w, without)), (Some(5), None));
     assert_eq!(w.play.proposals.get(&with).unwrap().costs.x, Some(5));
-    let wrong = w.instruction(
-        &mut ChoiceContext::auto_default(),
-        &naming(source, with),
-        &op(set_x(json!(-1))),
-    );
-    assert!(wrong.is_err());
+    let all = |to: i64| {
+        let params = json!({"objects":{"zones":["STACK"]},"value":to});
+        spell(json!([native("native.spell.set_x", params)]))
+    };
+    assert!(!refused("Sorcery", all(5)) && refused("Sorcery", all(-1)));
 }
 
 /// REQ-DSL-010. CR 122.1. One counter of each kind among some permanents goes to one of others.
@@ -439,9 +442,10 @@ fn req_event_002_highest_result_of_a_roll() {
     assert!(refused("Artifact", watch(json!(false))));
     set(&mut w, source, watch(json!(true)));
     let roll = json!({"op":"RANDOM_TRIAL","player":me(),"action":"ROLL_DIE","sides":6,
-        "count":n(3),"modifier":n(10),"body":[]});
+        "count":n(3),"body":[gain(json!({"MEMORY":"trial.highest"}))]});
+    let before = life(&w, P1);
     let found = heard(&mut w, |w| run(w, source, roll));
-    assert!(matches!(found[..], [Some(11..=16)]), "{found:?}");
+    assert_eq!(found, [Some(life(&w, P1) - before)]);
 }
 
 /// REQ-DSL-004. CR 702.82b. How many of the devoured creatures had a subtype.
@@ -462,6 +466,9 @@ fn req_dsl_004_devoured_creatures_of_a_type() {
         "params":{"n":1}});
     eats.as_array_mut().unwrap().push(devour);
     let (w, id) = entered(&w, eats, |q| {
+        if q.choice_type == crate::choice::ChoiceType::OrderCards {
+            return None;
+        }
         let crate::choice::ChoiceOptions::Enumerated(options) = &q.options else {
             return None;
         };
@@ -486,8 +493,7 @@ fn req_dsl_009_size_of_what_was_sacrificed() {
     size(&mut w, other, 3, 2);
     let grows = json!([entering(json!([
         {"op":"INSTEAD","instructions":[{"op":"SACRIFICE","player":me(),
-            "objects":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_CREATURE"},
-                {"pred":"CONTROLLED_BY","player":me()}]}}]},
+            "selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},"count":n(2)}]},
         {"op":"MODIFY_EVENT","set":{"basePower":"entry.sacrificedPower",
             "baseToughness":"entry.sacrificedToughness"}}]))]);
     let (w, id) = entered(&w, grows, |_| None);
@@ -503,6 +509,7 @@ fn req_dsl_010_objects_of_the_last_action() {
     let tapped = |w: &World, id| InterpEnv::object(w, id).unwrap().tapped;
 
     let (mut w, source) = main_phase();
+    w.permanents.set_tapped(source, false).unwrap();
     let other = put(&mut w, P1, ZoneKind::Battlefield, "Creature");
     let after = spell(json!([{"op":"BLIGHT","n":n(1)}, tap("action.blighted")]));
     assert!(!refused("Sorcery", after.clone()));
@@ -513,6 +520,7 @@ fn req_dsl_010_objects_of_the_last_action() {
     assert!(marked == [(true, true), (false, false)] || marked == [(false, false), (true, true)]);
 
     let (mut w, source) = main_phase();
+    w.permanents.set_tapped(source, false).unwrap();
     let other = put(&mut w, P1, ZoneKind::Battlefield, "Creature");
     let charge = json!({"op":"PUT_COUNTERS","objects":it(),"kind":"charge","count":n(1)});
     run_as(&mut w, &naming(source, other), charge);
@@ -578,7 +586,7 @@ fn req_dsl_009_the_copied_creature_is_known() {
 /// REQ-DSL-009. CR 614.12. Chance picks the form of a creature as it enters.
 #[test]
 fn req_dsl_009_a_form_at_random() {
-    let form = |id: &str, power: i64| json!({"id":id,"except":{"power":n(power)}});
+    let form = |id: &str, power: i64| json!({"id":id,"except":{"power":power}});
     let enter = |random: Value| {
         let mut op = json!({"op":"ENTER_AS","forms":[form("a", 5), form("b", 6)]});
         if !random.is_null() {
@@ -602,6 +610,7 @@ fn req_dsl_009_a_form_at_random() {
 #[test]
 fn req_dsl_003_paired_with_another() {
     let (mut w, source) = main_phase();
+    w.permanents.set_tapped(source, false).unwrap();
     let [one, two] = [P1; 2].map(|p| put(&mut w, p, ZoneKind::Battlefield, "Creature"));
     for (id, other) in [(one, two), (two, one)] {
         let link = format!("{}:{}", P1.get(), other.get());

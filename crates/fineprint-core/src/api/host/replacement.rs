@@ -3964,17 +3964,20 @@ impl World {
             let AbilityAST::Replacement(a) = ability else {
                 return false;
             };
-            let field = |fields: &BTreeMap<String, Field>, key: &str, zone: &str| matches!(fields.get(key), Some(Field::Name(z)) if z == zone);
+            let field = |fields: &BTreeMap<String, Field>,
+                         key: &str,
+                         zone: fineprint_dsl::expr::Zone| matches!(fields.get(key), Some(Field::Zone(z)) if *z == zone);
             a.matcher.event == EventKind::ZoneChange
                 && a.optional != Some(true)
                 && matches!(
                     a.matcher.affected,
                     EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
                 )
-                && (a.matcher.filters.as_ref())
-                    .is_some_and(|f| f.len() == 1 && field(f, "to", "BATTLEFIELD"))
+                && (a.matcher.filters.as_ref()).is_some_and(|f| {
+                    f.len() == 1 && field(f, "to", fineprint_dsl::expr::Zone::Battlefield)
+                })
                 && matches!(a.replace_with.as_slice(),
-                    [ReplacementOp::ModifyEvent { set }] if field(set, "to", "EXILE"))
+                    [ReplacementOp::ModifyEvent { set }] if field(set, "to", fineprint_dsl::expr::Zone::Exile))
                 && (a.base.condition.as_ref())
                     .is_none_or(|c| serde_json::to_value(c).is_ok_and(|c| c == unpaid))
         };

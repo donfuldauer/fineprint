@@ -207,8 +207,8 @@ impl World {
             && self.uses_turn_fact("foughtAlone")
             && let Some(id) = e.subject_pre
         {
-            use crate::combat::{BlockHost, DamageHost};
-            let attacking = BlockHost::attackers(before);
+            use crate::combat::DamageHost;
+            let attacking = DamageHost::attackers(before);
             let blocking = DamageHost::blockers(before);
             let alone = attacking == [id] || blocking == [id];
             found.push(("foughtAlone", truth(alone)));

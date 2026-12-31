@@ -583,27 +583,20 @@ impl World {
             // CR 508.4, 508.4a. Creatures that are on the battlefield are attacking from now on.
             // They were never declared as attackers.
             "native.combat.become_attacking"
-                if call.params.contains_key("objects")
-                    && call
-                        .params
-                        .keys()
-                        .all(|k| matches!(k.as_str(), "objects" | "defender")) =>
+                if call.params.len() == 2
+                    && call.params.contains_key("objects")
+                    && call.params.contains_key("defender") =>
             {
-                let defender = match call.params.get("defender") {
-                    None => None,
-                    Some(raw) => {
-                        let who = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
-                        let who = crate::effects::players_of(self, &ctx, &who)?;
-                        let [one] = who.as_slice() else {
-                            return Ok(out);
-                        };
-                        Some(*one)
-                    }
+                let who = serde_json::from_value(call.params["defender"].clone())
+                    .map_err(|_| invalid())?;
+                let who = crate::effects::players_of(self, &ctx, &who)?;
+                let [defender] = who.as_slice() else {
+                    return Ok(out);
                 };
-                let attacking = crate::combat::BlockHost::attackers(self);
+                let attacking = crate::combat::DamageHost::attackers(self);
                 let mut joining = objects(self, "objects")?;
                 joining.retain(|id| !attacking.contains(id));
-                self.put_attacking(choices, &joining, defender)?;
+                self.put_attacking(choices, &joining, Some(*defender))?;
             }
             // CR 122.1. For each kind of counter among some objects, a counter of that kind on one
             // of the others.

@@ -1568,6 +1568,8 @@ fn expression(
         V::Memory(key)
             if key.starts_with("stored.")
                 || key.starts_with(crate::interp::GREATEST_THIS_TURN)
+                || crate::api::TURN_DEEDS.contains(&key.as_str())
+                || key == crate::interp::REGENERATED
                 || matches!(
                     key.as_str(),
                     "controller.partySize"
@@ -4017,6 +4019,8 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
         ValueExpressionAST::Memory(key) if TURN_WINDOWS.contains(&key.as_str()) => true,
         // CR 508.1. Declared before now; the types of the attackers are read as they are.
         ValueExpressionAST::Memory(key) if key.starts_with("controller.attackedWith") => true,
+        // CR 701.19a. Only a replaced destruction changes it.
+        ValueExpressionAST::Memory(key) if key == crate::interp::REGENERATED => true,
         // CR 706.3. Settled as the dice were rolled.
         ValueExpressionAST::Memory(key) if crate::interp::rolled_result(key).is_some() => true,
         ValueExpressionAST::Memory(key)

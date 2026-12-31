@@ -705,6 +705,12 @@ impl World {
             instructions: vec![],
             has_intervening_if: false,
         });
+        // CR 601.2a. Only a spell that was cast has a zone that it was cast from.
+        if from.is_some()
+            && let Some(view) = crate::interp::InterpEnv::object(self, id)
+        {
+            self.play.cast.push((p, view));
+        }
         self.trial_cast_order(id);
         Ok(())
     }

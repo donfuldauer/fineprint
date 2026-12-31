@@ -242,7 +242,7 @@ fn req_dsl_010_dice_with_one_result() {
         &mut w,
         source,
         json!({"op":"RANDOM_TRIAL","player":me(),"action":"ROLL_DIE","sides":2,"count":{"LITERAL":5},
-            "modifier":{"LITERAL":0},"body":[gain(count(1)), gain(count(2)), gain(count(3))]}),
+            "body":[gain(count(1)), gain(count(2)), gain(count(3))]}),
     );
     assert_eq!(life(&w, P1), 25);
 }
@@ -332,7 +332,7 @@ fn req_dsl_003_only_target_and_regeneration() {
     accept("Enchantment", &[only(json!(true))], &[only(json!(false))]);
     let (mut w, source) = main_phase();
     let key = json!({"MEMORY":"source.regeneratedThisTurn"});
-    let grown = json!({"op":"MODIFY_PT","power":key,"toughness":0});
+    let grown = json!({"op":"MODIFY_PT","power":key,"toughness":{"LITERAL":0}});
     let grown = change("7c", json!({"ref":"SELF"}), grown);
     accept("Creature", std::slice::from_ref(&grown), &[]);
     set(&mut w, source, grown);
@@ -357,7 +357,7 @@ fn req_dsl_010_two_untap_steps() {
     let bear = put(&mut w, P2, ZoneKind::Battlefield, "Creature");
     w.permanents.set_tapped(bear, true).unwrap();
     let step = json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"PERMANENT"},
-        "effects":[{"type":"RULE","kind":"UNTAP_RULE","nextUntap":"CONTROLLER","steps":2,
+        "effects":[{"type":"RULE","kind":"UNTAP_RULE","nextUntap":"OBJECT_CONTROLLER","steps":2,
             "objects":it(),"untaps":false}]});
     run_as(&mut w, &named(bear)(source), step);
     for stays in [true, true, false] {
@@ -440,7 +440,7 @@ fn req_event_001_filters_of_replacements() {
         replaces("ZONE_CHANGE", cards(), json!({"cycled":true,"to":to}), with)
     };
     let modular = |word: &str| {
-        let with = json!([{"op":"CHANGE_AMOUNT","add":{"LITERAL":1}}]);
+        let with = json!([{"op":"MODIFY_EVENT","set":{"add":1}}]);
         replaces("COUNTERS_PUT", mine(), json!({"keyword":word}), with)
     };
     accept(
@@ -453,12 +453,10 @@ fn req_event_001_filters_of_replacements() {
         &[draw(json!({"firstThisTurn":true})), modular("NO_WORD")],
     );
     let (mut w, source) = main_phase();
-    set(
-        &mut w,
-        source,
-        draw(json!({"exceptFirstDraw":true,"firstThisTurn":true})),
-    );
     let step = json!({"op":"DRAW","player":me(),"count":{"LITERAL":1}});
+    let mut first = draw(json!({"exceptFirstDraw":true,"firstThisTurn":true}));
+    first[0]["replaceWith"][0]["instructions"] = json!([gain(one()), step]);
+    set(&mut w, source, first);
     for _ in 0..2 {
         run(&mut w, source, step.clone());
     }
@@ -522,7 +520,7 @@ fn req_dsl_003_power_of_what_died() {
         run_as(&mut w, &ctx, json!({"op":"DESTROY","objects":it()}));
     }
     let sum = json!({"HISTORY":{"ZONE_CHANGES_THIS_TURN":{"from":"BATTLEFIELD","to":"GRAVEYARD",
-        "condition":{"pred":"IS_CREATURE"},"per":"POWER"}}});
+        "where":{"pred":"IS_CREATURE"},"per":"POWER"}}});
     run(&mut w, source, gain(sum));
     assert_eq!(life(&w, P1), 24);
     let entered = json!({"HISTORY":{"PERMANENTS_ENTERED_THIS_TURN":{"per":"POWER"}}});
