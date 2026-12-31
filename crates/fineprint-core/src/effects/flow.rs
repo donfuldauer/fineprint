@@ -404,6 +404,7 @@ fn dispatch<H: FlowHost>(
             unpaid_bind: None,
             first_payer: None,
             mana_cost_of,
+            mana_cost_less,
             cost_x,
             cost_times,
             mandatory,
@@ -435,6 +436,7 @@ fn dispatch<H: FlowHost>(
                         return run_body(host, choices, &local, body);
                     };
                     success.x = Some(x);
+                    let mana = less_generic(mana, mana_cost_less.unwrap_or(0));
                     Some([fineprint_dsl::ability::CostAST::PayMana { mana }])
                 }
             };
@@ -2230,4 +2232,21 @@ fn sorted_objects<H: FlowHost>(
     objects.sort_unstable();
     objects.dedup();
     Ok(objects)
+}
+/// CR 118.7a. `mana` with up to `less` generic mana taken off.
+fn less_generic(
+    mana: fineprint_dsl::mana::ManaCostDSL,
+    mut less: u32,
+) -> fineprint_dsl::mana::ManaCostDSL {
+    use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol};
+    let symbols = mana.symbols().iter().map(|s| match s {
+        ManaSymbol::Generic(n) => {
+            let off = less.min(*n);
+            less -= off;
+            ManaSymbol::Generic(*n - off)
+        }
+        other => *other,
+    });
+    let left: Vec<_> = symbols.collect();
+    ManaCostDSL::new(left).unwrap_or(mana)
 }

@@ -129,6 +129,47 @@ pub(super) fn special_fault(k: &KeywordInstanceAST) -> Option<String> {
     Some(format!("the cost {cost} of {} can't be paid", k.keyword))
 }
 
+/// The parameter of a cost change that is about the first card foretold in each turn.
+const FIRST_EACH_TURN: &str = "firstEachTurn";
+
+/// Under which name the foretelling of a card by `p` is remembered for the turn.
+fn foretold_key(p: PlayerId) -> String {
+    format!("turn.foretold.{}", p.get())
+}
+
+/// Whether the `costKeyword` of a cost change names the cost of a special action (CR 116.2).
+pub(super) fn is_special_cost(name: &serde_json::Value) -> bool {
+    matches!(
+        name.as_str(),
+        Some("UNLOCK" | "PLOT" | "MORPH" | "FORETELL" | "TURN_FACE_UP")
+    )
+}
+
+/// REQ-ING-008. Why play would never read a change of the cost of a special action.
+pub(super) fn special_cost_fault(
+    rule: &fineprint_dsl::ability::RuleModification,
+) -> Option<String> {
+    use fineprint_dsl::ability::RuleKind;
+    use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST};
+    let price = matches!(rule.kind, RuleKind::CostIncrease | RuleKind::CostReduction);
+    let foretell = rule.params.get("costKeyword") == Some(&"FORETELL".into());
+    let sound = price
+        && rule.cost.is_none()
+        && rule.params.contains_key("genericAmount")
+        && rule.params.iter().all(|(key, v)| match key.as_str() {
+            "costKeyword" | "players" => true,
+            "genericAmount" => serde_json::from_value::<ValueExpressionAST>(v.clone()).is_ok(),
+            "objects" => serde_json::from_value::<ObjectSelectorAST>(v.clone()).is_ok(),
+            FIRST_EACH_TURN => foretell && *v == true,
+            _ => false,
+        });
+    (!sound).then(|| {
+        "costKeyword UNLOCK, PLOT, MORPH, FORETELL or TURN_FACE_UP: a cost change with \
+         genericAmount, perhaps objects, and firstEachTurn for FORETELL"
+            .into()
+    })
+}
+
 impl World {
     // CR 116.2c, 611.2a, 613.7b. The resolving controller, not
     // necessarily the current controller of the source, may end this
@@ -198,7 +239,7 @@ impl World {
                 .may_unlock(id, p, half)
                 .then(|| self.special_cost(id, kind))
                 .flatten()
-                .map(|m| Route::mana(kind, self.reduced_special(p, "UNLOCK", m)))
+                .map(|m| Route::mana(kind, self.changed_special(p, id, &["UNLOCK"], m)))
                 .into_iter()
                 .collect();
         }
@@ -219,7 +260,8 @@ impl World {
                 && has_type(face, "Creature")
                 && let Some(mana) = &face.mana_cost
             {
-                routes.push(Route::mana(profile, mana.clone()));
+                let mana = self.changed_special(p, id, &["TURN_FACE_UP"], mana.clone());
+                routes.push(Route::mana(profile, mana));
             }
         } else if !self
             .zones
@@ -246,18 +288,37 @@ impl World {
                 if fault_in(&costs, false).is_none()
                     && let Ok(m) = ManaCostDSL::parse("{2}")
                 {
+                    let m = self.changed_special(p, id, &["FORETELL"], m);
                     routes.push(Route::mana(kind, m));
                 }
                 continue;
             }
             // CR 702.170a. Effects can change what the special action costs.
-            let costs = match (kind, costs.as_slice()) {
-                ("PLOT", [CostAST::PayMana { mana }]) => {
-                    let mana = self.reduced_special(p, "PLOT", mana.clone());
-                    vec![CostAST::PayMana { mana }]
-                }
-                _ => costs,
+            let names: &[&str] = match kind {
+                "PLOT" => &["PLOT"],
+                "TURN_FACE_UP" if k.keyword == "MORPH" => &["TURN_FACE_UP", "MORPH"],
+                "TURN_FACE_UP" => &["TURN_FACE_UP"],
+                _ => &[],
             };
+            let mut costs = costs;
+            if !names.is_empty() {
+                let zero = || ManaCostDSL::parse("{0}").ok();
+                let at = costs
+                    .iter()
+                    .position(|c| matches!(c, CostAST::PayMana { .. }));
+                let old = match at.and_then(|i| costs.get(i)) {
+                    Some(CostAST::PayMana { mana }) => Some(mana.clone()),
+                    _ => zero(),
+                };
+                if let Some(old) = old {
+                    let mana = self.changed_special(p, id, names, old.clone());
+                    match at {
+                        Some(i) => costs[i] = CostAST::PayMana { mana },
+                        None if mana != old => costs.push(CostAST::PayMana { mana }),
+                        None => {}
+                    }
+                }
+            }
             let counters = if kind == "SUSPEND" {
                 let Some(n) = params.get("n").and_then(|v| v.as_i64()).filter(|n| *n > 0) else {
                     continue;
@@ -298,14 +359,56 @@ impl World {
         routes
     }
 
-    /// CR 709.5f. The unlock cost `mana` that `p` pays, after the reductions of such costs.
-    fn reduced_special(&self, p: PlayerId, keyword: &str, mana: ManaCostDSL) -> ManaCostDSL {
+    /// CR 601.2f, 709.5f. The cost `mana` of the special action of `p` with the object `id`, after
+    /// the changes of the costs `names`: first the increases, then the reductions.
+    fn changed_special(
+        &self,
+        p: PlayerId,
+        id: ObjectId,
+        names: &[&str],
+        mana: ManaCostDSL,
+    ) -> ManaCostDSL {
+        use fineprint_dsl::ability::RuleKind;
         use fineprint_dsl::mana::ManaSymbol;
-        let mut off = 0u32;
-        let rules = &self.play.rules;
-        for entry in rules.applying(fineprint_dsl::ability::RuleKind::CostReduction, p) {
+        let more = self.special_change(RuleKind::CostIncrease, p, id, names);
+        let mut off = self.special_change(RuleKind::CostReduction, p, id, names);
+        if (more, off) == (0, 0) {
+            return mana;
+        }
+        let mut symbols = mana.symbols().to_vec();
+        if more > 0 {
+            symbols.insert(0, ManaSymbol::Generic(more));
+        }
+        for symbol in &mut symbols {
+            if let ManaSymbol::Generic(n) = symbol {
+                let less = off.min(*n);
+                off -= less;
+                *n -= less;
+            }
+        }
+        ManaCostDSL::new(symbols).unwrap_or(mana)
+    }
+
+    /// How much generic mana the rules of `kind` about the costs `names` come to.
+    fn special_change(
+        &self,
+        kind: fineprint_dsl::ability::RuleKind,
+        p: PlayerId,
+        id: ObjectId,
+        names: &[&str],
+    ) -> u32 {
+        use crate::interp::InterpEnv;
+        let mut sum = 0u32;
+        for entry in self.play.rules.applying(kind, p) {
             let params = &entry.modification.params;
-            if params.get("costKeyword").is_none_or(|k| k != keyword) {
+            let named = params.get("costKeyword").and_then(|k| k.as_str());
+            if !named.is_some_and(|k| names.contains(&k))
+                || params.contains_key(FIRST_EACH_TURN) && self.has_foretold(p)
+                || params.contains_key("objects")
+                    && !self
+                        .object(id)
+                        .is_some_and(|view| self.covers(entry, &view))
+            {
                 continue;
             }
             let ctx = Self::rule_context(entry);
@@ -316,18 +419,22 @@ impl World {
                     crate::interp::eval_value(self, &ctx, &v).ok()
                 })
                 .and_then(|n| u32::try_from(n).ok());
-            off = off.saturating_add(n.unwrap_or(0));
+            sum = sum.saturating_add(n.unwrap_or(0));
         }
-        let symbols = mana.symbols().iter().map(|s| match s {
-            ManaSymbol::Generic(n) => {
-                let less = off.min(*n);
-                off -= less;
-                ManaSymbol::Generic(*n - less)
-            }
-            other => *other,
-        });
-        let left: Vec<_> = symbols.collect();
-        ManaCostDSL::new(left).unwrap_or(mana)
+        sum
+    }
+
+    /// CR 116.2h. Remembers for the turn that `p` foretold `card`, if a card asks.
+    pub(super) fn note_foretold(&mut self, p: PlayerId, card: ObjectId) {
+        if self.uses_text(&[&format!("\"{FIRST_EACH_TURN}\"")]) {
+            self.play.used_turn.insert((card, foretold_key(p)), 1);
+        }
+    }
+
+    /// CR 116.2h. Whether `p` has foretold a card this turn.
+    fn has_foretold(&self, p: PlayerId) -> bool {
+        let key = foretold_key(p);
+        self.play.used_turn.keys().any(|(_, name)| *name == key)
     }
 
     fn special_purpose(&self, p: PlayerId, id: ObjectId, kind: &str) -> SpendPurpose {

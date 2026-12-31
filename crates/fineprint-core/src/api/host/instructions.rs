@@ -65,6 +65,8 @@ pub(super) struct Hooks {
     // CR 602.2b. Life paid and sacrifice completed during a single
     // nonmana activation. The event copies these before the hook ends.
     pub(super) activation_paid: Option<(i64, bool)>,
+    /// The life being lost now is paid. False between two decisions, so never encoded or hashed.
+    pub(super) paying_life: bool,
     pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
     // Revealed hand-to-library transfers disclose the identity, not an
     // index. Removed when processing the corresponding zone change.
@@ -117,7 +119,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id });
 
 pub(super) use crate::interp::moved_key;
 

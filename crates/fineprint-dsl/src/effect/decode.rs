@@ -319,6 +319,10 @@ fn take_unless(o: &mut Obj<'_>) -> JResult<Instruction> {
         payer: req(o, "payer")?,
         cost: crate::ability::vec_of(o.req("cost")?, "cost", mana_cost_of.is_none())?,
         mana_cost_of,
+        mana_cost_less: o
+            .opt("reduceGeneric")?
+            .map(|n| u32_of(n, "reduceGeneric"))
+            .transpose()?,
         body,
         if_paid,
     })

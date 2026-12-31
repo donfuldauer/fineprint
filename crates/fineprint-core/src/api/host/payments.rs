@@ -51,6 +51,16 @@ pub(super) const SACRIFICED_CARD: &str = "cost.object.sacrificed.card";
 pub(super) const PAYING_LIFE: &str = "PAYING_LIFE";
 /// The variable that names the spell being cast in the amount of a cost change or price.
 const CAST_SPELL: &str = "$castSpell";
+/// What the permanents that were sacrificed for the cost of a spell or ability add up to.
+const TOTAL_POWER: &str = "cost.object.sacrificed.totalPower";
+const TOTAL_TOUGHNESS: &str = "cost.object.sacrificed.totalToughness";
+const TOTAL_VALUE: &str = "cost.object.sacrificed.totalManaValue";
+pub(super) const SACRIFICE_TOTALS: [&str; 4] = [
+    TOTAL_POWER,
+    TOTAL_TOUGHNESS,
+    TOTAL_VALUE,
+    "cost.object.sacrificed.count",
+];
 /// The number of counters that the REMOVE_COUNTERS cost of a spell or ability took.
 pub(super) const COUNTERS_REMOVED: &str = "cost.object.countersRemoved";
 /// The greatest number in a spending tag `spell:mv-ge:N`. Spells have a tag for each lower one.
@@ -137,10 +147,11 @@ fn per_extra_target(modification: &RuleModification) -> bool {
     let states = |key: &str| modification.params.get(key).is_some_and(|v| v == true);
     (modification.kind == RuleKind::CostIncrease && states("perTargetBeyondFirst")
         || states("perTarget"))
-        && matches!(
-            modification.cost.as_deref(),
-            Some([CostAST::PayMana { .. }])
-        )
+        && match modification.cost.as_deref() {
+            Some([CostAST::PayMana { .. }]) => true,
+            Some([CostAST::PayLife { .. }]) => states("perTarget"),
+            _ => false,
+        }
 }
 
 // CR 115.9a, 601.2f. Count target occurrences in the announced
@@ -579,12 +590,15 @@ pub(super) fn library_price(entry: &RuleEntry) -> Option<&[CostAST]> {
 /// REQ-ING-008. Why play would never read the `costKeyword` of a cost change.
 pub(super) fn keyword_price_fault(rule: &RuleModification) -> Option<String> {
     let name = rule.params.get("costKeyword")?;
+    if super::specials::is_special_cost(name) {
+        return super::specials::special_cost_fault(rule);
+    }
     // The cost of a way to cast is the one that the spell is cast for, so it can also grow.
     let whole = matches!(
         name.as_str(),
         Some("BLITZ" | "FLASHBACK" | "ESCAPE" | "WARP")
     );
-    let reduced = matches!(name.as_str(), Some("DASH" | "BUYBACK" | "UNLOCK" | "PLOT"));
+    let reduced = matches!(name.as_str(), Some("DASH" | "BUYBACK"));
     let read = (whole && rule.kind == RuleKind::CostIncrease
         || rule.kind == RuleKind::CostReduction && (whole || reduced))
         && rule.params.contains_key("genericAmount")
@@ -595,7 +609,7 @@ pub(super) fn keyword_price_fault(rule: &RuleModification) -> Option<String> {
             .all(|k| matches!(k.as_str(), "costKeyword" | "genericAmount" | "players"));
     (!read).then(|| {
         "costKeyword: a change with genericAmount for BLITZ, FLASHBACK, ESCAPE or WARP, or a \
-         COST_REDUCTION for DASH, BUYBACK, UNLOCK or PLOT"
+         COST_REDUCTION for DASH or BUYBACK"
             .into()
     })
 }
@@ -2761,8 +2775,9 @@ impl World {
                 }
                 // CR 709.5f. The cost of a special action is no cost of a spell or an ability.
                 if let Some(name) = entry.modification.params.get("costKeyword") {
-                    let special = name == "UNLOCK" || name == "PLOT"; // guard-allow: card-branch (a keyword)
-                    if special || !matches!(req.kind, CastKind::Spell { .. }) {
+                    if super::specials::is_special_cost(name)
+                        || !matches!(req.kind, CastKind::Spell { .. })
+                    {
                         return false;
                     }
                 }
@@ -4125,7 +4140,28 @@ impl World {
                 kind,
                 count: ValueExpressionAST::Literal(1..),
                 ..
-            } => kind == "poison",
+            } => matches!(kind.as_str(), "poison" | "rad" | "experience"),
+            Instruction::LoseLife {
+                player:
+                    PlayerSelectorAST::Ref(ReferenceAST::Controller | ReferenceAST::EachOpponent)
+                    | PlayerSelectorAST::Players(fineprint_dsl::expr::PlayerGroup::AllPlayers),
+                amount: ValueExpressionAST::Literal(1..),
+            } => true,
+            // CR 603.12a. It uses the stack, so nothing is announced before the mana is there.
+            Instruction::ReflexiveTrigger {
+                targets: None,
+                payment: None,
+                if_action_taken,
+                ..
+            } => if_action_taken.iter().all(|step| {
+                matches!(
+                    step,
+                    Instruction::Remember { .. }
+                        | Instruction::LoseLife { .. }
+                        | Instruction::GainLife { .. }
+                        | Instruction::PutCounters { .. }
+                )
+            }),
             Instruction::If {
                 cond,
                 then,
@@ -4732,11 +4768,14 @@ impl PayState for World {
         {
             return Err(PayError::Unpayable);
         }
-        self.execute_one(GameEvent::LifeChange {
+        // CR 119.4. Paid life is lost life, whatever it pays for.
+        let paying = std::mem::replace(&mut self.play.hooks.paying_life, true);
+        let lost = self.execute_one(GameEvent::LifeChange {
             player: p,
             delta: -n,
-        })
-        .map_err(|_| PayError::Unpayable)?;
+        });
+        self.play.hooks.paying_life = paying;
+        lost.map_err(|_| PayError::Unpayable)?;
         if let Some((life, _)) = &mut self.play.hooks.activation_paid {
             *life = life.saturating_add(n);
         }
@@ -5736,6 +5775,7 @@ impl World {
                 .len()
                     >= required
             }),
+            item if casting::payer_counters(item).is_some() => true,
             CostAST::PutCounters {
                 on,
                 kind,
@@ -5932,6 +5972,22 @@ impl World {
             )
         {
             return Ok(Ok(ManaActivation::default()));
+        }
+        if let Some((kind, amount)) = casting::payer_counters(item) {
+            let Some(amount) = self
+                .amount(p, source, amount)
+                .and_then(|n| u64::try_from(n).ok())
+            else {
+                return Ok(Err(PayError::Unpayable));
+            };
+            if amount == 0 {
+                return Ok(Ok(ManaActivation::default()));
+            }
+            let action = CostAction::PutCounters {
+                kind: kind.to_owned(),
+                amount,
+            };
+            return self.apply_with_replacements(p, source, &action, &[], Some(ctx));
         }
         if matches!(item, CostAST::RemoveSelectedCounters { .. }) {
             return self.pay_selected_counters(ctx, p, source, item);
@@ -6389,9 +6445,23 @@ impl World {
                 if !local_payment {
                     self.play.stack.iter().find(|e| e.id == id)?;
                 }
-                let view = self.object(obj)?;
+                let mut view = self.object(obj)?;
+                // CR 700.9, 608.2h. Whether it is modified depends on what is attached now.
+                if self.uses_turn_fact(&format!("cost.object.{verb}.designation.modified")) {
+                    let modified = PredicateAST::HasDesignation {
+                        kind: "MODIFIED".into(),
+                    };
+                    if eval_predicate_object(self, &EvalContext::new(p), &modified, &view)
+                        == Ok(true)
+                    {
+                        view.designations.insert("Modified".into());
+                    }
+                }
                 Some((verb, view, self.zones.object(obj)?.card))
             });
+            let totals = matches!(action, CostAction::Sacrifice)
+                .then(|| self.sacrifice_totals(source, &objects))
+                .unwrap_or_default();
             let before_payment = self.events.log().len();
             self.begin_linked_cost(id, item);
             let materials = self.craft_materials(id, &action, &objects);
@@ -6464,6 +6534,11 @@ impl World {
                             names.push(format!("color.{name}"));
                         }
                     }
+                    for (mark, name) in [("Suspected", "suspected"), ("Modified", "modified")] {
+                        if view.designations.contains(mark) {
+                            names.push(format!("designation.{name}"));
+                        }
+                    }
                     for name in names {
                         let key = format!("cost.object.{verb}.{name}");
                         if !self.uses_turn_fact(&key) {
@@ -6504,6 +6579,11 @@ impl World {
                     }
                 }
             }
+            if paid.is_ok() {
+                for (key, n) in totals {
+                    self.add_paid_number(id, key, n);
+                }
+            }
             if paid.is_ok()
                 && let Some((var, card_key)) = match (&action, item) {
                     (CostAction::Sacrifice, _) => Some((COST_SACRIFICED, SACRIFICED_CARD)),
@@ -6536,6 +6616,39 @@ impl World {
             }
         }
         Ok(Ok(done))
+    }
+    /// CR 608.2h. What `objects`, which are about to be sacrificed, add to the totals that a card
+    /// reads. The source of the cost is not among "the creatures sacrificed this way".
+    fn sacrifice_totals(&self, source: ObjectId, objects: &[ObjectId]) -> Vec<(&'static str, i64)> {
+        SACRIFICE_TOTALS
+            .into_iter()
+            .filter(|key| self.uses_turn_fact(key))
+            .map(|key| {
+                let others = objects.iter().filter(|&&id| id != source);
+                let sum = others
+                    .filter_map(|&id| self.object(id))
+                    .map(|view| match key {
+                        TOTAL_POWER => view.power.unwrap_or_default(),
+                        TOTAL_TOUGHNESS => view.toughness.unwrap_or_default(),
+                        TOTAL_VALUE => view.mana_value,
+                        _ => 1,
+                    })
+                    .fold(0i64, i64::saturating_add);
+                (key, sum)
+            })
+            .collect()
+    }
+    /// Adds `n` to the number `key` that the payment for `id` fixes.
+    fn add_paid_number(&mut self, id: ObjectId, key: &str, n: i64) {
+        let hooks = &self.play.hooks;
+        let old = match hooks.paid_attributes.as_ref().filter(|(o, _)| *o == id) {
+            Some((_, attrs)) => attrs.get(key).copied(),
+            None => match self.memories.get(id).and_then(|m| m.choice(key)) {
+                Some(crate::memory::ChoiceValue::Number(n)) => Some(*n),
+                _ => None,
+            },
+        };
+        self.note_paid_number(id, key, old.unwrap_or_default().saturating_add(n));
     }
     /// CR 608.2h. Keeps the number `n` that the payment for `id` fixed, if a card reads `key`.
     fn note_paid_number(&mut self, id: ObjectId, key: &str, n: i64) {
@@ -6615,6 +6728,10 @@ impl World {
                 if !applies {
                     continue;
                 }
+            }
+            if let Some(tag) = super::cost_laws::recolor_tag(args) {
+                purpose.tags.insert(tag);
+                continue;
             }
             let kind = match args.get("as").and_then(serde_json::Value::as_str) {
                 Some("ANY_COLOR") => SpendAs::AnyColor,
@@ -6698,6 +6815,7 @@ impl World {
         let tag = match spending {
             Some(SpendAs::AnyColor) => "spend-as:any-color",
             Some(SpendAs::AnyType) => "spend-as:any-type",
+            Some(SpendAs::ColorlessAsAnyColor) => "spend-as:mana:C>*",
             None => return,
         };
         purpose.tags.insert(tag.into());
@@ -6720,6 +6838,9 @@ impl World {
             && object == id
         {
             Self::tag_spending(&mut purpose, spending);
+        }
+        if !face_down && face.is_some_and(super::cost_laws::refuses_mana) {
+            purpose.tags.insert(crate::mana::NO_MANA.into());
         }
         let origin = self.zones.object(id).and_then(|record| match record.zone {
             ZoneId::Stack => self.recorded_cast_origin(id),
@@ -7715,7 +7836,20 @@ impl World {
         choices: Option<&mut ChoiceContext<'_>>,
     ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
         let batch = match self.cost_batch(action, objects) {
-            Ok(batch) => batch,
+            // CR 122.1. Counters without an object go to the player who pays.
+            Ok(batch) => match action {
+                CostAction::PutCounters { kind, amount } if objects.is_empty() => {
+                    let Ok(amount) = i64::try_from(*amount) else {
+                        return Ok(Err(PayError::Unpayable));
+                    };
+                    vec![GameEvent::AddCounters {
+                        target: CounterTarget::Player(payer),
+                        kind: kind.clone(),
+                        amount,
+                    }]
+                }
+                _ => batch,
+            },
             Err(e) => return Ok(Err(e)),
         };
         if !batch.is_empty() {

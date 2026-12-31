@@ -1626,6 +1626,9 @@ pub(super) fn pay_node<S: CostHost + PayState>(
                 kind: kind.clone(),
                 amount: a,
             };
+            if super::payer_counters(node).is_some() {
+                return state.apply(player, source, &action, &[]);
+            }
             pick_and_apply(state, player, source, &action, on, 1, planned, own)
         }
         // CR 400.3: to its owner's hand.

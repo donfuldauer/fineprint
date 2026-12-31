@@ -1766,7 +1766,8 @@ fn req_dsl_003_mana_symbol_filters_keep_qualifiers_typed() {
         reject::<PredicateAST>(&json!({"pred":"HAS_MANA_SYMBOL","symbol":bad}).to_string());
     }
     let mut doc = json!({"AGGREGATE":{"op":"SUM","attr":"MANA_SYMBOLS","selector":{"zones":["BATTLEFIELD"]}}});
-    reject::<ValueExpressionAST>(&doc.to_string());
+    // Without a color it counts the symbols of any color.
+    accept::<ValueExpressionAST>(&doc.to_string());
     doc["AGGREGATE"]["color"] = json!({"name":"red"});
     accept::<ValueExpressionAST>(&doc.to_string());
     doc["AGGREGATE"]["attr"] = json!("MANA_VALUE");

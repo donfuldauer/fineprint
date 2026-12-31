@@ -815,6 +815,7 @@ impl Instruction {
                 cost_x,
                 cost_times,
                 mana_cost_of,
+                mana_cost_less,
                 payer,
             } => {
                 use crate::ability::CostAST as C;
@@ -847,7 +848,11 @@ impl Instruction {
                     use crate::mana::{ManaSymbol, Variable};
                     let variable = match cost.as_slice() {
                         [C::PayMana { mana }] => {
-                            matches!(mana.symbols(), [ManaSymbol::Variable(Variable::X)])
+                            let mut x = mana.symbols().iter().filter_map(|s| match s {
+                                ManaSymbol::Variable(v) => Some(*v),
+                                _ => None,
+                            });
+                            x.next() == Some(Variable::X) && x.next().is_none()
                         }
                         [
                             C::PayLife {
@@ -863,7 +868,8 @@ impl Instruction {
                     };
                     if !variable || unpaid_bind.is_some() || *mandatory == Some(true) {
                         return Err(
-                            "costX requires a single optional X mana, life or energy cost".into(),
+                            "costX requires one optional mana, life or energy cost with one X"
+                                .into(),
                         );
                     }
                 }
@@ -886,6 +892,9 @@ impl Instruction {
                     }
                 }
                 use crate::expr::ValueExpressionAST::Literal;
+                if mana_cost_less.is_some_and(|n| n == 0 || mana_cost_of.is_none()) {
+                    return Err("reduceGeneric is 1 or more, beside manaCostOf".into());
+                }
                 if mana_cost_of.is_some() {
                     if !cost.is_empty()
                         || first_payer.is_some()
@@ -1191,8 +1200,10 @@ impl Instruction {
                 cost_x,
                 cost_times,
                 mana_cost_of,
+                mana_cost_less,
             } => {
                 put_opt(m, "manaCostOf", mana_cost_of.as_ref())?;
+                put_opt(m, "reduceGeneric", mana_cost_less.as_ref())?;
                 put_opt(m, "firstPayer", first_payer.as_ref())?;
                 put_opt(m, "costX", cost_x.as_ref())?;
                 put_opt(m, "costTimes", cost_times.as_ref())?;

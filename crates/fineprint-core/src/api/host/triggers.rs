@@ -2415,6 +2415,10 @@ impl World {
                         EventField::Value(FilterValue::Bool(true)),
                     );
                 }
+                if e.kinds.contains(&EventKind::LifeLost) && self.play.hooks.paying_life {
+                    let paid = FilterValue::Bool(true);
+                    e.fields.insert("paid".into(), EventField::Value(paid));
+                }
                 if e.kinds.contains(&EventKind::LifeGained)
                     && let Some(player) = e.subject_player
                     && gained.insert(player)

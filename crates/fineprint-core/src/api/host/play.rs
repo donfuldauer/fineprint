@@ -3172,6 +3172,11 @@ impl World {
         } else {
             self.permission_counters(req, limited.as_ref().map(|(key, _)| key))
         };
+        let gained = if during_resolution {
+            vec![]
+        } else {
+            self.permission_keywords(req, limited.as_ref().map(|(key, _)| key))
+        };
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
@@ -3442,6 +3447,7 @@ impl World {
                 self.play.stack_enters_tapped.insert(stack_object);
             }
             self.enter_with(stack_object, req.caster, counters)?;
+            self.gain_until_end_of_turn(ctx, req.caster, stack_object, &gained)?;
             // CR 601.2i. Keep mana abilities live throughout payment.
             if matches!(req.kind, CastKind::Spell { .. }) {
                 self.expire_cast_grants(req.object)?;
@@ -3600,7 +3606,10 @@ pub(super) fn grant_mode_fault(mode: &str) -> Option<String> {
             matches!(
                 base,
                 "PLAY" | "CAST_ONLY" | "PLAY_DURING_NEXT_TURN" | "CAST_DURING_NEXT_TURN"
-            ) && matches!(spending, "ANY_TYPE" | "ANY_COLOR")
+            ) && matches!(
+                spending,
+                "ANY_TYPE" | "ANY_COLOR" | "COLORLESS_AS_ANY_COLOR"
+            )
         }
         None => {
             matches!(
@@ -3666,6 +3675,7 @@ impl World {
             let spending = match permission {
                 "ANY_TYPE" => Some(SpendAs::AnyType),
                 "ANY_COLOR" => Some(SpendAs::AnyColor),
+                "COLORLESS_AS_ANY_COLOR" => Some(SpendAs::ColorlessAsAnyColor),
                 _ => None,
             };
             return (Some(base), spending);
@@ -4083,7 +4093,10 @@ impl World {
             if let Some(spending) = Self::grant_terms(grant).1
                 && self.grant_supports_mode(req, grant, expiry)
             {
-                best = Some(spending);
+                // CR 609.4b. The widest of several permissions.
+                if best != Some(SpendAs::AnyColor) || spending == SpendAs::AnyType {
+                    best = Some(spending);
+                }
                 if spending == SpendAs::AnyType {
                     break;
                 }
@@ -4093,7 +4106,7 @@ impl World {
             && let Some(spending) = self.permission_spending(req)
         {
             best = Some(best.unwrap_or(spending)).map(|b| {
-                if spending == SpendAs::AnyType {
+                if spending == SpendAs::AnyType || b == SpendAs::ColorlessAsAnyColor {
                     spending
                 } else {
                     b
@@ -4401,6 +4414,7 @@ impl ActionHost for World {
                             Some("WARP") => Some("WARP"),
                             Some("BLITZ") => Some("BLITZ"),
                             Some("MUTATE") => Some("MUTATE"),
+                            Some("BESTOW") => Some("BESTOW"),
                             _ => None,
                         } && rules.iter().any(|r| {
                             r.kind == RuleKind::AltCostGrant
@@ -5092,6 +5106,7 @@ impl World {
             (p, self.game.turn().turn_number(), action_kind.to_owned()),
         );
         if action_kind == "FORETELL" {
+            self.note_foretold(p, new);
             return self.special_action_taken(p, id, new, action_kind);
         }
         Ok(())
