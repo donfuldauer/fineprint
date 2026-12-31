@@ -222,6 +222,7 @@ fn paid_verb(cost: &CostAST) -> Option<&'static str> {
     match cost {
         CostAST::Sacrifice { .. } => Some("sacrificed"),
         CostAST::Discard { .. } => Some("discarded"),
+        CostAST::TapObjects { .. } => Some("tapped"),
         CostAST::ExileFromZone { .. } => Some("exiled"),
         _ => None,
     }

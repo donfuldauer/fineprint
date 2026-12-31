@@ -87,4 +87,5 @@ pub use lki::{
     CharacteristicsProvider, Information, InformationUser, LkiRecord, LkiStore,
     capture_lki_on_move, information_for,
 };
+pub(crate) use record::CAST_FACT;
 pub use record::{ChoiceValue, Memory, MemoryTable, SpellHistory};

@@ -4327,6 +4327,7 @@ impl PayState for World {
             if let Some(o) = self.object(id) {
                 self.play.cast.push((p, o));
             }
+            self.record_cast_facts(p, id);
         }
     }
     fn queue_cast_triggers(&mut self, p: PlayerId, id: ObjectId) {
@@ -5674,6 +5675,12 @@ impl World {
             let paid_object = match (&action, objects.as_slice()) {
                 (CostAction::Sacrifice, [obj]) => Some(("sacrificed", *obj)),
                 (CostAction::Discard { .. }, [obj]) => Some(("discarded", *obj)),
+                (CostAction::Tap, [obj])
+                    if matches!(item, CostAST::TapObjects { .. })
+                        && self.uses_fact_prefix("cost.object.tapped.") =>
+                {
+                    Some(("tapped", *obj))
+                }
                 (CostAction::Exile { .. } | CostAction::Behold { exile: true }, [obj]) => {
                     Some(("exiled", *obj))
                 }
@@ -5684,7 +5691,7 @@ impl World {
                     self.play.stack.iter().find(|e| e.id == id)?;
                 }
                 let view = self.object(obj)?;
-                Some((verb, view))
+                Some((verb, view, self.zones.object(obj)?.card))
             });
             let before_payment = self.events.log().len();
             let materials = self.craft_materials(id, &action, &objects);
@@ -5718,15 +5725,28 @@ impl World {
                 *sacrificed = true;
             }
             if paid.is_ok()
-                && let Some((verb, view)) = paid_object
+                && let Some((verb, view, card)) = paid_object
             {
-                if actually_sacrificed {
+                // The type of a discarded card is known only where every player can see the card.
+                let seen = match verb {
+                    "sacrificed" => actually_sacrificed,
+                    "tapped" => true,
+                    "discarded" => self
+                        .zones
+                        .object_of_card(card)
+                        .and_then(|now| self.zones.object(now))
+                        .is_some_and(|now| {
+                            matches!(now.zone.kind(), ZoneKind::Graveyard | ZoneKind::Exile)
+                                && !now.face_down
+                        }),
+                    _ => false,
+                };
+                if seen {
                     // CR 608.2h. Capture the quality just before the
                     // payment. Later changes to that card cannot affect it.
                     let c = &view.characteristics;
                     for name in c.card_types.iter().chain(&c.subtypes) {
-                        let key =
-                            format!("cost.object.sacrificed.type.{}", name.to_ascii_lowercase());
+                        let key = format!("cost.object.{verb}.type.{}", name.to_ascii_lowercase());
                         if !self.uses_turn_fact(&key) {
                             continue;
                         }
@@ -5745,8 +5765,15 @@ impl World {
                     ("power", view.power.unwrap_or_default()),
                     ("toughness", view.toughness.unwrap_or_default()),
                     ("manaValue", view.mana_value),
+                    (
+                        "colorCount",
+                        i64::from(view.characteristics.colors.bits().count_ones()),
+                    ),
                 ] {
                     let key = format!("cost.object.{verb}.{stat}");
+                    if stat == "colorCount" && !self.uses_turn_fact(&key) {
+                        continue;
+                    }
                     if local_payment {
                         if let Some((_, attrs)) = &mut self.play.hooks.paid_attributes {
                             attrs.insert(key, n);

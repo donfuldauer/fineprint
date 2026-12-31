@@ -473,13 +473,31 @@ fn eval_pred(
         }
         // CR 301.5, 303.4. What an Aura or an Equipment is on right now.
         PredicateAST::AttachedTo { to } => {
-            let hosts = resolve_reference(env, ctx, to)?.items;
+            let hosts = match to.as_ref() {
+                ObjectSelectorAST::Ref(to) => resolve_reference(env, ctx, to)?.items,
+                ObjectSelectorAST::Filter(_) => select_objects(env, ctx, to)?
+                    .items
+                    .into_iter()
+                    .map(Referent::Object)
+                    .collect(),
+            };
             obj(&|s| {
                 s.zone == Zone::Battlefield
                     && env
                         .attached_to(s.id)
                         .is_some_and(|host| hosts.contains(&host))
             })
+        }
+        // CR 301.5, 303.4. The same relation, asked of the host.
+        PredicateAST::HasAttached { selector } => {
+            let host = match subject {
+                Subject::Object(s) => Referent::Object(s.id),
+                Subject::Player(player) => Referent::Player(player),
+            };
+            select_objects(env, ctx, selector)?
+                .items
+                .into_iter()
+                .any(|id| env.attached_to(id) == Some(host))
         }
         PredicateAST::SameAs { reference } => {
             let me = match subject {
@@ -671,11 +689,23 @@ pub fn eval_value(
             });
             Ok(i64::from(initial.unwrap_or_default()))
         }
-        ValueExpressionAST::Memory(key) if key.starts_with("cost.object.sacrificed.type.") => {
-            // A non-match is distinct from an unbound sacrifice.
+        // What the spell fixed as it was cast. A spell that was not cast fixed nothing.
+        ValueExpressionAST::Memory(key) if key.starts_with(crate::memory::CAST_FACT) => {
+            let memory = ctx.source.and_then(|id| env.memory(id));
+            Ok(match memory.and_then(|m| m.choice(key)) {
+                Some(ChoiceValue::Number(n)) => *n,
+                _ => 0,
+            })
+        }
+        ValueExpressionAST::Memory(key) if paid_type_verb(key).is_some() => {
+            // A non-match is distinct from an unbound payment.
+            let paid = format!(
+                "cost.object.{}.manaValue",
+                paid_type_verb(key).unwrap_or_default()
+            );
             match ctx.chosen.get(key) {
                 Some(super::ChosenValue::Number(n)) => Ok(*n),
-                None if ctx.chosen.contains_key("cost.object.sacrificed.manaValue") => Ok(0),
+                None if ctx.chosen.contains_key(&paid) => Ok(0),
                 _ => Err(InterpError::UnboundVariable(key.clone())),
             }
         }
@@ -1525,6 +1555,13 @@ fn players_of(
         .into_iter()
         .filter(|p| seen.insert(*p))
         .collect())
+}
+
+/// The verb of `cost.object.<verb>.type.<name>`, for the payments that record a type.
+fn paid_type_verb(key: &str) -> Option<&str> {
+    let (verb, rest) = key.strip_prefix("cost.object.")?.split_once('.')?;
+    (rest.starts_with("type.") && matches!(verb, "sacrificed" | "discarded" | "tapped"))
+        .then_some(verb)
 }
 
 /// `HISTORY(query)`, answered from the history ledger for the current turn and from the

@@ -527,6 +527,12 @@ impl World {
                 key.extend_from_slice(b"gainPreventedLife");
                 player.encode_canonical(&mut key);
             }
+            if let Some(then) = self.replacements.regeneration_then.get(&id) {
+                key.extend_from_slice(b"regenerationThen");
+                rank(then.source).encode_canonical(&mut key);
+                then.controller.encode_canonical(&mut key);
+                crate::layers::put_typed(&mut key, &then.effect);
+            }
             if let Some(group) = self.replacements.live_prevention.get(&id) {
                 key.extend_from_slice(b"livePrevention");
                 group.encode_canonical(&mut key);
@@ -943,6 +949,9 @@ fn effect_conditions<'a>(effect: &'a [Instruction], out: &mut Vec<&'a PredicateA
                 }
                 effect_conditions(effect, out);
             }
+            Instruction::Regenerate {
+                then: Some(then), ..
+            } => effect_conditions(then, out),
             Instruction::ReflexiveTrigger {
                 if_action_taken,
                 effect,

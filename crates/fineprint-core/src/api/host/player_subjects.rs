@@ -51,6 +51,7 @@ fn unmatched(
             }
         }
         R::ThatPlayer => Some("no player is named before the event"),
+        R::Affected => Some("no effect applies to it"),
         // Nothing is targeted for an ability that has yet to trigger.
         R::Target { .. } => Some("it names nothing before the ability triggers"),
         // The matcher knows the links of the source (CR 607.1), and CHOSEN is the first object of

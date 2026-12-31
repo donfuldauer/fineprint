@@ -306,18 +306,26 @@ impl World {
     /// Preserve the existing checkpoint for games without the corresponding
     /// history reader. A printed ability can itself grant the condition.
     pub(super) fn uses_turn_fact(&self, key: &str) -> bool {
-        let key = format!("\"{key}\"");
+        self.ability_text_has(&format!("\"{key}\""))
+    }
+
+    /// The same for every key that starts with `prefix`.
+    pub(super) fn uses_fact_prefix(&self, prefix: &str) -> bool {
+        self.ability_text_has(&format!("\"{prefix}"))
+    }
+
+    fn ability_text_has(&self, key: &str) -> bool {
         self.defs.values().any(|d| {
             d.faces.iter().any(|face| {
                 face.abilities
                     .iter()
-                    .any(|a| serde_json::to_string(a).is_ok_and(|text| text.contains(&key)))
+                    .any(|a| serde_json::to_string(a).is_ok_and(|text| text.contains(key)))
             })
         }) || self
             .play
             .injected
             .iter()
-            .any(|r| serde_json::to_string(&r.ability).is_ok_and(|text| text.contains(&key)))
+            .any(|r| serde_json::to_string(&r.ability).is_ok_and(|text| text.contains(key)))
     }
 
     /// CR 702.142a. Remembers the creatures declared as attackers, when a card in the match

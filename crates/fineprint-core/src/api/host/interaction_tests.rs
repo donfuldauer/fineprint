@@ -726,6 +726,7 @@ fn req_api_002_regeneration_only_replaces_destruction() {
                 &ctx,
                 &Instruction::Regenerate {
                     objects: objects.clone(),
+                    then: None,
                 },
             )
             .unwrap();
@@ -3878,6 +3879,7 @@ fn req_event_001_regeneration_bans_check_the_destruction_batch() {
             &ctx,
             &Instruction::Regenerate {
                 objects: objects.clone(),
+                then: None,
             },
         )
         .unwrap();

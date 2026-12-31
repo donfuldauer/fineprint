@@ -474,6 +474,10 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "REGENERATE" => I::Regenerate {
             objects: req(o, "objects")?,
+            then: match o.opt("then")? {
+                Some(v) => Some(instr_list(v, "then")?),
+                None => None,
+            },
         },
         "COUNTER_SPELL" => I::CounterSpell {
             abilities: opt_bool(o, "abilities")?,

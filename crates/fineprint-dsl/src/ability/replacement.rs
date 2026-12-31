@@ -105,6 +105,12 @@ pub enum ReplacementOp {
         /// The copy enters tapped (CR 707.9e).
         tapped: Option<bool>,
     },
+    /// `ENTER_AS{forms}` (CR 614.1c, 614.12): the controller chooses one of the forms as this
+    /// permanent enters. What the form changes belongs to its copiable values.
+    EnterAs {
+        /// Two or more forms with distinct names.
+        forms: Vec<EntryForm>,
+    },
     /// `MODIFY_EVENT{set}`: overwrite event fields (non-empty).
     ModifyEvent {
         /// Field values written into the event.
@@ -137,12 +143,101 @@ pub enum ReplacementOp {
     },
 }
 
+/// One form of [`ReplacementOp::EnterAs`]: `{"id","except"?,"grants"?}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryForm {
+    /// The name that the choice shows (non-empty).
+    pub id: String,
+    /// What it changes, with the keys of `COPY_ENTRY.except`.
+    pub except: BTreeMap<String, Value>,
+    /// The abilities that it adds.
+    pub grants: Vec<super::AbilityAST>,
+}
+
+impl FromJson for EntryForm {
+    fn from_json(v: &Value) -> JResult<Self> {
+        use super::common::{object_of, rest_params};
+        const EXCEPT: &str = "ENTER_AS exceptions";
+        let mut o = Obj::new(v, "entry form")?;
+        let out = EntryForm {
+            id: free_str(o.req("id")?, "id")?,
+            except: match o.opt("except")? {
+                Some(v) => rest_params(object_of(v, EXCEPT)?, &[], EXCEPT)?,
+                None => BTreeMap::new(),
+            },
+            grants: match o.opt("grants")? {
+                Some(items) => entry_grants(items, "ENTER_AS grants")?,
+                None => Vec::new(),
+            },
+        };
+        o.finish()?;
+        Ok(out)
+    }
+}
+
+impl Members for EntryForm {
+    fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
+        m.serialize_entry("id", &self.id)?;
+        if !self.except.is_empty() {
+            m.serialize_entry("except", &self.except)?;
+        }
+        if !self.grants.is_empty() {
+            m.serialize_entry("grants", &self.grants)?;
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for EntryForm {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        AsMap(self).serialize(s)
+    }
+}
+
+/// The abilities that an entry gives. The kinds are checked before descending: a replacement can't
+/// embed another one in its own grants.
+fn entry_grants(items: &Value, what: &str) -> JResult<Vec<super::AbilityAST>> {
+    let sound = |v: &Value| {
+        matches!(
+            v.get("kind").and_then(Value::as_str),
+            Some("KEYWORD" | "TRIGGERED" | "ACTIVATED" | "STATIC")
+        )
+    };
+    if !items.as_array().is_some_and(|a| a.iter().all(sound)) {
+        return Err(format!("invalid {what}"));
+    }
+    vec_of(items, what, true)
+}
+
+/// Checks the changes to copiable values that the entry operation `op` makes.
+fn check_exceptions(except: &BTreeMap<String, Value>, op: &str) -> JResult<()> {
+    super::common::check_params(except, &[], &format!("{op} exceptions"))?;
+    for (key, v) in except {
+        let valid = match key.as_str() {
+            "power" | "toughness" => v.as_i64().is_some(),
+            "noManaCost" => v.as_bool().is_some(),
+            "colors" | "supertypes" | "cardTypes" | "subtypes" | "removeSupertypes"
+            | "addSupertypes" | "addCardTypes" | "addSubtypes" | "names" => {
+                v.as_array().is_some_and(|a| {
+                    !a.is_empty() && a.iter().all(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+                })
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err(format!("invalid {op} exception {key:?}"));
+        }
+    }
+    Ok(())
+}
+
 impl ReplacementOp {
     /// The `op` name of this node, e.g. `"MODIFY_EVENT"` (REQ-DSL-009).
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {
             ReplacementOp::CopyEntry { .. } => "COPY_ENTRY",
+            ReplacementOp::EnterAs { .. } => "ENTER_AS",
             ReplacementOp::ModifyEvent { .. } => "MODIFY_EVENT",
             ReplacementOp::Instead { .. } => "INSTEAD",
             ReplacementOp::Skip => "SKIP",
@@ -198,24 +293,36 @@ impl ReplacementOp {
                         "COPY_ENTRY grants must be permanent abilities without replacements".into(),
                     );
                 }
-                if let Some(except) = except {
-                    super::common::check_params(except, &[], "COPY_ENTRY exceptions")?;
-                    for (key, v) in except {
-                        let valid = match key.as_str() {
-                            "power" | "toughness" => v.as_i64().is_some(),
-                            "noManaCost" => v.as_bool().is_some(),
-                            "colors" | "supertypes" | "cardTypes" | "subtypes"
-                            | "removeSupertypes" | "addSupertypes" | "addCardTypes"
-                            | "addSubtypes" | "names" => v.as_array().is_some_and(|a| {
-                                !a.is_empty()
-                                    && a.iter().all(|v| v.as_str().is_some_and(|s| !s.is_empty()))
-                            }),
-                            _ => false,
-                        };
-                        if !valid {
-                            return Err(format!("invalid COPY_ENTRY exception {key:?}"));
-                        }
+                match except {
+                    Some(except) => check_exceptions(except, "COPY_ENTRY"),
+                    None => Ok(()),
+                }
+            }
+            ReplacementOp::EnterAs { forms } => {
+                let mut ids = std::collections::BTreeSet::new();
+                for form in forms {
+                    check_free_str(&form.id, "ENTER_AS form id")?;
+                    if !ids.insert(form.id.as_str()) {
+                        return Err(format!("ENTER_AS has the form {:?} twice", form.id));
                     }
+                    if form.except.is_empty() && form.grants.is_empty() {
+                        return Err(format!("the ENTER_AS form {:?} changes nothing", form.id));
+                    }
+                    if form.grants.iter().any(|a| {
+                        matches!(
+                            a,
+                            super::AbilityAST::Replacement(_) | super::AbilityAST::Spell(_)
+                        )
+                    }) {
+                        return Err(
+                            "ENTER_AS grants must be permanent abilities without replacements"
+                                .into(),
+                        );
+                    }
+                    check_exceptions(&form.except, "ENTER_AS")?;
+                }
+                if forms.len() < 2 {
+                    return Err("ENTER_AS needs two or more forms".into());
                 }
                 Ok(())
             }
@@ -233,22 +340,9 @@ impl FromJson for ReplacementOp {
         let out = match str_of(o.req("op")?, "op")? {
             "COPY_ENTRY" => {
                 use super::common::{object_of, opt_bool, rest_params};
-                let grants = if let Some(items) = o.opt("grants")? {
-                    // Check before descending. A replacement cannot recursively
-                    // embed another COPY_ENTRY in its own grants.
-                    if !items.as_array().is_some_and(|a| {
-                        a.iter().all(|v| {
-                            matches!(
-                                v.get("kind").and_then(Value::as_str),
-                                Some("KEYWORD" | "TRIGGERED" | "ACTIVATED" | "STATIC")
-                            )
-                        })
-                    }) {
-                        return Err("invalid COPY_ENTRY grants".into());
-                    }
-                    vec_of(items, "COPY_ENTRY grants", true)?
-                } else {
-                    Vec::new()
+                let grants = match o.opt("grants")? {
+                    Some(items) => entry_grants(items, "COPY_ENTRY grants")?,
+                    None => Vec::new(),
                 };
                 ReplacementOp::CopyEntry {
                     selector: Box::new(crate::expr::ObjectSelectorAST::from_json(
@@ -279,6 +373,9 @@ impl FromJson for ReplacementOp {
                     tapped: opt_bool(&mut o, "tapped")?,
                 }
             }
+            "ENTER_AS" => ReplacementOp::EnterAs {
+                forms: vec_of(o.req("forms")?, "ENTER_AS forms", true)?,
+            },
             "MODIFY_EVENT" => ReplacementOp::ModifyEvent {
                 set: filters_from(o.req("set")?, "set", false)?,
             },
@@ -327,6 +424,7 @@ impl Members for ReplacementOp {
                 put_opt(m, "entryCounters", entry_counters.as_ref())?;
                 put_opt(m, "tapped", tapped.as_ref())
             }
+            ReplacementOp::EnterAs { forms } => m.serialize_entry("forms", forms),
             ReplacementOp::ModifyEvent { set } => m.serialize_entry("set", set),
             ReplacementOp::Instead { instructions } => {
                 m.serialize_entry("instructions", instructions)

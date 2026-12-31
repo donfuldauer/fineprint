@@ -190,6 +190,11 @@ pub(super) enum ModificationWire {
         power: i64,
         toughness: i64,
     },
+    /// Object, power and toughness; objects strictly ascending.
+    PtByObject {
+        set: bool,
+        values: Vec<(u64, i64, i64)>,
+    },
     SwitchPt,
     SetSourceController,
     RemoveCardTypes(BTreeSet<String>),
@@ -552,6 +557,13 @@ fn modification_to_wire(m: &LayerModification) -> ModificationWire {
             power: *power,
             toughness: *toughness,
         },
+        LayerModification::PtByObject { set, values } => ModificationWire::PtByObject {
+            set: *set,
+            values: values
+                .iter()
+                .map(|(id, (p, t))| (id.get(), *p, *t))
+                .collect(),
+        },
         LayerModification::SwitchPt => ModificationWire::SwitchPt,
         LayerModification::GrantScavengeAtManaCost => ModificationWire::GrantScavengeAtManaCost,
         LayerModification::InsertNameSticker { after, words } => {
@@ -788,6 +800,16 @@ fn modification_from_wire(m: ModificationWire) -> Result<LayerModification, Stat
         }
         ModificationWire::ModifyPt { power, toughness } => {
             LayerModification::ModifyPt { power, toughness }
+        }
+        ModificationWire::PtByObject { set, values } => {
+            strictly_ascending(values.iter().map(|v| v.0), "objects with their own numbers")?;
+            LayerModification::PtByObject {
+                set,
+                values: values
+                    .into_iter()
+                    .map(|(id, p, t)| (ObjectId::new(id), (p, t)))
+                    .collect(),
+            }
         }
         ModificationWire::SwitchPt => LayerModification::SwitchPt,
         ModificationWire::GrantScavengeAtManaCost => LayerModification::GrantScavengeAtManaCost,

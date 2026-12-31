@@ -234,6 +234,12 @@ pub fn resolve_predicate_words(
             selector: Box::new(resolve_selector_words(selector, stream)?),
             player: player.clone(),
         },
+        PredicateAST::AttachedTo { to } => PredicateAST::AttachedTo {
+            to: Box::new(resolve_selector_words(to, stream)?),
+        },
+        PredicateAST::HasAttached { selector } => PredicateAST::HasAttached {
+            selector: Box::new(resolve_selector_words(selector, stream)?),
+        },
         // Leaves without word references, TEXT_TOKEN_MATCH (read by `text_token_matches`),
         // SAME_AS references and player selectors (which carry no predicates).
         other => other.clone(),

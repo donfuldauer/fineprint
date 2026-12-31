@@ -220,6 +220,9 @@ pub enum ReferenceAST {
         /// Set only by the engine. Printed templates omit this member.
         object: Option<u64>,
     },
+    /// `AFFECTED`: each object that a power or toughness change applies to, on its own. Only the
+    /// `power` and `toughness` of a `MODIFY_PT` or `SET_BASE_PT` can name it.
+    Affected,
     /// `SOURCE_LKI`: the source as it last existed.
     SourceLki,
     /// `CONTROLLER`.
@@ -530,8 +533,14 @@ pub enum PredicateAST {
     /// `ATTACHED_TO`: the subject is a permanent attached to the object or player that `to` names
     /// (CR 301.5, 303.4).
     AttachedTo {
-        /// What the subject is attached to.
-        to: ReferenceAST,
+        /// What the subject is attached to: a reference, or a selector of possible hosts.
+        to: Box<ObjectSelectorAST>,
+    },
+    /// `HAS_ATTACHED`: an object that `selector` finds is attached to the subject, which is a
+    /// permanent or a player (CR 301.5, 303.4).
+    HasAttached {
+        /// Finds the attached objects.
+        selector: Box<ObjectSelectorAST>,
     },
     /// `SHARES`: the subject has a characteristic in common with another object.
     Shares {
@@ -770,6 +779,7 @@ impl ReferenceAST {
         match self {
             ReferenceAST::SelfRef => "SELF",
             ReferenceAST::GrantSource { .. } => "GRANT_SOURCE",
+            ReferenceAST::Affected => "AFFECTED",
             ReferenceAST::SourceLki => "SOURCE_LKI",
             ReferenceAST::Controller => "CONTROLLER",
             ReferenceAST::Owner => "OWNER",
@@ -813,6 +823,7 @@ impl ReferenceAST {
                     })
                     .transpose()?,
             },
+            "AFFECTED" => ReferenceAST::Affected,
             "SOURCE_LKI" => ReferenceAST::SourceLki,
             "CONTROLLER" => ReferenceAST::Controller,
             "OWNER" => ReferenceAST::Owner,
@@ -1124,6 +1135,7 @@ impl PredicateAST {
             PredicateAST::Toughness { .. } => "TOUGHNESS",
             PredicateAST::SameAs { .. } => "SAME_AS",
             PredicateAST::AttachedTo { .. } => "ATTACHED_TO",
+            PredicateAST::HasAttached { .. } => "HAS_ATTACHED",
             PredicateAST::Shares { .. } => "SHARES",
             PredicateAST::Controls { .. } => "CONTROLS",
             PredicateAST::PlayerHasMaxSpeed { .. } => "PLAYER_HAS_MAX_SPEED",
@@ -1244,7 +1256,10 @@ impl PredicateAST {
                 value: value(o)?,
             },
             "ATTACHED_TO" => PredicateAST::AttachedTo {
-                to: ReferenceAST::from_json(o.req("to")?)?,
+                to: Box::new(ObjectSelectorAST::from_json(o.req("to")?)?),
+            },
+            "HAS_ATTACHED" => PredicateAST::HasAttached {
+                selector: Box::new(ObjectSelectorAST::from_json(o.req("selector")?)?),
             },
             "SHARES" => PredicateAST::Shares {
                 attr: SharedAttr::from_json(o.req("attr")?)?,
@@ -1366,6 +1381,7 @@ impl Members for PredicateAST {
                 Ok(())
             }
             PredicateAST::AttachedTo { to } => m.serialize_entry("to", to),
+            PredicateAST::HasAttached { selector } => m.serialize_entry("selector", selector),
             PredicateAST::Shares { attr, with } => {
                 m.serialize_entry("attr", attr)?;
                 m.serialize_entry("with", with)

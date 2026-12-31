@@ -641,6 +641,20 @@ impl ReplacementAbilityAST {
                 );
             }
         }
+        let forms = |o: &&ReplacementOp| matches!(o, ReplacementOp::EnterAs { .. });
+        if self.replace_with.iter().any(|o| forms(&o)) {
+            use crate::expr::{ObjectSelectorAST, ReferenceAST};
+            if self.replace_with.iter().filter(forms).count() != 1
+                || self.matcher.event != EventKind::Enters
+                || !matches!(
+                    self.matcher.affected,
+                    EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+                )
+                || self.shield.is_some()
+            {
+                return Err("ENTER_AS must be the only one, on the entering source".into());
+            }
+        }
         check_non_empty(&self.replace_with, "replaceWith")
     }
 }

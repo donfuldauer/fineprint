@@ -215,6 +215,9 @@ fn unsupported_in(i: &Instruction) -> Option<Unsupported<'_>> {
         }),
         ChooseMode { modes, .. } => first_unsupported(modes.iter().flat_map(|m| &m.effect)),
         CreateDelayedTrigger { effect, .. } => first_unsupported(effect),
+        Regenerate {
+            then: Some(then), ..
+        } => first_unsupported(then),
         ReflexiveTrigger {
             if_action_taken,
             effect,
@@ -1699,12 +1702,14 @@ impl World {
         for id in protection {
             registry.remove(id);
         }
-        for (id, healed) in destruction {
+        let mut regenerated = std::collections::BTreeSet::new();
+        for (id, saved) in destruction {
             registry.remove(id);
             if report.applications.contains(&id) {
-                for object in healed {
+                for object in saved.healed {
                     self.events.markers_mut().heal(object);
                 }
+                regenerated.extend(saved.regenerated);
             }
         }
         for (id, group) in &registry.live_prevention {
@@ -1721,6 +1726,10 @@ impl World {
         registry.blocked_regeneration.clear();
         registry.unpreventable.clear();
         self.replacements = registry;
+        for object in regenerated {
+            self.clear_damage_and_remove_from_combat(object)?;
+        }
+        self.regeneration_followups(&before, |id| report.applications.contains(&id))?;
         if !spent.is_empty() {
             self.expire_flow_with(None, spent)?;
         }

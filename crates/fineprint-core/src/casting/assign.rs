@@ -500,6 +500,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         }
         PredicateAST::SameAs { .. }
         | PredicateAST::AttachedTo { .. }
+        | PredicateAST::HasAttached { .. }
         | PredicateAST::Blocks { .. }
         | PredicateAST::BlockedBy { .. }
         | PredicateAST::AttackingPlayer { .. }

@@ -650,10 +650,13 @@ pub enum Instruction {
         /// Restrict to this kind, or allow every kind if absent.
         kind: Option<StickerKind>,
     },
-    /// `REGENERATE{objects}`.
+    /// `REGENERATE{objects, then?}`.
     Regenerate {
         /// What gets a regeneration shield.
         objects: ObjectSelectorAST,
+        /// What a triggered ability does each time an object regenerates this way (non-empty).
+        /// `$copied` is that object.
+        then: Option<Vec<Instruction>>,
     },
     /// Counter spells and, when specified, abilities on the stack.
     CounterSpell {

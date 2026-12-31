@@ -259,6 +259,9 @@ impl Instruction {
                 }
                 Ok(())
             }
+            I::Regenerate {
+                then: Some(then), ..
+            } => check_non_empty(then, "then"),
             I::ReflexiveTrigger {
                 if_action_taken,
                 payment,
@@ -1073,8 +1076,11 @@ impl Instruction {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "kind", kind.as_ref())
             }
-            I::Regenerate { objects }
-            | I::RemoveFromCombat { objects }
+            I::Regenerate { objects, then } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "then", then.as_ref())
+            }
+            I::RemoveFromCombat { objects }
             | I::BecomeBlocked { objects }
             | I::Transform { objects }
             | I::Convert { objects }

@@ -725,7 +725,10 @@ fn destroy(no_regeneration: Option<bool>) -> Instruction {
 }
 
 fn regenerate() -> Instruction {
-    Instruction::Regenerate { objects: objs() }
+    Instruction::Regenerate {
+        objects: objs(),
+        then: None,
+    }
 }
 
 /// REQ-DSL-010, CR 701.8a: DESTROY moves permanents to their owners' graveyards in one batch,

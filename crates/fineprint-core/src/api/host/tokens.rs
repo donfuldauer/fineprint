@@ -91,6 +91,9 @@ impl World {
                             pending.extend(modes.iter().flat_map(|m| &m.effect))
                         }
                         CreateDelayedTrigger { effect, .. } => pending.extend(effect),
+                        Regenerate {
+                            then: Some(then), ..
+                        } => pending.extend(then),
                         ReflexiveTrigger {
                             if_action_taken,
                             effect,

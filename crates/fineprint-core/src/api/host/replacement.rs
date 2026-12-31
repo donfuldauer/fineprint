@@ -584,6 +584,8 @@ pub(super) struct Entry {
     pub(super) controller: Option<PlayerId>,
     pub(super) loyalty_reduction: i64,
     copy: Option<(ObjectId, crate::layers::CopiableValues)>,
+    /// The changes of the form that was chosen for it (ENTER_AS).
+    form: Vec<crate::layers::CopyException>,
     /// It enters with its back face up.
     transformed: bool,
     /// The chosen values. One chosen in secret comes with the player who chose it.
@@ -603,7 +605,7 @@ pub(super) struct Entry {
     token: bool,
 }
 
-crate::rename::rename_ids!(Entry { copy } keep { unpaid, controller, loyalty_reduction, transformed, values, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token });
+crate::rename::rename_ids!(Entry { copy } keep { form, unpaid, controller, loyalty_reduction, transformed, values, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token });
 
 impl Entry {
     /// Whether no replacement changed how the object enters.
@@ -612,6 +614,7 @@ impl Entry {
             && self.controller.is_none()
             && self.loyalty_reduction == 0
             && self.copy.is_none()
+            && self.form.is_empty()
             && !self.transformed
             && !self.tapped
             && !self.prepared
@@ -659,6 +662,15 @@ enum Advance {
     SettleControl,
     /// To the end of the plan, or until the entrant would enter under another player.
     WhileController,
+}
+
+/// What an ability that replaces a destruction does besides its events.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Saved {
+    /// These lose their marked damage.
+    pub(super) healed: Vec<ObjectId>,
+    /// These also leave combat (CR 701.19a).
+    pub(super) regenerated: Vec<ObjectId>,
 }
 
 impl World {
@@ -840,13 +852,35 @@ impl World {
         })
     }
 
+    /// CR 603.12, 701.19a. Queues the triggered abilities of the regeneration shields of `before`
+    /// that `used` accepts.
+    pub(super) fn regeneration_followups(
+        &mut self,
+        before: &World,
+        used: impl Fn(fineprint_base::ids::EffectId) -> bool,
+    ) -> Result<(), Interrupt> {
+        use crate::effects::ContinuousHost;
+        for (id, then) in &before.replacements.regeneration_then {
+            if used(*id) {
+                let pending = crate::effects::reflexive_on(
+                    then.source,
+                    then.controller,
+                    &then.effect,
+                    then.object,
+                );
+                self.queue_triggers(pending)?;
+            }
+        }
+        Ok(())
+    }
+
     /// CR 614.8, 701.8b. Registers, for one proposed batch or one state-based-action pass, the
     /// live abilities that replace a destruction. Returns each effect with the permanents that
-    /// lose their marked damage when it is applied; the caller removes the effects again.
+    /// it saves when it is applied; the caller removes the effects again.
     pub(super) fn destruction_effects(
         &self,
         registry: &mut crate::replacement::ReplacementRegistry,
-    ) -> Result<Vec<(fineprint_base::ids::EffectId, Vec<ObjectId>)>, Interrupt> {
+    ) -> Result<Vec<(fineprint_base::ids::EffectId, Saved)>, Interrupt> {
         use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect, Shield};
         use fineprint_base::ids::EffectId;
         use fineprint_dsl::effect::Instruction;
@@ -910,7 +944,7 @@ impl World {
                 continue;
             }
             let ctx = self.linked_context(rule.controller, rule.source);
-            let mut healed = vec![];
+            let mut saved = Saved::default();
             let mut events = vec![];
             let mut known = true;
             for i in instructions {
@@ -938,8 +972,26 @@ impl World {
                             .get("objects")
                             .and_then(|v| serde_json::from_value(v.clone()).ok());
                         match objects {
-                            Some(sel) => healed.extend(select(&ctx, &sel).unwrap_or_default()),
+                            Some(sel) => {
+                                saved.healed.extend(select(&ctx, &sel).unwrap_or_default())
+                            }
                             None => known = false,
+                        }
+                    }
+                    // CR 614.8, 701.19b-c. An object that can't be regenerated is destroyed.
+                    Instruction::Regenerate {
+                        objects,
+                        then: None,
+                    } => {
+                        for object in select(&ctx, objects).unwrap_or_default() {
+                            if registry.no_regeneration.contains(&object)
+                                || self.prohibited(&crate::effects::Prohibited::Regenerate(object))
+                            {
+                                known = false;
+                            } else {
+                                events.push(GameEvent::Tap { object });
+                                saved.regenerated.push(object);
+                            }
                         }
                     }
                     _ => known = false,
@@ -971,7 +1023,7 @@ impl World {
                             .with_description(rule.ability.base.ability_id.clone())
                             .with_shield(Shield::Uses(1));
                     registry.add(effect).map_err(|e| failure(e.to_string()))?;
-                    added.push((key, healed.clone()));
+                    added.push((key, saved.clone()));
                 }
             }
         }
@@ -2706,6 +2758,7 @@ impl World {
         if let Some((_, values)) = &plan.copy {
             projected.install_entry_copy(entrant, values)?;
         }
+        projected.install_entry_form(entrant, &plan.form)?;
         // CR 613.7d. The static abilities of the entrant need its timestamp, as they will when it
         // has entered.
         for id in projected.permanents.ids() {
@@ -2941,7 +2994,9 @@ impl World {
             let chooses = |op: &ReplacementOp| {
                 matches!(
                     op,
-                    ReplacementOp::Choose { .. } | ReplacementOp::CopyEntry { .. }
+                    ReplacementOp::Choose { .. }
+                        | ReplacementOp::CopyEntry { .. }
+                        | ReplacementOp::EnterAs { .. }
                 ) || matches!(op, ReplacementOp::ModifyEvent { set } if set.contains_key("tapUnlessPayLife") || set.contains_key("tapUnlessReveal") || set.contains_key("tapUnlessBehold") || set.contains_key(super::event_clauses::LOOK_AT_HAND))
             };
             let guard = rule
@@ -2991,6 +3046,23 @@ impl World {
                 let mut chosen = BTreeMap::new();
                 for op in &rule.ability.replace_with {
                     match op {
+                        // CR 614.12a. The form is chosen before the permanent enters.
+                        ReplacementOp::EnterAs { forms } => {
+                            let ids = forms.iter().map(|f| f.id.clone()).collect();
+                            let id = text(c, controller, rule.source, "FORM", ids)?;
+                            let form = forms
+                                .iter()
+                                .find(|f| f.id == id)
+                                .ok_or_else(|| broken("unknown entry form"))?;
+                            plan.form
+                                .extend(crate::effects::copy_exceptions(&form.except)?);
+                            plan.form.extend(
+                                form.grants
+                                    .iter()
+                                    .cloned()
+                                    .map(crate::layers::CopyException::GainAbility),
+                            );
+                        }
                         ReplacementOp::CopyEntry {
                             selector,
                             except,
@@ -3599,6 +3671,38 @@ impl World {
         Ok(())
     }
 
+    /// CR 707.2, 614.12. Makes the changes of a chosen form part of the copiable values of `id`.
+    fn install_entry_form(
+        &mut self,
+        id: ObjectId,
+        form: &[crate::layers::CopyException],
+    ) -> Result<(), Interrupt> {
+        if form.is_empty() {
+            return Ok(());
+        }
+        let controller = self
+            .permanents
+            .get(id)
+            .ok_or_else(|| failure("missing entrant".into()))?
+            .controller();
+        let timestamp = self
+            .game
+            .stamp_resolved_effect()
+            .map_err(|e| failure(e.to_string()))?;
+        let effect = crate::layers::modification_effect(
+            form,
+            None,
+            controller,
+            crate::layers::EffectOrigin::Resolved,
+            timestamp,
+            BTreeSet::from([id]),
+        );
+        self.game
+            .register_effect(effect, None)
+            .map_err(|e| failure(e.to_string()))?;
+        Ok(())
+    }
+
     /// Repeats in this planning world the departures of the permanents `held` that have left the
     /// live world, so that no later token of the batch sees or uses them (CR 614.13a).
     fn mirror_departures(&mut self, live: &World, held: &[ObjectId]) -> Result<(), Interrupt> {
@@ -3880,6 +3984,7 @@ impl World {
                 self.exile_copied_card(id, copied)?;
             }
         }
+        self.install_entry_form(id, &plan.form)?;
         // CR 614.12, 732.1. Commit the designation only if the
         // permanent entered. Simultaneous entries cannot restart day.
         if plan.begin_day {

@@ -66,6 +66,7 @@ fn saves(instructions: &[Instruction]) -> bool {
                     .get("objects")
                     .is_some_and(|v| serde_json::from_value::<ObjectSelectorAST>(v.clone()).is_ok())
         }
+        Instruction::Regenerate { then, .. } => then.is_none(),
         _ => false,
     })
 }

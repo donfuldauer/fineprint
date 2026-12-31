@@ -131,6 +131,7 @@ fn attachment_filter(sel: &ObjectSelectorAST) -> bool {
             P::HasDesignation { kind } => {
                 matches!(kind.as_str(), "EQUIPPED" | "ENCHANTED" | "MODIFIED")
             }
+            P::AttachedTo { .. } | P::HasAttached { .. } => true,
             _ => false,
         }
     }
@@ -149,6 +150,20 @@ fn supported(p: &PredicateAST) -> bool {
             reference: ReferenceAST::Linked { link_id },
         } => link_id == "PAIRED",
         P::Not(inner) => supported(inner),
+        // CR 301.5, 303.4. The other side of the attachment is read from the evaluated board.
+        P::AttachedTo { to: other } | P::HasAttached { selector: other } => match other.as_ref() {
+            ObjectSelectorAST::Ref(r) => matches!(
+                r,
+                ReferenceAST::SelfRef
+                    | ReferenceAST::Enchanted
+                    | ReferenceAST::Equipped
+                    | ReferenceAST::AttachedTo
+            ),
+            ObjectSelectorAST::Filter(f) => {
+                matches!(f.zones.as_deref(), None | Some([Zone::Battlefield]))
+                    && gate_selector(other)
+            }
+        },
         P::ManaValue { value, .. } => matches!(value.as_ref(), ValueExpressionAST::Literal(_)),
         P::HasCounter { compare, .. } => compare
             .as_ref()
@@ -1253,6 +1268,10 @@ trait Known {
     fn source(&self) -> Option<ObjectId> {
         None
     }
+    /// Every permanent, as evaluated so far.
+    fn permanents(&self) -> Vec<ObjectView> {
+        Vec::new()
+    }
     fn entry_choice(&self, _key: &str) -> Option<&crate::memory::ChoiceValue> {
         None
     }
@@ -1362,6 +1381,18 @@ impl Known for Live<'_> {
     }
     fn source(&self) -> Option<ObjectId> {
         self.ctx.source
+    }
+    fn permanents(&self) -> Vec<ObjectView> {
+        let env = StaticEnv {
+            board: self.board,
+            values: self.values,
+        };
+        self.board
+            .permanents
+            .ids()
+            .into_iter()
+            .filter_map(|id| env.object(id))
+            .collect()
     }
     fn entry_choice(&self, key: &str) -> Option<&crate::memory::ChoiceValue> {
         let source = self.ctx.source?;
@@ -1540,8 +1571,8 @@ fn types_or_colors(m: &Modification) -> Result<LayerModification, String> {
 }
 
 // CR 604.3a. One ability may define just one characteristic.
-// Require an actual expression, distinct from the literal layer-7b op.
-fn independent_stat(m: &Modification) -> Option<PtValue> {
+// An actual expression, distinct from the bare integer of the layer-7b op.
+pub(crate) fn independent_stat(m: &Modification) -> Option<PtValue> {
     if !matches!(m.op.as_str(), "SET_BASE_POWER" | "SET_BASE_TOUGHNESS")
         || m.params.len() != 1
         || m.power.is_some()
@@ -1559,7 +1590,107 @@ fn reads_variable_stat(c: &CharacteristicEffect) -> bool {
     let reads = |v: &Option<PtValue>| matches!(v,Some(PtValue::Expr(e)) if !matches!(e,ValueExpressionAST::Literal(_)));
     reads(&m.power)
         || reads(&m.toughness)
-        || (c.layer == Layer::L7a && c.is_cda == Some(true) && reads(&independent_stat(m)))
+        || ((c.layer == Layer::L7b || c.layer == Layer::L7a && c.is_cda == Some(true))
+            && reads(&independent_stat(m)))
+}
+
+/// CR 613.4b-c. Whether the power or toughness that `m` sets or adds is worked out for each
+/// affected object on its own (`AFFECTED`).
+pub(crate) fn reads_affected(m: &Modification) -> bool {
+    fn names(e: &ValueExpressionAST) -> bool {
+        match e {
+            ValueExpressionAST::Attr { reference, .. } => *reference == ReferenceAST::Affected,
+            ValueExpressionAST::Math { lhs, rhs, .. } => names(lhs) || names(rhs),
+            _ => false,
+        }
+    }
+    [&m.power, &m.toughness]
+        .into_iter()
+        .any(|v| matches!(v, Some(PtValue::Expr(e)) if names(e)))
+}
+
+/// `m` for one affected object: what it reads of `AFFECTED` becomes that number of `object`. Only
+/// facts that are settled before layer 7 can be read. Without an object, only the form is judged.
+pub(crate) fn for_affected(
+    m: &Modification,
+    object: Option<&ObjectView>,
+) -> Result<Modification, String> {
+    fn bind(e: &mut ValueExpressionAST, object: Option<&ObjectView>) -> Result<(), String> {
+        match e {
+            ValueExpressionAST::Attr {
+                reference: ReferenceAST::Affected,
+                attr,
+            } => {
+                let n = match attr {
+                    ObjectAttr::Counters(kind) => {
+                        object.map_or(0, |o| o.counters.get(kind).copied().unwrap_or(0))
+                    }
+                    ObjectAttr::ManaValue => object.map_or(0, |o| o.mana_value),
+                    ObjectAttr::ColorCount => object.map_or(0, |o| {
+                        i64::from(o.characteristics.colors.bits().count_ones())
+                    }),
+                    _ => {
+                        return Err(unsupported(
+                            "AFFECTED has only COUNTERS, MANA_VALUE and COLOR_COUNT",
+                        ));
+                    }
+                };
+                *e = ValueExpressionAST::Literal(n);
+                Ok(())
+            }
+            ValueExpressionAST::Math { lhs, rhs, .. } => {
+                bind(lhs, object)?;
+                bind(rhs, object)
+            }
+            _ => Ok(()),
+        }
+    }
+    let mut out = m.clone();
+    for value in [&mut out.power, &mut out.toughness] {
+        if let Some(PtValue::Expr(e)) = value {
+            bind(e, object)?;
+        }
+    }
+    Ok(out)
+}
+
+/// REQ-ING-008. Why `c`, which reads `AFFECTED`, can't be carried out: `Ok(true)` if it sets
+/// power and toughness, `Ok(false)` if it adds to them.
+pub(crate) fn affected_form(c: &CharacteristicEffect) -> Result<bool, String> {
+    let m = &c.modification;
+    let set = match (m.op.as_str(), c.layer) {
+        ("SET_BASE_PT", Layer::L7b) => true,
+        ("MODIFY_PT", Layer::L7c) => false,
+        _ => {
+            return Err(unsupported(
+                "AFFECTED needs SET_BASE_PT in 7b or MODIFY_PT in 7c",
+            ));
+        }
+    };
+    if c.is_cda == Some(true) || !m.params.is_empty() || m.power.is_none() || m.toughness.is_none()
+    {
+        return Err(unsupported(
+            "AFFECTED needs a power, a toughness and no CDA",
+        ));
+    }
+    for_affected(m, None)?;
+    Ok(set)
+}
+
+/// The numbers of every permanent. The affected set of the effect stays live and decides which of
+/// them count (CR 611.3a, 613.6).
+fn numbers_by_object(
+    known: &impl Known,
+    c: &CharacteristicEffect,
+) -> Result<LayerModification, String> {
+    let set = affected_form(c)?;
+    let mut values = BTreeMap::new();
+    for object in known.permanents() {
+        let one = for_affected(&c.modification, Some(&object))?;
+        let power = known.number(one.power.as_ref())?;
+        values.insert(object.id, (power, known.number(one.toughness.as_ref())?));
+    }
+    Ok(LayerModification::PtByObject { set, values })
 }
 
 /// One effect of a characteristic-defining ability of a card outside the battlefield.
@@ -1871,11 +2002,10 @@ fn compile_with(
                 && m.power.is_none()
                 && m.toughness.is_none() =>
         {
-            let value = m
-                .params
-                .get("value")
-                .and_then(serde_json::Value::as_i64)
-                .ok_or_else(invalid)?;
+            let value = match m.params.get("value").and_then(serde_json::Value::as_i64) {
+                Some(n) => n,
+                None => known.number(Some(&independent_stat(m).ok_or_else(invalid)?))?,
+            };
             Ok(LayerModification::SetPt {
                 power: (m.op == "SET_BASE_POWER").then_some(value),
                 toughness: (m.op == "SET_BASE_TOUGHNESS").then_some(value),
@@ -3197,6 +3327,22 @@ fn group_parts<'a>(
                 return Err(unsupported("STATIC early or circular attachment filter"));
             }
             affected = Affected::Objects(known.attached_members(sel)?);
+        }
+        if reads_affected(&current.modification) {
+            // CR 608.2h, 611.2c. A resolving effect fixes the objects and the numbers together.
+            if how.text_pass.is_none() && !matches!(c.affected, DslAffected::Selector(_)) {
+                return Err(unsupported(
+                    "AFFECTED needs a selector in a resolving effect",
+                ));
+            }
+            parts.push(Part {
+                op: &c.modification.op,
+                layer: c.layer,
+                is_cda: false,
+                affected,
+                modification: numbers_by_object(known, current)?,
+            });
+            continue;
         }
         for modification in compile_parts(known, current)? {
             parts.push(Part {

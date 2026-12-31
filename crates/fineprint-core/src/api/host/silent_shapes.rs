@@ -106,20 +106,22 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
     };
     match a {
         AbilityAST::Replacement(a) if installed => unread(a),
-        AbilityAST::Static(a) if installed => unread_entry_grant(&a.effects, true).or_else(|| {
-            a.effects.iter().find_map(|e| match e {
-                // A printed ability that changes damage is a REPLACEMENT ability.
-                StaticEffect::Rule(rule) if rule.kind == RuleKind::DamageRule => {
-                    Some("a static ability has no DAMAGE_RULE".into())
-                }
-                StaticEffect::Rule(rule) => super::payments::library_price_fault(rule)
-                    .or_else(|| super::payments::land_output::output_law_fault(rule))
-                    .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))
-                    .or_else(|| super::entry_ban::entry_ban_fault(rule))
-                    .or_else(|| super::extra_turns::skipped_turn_fault(rule)),
-                StaticEffect::Char(_) | StaticEffect::Player(_) => None,
-            })
-        }),
+        AbilityAST::Static(a) if installed => unread_entry_grant(&a.effects, true)
+            .or_else(|| super::cast_facts::cast_fact_fault(a))
+            .or_else(|| {
+                a.effects.iter().find_map(|e| match e {
+                    // A printed ability that changes damage is a REPLACEMENT ability.
+                    StaticEffect::Rule(rule) if rule.kind == RuleKind::DamageRule => {
+                        Some("a static ability has no DAMAGE_RULE".into())
+                    }
+                    StaticEffect::Rule(rule) => super::payments::library_price_fault(rule)
+                        .or_else(|| super::payments::land_output::output_law_fault(rule))
+                        .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))
+                        .or_else(|| super::entry_ban::entry_ban_fault(rule))
+                        .or_else(|| super::extra_turns::skipped_turn_fault(rule)),
+                    StaticEffect::Char(_) | StaticEffect::Player(_) => None,
+                })
+            }),
         AbilityAST::Spell(a) => shared(&a.targets, &a.modes),
         AbilityAST::Activated(a) => shared(&a.targets, &a.modes),
         AbilityAST::Triggered(a) => shared(&a.targets, &a.modes),

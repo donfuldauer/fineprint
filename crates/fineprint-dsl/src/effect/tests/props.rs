@@ -427,7 +427,10 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             count: val(rng),
             choice: opt_choice(rng),
         },
-        20 => I::Regenerate { objects: sel(rng) },
+        20 => I::Regenerate {
+            objects: sel(rng),
+            then: None,
+        },
         21 => I::CounterSpell {
             abilities: None,
             destination: None,

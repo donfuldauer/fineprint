@@ -105,8 +105,8 @@ fn operation(m: &LayerModification) -> &'static str {
         M::RemoveKeyword(_) => "REMOVE_KEYWORD",
         M::ForbidKeyword(_) => "FORBID_KEYWORD",
         M::RemoveAbility { .. } => "REMOVE_ABILITY",
-        M::SetPt { .. } => "SET_BASE_PT",
-        M::ModifyPt { .. } => "MODIFY_PT",
+        M::SetPt { .. } | M::PtByObject { set: true, .. } => "SET_BASE_PT",
+        M::ModifyPt { .. } | M::PtByObject { set: false, .. } => "MODIFY_PT",
         M::SwitchPt => "SWITCH_PT",
         M::GrantScavengeAtManaCost => "GRANT_SCAVENGE_AT_MANA_COST",
         M::InsertNameSticker { .. } => "INSERT_NAME_STICKER",
@@ -139,10 +139,13 @@ pub(crate) fn contributions(
                 OrderItem::Effect(id) => {
                     let effect = effects.get(*id)?;
                     let source = effect.source.filter(|id| disclosed(*id))?;
-                    let pt = match effect.modification {
-                        LayerModification::SetPt { power, toughness } => Some((power, toughness)),
+                    let pt = match &effect.modification {
+                        LayerModification::SetPt { power, toughness } => Some((*power, *toughness)),
                         LayerModification::ModifyPt { power, toughness } => {
-                            Some((Some(power), Some(toughness)))
+                            Some((Some(*power), Some(*toughness)))
+                        }
+                        LayerModification::PtByObject { values, .. } => {
+                            values.get(&object).map(|(p, t)| (Some(*p), Some(*t)))
                         }
                         _ => None,
                     };

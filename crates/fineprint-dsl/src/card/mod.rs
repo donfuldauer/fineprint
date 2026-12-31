@@ -685,6 +685,7 @@ impl CardDefinitionDSL {
     pub fn verify_for_registration(&self) -> Result<(), CardDefinitionError> {
         let value = canonical::to_checked_value_without_member(self, DEFINITION_HASH_MEMBER)?;
         validate_grant_sources(&value).map_err(CardDefinitionError::Schema)?;
+        validate_affected(&value).map_err(CardDefinitionError::Schema)?;
         let computed = hash_without_member(value)?;
         if computed != self.definition_hash {
             return Err(CardDefinitionError::HashMismatch {
@@ -772,6 +773,7 @@ impl CardDefinitionDSL {
             ));
         }
         validate_grant_sources(&value).map_err(CardDefinitionError::Schema)?;
+        validate_affected(&value).map_err(CardDefinitionError::Schema)?;
         let computed = hash_without_member(value)?;
         if computed != definition.definition_hash {
             return Err(CardDefinitionError::HashMismatch {
@@ -835,6 +837,60 @@ fn validate_grant_sources(value: &Value) -> Result<(), String> {
         Ok(())
     } else {
         Err("GRANT_SOURCE requires an attachment grant".into())
+    }
+}
+
+// CR 613.4b-c. AFFECTED names one object at a time, so only a number that is worked out for each
+// changed object can read it, and only from facts that are settled before layer 7.
+fn validate_affected(value: &Value) -> Result<(), String> {
+    fn count(v: &Value) -> usize {
+        match v {
+            Value::Object(m) => {
+                usize::from(m.get("ref").is_some_and(|r| r == "AFFECTED"))
+                    + m.values().map(count).sum::<usize>()
+            }
+            Value::Array(a) => a.iter().map(count).sum(),
+            _ => 0,
+        }
+    }
+    fn number(v: &Value) -> usize {
+        if let Some(math) = v.get("MATH") {
+            return number(&math["lhs"]) + number(&math["rhs"]);
+        }
+        let read = &v["ATTR"];
+        let settled = read["attr"].get("COUNTERS").is_some()
+            || matches!(read["attr"].as_str(), Some("MANA_VALUE" | "COLOR_COUNT"));
+        usize::from(read["ref"] == "AFFECTED" && settled)
+    }
+    fn allowed(v: &Value) -> usize {
+        match v {
+            Value::Object(m) => {
+                let here = if m
+                    .get("op")
+                    .is_some_and(|op| op == "MODIFY_PT" || op == "SET_BASE_PT")
+                {
+                    ["power", "toughness"]
+                        .iter()
+                        .filter_map(|key| m.get(*key))
+                        .map(number)
+                        .sum()
+                } else {
+                    0
+                };
+                here + m.values().map(allowed).sum::<usize>()
+            }
+            Value::Array(a) => a.iter().map(allowed).sum(),
+            _ => 0,
+        }
+    }
+    if count(value) == allowed(value) {
+        Ok(())
+    } else {
+        Err(
+            "AFFECTED is only the object of a COUNTERS, MANA_VALUE or COLOR_COUNT attribute in \
+             the power or toughness of MODIFY_PT or SET_BASE_PT"
+                .into(),
+        )
     }
 }
 

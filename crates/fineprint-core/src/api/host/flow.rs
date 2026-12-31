@@ -1064,6 +1064,11 @@ impl ContinuousHost for World {
                 ));
             }
         }
+        // CR 608.2h. The one number of SET_BASE_POWER or SET_BASE_TOUGHNESS is fixed too.
+        if let Some(PtValue::Expr(expr)) = crate::layers::statics::independent_stat(m) {
+            let n = interp::eval_value(self, ctx, &expr).map_err(undone)?;
+            modification.params.insert("value".into(), n.into());
+        }
         let frozen = CharacteristicEffect {
             layer,
             modification,

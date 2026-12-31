@@ -132,10 +132,12 @@ impl Fixing<'_> {
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player } => self.players(player),
             PredicateAST::SameAs { reference }
-            | PredicateAST::AttachedTo { to: reference }
             | PredicateAST::Shares {
                 with: reference, ..
             } => self.reference(reference),
+            PredicateAST::AttachedTo { to: selector } | PredicateAST::HasAttached { selector } => {
+                self.selector(selector);
+            }
             PredicateAST::Controls { selector, player } => {
                 self.selector(selector);
                 if let Some(player) = player {

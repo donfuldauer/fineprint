@@ -815,6 +815,10 @@ pub struct ReplacementRegistry {
     // CR 701.19c. A transient filter on the proposed destruction batch.
     // The shield itself remains until it is actually applied or expires.
     pub(crate) blocked_regeneration: std::collections::BTreeSet<EffectId>,
+    // CR 701.19c. Transient: what the effect that destroys now keeps from regenerating.
+    pub(crate) no_regeneration: std::collections::BTreeSet<ObjectId>,
+    // What a regeneration shield does once it has been used.
+    pub(crate) regeneration_then: BTreeMap<EffectId, RegenerationThen>,
     // CR 615.10. A printed allowance applies anew to each event.
     pub(crate) per_event: BTreeMap<EffectId, DamageAllowance>,
     // A source filter for a single batch or a resolved shield (CR 615.2).
@@ -852,7 +856,19 @@ pub struct ReplacementRegistry {
     effects: BTreeMap<EffectId, ReplacementEffect>,
 }
 
-crate::rename::rename_ids!(ReplacementRegistry { declined_returns, command_choices, damage_sources, unpreventable, counter_ceiling, damage_targets, chosen_sources, redirects, component_choices, effects, consequences, handled } keep { damage_rules, gain_only, loss_only, blocked_regeneration, per_event, live_prevention, gain_prevented_life, printed_results, damage_results, initial_unpreventable });
+crate::rename::rename_ids!(ReplacementRegistry { declined_returns, command_choices, damage_sources, unpreventable, counter_ceiling, damage_targets, chosen_sources, redirects, component_choices, effects, consequences, handled, no_regeneration, regeneration_then } keep { damage_rules, gain_only, loss_only, blocked_regeneration, per_event, live_prevention, gain_prevented_life, printed_results, damage_results, initial_unpreventable });
+
+/// The triggered ability of a used regeneration shield (CR 603.12, 701.19a).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RegenerationThen {
+    pub(crate) source: ObjectId,
+    /// What the shield protects.
+    pub(crate) object: ObjectId,
+    pub(crate) controller: PlayerId,
+    pub(crate) effect: Vec<fineprint_dsl::effect::Instruction>,
+}
+
+crate::rename::rename_ids!(RegenerationThen { source, object } keep { controller, effect });
 
 /// What the bus needs to know of a live zone-change ability besides its effect.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -898,6 +914,7 @@ impl ReplacementRegistry {
         self.chosen_sources.remove(&id);
         self.live_prevention.remove(&id);
         self.gain_prevented_life.remove(&id);
+        self.regeneration_then.remove(&id);
         self.printed_results.remove(&id);
         self.damage_targets.remove(&id);
         self.per_event.remove(&id);
@@ -1018,6 +1035,17 @@ impl CanonicalEncode for ReplacementRegistry {
         if !self.damage_sources.is_empty() {
             out.extend_from_slice(b"damageSources");
             self.damage_sources.encode_canonical(out);
+        }
+        if !self.regeneration_then.is_empty() {
+            out.extend_from_slice(b"regenerationThen");
+            (self.regeneration_then.len() as u64).encode_canonical(out);
+            for (id, then) in &self.regeneration_then {
+                id.encode_canonical(out);
+                then.source.encode_canonical(out);
+                then.object.encode_canonical(out);
+                then.controller.encode_canonical(out);
+                crate::layers::put_typed(out, &then.effect);
+            }
         }
     }
 }

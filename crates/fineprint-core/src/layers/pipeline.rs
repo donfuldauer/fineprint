@@ -1177,6 +1177,8 @@ pub(super) fn apply_effect(
             }
             update_pt(state, *pt);
         }
+        // The step of each object holds its own numbers by now.
+        LayerModification::PtByObject { .. } => {}
         // CR 613.4d
         LayerModification::SwitchPt => {
             *pt = pt.map(|(p, t)| (t, p));

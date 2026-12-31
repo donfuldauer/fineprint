@@ -2600,7 +2600,7 @@ fn req_dsl_003_attached_to_names_the_host() {
             &env,
             &c,
             &PredicateAST::AttachedTo {
-                to: ReferenceAST::Target { slot },
+                to: Box::new(ObjectSelectorAST::Ref(ReferenceAST::Target { slot })),
             },
             view,
         )

@@ -1120,6 +1120,7 @@ pub(super) fn check_paid_references(
                     let kind = match suffix.split('.').next() {
                         Some("sacrificed") => "SACRIFICE",
                         Some("discarded") => "DISCARD",
+                        Some("tapped") => "TAP_OBJECTS",
                         Some("exiled") => "EXILE_FROM_ZONE",
                         _ => return false,
                     };

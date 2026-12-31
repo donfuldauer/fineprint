@@ -128,6 +128,14 @@ fn build(map: &Map<String, Value>) -> Result<Vec<Value>, Interrupt> {
             }
         }
         // CR 702.192a. Its own procedure makes the copy of a paradigm spell, which is no token.
+        Some("ENTER_AS") => {
+            let forms = map.get("forms").and_then(Value::as_array);
+            for form in forms.into_iter().flatten().filter_map(Value::as_object) {
+                if let Some(except) = member(form, "except") {
+                    copy_exceptions(&except)?;
+                }
+            }
+        }
         Some("COPY_ENTRY") => {
             if map
                 .get("except")
@@ -428,6 +436,7 @@ fn unrunnable(v: &Value) -> Option<String> {
             first_unsupported(a.replace_with.iter().flat_map(|op| match op {
                 ReplacementOp::Instead { instructions } => instructions.as_slice(),
                 ReplacementOp::CopyEntry { .. }
+                | ReplacementOp::EnterAs { .. }
                 | ReplacementOp::ModifyEvent { .. }
                 | ReplacementOp::Skip
                 | ReplacementOp::Prevent { .. }

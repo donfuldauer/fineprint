@@ -116,7 +116,9 @@ fn dispatch<H: EffectHost>(
             count,
             choice,
         } => sacrifice(host, choices, ctx, player, selector, count, choice.as_ref()),
-        Instruction::Regenerate { objects } => regenerate(host, ctx, objects),
+        Instruction::Regenerate { objects, then } => {
+            regenerate(host, ctx, objects, then.as_deref())
+        }
         Instruction::CounterSpell { .. } => counter_spell(host, choices, ctx, instruction),
         other => Err(wrong_family("damage, life and removal", other.name())),
     }
@@ -1044,7 +1046,13 @@ fn destroy<H: EffectHost>(
             EventInstance::new(event).with_applied(applied)
         })
         .collect();
-    let report = host.emit(choices, EventBatch::new(instances))?;
+    // The printed abilities that regenerate are offered with the batch, and see this there.
+    if no_regeneration {
+        host.registry_mut().no_regeneration = ids.iter().copied().collect();
+    }
+    let report = host.emit(choices, EventBatch::new(instances));
+    host.registry_mut().no_regeneration.clear();
+    let report = report?;
     // CR 701.19a: the regenerated permanent loses its damage and leaves combat.
     let mut cleaned = BTreeSet::new();
     for applied in &report.applications {
@@ -1126,6 +1134,7 @@ fn regenerate<H: EffectHost>(
     host: &mut H,
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
+    then: Option<&[Instruction]>,
 ) -> Result<(), Interrupt> {
     let ids: Vec<ObjectId> = objects_of(host, ctx, objects)?
         .into_iter()
@@ -1153,6 +1162,17 @@ fn regenerate<H: EffectHost>(
         host.registry_mut()
             .add(effect)
             .map_err(|e| broken(format!("registering a regeneration shield: {e}")))?;
+        if let (Some(source), Some(then)) = (ctx.source, then) {
+            host.registry_mut().regeneration_then.insert(
+                id,
+                crate::replacement::RegenerationThen {
+                    source,
+                    object,
+                    controller: ctx.controller,
+                    effect: then.to_vec(),
+                },
+            );
+        }
         host.expire_effect(id, &DurationAST::UntilEndOfTurn)
             .map_err(host_err)?;
     }

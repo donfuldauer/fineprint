@@ -19,7 +19,7 @@
 //! | `Layer` | 1a `0`, 1b `1`, 2 `2`, 3 `3`, 4 `4`, 5 `5`, 6 `6`, 7a `7`, 7b `8`, 7c `9`, 7d `10` |
 //! | [`EffectOrigin`] | `Static` `0` + `Option<Timestamp>`; `Resolved` `1` |
 //! | [`Affected`] | `Objects` `0` + `BTreeSet<ObjectId>`; `Selector` `1` + DSL value; `SameAsLayer` `2` + layer tag |
-//! | [`LayerModification`] | `CopyValues` `0`, `CopyValuesWithProvenance` `1`, `ApplyCopyExceptions` `2`, `FaceDown` `3`, `SetController` `4`, `SetText` `5`, `ReplaceTextWord` `6`, `AddTypes` `7`, `SetTypes` `8`, `RemoveSubtypes` `9`, `SetColors` `10`, `AddColors` `11`, `AddAbility` `12`, `RemoveAllAbilities` `13`, `RemoveKeyword` `14`, `SetPt` `15`, `ModifyPt` `16`, `SwitchPt` `17`, `SetSourceController` `18`, `RemoveCardTypes` `19`, `RemoveAbility` `20`, `ForbidKeyword` `21` |
+//! | [`LayerModification`] | `CopyValues` `0`, `CopyValuesWithProvenance` `1`, `ApplyCopyExceptions` `2`, `FaceDown` `3`, `SetController` `4`, `SetText` `5`, `ReplaceTextWord` `6`, `AddTypes` `7`, `SetTypes` `8`, `RemoveSubtypes` `9`, `SetColors` `10`, `AddColors` `11`, `AddAbility` `12`, `RemoveAllAbilities` `13`, `RemoveKeyword` `14`, `SetPt` `15`, `ModifyPt` `16`, `SwitchPt` `17`, `SetSourceController` `18`, `RemoveCardTypes` `19`, `RemoveAbility` `20`, `ForbidKeyword` `21`, `PtByObject` `24` |
 //! | [`ValueSource`] | `Plain` `0`; `Fixed` `1` + `i64`; `CopyOfBackFaceOrMelded` `2` |
 //! | [`CopyException`] | `GainAbility` `0` ... `NotCopied` `12`, in declaration order |
 //! | [`CopiedCharacteristic`] | `Names` `0` ... `LifeModifier` `14`, in declaration order |
@@ -511,6 +511,11 @@ impl CanonicalEncode for LayerModification {
                 toughness.encode_canonical(out);
             }
             LayerModification::SwitchPt => put_variant(out, 17),
+            LayerModification::PtByObject { set, values } => {
+                put_variant(out, 24);
+                set.encode_canonical(out);
+                values.encode_canonical(out);
+            }
             LayerModification::GrantScavengeAtManaCost => put_variant(out, 22),
             LayerModification::InsertNameSticker { after, words } => {
                 put_variant(out, 23);

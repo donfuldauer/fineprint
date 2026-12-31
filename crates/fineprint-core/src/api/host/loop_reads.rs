@@ -434,7 +434,9 @@ impl Reads<'_> {
                 ReplacementOp::Prevent { amount } => amount.as_ref().is_some_and(|v| self.value(v)),
                 ReplacementOp::ChangeAmount { add } => self.value(add),
                 // It asks a player or draws a random number, and either ends the run.
-                ReplacementOp::Choose { .. } | ReplacementOp::CopyEntry { .. } => true,
+                ReplacementOp::Choose { .. }
+                | ReplacementOp::CopyEntry { .. }
+                | ReplacementOp::EnterAs { .. } => true,
             })
     }
 
@@ -535,6 +537,7 @@ impl Reads<'_> {
             | LayerModification::RemoveAbility { .. }
             | LayerModification::SetPt { .. }
             | LayerModification::ModifyPt { .. }
+            | LayerModification::PtByObject { .. }
             | LayerModification::GrantScavengeAtManaCost
             | LayerModification::InsertNameSticker { .. }
             | LayerModification::SetSourceController
@@ -611,6 +614,7 @@ impl Reads<'_> {
             // Last known information, a stored choice and what is remembered are memory. It doesn't
             // change while only numbers grow, so this is a precaution.
             ReferenceAST::SourceLki
+            | ReferenceAST::Affected
             | ReferenceAST::Chosen { key: _ }
             | ReferenceAST::Linked { link_id: _ }
             | ReferenceAST::ControllerOf { .. }
@@ -674,10 +678,12 @@ impl Reads<'_> {
             PredicateAST::Blocks { reference }
             | PredicateAST::BlockedBy { reference }
             | PredicateAST::SameAs { reference }
-            | PredicateAST::AttachedTo { to: reference }
             | PredicateAST::Shares {
                 with: reference, ..
             } => self.reference(reference),
+            PredicateAST::AttachedTo { to: selector } | PredicateAST::HasAttached { selector } => {
+                self.objects(selector)
+            }
             PredicateAST::Controls { selector, player } => {
                 self.objects(selector) || player.as_ref().is_some_and(|p| self.players(p))
             }
@@ -859,7 +865,7 @@ impl Reads<'_> {
                 objects,
                 no_regeneration: _,
             }
-            | Instruction::Regenerate { objects }
+            | Instruction::Regenerate { objects, then: _ }
             | Instruction::RemoveFromCombat { objects }
             | Instruction::BecomeBlocked { objects }
             | Instruction::PutSticker { objects, kind: _ }

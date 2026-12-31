@@ -100,7 +100,10 @@ fn destroy(var: &str, no_regeneration: Option<bool>) -> Instruction {
 }
 
 fn regenerate(var: &str) -> Instruction {
-    Instruction::Regenerate { objects: sel(var) }
+    Instruction::Regenerate {
+        objects: sel(var),
+        then: None,
+    }
 }
 
 fn creatures() -> ObjectSelectorAST {

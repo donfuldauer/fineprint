@@ -545,6 +545,39 @@ fn create_continuous<H: ContinuousHost>(
                     }
                     continue;
                 }
+                // CR 608.2h, 611.2c. Each object gets a number of its own, once.
+                if crate::layers::statics::reads_affected(&c.modification) {
+                    crate::layers::statics::affected_form(c).map_err(broken)?;
+                    let DslAffected::Selector(selector) = &c.affected else {
+                        return Err(broken("AFFECTED needs a selector in a resolving effect"));
+                    };
+                    let mut first = Some(id);
+                    for object in objects_of(host, ctx, selector)? {
+                        let Some(view) = host.object(object) else {
+                            continue;
+                        };
+                        let one =
+                            crate::layers::statics::for_affected(&c.modification, Some(&view))
+                                .map_err(broken)?;
+                        let modification = host
+                            .compile_modification(c.layer, &one, ctx)
+                            .map_err(host_err)?;
+                        group.push((
+                            first.take().unwrap_or_else(|| host.next_effect_id()),
+                            ContinuousEffect {
+                                source: ctx.source,
+                                controller: ctx.controller,
+                                timestamp,
+                                layer: c.layer,
+                                is_cda: false,
+                                origin: EffectOrigin::Resolved,
+                                affected: Affected::Objects(BTreeSet::from([object])),
+                                modification,
+                            },
+                        ));
+                    }
+                    continue;
+                }
                 // CR 611.2c, CR 613.6: the host's register_group locks a selector now.
                 let affected = match &c.affected {
                     DslAffected::Selector(sel) => Affected::Selector(sel.clone()),

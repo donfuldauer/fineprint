@@ -815,6 +815,10 @@ impl World {
                     selector,
                     ..
                 } => ("discarded", ZoneKind::Hand, selector),
+                CostAST::TapObjects {
+                    count: Literal(1),
+                    selector,
+                } => ("tapped", ZoneKind::Battlefield, selector),
                 CostAST::ExileFromZone {
                     zone,
                     count: Some(Literal(1)),
@@ -871,6 +875,10 @@ impl World {
                 ("power", view.power.unwrap_or_default()),
                 ("toughness", view.toughness.unwrap_or_default()),
                 ("manaValue", view.mana_value),
+                (
+                    "colorCount",
+                    i64::from(view.characteristics.colors.bits().count_ones()),
+                ),
             ] {
                 record.set_choice(
                     &format!("cost.object.{verb}.{stat}"),

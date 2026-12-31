@@ -1687,6 +1687,14 @@ impl World {
                 None,
             )
             | (
+                "tapped",
+                CostAST::TapObjects {
+                    count: V::Literal(1),
+                    ..
+                },
+                None,
+            )
+            | (
                 "exiled",
                 CostAST::ExileFromZone {
                     count: Some(V::Literal(1)),

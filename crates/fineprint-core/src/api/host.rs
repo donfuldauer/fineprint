@@ -51,6 +51,7 @@ mod subgame;
 mod variants;
 pub(super) use leader::Command;
 mod become_copy;
+mod cast_facts;
 mod entry_ban;
 mod extra_turns;
 mod layouts;
@@ -1427,10 +1428,16 @@ impl World {
         self.replacements.command_choices.clear();
         self.replacements.blocked_regeneration.clear();
         // An applied effect used itself up; the others last for this pass only.
-        for (id, healed) in destruction {
+        for (id, saved) in destruction {
             if self.replacements.remove(id).is_none() && out.is_ok() {
-                for object in healed {
+                for object in saved.healed {
                     self.events.markers_mut().heal(object);
+                }
+                for object in saved.regenerated {
+                    use crate::effects::EffectHost;
+                    if let Err(e) = self.clear_damage_and_remove_from_combat(object) {
+                        self.play.error = Some(Interrupt::Error(e));
+                    }
                 }
             }
         }
@@ -1468,6 +1475,10 @@ impl World {
                 {
                     self.play.error = Some(Interrupt::Error(e));
                 }
+            }
+            let left: std::collections::BTreeSet<_> = self.replacements.ids().into_iter().collect();
+            if let Err(e) = self.regeneration_followups(&snap, |id| !left.contains(&id)) {
+                self.play.error = Some(e);
             }
         }
         self.sba_env.illegal_aura_targets = old_aura;
@@ -2148,6 +2159,8 @@ mod transformed_tests;
 
 #[cfg(test)]
 mod back_face_entry_tests;
+#[cfg(test)]
+mod feat_3_tests;
 #[cfg(test)]
 mod shared_shapes_tests;
 
