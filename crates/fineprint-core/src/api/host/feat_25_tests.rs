@@ -23,13 +23,6 @@ fn round_trip(v: &Value) {
     assert_eq!(serde_json::to_value(op(v.clone())).unwrap(), *v);
 }
 
-fn unreadable(v: Value) {
-    assert!(
-        serde_json::from_value::<Instruction>(v.clone()).is_err(),
-        "{v}"
-    );
-}
-
 /// Whether a card of this type with `abilities` is refused, when it is read, registered or tried out.
 fn refused(card_type: &str, abilities: Value) -> bool {
     let mut def = serde_json::to_value(defs().remove(0)).unwrap();
