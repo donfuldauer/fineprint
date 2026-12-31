@@ -243,12 +243,14 @@ impl ParsedAbility {
                     | "native.action.time_travel"
                     | "native.action.heal"
                     | "native.turn.extra_phase"
+                    | "native.turn.extra_step"
                     | "native.turn.extra_turn"
                     | "native.turn.skip"
                     | "native.turn.end_turn"
                     | "native.game.result"
                     | "native.permanent.become_copy"
                     | "native.permanent.flip"
+                    | "native.permanent.unattach"
                     | "native.turn.end_combat"
                     | "native.combat.reselect_attack"
                     | "native.turn.control_player"
@@ -485,7 +487,8 @@ impl<'a> Grammar<'a> {
                         let ast = self.written(record, (f, a), ability, &mut mode_costs)?;
                         covered.push(a);
                         Some(ast)
-                    });
+                    })
+                    .and_then(modal::bind_lasting_tests);
                 // CR 712.6a-b. Only the front of a double-faced card
                 // exists in hand, library, exile and command. A replacement
                 // printed on the reverse can see the transformed spell or
@@ -534,7 +537,30 @@ impl<'a> Grammar<'a> {
             }
             // A malformed payment in a structured section invalidates
             // that section before it is lowered into granted abilities.
+            let read: Vec<_> = lines.iter().map(|line| !line.ast.is_empty()).collect();
             amounts::check_paid_references(face, &mut lines, &covered);
+            // A person may have read a line whose own words name a payment that isn't there.
+            let mut again = false;
+            for (a, ability) in face.abilities.iter().enumerate() {
+                if !read[a] || !lines[a].ast.is_empty() || covered.contains(&a) {
+                    continue;
+                }
+                let mut mode_costs = std::collections::BTreeMap::new();
+                if let Some(ast) = self.written(record, (f, a), ability, &mut mode_costs) {
+                    lines[a] = ParsedAbility {
+                        mode_costs,
+                        required_native: activated::native_dependencies(&ast),
+                        ast,
+                        confidence: 100,
+                        residue: String::new(),
+                    };
+                    covered.push(a);
+                    again = true;
+                }
+            }
+            if again {
+                amounts::check_paid_references(face, &mut lines, &covered);
+            }
             if !face.sections.is_empty() {
                 activated::lower_sections(record, face, printed, &mut lines);
             }

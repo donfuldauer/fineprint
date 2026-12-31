@@ -618,7 +618,7 @@ fn req_dsl_010_until_the_end_of_another_players_next_turn() {
     use fineprint_dsl::effect::DurationAST;
     let (mut w, source) = main_phase();
     let card = put(&mut w, P1, ZoneKind::Exile, "Instant");
-    let theirs = json!({"kind":"UNTIL_END_OF_YOUR_NEXT_TURN","whose":{"ref":"BOUND","var":"$p"}});
+    let theirs = json!({"kind":"UNTIL_END_OF_NEXT_TURN_OF","player":{"ref":"BOUND","var":"$p"}});
     let grant = json!({"op":"PLAY_PERMISSION_GRANT","objects":{"ref":"BOUND","var":"$c"},
         "duration":theirs,"who":{"ref":"BOUND","var":"$p"}});
     round_trip(&grant);
@@ -631,7 +631,7 @@ fn req_dsl_010_until_the_end_of_another_players_next_turn() {
     assert!(matches!(hook,
         crate::effects::ExpiryHook::CleanupOfNextTurnOf { player, .. } if player == P2));
     run_as(&mut w, &ctx, grant);
-    let bad = json!({"kind":"UNTIL_END_OF_TURN","whose":me()});
+    let bad = json!({"kind":"UNTIL_END_OF_TURN","player":me()});
     assert!(serde_json::from_value::<DurationAST>(bad).is_err());
 }
 

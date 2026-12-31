@@ -344,7 +344,9 @@ impl Reader<'_> {
                 json!({"kind":"WHILE_CONTROLLED_BY","player":control()})
             } else {
                 let mut parts = Parts::new(self, scope);
-                json!({"kind":"FOR_AS_LONG_AS","predicate":parts.condition(what)?})
+                let test = parts.condition(what)?;
+                let test = super::super::modal::lasting_test(test, what.starts_with("~ "));
+                json!({"kind":"FOR_AS_LONG_AS","predicate":test})
             });
         }
         // Without an end the change stays.

@@ -191,6 +191,14 @@ impl TriggerScan {
         {
             granted = world.granted_keywords(id, &["SUSPEND"]);
         }
+        // CR 702.94a. So does miracle on a card in a hand.
+        if world
+            .zones
+            .object(id)
+            .is_some_and(|object| matches!(object.zone, ZoneId::Hand(_)))
+        {
+            granted = world.granted_keywords(id, &["MIRACLE"]);
+        }
         // CR 310.12b. Without continuous effects the printed type line is the evaluated one.
         let siege = world.permanents.get(id).is_some()
             && printed.first().is_some_and(|face| {

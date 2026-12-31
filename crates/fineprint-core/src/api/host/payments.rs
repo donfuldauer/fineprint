@@ -6955,14 +6955,12 @@ impl World {
                     Zone::Battlefield,
                     *source,
                     true,
+                    |kind| self.is_kind_of_activation(*source, name, kind),
                     || {
                         self.activation(*source, name)
                             .is_none_or(|a| a.cost.contains(&CostAST::TapSource))
                     },
-                    |e| {
-                        self.activation_is_of_kind(e, *source, name)
-                            && self.prohibition_covers(e, p, *source, None)
-                    },
+                    |e| self.prohibition_covers(e, p, *source, None),
                 )
                 .is_none()
             })
@@ -8224,6 +8222,7 @@ mod printed_cost_tests {
                     Zone::Battlefield,
                     id,
                     false,
+                    |_| false,
                     || tap,
                     |_| true,
                 )

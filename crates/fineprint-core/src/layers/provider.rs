@@ -38,6 +38,10 @@ impl CharacteristicsProvider for LayeredProvider<'_> {
             .map(|e| e.characteristics)
     }
 
+    fn base_size(&self, id: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
+        super::pipeline::base_size(self.effects, self.env, id)
+    }
+
     /// The environment's counters on `id` with an amount of at least 1.
     fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
         self.env

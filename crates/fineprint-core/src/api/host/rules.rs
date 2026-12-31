@@ -253,7 +253,15 @@ impl World {
         self.zones
             .object(id)
             .is_some_and(|o| o.zone.kind() == ZoneKind::Hand)
-            && self.face(id).is_some_and(Self::offers_reveal)
+            && (self.face(id).is_some_and(Self::offers_reveal)
+                || !self.granted_keywords(id, &["MIRACLE"]).is_empty())
+    }
+
+    /// Whether an ability of the face can give miracle to other cards.
+    pub(in crate::api) fn gives_reveal(face: &fineprint_dsl::card::CardFaceDSL) -> bool {
+        face.abilities
+            .iter()
+            .any(|a| serde_json::to_string(a).is_ok_and(|text| text.contains("\"MIRACLE\"")))
     }
 
     /// Whether a face has a static ability that offers the reveal of CR 702.94a.

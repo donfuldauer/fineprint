@@ -225,6 +225,14 @@ pub fn resolve_predicate_words(
             cmp: *cmp,
             value: value(v)?,
         },
+        PredicateAST::BasePower { cmp, value: v } => PredicateAST::BasePower {
+            cmp: *cmp,
+            value: value(v)?,
+        },
+        PredicateAST::BaseToughness { cmp, value: v } => PredicateAST::BaseToughness {
+            cmp: *cmp,
+            value: value(v)?,
+        },
         PredicateAST::Compare { cmp, lhs, rhs } => PredicateAST::Compare {
             cmp: *cmp,
             lhs: value(lhs)?,

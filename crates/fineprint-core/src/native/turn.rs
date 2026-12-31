@@ -283,6 +283,15 @@ pub(super) fn drive_native(
                 Ok(())
             })?;
         }
+        "native.turn.extra_step" if has(&["afterPhase", "step"]) => {
+            let after =
+                serde_json::from_value(params["afterPhase"].clone()).map_err(|_| invalid())?;
+            let step = serde_json::from_value(params["step"].clone()).map_err(|_| invalid())?;
+            choices.edit_turn(|plan, _| {
+                plan.add_extra_step_after_phase(after, step, Some(call.controller));
+                Ok(())
+            })?;
+        }
         "native.turn.skip" => {
             let p = player()?;
             let window = if has(&["player", "phase"]) {

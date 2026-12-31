@@ -149,7 +149,9 @@ impl Fixing<'_> {
             PredicateAST::ZonePosition { value, .. }
             | PredicateAST::ManaValue { value, .. }
             | PredicateAST::Power { value, .. }
-            | PredicateAST::Toughness { value, .. } => self.value(value),
+            | PredicateAST::Toughness { value, .. }
+            | PredicateAST::BasePower { value, .. }
+            | PredicateAST::BaseToughness { value, .. } => self.value(value),
             PredicateAST::AttackingPlayer { player }
             | PredicateAST::AttackingLuminary { player }
             | PredicateAST::ControlledBy { player }
@@ -501,7 +503,11 @@ impl World {
             .enumerate()
         {
             let items = list.as_array().into_iter().flatten().filter_map(item);
-            ctx.linked.insert(format!("fixed:{index}"), items.collect());
+            let link = format!("fixed:{index}");
+            // CR 608.2h. What the effect named keeps its last known information.
+            ctx.bindings
+                .insert(crate::interp::last_known_key(&link), vec![]);
+            ctx.linked.insert(link, items.collect());
         }
         ctx
     }

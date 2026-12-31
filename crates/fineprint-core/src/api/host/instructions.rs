@@ -489,11 +489,18 @@ impl World {
                 if let SetDesignation {
                     kind,
                     value: DesignationValue::Flag(value),
-                    to: Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))),
+                    to: Some(EventSubject::Object(named)),
                 } = i
                     && kind == crate::layouts::PREPARED_DESIGNATION
                 {
-                    if let Some(id) = ctx.source {
+                    let named = if matches!(named, ObjectSelectorAST::Ref(ReferenceAST::SelfRef)) {
+                        ctx.source.into_iter().collect()
+                    } else {
+                        interp::select_objects(self, ctx, named)
+                            .map_err(broken)?
+                            .items
+                    };
+                    for id in named {
                         if *value {
                             self.prepare_permanent(id, false)?;
                         } else if self

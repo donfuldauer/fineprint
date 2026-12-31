@@ -352,6 +352,11 @@ pub trait InterpEnv {
     fn blocker_count(&self, _attacker: ObjectId) -> i64 {
         0
     }
+    /// CR 613.4b. The base power and toughness of an object, or of one that has gone as it last
+    /// existed, if they can differ from its power and toughness.
+    fn base_size(&self, _object: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
+        None
+    }
     /// The Memory record of an object, if any.
     fn memory(&self, object: ObjectId) -> Option<&Memory>;
     /// Spells cast this turn: the caster and the spell as it was cast.

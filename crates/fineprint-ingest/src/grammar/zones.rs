@@ -1921,6 +1921,11 @@ fn link_one(
     }
     let sequence = match effect.as_mut_slice() {
         [Instruction::May { body, .. }] => body,
+        // Cards that are shown first, and one of them that may be exiled.
+        [
+            Instruction::Reveal { .. } | Instruction::LookAt { .. },
+            Instruction::May { body, .. },
+        ] if chosen => body,
         // CR 607.2a. The selection is what the action exiles.
         [
             Instruction::ChooseFrom {
@@ -1933,9 +1938,14 @@ fn link_one(
         ] if chosen => body,
         _ => effect,
     };
-    // A hand that is revealed first adds nothing to what is exiled.
-    let mut start =
-        usize::from(chosen && matches!(sequence.first(), Some(Instruction::Reveal { .. })));
+    // Cards that are revealed or looked at first add nothing to what is exiled.
+    let mut start = usize::from(
+        chosen
+            && matches!(
+                sequence.first(),
+                Some(Instruction::Reveal { .. } | Instruction::LookAt { .. })
+            ),
+    );
     // The cards that a search finds are known only after it.
     if let [
         Instruction::SearchLibrary {

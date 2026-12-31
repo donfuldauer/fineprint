@@ -498,10 +498,11 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         PredicateAST::IsColorless
         | PredicateAST::IsMulticolored
         | PredicateAST::HasColor { .. } => Some(Layer::L5),
-        PredicateAST::HasKeyword { .. } => Some(Layer::L6),
-        PredicateAST::Power { value, .. } | PredicateAST::Toughness { value, .. } => {
-            fixed(value).then_some(Layer::L7d)
-        }
+        PredicateAST::HasKeyword { .. } | PredicateAST::NoAbilities => Some(Layer::L6),
+        PredicateAST::Power { value, .. }
+        | PredicateAST::Toughness { value, .. }
+        | PredicateAST::BasePower { value, .. }
+        | PredicateAST::BaseToughness { value, .. } => fixed(value).then_some(Layer::L7d),
         PredicateAST::SameAs { .. }
         | PredicateAST::AttachedTo { .. }
         | PredicateAST::HasAttached { .. }

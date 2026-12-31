@@ -569,9 +569,13 @@ fn block_pair(
     Ok(false)
 }
 
+/// The mark of a view that lists only some abilities of an object that has any.
+pub(crate) const HAS_ABILITIES: &str = "HAS_ABILITIES";
+
 /// CR 208.1, 208.3. `value`, the other side of a test of power or toughness, for the tested object
 /// itself: a number of `AFFECTED` is that object's own. `None` if it has no such number.
 fn of_candidate<'a>(
+    env: &dyn InterpEnv,
     value: &'a ValueExpressionAST,
     s: &ObjectView,
 ) -> Option<std::borrow::Cow<'a, ValueExpressionAST>> {
@@ -583,12 +587,14 @@ fn of_candidate<'a>(
         } => Cow::Owned(ValueExpressionAST::Literal(match attr {
             ObjectAttr::Power => s.power?,
             ObjectAttr::Toughness => s.toughness?,
+            ObjectAttr::BasePower => base_size(env, s).0?,
+            ObjectAttr::BaseToughness => base_size(env, s).1?,
             ObjectAttr::ManaValue => s.mana_value,
             ObjectAttr::Counters(kind) => s.counters.get(kind).copied().unwrap_or(0),
             _ => return None,
         })),
         ValueExpressionAST::Math { op, lhs, rhs } => {
-            match (of_candidate(lhs, s)?, of_candidate(rhs, s)?) {
+            match (of_candidate(env, lhs, s)?, of_candidate(env, rhs, s)?) {
                 (Cow::Borrowed(_), Cow::Borrowed(_)) => Cow::Borrowed(value),
                 (lhs, rhs) => Cow::Owned(ValueExpressionAST::Math {
                     op: *op,
@@ -639,6 +645,10 @@ fn eval_pred(
             obj(&|s| s.zone != Zone::Command || !s.characteristics.emblem_profile())
         }
         PredicateAST::IsToken => obj(&|s| s.is_token),
+        // The layers show an object without the bodies of its abilities and mark that it has some.
+        PredicateAST::NoAbilities => obj(&|s| {
+            s.characteristics.abilities.is_empty() && !s.designations.contains(HAS_ABILITIES)
+        }),
         PredicateAST::IsColorless => obj(&|s| s.characteristics.colors.bits() == 0),
         PredicateAST::HasAdventure => obj(&|s| !s.face_down && env.has_adventure(s.id)),
         PredicateAST::IsMulticolored => obj(&|s| s.characteristics.colors.bits().count_ones() >= 2),
@@ -865,23 +875,25 @@ fn eval_pred(
             Subject::Object(s) => compare(*cmp, s.mana_value, eval_value(env, ctx, value)?),
             Subject::Player(_) => false,
         },
-        PredicateAST::Power { cmp, value } | PredicateAST::Toughness { cmp, value } => {
-            match subject {
-                Subject::Object(s) => {
-                    let Some(value) = of_candidate(value, s) else {
-                        return Ok(false);
-                    };
-                    let rhs = eval_value(env, ctx, &value)?;
-                    let own = if matches!(p, PredicateAST::Power { .. }) {
-                        s.power
-                    } else {
-                        s.toughness
-                    };
-                    own.is_some_and(|n| compare(*cmp, n, rhs))
-                }
-                Subject::Player(_) => false,
+        PredicateAST::Power { cmp, value }
+        | PredicateAST::Toughness { cmp, value }
+        | PredicateAST::BasePower { cmp, value }
+        | PredicateAST::BaseToughness { cmp, value } => match subject {
+            Subject::Object(s) => {
+                let Some(value) = of_candidate(env, value, s) else {
+                    return Ok(false);
+                };
+                let rhs = eval_value(env, ctx, &value)?;
+                let own = match p {
+                    PredicateAST::Power { .. } => s.power,
+                    PredicateAST::Toughness { .. } => s.toughness,
+                    PredicateAST::BasePower { .. } => base_size(env, s).0,
+                    _ => base_size(env, s).1,
+                };
+                own.is_some_and(|n| compare(*cmp, n, rhs))
             }
-        }
+            Subject::Player(_) => false,
+        },
         PredicateAST::Shares { attr, with } => {
             let sources = information_sources(env, ctx, with)?;
             match (subject, sources.as_slice()) {
@@ -1935,6 +1947,12 @@ fn party_size(creatures: impl Iterator<Item = ObjectView>) -> i64 {
         .unwrap_or(0)
 }
 
+/// CR 613.4b. The base power and toughness of the object of `view`.
+fn base_size(env: &dyn InterpEnv, view: &ObjectView) -> (Option<i64>, Option<i64>) {
+    env.base_size(view.id)
+        .unwrap_or((view.power, view.toughness))
+}
+
 /// One characteristic of an object as an integer (a missing power or toughness counts as 0,
 /// CR 208.5).
 fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectAttr) -> i64 {
@@ -1942,6 +1960,8 @@ fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectAttr) -> i64
         // CR 208.5: a missing value counts as 0.
         ObjectAttr::Power => view.power.unwrap_or(0),
         ObjectAttr::Toughness => view.toughness.unwrap_or(0),
+        ObjectAttr::BasePower => base_size(env, view).0.unwrap_or(0),
+        ObjectAttr::BaseToughness => base_size(env, view).1.unwrap_or(0),
         ObjectAttr::Loyalty => view.loyalty.unwrap_or(0),
         ObjectAttr::Defense => view.defense.unwrap_or(0),
         ObjectAttr::ManaValue => view.mana_value,
@@ -2002,6 +2022,9 @@ fn distinct_values(attr: DistinctAttr, view: &ObjectView) -> BTreeSet<String> {
             .map(|bit| bit.to_string())
             .collect(),
         DistinctAttr::ManaValue => BTreeSet::from([view.mana_value.to_string()]),
+        DistinctAttr::CounterKind => (view.counters.iter())
+            .filter_map(|(kind, n)| (*n > 0).then(|| kind.clone()))
+            .collect(),
         DistinctAttr::Power => view.power.iter().map(i64::to_string).collect(),
         DistinctAttr::Toughness => view.toughness.iter().map(i64::to_string).collect(),
     }
@@ -2025,6 +2048,14 @@ fn distinct(attr: DistinctAttr, views: &[ObjectView]) -> i64 {
                         _ => &c.names,
                     }
                 })
+                .collect();
+            len_i64(set.len())
+        }
+        DistinctAttr::CounterKind => {
+            let set: BTreeSet<&String> = views
+                .iter()
+                .flat_map(|v| &v.counters)
+                .filter_map(|(kind, n)| (*n > 0).then_some(kind))
                 .collect();
             len_i64(set.len())
         }

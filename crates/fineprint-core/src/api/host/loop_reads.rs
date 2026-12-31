@@ -642,6 +642,7 @@ impl Reads<'_> {
             | PredicateAST::IsCardOrToken
             | PredicateAST::IsToken
             | PredicateAST::IsColorless
+            | PredicateAST::NoAbilities
             | PredicateAST::IsMulticolored
             | PredicateAST::HasAdventure
             | PredicateAST::FaceUp
@@ -687,9 +688,10 @@ impl Reads<'_> {
             | PredicateAST::ManaValue { cmp: _, value } => self.value(value),
             // What decides it is an ability or an effect that is looked at itself, except on a
             // hidden card.
-            PredicateAST::Power { cmp: _, value } | PredicateAST::Toughness { cmp: _, value } => {
-                self.hidden || self.value(value)
-            }
+            PredicateAST::Power { cmp: _, value }
+            | PredicateAST::Toughness { cmp: _, value }
+            | PredicateAST::BasePower { cmp: _, value }
+            | PredicateAST::BaseToughness { cmp: _, value } => self.hidden || self.value(value),
             PredicateAST::Blocks { reference }
             | PredicateAST::BlockedBy { reference }
             | PredicateAST::SameAs { reference }
@@ -718,7 +720,10 @@ impl Reads<'_> {
                 self.reference(reference)
                     || match attr {
                         // As for the predicates.
-                        ObjectAttr::Power | ObjectAttr::Toughness => self.hidden,
+                        ObjectAttr::Power
+                        | ObjectAttr::Toughness
+                        | ObjectAttr::BasePower
+                        | ObjectAttr::BaseToughness => self.hidden,
                         // Every card that a run puts on top changes it.
                         ObjectAttr::ZonePosition => true,
                         // What decides them is an effect or a counter that is looked at itself.
@@ -775,7 +780,8 @@ impl Reads<'_> {
                         | DistinctAttr::Supertype
                         | DistinctAttr::Color
                         | DistinctAttr::Name
-                        | DistinctAttr::ManaValue => false,
+                        | DistinctAttr::ManaValue
+                        | DistinctAttr::CounterKind => false,
                     }
             }
             ValueExpressionAST::History(_) | ValueExpressionAST::Memory(_) => true,

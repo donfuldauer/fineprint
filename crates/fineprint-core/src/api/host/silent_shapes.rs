@@ -45,7 +45,11 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
             ability.base().ability_id
         ));
     }
-    match map.get("op")?.as_str()? {
+    let op = map.get("op")?.as_str()?;
+    if let Some(why) = lasting_fault(v) {
+        return Some(format!("{op}: {why}"));
+    }
+    match op {
         "ADD_ABILITY" | "ADD_ABILITIES" => late_grant(map),
         "ADD_KEYWORD" => granted_keyword(map),
         "CHOOSE_MODE" => mode_targets(map),
@@ -133,6 +137,30 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
         if f.zones.as_deref() == Some(&[Zone::Stack]) && f.count.is_none() && f.ordering.is_none());
     (param("maxSpellsPerTurn").is_some() && selector.is_some() && !counted)
         .then(|| "PROHIBITION maxSpellsPerTurn: its objects are a filter of the STACK".into())
+}
+
+/// CR 611.2b. Why the duration FOR_AS_LONG_AS `v` would be over before it starts: its predicate is
+/// about the effect's controller, and this test holds only for an object. A COMPARE of a COUNT asks
+/// about objects.
+fn lasting_fault(v: &Value) -> Option<String> {
+    fn of_object(p: &Value) -> Option<&str> {
+        match p.get("op").and_then(Value::as_str) {
+            Some("NOT") => of_object(p.get("condition")?),
+            Some("AND" | "OR") => p.get("conditions")?.as_array()?.iter().find_map(of_object),
+            _ => p
+                .get("pred")?
+                .as_str()
+                .filter(|name| matches!(*name, "HAS_COUNTER" | "TAPPED" | "UNTAPPED")),
+        }
+    }
+    let duration = v.get("duration")?;
+    if duration.get("kind")? != "FOR_AS_LONG_AS" {
+        return None;
+    }
+    let name = of_object(duration.get("predicate")?)?;
+    Some(format!(
+        "FOR_AS_LONG_AS: {name} doesn't say of which object, use a COMPARE of a COUNT"
+    ))
 }
 
 /// What keeps a PROHIBITION by the cause of an action from being carried out.
