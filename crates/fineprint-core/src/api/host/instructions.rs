@@ -2494,6 +2494,15 @@ impl EffectHost for World {
                                     view.id == id && entry.players.contains(caster)
                                 }))
                             && self.combat_selects(entry, "objects", id)
+                            // CR 101.2. Only what these spells and abilities do is stopped.
+                            && (!entry.modification.params.contains_key("by")
+                                || self
+                                    .play
+                                    .hooks
+                                    .current
+                                    .as_ref()
+                                    .and_then(|ctx| ctx.source)
+                                    .is_some_and(|by| self.combat_selects(entry, "by", by)))
                     })
             }),
             // CR 702.12b, 613.1f. The ability it has now, not the printed one.

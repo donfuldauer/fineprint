@@ -1591,9 +1591,10 @@ pub(crate) fn off_board_value(
                 reference: ReferenceAST::SelfRef,
                 attr: ObjectAttr::Counters(kind),
             } => {
-                *expr = ValueExpressionAST::Literal(
-                    world.counters(source).get(kind).copied().unwrap_or(0),
-                );
+                *expr = ValueExpressionAST::Literal(crate::interp::counters_of_kind(
+                    &world.counters(source),
+                    kind,
+                ));
             }
             ValueExpressionAST::Math { lhs, rhs, .. } => {
                 bind_counters(lhs, world, source);

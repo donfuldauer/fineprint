@@ -665,6 +665,18 @@ impl Zones {
         if !self.config.free_graveyard_reorder {
             return Err(ZoneError::ReorderNotAllowed);
         }
+        self.order_graveyard(player, new_top_first)
+    }
+
+    /// Replaces the order of `player`'s graveyard because an effect says so (CR 101.1).
+    ///
+    /// # Errors
+    /// As [`Zones::reorder_graveyard`], without the flag.
+    pub(crate) fn order_graveyard(
+        &mut self,
+        player: PlayerId,
+        new_top_first: Vec<ObjectId>,
+    ) -> Result<(), ZoneError> {
         let current = self
             .players
             .get(&player)

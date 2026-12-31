@@ -115,6 +115,7 @@ fn dispatch<H: EffectHost>(
         } => Err(unsupported("battlefield entry modifiers")),
         Instruction::SearchLibrary {
             different_names,
+            shares,
             remainder_zone,
             split_chooser,
             split_count,
@@ -138,6 +139,7 @@ fn dispatch<H: EffectHost>(
             &SearchSpec {
                 face_down: *face_down == Some(true),
                 different_names: *different_names == Some(true),
+                shares: shares.as_deref(),
                 remainder: *remainder_zone,
                 split_chooser: split_chooser.as_ref(),
                 split_count: split_count.map_or(1, |n| n as usize),
@@ -494,7 +496,7 @@ pub(crate) fn choose_evidence<H: EffectHost>(
 
 /// The ordering includes every selected object exactly once. The
 /// list of card identities stays separate from the preferred top order.
-fn ask_top_order(
+pub(crate) fn ask_top_order(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     viewer: PlayerId,
@@ -790,6 +792,7 @@ fn keep_seen_picks<H: EffectHost>(
 struct SearchSpec<'a> {
     face_down: bool,
     different_names: bool,
+    shares: Option<&'a str>,
     remainder: Option<Zone>,
     split_chooser: Option<&'a PlayerSelectorAST>,
     split_count: usize,
@@ -844,6 +847,59 @@ fn find_different<H: EffectHost>(
             .remove(&id)
             .ok_or_else(|| failure("unknown search pick"))?;
         names.retain(|_, other| selected.is_disjoint(other));
+        found.push(id);
+    }
+    Ok(found)
+}
+
+/// CR 205.3, 701.23b. One card at a time, so that every found card still has a land type or a
+/// creature type that all those before it have. A first card needs no such type.
+fn find_sharing<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    pick: ObjectChoice<'_>,
+    kind: &str,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let vocab = fineprint_dsl::vocab::RulesVocabulary::bundled()
+        .map_err(|_| failure("missing vocabulary"))?;
+    let card_type = if kind == "LAND_TYPE" {
+        "Land"
+    } else {
+        "Creature"
+    };
+    let words: BTreeSet<&str> = vocab.subtypes_of(card_type).collect();
+    let mut open: BTreeMap<ObjectId, BTreeSet<String>> = BTreeMap::new();
+    for id in pick.candidates {
+        if let Some(view) = super::env(host).object(id) {
+            let mut types = view.characteristics.subtypes;
+            types.retain(|t| words.contains(t.as_str()));
+            open.insert(id, types);
+        }
+    }
+    let mut found = Vec::new();
+    while found.len() < pick.max && !open.is_empty() {
+        let choice = choose_objects(
+            host,
+            choices,
+            ctx,
+            ObjectChoice {
+                candidates: open.keys().copied().collect(),
+                spec: pick.spec,
+                default_chooser: pick.default_chooser,
+                cr: pick.cr,
+                min: 0,
+                max: 1,
+            },
+        )?;
+        let Some(&id) = choice.first() else { break };
+        let common = open
+            .remove(&id)
+            .ok_or_else(|| failure("unknown search pick"))?;
+        for types in open.values_mut() {
+            types.retain(|t| common.contains(t));
+        }
+        open.retain(|_, types| !types.is_empty());
         found.push(id);
     }
     Ok(found)
@@ -975,7 +1031,9 @@ fn search_library<H: EffectHost>(
             max: n,
             cr: "CR 701.23a",
         };
-        let mut found = if s.different_names {
+        let mut found = if let Some(kind) = s.shares {
+            find_sharing(host, choices, ctx, pick, kind)?
+        } else if s.different_names {
             find_different(host, choices, ctx, pick)?
         } else {
             choose_objects(host, choices, ctx, pick)?

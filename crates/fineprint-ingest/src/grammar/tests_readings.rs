@@ -180,3 +180,38 @@ fn a_reading_covers_the_lines_after_it() {
         assert!(readings(std::slice::from_ref(&both)).is_err());
     }
 }
+
+/// REQ-ING-007. A reading goes before the grammar only when it says so.
+#[test]
+fn a_reading_can_replace_a_line_that_the_grammar_reads() {
+    let other = json!("When this creature enters, you gain 3 life.");
+    let known = format!("{FIRST}\n{PLAIN}");
+    let plain = line(1, PLAIN, ("words", other));
+    let mut first = plain.clone();
+    first["override"] = json!(true);
+    let read = |lines: &[Value]| built(&known, lines).definitions[ID].faces[0].clone();
+    assert_eq!(read(&[plain]).abilities, read(&[]).abilities);
+    assert_ne!(
+        read(std::slice::from_ref(&first)).abilities,
+        read(&[]).abilities
+    );
+    for bad in [json!(false), json!("true"), json!(1)] {
+        first["override"] = bad;
+        assert!(readings(std::slice::from_ref(&first)).is_err());
+    }
+}
+
+/// REQ-ING-006. CR 100.2a. What a card says about its copies in a deck is a rule without an effect
+/// on a game.
+#[test]
+fn a_card_lifts_its_own_copy_limit() {
+    let rule = |text: &str| {
+        let d = built(text, &[]).definitions[ID].clone();
+        serde_json::to_value(&d.faces[0].abilities).unwrap()[0]["effects"][0].clone()
+    };
+    let any = rule("A deck can have any number of cards named Synthetic Reader.");
+    assert_eq!(any["action"], "DECK_COPIES");
+    assert!(any.get("limit").is_none());
+    let some = rule("A deck can have up to seven cards named Synthetic Reader.");
+    assert_eq!(some["limit"], 7);
+}

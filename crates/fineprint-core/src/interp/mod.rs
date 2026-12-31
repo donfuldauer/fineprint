@@ -39,6 +39,7 @@ mod types;
 mod tests;
 
 pub use chronicle::{Attacks, Chronicle};
+pub(crate) use expr::counters_of_kind;
 pub(crate) use expr::{
     AURA_CARD, CARRYING_OUT, FORMER_HOST, HAS_ABILITIES, SOURCE_OBJECTS, ability_mark, eval_of_x,
     information_counters, information_sources, is_of_kind, last_known_key, mana_color_key,

@@ -5470,8 +5470,11 @@ impl CostHost for World {
                             _ => None,
                         };
                         (obj.zone == *zone || listed.is_some_and(|zs| zs.contains(&obj.zone)))
-                            && if obj.zone == Zone::Battlefield {
-                                self.live_controller(*id) == Some(p)
+                            && if matches!(obj.zone, Zone::Battlefield | Zone::Stack) {
+                                // CR 112.2. A spell belongs to the player who controls it.
+                                self.live_controller(*id)
+                                    .or_else(|| self.zones.object(*id)?.rules_controller())
+                                    == Some(p)
                             } else {
                                 // CR 118.3. A cost can name cards in the graveyards of all players.
                                 obj.owner == p

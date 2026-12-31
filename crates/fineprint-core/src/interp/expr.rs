@@ -662,7 +662,7 @@ fn of_candidate<'a>(
             ObjectAttr::BasePower => base_size(env, s).0?,
             ObjectAttr::BaseToughness => base_size(env, s).1?,
             ObjectAttr::ManaValue => s.mana_value,
-            ObjectAttr::Counters(kind) => s.counters.get(kind).copied().unwrap_or(0),
+            ObjectAttr::Counters(kind) => counters_of_kind(&s.counters, kind),
             _ => return None,
         })),
         ValueExpressionAST::Math { op, lhs, rhs } => {
@@ -2270,7 +2270,7 @@ pub(crate) fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectA
         ObjectAttr::BlockerCount => env.blocker_count(view.id),
         ObjectAttr::ZonePosition => i64::from(view.zone_position),
         ObjectAttr::ColorCount => i64::from(view.characteristics.colors.bits().count_ones()),
-        ObjectAttr::Counters(kind) => view.counters.get(kind).copied().unwrap_or(0),
+        ObjectAttr::Counters(kind) => counters_of_kind(&view.counters, kind),
         // CR 301.5, 303.4. Only what is on the battlefield is attached.
         ObjectAttr::Attached(kind) => len_i64(
             env.objects_in(Zone::Battlefield)
@@ -2294,6 +2294,14 @@ pub(crate) fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectA
             sat_sum(numbers)
         }
     }
+}
+
+/// The counters of `kind`, or of all kinds together for `*`.
+pub(crate) fn counters_of_kind(held: &BTreeMap<String, i64>, kind: &str) -> i64 {
+    if kind == "*" {
+        return held.values().copied().fold(0, i64::saturating_add);
+    }
+    held.get(kind).copied().unwrap_or(0)
 }
 
 /// `MATH(op, lhs, rhs)` over integers (REQ-CORE-006): saturating add/sub/mul; floor and

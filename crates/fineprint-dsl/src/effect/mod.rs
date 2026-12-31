@@ -500,6 +500,8 @@ pub enum Instruction {
         link_id: Option<String>,
         /// Require pairwise disjoint nonempty names (CR 201.2b).
         different_names: Option<bool>,
+        /// The found cards have a subtype of this kind in common: `LAND_TYPE` or `CREATURE_TYPE`.
+        shares: Option<String>,
         /// Move one found card to toZone, the other found cards here.
         remainder_zone: Option<Zone>,
         /// Who decides which single card goes to toZone after revealing.

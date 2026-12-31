@@ -55,7 +55,15 @@ impl World {
             hidden: false,
         };
         // CR 122.4. The checks themselves read a counter with a limit.
-        if !self.sba_env.counter_limits.is_empty()
+        let limited = self.live_rules().is_ok_and(|rules| {
+            let checks = rules.entries(fineprint_dsl::ability::RuleKind::SbaRule);
+            checks.iter().any(|r| {
+                let rule = r.modification.params.get("rule");
+                rule.is_some_and(|v| v == "COUNTER_LIMIT")
+            })
+        });
+        if limited
+            || !self.sba_env.counter_limits.is_empty()
             || self.a_trigger_could_spare()
             || self.a_face_down_card_may_function()
         {

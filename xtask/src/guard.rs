@@ -772,6 +772,14 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ),
         // The additional votes of a player (CR 701.38d).
         ("api/host/flow.rs", "extra_votes") => kind == "ZoneRule",
+        // The number of copies that a card allows in a deck; it reads no RuleSet.
+        ("format/validate.rs", "copies_allowed") => kind == "ZoneRule",
+        // A limit on counters is read by the checks themselves (CR 704.5r).
+        ("api/host/loop_reads.rs", "growth_is_read") => kind == "SbaRule",
+        // Only refuses definitions.
+        ("api/host/silent_shapes.rs", "object_law_fault") => {
+            matches!(kind, "Prohibition" | "SbaRule" | "ZoneRule")
+        }
         // Checks the parameters of a definition; it reads no RuleSet.
         ("combat/attack.rs", "company_fault") => {
             matches!(kind, "AttackRestriction" | "BlockRestriction")

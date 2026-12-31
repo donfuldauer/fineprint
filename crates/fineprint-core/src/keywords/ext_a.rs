@@ -667,6 +667,7 @@ fn search_to_hand(selector: ObjectSelectorAST) -> Vec<Instruction> {
             face_down: None,
             link_id: None,
             different_names: None,
+            shares: None,
             remainder_zone: None,
             split_chooser: None,
             split_count: None,

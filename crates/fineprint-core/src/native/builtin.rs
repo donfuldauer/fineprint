@@ -59,6 +59,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.choice.reveal",
             "native.choice.store",
             "native.combat.reselect_attack",
+            "native.counters.move",
             "native.damage.remove_all",
             "native.digital",
             "native.game.result",
@@ -71,6 +72,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.permanent.flip",
             "native.permanent.unattach",
             "native.subgame.start",
+            "native.zone.reorder_graveyard",
         ]
         .map(|id| {
             NativeSpec::new(

@@ -757,7 +757,7 @@ fn deathtouch_damage(view: &SbaView<'_>) -> Vec<SbaSubject> {
 fn zero_loyalty(view: &SbaView<'_>) -> Vec<SbaSubject> {
     view.permanents
         .iter()
-        .filter(|(_, f)| f.luminary && f.loyalty == 0)
+        .filter(|(id, f)| f.luminary && f.loyalty == 0 && !view.env.loyalty_exempt(**id))
         .map(|(&id, _)| SbaSubject::Object(id))
         .collect()
 }

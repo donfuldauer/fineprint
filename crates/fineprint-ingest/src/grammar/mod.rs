@@ -253,6 +253,8 @@ impl ParsedAbility {
                     | "native.mana.lose"
                     | "native.permanent.become_copy"
                     | "native.permanent.flip"
+                    | "native.counters.move"
+                    | "native.zone.reorder_graveyard"
                     | "native.permanent.unattach"
                     | "native.turn.end_combat"
                     | "native.combat.reselect_attack"
@@ -485,7 +487,16 @@ impl<'a> Grammar<'a> {
                         .faces
                         .get(f)
                         .is_some_and(|face| face.subtypes.iter().any(|s| s == "Saga"));
-                let ast = (!face.truncated && valid_chapter)
+                let first = self
+                    .overridden(record, (f, a), &face.abilities)
+                    .then(|| self.written(record, (f, a), &face.abilities, &mut mode_costs))
+                    .flatten();
+                if first.is_some() {
+                    covered.push(a);
+                } else {
+                    mode_costs.clear();
+                }
+                let ast = (first.is_none() && !face.truncated && valid_chapter)
                     .then(|| {
                         self.compile(
                             ability,
@@ -510,6 +521,7 @@ impl<'a> Grammar<'a> {
                             chosen::kept_words(ast, &ability.original)
                         }
                     })
+                    .or(first)
                     .or_else(|| {
                         mode_costs.clear();
                         let ast = self.written(record, (f, a), &face.abilities, &mut mode_costs)?;

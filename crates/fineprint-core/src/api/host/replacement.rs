@@ -197,13 +197,24 @@ fn replacing_rule(
                 named,
                 then,
                 counters,
-                only(&["objects", "bound:objects", "entryCounters", "then"]),
+                only(&[
+                    "objects",
+                    "bound:objects",
+                    "entryCounters",
+                    "then",
+                    "linkId",
+                ]) && param("linkId").is_none_or(|v| v.as_str().is_some_and(|s| !s.is_empty())),
             ) else {
                 return refuse(
-                    "it needs objects that are BOUND or a TARGET, and nothing but entryCounters \
-                     and then",
+                    "it needs objects that are BOUND or a TARGET, and nothing but entryCounters, \
+                     then and linkId",
                 );
             };
+            // CR 607.2a. The exiled card is one "exiled with" the source.
+            if let Some(link) = param("linkId") {
+                more.push(json!({"op":"REMEMBER","into":"LINKED","key":link,
+                    "objects":{"ref":"BOUND","var":"$replacedObject"}}));
+            }
             more.extend(then);
             let mut with = vec![json!({"op":"MODIFY_EVENT","set":{"to":"EXILE"}})];
             if !more.is_empty() {
@@ -3941,6 +3952,9 @@ impl World {
                                     .items;
                             candidates.retain(|&id| {
                                 id != object
+                                    // A face-down card in exile tells nobody what it is.
+                                    && !(before.is_face_down(id)
+                                        && before.permanents.get(id).is_none())
                                     && self.zones.object(id).is_some_and(|live| {
                                         before
                                             .zones
@@ -4204,6 +4218,53 @@ impl World {
                             }
                             if let Some(Field::Bool(tapped)) = set.get("tapped") {
                                 plan.tapped = *tapped;
+                            }
+                            // CR 614.1c. One counter of each kind that the source has now.
+                            if matches!(set.get("counterKindsFrom"),Some(Field::Name(n)) if n=="SOURCE")
+                                && let Some(source) = crate::interp::InterpEnv::object(
+                                    base.as_deref().unwrap_or(self),
+                                    rule.source,
+                                )
+                            {
+                                let kinds = source.counters.iter().filter(|(_, n)| **n > 0);
+                                plan.counters
+                                    .extend(kinds.map(|(kind, _)| (kind.clone(), 1)));
+                            }
+                            // CR 707.5. A copy of what the source enchants or is attached to.
+                            let host = match set.get("copyFrom") {
+                                Some(Field::Name(n)) if n == "ATTACHED_TO" => base
+                                    .as_deref()
+                                    .unwrap_or(self)
+                                    .permanents
+                                    .attached_to(rule.source)
+                                    .and_then(|host| match host {
+                                        AttachTarget::Permanent(id) => Some(id),
+                                        _ => None,
+                                    }),
+                                _ => None,
+                            };
+                            if let Some(host) = host {
+                                let world = base.as_deref().unwrap_or(self);
+                                let board = Board::of(world);
+                                let env = GameEnvironment::new(&world.game, &board);
+                                let values = crate::layers::copiable_values(
+                                    world.game.effects(),
+                                    &env,
+                                    host,
+                                )
+                                .map_err(|e| failure(e.to_string()))?;
+                                // CR 616.1f. The entry abilities of the copy apply, not its own.
+                                rules.retain(|r| !r.self_only() || r.source != object);
+                                rules.extend(
+                                    own_entry_rules(
+                                        object,
+                                        controller,
+                                        &values.characteristics.abilities,
+                                    )
+                                    .into_iter()
+                                    .filter(|r| !r.transforms()),
+                                );
+                                plan.copy = Some((host, values));
                             }
                             if matches!(set.get("copyFrom"),Some(Field::Name(n)) if n=="SOURCE") {
                                 let (world, source) = match base.as_deref() {

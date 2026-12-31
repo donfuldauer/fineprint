@@ -300,6 +300,60 @@ impl World {
                     self.events.markers_mut().heal(id);
                 }
             }
+            // CR 122.5. Counters of several kinds go from one permanent to another in one action.
+            "native.counters.move"
+                if call
+                    .params
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "from" | "to" | "kinds" | "store")) =>
+            {
+                let lacking = match call.params.get("kinds").and_then(|v| v.as_str()) {
+                    Some("LACKING") => true,
+                    Some("CHOSEN") => false,
+                    _ => return Err(invalid()),
+                };
+                let store = call
+                    .params
+                    .get("store")
+                    .map(|v| v.as_str().ok_or_else(invalid));
+                let store = store.transpose()?.map(str::to_owned);
+                let (from, to) = (objects(self, "from")?, objects(self, "to")?);
+                let moved = match (from.as_slice(), to.as_slice()) {
+                    ([from], [to]) => {
+                        effects::move_kinds(self, choices, &ctx, (*from, *to), lacking)?
+                    }
+                    ([], _) | (_, []) => 0,
+                    _ => return Err(invalid()),
+                };
+                if let Some(store) = store
+                    && let Some(source) = ctx.source.filter(|id| self.memories.get(*id).is_some())
+                {
+                    self.memories
+                        .get_mut_or_default(source)
+                        .set_choice(&store, ChoiceValue::Number(moved));
+                }
+            }
+            // CR 404.2. Everyone sees the new order.
+            "native.zone.reorder_graveyard" if call.params.is_empty() => {
+                let cards = self.zones.contents(ZoneId::Graveyard(controller));
+                if cards.len() > 1 {
+                    let order = fineprint_dsl::choice::ChoiceSpec::new(
+                        PlayerSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Controller),
+                        fineprint_dsl::choice::ChoiceKind::Order,
+                    );
+                    let top = effects::ask_top_order(
+                        choices,
+                        &ctx,
+                        controller,
+                        cards.clone(),
+                        &cards,
+                        &order,
+                    )?;
+                    self.zones
+                        .order_graveyard(controller, top)
+                        .map_err(|e| failure(e.to_string()))?;
+                }
+            }
             // CR 710.2, 710.4. Only a flip card has another half to show, and a permanent never
             // becomes unflipped again.
             "native.permanent.flip" if call.params.len() == 1 => {
