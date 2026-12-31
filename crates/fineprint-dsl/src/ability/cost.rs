@@ -116,6 +116,9 @@ pub struct ActivationPrice {
     pub amount: ValueExpressionAST,
     /// The whole change, in place of `amount`, which is then not written (JSON `mana`).
     pub mana: Option<ManaCostDSL>,
+    /// The activation costs the mana cost of this object, X in it being 0 (JSON `manaCostOf`), in
+    /// place of `amount`. Without such an object or a mana cost it can't be paid (CR 118.6).
+    pub mana_cost_of: Option<crate::expr::ReferenceAST>,
     /// Bind TARGET zero and test the sole targeted permanent instead of the source.
     pub on_target: Option<bool>,
     /// If present, test this condition on the source or selected object.
@@ -129,14 +132,19 @@ impl FromJson for ActivationPrice {
         if mana.as_ref().is_some_and(|m| m.symbols().is_empty()) {
             return Err("mana of an activation price names symbols".into());
         }
-        let amount = match (&mana, o.opt("amount")?) {
-            (None, Some(amount)) => ValueExpressionAST::from_json(amount)?,
-            (Some(_), None) => ValueExpressionAST::Literal(1),
-            _ => return Err("an activation price has either amount or mana".into()),
+        let mana_cost_of = o
+            .opt("manaCostOf")?
+            .map(crate::expr::ReferenceAST::from_json)
+            .transpose()?;
+        let amount = match (&mana, &mana_cost_of, o.opt("amount")?) {
+            (None, None, Some(amount)) => ValueExpressionAST::from_json(amount)?,
+            (Some(_), None, None) | (None, Some(_), None) => ValueExpressionAST::Literal(1),
+            _ => return Err("an activation price has one of amount, mana and manaCostOf".into()),
         };
         let out = Self {
             op: PriceOperation::from_json(o.req("op")?)?,
             mana,
+            mana_cost_of,
             amount,
             on_target: o
                 .opt("onTarget")?
@@ -148,6 +156,13 @@ impl FromJson for ActivationPrice {
                 .transpose()?,
         };
         o.finish()?;
+        if out.mana_cost_of.is_some()
+            && (out.op != PriceOperation::Increase
+                || out.on_target.is_some()
+                || out.condition.is_some())
+        {
+            return Err("manaCostOf is an INCREASE without onTarget and condition".into());
+        }
         Ok(out)
     }
 }
@@ -155,9 +170,10 @@ impl FromJson for ActivationPrice {
 impl Members for ActivationPrice {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         m.serialize_entry("op", &self.op)?;
-        match &self.mana {
-            Some(mana) => m.serialize_entry("mana", mana)?,
-            None => m.serialize_entry("amount", &self.amount)?,
+        match (&self.mana, &self.mana_cost_of) {
+            (Some(mana), _) => m.serialize_entry("mana", mana)?,
+            (None, Some(of)) => m.serialize_entry("manaCostOf", of)?,
+            (None, None) => m.serialize_entry("amount", &self.amount)?,
         }
         put_opt(m, "onTarget", self.on_target.as_ref())?;
         put_opt(m, "condition", self.condition.as_ref())

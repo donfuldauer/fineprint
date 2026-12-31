@@ -1523,6 +1523,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             objects: self_sel(),
             without_paying: None,
             alt_cost: Some(vec![]),
+            alt_cost_keyword: None,
             transformed: None,
         },
         Instruction::Unless {

@@ -339,6 +339,10 @@ impl World {
                 let n = i64::try_from(picked.len()).unwrap_or(i64::MAX);
                 self.note_paid_number(id, REVEALED_COUNT, n);
             }
+            if matches!(action, CostAction::Tap) {
+                let n = i64::try_from(picked.len()).unwrap_or(i64::MAX);
+                self.note_paid_number(id, TAPPED_COUNT, n);
+            }
             if picked.is_empty() {
                 if matches!(action, CostAction::Sacrifice) {
                     for key in SACRIFICE_TOTALS {

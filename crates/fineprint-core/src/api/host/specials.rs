@@ -290,6 +290,7 @@ impl World {
             .zones
             .object(id)
             .is_some_and(|o| o.zone == ZoneId::Hand(p))
+            && (kind != "PLOT" || self.plottable_top(p) != Some(id))
         {
             return routes;
         }
@@ -385,6 +386,17 @@ impl World {
             });
         }
         routes
+    }
+
+    /// The cost of the first ability `keyword` that the card `id` has or was given.
+    pub(super) fn own_keyword_cost(&self, id: ObjectId, keyword: &str) -> Option<Vec<CostAST>> {
+        let granted = self.granted_keywords(id, &[keyword]);
+        let face = self.face(id)?;
+        let mut all = face.abilities.iter().chain(&granted);
+        all.find_map(|a| match a {
+            AbilityAST::Keyword(k) if k.keyword == keyword => keyword_costs(k),
+            _ => None,
+        })
     }
 
     /// CR 601.2f, 709.5f. The cost `mana` of the special action of `p` with the object `id`, after

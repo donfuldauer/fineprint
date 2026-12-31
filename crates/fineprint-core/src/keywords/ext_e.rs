@@ -1373,6 +1373,7 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: remembered_in(Zone::Exile, PARADIGM_COPY_KEY),
             without_paying: Some(true),
             alt_cost: None,
+            alt_cost_keyword: None,
             transformed: None,
         }],
     };

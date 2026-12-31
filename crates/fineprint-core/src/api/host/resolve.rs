@@ -2823,6 +2823,24 @@ impl World {
                 crate::mana::COLORS_SPENT.into(),
                 interp::ChosenValue::Number(i64::try_from(colors.len()).unwrap_or(0)),
             );
+            for (name, letter) in [
+                (crate::mana::ManaType::White, 'W'),
+                (crate::mana::ManaType::Blue, 'U'),
+                (crate::mana::ManaType::Black, 'B'),
+                (crate::mana::ManaType::Red, 'R'),
+                (crate::mana::ManaType::Green, 'G'),
+                (crate::mana::ManaType::Colorless, 'C'),
+            ] {
+                let units = history.mana_spent.iter();
+                let units = units.filter(|((kind, _), _)| kind == name.as_str());
+                let spent: i64 = units.map(|(_, n)| *n).sum();
+                if spent > 0 {
+                    ctx.chosen.insert(
+                        format!("{}{letter}", crate::mana::TYPE_SPENT),
+                        interp::ChosenValue::Number(spent),
+                    );
+                }
+            }
             for key in crate::mana::MANA_FROM {
                 let count = crate::keywords::paid_times(history, key);
                 if count > 0 {

@@ -1300,6 +1300,14 @@ fn eval_pred(
                 .any(|r| matches!(r, Referent::Object(id) if record.exploited.contains(&(*id, s.id)))),
             _ => false,
         },
+        // CR 608.2h.
+        PredicateAST::ExiledBy { player, by_ability } => {
+            let who = players_of(env, ctx, player)?;
+            obj(&|s| {
+                let by = env.chronicle().and_then(|record| record.exilers.get(&s.id));
+                by.is_some_and(|(p, ability)| who.contains(p) && (*ability || !by_ability))
+            })
+        }
         PredicateAST::DrawnThisTurn { player } => {
             let who = players_of(env, ctx, player)?;
             obj(&|s| drawn_by(env, s.id).is_some_and(|p| who.contains(&p)))
@@ -1910,6 +1918,7 @@ pub fn eval_value(
         }
         ValueExpressionAST::Memory(key)
             if key == crate::mana::COLORS_SPENT
+                || crate::mana::is_type_spent(key)
                 || key
                     .strip_prefix("activation.")
                     .is_some_and(|k| crate::mana::MANA_FROM.contains(&k)) =>

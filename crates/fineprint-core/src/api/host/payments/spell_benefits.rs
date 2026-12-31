@@ -26,6 +26,22 @@ struct SpendingTrigger<'a> {
     threshold: Option<i64>,
 }
 
+/// The subject of a trigger about any spell or activated ability; only `copy` takes it.
+const SPELL_OR_ABILITY: &str = "spell-or-ability";
+/// The start of a quality of spells: a mana value of at most the number that follows.
+const AT_MOST: &str = "spell:mv-le:";
+/// The verb that lets the player exile the spell as it resolves, as one exiled with the source.
+const EXILE_RESOLVING: &str = "exile-as-resolves";
+/// The link of the cards exiled so.
+const EXILED_WITH: &str = "action.linked.exiled.shared";
+
+/// The number of an [`AT_MOST`] quality.
+fn at_most(part: &str) -> Option<i64> {
+    let number = part.strip_prefix(AT_MOST)?;
+    let n = number.parse::<u32>().ok()?;
+    (n.to_string() == number).then_some(i64::from(n))
+}
+
 /// The variable that names the spell the mana was spent on.
 const SPENT_ON: &str = "$triggerSubject";
 
@@ -48,14 +64,16 @@ fn spell_quality(subject: &str) -> Option<BTreeSet<String>> {
 impl<'a> SpendingTrigger<'a> {
     fn decode(text: &'a str) -> Option<Self> {
         let (verb, rest) = text.strip_prefix("trigger:")?.split_once(':')?;
-        if !matches!(verb, "draw" | "gain" | "scry" | "surveil" | "copy")
-            && spent_token(verb).is_none()
+        if !matches!(
+            verb,
+            "draw" | "gain" | "scry" | "surveil" | "copy" | EXILE_RESOLVING
+        ) && spent_token(verb).is_none()
         {
             return None;
         }
         let (raw, subject) = rest.split_once(':')?;
         let n = raw.parse::<u32>().ok()?;
-        if n == 0 || n.to_string() != raw || (verb == "copy" && n != 1) {
+        if n == 0 || n.to_string() != raw || (matches!(verb, "copy" | EXILE_RESOLVING) && n != 1) {
             return None;
         }
         let threshold = if let Some(number) = subject.strip_prefix("spell:mv-ge:") {
@@ -64,11 +82,18 @@ impl<'a> SpendingTrigger<'a> {
                 return None;
             }
             Some(i64::from(m))
+        } else if subject == SPELL_OR_ABILITY {
+            if verb != "copy" {
+                return None;
+            }
+            None
         } else {
             // "A red instant or sorcery spell" joins two qualities with `+`.
             let parts: BTreeSet<&str> = subject.split('+').collect();
             if parts.len() != subject.split('+').count()
-                || !parts.iter().all(|part| spell_quality(part).is_some())
+                || !parts
+                    .iter()
+                    .all(|part| spell_quality(part).is_some() || at_most(part).is_some())
             {
                 return None;
             }
@@ -82,9 +107,16 @@ impl<'a> SpendingTrigger<'a> {
         })
     }
 
-    /// Whether a spell with these spending tags has every quality of the subject.
-    fn describes(&self, tags: &BTreeSet<String>) -> bool {
+    /// Whether a spell with these spending tags and this mana value has every quality of the
+    /// subject.
+    fn describes(&self, tags: &BTreeSet<String>, value: i64) -> bool {
         self.subject.split('+').all(|part| {
+            if part == SPELL_OR_ABILITY {
+                return true;
+            }
+            if let Some(most) = at_most(part) {
+                return value <= most;
+            }
             spell_quality(part).is_some_and(|any| any.iter().any(|tag| tags.contains(tag)))
         })
     }
@@ -113,6 +145,14 @@ impl<'a> SpendingTrigger<'a> {
                 copier: None,
                 except: None,
             }]),
+            // CR 608.2n, 607.2a. "You may exile that spell instead ... as it resolves."
+            EXILE_RESOLVING => serde_json::from_value(serde_json::json!([{
+                "op":"MAY","player":{"ref":"CONTROLLER"},"body":[{
+                    "op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"PERMANENT"},
+                    "effects":[{"type":"RULE","kind":"ZONE_RULE","action":"EXILE_AS_RESOLVES",
+                        "objects":{"ref":"BOUND","var":SPENT_ON},"linkId":EXILED_WITH}]}]
+            }]))
+            .ok(),
             verb => {
                 let mut token = spent_token(verb)?;
                 token["count"] = serde_json::json!({"LITERAL": self.n});
@@ -195,7 +235,7 @@ impl World {
         payer: PlayerId,
         unit: &ManaUnit,
         text: &str,
-        spell: &ObjectView,
+        (id, spell): (ObjectId, Option<&ObjectView>),
     ) -> Result<(), Interrupt> {
         let Some((who, body)) = text.strip_prefix("by:").and_then(|raw| raw.split_once(':')) else {
             return Ok(());
@@ -205,6 +245,13 @@ impl World {
         }
         let trigger = SpendingTrigger::decode(body)
             .ok_or_else(|| failure("invalid mana trigger".to_owned()))?;
+        let Some(spell) = spell else {
+            // CR 602.2b. An activated ability on the stack.
+            return match trigger.subject {
+                SPELL_OR_ABILITY => self.queue_spending(payer, unit, &trigger, id),
+                _ => Ok(()),
+            };
+        };
         let matches = if let Some(threshold) = trigger.threshold {
             spell.mana_value >= threshold
         } else {
@@ -224,11 +271,22 @@ impl World {
                     tags.insert(format!("spell:color:{name}"));
                 }
             }
-            trigger.describes(&tags)
+            trigger.describes(&tags, spell.mana_value)
         };
         if !matches {
             return Ok(());
         }
+        self.queue_spending(payer, unit, &trigger, id)
+    }
+
+    /// CR 603.7. The delayed trigger of the mana `unit`, which `payer` spent on `id`, waits.
+    fn queue_spending(
+        &mut self,
+        payer: PlayerId,
+        unit: &ManaUnit,
+        trigger: &SpendingTrigger<'_>,
+        id: ObjectId,
+    ) -> Result<(), Interrupt> {
         let effect = trigger
             .effect()
             .ok_or_else(|| failure("invalid mana effect".to_owned()))?;
@@ -246,13 +304,10 @@ impl World {
             modes: None,
             effect,
         };
-        // CR 603.7c. Only a copy refers to the spell.
+        // CR 603.7c. Only these refer to the spell.
         let mut bindings = BTreeMap::new();
-        if trigger.verb == "copy" {
-            bindings.insert(
-                SPENT_ON.to_owned(),
-                crate::triggers::EventField::Object(spell.id),
-            );
+        if matches!(trigger.verb, "copy" | EXILE_RESOLVING) {
+            bindings.insert(SPENT_ON.to_owned(), crate::triggers::EventField::Object(id));
         }
         let waiting = WaitingTrigger {
             controller: payer,
@@ -325,6 +380,39 @@ impl World {
         Self::mana_benefit(n)
     }
 
+    /// CR 614.12, 614.1c. The counters that the spell `id` of `player` enters with for what was paid
+    /// for them ([`super::tribute`]).
+    pub(super) fn give_paid_counters(&mut self, player: PlayerId, id: ObjectId) {
+        let history = self.memories.get(id).and_then(|m| m.spell_history());
+        let mut paid: BTreeMap<(ObjectId, String), i64> = BTreeMap::new();
+        for key in history.iter().flat_map(|h| &h.costs_paid) {
+            let Some((source, kind)) = key
+                .strip_prefix(super::TRIBUTE)
+                .and_then(|rest| rest.split_once('.'))
+            else {
+                continue;
+            };
+            let Ok(source) = source.parse() else { continue };
+            let n = paid
+                .entry((ObjectId::new(source), kind.to_owned()))
+                .or_default();
+            *n = n.saturating_add(1);
+        }
+        for ((source, kind), n) in paid {
+            let grant = serde_json::from_value(serde_json::json!({
+                "kind":"REPLACEMENT","abilityId":format!("paid.counters.{}", source.get()),
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT",
+                    "set":{"counterKind":kind,"counterCount":n}}]}));
+            let given = grant
+                .map_err(|e| failure(e.to_string()))
+                .and_then(|grant| self.give_spell_ability(player, source, id, grant));
+            if let Err(e) = given {
+                self.play.error = Some(e);
+            }
+        }
+    }
+
     /// How often the spell `id` was cast from the command zone, this time included, if it is a
     /// leader of `player` (CR 903.3, 903.8); else 0.
     fn own_leader_casts(&self, player: PlayerId, id: ObjectId) -> u64 {
@@ -374,6 +462,19 @@ impl World {
         spell: ObjectId,
         units: &[ManaUnit],
     ) -> Result<(), Interrupt> {
+        if self
+            .play
+            .stack
+            .iter()
+            .any(|e| e.id == spell && matches!(e.kind, crate::resolve::EntryKind::Activated))
+        {
+            for unit in units {
+                for rider in unit.riders.iter().filter(|r| r.id.starts_with("by:")) {
+                    self.spending_trigger(payer, unit, &rider.id, (spell, None))?;
+                }
+            }
+            return Ok(());
+        }
         if units.iter().all(|u| u.riders.is_empty())
             || self
                 .zones
@@ -390,7 +491,7 @@ impl World {
             for rider in &unit.riders {
                 let text = rider.id.as_str();
                 if text.starts_with("by:") {
-                    self.spending_trigger(payer, unit, text, &view)?;
+                    self.spending_trigger(payer, unit, text, (spell, Some(&view)))?;
                     continue;
                 }
                 if text == "uncounterable"

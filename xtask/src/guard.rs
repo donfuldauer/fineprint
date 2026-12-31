@@ -1024,7 +1024,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/replacement.rs", "replacing_rule") => kind == "ZoneRule",
         ("api/host/rules.rs", "banned_for" | "stays_phased_out")
         | ("api/host/symbols.rs", "states_x") => kind == "Prohibition",
-        ("api/host/play.rs", "tapped_permission_fault" | "free_exile_fault" | "tapped_by_rule") => {
+        ("api/host/play.rs", "free_exile_fault") => {
+            matches!(kind, "CastPermission" | "PlayPermission")
+        }
+        ("api/host/play.rs", "tapped_permission_fault" | "tapped_by_rule") => {
             kind == "CastPermission"
         }
         ("api/host/rules.rs", "life_rule") => kind == "LifeRule",
@@ -1101,6 +1104,13 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             "api/host/cost_laws.rs",
             "permissions_with" | "permission_extras" | "permission_price",
         ) => kind == "CastPermission",
+        ("api/host/cost_laws.rs", "imposed_sacrifice")
+        | ("api/host/play.rs", "add_imposed_items") => kind == "CostIncrease",
+        ("api/host/instructions.rs", "echo_cost_fault" | "echo_options")
+        | ("api/host/play.rs", "plot_rule_fault" | "plottable_top") => kind == "ZoneRule",
+        ("api/host/payments.rs", "tribute") => kind == "AdditionalCostRequire",
+        ("api/host/play.rs", "counts_as_own_grave") => kind == "CastPermission",
+        ("api/host/play.rs", "limited_land_route") => kind == "PlayPermission",
         ("api/inspect.rs", "rules") => kind == "ALL",
         _ => false,
     }

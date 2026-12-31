@@ -610,6 +610,10 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
                 Some(false) => return Err("untilEndOfTurn is true or absent".into()),
                 other => other.is_some(),
             },
+            linked_to_source: match opt_bool(o, "linkedToSource")? {
+                Some(false) => return Err("linkedToSource is true or absent".into()),
+                other => other.is_some(),
+            },
         },
         "CREATE_PREDEFINED_TOKEN" => I::CreatePredefinedToken {
             kind: string(o, "kind")?,
@@ -664,6 +668,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             objects: req(o, "objects")?,
             without_paying: opt_bool(o, "withoutPaying")?,
             alt_cost: opt_costs(o, "altCost")?,
+            alt_cost_keyword: opt_string(o, "altCostKeyword")?,
             transformed: opt_bool(o, "transformed")?,
         },
         // State and designations

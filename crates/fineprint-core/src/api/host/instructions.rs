@@ -140,6 +140,56 @@ crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, enco
 
 pub(super) use crate::interp::moved_key;
 
+/// The action of a `ZONE_RULE` whose `cost` its players may pay rather than the echo cost of the
+/// `objects`.
+const ECHO_COST: &str = "ECHO_COST";
+
+impl World {
+    /// CR 118.9, 702.30a. The echo cost `cost` of the permanent of `context` as a choice among it
+    /// and the costs that rules ([`ECHO_COST`]) let `payer` pay instead.
+    pub(super) fn echo_options(
+        &self,
+        payer: PlayerId,
+        cost: &[CostAST],
+        context: &EvalContext,
+    ) -> Option<Vec<CostAST>> {
+        let [printed] = cost else { return None };
+        if !context.bindings.contains_key("$echoController")
+            || matches!(printed, CostAST::PayOneOf { .. })
+        {
+            return None;
+        }
+        let source = context.source?;
+        let rules = self.live_rules().ok()?;
+        let others = rules
+            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, payer)
+            .filter(|e| e.action() == Some(ECHO_COST) && self.combat_selects(e, "objects", source))
+            .filter_map(|e| e.modification.cost.as_ref()?.first().cloned());
+        let mut options = vec![printed.clone()];
+        for other in others {
+            if !options.contains(&other) {
+                options.push(other);
+            }
+        }
+        (options.len() > 1).then(|| vec![CostAST::PayOneOf { options }])
+    }
+}
+
+/// REQ-ING-008. Why play would never read a rule about the cost of echo.
+pub(super) fn echo_cost_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let zone_rule = rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule;
+    if !zone_rule || *rule.params.get("action")? != ECHO_COST {
+        return None;
+    }
+    let known = |key: &String| matches!(key.as_str(), "action" | "players" | "objects");
+    let sound = matches!(
+        rule.cost.as_deref(),
+        Some([CostAST::PayMana { .. } | CostAST::PayLife { .. }])
+    ) && rule.params.contains_key("objects")
+        && rule.params.keys().all(known);
+    (!sound).then(|| format!("{ECHO_COST}: a cost of one PAY_MANA or PAY_LIFE, and objects"))
+}
+
 impl Hooks {
     /// What outlives one check of the state-based actions: all of it but the work, the context
     /// and the marks of the instruction being carried out, and the faults already published
@@ -899,9 +949,18 @@ impl World {
                 player,
                 abilities,
                 until_end_of_turn,
+                linked_to_source,
             } => {
                 let recipients = effects::players_of(self, ctx, player)?;
                 let made = self.give_emblems(&recipients, abilities)?;
+                if let Some(source) = ctx.source.filter(|_| *linked_to_source) {
+                    for &id in &made {
+                        self.memories.get_mut_or_default(id).set_choice(
+                            super::tokens::EMBLEM_MAKER,
+                            crate::memory::ChoiceValue::Object(source),
+                        );
+                    }
+                }
                 if *until_end_of_turn {
                     for id in made {
                         self.memories.get_mut_or_default(id).set_choice(
@@ -2908,6 +2967,8 @@ impl EffectHost for World {
         let Some(source) = context.source else {
             return Ok(false);
         };
+        let echo = self.echo_options(payer, cost, context);
+        let cost = echo.as_deref().unwrap_or(cost);
         if let [CostAST::PayOneOf { options }] = cost {
             let Some(chosen) = self.choose_payment(choices, payer, source, options)? else {
                 return Ok(false);

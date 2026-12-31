@@ -707,6 +707,14 @@ impl World {
                 }
             }
         }
+        // CR 106.3. The spells that some mana from such a source was spent on.
+        if let Some(quality) = params.get("manaFrom") {
+            let history = self.memories.get(id).and_then(|m| m.spell_history());
+            let quality = quality.as_str().unwrap_or_default();
+            if history.is_none_or(|h| h.mana_from(quality) == 0) {
+                return false;
+            }
+        }
         let Some(ObjectSelectorAST::Filter(filter)) = params
             .get("spells")
             .and_then(|v| serde_json::from_value(v.clone()).ok())

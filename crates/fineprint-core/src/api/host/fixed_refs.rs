@@ -180,6 +180,7 @@ impl Fixing<'_> {
             PredicateAST::AttackingPlayer { player }
             | PredicateAST::AttackingLuminary { player }
             | PredicateAST::ControlledBy { player }
+            | PredicateAST::ExiledBy { player, .. }
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player }
             | PredicateAST::ProtectedBy { player }

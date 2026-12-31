@@ -1749,6 +1749,7 @@ fn expand_rebound(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                 objects: card,
                 without_paying: Some(true),
                 alt_cost: None,
+                alt_cost_keyword: None,
                 transformed: None,
             }])
         },
@@ -1905,6 +1906,7 @@ fn expand_miracle(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: self_ref(),
             without_paying: None,
             alt_cost: Some(cost),
+            alt_cost_keyword: None,
             transformed: None,
         }])],
     );

@@ -755,6 +755,26 @@ impl World {
                         }
                         m.params.insert("usageKey".into(), key.into());
                     }
+                    // CR 305.1, 601.3. One card each turn: a permission to cast in the same ability
+                    // has the same key, so either of them uses up both.
+                    if m.kind == RuleKind::PlayPermission
+                        && (m.params.contains_key("oncePerTurn")
+                            || m.params.contains_key("onceOnYourTurn"))
+                    {
+                        let own = m.params.contains_key("onceOnYourTurn");
+                        if super::play::free_exile_fault(&m).is_some()
+                            || own && !crate::interp::InterpEnv::is_active(self, controller)
+                        {
+                            continue;
+                        }
+                        m.params.remove("oncePerTurn");
+                        m.params.remove("onceOnYourTurn");
+                        let key = format!("turn.accepted.cast.{}.grant", ability.base().ability_id);
+                        if self.play.used_turn.contains_key(&(id, key.clone())) {
+                            continue;
+                        }
+                        m.params.insert("usageKey".into(), key.into());
+                    }
                     // CR 601.3, 400.7. The grant belongs to this ability
                     // on this permanent, independently of the chosen card.
                     if m.kind == RuleKind::CastPermission && m.params.contains_key("onceOnYourTurn")

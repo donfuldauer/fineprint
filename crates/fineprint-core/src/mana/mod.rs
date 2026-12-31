@@ -407,6 +407,16 @@ pub(crate) const MANA_FROM: [&str; 5] = [
 /// The memory key for how many colors of mana paid for the resolving activation (CR 602.2b).
 pub(crate) const COLORS_SPENT: &str = "activation.colorsSpent";
 
+/// The start of the memory keys for how much mana of one type paid for the resolving activation;
+/// the letter of the type follows, C for colorless (CR 106.1b, 602.2b).
+pub(crate) const TYPE_SPENT: &str = "activation.manaSpent.";
+
+/// Whether `key` is [`TYPE_SPENT`] with the letter of a type of mana.
+pub(crate) fn is_type_spent(key: &str) -> bool {
+    key.strip_prefix(TYPE_SPENT)
+        .is_some_and(|letter| matches!(letter, "W" | "U" | "B" | "R" | "G" | "C"))
+}
+
 /// What mana is being spent on, as a set of opaque generic tags (CR 106.6).
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SpendPurpose {

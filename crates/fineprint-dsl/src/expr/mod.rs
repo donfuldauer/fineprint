@@ -877,6 +877,14 @@ pub enum PredicateAST {
         /// The creature with exploit.
         reference: ReferenceAST,
     },
+    /// `EXILED_BY`: a spell or ability of one of these players, or a cost that they paid, exiled the
+    /// card, which is still in exile.
+    ExiledBy {
+        /// Who exiled it.
+        player: PlayerSelectorAST,
+        /// Only by an ability, not by a spell or a cost (JSON `byAbility`, `true` or absent).
+        by_ability: bool,
+    },
     /// `DRAWN_THIS_TURN`: one of these players drew the card this turn. A spell counts as the card
     /// that was cast.
     DrawnThisTurn {
@@ -1701,6 +1709,7 @@ impl PredicateAST {
             PredicateAST::BandedWith { .. } => "BANDED_WITH",
             PredicateAST::PairedWith { .. } => "PAIRED_WITH",
             PredicateAST::ExploitedBy { .. } => "EXPLOITED_BY",
+            PredicateAST::ExiledBy { .. } => "EXILED_BY",
             PredicateAST::DrawnThisTurn { .. } => "DRAWN_THIS_TURN",
             PredicateAST::ControlledSinceYourTurnBegan => "CONTROLLED_SINCE_YOUR_TURN_BEGAN",
             PredicateAST::SameAs { .. } => "SAME_AS",
@@ -1796,6 +1805,14 @@ impl PredicateAST {
                 }
             }
             "DRAWN_THIS_TURN" => PredicateAST::DrawnThisTurn { player: player(o)? },
+            "EXILED_BY" => PredicateAST::ExiledBy {
+                player: player(o)?,
+                by_ability: match o.opt("byAbility")? {
+                    None => false,
+                    Some(only) if *only == true => true,
+                    Some(_) => return Err("`byAbility` of EXILED_BY is true or absent".into()),
+                },
+            },
             "CONTROLLED_SINCE_YOUR_TURN_BEGAN" => PredicateAST::ControlledSinceYourTurnBegan,
             "IS_MULTICOLORED" => PredicateAST::IsMulticolored,
             "FACE_UP" => PredicateAST::FaceUp,
@@ -2177,6 +2194,13 @@ impl Members for PredicateAST {
             | PredicateAST::CrewedThisTurn { reference } => {
                 ser_check(ReferenceAST::object_name(reference.name()))?;
                 reference.members(m)
+            }
+            PredicateAST::ExiledBy { player, by_ability } => {
+                m.serialize_entry("player", player)?;
+                if *by_ability {
+                    m.serialize_entry("byAbility", by_ability)?;
+                }
+                Ok(())
             }
             PredicateAST::SameAs { reference } => reference.members(m),
             PredicateAST::DamageThisTurn { role, combat } => {

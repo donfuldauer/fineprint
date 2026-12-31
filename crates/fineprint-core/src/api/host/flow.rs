@@ -283,6 +283,14 @@ impl World {
         }
         self.install_links_of(ctx, source);
         self.install_keyword_links(ctx, source);
+        // CR 607.2a. An emblem reads the cards exiled with what made it.
+        let maker = self.memories.get(source);
+        if let Some(crate::memory::ChoiceValue::Object(maker)) =
+            maker.and_then(|m| m.choice(super::tokens::EMBLEM_MAKER))
+        {
+            self.install_links_of(ctx, *maker);
+            self.install_keyword_links(ctx, *maker);
+        }
     }
 
     pub(super) fn install_links_of(&self, ctx: &mut EvalContext, source: ObjectId) {

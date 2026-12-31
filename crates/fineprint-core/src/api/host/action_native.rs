@@ -1285,13 +1285,20 @@ impl World {
         if symbols.len().saturating_mul(output.amount.get() as usize) > 4096 {
             return Err(invalid());
         }
+        let made: Option<Vec<ManaType>> = (0..output.amount.get())
+            .flat_map(|_| symbols)
+            .map(|symbol| match symbol {
+                ManaSymbol::Colored(c) => Some(ManaType::from_color(*c)),
+                ManaSymbol::Colorless => Some(ManaType::Colorless),
+                _ => None,
+            })
+            .collect();
+        // CR 106.4, 614.1a. What a spell or an ability without a tap adds can be replaced too.
+        let made = self
+            .output_law(source, false)
+            .apply(made.ok_or_else(invalid)?);
         for p in players {
-            for symbol in (0..output.amount.get()).flat_map(|_| symbols) {
-                let t = match symbol {
-                    ManaSymbol::Colored(c) => ManaType::from_color(*c),
-                    ManaSymbol::Colorless => ManaType::Colorless,
-                    _ => return Err(invalid()),
-                };
+            for &t in &made {
                 let mut unit = ManaUnit::new(t, source);
                 if let Some(r) = &restriction {
                     unit = unit.restricted(r.clone());

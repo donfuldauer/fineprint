@@ -12,6 +12,9 @@ use crate::mana::ManaType;
 const PRODUCE_INSTEAD: &str = "PRODUCE_INSTEAD";
 /// "It produces twice as much of that mana instead": `{objects, factor}`.
 const MULTIPLY_OUTPUT: &str = "MULTIPLY_OUTPUT";
+/// The parameter of a `PRODUCE_INSTEAD` rule that is about all mana that the objects or their
+/// abilities add, not only about tapping them for mana.
+const ANY_ABILITY: &str = "anyAbility";
 /// The most mana one production can grow to through multiplication (R12).
 const MAX_MULTIPLIED: usize = 4096;
 /// The most mana that a rule can put in the place of what a permanent makes (R12).
@@ -221,7 +224,7 @@ pub(in crate::api::host) fn output_law_fault(rule: &RuleModification) -> Option<
             || if instead {
                 matches!(
                     key,
-                    "atLeast" | "mana" | "sameAmount" | "onlyColored" | "from"
+                    "atLeast" | "mana" | "sameAmount" | "onlyColored" | "from" | ANY_ABILITY
                 )
             } else {
                 key == "factor"
@@ -234,7 +237,12 @@ pub(in crate::api::host) fn output_law_fault(rule: &RuleModification) -> Option<
             .get("objects")
             .is_some_and(|raw| serde_json::from_value::<ObjectSelectorAST>(raw.clone()).is_ok())
         && if instead {
-            terms(rule).is_some()
+            terms(rule).is_some_and(|terms| {
+                // Mana that a spell or a trigger adds is never asked about.
+                rule.params
+                    .get(ANY_ABILITY)
+                    .is_none_or(|v| *v == true && terms.outputs.len() == 1)
+            })
         } else {
             factor(rule).is_some()
         };
@@ -258,12 +266,13 @@ impl World {
             .rules
             .entries(RuleKind::ManaRule)
             .iter()
-            .filter(|e| taps && matches!(e.action(), Some(PRODUCE_INSTEAD | MULTIPLY_OUTPUT)))
+            .filter(|e| taps || e.modification.params.contains_key(ANY_ABILITY))
+            .filter(|e| matches!(e.action(), Some(PRODUCE_INSTEAD | MULTIPLY_OUTPUT)))
             .peekable();
         if rules.peek().is_none() {
             return OutputLaw::default();
         }
-        let Some(view) = self.object(id) else {
+        let Some(view) = self.object(id).or_else(|| self.lki(id).filter(|_| !taps)) else {
             return OutputLaw::default();
         };
         let rules: Vec<_> = rules.filter(|e| self.covers(e, &view)).collect();

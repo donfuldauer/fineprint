@@ -715,6 +715,7 @@ impl Reads<'_> {
             | PredicateAST::BandedWith { .. }
             | PredicateAST::PairedWith { .. }
             | PredicateAST::ExploitedBy { .. }
+            | PredicateAST::ExiledBy { .. }
             | PredicateAST::DrawnThisTurn { .. }
             | PredicateAST::EnteredSinceYourLastTurn
             | PredicateAST::CastFromZone { .. }
