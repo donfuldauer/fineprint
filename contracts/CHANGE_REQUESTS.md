@@ -5985,7 +5985,25 @@ Change:
   - Static conditions on cards in exile: No layer changes those cards.
   - Turn and attack in static numbers: Factors for MATH MUL.
 - **Turn history, early conditions and attack rules:**
-  - done-34 (feature agent 4, branch feat6-4): attacks are recorded per declaration, only if a card asks (Chronicle).
+  - Predicate ATTACKED_THIS_TURN with defender; attacks are recorded per declaration, only if a card asks.
+  - Predicate COULD_BE_ENCHANTED_BY.
+  - Bonuses by the attachments of the affected creature and by the bushido of each object.
+  - MEMORY game.minLibrary in static conditions.
+  - MEMORY controller.attackedWith.<Type> and controller.attackedWithLeader in static conditions.
+  - MEMORY turn.blockersDeclared counts the declare blockers steps of the turn.
+  - ROLLED_DIE filter turnOrdinal counts every die of that player this turn, only if a card asks.
+  - HAS_DESIGNATION foughtThisTurn and loyaltyActivatedThisTurn.
+  - Counts of cards in exile in static conditions and sizes.
+  - Conditions of effects in layers 3 to 5 that count cards in graveyards or permanents; read from the board without the effect first, so an effect never holds itself up.
+  - GAIN_ACTIVATIONS onlyLoyalty.
+  - SET_TYPES chosenSubtype in layer 4, one zone for each effect.
+  - ATTACK_REQUIREMENT ifAttacking.
+  - Duration UNTIL_END_OF_NEXT_TURN_OF with fromTurnStart for attack rules; block rules stay refused.
+  - CHANGE_TARGETS newTarget; with no allowed new target the old one stays.
+  - CHOOSE_FROM COUNTER_KIND reads the counters of a player, too.
+  - HISTORY CARDS_DISCARDED_THIS_TURN of a targeted player.
+  - DAMAGE_RULE AS_WITHER for all sources.
+  - ATTACK_REQUIREMENT and BLOCK_REQUIREMENT declaredBy; costs are still paid by the player whose creatures they are.
 - **Events, replacements and compared targets:**
   - `previous` takes an object: power, toughness, manaValue, shares, attachedTo, sameController, different (canonical tag 7).
   - TAPPED has filter firstThisTurn.
