@@ -16,7 +16,12 @@ on:
       - "clients/lumen/cards/**"
       - "clients/lumen/public/**"
       - "clients/lumen/tools/data.mjs"
+      - "crates/fineprint-base/**"
       - "crates/fineprint-bindings/**"
+      - "crates/fineprint-bot/**"
+      - "crates/fineprint-core/**"
+      - "crates/fineprint-dsl/**"
+      - "crates/fineprint-ingest/**"
       - "xtask/src/lumen_db.rs"
       - ".github/workflows/lumen-godot.yml"
   workflow_dispatch:

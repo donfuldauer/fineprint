@@ -20388,3 +20388,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** CR 707.9, 601.2i. A copy effect of the stack object alone would be lost when the spell becomes a token.
 
 **Alternatives:** an exception stored on the stack object (needs a second path when the token is created).
+
+## CI — Engine changes build Lumen too
+
+**Decision:** the two Lumen workflows also start when a push to `main` changes one of the engine or card crates that Lumen is built from.
+
+**Rationale:** the clients contain the engine. A change to the engine alone started neither workflow, so the newest downloadable build lacked it.
+
+**Alternatives:** build on every push (needless for documents and tests elsewhere); start the workflows by hand (easily forgotten).
