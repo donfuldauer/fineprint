@@ -44,6 +44,7 @@ mod casual;
 mod checkpoint_tests;
 mod combat;
 mod companion;
+mod cost_laws;
 mod cycling;
 mod damage_rules;
 mod digital;
@@ -1690,6 +1691,10 @@ impl TurnHost for World {
                 });
                 if retained || Self::keep_mana(&rules, p, Some(unit.mana_type)) {
                     pool.add(unit);
+                } else if let Some(mana) = cost_laws::lost_becomes(&rules, p) {
+                    // CR 106.4. It isn't lost, so it stays with what else is said about it.
+                    unit.mana_type = mana;
+                    pool.add(unit);
                 }
             }
             // Preserve the canonical empty-pool entries of the existing
@@ -2202,6 +2207,8 @@ mod feat_14_tests;
 mod feat_15_tests;
 #[cfg(test)]
 mod feat_1_tests;
+#[cfg(test)]
+mod feat_23_tests;
 #[cfg(test)]
 mod feat_2_tests;
 #[cfg(test)]

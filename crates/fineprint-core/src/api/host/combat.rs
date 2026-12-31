@@ -147,6 +147,7 @@ impl World {
             "turn.attackers",
             "controller.declaredAttackers",
             "controller.attackedOpponents",
+            "controller.attackedWith.",
             "attackedLastTurn",
             "ATTACKED_LAST_TURN",
         ]
@@ -179,6 +180,23 @@ impl World {
     }
     pub(super) fn attack_fact(&self, player: PlayerId, key: &str) -> Option<i64> {
         let history = &self.play.attack_history;
+        // CR 508.1. Attackers with a creature type, as they are now or were last.
+        if let Some(name) = key.strip_prefix("controller.attackedWith.") {
+            use crate::interp::InterpEnv;
+            let found: BTreeSet<_> = history
+                .iter()
+                .filter(|(_, p, _)| *p == player)
+                .map(|(id, _, _)| *id)
+                .filter(|&id| {
+                    let view = self.object(id).or_else(|| self.lki(id));
+                    view.is_some_and(|v| {
+                        let types = &v.characteristics.subtypes;
+                        types.iter().any(|t| t.eq_ignore_ascii_case(name))
+                    })
+                })
+                .collect();
+            return i64::try_from(found.len()).ok();
+        }
         let count=match key{
             "turn.attackers"|"controller.declaredAttackers"=>history.iter().filter(|(_,p,_)|key=="turn.attackers" || *p==player).map(|(id,_,_)|id).collect::<BTreeSet<_>>().len(),
             "controller.attackedOpponents"=>history.iter().filter(|(_,p,_)|*p==player).filter_map(|(_,_,other)|*other).collect::<BTreeSet<_>>().len(),

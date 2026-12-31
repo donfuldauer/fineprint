@@ -888,6 +888,7 @@ pub(crate) fn payment_order<'a, S: PayState>(
 fn leaves_permanents(item: &CostAST) -> bool {
     match item {
         CostAST::TapObjects { .. }
+        | CostAST::UntapObjects { .. }
         | CostAST::Waterbend { .. }
         | CostAST::RemoveCounters { .. }
         | CostAST::RemoveSelectedCounters { .. }

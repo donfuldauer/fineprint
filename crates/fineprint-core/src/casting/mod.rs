@@ -115,6 +115,8 @@ pub(crate) use announce::{PROBE_BUDGET, legal_candidates, targeting_allows};
 mod copies;
 mod cost;
 mod pay;
+mod repeated;
+pub(crate) use repeated::repeated_cost;
 
 #[cfg(test)]
 mod activate_tests;

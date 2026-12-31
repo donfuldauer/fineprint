@@ -251,6 +251,7 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
     };
     match node {
         CostAST::TapObjects { count, .. }
+        | CostAST::UntapObjects { count, .. }
         | CostAST::Sacrifice { count, .. }
         | CostAST::ReturnManyToHand { count, .. }
         | CostAST::RevealMany { count, .. }
@@ -380,6 +381,7 @@ fn same_pick(a: &CostAST, b: &CostAST) -> bool {
     match (a, b) {
         (CostAST::Sacrifice { selector: a, .. }, CostAST::Sacrifice { selector: b, .. })
         | (CostAST::TapObjects { selector: a, .. }, CostAST::TapObjects { selector: b, .. })
+        | (CostAST::UntapObjects { selector: a, .. }, CostAST::UntapObjects { selector: b, .. })
         | (CostAST::ReturnToHand { selector: a }, CostAST::ReturnToHand { selector: b })
         | (CostAST::Reveal { selector: a }, CostAST::Reveal { selector: b })
         | (
@@ -551,6 +553,7 @@ pub(crate) fn reads_status(selector: &ObjectSelectorAST) -> bool {
 fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
     match node {
         CostAST::TapObjects { selector, .. }
+        | CostAST::UntapObjects { selector, .. }
         | CostAST::Sacrifice { selector, .. }
         | CostAST::Discard { selector, .. }
         | CostAST::ExileFromZone { selector, .. }
@@ -574,6 +577,7 @@ fn amount_of(node: &CostAST) -> Option<&ValueExpressionAST> {
         | CostAST::PayEnergy { amount: v }
         | CostAST::PlayersGainLife { amount: v, .. }
         | CostAST::TapObjects { count: v, .. }
+        | CostAST::UntapObjects { count: v, .. }
         | CostAST::Sacrifice { count: v, .. }
         | CostAST::Discard { count: v, .. }
         | CostAST::ReturnManyToHand { count: v, .. }
@@ -824,6 +828,9 @@ fn try_evaluate<'a, S: CostHost>(
         CostAST::UntapSource => Item::Symbol(CostAction::Untap),
         CostAST::TapObjects { selector, count: k } => {
             pick(CostAction::Tap, Some(selector), Goal::Count(count(k)?))
+        }
+        CostAST::UntapObjects { selector, count: k } => {
+            pick(CostAction::Untap, Some(selector), Goal::Count(count(k)?))
         }
         CostAST::Sacrifice { selector, count: k } => pick(
             CostAction::Sacrifice,
@@ -2025,7 +2032,11 @@ impl Step {
         ) = (&mut self.kind, other)
             && a == b
             && x == y
-            && (moves(x) || matches!(x, CostAction::Tap | CostAction::Discard { .. }))
+            && (moves(x)
+                || matches!(
+                    x,
+                    CostAction::Tap | CostAction::Untap | CostAction::Discard { .. }
+                ))
         {
             *n = n.saturating_add(*m);
             return true;

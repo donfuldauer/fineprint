@@ -209,6 +209,13 @@ pub enum CostAST {
         /// How many.
         count: ValueExpressionAST,
     },
+    /// `UNTAP_OBJECTS{selector,count}` (CR 701.26b).
+    UntapObjects {
+        /// What is untapped; it must be tapped.
+        selector: ObjectSelectorAST,
+        /// How many.
+        count: ValueExpressionAST,
+    },
     /// `SACRIFICE{selector,count}`.
     Sacrifice {
         /// What is sacrificed.
@@ -376,12 +383,13 @@ impl CostAST {
     }
 
     /// Every cost node name, in declaration order (REQ-DSL-007).
-    pub const NAMES: [&'static str; 28] = [
+    pub const NAMES: [&'static str; 29] = [
         "PAY_MANA",
         "PAY_LIFE",
         "TAP_SOURCE",
         "UNTAP_SOURCE",
         "TAP_OBJECTS",
+        "UNTAP_OBJECTS",
         "SACRIFICE",
         "DISCARD",
         "EXILE_FROM_ZONE",
@@ -419,6 +427,7 @@ impl CostAST {
             CostAST::Detach { .. } => "DETACH",
             CostAST::PayOneOf { .. } => "PAY_ONE_OF",
             CostAST::TapObjects { .. } => "TAP_OBJECTS",
+            CostAST::UntapObjects { .. } => "UNTAP_OBJECTS",
             CostAST::Sacrifice { .. } => "SACRIFICE",
             CostAST::Discard { .. } => "DISCARD",
             CostAST::ExileFromZone { .. } => "EXILE_FROM_ZONE",
@@ -585,6 +594,10 @@ impl FromJson for CostAST {
                 selector: sel_req(&mut o, "selector")?,
                 count: value_req(&mut o, "count")?,
             },
+            "UNTAP_OBJECTS" => CostAST::UntapObjects {
+                selector: sel_req(&mut o, "selector")?,
+                count: value_req(&mut o, "count")?,
+            },
             "SACRIFICE" => CostAST::Sacrifice {
                 selector: sel_req(&mut o, "selector")?,
                 count: value_req(&mut o, "count")?,
@@ -708,6 +721,7 @@ impl Members for CostAST {
                 Ok(())
             }
             CostAST::TapObjects { selector, count }
+            | CostAST::UntapObjects { selector, count }
             | CostAST::ReturnManyToHand { selector, count }
             | CostAST::RevealMany { selector, count }
             | CostAST::Sacrifice { selector, count } => {

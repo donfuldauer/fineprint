@@ -620,6 +620,7 @@ mod tests {
                 exile_on_graveyard: false,
                 until_next_grant: false,
                 enters_tapped: false,
+                only_if: None,
             };
             let kept = w.library(P2)[0];
             w.play.hooks.grants = vec![

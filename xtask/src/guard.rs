@@ -866,7 +866,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         }
         ("api/host/payments.rs", "face_rules" | "alternative_grants" | "alternative_usage")
         | ("api/host/play.rs", "printed_alternative") => kind == "AltCostGrant",
-        ("api/host/payments.rs", "intrinsic_price" | "applicable_stages") => {
+        (
+            "api/host/payments.rs",
+            "intrinsic_price" | "applicable_stages" | "keyword_price_fault",
+        ) => {
             matches!(kind, "CostIncrease" | "CostReduction")
         }
         ("api/host/payments.rs", "activation_haste" | "facts")
@@ -953,6 +956,19 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ),
         ("api/host/payments/land_output.rs", "output_law_fault" | "output_law") => {
             kind == "ManaRule"
+        }
+        // Load checks and readers of members about costs, mana and cast permissions. Each decides
+        // by the action or the member that it names, never by the card.
+        ("api/host/cost_laws.rs", "cost_law_fault") => matches!(
+            kind,
+            "CostReduction" | "CostIncrease" | "ManaRule" | "CastPermission"
+        ),
+        ("api/host/cost_laws.rs", "cost_ban_fault" | "cost_banned" | "copy_banned") => {
+            kind == "Prohibition"
+        }
+        ("api/host/cost_laws.rs", "lost_becomes") => kind == "ManaRule",
+        ("api/host/cost_laws.rs", "permissions_with" | "permission_counters") => {
+            kind == "CastPermission"
         }
         ("api/inspect.rs", "rules") => kind == "ALL",
         _ => false,

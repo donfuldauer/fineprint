@@ -1895,6 +1895,7 @@ fn play_permission_grant_records_permissions() {
     let ins = Instruction::PlayPermissionGrant {
         until_next_grant: None,
         enters_tapped: None,
+        only_if: None,
         limit: None,
         exile_on_graveyard: None,
         objects: objs(),

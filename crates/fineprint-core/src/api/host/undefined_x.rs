@@ -127,7 +127,15 @@ fn needs_x(i: &Instruction) -> bool {
         ForEach { iterator, .. } => uses_x(iterator),
         Repeat { times, with_x, .. } => uses_x(times) || with_x.as_ref().is_some_and(uses_x),
         FollowDamage { .. } | FollowMove { .. } | May { .. } => false,
-        Unless { cost, cost_x, .. } => cost_x.as_ref().map_or_else(|| uses_x(cost), uses_x),
+        Unless {
+            cost,
+            cost_x,
+            cost_times,
+            ..
+        } => {
+            cost_x.as_ref().map_or_else(|| uses_x(cost), uses_x)
+                || cost_times.as_ref().is_some_and(uses_x)
+        }
         ChooseMode { modes, .. } => modes.iter().any(|m| uses_x(&m.targets)),
         // CR 603.12. The reflexive ability uses the X of the object that creates it.
         ReflexiveTrigger {

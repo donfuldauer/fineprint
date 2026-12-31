@@ -198,7 +198,7 @@ impl World {
                 .may_unlock(id, p, half)
                 .then(|| self.special_cost(id, kind))
                 .flatten()
-                .map(|m| Route::mana(kind, self.reduced_unlock(p, m)))
+                .map(|m| Route::mana(kind, self.reduced_special(p, "UNLOCK", m)))
                 .into_iter()
                 .collect();
         }
@@ -250,6 +250,14 @@ impl World {
                 }
                 continue;
             }
+            // CR 702.170a. Effects can change what the special action costs.
+            let costs = match (kind, costs.as_slice()) {
+                ("PLOT", [CostAST::PayMana { mana }]) => {
+                    let mana = self.reduced_special(p, "PLOT", mana.clone());
+                    vec![CostAST::PayMana { mana }]
+                }
+                _ => costs,
+            };
             let counters = if kind == "SUSPEND" {
                 let Some(n) = params.get("n").and_then(|v| v.as_i64()).filter(|n| *n > 0) else {
                     continue;
@@ -291,13 +299,13 @@ impl World {
     }
 
     /// CR 709.5f. The unlock cost `mana` that `p` pays, after the reductions of such costs.
-    fn reduced_unlock(&self, p: PlayerId, mana: ManaCostDSL) -> ManaCostDSL {
+    fn reduced_special(&self, p: PlayerId, keyword: &str, mana: ManaCostDSL) -> ManaCostDSL {
         use fineprint_dsl::mana::ManaSymbol;
         let mut off = 0u32;
         let rules = &self.play.rules;
         for entry in rules.applying(fineprint_dsl::ability::RuleKind::CostReduction, p) {
             let params = &entry.modification.params;
-            if params.get("costKeyword").is_none_or(|k| k != "UNLOCK") {
+            if params.get("costKeyword").is_none_or(|k| k != keyword) {
                 continue;
             }
             let ctx = Self::rule_context(entry);
@@ -340,7 +348,7 @@ impl World {
         if crate::layouts::actions::parse_unlock_kind(kind).is_some() {
             purpose.tags.insert("special:unlock".into());
         }
-        self.spending_permissions(p, &mut purpose);
+        self.spending_permissions(p, &mut purpose, None);
         purpose
     }
 

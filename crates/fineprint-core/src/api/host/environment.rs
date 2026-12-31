@@ -232,6 +232,7 @@ impl InterpEnv for World {
                     )
                 ) && self.game.turn().active_player() == Some(player),
             )),
+            _ if key.starts_with("controller.attackedWith.") => self.attack_fact(player, key),
             "turn.attackers"
             | "controller.declaredAttackers"
             | "controller.attackedOpponents"

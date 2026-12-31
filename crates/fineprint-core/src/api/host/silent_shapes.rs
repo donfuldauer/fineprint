@@ -54,7 +54,8 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
         "ADD_KEYWORD" => granted_keyword(map),
         "CHOOSE_MODE" => mode_targets(map),
         "PLAY_PERMISSION_GRANT" => super::play::grant_mode_fault(map.get("alsoAs")?.as_str()?),
-        "NATIVE_EFFECT" => super::become_copy::copy_call_fault(map),
+        "NATIVE_EFFECT" => super::become_copy::copy_call_fault(map)
+            .or_else(|| super::cost_laws::copy_price_fault(map)),
         "CREATE_DELAYED_TRIGGER" => {
             let mode = map.get("trigger")?.get("mode")?;
             (mode == "STATE")
@@ -73,6 +74,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                     .or_else(|| super::cast_grants::next_cast_fault(rule, true))
                     .or_else(|| super::play::use_limit_fault(rule, true))
                     .or_else(|| super::payments::keyword_price_fault(rule))
+                    .or_else(|| super::cost_laws::cost_law_fault(rule))
                     .or_else(|| ban_fault(rule))
                     .or_else(|| cause_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
@@ -130,6 +132,11 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
         return (!sound)
             .then(|| format!("PROHIBITION {action}: it needs objects, and nothing else"));
     }
+    if action == "COPY" {
+        let itself = param("objects") == Some(&serde_json::json!({"ref":"SELF"}));
+        let sound = itself && rule.cost.is_none() && rule.params.len() == 2;
+        return (!sound).then(|| "PROHIBITION COPY: its objects are SELF, and nothing else".into());
+    }
     if param("activationKeyword").is_some_and(|k| action != "ACTIVATE" || !k.is_string()) {
         return Some("PROHIBITION: activationKeyword is a word, and only for ACTIVATE".into());
     }
@@ -169,6 +176,9 @@ fn cause_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String
     if rule.kind != RuleKind::Prohibition && causes.is_object() {
         // in a rule about triggers the causes are the objects of the event, not who acts
         return None;
+    }
+    if let Some(fault) = super::cost_laws::cost_ban_fault(rule) {
+        return fault;
     }
     let action = rule.params.get("action").and_then(Value::as_str);
     let sound = rule.kind == RuleKind::Prohibition
@@ -249,6 +259,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::play::use_limit_fault(rule, false))
                         .or_else(|| super::play::look_permission_fault(rule))
                         .or_else(|| super::payments::keyword_price_fault(rule))
+                        .or_else(|| super::cost_laws::cost_law_fault(rule))
                         .or_else(|| targeting_fault(rule))
                         .or_else(|| super::payments::land_output::output_law_fault(rule))
                         .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))

@@ -1975,7 +1975,7 @@ pub(crate) fn granted_keyword(
         .transpose()
         .map_err(|_| format!("the params of keyword {name:?} are not an object"))?;
     serde_json::to_value(&k).map_err(|e| e.to_string())?;
-    crate::keywords::check_instance(&k)?;
+    crate::keywords::check_granted(&k)?;
     Ok(k)
 }
 
@@ -2034,7 +2034,7 @@ fn granted_ability(
     let ability = serde_json::from_value(live)
         .map_err(|e| unreadable_effect(ability).unwrap_or_else(|| e.to_string()))?;
     if let AbilityAST::Keyword(k) = &ability {
-        crate::keywords::check_instance(k)?;
+        crate::keywords::check_granted(k)?;
     }
     Ok(ability)
 }
@@ -3389,12 +3389,12 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification, sel: &ObjectSelector
         }
         Some(
             "SCAVENGE" | "UNEARTH" | "FLASHBACK" | "DISTURB" | "ESCAPE" | "HARMONIZE" | "MAYHEM"
-            | "ENCORE" | "RETRACE" | "JUMP_START" | "DREDGE",
+            | "ENCORE" | "RETRACE" | "JUMP_START" | "DREDGE" | "EMBALM" | "ETERNALIZE",
         ) => Zone::Graveyard,
         // CR 113.6, 120.3, 702.88a. Spells deal damage with these and are exiled with that one.
         Some("LIFELINK" | "DEATHTOUCH" | "REBOUND") if stated == Some(Zone::Stack) => Zone::Stack,
         // CR 601.3. A card can be cast for these costs from wherever its player may cast it.
-        Some("PROWL" | "FREERUNNING" | "SPECTACLE" | "SURGE")
+        Some("PROWL" | "FREERUNNING" | "SPECTACLE" | "SURGE" | "BLITZ")
             if stated.is_some_and(|zone| {
                 matches!(
                     zone,
@@ -3404,11 +3404,10 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification, sel: &ObjectSelector
         {
             stated.unwrap_or(Zone::Hand)
         }
-        Some("CYCLING" | "MORPH" | "SUSPEND" | "MIRACLE") => Zone::Hand,
+        Some("CYCLING" | "MORPH" | "SUSPEND" | "MIRACLE" | "MADNESS") => Zone::Hand,
         Some(keyword)
-            if keyword != "MADNESS"
-                && crate::keywords::cost_kind(keyword)
-                    == Some(crate::keywords::CostKind::Alternative) =>
+            if crate::keywords::cost_kind(keyword)
+                == Some(crate::keywords::CostKind::Alternative) =>
         {
             Zone::Hand
         }

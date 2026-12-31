@@ -91,6 +91,12 @@ pub trait CopyState: Transactional {
     /// The object on the stack with this id; `None` if it is not on the stack.
     fn stack_object(&self, id: ObjectId) -> Option<StackObjectView>;
 
+    /// CR 101.2. Whether no effect says that the object on the stack can't be copied.
+    fn can_be_copied(&self, id: ObjectId) -> bool {
+        let _ = id;
+        true
+    }
+
     /// One entry per instance of the word "target" of `original`'s CHOSEN modes (CR 115.8: the
     /// modes never change): bounds, and `candidates` = the targets that are LEGAL for a spell or
     /// ability controlled by `controller` (predicate + prohibitions), ascending. Pure (R3).
@@ -157,6 +163,8 @@ pub struct CopyRequest {
 pub enum CopyRefusal {
     /// The original is not on the stack.
     OriginalNotOnStack,
+    /// The original can't be copied (CR 101.2).
+    Prohibited,
     /// The specified new target is not legal for every instance of the word "target"
     /// (CR 707.10e).
     SpecifiedTargetNotLegal,
@@ -256,6 +264,11 @@ pub fn copy_spell_or_ability<S: CopyState>(
             reason: CopyRefusal::OriginalNotOnStack,
         });
     };
+    if !state.can_be_copied(req.original) {
+        return Ok(CopyOutcome::NotCreated {
+            reason: CopyRefusal::Prohibited,
+        });
+    }
     let proposal = match req.new_targets {
         // CR 707.10, 707.2: every decision is copied, the targets included.
         NewTargets::Keep => original.proposal.clone(),
@@ -304,6 +317,9 @@ pub fn copy_for_each<S: CopyState>(
     let Some(original) = state.stack_object(req.original) else {
         return Ok(CopyForEachOutcome::default());
     };
+    if !state.can_be_copied(req.original) {
+        return Ok(CopyForEachOutcome::default());
+    }
     // CR 707.10d: only the players and objects it could target, each once, ascending (R3).
     let specs = state.target_slots(req.original, req.copier);
     let mut remaining: Vec<ChoiceTarget> = req

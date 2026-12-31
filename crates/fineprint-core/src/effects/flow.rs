@@ -382,6 +382,7 @@ fn dispatch<H: FlowHost>(
             first_payer: None,
             mana_cost_of,
             cost_x,
+            cost_times,
             mandatory,
             payer,
             cost,
@@ -414,11 +415,22 @@ fn dispatch<H: FlowHost>(
                     Some([fineprint_dsl::ability::CostAST::PayMana { mana }])
                 }
             };
+            let repeated = match cost_times {
+                None => None,
+                Some(times) => {
+                    let times = u64::try_from(value_of(host, ctx, times)?).unwrap_or(0);
+                    let Some(whole) = crate::casting::repeated_cost(cost, times) else {
+                        return run_body(host, choices, &local, body);
+                    };
+                    Some(whole)
+                }
+            };
+            let written = repeated.as_deref().unwrap_or(cost.as_slice());
             let paid = match first_player(host, ctx, payer)? {
                 Some(p) => host.pay_resolution_cost(
                     choices,
                     p,
-                    printed.as_ref().map_or(cost.as_slice(), |c| c.as_slice()),
+                    printed.as_ref().map_or(written, |c| c.as_slice()),
                     *mandatory == Some(true),
                     &mut success,
                 )?,

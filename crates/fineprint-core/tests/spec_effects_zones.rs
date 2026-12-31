@@ -1944,6 +1944,7 @@ fn z11_play_permission_grant_one_call_per_pair() {
     let instr = Instruction::PlayPermissionGrant {
         until_next_grant: None,
         enters_tapped: None,
+        only_if: None,
         limit: None,
         exile_on_graveyard: None,
         objects: sel("o"),

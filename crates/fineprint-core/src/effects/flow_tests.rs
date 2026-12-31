@@ -694,6 +694,7 @@ fn unless(payer: PlayerSelectorAST) -> Instruction {
         mandatory: None,
         first_payer: None,
         cost_x: None,
+        cost_times: None,
         unpaid_bind: None,
         mana_cost_of: None,
         if_paid: None,
@@ -1399,6 +1400,7 @@ fn req_dsl_010_first_payer_stops_and_replays() {
     let ins = Instruction::Unless {
         first_payer: Some("$first".into()),
         cost_x: None,
+        cost_times: None,
         unpaid_bind: None,
         mana_cost_of: None,
         mandatory: None,
@@ -1430,6 +1432,7 @@ fn req_dsl_010_unpaid_group_stays_simultaneous_and_replays() {
     let ins = Instruction::Unless {
         first_payer: None,
         cost_x: None,
+        cost_times: None,
         unpaid_bind: Some("$unpaid".into()),
         mana_cost_of: None,
         mandatory: None,

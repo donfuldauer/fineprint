@@ -1509,6 +1509,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             mandatory: None,
             first_payer: None,
             cost_x: None,
+            cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
             if_paid: None,
@@ -1520,6 +1521,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             mandatory: None,
             first_payer: None,
             cost_x: None,
+            cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
             if_paid: None,
@@ -1636,6 +1638,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
         Instruction::PlayPermissionGrant {
             until_next_grant: None,
             enters_tapped: None,
+            only_if: None,
             limit: None,
             exile_on_graveyard: None,
             objects: self_sel(),

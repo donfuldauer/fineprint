@@ -1,0 +1,405 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Parameters of rules about costs, mana and cast permissions (REQ-DSL-013, REQ-CAST-001):
+//! `perTarget` and `times` of a cost change, `castFrom` with several origins, bans on what pays a
+//! cost, `sources` of a spending permission, mana that changes instead of being lost, and
+//! `spendAs` and `entryCounters` of a CAST_PERMISSION.
+
+use super::*;
+use crate::actions::ActionHost;
+use crate::casting::{CastKind, CastRequest};
+use crate::layers::{RuleEntry, RuleSet};
+use crate::mana::ManaType;
+use fineprint_dsl::ability::{CostAST, RuleKind, RuleModification};
+use fineprint_dsl::effect::SpendAs;
+use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST};
+use serde_json::Value;
+
+/// The value of `causes` for a ban on what pays for spells and activated abilities.
+const COSTS: &str = "COSTS";
+/// The parameter of a CAST_PERMISSION with the counters that a permanent enters with.
+const ENTRY_COUNTERS: &str = "entryCounters";
+
+fn spend_as(value: &Value) -> Option<SpendAs> {
+    match value.as_str()? {
+        "ANY_COLOR" => Some(SpendAs::AnyColor),
+        "ANY_TYPE" => Some(SpendAs::AnyType),
+        _ => None,
+    }
+}
+
+/// The mana type that a symbol like `{C}` names.
+fn mana_type(value: &Value) -> Option<ManaType> {
+    Some(match value.as_str()? {
+        "{W}" => ManaType::White,
+        "{U}" => ManaType::Blue,
+        "{B}" => ManaType::Black,
+        "{R}" => ManaType::Red,
+        "{G}" => ManaType::Green,
+        "{C}" => ManaType::Colorless,
+        _ => return None,
+    })
+}
+
+/// The kinds and numbers of counters of an `entryCounters` value.
+fn entry_counters(value: &Value) -> Option<Vec<(String, u32)>> {
+    let map = value.as_object().filter(|m| !m.is_empty())?;
+    map.iter()
+        .map(|(kind, n)| {
+            let n = match n {
+                Value::Object(value) if value.len() == 1 => value.get("LITERAL")?,
+                n => n,
+            };
+            let n = u32::try_from(n.as_u64()?).ok().filter(|n| *n > 0)?;
+            (!kind.is_empty()).then(|| (kind.clone(), n))
+        })
+        .collect()
+}
+
+fn is_value(raw: &Value) -> bool {
+    serde_json::from_value::<ValueExpressionAST>(raw.clone()).is_ok()
+}
+
+fn is_filter(raw: &Value) -> bool {
+    matches!(
+        serde_json::from_value(raw.clone()),
+        Ok(ObjectSelectorAST::Filter(_))
+    )
+}
+
+/// The origins that the `castFrom` of a cost change names.
+fn origins(raw: &Value) -> Vec<&str> {
+    match raw {
+        Value::Array(list) => list.iter().filter_map(Value::as_str).collect(),
+        one => one.as_str().into_iter().collect(),
+    }
+}
+
+/// REQ-ING-008. Why play would never read one of the parameters of this module.
+pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
+    let param = |key: &str| rule.params.get(key);
+    let why = |text: &str| Some(text.to_owned());
+    let price = matches!(rule.kind, RuleKind::CostReduction | RuleKind::CostIncrease);
+    let mana = matches!(rule.cost.as_deref(), Some([CostAST::PayMana { .. }]));
+    if let Some(each) = param("perTarget") {
+        let amount = mana != (rule.cost.is_none() && param("genericAmount").is_some());
+        let clash = [
+            "ifTargetMatches",
+            "perTargetBeyondFirst",
+            "activationOnly",
+            "costKeyword",
+            "times",
+        ];
+        if !price || each != true || !amount || clash.iter().any(|k| param(k).is_some()) {
+            return why(
+                "perTarget is true, in a COST_REDUCTION or COST_INCREASE of mana for spells",
+            );
+        }
+    }
+    if let Some(times) = param("times")
+        && price
+        && (!mana
+            || !is_value(times)
+            || param("genericAmount").is_some()
+            || param("perTargetBeyondFirst").is_some())
+    {
+        return why("times of a cost change is a value, beside a cost of one PAY_MANA");
+    }
+    if let Some(from) = param("castFrom")
+        && price
+    {
+        let named = origins(from);
+        let known = named
+            .iter()
+            .all(|o| matches!(*o, "YOUR_GRAVEYARD" | "EXILE" | "OUTSIDE_YOUR_HAND"));
+        let whole = from.as_array().is_none_or(|l| l.len() == named.len());
+        if named.is_empty() || !known || !whole {
+            return why("castFrom names YOUR_GRAVEYARD, EXILE or OUTSIDE_YOUR_HAND, or a list");
+        }
+    }
+    if rule.kind == RuleKind::ManaRule {
+        let action = param("action").and_then(Value::as_str);
+        if action == Some("LOST_BECOMES") && param("mana").and_then(mana_type).is_none() {
+            return why("MANA_RULE LOST_BECOMES needs `mana` with one symbol like {C}");
+        }
+        if action == Some("SPEND_AS") && param("sources").is_some_and(|s| !is_filter(s)) {
+            return why("MANA_RULE SPEND_AS: `sources` is a filter of objects");
+        }
+    }
+    let permission = rule.kind == RuleKind::CastPermission;
+    if let Some(value) = param("spendAs")
+        && permission
+        && (spend_as(value).is_none() || param("onlyMode").is_some())
+    {
+        return why("CAST_PERMISSION: spendAs is ANY_COLOR or ANY_TYPE, without onlyMode");
+    }
+    if let Some(value) = param(ENTRY_COUNTERS)
+        && (!permission || entry_counters(value).is_none())
+    {
+        return why("entryCounters: numbers of counters by kind, in a CAST_PERMISSION");
+    }
+    None
+}
+
+/// Whether `rule` states a ban on what pays a cost, if its `causes` say COSTS.
+pub(super) fn cost_ban_fault(rule: &RuleModification) -> Option<Option<String>> {
+    if rule.kind != RuleKind::Prohibition || rule.params.get("causes")? != COSTS {
+        return None;
+    }
+    let action = rule.params.get("action").and_then(Value::as_str);
+    let sound = rule.cost.is_none()
+        && matches!(action, Some("SACRIFICE" | "PAY_LIFE"))
+        && rule.params.iter().all(|(key, value)| match key.as_str() {
+            "action" | "causes" | "players" => true,
+            "objects" => action == Some("SACRIFICE") && is_filter(value),
+            _ => false,
+        });
+    Some((!sound).then(|| {
+        "PROHIBITION causes COSTS: it bans PAY_LIFE, or SACRIFICE with a filter of objects".into()
+    }))
+}
+
+/// REQ-ING-008. Why the `altCost` of a copied card that is cast can't be read.
+pub(super) fn copy_price_fault(call: &serde_json::Map<String, Value>) -> Option<String> {
+    if call.get("id")? != "native.copy.cast_copy_of_card" {
+        return None;
+    }
+    let params = call.get("params")?;
+    let cost: Result<Vec<CostAST>, _> = serde_json::from_value(params.get("altCost")?.clone());
+    let sound =
+        cost.is_ok_and(|c| !c.is_empty()) && params.get("withoutPaying").is_none_or(|v| v == false);
+    (!sound).then(|| {
+        "native.copy.cast_copy_of_card: altCost is a list of costs, without withoutPaying".into()
+    })
+}
+
+/// CR 106.4, 101.2. The type that unspent mana of `player` becomes instead of being lost.
+pub(super) fn lost_becomes(rules: &RuleSet, player: PlayerId) -> Option<ManaType> {
+    rules
+        .applying(RuleKind::ManaRule, player)
+        .filter(|e| e.action() == Some("LOST_BECOMES"))
+        .find_map(|e| mana_type(e.modification.params.get("mana")?))
+}
+
+/// CR 601.2a. Whether a spell of `caster` from the zone `from` fits `castFrom`.
+pub(super) fn cast_from(raw: &Value, from: Option<ZoneId>, caster: PlayerId) -> bool {
+    from.is_some_and(|zone| {
+        origins(raw).into_iter().any(|origin| match origin {
+            "YOUR_GRAVEYARD" => zone == ZoneId::Graveyard(caster),
+            "EXILE" => zone == ZoneId::Exile,
+            "OUTSIDE_YOUR_HAND" => zone != ZoneId::Hand(caster),
+            _ => false,
+        })
+    })
+}
+
+impl World {
+    /// CR 101.2, 707.10. Whether the spell `id` says that it can't be copied.
+    pub(super) fn copy_banned(&self, id: ObjectId) -> bool {
+        use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+        let own = |a: &AbilityAST| {
+            matches!(a, AbilityAST::Static(a) if a.effects.iter().any(|e| {
+                matches!(e, StaticEffect::Rule(r) if r.kind == RuleKind::Prohibition
+                    && r.params.get("action").is_some_and(|v| v == "COPY"))
+            }))
+        };
+        self.zones
+            .object(id)
+            .is_some_and(|o| o.zone == ZoneId::Stack)
+            && self.face(id).is_some_and(|f| f.abilities.iter().any(own))
+    }
+
+    /// CR 107.3a. The least X that the mana ability `name` of `id` can remove counters for.
+    pub(super) fn least_mana_x(&self, player: PlayerId, id: ObjectId, name: &str) -> u64 {
+        let req = CastRequest {
+            caster: player,
+            object: id,
+            kind: CastKind::Ability {
+                ability_id: name.to_owned(),
+            },
+        };
+        self.x_law(&req).min
+    }
+
+    /// Whether `id` has the counters for the least X of its mana ability `name`.
+    pub(super) fn has_least_mana_x(&self, player: PlayerId, id: ObjectId, name: &str) -> bool {
+        let Some(a) = self.activation(id, name) else {
+            return true;
+        };
+        a.cost.iter().all(|cost| match cost {
+            CostAST::RemoveCounters {
+                kind,
+                amount: ValueExpressionAST::X,
+                ..
+            } => {
+                let held = u64::try_from(self.events.markers().counter(id, kind)).unwrap_or(0);
+                self.least_mana_x(player, id, name) <= held
+            }
+            _ => true,
+        })
+    }
+
+    /// CR 101.2, 118.3. Whether `player` can't do `action`, to `object` if there is one, to pay for
+    /// a spell or an activated ability. Costs of a resolution and of special actions are others.
+    pub(super) fn cost_banned(
+        &self,
+        player: PlayerId,
+        action: &str,
+        object: Option<ObjectId>,
+    ) -> bool {
+        if self.play.paying_on_resolution || self.play.hooks.special_object.is_some() {
+            return false;
+        }
+        let bans = self.play.rules.applying(RuleKind::Prohibition, player);
+        bans.filter(|e| {
+            e.action() == Some(action)
+                && e.modification
+                    .params
+                    .get("causes")
+                    .is_some_and(|c| c == COSTS)
+        })
+        .any(|e| {
+            !e.modification.params.contains_key("objects")
+                || object.is_some_and(|id| self.combat_selects(e, "objects", id))
+        })
+    }
+
+    /// CR 609.4b. Whether the SPEND_AS rule `entry` is about the abilities of `source`.
+    pub(super) fn spends_for(&self, entry: &RuleEntry, source: Option<ObjectId>) -> bool {
+        use crate::interp::InterpEnv;
+        let Some(raw) = entry.modification.params.get("sources") else {
+            return true;
+        };
+        let Some(view) = source.and_then(|id| self.object(id).or_else(|| self.lki(id))) else {
+            return false;
+        };
+        let mut about = entry.clone();
+        about
+            .modification
+            .params
+            .insert("objects".into(), raw.clone());
+        self.covers(&about, &view)
+    }
+
+    /// The zone of `req`'s card, as a permission names it.
+    fn permission_zone(&self, req: &CastRequest) -> Option<&'static str> {
+        Some(match self.zones.object(req.object)?.zone {
+            ZoneId::Hand(_) => "HAND",
+            ZoneId::Graveyard(_) => "GRAVEYARD",
+            ZoneId::Library(_) => "LIBRARY",
+            ZoneId::Exile => "EXILE",
+            _ => return None,
+        })
+    }
+
+    /// The static permissions with the parameter `key` that allow the cast `req`.
+    fn permissions_with<'a>(
+        &'a self,
+        req: &'a CastRequest,
+        key: &'a str,
+    ) -> impl Iterator<Item = &'a RuleEntry> + 'a {
+        let zone = self.permission_zone(req);
+        let rules = self
+            .play
+            .rules
+            .applying(RuleKind::CastPermission, req.caster);
+        rules.filter(move |e| {
+            let params = &e.modification.params;
+            let CastKind::Spell {
+                face_index,
+                cast_mode,
+            } = &req.kind
+            else {
+                return false;
+            };
+            params.contains_key(key)
+                && zone.is_some_and(|z| params.get("zone").is_some_and(|v| v == z))
+                && self.permission_covers(e, req.caster, req.object, *face_index, Some(cast_mode))
+        })
+    }
+
+    /// CR 609.4b. How mana can be spent on a spell that a static permission allows.
+    pub(super) fn permission_spending(&self, req: &CastRequest) -> Option<SpendAs> {
+        let kinds: Vec<_> = self
+            .permissions_with(req, "spendAs")
+            .filter_map(|e| spend_as(e.modification.params.get("spendAs")?))
+            .collect();
+        let any = kinds.contains(&SpendAs::AnyType);
+        any.then_some(SpendAs::AnyType)
+            .or_else(|| kinds.first().copied())
+    }
+
+    /// CR 614.1c, 601.3. The counters that the permanent of `req` enters with, by the permission it
+    /// is cast with: the limited one `used`, else one without which it couldn't be cast.
+    pub(super) fn permission_counters(
+        &self,
+        req: &CastRequest,
+        used: Option<&(ObjectId, String)>,
+    ) -> Vec<(String, u32)> {
+        let read = |e: &RuleEntry| entry_counters(e.modification.params.get(ENTRY_COUNTERS)?);
+        let limited = |e: &RuleEntry| e.modification.params.contains_key("usageKey");
+        if let Some((source, key)) = used {
+            let rules = self.play.rules.entries(RuleKind::CastPermission).iter();
+            return rules
+                .filter(|e| {
+                    let named = e.modification.params.get("usageKey");
+                    e.source == Some(*source) && named.is_some_and(|k| k == key)
+                })
+                .find_map(read)
+                .unwrap_or_default();
+        }
+        let found = self
+            .permissions_with(req, ENTRY_COUNTERS)
+            .filter(|e| !limited(e))
+            .find_map(read);
+        let Some(found) = found else {
+            return vec![];
+        };
+        let mut other = self.clone();
+        other.play.rules.retain(RuleKind::CastPermission, |e| {
+            !e.modification.params.contains_key(ENTRY_COUNTERS)
+        });
+        if other.play_allowed(req.caster, req.object, Some(req)) {
+            return vec![];
+        }
+        found
+    }
+
+    /// CR 614.1c, 614.12. The permanent that `spell` becomes enters with `counters`.
+    pub(super) fn enter_with(
+        &mut self,
+        spell: ObjectId,
+        controller: PlayerId,
+        counters: Vec<(String, u32)>,
+    ) -> Result<(), Interrupt> {
+        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
+        for (index, (kind, n)) in counters.into_iter().enumerate() {
+            let grant = serde_json::from_value(serde_json::json!({
+                "kind":"REPLACEMENT","abilityId":format!("permission.counter.{index}"),
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT",
+                    "set":{"counterKind":kind,"counterCount":n}}]}))
+            .map_err(|e| failure(e.to_string()))?;
+            let timestamp = self
+                .game
+                .stamp_resolved_effect()
+                .map_err(|e| failure(e.to_string()))?;
+            let effect = ContinuousEffect {
+                source: Some(spell),
+                controller,
+                timestamp,
+                origin: EffectOrigin::Resolved,
+                layer: fineprint_dsl::ability::Layer::L6,
+                is_cda: false,
+                affected: Affected::Objects([spell].into()),
+                modification: LayerModification::AddAbility(grant),
+            };
+            self.game
+                .register_effect(effect, None)
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        Ok(())
+    }
+}
