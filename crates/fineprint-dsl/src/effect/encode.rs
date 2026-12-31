@@ -49,6 +49,7 @@ fn movement(step: &Instruction) -> Option<&Instruction> {
                                 | "DUPLICATE"
                                 | "DRAFT"
                                 | "SEEK"
+                                | "UNSPECIALIZE"
                         )
                     }) =>
         {

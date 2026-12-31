@@ -585,6 +585,15 @@ def key(line):
     return "/".join(str(line[k]) for k in KEY)
 
 
+def in_a_format(card):
+    return any(v != "not_legal" for v in card.get("legalities", {}).values())
+
+
+def related(card):
+    """The names of the cards that the card data links with this one, tokens left out."""
+    return [p["name"] for p in card.get("all_parts") or () if p.get("component") == "combo_piece"]
+
+
 def scan(work, args):
     cache = Path(args.cache).resolve()
     with ThreadPoolExecutor(2) as pool:
@@ -593,9 +602,13 @@ def scan(work, args):
         raw = raw.result()
     by_id = {r.get("oracle_id"): r for r in raw}
 
+    # A legend that specializes is playable only with all of its versions, which are legal nowhere.
+    versions = {name for r in raw if in_a_format(r) and "Specialize" in r.get("keywords", ())
+                for name in related(r)}
+
     def wanted(card):
         r = by_id.get(card["id"], {})
-        played = any(v != "not_legal" for v in r.get("legalities", {}).values())
+        played = in_a_format(r) or r.get("digital") and r.get("name") in versions
         deck = any(t in KINDS for f in card["faces"] for t in f["types"][1])
         return deck and card["layout"] not in NOT_CARDS and (played or args.all)
     unread, catalog, seen = [], [], set()
@@ -616,8 +629,15 @@ def scan(work, args):
             unread.append({**card, "unread": gone})
     unread.sort(key=lambda c: (by_id.get(c["id"], {}).get("edhrec_rank") or 10**9, c["id"]))
     ids = {c["id"] for c in unread}
-    small = [json.dumps(r) for r in raw
-             if r.get("oracle_id") in ids or "token" in r.get("layout", "")]
+    # The engine checks a card only together with the cards that it conjures or specializes into.
+    users = collections.defaultdict(set)
+    for r in raw:
+        if r.get("oracle_id") in ids:
+            for name in related(r):
+                users[name].add(r["oracle_id"])
+    small = [json.dumps({**r, "usedBy": sorted(users.get(r.get("name"), ()))}) for r in raw
+             if r.get("oracle_id") in ids or r.get("name") in users
+             or "token" in r.get("layout", "")]
     path = work.dir / "small/scryfall/oracle-cards.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(gzip.compress("\n".join(small).encode(), 1))

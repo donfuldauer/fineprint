@@ -108,6 +108,10 @@ pub(crate) enum Action {
         payment_order: Option<Vec<String>>,
         variants: BTreeMap<String, String>,
     },
+    /// The specialized cards among `objects` have the definition again that they had before.
+    Unspecialize {
+        objects: ObjectSelectorAST,
+    },
     Heist {
         player: PlayerSelectorAST,
     },

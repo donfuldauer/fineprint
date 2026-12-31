@@ -214,6 +214,9 @@ impl Names {
     ) -> Option<()> {
         use fineprint_dsl::ability::{EventKind, Trigger};
         let mut linked = BTreeSet::new();
+        // No paper card conjures, though the card data gives some of those cards as paper cards.
+        let digital = record.digital_only
+            || (record.keywords.iter()).any(|word| word.eq_ignore_ascii_case("conjure"));
         if printed.to_ascii_lowercase().contains("-time boon with ") && !line.ast.is_empty() {
             linked.insert("boon");
         }
@@ -253,7 +256,7 @@ impl Names {
                     EventKind::Conjured => "conjure",
                     _ => continue,
                 };
-                if !record.digital_only && event.kind != EventKind::Conjured {
+                if !digital && event.kind != EventKind::Conjured {
                     return None;
                 }
                 linked.insert(keyword);
@@ -291,7 +294,7 @@ impl Names {
                                 | "DUPLICATE_OUTSIDE"
                         )
                     );
-                    if !record.digital_only && (!conjures || params.get("thenEdit").is_some()) {
+                    if !digital && (!conjures || params.get("thenEdit").is_some()) {
                         return None;
                     }
                     found = true;
@@ -328,6 +331,7 @@ impl Names {
                         "INTENSIFY" | "INTENSITY" => "intensity",
                         "INCORPORATE" => "incorporate",
                         "CONJURE_RANDOM" => "conjure",
+                        "UNSPECIALIZE" => "unspecialize",
                         "HEIST" => "heist",
                         "SEEK" => {
                             if params["objects"]["pred"] == "HAS_NAME"
@@ -989,6 +993,49 @@ mod tests {
         other.card_def_id = "synthetic.duplicate".into();
         cards.push(other);
         assert!(!parse(&cards).fully_parsed());
+    }
+
+    /// REQ-ING-004, CR 201.5c. A version that a legend specializes into has neither the keyword nor
+    /// a word about it, and shares its short name with the others.
+    #[test]
+    fn req_ing_004_short_name_among_specialized_versions() {
+        let config = TokenizerConfig::default();
+        let parser = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+        let read = |name: &str, digital: bool, text: &str| {
+            let card = normalize_card(&json!({
+                "oracle_id":"00000000-0000-0000-0000-000000000480","digital":digital,
+                "layout":"normal","name":name,"type_line":"Legendary Creature",
+                "mana_cost":"{2}{U}","power":"2","toughness":"3","colors":["U"],"oracle_text":text,
+                "all_parts":[{"component":"combo_piece","name":"Zyxqwv, First Version"}]
+            }))
+            .unwrap();
+            parser.parse(&card).fully_parsed()
+        };
+        let text = "When Zyxqwv dies, draw a card.";
+        for name in ["Zyxqwv, Second Version", "Zyxqwv of the Second Version"] {
+            assert!(read(name, true, text), "{name}");
+        }
+        assert!(!read("Zyxqwv, Second Version", false, text));
+        assert!(!read(
+            "Zyxqwv, Second Version",
+            true,
+            "When Zyxqwv, First Version dies, draw a card.\nWhen Zyxqwv dies, draw a card."
+        ));
+    }
+
+    /// REQ-ING-006. The card data gives some cards that conjure as paper cards.
+    #[test]
+    fn req_ing_006_perpetual_changes_on_a_card_that_conjures() {
+        let config = TokenizerConfig::default();
+        let parser = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+        let text = "Conjure a card named Synthetic Seeker into your hand.\n\
+            Target creature perpetually gains lifelink.";
+        for (word, read) in [("Conjure", true), ("Perpetual", false)] {
+            let mut input = example(text, word);
+            input.digital_only = false;
+            let lines = &parser.parse(&input).abilities[0];
+            assert_eq!(!lines[1].ast.is_empty(), read, "{word}");
+        }
     }
 
     #[test]
