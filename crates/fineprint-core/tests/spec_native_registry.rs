@@ -312,6 +312,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.choice.each", 1),
             key("native.choice.reveal", 1),
             key("native.choice.store", 1),
+            key("native.combat.become_attacking", 1),
             key("native.combat.reselect_attack", 1),
             key("native.control.pass", 1),
             key("native.copy.cast_copy_of_card", 1),

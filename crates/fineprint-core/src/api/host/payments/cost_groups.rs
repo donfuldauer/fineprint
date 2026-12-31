@@ -162,6 +162,13 @@ impl World {
                     [self.zones.object(id)?.owner.get().to_string()].into()
                 } else if group == CostGroup::SharesCardType {
                     self.object(id)?.characteristics.card_types
+                } else if group == CostGroup::SharedCreatureType {
+                    let object = self.object(id)?;
+                    let types = object.characteristics.subtypes.iter();
+                    types
+                        .filter(|t| self.vocabulary.is_subtype_of("Creature", t))
+                        .cloned()
+                        .collect()
                 } else {
                     let object = self.object(id)?;
                     object.characteristics.names.iter().cloned().collect()

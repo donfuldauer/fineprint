@@ -202,6 +202,8 @@ pub enum ParamKind {
     Flag,
     /// A non-negative JSON integer.
     Count,
+    /// A `ValueExpressionAST`.
+    Value,
     /// A typed generic activation price adjustment (REQ-DSL-007).
     ActivationPrice,
     /// A `PlayerSelectorAST` (keyword actions, REQ-DSL-014).
@@ -553,6 +555,17 @@ impl<'a> KeywordArgs<'a> {
                 .map(Some)
                 .ok_or_else(|| self.bad(name, "must be a non-negative integer")),
         }
+    }
+
+    /// Parameter `name` as a [`ParamKind::Value`].
+    ///
+    /// # Errors
+    /// [`KeywordError::BadParam`] when present and not a value expression.
+    pub fn value(
+        &self,
+        name: &str,
+    ) -> Result<Option<fineprint_dsl::expr::ValueExpressionAST>, KeywordError> {
+        self.raw(name).map(|v| self.decode(name, v)).transpose()
     }
 
     /// Parameter `name` as a [`ParamKind::Cost`].

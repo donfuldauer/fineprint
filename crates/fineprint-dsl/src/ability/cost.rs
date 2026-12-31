@@ -235,6 +235,8 @@ wire_enum! {
         DifferentNames => "DIFFERENT_NAMES",
         /// All of them are in the graveyard of one player.
         SameGraveyard => "SAME_GRAVEYARD",
+        /// All of them have one creature type in common (CR 205.3m).
+        SharedCreatureType => "SHARED_CREATURE_TYPE",
         /// They share a card type.
         SharesCardType => "SHARES_CARD_TYPE",
         /// Any number of them up to `count`, also none.
@@ -266,6 +268,7 @@ impl CostGroup {
                 | CostGroup::DifferentNames
                 | CostGroup::SameGraveyard
                 | CostGroup::SharesCardType
+                | CostGroup::SharedCreatureType
                 | CostGroup::UpTo
         )
     }

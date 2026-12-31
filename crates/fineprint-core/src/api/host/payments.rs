@@ -5510,6 +5510,7 @@ impl PayState for World {
             }
             self.give_paid_keywords(p, id);
             self.record_cast_facts(p, id);
+            self.record_late_cast(p, id);
         }
     }
     fn queue_cast_triggers(&mut self, p: PlayerId, id: ObjectId) {

@@ -185,6 +185,20 @@ fn resolve_slots(
                 }
             }
         }
+        // CR 508.5.
+        ReferenceAST::DefendingPlayerOf { of } => {
+            for slot in resolve_slots(env, ctx, of)? {
+                let attacker = match slot {
+                    Slot::Item(Referent::Object(id))
+                    | Slot::Ignored(Ignored::Gone(Referent::Object(id))) => Some(id),
+                    _ => None,
+                };
+                match attacker.and_then(|id| env.defending_player(id)) {
+                    Some(p) => push_player(env, &mut out, p),
+                    None => unresolved(&mut out),
+                }
+            }
+        }
         ReferenceAST::DesignatedPlayer { kind } => {
             let holds = |p: &PlayerId| super::expr::holds_designation(env, *p, kind);
             match env.players().into_iter().find(holds) {
@@ -333,6 +347,16 @@ pub fn resolve_players(
                 }
                 _ => None,
             };
+            // CR 508.5, 506.2.
+            let attacked: BTreeSet<PlayerId> = if *group == PlayerGroup::DefendingPlayers {
+                let attackers = env.objects_in(Zone::Battlefield).into_iter();
+                attackers
+                    .filter(|&id| env.object(id).is_some_and(|o| o.attacking))
+                    .filter_map(|id| env.defending_player(id))
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
             Ok(Resolution {
                 items: players
                     .into_iter()
@@ -345,6 +369,7 @@ pub fn resolve_players(
                         PlayerGroup::YourTeam => {
                             p == ctx.controller || !env.opponents(p, ctx.controller)
                         }
+                        PlayerGroup::DefendingPlayers => attacked.contains(&p),
                         PlayerGroup::Teammates => {
                             p != ctx.controller && !env.opponents(p, ctx.controller)
                         }

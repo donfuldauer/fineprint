@@ -367,6 +367,8 @@ pub enum PreviousTest {
     Shares(PreviousShare),
     /// `{"attachedTo":true}`: the chosen object is attached to the earlier target.
     AttachedTo,
+    /// `{"blockedByIt":true}`: the earlier target blocked the chosen object this turn (CR 509.1g).
+    BlockedByIt,
     /// `{"sameController":true}`, only with `different`: alone it is `SAME_CONTROLLER`.
     SameController,
 }
@@ -384,6 +386,8 @@ crate::expr::json::wire_enum! {
         Name => "NAME",
         /// The opposite of `CREATURE_TYPE`: no creature type is in both.
         NoCreatureType => "NO_CREATURE_TYPE",
+        /// One of the card types artifact and creature.
+        ArtifactOrCreature => "ARTIFACT_OR_CREATURE",
     }
 }
 
@@ -423,13 +427,15 @@ impl FromJson for PreviousTarget {
             tests.push(PreviousTest::Shares(PreviousShare::from_json(what)?));
         }
         let attached = opt_bool(&mut o, "attachedTo")?;
+        let blocked = opt_bool(&mut o, "blockedByIt")?;
         let controller = opt_bool(&mut o, "sameController")?;
         let different = opt_bool(&mut o, "different")?;
         o.finish()?;
-        if [attached, controller, different].contains(&Some(false)) {
+        if [attached, blocked, controller, different].contains(&Some(false)) {
             return Err("a member of `previous` is true or absent".into());
         }
         tests.extend(attached.map(|_| PreviousTest::AttachedTo));
+        tests.extend(blocked.map(|_| PreviousTest::BlockedByIt));
         tests.extend(controller.map(|_| PreviousTest::SameController));
         let [test] = tests[..] else {
             return Err("`previous` needs exactly one test".into());
@@ -438,8 +444,8 @@ impl FromJson for PreviousTarget {
         if test == PreviousTest::SameController && !different {
             return Err("`sameController` alone is SAME_CONTROLLER".into());
         }
-        if test == PreviousTest::AttachedTo && different {
-            return Err("what is attached always differs".into());
+        if matches!(test, PreviousTest::AttachedTo | PreviousTest::BlockedByIt) && different {
+            return Err("what is attached or blocked always differs".into());
         }
         Ok(Self::Related { test, different })
     }
@@ -463,6 +469,7 @@ impl Serialize for PreviousTarget {
             }
             PreviousTest::Shares(what) => m.serialize_entry("shares", what)?,
             PreviousTest::AttachedTo => m.serialize_entry("attachedTo", &true)?,
+            PreviousTest::BlockedByIt => m.serialize_entry("blockedByIt", &true)?,
             PreviousTest::SameController => m.serialize_entry("sameController", &true)?,
         }
         if *different {

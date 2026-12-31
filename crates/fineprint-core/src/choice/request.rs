@@ -338,6 +338,7 @@ fn encode_test(test: fineprint_dsl::ability::PreviousTest, out: &mut Vec<u8>) {
         }
         T::AttachedTo => [2, 0, 0],
         T::SameController => [3, 0, 0],
+        T::BlockedByIt => [4, 0, 0],
     };
     for part in parts {
         part.encode_canonical(out);

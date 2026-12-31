@@ -144,6 +144,34 @@ impl World {
         }
     }
 
+    /// CR 508.1. The players whose turn it is are about to declare attackers in a new combat.
+    fn forget_last_combat(&mut self) {
+        if !self.asks_for(&["lastCombat"]) {
+            return;
+        }
+        if let Some(active) = self.game.turn().active_player() {
+            let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+            let last = &mut self.play.chronicle.last_combat;
+            last.extend(team.into_iter().map(|p| (p, crate::interp::Attacks::new())));
+        }
+    }
+
+    /// CR 601.2i. `p` cast the spell `id`.
+    pub(super) fn record_late_cast(&mut self, p: PlayerId, id: ObjectId) {
+        if self.asks_for(&["SPELLS_CAST_SINCE_YOUR_LAST_TURN"]) {
+            let turn = self.game.turn().turn_number();
+            self.play.chronicle.casts.insert((turn, p, id));
+        }
+    }
+
+    /// CR 702.143. The card, now the object `id` in exile, was foretold.
+    pub(super) fn record_foretold(&mut self, id: ObjectId) {
+        if self.asks_for(&["source.turnsSinceForetold"]) {
+            let turn = self.game.turn().turn_number();
+            self.play.chronicle.foretold.insert(id, turn);
+        }
+    }
+
     /// CR 508.1. Who attacks whom by `declaration`, and who attacks with a leader.
     pub(super) fn record_attacks_now(&mut self, declaration: &crate::combat::Declaration) {
         use crate::permanent::AttackTarget;
@@ -156,8 +184,20 @@ impl World {
                 self.play.error = Some(e);
             }
         }
+        if self.asks_for(&["lastCombat"]) {
+            for (&id, &target) in declaration {
+                let to = match target {
+                    AttackTarget::Player(p) => Some(p),
+                    AttackTarget::Permanent(_) => None,
+                };
+                if let Some(by) = self.live_controller(id) {
+                    let last = &mut self.play.chronicle.last_combat;
+                    last.entry(by).or_default().insert((id, to));
+                }
+            }
+        }
         let (defenders, led) = (
-            self.asks_for(&["ATTACKED_THIS_TURN"]),
+            self.asks_for(&["ATTACKED_THIS_TURN", "ATTACKED_BY"]),
             self.asks_for(&["controller.attackedWithLeader"]),
         );
         if self.asks_for(&["attackedBattleThisTurn"]) {
@@ -412,7 +452,7 @@ impl World {
             self.play.loyalty.insert(id);
         }
         if let Some(by) = self.live_controller(id)
-            && self.asks_for(&["ATTACKED_THIS_TURN"])
+            && self.asks_for(&["ATTACKED_THIS_TURN", "ATTACKED_BY"])
         {
             for p in self.zones.players() {
                 self.play.chronicle.attacks_now.insert((id, by, (p, false)));
@@ -489,6 +529,9 @@ impl World {
     pub(super) fn count_step(&mut self, step: crate::events::Step) {
         use crate::events::Step;
         let end = step == Step::End;
+        if step == Step::DeclareAttackers {
+            self.forget_last_combat();
+        }
         if step == Step::Upkeep
             && let Some(active) = self.game.turn().active_player()
         {

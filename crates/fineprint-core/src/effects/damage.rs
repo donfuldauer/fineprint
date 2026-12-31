@@ -105,7 +105,13 @@ fn dispatch<H: EffectHost>(
             to,
             duration,
             amount,
-        } => redirect_damage(host, ctx, from, to, duration, amount.as_ref()),
+            live_group,
+        } => {
+            if *live_group {
+                return redirect_group(host, ctx, from, to, duration, amount.is_some());
+            }
+            redirect_damage(host, ctx, from, to, duration, amount.as_ref())
+        }
         Instruction::ExchangeLife { first, second } => {
             exchange_life(host, choices, ctx, first, second)
         }
@@ -820,6 +826,66 @@ fn redirect_damage<H: EffectHost>(
     host.registry_mut()
         .add(effect)
         .map_err(|e| broken(format!("registering damage redirection: {e}")))?;
+    host.expire_effect(id, duration).map_err(host_err)
+}
+
+/// CR 611.2c, 614.9. All damage to the permanents that a filter selects at the time of the damage
+/// is dealt to `to` instead.
+fn redirect_group<H: EffectHost>(
+    host: &mut H,
+    ctx: &EvalContext,
+    from: &EventSubject,
+    to: &EventSubject,
+    duration: &DurationAST,
+    pool: bool,
+) -> Result<(), Interrupt> {
+    use crate::replacement::{LivePrevention, Modification};
+    use fineprint_dsl::expr::Zone;
+    let recipient = match from {
+        EventSubject::Object(ObjectSelectorAST::Filter(filter))
+            if filter.count.is_none()
+                && filter.ordering.is_none()
+                && filter
+                    .zones
+                    .as_deref()
+                    .is_none_or(|zones| zones == [Zone::Battlefield]) =>
+        {
+            filter.predicate.clone()
+        }
+        _ => None,
+    };
+    if recipient.is_none() || pool || !host.supports_live_prevention() {
+        return Err(broken(
+            "liveGroup needs a filter of permanents and no amount",
+        ));
+    }
+    let to = damage_recipients(host, ctx, to)?;
+    let [destination] = to.as_slice() else {
+        return Ok(());
+    };
+    let id = host.next_effect_id();
+    let mut effect = ReplacementEffect::new(
+        id,
+        EventMatcher::new(BusEventKind::Damage),
+        Action::Modify(Modification::SetDamageTarget(*destination)),
+    )
+    .with_description("damage redirection");
+    if let Some(source) = ctx.source {
+        effect = effect.with_source(source);
+    }
+    host.registry_mut()
+        .add(effect)
+        .map_err(|e| broken(format!("registering damage redirection: {e}")))?;
+    host.registry_mut().live_prevention.insert(
+        id,
+        LivePrevention {
+            controller: ctx.controller,
+            source: None,
+            source_zone: None,
+            recipient,
+            include_controller: false,
+        },
+    );
     host.expire_effect(id, duration).map_err(host_err)
 }
 

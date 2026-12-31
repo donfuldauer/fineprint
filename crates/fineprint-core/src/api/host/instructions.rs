@@ -2506,6 +2506,17 @@ impl EffectHost for World {
     fn radiation_gives_life(&self, player: PlayerId) -> bool {
         self.life_rule(player, super::rules::RADIATION_GIVES_LIFE)
     }
+    fn combat_ahead(&self, player: PlayerId) -> bool {
+        use crate::events::Phase;
+        !self.play.first_combat_finished
+            && self.events.phase() < Some(Phase::Combat)
+            && crate::format::paired::members(
+                &self.game,
+                crate::combat::attack::AttackHost::attacking_player(self),
+            )
+            .any(|p| p == player)
+    }
+
     fn supports_live_prevention(&self) -> bool {
         true
     }

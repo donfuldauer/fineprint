@@ -198,6 +198,9 @@ wire_enum! {
         PlayerOnLeft => "PLAYER_ON_LEFT",
         /// Previous seated player clockwise from the controller.
         PlayerOnRight => "PLAYER_ON_RIGHT",
+        /// Every player whom an attacking creature attacks, directly or through a permanent
+        /// (CR 508.5), whatever the source of the ability is.
+        DefendingPlayers => "DEFENDING_PLAYERS",
     }
 }
 
@@ -286,6 +289,12 @@ pub enum ReferenceAST {
     /// `CONTROLLER_OF` an object, including a prior target.
     ControllerOf {
         /// The object whose controller is requested.
+        of: Box<ReferenceAST>,
+    },
+    /// `DEFENDING_PLAYER_OF` an attacker: the player it attacks, directly or through a permanent
+    /// (CR 508.5).
+    DefendingPlayerOf {
+        /// The attacking creature.
         of: Box<ReferenceAST>,
     },
     /// `ATTACK_TARGET_OF` a current attacker (CR 508.7a).
@@ -642,6 +651,42 @@ pub enum PredicateAST {
         role: BlockRole,
         /// The other creature, as it was then.
         with: Option<Box<PredicateAST>>,
+        /// Only blocks of the present combat phase (JSON member `thisCombat`, always `true`).
+        this_combat: bool,
+    },
+    /// `ATTACKED_BY`: the player was attacked directly by that creature (CR 508.1b).
+    AttackedBy {
+        /// The creature.
+        reference: ReferenceAST,
+        /// In the last combat in which the controller of the effect declared attackers, instead of
+        /// this turn (JSON member `lastCombat`, always `true`).
+        last_combat: bool,
+    },
+    /// `WAS_ATTACHED_TO`: the permanent was attached to that object as the object left the
+    /// battlefield, or is attached to it now (CR 608.2h). In another zone it is asked of the card
+    /// that the attached permanent became.
+    WasAttachedTo {
+        /// The object.
+        reference: ReferenceAST,
+    },
+    /// `HAD_ATTACHED`: an object that `matches` describes is attached to the permanent, or was as it
+    /// left the battlefield (CR 608.2h).
+    HadAttached {
+        /// The test of the attached object, as it is or as it last was.
+        matches: Box<PredicateAST>,
+    },
+    /// `DAMAGED_THIS_GAME`: the player or object was dealt damage in any turn of the game by an
+    /// object that `by` describes, as it is or as it last was.
+    DamagedThisGame {
+        /// The source of the damage.
+        by: Box<PredicateAST>,
+        /// Only combat damage (true) or only noncombat damage (false).
+        combat: Option<bool>,
+    },
+    /// `HAS_ABILITY_ID`: the object has an ability with this `abilityId`, its own or granted.
+    HasAbilityId {
+        /// The identifier.
+        id: String,
     },
     /// `CREWED_THIS_TURN`: the creature was tapped to crew or saddle that permanent this turn.
     CrewedThisTurn {
@@ -1016,6 +1061,14 @@ pub enum HistoryQuery {
         /// Which spells (JSON member `where`).
         condition: Option<PredicateAST>,
     },
+    /// `SPELLS_CAST_SINCE_YOUR_LAST_TURN` with required `player` and optional `where`: from the
+    /// beginning of the last turn that the controller of the effect had before this one.
+    SpellsCastSinceYourLastTurn {
+        /// Who cast them.
+        player: PlayerSelectorAST,
+        /// Which spells (JSON member `where`), as each is now or as it last was on the stack.
+        condition: Option<PredicateAST>,
+    },
     /// `LIFE_LOST_THIS_TURN` with required `player`.
     LifeLostThisTurn {
         /// The player.
@@ -1258,6 +1311,7 @@ impl ReferenceAST {
             ReferenceAST::DesignatedPlayer { .. } => "DESIGNATED_PLAYER",
             ReferenceAST::ControllerOf { .. } => "CONTROLLER_OF",
             ReferenceAST::AttackTargetOf { .. } => "ATTACK_TARGET_OF",
+            ReferenceAST::DefendingPlayerOf { .. } => "DEFENDING_PLAYER_OF",
             ReferenceAST::OwnerOf { .. } => "OWNER_OF",
             ReferenceAST::Target { .. } => "TARGET",
             ReferenceAST::Chosen { .. } => "CHOSEN",
@@ -1306,7 +1360,7 @@ impl ReferenceAST {
                 check_player_designation(&kind)?;
                 ReferenceAST::DesignatedPlayer { kind }
             }
-            "CONTROLLER_OF" | "OWNER_OF" | "ATTACK_TARGET_OF" => {
+            "CONTROLLER_OF" | "OWNER_OF" | "ATTACK_TARGET_OF" | "DEFENDING_PLAYER_OF" => {
                 let value = o.req("of")?;
                 // Reject nested relations before descending.
                 Self::object_name(str_of(&value["ref"], "ref")?)?;
@@ -1314,6 +1368,7 @@ impl ReferenceAST {
                 match name {
                     "CONTROLLER_OF" => Self::ControllerOf { of },
                     "ATTACK_TARGET_OF" => Self::AttackTargetOf { of },
+                    "DEFENDING_PLAYER_OF" => Self::DefendingPlayerOf { of },
                     _ => Self::OwnerOf { of },
                 }
             }
@@ -1362,6 +1417,7 @@ impl Members for ReferenceAST {
             ReferenceAST::GrantSource { object: Some(id) } => m.serialize_entry("grantObject", id),
             ReferenceAST::ControllerOf { of }
             | ReferenceAST::OwnerOf { of }
+            | ReferenceAST::DefendingPlayerOf { of }
             | ReferenceAST::AttackTargetOf { of } => {
                 ser_check(Self::object_name(of.name()))?;
                 m.serialize_entry("of", of)
@@ -1601,6 +1657,11 @@ impl PredicateAST {
             PredicateAST::DamageThisTurn { .. } => "DAMAGE_THIS_TURN",
             PredicateAST::PutIntoZoneThisTurn { .. } => "PUT_INTO_ZONE_THIS_TURN",
             PredicateAST::BlockPairThisTurn { .. } => "BLOCK_PAIR_THIS_TURN",
+            PredicateAST::AttackedBy { .. } => "ATTACKED_BY",
+            PredicateAST::WasAttachedTo { .. } => "WAS_ATTACHED_TO",
+            PredicateAST::HadAttached { .. } => "HAD_ATTACHED",
+            PredicateAST::DamagedThisGame { .. } => "DAMAGED_THIS_GAME",
+            PredicateAST::HasAbilityId { .. } => "HAS_ABILITY_ID",
             PredicateAST::CrewedThisTurn { .. } => "CREWED_THIS_TURN",
             PredicateAST::CountersPutThisTurn { .. } => "COUNTERS_PUT_THIS_TURN",
             PredicateAST::AttackedLastTurn { .. } => "ATTACKED_LAST_TURN",
@@ -1777,6 +1838,33 @@ impl PredicateAST {
                     .opt("with")?
                     .map(|v| PredicateAST::from_json(v).map(Box::new))
                     .transpose()?,
+                this_combat: only_true(o, "thisCombat")?,
+            },
+            "ATTACKED_BY" => {
+                let reference = ReferenceAST::take_from(o)?;
+                ReferenceAST::object_name(reference.name())?;
+                PredicateAST::AttackedBy {
+                    reference,
+                    last_combat: only_true(o, "lastCombat")?,
+                }
+            }
+            "WAS_ATTACHED_TO" => {
+                let reference = ReferenceAST::take_from(o)?;
+                ReferenceAST::object_name(reference.name())?;
+                PredicateAST::WasAttachedTo { reference }
+            }
+            "HAD_ATTACHED" => PredicateAST::HadAttached {
+                matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
+            },
+            "DAMAGED_THIS_GAME" => PredicateAST::DamagedThisGame {
+                by: Box::new(PredicateAST::from_json(o.req("by")?)?),
+                combat: o
+                    .opt("combat")?
+                    .map(|v| json::bool_of(v, "combat"))
+                    .transpose()?,
+            },
+            "HAS_ABILITY_ID" => PredicateAST::HasAbilityId {
+                id: free_str(o.req("id")?, "id")?,
             },
             "CREWED_THIS_TURN" => {
                 let reference = ReferenceAST::take_from(o)?;
@@ -2075,6 +2163,7 @@ impl Members for PredicateAST {
             | PredicateAST::CouldBeTargetOf { reference }
             | PredicateAST::CouldBeEnchantedBy { reference }
             | PredicateAST::BandedWith { reference }
+            | PredicateAST::WasAttachedTo { reference }
             | PredicateAST::ExploitedBy { reference }
             | PredicateAST::CrewedThisTurn { reference } => {
                 ser_check(ReferenceAST::object_name(reference.name()))?;
@@ -2109,12 +2198,42 @@ impl Members for PredicateAST {
                 }
                 Ok(())
             }
-            PredicateAST::BlockPairThisTurn { role, with } => {
+            PredicateAST::BlockPairThisTurn {
+                role,
+                with,
+                this_combat,
+            } => {
                 m.serialize_entry("role", role)?;
                 if let Some(with) = with {
                     m.serialize_entry("with", with)?;
                 }
+                if *this_combat {
+                    m.serialize_entry("thisCombat", this_combat)?;
+                }
                 Ok(())
+            }
+            PredicateAST::AttackedBy {
+                reference,
+                last_combat,
+            } => {
+                ser_check(ReferenceAST::object_name(reference.name()))?;
+                reference.members(m)?;
+                if *last_combat {
+                    m.serialize_entry("lastCombat", last_combat)?;
+                }
+                Ok(())
+            }
+            PredicateAST::HadAttached { matches } => m.serialize_entry("matches", matches),
+            PredicateAST::DamagedThisGame { by, combat } => {
+                m.serialize_entry("by", by)?;
+                if let Some(combat) = combat {
+                    m.serialize_entry("combat", combat)?;
+                }
+                Ok(())
+            }
+            PredicateAST::HasAbilityId { id } => {
+                ser_check(check_free_str(id, "id"))?;
+                m.serialize_entry("id", id)
             }
             PredicateAST::CastFromZone { zone, player } => {
                 ser_check(check_cast_from(*zone, player.is_some()))?;
@@ -2301,6 +2420,7 @@ impl HistoryQuery {
     pub const fn name(&self) -> &'static str {
         match self {
             HistoryQuery::SpellsCastThisTurn { .. } => "SPELLS_CAST_THIS_TURN",
+            HistoryQuery::SpellsCastSinceYourLastTurn { .. } => "SPELLS_CAST_SINCE_YOUR_LAST_TURN",
             HistoryQuery::LifeLostThisTurn { .. } => "LIFE_LOST_THIS_TURN",
             HistoryQuery::LifeGainedThisTurn { .. } => "LIFE_GAINED_THIS_TURN",
             HistoryQuery::CardsDrawnThisTurn { .. } => "CARDS_DRAWN_THIS_TURN",
@@ -2329,6 +2449,15 @@ fn check_mana_type(symbol: crate::mana::ManaSymbol) -> JResult<()> {
     }
 }
 
+/// A member that is `true` or absent.
+fn only_true(o: &mut Obj<'_>, key: &str) -> JResult<bool> {
+    match o.opt(key)? {
+        None => Ok(false),
+        Some(Value::Bool(true)) => Ok(true),
+        Some(_) => Err(format!("{key} is true or absent")),
+    }
+}
+
 fn check_arrived(arrived: bool, condition: Option<&PredicateAST>) -> JResult<()> {
     if arrived && condition.is_none() {
         return Err("`as` needs `where`".to_owned());
@@ -2350,6 +2479,10 @@ impl FromJson for HistoryQuery {
                     .opt("player")?
                     .map(PlayerSelectorAST::from_json)
                     .transpose()?,
+                condition: condition(&mut o)?,
+            },
+            "SPELLS_CAST_SINCE_YOUR_LAST_TURN" => HistoryQuery::SpellsCastSinceYourLastTurn {
+                player: player(&mut o)?,
                 condition: condition(&mut o)?,
             },
             "LIFE_LOST_THIS_TURN" => HistoryQuery::LifeLostThisTurn {
@@ -2489,6 +2622,13 @@ impl Members for HistoryBody<'_> {
                 if let Some(p) = player {
                     m.serialize_entry("player", p)?;
                 }
+                if let Some(c) = condition {
+                    m.serialize_entry("where", c)?;
+                }
+                Ok(())
+            }
+            HistoryQuery::SpellsCastSinceYourLastTurn { player, condition } => {
+                m.serialize_entry("player", player)?;
                 if let Some(c) = condition {
                     m.serialize_entry("where", c)?;
                 }

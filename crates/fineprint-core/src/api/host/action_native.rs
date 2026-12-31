@@ -171,6 +171,7 @@ impl World {
             id,
             (owner, self.game.turn().turn_number(), "FORETELL".to_owned()),
         );
+        self.record_foretold(id);
         Ok(())
     }
 
@@ -332,7 +333,10 @@ impl World {
             return Ok(());
         }
         let stored: fn(String) -> Stored = match (spec.kind, key) {
-            (ChoiceKind::CardName, "chosenName") => Stored::CardName,
+            // Names chosen one after another, so that a later ability can read all of them.
+            (ChoiceKind::CardName, "chosenName" | "chosenName2" | "chosenName3") => {
+                Stored::CardName
+            }
             (ChoiceKind::Color, "chosenColor") => Stored::Color,
             (ChoiceKind::CreatureType, "chosenType") => Stored::CreatureType,
             (ChoiceKind::CardType, "chosenType") => Stored::CardType,
@@ -736,6 +740,22 @@ impl World {
             }
             "native.permanent.become_copy" => {
                 self.become_copy_native(&ctx, call.params)?;
+            }
+            // CR 508.4. They attack without being declared as attackers.
+            "native.combat.become_attacking"
+                if call
+                    .params
+                    .keys()
+                    .all(|k| k == "objects" || k == "onlyAttacked") =>
+            {
+                let attacked = match call.params.get("onlyAttacked") {
+                    None => false,
+                    Some(v) if *v == true => true,
+                    Some(_) => return Err(invalid()),
+                };
+                for id in objects(self, "objects")? {
+                    self.become_attacking(choices, controller, id, attacked)?;
+                }
             }
             "native.combat.reselect_attack"
                 if call

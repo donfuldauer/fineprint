@@ -1036,7 +1036,7 @@ impl World {
         let mut parts = vec![];
         positive_parts(predicate, &mut parts);
         for part in parts {
-            let PredicateAST::BlockPairThisTurn { role, with } = part else {
+            let PredicateAST::BlockPairThisTurn { role, with, .. } = part else {
                 continue;
             };
             let face = self

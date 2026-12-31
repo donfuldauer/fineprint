@@ -225,6 +225,9 @@ wire_enum! {
         Player => "PLAYER",
         /// One trigger per declaring player in a shared ATTACKS batch.
         AttackingPlayer => "ATTACKING_PLAYER",
+        /// One trigger per player whom creatures of an ATTACKS batch attack, directly or through a
+        /// luminary (CR 508.5). An attacked battle counts for its protector.
+        DefendingPlayer => "DEFENDING_PLAYER",
     }
 }
 
@@ -533,8 +536,12 @@ impl EventMatcher {
                 return Err("`orKinds` has no `filters`".to_owned());
             }
         }
-        if self.batch_by == Some(BatchBy::AttackingPlayer) && self.kind != EventKind::Attacks {
-            return Err("ATTACKING_PLAYER requires ATTACKS".to_owned());
+        if matches!(
+            self.batch_by,
+            Some(BatchBy::AttackingPlayer | BatchBy::DefendingPlayer)
+        ) && self.kind != EventKind::Attacks
+        {
+            return Err("ATTACKING_PLAYER and DEFENDING_PLAYER require ATTACKS".to_owned());
         }
         if self.batch_by.is_some() && self.batch != Some(EventBatch::OneOrMore) {
             return Err("batchBy needs \"batch\": \"ONE_OR_MORE\"".to_owned());

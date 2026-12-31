@@ -660,11 +660,11 @@ fn block_pair(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
     id: ObjectId,
-    role: fineprint_dsl::expr::BlockRole,
-    with: Option<&PredicateAST>,
+    pairs: &[(ObjectView, ObjectView)],
+    (role, with): (fineprint_dsl::expr::BlockRole, Option<&PredicateAST>),
 ) -> Result<bool, InterpError> {
     use fineprint_dsl::expr::BlockRole;
-    for (attacker, blocker) in env.block_pairs_this_turn() {
+    for (attacker, blocker) in pairs {
         for (own, other, part) in [
             (blocker, attacker, BlockRole::Blocked),
             (attacker, blocker, BlockRole::BlockedBy),
@@ -1043,10 +1043,130 @@ fn eval_pred(
             }
             Subject::Player(_) => false,
         },
-        PredicateAST::BlockPairThisTurn { role, with } => match subject {
-            Subject::Object(s) => block_pair(env, ctx, s.id, *role, with.as_deref())?,
+        PredicateAST::BlockPairThisTurn {
+            role,
+            with,
+            this_combat,
+        } => match subject {
+            Subject::Object(s) => {
+                let pairs = env.block_pairs_this_turn();
+                let first = if *this_combat {
+                    env.block_pairs_before_combat()
+                } else {
+                    0
+                };
+                let pairs = pairs.get(first..).unwrap_or_default();
+                block_pair(env, ctx, s.id, pairs, (*role, with.as_deref()))?
+            }
             Subject::Player(_) => false,
         },
+        // CR 508.1b.
+        PredicateAST::AttackedBy {
+            reference,
+            last_combat,
+        } => {
+            let (Subject::Player(player), Some(record)) = (subject, env.chronicle()) else {
+                return Ok(false);
+            };
+            information_sources(env, ctx, reference)?
+                .into_iter()
+                .filter_map(|r| match r {
+                    Referent::Object(id) => Some(id),
+                    Referent::Player(_) => None,
+                })
+                .any(|id| {
+                    if *last_combat {
+                        let last = record.last_combat.get(&ctx.controller);
+                        last.is_some_and(|all| all.contains(&(id, Some(player))))
+                    } else {
+                        let mut all = record.attacks_now.iter();
+                        all.any(|(who, _, to)| *who == id && *to == (player, false))
+                    }
+                })
+        }
+        // CR 608.2h, 400.7.
+        PredicateAST::WasAttachedTo { reference } => {
+            let Subject::Object(s) = subject else {
+                return Ok(false);
+            };
+            let mut was = s.id;
+            if s.zone != Zone::Battlefield {
+                let moved = turn_records(env, "WAS_ATTACHED_TO")?.find_map(|record| {
+                    match record.outcome {
+                        crate::events::Outcome::ZoneChange(m) if m.new == s.id => Some(m.old),
+                        _ => None,
+                    }
+                });
+                was = moved.unwrap_or(was);
+            }
+            information_sources(env, ctx, reference)?
+                .into_iter()
+                .any(|r| match r {
+                    Referent::Object(host) if env.object(host).is_none() => {
+                        env.last_attachments(host).contains(&was)
+                    }
+                    host => env.attached_to(was) == Some(host),
+                })
+        }
+        PredicateAST::HadAttached { matches } => {
+            let Subject::Object(host) = subject else {
+                return Ok(false);
+            };
+            let held = if env.object(host.id).is_some() {
+                let mut all = env.objects_in(Zone::Battlefield);
+                all.retain(|&id| env.attached_to(id) == Some(Referent::Object(host.id)));
+                all
+            } else {
+                env.last_attachments(host.id)
+            };
+            for view in held.into_iter().filter_map(|id| known_view(env, id)) {
+                if eval_predicate_object(env, ctx, matches, &view)? {
+                    return Ok(true);
+                }
+            }
+            false
+        }
+        // CR 120.1, 608.2i.
+        PredicateAST::DamagedThisGame { by, combat } => {
+            use crate::events::{DamageTarget, GameEvent};
+            let candidate = match subject {
+                Subject::Object(s) => DamageTarget::Object(s.id),
+                Subject::Player(p) => DamageTarget::Player(p),
+            };
+            let log = env
+                .event_log()
+                .ok_or_else(|| InterpError::UnboundVariable("DAMAGED_THIS_GAME".into()))?;
+            let sources: BTreeSet<ObjectId> = log
+                .batches()
+                .iter()
+                .flat_map(|batch| &batch.events)
+                .filter_map(|record| match *record.instance.event() {
+                    GameEvent::Damage {
+                        source: Some(source),
+                        target,
+                        amount,
+                        combat: kind,
+                        ..
+                    } if amount > 0
+                        && target == candidate
+                        && combat.is_none_or(|wanted| wanted == kind) =>
+                    {
+                        Some(source)
+                    }
+                    _ => None,
+                })
+                .collect();
+            for view in sources.into_iter().filter_map(|id| known_view(env, id)) {
+                if eval_predicate_object(env, ctx, by, &view)? {
+                    return Ok(true);
+                }
+            }
+            false
+        }
+        PredicateAST::HasAbilityId { id } => obj(&|s| {
+            let mut abilities = s.characteristics.abilities.iter();
+            abilities.any(|a| a.base().ability_id == *id)
+        }),
         PredicateAST::CrewedThisTurn { reference } => match (subject, env.chronicle()) {
             (Subject::Object(s), Some(record)) => information_sources(env, ctx, reference)?
                 .iter()
@@ -2236,6 +2356,39 @@ pub fn eval_value(
                 .and_then(|id| counts?.get(&id).copied())
                 .unwrap_or(0))
         }
+        // CR 702.143. The source, or the card in exile that it was cast from. Its controller's
+        // turns count.
+        ValueExpressionAST::Memory(key) if key == "source.turnsSinceForetold" => {
+            use crate::events::{GameEvent, Outcome};
+            let (Some(mut id), Some(record), Some(log)) =
+                (ctx.source, env.chronicle(), env.event_log())
+            else {
+                return Ok(0);
+            };
+            let mut since = record.foretold.get(&id);
+            for batch in log.batches().iter().rev() {
+                for event in batch.events.iter().rev() {
+                    if since.is_none()
+                        && let Outcome::ZoneChange(m) = event.outcome
+                        && m.new == id
+                        && m.old != id
+                    {
+                        id = m.old;
+                        since = record.foretold.get(&id);
+                    }
+                }
+            }
+            let Some(&since) = since else {
+                return Ok(0);
+            };
+            let mut events = log.batches().iter().flat_map(|batch| &batch.events);
+            let begun = events.by_ref().filter(|record| {
+                matches!((record.instance.event(), &record.outcome),
+                    (GameEvent::TurnBegins { player }, Outcome::TurnBegan { turn })
+                        if *turn > since && !env.opponents(*player, ctx.controller))
+            });
+            Ok(len_i64(begun.count()))
+        }
         // CR 702.140. The permanent keeps its count, also as it last was.
         ValueExpressionAST::Memory(key) if key == "source.mutations" => {
             let counts = env.chronicle().map(|record| &record.mutations);
@@ -2970,6 +3123,38 @@ fn eval_history(
                 if casters.as_ref().is_none_or(|c| c.contains(&caster))
                     && eval_predicate_object(env, ctx, pred, &view)?
                 {
+                    n = n.saturating_add(1);
+                }
+            }
+            Ok(n)
+        }
+        // CR 601.2i, 608.2i.
+        HistoryAST::SpellsCastSinceYourLastTurn { player, condition } => {
+            use fineprint_dsl::expr::DamageTurns;
+            let who = players_of(env, ctx, player)?;
+            let log = env
+                .event_log()
+                .ok_or_else(|| InterpError::UnboundVariable("SPELLS_CAST".into()))?;
+            // The turn after the last one that the player had before this one.
+            let since = Some(DamageTurns::SinceYourLastTurn);
+            let first = damage_turns(env, ctx, log, since).0.saturating_sub(1);
+            let Some(record) = env.chronicle() else {
+                return Ok(0);
+            };
+            let mut n = 0_i64;
+            for (_, caster, id) in record.casts.iter().filter(|cast| cast.0 >= first) {
+                let fits = match condition {
+                    None => true,
+                    Some(pred) => {
+                        // As it was on the stack.
+                        let was = env.lki(*id).or_else(|| env.object(*id));
+                        match was {
+                            Some(view) => eval_predicate_object(env, ctx, pred, &view)?,
+                            None => false,
+                        }
+                    }
+                };
+                if who.contains(caster) && fits {
                     n = n.saturating_add(1);
                 }
             }

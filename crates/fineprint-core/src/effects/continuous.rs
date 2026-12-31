@@ -215,12 +215,18 @@ fn hook_of<H: EffectHost>(
         DurationAST::UntilEndOfNextTurnOf {
             player,
             ends_with_combat: true,
+            or_this_turn,
             ..
-        } => ExpiryHook::CombatOfNextTurnOf {
-            player: first_player(host, ctx, player)?
-                .ok_or_else(|| broken("UNTIL_END_OF_NEXT_TURN_OF names no player"))?,
-            after_turn: host.turn_number(),
-        },
+        } => {
+            let player = first_player(host, ctx, player)?
+                .ok_or_else(|| broken("UNTIL_END_OF_NEXT_TURN_OF names no player"))?;
+            // CR 500.1. A combat phase of the turn in progress that is still to come is the next.
+            let now = *or_this_turn && host.combat_ahead(player);
+            ExpiryHook::CombatOfNextTurnOf {
+                player,
+                after_turn: host.turn_number().saturating_sub(u64::from(now)),
+            }
+        }
         DurationAST::UntilEndOfNextTurnOf { player, .. } => ExpiryHook::CleanupOfNextTurnOf {
             player: first_player(host, ctx, player)?
                 .ok_or_else(|| broken("UNTIL_END_OF_NEXT_TURN_OF names no player"))?,

@@ -645,6 +645,7 @@ impl Reads<'_> {
             | ReferenceAST::Linked { link_id: _ }
             | ReferenceAST::ControllerOf { .. }
             | ReferenceAST::AttackTargetOf { .. }
+            | ReferenceAST::DefendingPlayerOf { .. }
             | ReferenceAST::GrantSource { .. }
             | ReferenceAST::OwnerOf { .. }
             | ReferenceAST::Remembered { key: _ } => true,
@@ -695,6 +696,11 @@ impl Reads<'_> {
             PredicateAST::DamageThisTurn { .. }
             | PredicateAST::PutIntoZoneThisTurn { .. }
             | PredicateAST::BlockPairThisTurn { .. }
+            | PredicateAST::AttackedBy { .. }
+            | PredicateAST::WasAttachedTo { .. }
+            | PredicateAST::HadAttached { .. }
+            | PredicateAST::DamagedThisGame { .. }
+            | PredicateAST::HasAbilityId { .. }
             | PredicateAST::CrewedThisTurn { .. }
             | PredicateAST::CountersPutThisTurn { .. }
             | PredicateAST::AttackedLastTurn { .. }

@@ -181,6 +181,19 @@ fn replacing_rule(
                     "filters":{"to":"BATTLEFIELD","cast":false}},
                 "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]})
         }
+        "ENTER_UNDER_YOUR_CONTROL" => {
+            let objects = param("objects").filter(|v| {
+                matches!(serde_json::from_value((*v).clone()), Ok(ObjectSelectorAST::Filter(f))
+                    if f.count.is_none() && f.zones.is_none())
+            });
+            let (Some(objects), true) = (objects, only(&["objects"])) else {
+                return refuse("it needs a filter of objects without zones, and nothing else");
+            };
+            // CR 614.1c, 616.1. The controller is that of the effect.
+            json!({"kind":"REPLACEMENT","abilityId":"rule",
+                "match":{"event":"ENTERS","affected":objects},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"controller":"CONTROLLER"}}]})
+        }
         "GRAVEYARD_TO_EXILE" => {
             let players = param("players").filter(|v| {
                 matches!(
@@ -498,14 +511,14 @@ impl Rule {
             &EventSubject::Players(group) => match group {
                 PlayerGroup::AllPlayers => true,
                 PlayerGroup::OtherPlayers => self.controller != p,
-                PlayerGroup::PlayerOnLeft | PlayerGroup::PlayerOnRight => {
-                    crate::interp::resolve_players(
-                        w,
-                        &w.linked_context(self.controller, self.source),
-                        &fineprint_dsl::expr::PlayerSelectorAST::Players(group),
-                    )
-                    .is_ok_and(|resolved| resolved.items.contains(&p))
-                }
+                PlayerGroup::PlayerOnLeft
+                | PlayerGroup::PlayerOnRight
+                | PlayerGroup::DefendingPlayers => crate::interp::resolve_players(
+                    w,
+                    &w.linked_context(self.controller, self.source),
+                    &fineprint_dsl::expr::PlayerSelectorAST::Players(group),
+                )
+                .is_ok_and(|resolved| resolved.items.contains(&p)),
                 PlayerGroup::YourTeam => crate::format::paired::allied(&w.game, self.controller, p),
                 PlayerGroup::Teammates => {
                     self.controller != p
