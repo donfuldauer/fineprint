@@ -484,12 +484,25 @@ pub(super) fn ask_mana(
 pub(super) struct XLaw {
     pub(super) min: u64,
     pub(super) max: Option<u64>,
+    /// The only values that X can have, ascending; empty for any value of the range.
+    pub(super) values: Vec<u64>,
     /// The colors of the only mana that pays for X, one or two; empty for any mana.
     only: Vec<fineprint_dsl::mana::Color>,
 }
 
 /// What a rule can say about the payment of the spell or ability that states it.
-const X_LAWS: [&str; 5] = ["xMin", "xMax", "xOnly", "manaOnlyFrom", "manaOnlyColor"];
+const X_LAWS: [&str; 6] = [
+    "xMin",
+    "xMax",
+    "xOnly",
+    "manaOnlyFrom",
+    "manaOnlyColor",
+    X_OF_OPPONENT,
+];
+/// The member with the value that X has for the opponent [`OPPONENT`] whom the caster chooses.
+const X_OF_OPPONENT: &str = "xOfOpponent";
+/// The variable that names that opponent in the value.
+const OPPONENT: &str = "$opponent";
 /// The value of `xOnly` for colored mana of which no two are of the same color.
 pub(super) const EACH_COLOR_ONCE: &str = "EACH_COLOR_ONCE";
 /// The member with the keyword of the additional cost without which `xMin` says nothing.
@@ -564,6 +577,13 @@ pub(super) fn x_law_fault(rule: &RuleModification) -> Option<String> {
             .params
             .get("xMax")
             .is_none_or(|v| serde_json::from_value::<V>(v.clone()).is_ok())
+        && rule.params.get(X_OF_OPPONENT).is_none_or(|v| {
+            // CR 107.3. The text fixes X, so no other rule bounds it.
+            casts
+                && rule.params.len() == 3
+                && v.to_string().contains(OPPONENT)
+                && serde_json::from_value::<V>(v.clone()).is_ok()
+        })
         && rule.params.get("xOnly").is_none_or(|v| {
             v.as_str()
                 .is_some_and(|c| only_colors(c).is_some() || c == EACH_COLOR_ONCE && casts)
@@ -593,7 +613,7 @@ pub(super) fn x_law_fault(rule: &RuleModification) -> Option<String> {
             ) || X_LAWS.contains(&key.as_str())
         });
     (!sound).then(|| {
-        "PROHIBITION xMin, xMax, xOnly, manaOnlyFrom, manaOnlyColor: they need the action CAST, \
+        "PROHIBITION xMin, xMax, xOfOpponent, xOnly, manaOnlyFrom, manaOnlyColor: they need the action CAST, \
          or ACTIVATE with `ability`, and the objects SELF"
             .into()
     })
@@ -911,6 +931,24 @@ impl World {
         spec
     }
 
+    /// The values, ascending, that `raw` has now for the opponents of the caster of `req`.
+    fn x_of_opponents(&self, req: &CastRequest, raw: &serde_json::Value) -> Vec<u64> {
+        let Ok(value) = serde_json::from_value::<V>(raw.clone()) else {
+            return vec![];
+        };
+        let players = crate::interp::InterpEnv::players(self).into_iter();
+        let foes = players.filter(|p| crate::interp::InterpEnv::opponents(self, req.caster, *p));
+        let of = |p| {
+            let mut ctx = super::environment::context(req.caster, req.object);
+            let foe = vec![crate::interp::Referent::Player(p)];
+            ctx.bindings.insert(OPPONENT.into(), foe);
+            let n = crate::interp::eval_value(self, &ctx, &value).ok()?;
+            u64::try_from(n).ok()
+        };
+        let values: std::collections::BTreeSet<u64> = foes.filter_map(of).collect();
+        values.into_iter().collect()
+    }
+
     /// CR 107.3a, 601.2b. What the rules of the spell or activated ability of `req` say about its
     /// X: the least and the greatest value, and the only colors of mana that may pay for it.
     pub(super) fn x_law(&self, req: &CastRequest) -> XLaw {
@@ -971,6 +1009,11 @@ impl World {
                         .and_then(|n| u64::try_from(n).ok())
                         .unwrap_or(0);
                     law.max = Some(law.max.map_or(n, |old| old.min(n)));
+                }
+                if let Some(raw) = rule.params.get(X_OF_OPPONENT) {
+                    law.values = self.x_of_opponents(req, raw);
+                    law.min = law.values.first().copied().unwrap_or(0);
+                    law.max = Some(law.values.last().copied().unwrap_or(0));
                 }
                 if law.only.is_empty() {
                     law.only = text("xOnly").and_then(only_colors).unwrap_or_default();

@@ -178,6 +178,12 @@ pub trait CastState: Transactional {
         false
     }
 
+    /// The only values that X can have, ascending, where the text fixes X; empty for any value of
+    /// the range of the cost options (CR 107.3).
+    fn x_values(&self, _req: &CastRequest) -> Vec<u64> {
+        vec![]
+    }
+
     /// The cost options once `modes` (original indices) are chosen (CR 601.2b).
     fn cost_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec;
 
@@ -1337,6 +1343,41 @@ fn ask_modes<S: CastState>(
     }
 }
 
+/// CR 107.3, 601.2b. Asks which of the values that the text allows X has.
+fn ask_fixed_x(
+    ctx: &mut ChoiceContext<'_>,
+    req: &CastRequest,
+    stack_object: ObjectId,
+    values: &[u64],
+) -> Result<u64, Interrupt> {
+    let words: Vec<String> = values.iter().map(ToString::to_string).collect();
+    let most = words.last().cloned().unwrap_or_default();
+    let r = request(
+        ctx,
+        req,
+        ChoiceType::ChooseOptionOrValue,
+        "CR 601.2b",
+        stack_object,
+        (1, 1),
+        ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Text(most),
+        },
+        ChoiceOptions::Enumerated(words.iter().cloned().map(ChoiceOption::Text).collect()),
+        ChoicePayload::ChooseOptionOrValue {
+            option_type: "X".into(),
+            allowed: AllowedValues::Texts(words),
+        },
+    );
+    match ask_checked(ctx, r)? {
+        ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Text(word),
+        } => word
+            .parse()
+            .map_err(|_| procedure_error("X is not a number".into())),
+        other => Err(unexpected(&other, ChoiceType::ChooseOptionOrValue)),
+    }
+}
+
 /// CR 601.2b, 118.9: the cost choices of step 2 (CR-011).
 ///
 /// When `spec` lists neither an alternative nor an additional cost, one `CHOOSE_COSTS_AND_X`
@@ -1355,6 +1396,21 @@ fn choose_costs<S: CastState>(
     spec: &CostSpec,
     hints: &CostHints<S>,
 ) -> Result<CostChoice, Interrupt> {
+    let fixed = match spec.x_range {
+        Some((lo, hi)) if lo < hi => state.x_values(req),
+        _ => vec![],
+    };
+    let settled;
+    let spec = if fixed.is_empty() {
+        spec
+    } else {
+        let x = ask_fixed_x(ctx, req, stack_object, &fixed)?;
+        settled = CostSpec {
+            x_range: Some((x, x)),
+            ..spec.clone()
+        };
+        &settled
+    };
     // CR 601.2b, 107.4e. An assignment that can be paid, if there is one.
     let symbols = |slots: &[Vec<String>], costs: &CostChoice| {
         let choice = slots.iter().any(|slot| slot.len() > 1);

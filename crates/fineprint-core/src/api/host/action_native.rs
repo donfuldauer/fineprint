@@ -467,6 +467,7 @@ impl World {
             | "native.ability.share"
             | "native.ability.uncopyable"
             | "native.action.sacrifice_each"
+            | "native.choice.cast_spell"
             | "native.choice.word"
             | "native.combat.destroy_blocked"
             | "native.damage.last_source"

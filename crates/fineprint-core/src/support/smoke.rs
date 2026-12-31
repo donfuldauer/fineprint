@@ -320,6 +320,34 @@ pub(crate) fn target_of(
     Ok(t)
 }
 
+/// The parameter of `native.copy.cast_copy_of_card` with the definition ids of the cards of which
+/// one is chosen by name (CR 201.4).
+pub(crate) const NAMED_CARDS: &str = "namedCards";
+
+/// The cards that the abilities of `d` copy by name. Only an instruction that stands directly in
+/// an ability counts; any other one finds no card in its trial and is refused.
+pub(crate) fn named_cards(d: &CardDefinitionDSL) -> impl Iterator<Item = String> + '_ {
+    use fineprint_dsl::effect::Instruction;
+    let steps = d.faces.iter().flat_map(|f| &f.abilities).flat_map(|a| {
+        match a {
+            AbilityAST::Activated(a) => a.effect.as_slice(),
+            AbilityAST::Triggered(a) => &a.effect,
+            AbilityAST::Spell(a) => &a.effect,
+            _ => &[],
+        }
+        .iter()
+    });
+    steps
+        .filter_map(|step| match step {
+            Instruction::NativeEffect(call) => call.params.get(NAMED_CARDS)?.as_array(),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|id| id.as_str())
+        .filter(|id| *id != d.card_def_id)
+        .map(str::to_owned)
+}
+
 /// Collect the named input definitions required by a digital effect,
 /// including instructions inside modes and conditional branches. References
 /// to the subject itself need no additional fixture.
@@ -332,6 +360,7 @@ pub fn digital_dependencies(
     use serde_json::Value;
     let mut ids = std::collections::BTreeSet::new();
     if !d.digital_only {
+        ids.extend(named_cards(d));
         return Ok(ids);
     }
     let mut add = |v: &Value| -> Result<(), String> {
@@ -388,7 +417,8 @@ pub fn digital_dependencies(
 // as a dependency. Duplicate ids retain the normal sequential semantics.
 pub(crate) fn prepare_batch(defs: &mut [CardDefinitionDSL]) -> BTreeMap<String, usize> {
     let mut links = Vec::new();
-    for (i, d) in defs.iter().enumerate().filter(|(_, d)| d.digital_only) {
+    let needs = |d: &CardDefinitionDSL| d.digital_only || named_cards(d).next().is_some();
+    for (i, d) in defs.iter().enumerate().filter(|(_, d)| needs(d)) {
         if d.verify_for_registration().is_ok()
             && let Ok(ids) = digital_dependencies(d)
             && !ids.is_empty()
@@ -444,7 +474,7 @@ pub(super) fn run_with_registry(
     d: &CardDefinitionDSL,
     registry: &BTreeMap<String, CardDefinitionDSL>,
 ) -> Result<(), String> {
-    if !d.digital_only {
+    if !d.digital_only && named_cards(d).next().is_none() {
         return run(d);
     }
     use fineprint_dsl::card::SupportStatus;
@@ -457,7 +487,7 @@ pub(super) fn run_with_registry(
             )
         }) else {
             return Err(format!(
-                "smoke test: missing or unplayable digital dependency {:?}",
+                "smoke test: missing or unplayable dependency {:?}",
                 id.chars().take(128).collect::<String>()
             ));
         };

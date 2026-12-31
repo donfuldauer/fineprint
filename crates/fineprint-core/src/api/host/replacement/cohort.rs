@@ -32,6 +32,12 @@ fn templates(a: &ReplacementAbilityAST) -> Option<Vec<(&Instruction, u64)>> {
         .then_some(read)
 }
 
+/// Whether the player chooses one of the permanents of `of` as the replacement is applied.
+fn chosen(of: &ObjectSelectorAST) -> bool {
+    matches!(of, ObjectSelectorAST::Filter(f) if f.count.is_none()
+        && f.zones.as_deref().is_none_or(|z| z == [fineprint_dsl::expr::Zone::Battlefield]))
+}
+
 fn template(instruction: &Instruction) -> Option<(&Instruction, u64)> {
     let n = match instruction {
         Instruction::CreatePredefinedToken { count: None, .. } => 1,
@@ -50,6 +56,11 @@ fn template(instruction: &Instruction) -> Option<(&Instruction, u64)> {
             controller: None,
             modifiers: None,
         } if *n > 0 => *n as u64,
+        Instruction::CreateCopyToken {
+            of,
+            count: Some(Literal(1)),
+            except: None,
+        } if chosen(of) => 1,
         _ => return None,
     };
     Some((instruction, n))
@@ -180,11 +191,40 @@ impl World {
     /// The permanent that the tokens of `rule` are copies of, if there is one now.
     fn copied_host(&self, rule: &Rule) -> Option<ObjectId> {
         let ctx = self.linked_context(rule.controller, rule.source);
-        let found = crate::interp::select_objects(self, &ctx, copied(&rule.ability)?).ok()?;
-        let [host] = found.items[..] else {
-            return None;
+        let of = copied(&rule.ability)?;
+        let found = crate::interp::select_objects(self, &ctx, of).ok()?;
+        match found.items[..] {
+            [host] => Some(host),
+            [host, ..] if chosen(of) => Some(host),
+            _ => None,
+        }
+    }
+
+    /// The permanent that the tokens of `rule` become copies of: `p` chooses it if the rule names
+    /// more than one.
+    fn choose_host(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        rule: &Rule,
+        p: PlayerId,
+    ) -> Result<Option<ObjectId>, Interrupt> {
+        let Some(of) = copied(&rule.ability).filter(|of| chosen(of)) else {
+            return Ok(self.copied_host(rule));
         };
-        Some(host)
+        let ctx = self.linked_context(rule.controller, rule.source);
+        let candidates = crate::interp::select_objects(self, &ctx, of)
+            .map_err(|e| failure(format!("copied permanent: {e:?}")))?
+            .items;
+        let choice = crate::effects::ObjectChoice {
+            spec: None,
+            default_chooser: p,
+            candidates,
+            min: 1,
+            max: 1,
+            cr: "CR 614.1",
+        };
+        let picked = crate::effects::choose_objects(self, choices, &ctx, choice)?;
+        Ok(picked.first().copied())
     }
 
     fn template_card(
@@ -291,7 +331,7 @@ impl World {
                 total = total.saturating_add(n);
                 limit(total)?;
                 self.check_objects(total as usize)?;
-                if let Some(host) = self.copied_host(rule) {
+                if let Some(host) = self.choose_host(choices, rule, p)? {
                     for i in 0..events.len() {
                         if !applies(self, rule, p, &events[i]) {
                             continue;

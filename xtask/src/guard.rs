@@ -819,9 +819,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // The additional votes of a player (CR 701.38d).
         ("api/host/flow.rs", "extra_votes" | "vote_chooser") => kind == "ZoneRule",
         ("api/host/rules.rs", "draw_along" | "along") => kind == "DrawRule",
-        ("api/host/rules.rs", "show_draw" | "shows_first_draw" | "devotion_fault") => {
-            kind == "ZoneRule"
-        }
+        (
+            "api/host/rules.rs",
+            "show_draw" | "shows_first_draw" | "offer_first_draw" | "devotion_fault",
+        ) => kind == "ZoneRule",
         ("api/host/rules.rs", "action_only_fault") => matches!(kind, "DrawRule" | "ZoneRule"),
         (
             "api/host/rules.rs",
@@ -987,7 +988,9 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             | "name_fault"
             | "offered_payments"
             | "paid_roll_offers"
-            | "counts_as_named_for",
+            | "counts_as_named_for"
+            | "colorless_fault"
+            | "is_colorless_source",
         )
         | ("api/host/rules.rs", "granted_cast_triggers") => kind == "ZoneRule",
         ("api/host/resolve.rs", "filtered_candidates") => kind == "TargetingRule",
@@ -1014,12 +1017,15 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 "ZoneRule" | "PaymentMethod" | "TimingPermission" | "AltCostGrant"
             )
         }
-        ("api/host/cast_facts.rs", "is_fact")
+        ("api/host/cast_facts.rs", "is_fact" | "is_choice")
         | (
             "api/host/cast_grants.rs",
             "cost_grants" | "end_next_cast_triggers" | "cast_grant_fault",
         )
-        | ("api/host/replacement.rs", "is_dying_rule" | "is_entry_rule") => kind == "ZoneRule",
+        | (
+            "api/host/replacement.rs",
+            "is_dying_rule" | "is_entry_rule" | "without_exiled_tokens",
+        ) => kind == "ZoneRule",
         ("actions/generate.rs", "land_prohibition")
         | ("api/host/play.rs", "cast_zone_fault" | "land_ban_fault")
         | ("api/host/rules.rs", "cause_prohibited")
@@ -1053,7 +1059,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/cast_grants.rs", "is_own_grant") => kind == "ZoneRule",
         ("api/host/leader.rs", "tax_fault" | "tax_life") => kind == "ZoneRule",
         ("api/host/play.rs", "use_limit_fault") => kind == "CastPermission",
-        ("api/host/play.rs", "look_permission_fault") => {
+        ("api/host/play.rs", "look_permission_fault" | "link_of_player_fault") => {
             matches!(kind, "CastPermission" | "PlayPermission")
         }
         ("api/host/past_events.rs", "goaded_by_anybody") => kind == "AttackRequirement",

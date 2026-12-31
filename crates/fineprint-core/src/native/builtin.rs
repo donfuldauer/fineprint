@@ -68,6 +68,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.attach.return_auras",
             "native.card.change_owner",
             "native.choice.bid",
+            "native.choice.cast_spell",
             "native.choice.each",
             "native.choice.divided",
             "native.choice.guess",

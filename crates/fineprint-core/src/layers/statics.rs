@@ -4381,6 +4381,30 @@ fn yard_ability(a: &StaticAbilityAST) -> bool {
         && a.effects.iter().any(|e| matches!(e, StaticEffect::Char(_)))
 }
 
+// CR 113.6b. "As long as this is on the stack, each creature has ...": a spell that gives
+// permanents abilities. What a spell does to itself or to other spells belongs to other passes.
+fn stack_ability(a: &StaticAbilityAST) -> bool {
+    a.base.functions_in.as_deref() == Some(&[Zone::Stack])
+        && a.effects.iter().all(|e| {
+            matches!(e, StaticEffect::Char(c) if c.layer == Layer::L6
+            && c.modification.op == "ADD_ABILITY"
+            && matches!(&c.affected, DslAffected::Selector(ObjectSelectorAST::Filter(f))
+                if f.zones.as_deref() == Some(&[Zone::Battlefield])))
+        })
+}
+
+fn stack_sources(board: &Board<'_>) -> Vec<ObjectId> {
+    let mut found = board.zones.contents(ZoneId::Stack);
+    found.retain(|&id| {
+        board.zones.object(id).is_some_and(|o| !o.face_down)
+            && board.world.base(id).is_some_and(|base| {
+                (base.characteristics.abilities.iter())
+                    .any(|a| static_of(a).is_some_and(|s| stack_ability(&s)))
+            })
+    });
+    found
+}
+
 fn yard_sources(board: &Board<'_>) -> Vec<ObjectId> {
     board
         .game
@@ -4516,6 +4540,12 @@ fn needs_values(board: &Board<'_>, game: &GameState) -> bool {
             .values()
             .any(|link| counts_objects(&link.ability))
         || !yard_sources(board).is_empty()
+        // It starts and ends with a move of the spell that no permanent takes part in.
+        || !stack_sources(board).is_empty()
+        || game
+            .effect_generators()
+            .values()
+            .any(|link| static_of(&link.ability).is_some_and(|a| stack_ability(&a)))
         || board.permanents.ids().into_iter().any(|id| {
             board.world.base(id).is_some_and(|base| {
                 base.characteristics.abilities.iter().any(|ability| {
@@ -4799,7 +4829,12 @@ fn install(
     } else {
         yard_sources(board)
     };
-    for &id in &graves {
+    let spells = if strict {
+        Vec::new()
+    } else {
+        stack_sources(board)
+    };
+    for &id in graves.iter().chain(&spells) {
         if game.timestamps().object_timestamp(id).is_none() {
             game.stamp_object(id, super::StampReason::EntersZone)
                 .map_err(|e| unsupported(format!("STATIC graveyard timestamp: {e}")))?;
@@ -4875,6 +4910,7 @@ fn install(
             .into_iter()
             .chain(commands)
             .chain(graves.iter().copied())
+            .chain(spells.iter().copied())
         {
             let permanent = board.permanents.get(source);
             if permanent.is_some_and(|p| p.status().phased_out) {
@@ -4892,6 +4928,8 @@ fn install(
                 .is_some_and(|o| o.zone.kind() == ZoneKind::Graveyard)
             {
                 Zone::Graveyard
+            } else if spells.contains(&source) {
+                Zone::Stack
             } else {
                 Zone::Command
             };
@@ -4940,6 +4978,7 @@ fn install(
                     .as_deref()
                     .is_some_and(|zones| !zones.contains(&source_zone))
                     || source_zone == Zone::Graveyard && !yard_ability(a)
+                    || source_zone == Zone::Stack && !stack_ability(a)
                 {
                     continue;
                 }
@@ -5206,13 +5245,15 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification, sel: &ObjectSelector
             Zone::Stack
         }
         // CR 601.3. A card can be cast for these costs from wherever its player may cast it.
-        Some("PROWL" | "FREERUNNING" | "SPECTACLE" | "SURGE" | "BLITZ" | "EMERGE")
-            if stated.is_some_and(|zone| {
-                matches!(
-                    zone,
-                    Zone::Graveyard | Zone::Library | Zone::Exile | Zone::Command
-                )
-            }) =>
+        Some(
+            "PROWL" | "FREERUNNING" | "SPECTACLE" | "SURGE" | "BLITZ" | "EMERGE" | "SNEAK"
+            | "WEB_SLINGING",
+        ) if stated.is_some_and(|zone| {
+            matches!(
+                zone,
+                Zone::Graveyard | Zone::Library | Zone::Exile | Zone::Command
+            )
+        }) =>
         {
             stated.unwrap_or(Zone::Hand)
         }

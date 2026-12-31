@@ -790,7 +790,7 @@ impl CardDefinitionDSL {
 
 // CR 201.5. Grant objects are incarnations, never identities from a card file.
 // Inspect the canonical, depth-checked tree including open modification parameters.
-// Only the direct L6 grant of a printed attachment can introduce this binding.
+// Only an ability that an effect adds in layer 6 can introduce this binding.
 fn validate_grant_sources(value: &Value) -> Result<(), String> {
     fn count(v: &Value) -> Result<usize, String> {
         match v {
@@ -810,33 +810,33 @@ fn validate_grant_sources(value: &Value) -> Result<(), String> {
     if total == 0 {
         return Ok(());
     }
-    let mut allowed = 0;
-    for face in value["faces"].as_array().into_iter().flatten() {
-        for ability in face["abilities"].as_array().into_iter().flatten() {
-            if ability["kind"] != "STATIC" {
-                continue;
-            }
-            for part in ability["effects"].as_array().into_iter().flatten() {
-                let modification = &part["modification"];
+    // The grants of abilities anywhere in `v`: in a static ability, and in an instruction that
+    // starts a continuous effect.
+    fn granted(v: &Value) -> Result<usize, String> {
+        match v {
+            Value::Object(part) => {
+                let modification = part.get("modification").unwrap_or(&Value::Null);
                 let grant = &modification["ability"];
-                if part["type"] == "CHAR"
-                    && part["layer"] == "6"
-                    && matches!(
-                        part["affected"]["ref"].as_str(),
-                        Some("EQUIPPED" | "ENCHANTED")
-                    )
+                if part.get("type").is_some_and(|t| t == "CHAR")
+                    && part.get("layer").is_some_and(|l| l == "6")
+                    // Its own abilities name the object with SELF.
+                    && part.get("affected").is_some_and(|a| a["ref"] != "SELF")
                     && modification["op"] == "ADD_ABILITY"
                     && matches!(grant["kind"].as_str(), Some("ACTIVATED" | "TRIGGERED"))
                 {
-                    allowed += count(grant)?;
+                    return count(grant);
                 }
+                part.values().try_fold(0, |sum, x| Ok(sum + granted(x)?))
             }
+            Value::Array(items) => items.iter().map(granted).sum(),
+            _ => Ok(0),
         }
     }
+    let allowed = granted(&value["faces"])?;
     if total == allowed {
         Ok(())
     } else {
-        Err("GRANT_SOURCE requires an attachment grant".into())
+        Err("GRANT_SOURCE requires a granted ability".into())
     }
 }
 

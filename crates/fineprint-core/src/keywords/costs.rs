@@ -844,21 +844,42 @@ fn expand_kicker(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// CASUALTY N (CR 702.153): k0 STATIC [ADDITIONAL_COST_REQUIRE `{optional: true, cost:
 /// [SACRIFICE{selector: {"zones":["BATTLEFIELD"],"op":"AND","conditions":[IS_CREATURE, POWER GE
 /// N]}, count: 1}]}`]; k1 TRIGGERED on `CAST` of SELF, intervening if "casualty cost paid":
-/// `COPY_SPELL_OR_ABILITY{objects: SELF, newTargets: true}`. Each instance is paid separately
+/// `COPY_SPELL_OR_ABILITY{objects: SELF, newTargets: true, except}`. Each instance is paid separately
 /// (CR 702.153b).
 const CASUALTY: KeywordMacro = KeywordMacro {
     id: "CASUALTY",
     name: "Casualty",
     cr_ref: "702.153",
     cr_rules: &["702.153a", "702.153b"],
-    params: &[N_PARAM],
+    params: &[
+        N_PARAM,
+        ParamSpec {
+            name: EXCEPT,
+            kind: ParamKind::Name,
+            required: false,
+        },
+    ],
     multiplicity: Multiplicity::Independent,
     expand: expand_casualty,
 };
 
-/// CR 702.153a.
+/// The copy exceptions of a casualty ability whose copy is changed (CR 707.9).
+const EXCEPT: &str = "except";
+
+/// CR 702.153a. With `n` "X" the creature can have any power from 0; X is that power.
 fn expand_casualty(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
-    let n = count_n(a)?;
+    let n = if a.raw(N).is_some_and(|n| n == "X") {
+        0
+    } else {
+        count_n(a)?
+    };
+    let except = match a.raw(EXCEPT) {
+        None => None,
+        Some(Value::Object(map)) if !map.is_empty() => {
+            Some(map.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        }
+        Some(_) => return Err(a.bad(EXCEPT, "must be an object of copy exceptions")),
+    };
     let creature = on_battlefield(PredicateAST::And(vec![
         PredicateAST::IsCreature,
         PredicateAST::Power {
@@ -877,7 +898,7 @@ fn expand_casualty(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         objects: self_ref(),
         new_targets: Some(true),
         copier: None,
-        except: None,
+        except,
     };
     let k1 = triggered(
         a,

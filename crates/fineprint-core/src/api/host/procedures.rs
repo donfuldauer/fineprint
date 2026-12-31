@@ -247,7 +247,7 @@ impl World {
     }
 
     /// One of the opponents of `p`, whom `p` picks.
-    fn pick_opponent(
+    pub(super) fn pick_opponent(
         &self,
         choices: &mut ChoiceContext<'_>,
         p: PlayerId,

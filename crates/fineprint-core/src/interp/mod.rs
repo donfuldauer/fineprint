@@ -43,14 +43,15 @@ pub(crate) use chronicle::LANDS_TAPPED;
 pub use chronicle::{Attacks, Chronicle};
 pub(crate) use expr::counters_of_kind;
 pub(crate) use expr::{
+    AS_SOURCE, COUNTERS_PUT, COUNTERS_REMOVED, DISCOVERED, GREATEST_THIS_TURN, NAMELESS,
+    OF_PERMITTED, PILES_AND_GUESSES, ROLLED, TURNED_FACE_UP, counted_players, key_of_player,
+    rolled_result,
+};
+pub(crate) use expr::{
     AURA_CARD, CARRYING_OUT, DEVOTION_PLUS, FORMER_HOST, HAS_ABILITIES, SOURCE_OBJECTS,
     ability_mark, color_bit, devotion_plus, eval_of_x, information_counters, information_sources,
     is_of_kind, last_known_key, mana_color_key, most_common_types, moved_key, object_attr,
     symbol_has_color,
-};
-pub(crate) use expr::{
-    COUNTERS_PUT, COUNTERS_REMOVED, DISCOVERED, GREATEST_THIS_TURN, NAMELESS, PILES_AND_GUESSES,
-    ROLLED, TURNED_FACE_UP, counted_players, key_of_player, rolled_result,
 };
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};
 pub(crate) use past_facts::{BLOCKED, IGNORED, PAST_FACTS, REGENERATED, STRUGGLED};

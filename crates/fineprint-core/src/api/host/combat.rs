@@ -1597,7 +1597,9 @@ impl World {
         };
         let mut filter = filter.clone();
         filter.zones.get_or_insert_with(|| vec![view.zone]);
-        select_filtered(self, ctx, &filter, departed.as_ref()).is_ok_and(|r| r.items.contains(&id))
+        let mut ctx = ctx.clone();
+        (ctx.bindings).insert(crate::interp::AS_SOURCE.into(), vec![]);
+        select_filtered(self, &ctx, &filter, departed.as_ref()).is_ok_and(|r| r.items.contains(&id))
     }
 
     /// CR 615.1a, 615.2, 615.10. Recompute printed prevention against
@@ -1843,6 +1845,7 @@ impl World {
                             .filter(|&source| {
                                 self.object(source)
                                     .or_else(|| self.lki(source))
+                                    .map(|view| self.as_damage_source(view))
                                     .is_some_and(|view| {
                                         !matches!(source_zone,Some(FilterValue::Zone(zone)) if *zone!=view.zone) &&
                                         crate::interp::eval_predicate_object(
@@ -2074,7 +2077,8 @@ impl World {
                 !params.contains_key("objects")
                     || source.is_some_and(|id| {
                         use crate::interp::InterpEnv;
-                        self.object(id).or_else(|| self.lki(id)).is_some_and(|v| {
+                        let view = self.object(id).or_else(|| self.lki(id));
+                        view.map(|v| self.as_damage_source(v)).is_some_and(|v| {
                             self.influence(entry.controller, v.controller.unwrap_or(v.owner))
                                 && self.covers(entry, &v)
                         })
@@ -2176,7 +2180,9 @@ impl World {
                     let EventSubject::Object(sel) = &r.matcher.affected else {
                         continue;
                     };
-                    let Ok(mut sources) = select_objects(self, &ctx, sel) else {
+                    let mut named = ctx.clone();
+                    (named.bindings).insert(crate::interp::AS_SOURCE.into(), vec![]);
+                    let Ok(mut sources) = select_objects(self, &named, sel) else {
                         continue;
                     };
                     sources.items.extend(

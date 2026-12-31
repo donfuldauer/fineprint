@@ -496,6 +496,13 @@ impl World {
                 forced.push(EffectId::new(raw));
             }
         }
+        // CR 601.2i, 614.1c. The next spell becomes a permanent with these counters.
+        let counters = self.next_spell_counters(payer, spell);
+        if !counters.is_empty() {
+            forced.extend(counters.iter().map(|(id, ..)| *id));
+            let counters = counters.into_iter().map(|(_, kind, n)| (kind, n));
+            self.enter_with(spell, payer, counters.collect())?;
+        }
         if !forced.is_empty() {
             self.expire_flow_with(None, forced)?;
             self.play.rules = self.live_rules()?;

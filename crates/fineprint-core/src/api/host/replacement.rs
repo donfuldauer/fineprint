@@ -124,6 +124,9 @@ pub(super) fn is_entry_rule(rule: &fineprint_dsl::ability::RuleModification) -> 
             .is_some_and(|a| a == "ENTER_TAPPED")
 }
 
+/// The member of a rule that is about the next matching spell that its controller casts.
+const NEXT_CAST: &str = "nextCast";
+
 /// The replacement ability that a live rule of a resolved effect stands for: permanents enter with
 /// counters, counters that are put are changed, or cards are exiled instead of going to a graveyard.
 /// `Err` says what a match couldn't carry out, `None` that `rule` is no such rule (REQ-ING-008).
@@ -162,8 +165,9 @@ fn replacing_rule(
                 kind,
                 count,
                 filter,
-                only(&["objects", "counterKind", "count", "once"])
-                    && param("once").is_none_or(|v| v == true),
+                only(&["objects", "counterKind", "count", "once", NEXT_CAST])
+                    && param("once").is_none_or(|v| v == true)
+                    && param(NEXT_CAST).is_none_or(|v| v == true && param("once").is_none()),
             ) else {
                 return refuse(
                     "it needs a filter of permanents, a counterKind and a positive count",
@@ -2160,6 +2164,10 @@ impl World {
         rules
             .into_iter()
             .filter_map(|(id, effect)| {
+                // A rule about the next spell waits for that spell.
+                if effect.modification.params.contains_key(NEXT_CAST) {
+                    return None;
+                }
                 let mut ability = replacing_rule(&effect.modification)?.ok()?;
                 if ability.matcher.event != event {
                     return None;
@@ -2187,6 +2195,77 @@ impl World {
             self.expire_flow_with(None, vec![used])?;
         }
         Ok(())
+    }
+
+    /// CR 601.2i, 614.1c. The rules by which the next spell that `caster` casts becomes a permanent
+    /// with counters, as far as they are about `spell`, with the kind and the number of each.
+    pub(super) fn next_spell_counters(
+        &self,
+        caster: PlayerId,
+        spell: ObjectId,
+    ) -> Vec<(fineprint_base::ids::EffectId, String, u32)> {
+        let rules = self.play.hooks.flow.post.rule_effects();
+        rules
+            .into_iter()
+            .filter_map(|(id, effect)| {
+                let params = &effect.modification.params;
+                if !params.contains_key(NEXT_CAST) || effect.controller != caster {
+                    return None;
+                }
+                replacing_rule(&effect.modification)?.ok()?;
+                let entry = crate::layers::RuleEntry {
+                    id,
+                    players: BTreeSet::new(),
+                    source: effect.source,
+                    controller: effect.controller,
+                    timestamp: effect.timestamp,
+                    modification: effect.modification.clone(),
+                };
+                let kind = params.get("counterKind")?.as_str()?.to_owned();
+                let count = u32::try_from(params.get("count")?.as_u64()?).ok()?;
+                self.combat_selects(&entry, "objects", spell)
+                    .then_some((id, kind, count))
+            })
+            .collect()
+    }
+
+    /// CR 111.2, 614.1. The batch without the tokens that a live rule exiles instead of letting
+    /// them enter. Each token is looked at as it would be on the battlefield (CR 614.12).
+    pub(super) fn without_exiled_tokens(&self, batch: EventBatch) -> Result<EventBatch, Interrupt> {
+        let rules: Vec<_> = (self.play.hooks.flow.post.rule_effects().into_iter())
+            .filter(|(_, e)| {
+                e.modification.kind == fineprint_dsl::ability::RuleKind::ZoneRule
+                    && (e.modification.params.get("action")).is_some_and(|a| a == "ENTER_TO_EXILE")
+            })
+            .map(|(id, effect)| crate::layers::RuleEntry {
+                id,
+                players: BTreeSet::new(),
+                source: effect.source,
+                controller: effect.controller,
+                timestamp: effect.timestamp,
+                modification: effect.modification.clone(),
+            })
+            .collect();
+        if rules.is_empty() {
+            return Ok(batch);
+        }
+        let mut kept = Vec::new();
+        for event in batch.events() {
+            if let GameEvent::CreateToken { card, .. } = event.event() {
+                let mut projected = self.clone();
+                projected
+                    .with_context(|ctx| ctx.execute(event.clone()))
+                    .map_err(|e| failure(e.to_string()))?;
+                let there = projected.zones.object_of_card(*card);
+                if there.is_some_and(|id| {
+                    (rules.iter()).any(|rule| projected.combat_selects(rule, "objects", id))
+                }) {
+                    continue;
+                }
+            }
+            kept.push(event.clone());
+        }
+        Ok(EventBatch::new(kept))
     }
 
     /// CR 611.2c. The permanents that a live rule of a resolved effect exiles instead of letting

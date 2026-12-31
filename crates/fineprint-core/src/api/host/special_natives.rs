@@ -92,6 +92,7 @@ impl World {
             "native.action.sacrifice_each" => self.sacrifice_one_of_each(choices, ctx, params),
             "native.choice.word" => self.choose_subtype_for(choices, ctx, params),
             "native.damage.last_source" => self.last_damage_dealer(choices, ctx, params),
+            "native.choice.cast_spell" => self.choose_cast_spell(choices, ctx, params),
             "native.combat.destroy_blocked" => self.destroy_blocked(choices, ctx, params),
             "native.trigger.unless_paid" => self.delay_unless_paid(choices, ctx, params),
             _ => Err(invalid()),
@@ -505,6 +506,68 @@ impl World {
         Ok(())
     }
 
+    // CR 608.2d, 608.2i. A player who cast a matching spell this turn is chosen, and then one of
+    // those spells, wherever it is now. The body names both.
+    fn choose_cast_spell(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        params: &Params,
+    ) -> Result<(), Interrupt> {
+        only(params, &["matches", "var", "caster", "body"])?;
+        let var = variable(params)?;
+        let caster: String = read(params, "caster")?;
+        let matches: PredicateAST = read(params, "matches")?;
+        let body: Vec<serde_json::Value> = read(params, "body")?;
+        let source = ctx.source.ok_or_else(invalid)?;
+        if caster.len() < 2 || !caster.starts_with('$') || caster == var || body.is_empty() {
+            return Err(invalid());
+        }
+        let here = InterpEnv::players(self);
+        let mut spells = vec![];
+        for (player, view) in &self.play.cast {
+            if here.contains(player)
+                && interp::eval_predicate_object(self, ctx, &matches, view)
+                    .map_err(|_| invalid())?
+            {
+                let name = view.characteristics.names.iter().next().cloned();
+                spells.push((*player, view.id, name.unwrap_or_default()));
+            }
+        }
+        let players: BTreeSet<PlayerId> = spells.iter().map(|s| s.0).collect();
+        let called = |p: &PlayerId| format!("Player {}", p.get());
+        let Some(mut player) = players.first().copied() else {
+            return Ok(());
+        };
+        if players.len() > 1 {
+            let words = players.iter().map(called).collect();
+            let word = text(choices, ctx.controller, source, "ANCHOR_WORD", words)?;
+            let named = players.iter().find(|p| called(p) == word);
+            player = *named.ok_or_else(invalid)?;
+        }
+        spells.retain(|s| s.0 == player);
+        // Spells with one name are told apart by the order in which they were cast.
+        let labels: Vec<String> = (spells.iter().enumerate())
+            .map(|(i, s)| format!("{}. {}", i + 1, s.2))
+            .collect();
+        let mut at = 0;
+        if labels.len() > 1 {
+            let word = text(
+                choices,
+                ctx.controller,
+                source,
+                "ANCHOR_WORD",
+                labels.clone(),
+            )?;
+            at = labels.iter().position(|l| *l == word).ok_or_else(invalid)?;
+        }
+        let mut own = ctx.clone();
+        own.bindings.insert(caster, vec![Referent::Player(player)]);
+        own.bindings
+            .insert(var, vec![Referent::Object(spells[at].1)]);
+        self.run_steps(choices, &own, body)
+    }
+
     // CR 119.3, 608.2h. The player who controlled the last matching source that dealt damage to
     // the controller of the effect this turn, as it dealt the damage.
     fn last_damage_dealer(
@@ -542,6 +605,7 @@ impl World {
                 continue;
             };
             view.controller = source_controller.or(view.controller);
+            let view = self.as_damage_source(view);
             if interp::eval_predicate_object(self, ctx, &matches, &view).map_err(|_| invalid())? {
                 found = view.controller;
                 break;

@@ -1634,7 +1634,7 @@ impl World {
         }
         let mut checked = false;
         let mut refused: Option<Vec<u32>> = None;
-        for x in lo..=hi {
+        for x in (lo..=hi).filter(|x| law.values.is_empty() || law.values.contains(x)) {
             let Announce::Legal(modes) = legal(Some(x)) else {
                 continue;
             };
@@ -2383,6 +2383,9 @@ impl CastState for World {
             repeats_allowed: set.repeats_allowed == Some(true),
             mode_costs,
         })
+    }
+    fn x_values(&self, req: &CastRequest) -> Vec<u64> {
+        self.x_law(req).values
     }
     fn mode_spent(&self, req: &CastRequest, mode: u32) -> bool {
         self.mode_used_up(req, mode)

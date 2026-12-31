@@ -425,6 +425,26 @@ pub(super) fn copy_price_fault(call: &serde_json::Map<String, Value>) -> Option<
         return None;
     }
     let params = call.get("params")?;
+    if let Some(named) = params.get(crate::support::smoke::NAMED_CARDS) {
+        let ids = serde_json::from_value::<Vec<String>>(named.clone()).unwrap_or_default();
+        let unlike: std::collections::BTreeSet<&String> = ids.iter().collect();
+        if !(1..=64).contains(&ids.len())
+            || unlike.len() != ids.len()
+            || ids.iter().any(String::is_empty)
+            || params.get("objects").is_some()
+        {
+            let why = "namedCards is a list of different cards, without objects";
+            return Some(format!("native.copy.cast_copy_of_card: {why}"));
+        }
+    }
+    if let Some(less) = params.get("less")
+        && !(less.as_i64().is_some_and(|n| (1..=64).contains(&n))
+            && params.get("offer").is_none()
+            && params.get("withoutPaying").is_none_or(|v| v == false))
+    {
+        let why = "less is a positive number, without offer and withoutPaying";
+        return Some(format!("native.copy.cast_copy_of_card: {why}"));
+    }
     let cost: Result<Vec<CostAST>, _> = serde_json::from_value(params.get("altCost")?.clone());
     let sound =
         cost.is_ok_and(|c| !c.is_empty()) && params.get("withoutPaying").is_none_or(|v| v == false);
@@ -781,6 +801,47 @@ impl World {
             return vec![];
         }
         found
+    }
+
+    /// CR 601.2f. While `action` lets `caster` cast one spell, that spell costs `less` generic mana
+    /// less.
+    pub(super) fn with_price_cut(
+        &mut self,
+        caster: PlayerId,
+        less: Option<i64>,
+        action: impl FnOnce(&mut Self) -> Result<(), Interrupt>,
+    ) -> Result<(), Interrupt> {
+        let Some(less) = less else {
+            return action(self);
+        };
+        let modification = serde_json::from_value(serde_json::json!({
+            "type":"RULE","kind":"COST_REDUCTION","params":{
+                "genericAmount":{"LITERAL":less},"objects":{"zones":["STACK"]},
+                "players":{"ref":"CONTROLLER"}}}))
+        .map_err(|e| failure(e.to_string()))?;
+        let fineprint_dsl::ability::StaticEffect::Rule(modification) = modification else {
+            return Err(failure("a price is a rule".into()));
+        };
+        let timestamp = self
+            .game
+            .stamp_resolved_effect()
+            .map_err(|e| failure(e.to_string()))?;
+        let id = (self.game.issue_effect_id()).map_err(|e| failure(e.to_string()))?;
+        let effect = crate::layers::RuleEffect {
+            source: None,
+            controller: caster,
+            timestamp,
+            origin: crate::layers::EffectOrigin::Resolved,
+            players: crate::layers::PlayerAffected::Fixed([caster].into()),
+            modification,
+        };
+        (self.play.hooks.flow.post.register_rule(id, effect))
+            .map_err(|e| failure(e.to_string()))?;
+        self.play.rules = self.live_rules()?;
+        let result = action(self);
+        self.play.hooks.flow.post.remove(id);
+        self.play.rules = self.live_rules()?;
+        result
     }
 
     /// CR 614.1c, 614.12. The permanent that `spell` becomes enters with `counters`.

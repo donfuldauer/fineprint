@@ -85,6 +85,8 @@ pub(super) struct Hooks {
     // next, so neither outlives one emitted batch.
     pub(super) resolved_spell: Option<ObjectId>,
     pub(super) revealed_on_draw: std::collections::BTreeSet<ObjectId>,
+    /// First cards of a turn that their player chose to reveal as they were drawn.
+    pub(super) first_draws_shown: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,
     // The card that is being played as a land (CR 116.2a), only while it enters. Never encoded or
     // hashed: a choice made meanwhile starts the action again.
@@ -138,7 +140,7 @@ pub(super) struct Hooks {
     pub(super) open_zones: Vec<(super::open_zones::OpenZone, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, open_zones, playing_land, restart_keeps } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, first_draws_shown, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, open_zones, playing_land, restart_keeps } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
 
 pub(super) use crate::interp::moved_key;
 
@@ -2243,6 +2245,7 @@ impl World {
         )?;
         let mut inherited = fixed.clone();
         let batch = self.multiply_tokens(choices, batch, &mut inherited)?;
+        let batch = self.without_exiled_tokens(batch)?;
         let batch = self.token_entry_prices(choices, batch)?;
         let fixed = &inherited;
         let mut attachments = Vec::new();

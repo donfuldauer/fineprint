@@ -55,11 +55,35 @@ fn name_fault(rule: &RuleModification) -> Option<String> {
     (!sound).then(|| "COUNTS_AS_NAMED: a ZONE_RULE with a name only".into())
 }
 
+/// The action of a `ZONE_RULE` with the permanents and spells that are colorless as sources of
+/// damage, whatever their colors are.
+const COLORLESS_SOURCES: &str = "COLORLESS_SOURCES";
+
+/// REQ-ING-008. What keeps a `COLORLESS_SOURCES` from doing anything.
+fn colorless_fault(rule: &RuleModification) -> Option<String> {
+    use fineprint_dsl::expr::ObjectSelectorAST;
+    let sound = rule.kind == RuleKind::ZoneRule
+        && rule.cost.is_none()
+        && rule.params.len() == 2
+        && rule.params.get("objects").is_some_and(|raw| {
+            matches!(serde_json::from_value(raw.clone()), Ok(ObjectSelectorAST::Filter(f))
+                if f.count.is_none()
+                    && f.ordering.is_none()
+                    && f.zones.iter().flatten().all(|z| matches!(z, Zone::Battlefield | Zone::Stack)))
+        });
+    (!sound).then(|| {
+        "COLORLESS_SOURCES: a ZONE_RULE with a filter of permanents and spells only".into()
+    })
+}
+
 /// REQ-ING-008. What keeps an offered payment from being made.
 pub(super) fn offer_fault(rule: &RuleModification) -> Option<String> {
     let action = rule.params.get("action")?.as_str()?;
     if action == COUNTS_AS_NAMED {
         return name_fault(rule);
+    }
+    if action == COLORLESS_SOURCES {
+        return colorless_fault(rule);
     }
     let named = action == MAY_PAY;
     if !named && !matches!(action, REROLL_DICE | CHANGE_ROLL) {
@@ -104,6 +128,23 @@ impl World {
             .any(|e| e.id == source && matches!(e.kind, crate::resolve::EntryKind::Spell(_)))
             && crate::interp::InterpEnv::object(self, source)
                 .is_some_and(|view| view.characteristics.names.contains(name))
+    }
+
+    /// CR 609.7. Whether a rule makes `view` a colorless source of damage.
+    pub(super) fn is_colorless_source(&self, view: &crate::interp::ObjectView) -> bool {
+        (self.play.rules.entries(RuleKind::ZoneRule).iter())
+            .any(|e| e.action() == Some(COLORLESS_SOURCES) && self.covers(e, view))
+    }
+
+    /// `view` with the colors that it has as a source of damage.
+    pub(super) fn as_damage_source(
+        &self,
+        mut view: crate::interp::ObjectView,
+    ) -> crate::interp::ObjectView {
+        if self.is_colorless_source(&view) {
+            view.characteristics.colors = fineprint_dsl::card::ColorBitmask::NONE;
+        }
+        view
     }
 
     /// CR 116.2. The payments that rules offer `p` now, each with the object that it is about.
