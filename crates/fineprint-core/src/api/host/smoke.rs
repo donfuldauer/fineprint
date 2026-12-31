@@ -493,7 +493,6 @@ impl World {
                     | "earlierInstantsAndSorceries"
                     | "ownEarlierInstantsAndSorceries" => number(),
                     "defenders" => EventField::Players(vec![opponent]),
-                    "amount" | "batchCount" | "castX" | "remaining" | "turnOrdinal" => number(),
                     _ => EventField::Object(subject),
                 };
                 (var, value)

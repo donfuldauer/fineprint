@@ -31,9 +31,8 @@ const GRAVE_ABILITIES: &str = "controller.graveyardAbilitiesThisTurn";
 
 /// What is counted for each player, with the memory key. One that doesn't end in `ThisTurn` counts
 /// over the whole match.
-const DEEDS: [(EventKind, &str); 8] = [
+const DEEDS: [(EventKind, &str); 9] = [
     (EventKind::TurnedFaceUp, "controller.turnedFaceUpThisTurn"),
-const DEEDS: [(EventKind, &str); 5] = [
     (EventKind::Venture, VENTURES),
     (EventKind::Cast, "controller.spellsCastThisGame"),
     (EventKind::Cycled, "controller.cyclesThisTurn"),
@@ -280,6 +279,8 @@ impl World {
                 self.play.chronicle.deemed.insert(kind.to_owned());
             }
         }
+    }
+
     /// CR 508.1d, 701.15b. Whether a requirement asks the creature to attack.
     fn had_to_attack(&self, id: ObjectId) -> bool {
         !crate::combat::AttackHost::goaded_by(self, id).is_empty()
@@ -552,10 +553,6 @@ impl World {
             for (kind, key) in DEEDS {
                 let counts =
                     event.kinds.contains(&kind) && super::event_details::counts_for(event, key);
-                if counts && self.uses_turn_fact(key) {
-                let counts = event.kinds.contains(&kind)
-                    && (kind != EventKind::Activated
-                        || event.fields.get("loyalty") == Some(&truth(true)));
                 let read = || {
                     self.uses_turn_fact(key)
                         || key == VENTURES && self.uses_turn_fact("maxVenturesPerTurn")
@@ -587,6 +584,8 @@ impl World {
                 *n = n.saturating_add(1);
             }
         }
+    }
+
     /// CR 705.1. Notes that `player` flips coins, and says whether an effect makes these coins, the
     /// first of the turn, come up heads.
     pub(super) fn first_flip_is_heads(&mut self, player: PlayerId) -> bool {
@@ -643,9 +642,7 @@ impl World {
         if !named
             && DEEDS.iter().all(|(_, known)| *known != key)
             && !super::TURN_DEEDS.contains(&key)
-        if !key.starts_with(COMPLETED)
             && key != REIGNED
-            && DEEDS.iter().all(|(_, known)| *known != key)
         {
             return None;
         }

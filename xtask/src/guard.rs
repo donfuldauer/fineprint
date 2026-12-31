@@ -747,11 +747,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/activated_keywords.rs", "attack_requirement") => kind == "AttackRequirement",
         ("api/host/rules.rs", "loss_immunity") => kind == "WinLoseRule",
         ("api/host/rules.rs", "damage_floor" | "life_floor_fault") => kind == "LifeRule",
-        ("api/host/loyalty_window.rs", "boasts_twice" | "exhausts_again") => {
-            kind == "TimingPermission"
-        }
         ("api/host/event_details.rs", "ward_silenced" | "extra_rooms") => kind == "TriggerRule",
-        ("api/host/loyalty_window.rs", "boasts_twice" | "power_up_extras") => {
+        ("api/host/loyalty_window.rs", "boasts_twice" | "exhausts_again" | "power_up_extras") => {
             kind == "TimingPermission"
         }
         // What lethal damage is measured by (CR 120.6), attacking without tapping, whether a

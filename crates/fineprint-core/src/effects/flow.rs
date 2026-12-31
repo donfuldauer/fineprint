@@ -157,6 +157,8 @@ pub trait FlowHost: ContinuousHost {
     /// CR 120.8. The players to whom positive damage was dealt since `mark`.
     fn damaged_players(&self, _mark: u64) -> Vec<PlayerId> {
         Vec::new()
+    }
+
     /// CR 614.1a. `_player` begins to flip coins. Whether an effect makes all coins of this
     /// instruction come up heads and be won.
     fn coins_are_heads(&mut self, _player: PlayerId) -> bool {

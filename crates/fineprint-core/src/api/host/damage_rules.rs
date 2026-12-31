@@ -271,9 +271,6 @@ pub(super) fn infects(rule: &RuleModification) -> bool {
     rule.kind == RuleKind::DamageRule && rule.params.get("action").is_some_and(|v| v == "AS_INFECT")
 }
 
-impl World {
-    /// CR 702.80, 702.90b, 609.4. Tells the events whether all damage withers now, and to which
-    /// players it is dealt as though its source had infect.
 /// Whether damage that would take every loyalty counter of an object of `rule` leaves one.
 fn leaves_one(rule: &RuleModification) -> bool {
     rule.kind == RuleKind::DamageRule
@@ -291,7 +288,8 @@ impl World {
         if kept { (left - 1).max(0) } else { amount }
     }
 
-    /// CR 702.80, 609.4. Tells the events whether all damage withers now.
+    /// CR 702.80, 702.90b, 609.4. Tells the events whether all damage withers now, and to which
+    /// players it is dealt as though its source had infect.
     pub(super) fn note_wither(&mut self) {
         let rules = &self.play.rules;
         let mut entries = rules.entries(RuleKind::DamageRule).iter();
@@ -337,7 +335,6 @@ pub(super) fn damage_rule_fault(rule: &RuleModification) -> Option<String> {
         let sound = rule.params.contains_key("players") && rule.params.keys().all(known);
         return (!sound).then(|| "AS_INFECT needs `players` and nothing else".into());
     }
-    if keeps_damage(rule) {
     if keeps_damage(rule) || leaves_one(rule) {
         let objects = rule.params.get("objects").cloned().unwrap_or_default();
         let sound = rule

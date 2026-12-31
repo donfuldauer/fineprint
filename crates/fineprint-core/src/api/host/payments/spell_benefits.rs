@@ -240,11 +240,6 @@ impl World {
                 if !matches!(
                     kind,
                     "creature_haste" | "creature_haste_turn" | "creature_riot" | "creature_counter"
-                ) || !fineprint_dsl::vocab::RulesVocabulary::bundled()
-                    .ok()?
-                    .subtypes_of("Creature")
-                    .any(|name| name.to_ascii_lowercase() == subtype)
-                    "creature_haste" | "creature_haste_turn" | "creature_counter"
                 ) || quality != MULTICOLORED
                     && !fineprint_dsl::vocab::RulesVocabulary::bundled()
                         .ok()?

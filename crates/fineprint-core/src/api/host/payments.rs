@@ -2974,10 +2974,13 @@ impl World {
                     let earlier = (self.play.chronicle.activations.iter())
                         .filter(|((p, id, _), _)| *p == req.caster && described(*id))
                         .fold(0_i64, |sum, (_, n)| sum.saturating_add(*n));
-                    if ordinal.as_i64() != Some(earlier.saturating_add(1)) {
-                    // CR 602.2. Without a kind the activations with a matching target count.
-                    let nth = self.aimed_activations(entry, req.caster) + 1;
-                    if !target_dependent(entry) || ordinal.as_u64() != Some(nth) {
+                    // CR 602.2. With `ifTargetMatches` the activations with such a target count.
+                    let nth = if target_dependent(entry) {
+                        self.aimed_activations(entry, req.caster).saturating_add(1)
+                    } else {
+                        u64::try_from(earlier).unwrap_or(0).saturating_add(1)
+                    };
+                    if ordinal.as_u64() != Some(nth) {
                         return false;
                     }
                 }
@@ -3878,11 +3881,8 @@ impl World {
                 .filter_map(|l| l.per_turn)
                 .min()
                 .map(|n| if twice { n.max(2) } else { n }),
-            per_game: (v.iter().filter_map(|l| l.per_game).min()).filter(|_| !again),
-            per_game: v
-                .iter()
-                .filter_map(|l| l.per_game)
-                .min()
+            per_game: (v.iter().filter_map(|l| l.per_game).min())
+                .filter(|_| !again)
                 .map(|n| n.saturating_add(self.power_up_extras(p, id, &a.base.ability_id))),
         });
         let ctx = self.linked_context(p, id);

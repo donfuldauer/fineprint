@@ -257,10 +257,6 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
                     EventKind::Milled,
                     Some(("add", Field::Int(1..=64)) | ("multiply", Field::Int(2..=16))),
                 )
-                | (EventKind::FlippedCoin, Some(("extraCoins", Field::Int(1..=16)))) => {
-                    a.optional != Some(true)
-                }
-                (EventKind::Milled, Some(("add", Field::Int(1..=64))))
                 | (
                     EventKind::FlippedCoin,
                     Some(

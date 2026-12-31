@@ -544,7 +544,7 @@ impl World {
                     Some(_) => return Err(invalid()),
                 };
                 for id in objects(self, "objects")? {
-                    self.reselect_attack(choices, controller, id, None)?;
+                    self.reselect_attack(choices, controller, id, None, only_players)?;
                 }
             }
             // CR 508.7a. The effect names the player whom they attack from now on.
@@ -556,9 +556,8 @@ impl World {
                 let to = crate::effects::players_of(self, &ctx, &to)?;
                 if let [to] = to.as_slice() {
                     for id in objects(self, "objects")? {
-                        self.reselect_attack(choices, controller, id, Some(*to))?;
+                        self.reselect_attack(choices, controller, id, Some(*to), false)?;
                     }
-                    self.reselect_attack(choices, controller, id, only_players)?;
                 }
             }
             // CR 701.3. Name the old host so simultaneous reattachment cannot be undone.
