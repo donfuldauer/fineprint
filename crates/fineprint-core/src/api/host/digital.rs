@@ -171,7 +171,7 @@ impl World {
         self.play.digital.added.insert(card);
     }
     /// Whether `card` was in the deck of its owner as the game began.
-    pub(super) fn from_starting_deck(&self, card: CardId) -> bool {
+    pub(super) fn in_starting_deck(&self, card: CardId) -> bool {
         let marks = self.events.markers();
         !marks.is_token(card) && !marks.is_copy(card) && !self.play.digital.added.contains(&card)
     }
@@ -181,7 +181,7 @@ impl World {
             && self
                 .zones
                 .object(spell)
-                .is_some_and(|o| o.owner != caster || !self.from_starting_deck(o.card))
+                .is_some_and(|o| o.owner != caster || !self.in_starting_deck(o.card))
         {
             let n = self.play.digital.foreign_casts.entry(caster).or_default();
             *n = n.saturating_add(1);
@@ -248,7 +248,7 @@ impl World {
                 continue;
             };
             let query = LayoutQuery::new(ZoneKind::Library);
-            let Ok(printed) = crate::layouts::base_characteristics(def, &query, &self.vocabulary)
+            let Ok(printed) = crate::layouts::base_characteristics(def, &query, self.vocabulary)
             else {
                 continue;
             };

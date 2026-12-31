@@ -5805,3 +5805,116 @@ Behaviour of existing definitions that changes:
 - RETRACE offers its additional cost in play. Keywords given to a spell count for its damage.
 - With several targets, each announced share of a divided effect goes to its own target only.
 - A filter on an event that cannot have it is refused; before, it silently never held.
+
+## CR-402 — Choices, blocks of lines and more single shapes
+Requested by: parser (REQ-ING-007, REQ-DSL-003, REQ-DSL-010, REQ-DSL-014)   Kind: additive   Status: open
+Change:
+- **Choices as something enters, transforms or is turned over:**
+  - CHOOSE kind PLAYER with store chosenPlayer; REMEMBERED chosenPlayer/chosenPlayer2 in static abilities and replacement subjects.
+  - CHOOSE kind NUMBER with store chosenNumber; what follows a CHOOSE in the same ability reads it.
+  - CHOOSE kind MODE with store chosenWord; TEXT_TOKEN_MATCH of chosen words in static conditions.
+  - Memory value OBJECT (canonical tag 8, view kind "OBJECT").
+  - CHOOSE with min=max=2 for COLOR and CREATURE_TYPE; chooser EACH_OPPONENT.
+  - CHOOSE CARD_NAME among objects of named zones.
+  - native.choice.reveal {store}.
+  - native.choice.store for PLAYER, NUMBER, MODE, OBJECTS, two colors.
+  - REPLACEMENT of TRANSFORMED, CONVERTED, ATTACHED for SELF.
+- **Lines and links (reader):**
+  - Bullets and result rows are part of the line above them.
+  - Optional `covers` in the readings file.
+  - modes.differentTargets.
+  - Replacements can carry linkIds.
+  - LINKED exile selectors in static values.
+  - ZONE_RULE LOOK_AT_EXILED.
+  - oncePerTurn EACH without onlyMode for EXILE.
+  - rememberAppend in CREATE_TOKEN modifiers.
+- **Costs, mana and permissions:**
+  - UNLESS has costTimes, and cumulative upkeep costs its price per age counter.
+  - Cost UNTAP_OBJECTS.
+  - castFrom lists; costKeyword for more keywords.
+  - COST_REDUCTION and COST_INCREASE have perTarget.
+  - Cost changes have times.
+  - MANA_RULE LOST_BECOMES.
+  - CAST_PERMISSION has entryCounters and spendAs.
+  - PROHIBITION causes COSTS.
+  - PROHIBITION COPY.
+  - cast_copy_of_card has altCost.
+  - Costs read $castSpell.
+  - onlyIf and controller.attackedWith.
+  - SPEND_AS has sources.
+  - costFromMana for given keywords.
+  - costPaid.kicker for every reader.
+  - XMin for mana abilities.
+- **Combat, turns and events:**
+  - Restrictions onlyAlone, minOthers, alongside.
+  - onlyNearestOpponent; native.choice.store of a direction, also in activated abilities.
+  - onlyAttackers, player, exceptAttackers.
+  - MEMORY keys turn.firstUpkeep, turn.firstEnd, controller.ringTempts, controller.venuesVisitedThisTurn.
+  - activationTiming values.
+  - Target slot onlyAsChosen.
+  - Event kinds EVIDENCE_COLLECTED, FORAGED, TRAINED, FOUGHT.
+  - duringStep, duringUntapStep, $eventSubject.
+  - CONTROL_CHANGED of SELF, filter gained.
+  - SPECIAL_ACTION_TAKEN kinds.
+  - CREWED_THIS_TURN counts creatures that have left, except with zones BATTLEFIELD.
+  - PHASE_OUT until, tapOnPhaseIn.
+  - REMOVE_FROM_COMBAT unblocks; BECOME_BLOCKED by.
+  - ZONE_RULE EXTRA_VOTE.
+  - native.action.claim_prize, PRIZE_CLAIMED, visited.
+- **Characteristics and players:**
+  - Predicate IS_DOUBLE_FACED.
+  - Predicate HAS_ABILITY kind.
+  - Predicate COULD_BE_TARGET_OF.
+  - CARD_NAME candidates take a combination of card types and supertypes.
+  - CHOOSE_FROM PLAYER candidates SELECTOR.
+  - PROHIBITION players takes a predicate; objects can name AFFECTED.
+  - Static selectors read the enchanted player.
+  - Colors and MODIFY_PT in one zone off the battlefield; ADD_COLORS chosenColor.
+  - BASE_POWER and BASE_TOUGHNESS in the counts of layer 7c.
+  - Designation REVEALED_TOP.
+  - Static conditions read turn.controllerEnd and its kin.
+  - More conditions for effects of layers 4 and 5.
+  - Inline tokens chosenColor, chosenSubtype.
+  - MODIFY_EVENT basePower, baseToughness; tally entry.lifePaid.
+  - Static abilities give entry replacements.
+  - MIRACLE costFromMana, reduce.
+- **Objects, tokens and copies:**
+  - Inline tokens take `manaCost`.
+  - `except.power` and `toughness` of CREATE_COPY_TOKEN are values.
+  - CONNIVE takes `n`.
+  - SET_NAME.
+  - SET_TYPES takes `landTypes: []`.
+  - Filter `card` of EXPLORE.
+  - AMASS takes `rememberAs`.
+  - CREATE_EMBLEM takes ACTIVATED abilities.
+  - `previous: SAME_CONTROLLER`.
+  - TURN_FACE_UP reaches exile.
+  - ZONE_RULE EXILE_AS_RESOLVES.
+  - COPY_SPELL_OR_ABILITY takes `grants`.
+  - native.action.foretell.
+  - MOVE takes `enterAs`.
+  - `shuffled` and `tapped` of MANIFEST and CLOAK.
+  - ADD_ABILITY works in exile.
+  - GAIN_ACTIVATIONS reads exile and takes `oncePerTurn`.
+  - FOR_EACH takes `includeGone`.
+  - GRANT_CAST_TRIGGER for SELF.
+- **Digital instructions:**
+  - Intensity without a printed value starts at 0.
+  - CREATE_DELAYED_TRIGGER boon, uses, player, interveningIf, notThisTurn; MEMORY controller.boons.
+  - MEMORY intensity in static abilities; INTENSIFY amount.
+  - native.digital CONJURE_RANDOM; player, entryCounters, count, filter.
+  - PERPETUAL and thenEdit take types, colors, mana cost, base toughness, this ability and keywords with parameters.
+  - FOLLOW_MOVE bindHidden and digital actions; CHOOSE_MODE hidden.
+  - Designations STARTING_DECK and MARKED_DAMAGE; MEMORY controller.spellsCastNotFromStartingDeck.
+  - DAMAGE_RULE action KEEP_DAMAGE.
+  - ALT_COST_GRANT costFromManaValue.
+  - oncePer LAST_COMBAT.
+  - Target group DIFFERENT_NAMES.
+  - SHARES mostCommon; CREATURE_TYPE choice with a SELECTOR.
+  - MOVE to ANTE.
+Behaviour of existing definitions that changes:
+- Bullets and result rows are part of the line above them, so the numbers of later lines on the face shift. A written reading keeps its old number, except one for a header or a bullet alone.
+- "You may do A and B" isn't read with B outside the offer any more, and "it" after "manifest dread" isn't read as the wrong object.
+- CUMULATIVE_UPKEEP asks its price once per age counter in one payment.
+- CONTROL_CHANGED of SELF belongs to the former controller; the filter `gained` gives it to the new one.
+- The conditions of activated abilities with the timings BEFORE_ATTACKERS and its kin close after the first combat phase of the turn.

@@ -255,7 +255,7 @@ impl crate::layers::statics::StaticFacts for World {
                 ZoneId::Battlefield => self.permanents.get(id).map(|p| p.controller()),
                 _ => None,
             };
-            if holder.is_none_or(|p| p == o.owner) && self.from_starting_deck(o.card) {
+            if holder.is_none_or(|p| p == o.owner) && self.in_starting_deck(o.card) {
                 out.push("STARTING_DECK");
             }
         }
