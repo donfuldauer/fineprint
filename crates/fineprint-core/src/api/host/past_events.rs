@@ -516,6 +516,27 @@ impl World {
         }
     }
 
+    /// CR 509.1g. Lets every creature of a trial have blocked every other this turn, if the card on
+    /// trial compares a target with the creatures that an earlier one blocked.
+    pub(super) fn trial_blocks(&mut self) {
+        if !self.asks_for(&["blockedByIt"]) {
+            return;
+        }
+        let ids = self.zones.contents(ZoneId::Battlefield);
+        let mut creatures: Vec<_> = (ids.into_iter())
+            .filter_map(|id| InterpEnv::object(self, id))
+            .collect();
+        creatures.retain(|o| o.characteristics.card_types.contains("Creature"));
+        for (i, attacker) in creatures.iter().enumerate() {
+            for (j, blocker) in creatures.iter().enumerate() {
+                if i != j {
+                    let pair = (attacker.clone(), blocker.clone());
+                    self.play.block_pairs.push(pair);
+                }
+            }
+        }
+    }
+
     /// Lets every player have attacked the others this turn, with `id`, if the card on trial asks.
     pub(super) fn trial_attacks(&mut self, id: ObjectId) {
         if !self.asks_for(&["ATTACKED_THIS_TURN"]) {
