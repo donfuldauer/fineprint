@@ -86,7 +86,7 @@ pub use continuous::{
     hook_expires,
 };
 pub(crate) use continuous::{FROM_TURN, for_as_long_as_window, reflexive_on};
-pub(crate) use counters::announced_counters;
+pub(crate) use counters::{announced_counters, move_kinds};
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
 pub(crate) use damage::announced_damage;
 pub(crate) use damage::subject_parts;
@@ -105,8 +105,8 @@ pub(crate) use tokens::{
     check_modifiers, chosen_qualities, copy_exceptions, copy_originals, freeze_size,
     inline_template, value_exceptions,
 };
-pub(crate) use zones::choose_evidence;
 pub use zones::execute_zone_instruction;
+pub(crate) use zones::{ask_top_order, choose_evidence};
 
 use std::collections::BTreeSet;
 

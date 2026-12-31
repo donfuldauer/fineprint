@@ -28,7 +28,11 @@ pub(super) fn entry_ban_fault(rule: &RuleModification) -> Option<String> {
                         && zones.iter().all(|z| {
                             matches!(
                                 z,
-                                Zone::Graveyard | Zone::Library | Zone::Hand | Zone::Exile
+                                Zone::Graveyard
+                                    | Zone::Library
+                                    | Zone::Hand
+                                    | Zone::Exile
+                                    | Zone::Command
                             )
                         })
                 })
@@ -46,7 +50,7 @@ pub(super) fn entry_ban_fault(rule: &RuleModification) -> Option<String> {
                 .is_some_and(zoned)
     };
     (ours && !sound()).then(|| {
-        "PROHIBITION ENTER_BATTLEFIELD: it needs objects in a graveyard, library, hand or exile, \
+        "PROHIBITION ENTER_BATTLEFIELD: it needs objects in a graveyard, library, hand, exile or command zone, \
          and nothing else"
             .into()
     })

@@ -889,6 +889,88 @@ fn move_counters<H: TokenHost>(
     Ok(())
 }
 
+/// CR 122.5, 608.2d. Moves counters of several kinds from one permanent to another in one action:
+/// one of each kind that the second lacks, or one or more that the controller chooses. Says how many
+/// were moved.
+pub(crate) fn move_kinds<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    (from, to): (ObjectId, ObjectId),
+    lacking: bool,
+) -> Result<i64, Interrupt> {
+    let here = |host: &H, id| host.zones().object(id).is_some();
+    if from == to || !here(host, from) || !here(host, to) {
+        return Ok(0);
+    }
+    let mut held = host.object_counters(from);
+    let there = host.object_counters(to);
+    held.retain(|kind, n| *n > 0 && host.can_put_counter(to, kind));
+    if lacking {
+        held.retain(|kind, _| there.get(kind).copied().unwrap_or(0) <= 0);
+        held.values_mut().for_each(|n| *n = 1);
+    } else {
+        let last = held.keys().next_back().cloned();
+        let mut any = false;
+        for (kind, n) in &mut held {
+            // At least one counter moves.
+            let least = i64::from(!any && last.as_ref() == Some(kind));
+            *n = removal_number(choices, ctx, least, *n)?;
+            any |= *n > 0;
+        }
+        held.retain(|_, n| *n > 0);
+    }
+    let removals = held
+        .into_iter()
+        .map(|(kind, amount)| GameEvent::RemoveCounters {
+            target: CounterTarget::Object(from),
+            kind,
+            amount,
+        })
+        .collect();
+    let Some(report) = emit_events(host, choices, removals)? else {
+        return Ok(0);
+    };
+    let mut removed: BTreeMap<String, i64> = BTreeMap::new();
+    for event in report.executed.iter().flat_map(|b| &b.events) {
+        if let (
+            GameEvent::RemoveCounters {
+                target: CounterTarget::Object(id),
+                kind,
+                ..
+            },
+            Outcome::CountersRemoved { removed: n },
+        ) = (event.instance.event(), event.outcome)
+            && *id == from
+        {
+            let sum = removed.entry(kind.clone()).or_default();
+            *sum = sum.saturating_add(n);
+        }
+    }
+    if !here(host, to) {
+        return Ok(0);
+    }
+    let additions = removed
+        .iter()
+        .map(|(kind, &amount)| GameEvent::AddCounters {
+            target: CounterTarget::Object(to),
+            kind: kind.clone(),
+            amount,
+        })
+        .collect();
+    emit_events(host, choices, additions)?;
+    for kind in removed.keys() {
+        if here(host, to) && held_now(host, to, kind) {
+            ensure_counter_rules(host, to, kind)?;
+        }
+    }
+    Ok(removed.values().copied().fold(0, i64::saturating_add))
+}
+
+fn held_now<H: TokenHost>(host: &H, id: ObjectId, kind: &str) -> bool {
+    held(host, CounterTarget::Object(id), kind) > 0
+}
+
 // ---------------------------------------------------------------------------------------------
 // PROLIFERATE
 // ---------------------------------------------------------------------------------------------

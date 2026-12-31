@@ -224,6 +224,25 @@ impl Instruction {
                 Err("invalid split search destination".into())
             }
             I::SearchLibrary {
+                shares: Some(shared),
+                different_names,
+                remainder_zone,
+                shuffle_first,
+                include_graveyard,
+                include_hand,
+                choice,
+                ..
+            } if !matches!(shared.as_str(), "LAND_TYPE" | "CREATURE_TYPE")
+                || *different_names == Some(true)
+                || remainder_zone.is_some()
+                || *shuffle_first == Some(true)
+                || *include_graveyard == Some(true)
+                || *include_hand == Some(true)
+                || choice.as_ref().is_some_and(|s| s.random == Some(true)) =>
+            {
+                Err("shares is LAND_TYPE or CREATURE_TYPE, in a search of one library".into())
+            }
+            I::SearchLibrary {
                 different_names,
                 remainder_zone,
                 shuffle_first,
@@ -1274,6 +1293,7 @@ impl Instruction {
                 face_down,
                 link_id,
                 different_names,
+                shares,
                 remainder_zone,
                 split_chooser,
                 split_count,
@@ -1296,6 +1316,7 @@ impl Instruction {
                 put_opt(m, "faceDown", face_down.as_ref())?;
                 put_opt(m, "linkId", link_id.as_ref())?;
                 put_opt(m, "differentNames", different_names.as_ref())?;
+                put_opt(m, "shares", shares.as_ref())?;
                 put_opt(m, "remainderZone", remainder_zone.as_ref())?;
                 put_opt(m, "splitChooser", split_chooser.as_ref())?;
                 put_opt(m, "splitCount", split_count.as_ref())?;

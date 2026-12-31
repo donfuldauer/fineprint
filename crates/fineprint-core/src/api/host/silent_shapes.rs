@@ -128,6 +128,9 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
                 .all(|k| matches!(k.as_str(), "action" | "optional" | "players"));
         return (!sound).then(|| "EXTRA_VOTE: a ZONE_RULE with players and optional: true".into());
     }
+    if let Some(fault) = object_law_fault(rule) {
+        return Some(fault);
+    }
     // Players described by a predicate, and numbers about the affected player (`live_rules`).
     let described = super::World::described_players(rule).is_some();
     let affected = param("objects").is_some_and(super::combat::names_affected);
@@ -170,6 +173,43 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
         if f.zones.as_deref() == Some(&[Zone::Stack]) && f.count.is_none() && f.ordering.is_none());
     (param("maxSpellsPerTurn").is_some() && selector.is_some() && !counted)
         .then(|| "PROHIBITION maxSpellsPerTurn: its objects are a filter of the STACK".into())
+}
+
+/// REQ-ING-008. What keeps a rule about copies in a deck, counters that stay or have a ceiling,
+/// luminaries without loyalty, or what a spell can be countered by, from being carried out.
+fn object_law_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    use fineprint_dsl::expr::ObjectSelectorAST;
+    let param = |key: &str| rule.params.get(key);
+    let only = |keys: &[&str]| {
+        rule.cost.is_none() && rule.params.keys().all(|k| keys.contains(&k.as_str()))
+    };
+    let selects = |key: &str| {
+        param(key).is_some_and(|v| serde_json::from_value::<ObjectSelectorAST>(v.clone()).is_ok())
+    };
+    let zone = rule.kind == RuleKind::ZoneRule;
+    let checks = rule.kind == RuleKind::SbaRule;
+    let law = param("action").or_else(|| param("rule"))?.as_str()?;
+    let sound = match law {
+        "DECK_COPIES" => {
+            zone && only(&["action", "limit"])
+                && param("limit").is_none_or(|n| n.as_u64().is_some_and(|n| n > 0))
+        }
+        "KEEP_COUNTERS" => {
+            zone && only(&["action", "objects"])
+                && param("objects") == Some(&serde_json::json!({"ref":"SELF"}))
+        }
+        "NO_ZERO_LOYALTY" => checks && only(&["rule", "objects"]) && selects("objects"),
+        "COUNTER_LIMIT" => {
+            checks
+                && only(&["rule", "objects", "counterKind", "limit"])
+                && selects("objects")
+                && param("counterKind").is_some_and(|k| k.as_str().is_some_and(|k| !k.is_empty()))
+                && param("limit").is_some_and(|n| n.as_i64().is_some_and(|n| n >= 0))
+        }
+        "COUNTER" if rule.kind == RuleKind::Prohibition => param("by").is_none() || selects("by"),
+        _ => return None,
+    };
+    (!sound).then(|| format!("{law}: a wrong kind of rule, or a member that no match reads"))
 }
 
 /// CR 611.2b. Why the duration FOR_AS_LONG_AS `v` would be over before it starts: its predicate is

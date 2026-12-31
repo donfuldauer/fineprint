@@ -1402,9 +1402,10 @@ pub(crate) fn off_board_value(
                 reference: ReferenceAST::SelfRef,
                 attr: ObjectAttr::Counters(kind),
             } => {
-                *expr = ValueExpressionAST::Literal(
-                    world.counters(source).get(kind).copied().unwrap_or(0),
-                );
+                *expr = ValueExpressionAST::Literal(crate::interp::counters_of_kind(
+                    &world.counters(source),
+                    kind,
+                ));
             }
             ValueExpressionAST::Math { lhs, rhs, .. } => {
                 bind_counters(lhs, world, source);
@@ -2081,7 +2082,7 @@ pub(crate) fn for_affected(
             } => {
                 let n = match attr {
                     ObjectAttr::Counters(kind) => {
-                        object.map_or(0, |o| o.counters.get(kind).copied().unwrap_or(0))
+                        object.map_or(0, |o| crate::interp::counters_of_kind(&o.counters, kind))
                     }
                     ObjectAttr::ManaValue => object.map_or(0, |o| o.mana_value),
                     ObjectAttr::ColorCount => object.map_or(0, |o| {

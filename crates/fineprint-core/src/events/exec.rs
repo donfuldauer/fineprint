@@ -82,6 +82,18 @@ pub struct EventContext<'a> {
     pub provider: &'a dyn CharacteristicsProvider,
 }
 
+/// Whether an object with these characteristics keeps its counters as it changes zones
+/// (`ZONE_RULE` `KEEP_COUNTERS`).
+fn keeps_counters(c: &crate::objects::Characteristics) -> bool {
+    use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+    c.abilities.iter().any(|a| {
+        matches!(a, AbilityAST::Static(a) if a.effects.iter().any(|e| {
+            matches!(e, StaticEffect::Rule(r)
+                if r.params.get("action").is_some_and(|v| v == "KEEP_COUNTERS"))
+        }))
+    })
+}
+
 // CR 120.3, 608.2h. Read evaluated abilities, including granted ones.
 pub(crate) fn damage_keywords(
     c: &crate::objects::Characteristics,
@@ -828,6 +840,21 @@ impl EventContext<'_> {
             self.permanents.enter(moved.new, controller, self.turn())?;
             // A permanent put onto the battlefield face down is face down (CR 708.8).
             self.sync_face_down(moved.new)?;
+        }
+        // CR 101.1, 122.2. "Counters remain on [this object] as it moves", but not in a hidden zone.
+        let held = self.events.markers().counters(moved.old);
+        if !held.is_empty()
+            && !matches!(moved.to, ZoneId::Hand(_) | ZoneId::Library(_))
+            && self
+                .provider
+                .characteristics(moved.old)
+                .is_some_and(|c| keeps_counters(&c))
+        {
+            for (kind, amount) in held {
+                let holder = CounterTarget::Object(moved.new);
+                self.game.stamp_counters(counter_holder(holder), &kind)?;
+                self.set_counters(holder, &kind, amount);
+            }
         }
         // CR 122.2, CR 400.7: counters, marked damage and copy links cease to exist.
         self.events.markers_mut().forget(moved.old);

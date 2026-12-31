@@ -390,6 +390,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             face_down: opt_bool(o, "faceDown")?,
             link_id: opt_string(o, "linkId")?,
             different_names: opt_bool(o, "differentNames")?,
+            shares: opt_string(o, "shares")?,
             remainder_zone: opt(o, "remainderZone")?,
             split_chooser: opt(o, "splitChooser")?,
             split_count: o

@@ -1415,6 +1415,36 @@ impl World {
                 ids.filter(|&id| snap.combat_selects(r, "objects", id))
             })
             .collect();
+        let mut old_limits = None;
+        for rule in rules.entries(fineprint_dsl::ability::RuleKind::SbaRule) {
+            let params = &rule.modification.params;
+            let named = |v: &str| params.get("rule").is_some_and(|r| r == v);
+            // CR 101.2, 704.5i.
+            let stays = named("NO_ZERO_LOYALTY");
+            // CR 704.5r.
+            let limit = named("COUNTER_LIMIT").then(|| {
+                let kind = params.get("counterKind")?.as_str()?;
+                Some((kind.to_owned(), params.get("limit")?.as_i64()?))
+            });
+            let limit = limit.flatten();
+            if !stays && limit.is_none() {
+                continue;
+            }
+            for id in snap.permanents.ids() {
+                if !snap.combat_selects(rule, "objects", id) {
+                    continue;
+                }
+                if stays {
+                    self.sba_env.loyalty_exempt.insert(id);
+                }
+                if let Some((kind, most)) = &limit {
+                    old_limits.get_or_insert_with(|| self.sba_env.counter_limits.clone());
+                    let limits = self.sba_env.counter_limits.entry(id).or_default();
+                    let least = limits.entry(kind.clone()).or_insert(*most);
+                    *least = (*least).min(*most);
+                }
+            }
+        }
         self.sba_env.cannot_lose = snap.exempt_players(&rules, "CANT_LOSE");
         let mut life_only = snap.exempt_players(&rules, "IGNORE_NONPOSITIVE_LIFE");
         if crate::format::paired::enabled(&self.format) {
@@ -1530,6 +1560,10 @@ impl World {
         let followups = live.followups;
         self.sba_env.cannot_lose.clear();
         self.sba_env.legend_exempt.clear();
+        self.sba_env.loyalty_exempt.clear();
+        if let Some(old) = old_limits {
+            self.sba_env.counter_limits = old;
+        }
         if out.is_ok() {
             use crate::designations::{DesignationChange, DesignationHost};
             for p in snap.game.turn_order().iter().copied() {
@@ -2282,6 +2316,8 @@ mod feat_26_tests;
 mod feat_27_tests;
 #[cfg(test)]
 mod feat_2_tests;
+#[cfg(test)]
+mod feat_36_tests;
 #[cfg(test)]
 mod feat_3_tests;
 #[cfg(test)]

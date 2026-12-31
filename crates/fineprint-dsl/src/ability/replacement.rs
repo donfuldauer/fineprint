@@ -346,7 +346,7 @@ impl ReplacementOp {
                 {
                     return Err("COPY_ENTRY entryCounters requires counter kinds with positive amounts or X".into());
                 }
-                if !matches!(&**selector,ObjectSelectorAST::Filter(f) if f.count.is_none() && f.ordering.is_none() && matches!(f.zones.as_deref(),Some([Zone::Battlefield|Zone::Graveyard])))
+                if !matches!(&**selector,ObjectSelectorAST::Filter(f) if f.count.is_none() && f.ordering.is_none() && matches!(f.zones.as_deref(),Some([Zone::Battlefield|Zone::Graveyard|Zone::Exile])))
                 {
                     return Err("COPY_ENTRY requires an unbounded public filter".into());
                 }

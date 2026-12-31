@@ -181,6 +181,7 @@ pub(super) fn is_static(rule: Rule) -> bool {
             | Rule::split_discount
             | Rule::producer_discount
             | Rule::entry_ban
+            | Rule::deck_copies
     )
 }
 
@@ -241,6 +242,14 @@ pub(super) fn static_effects(pair: &Pair<'_, Rule>, envelope: &mut Value) -> Opt
             group["zones"] = json!(zones);
             json!({"type":"RULE","kind":"PROHIBITION","action":"ENTER_BATTLEFIELD",
                 "objects":group})
+        }
+        // It says nothing about a game: only the check of a deck reads it.
+        Rule::deck_copies => {
+            let mut rule = json!({"type":"RULE","kind":"ZONE_RULE","action":"DECK_COPIES"});
+            if let Some(most) = texts(pair, Rule::number).first() {
+                rule["limit"] = json!(quantity(most).filter(|n| *n > 0)?);
+            }
+            rule
         }
         _ => return None,
     }])

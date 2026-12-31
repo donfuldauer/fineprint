@@ -307,6 +307,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.choice.store", 1),
             key("native.combat.reselect_attack", 1),
             key("native.copy.cast_copy_of_card", 1),
+            key("native.counters.move", 1),
             key("native.damage.remove_all", 1),
             key("native.digital", 1),
             key("native.game.result", 1),
@@ -326,6 +327,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.turn.extra_turn", 1),
             key("native.turn.restart_game", 1),
             key("native.turn.skip", 1),
+            key("native.zone.reorder_graveyard", 1),
         ]
     );
     for id in [RESTART_GAME_ID, CONTROL_PLAYER_ID] {

@@ -14,6 +14,34 @@ use serde::{Deserialize, Serialize};
 use super::banlist::{BanListRef, BanListSource, CardCatalog};
 use super::config::{FormatConfig, PolicyAction};
 
+/// The number of copies that a deck can have by the card's own rule (`ZONE_RULE` `DECK_COPIES`),
+/// without its member `limit` any number.
+fn copies_allowed(def: &fineprint_dsl::card::CardDefinitionDSL) -> Option<u64> {
+    use fineprint_dsl::ability::{RuleKind, StaticEffect};
+    use fineprint_dsl::card::AbilityAST;
+    let rules = def.faces.iter().flat_map(|f| &f.abilities).flat_map(|a| {
+        let effects = match a {
+            AbilityAST::Static(a) => a.effects.as_slice(),
+            _ => &[],
+        };
+        effects.iter()
+    });
+    rules
+        .filter_map(|e| match e {
+            StaticEffect::Rule(r)
+                if r.kind == RuleKind::ZoneRule
+                    && r.params.get("action").is_some_and(|a| a == "DECK_COPIES") =>
+            {
+                Some(match r.params.get("limit") {
+                    None => u64::MAX,
+                    Some(n) => n.as_u64().unwrap_or(0),
+                })
+            }
+            _ => None,
+        })
+        .max()
+}
+
 // CR 701.31a, 701.32a, 701.33a, 701.45a. Check nested scripts too,
 // including command objects that do not appear in the regular deck.
 fn collect_variants(value: &serde_json::Value, variants: &mut BTreeSet<&'static str>) {
@@ -486,6 +514,12 @@ pub fn validate_deck(
         // CR 100.2a, CR 205.4c (basic land = basic supertype). Restricted cards are never exempt.
         let exempt =
             !restricted && format.deck.basic_land_exempt && facts.is_some_and(|f| f.is_basic_land);
+        // CR 100.2a, 101.1. What the card itself says about its copies; a restricted card keeps its
+        // limit.
+        let limit = match catalog.definition(id).and_then(copies_allowed) {
+            Some(own) if !restricted => own,
+            _ => limit,
+        };
         if !exempt && total > limit {
             all.push(issue(
                 DeckIssueCode::TooManyCopies,

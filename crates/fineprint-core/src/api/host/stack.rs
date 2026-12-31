@@ -310,12 +310,12 @@ impl CopyState for World {
         }
     }
 }
-/// The exceptions of a copied spell (CR 707.9). A spell has its colors from its mana cost, so those
-/// can't be changed here.
+/// The exceptions of a copied spell (CR 707.9). Its colors come from its mana cost, so an effect
+/// changes them, and the cost itself stays.
 pub(super) fn spell_exceptions(
     except: &BTreeMap<String, serde_json::Value>,
 ) -> Result<Vec<crate::layers::CopyException>, Interrupt> {
-    crate::effects::value_exceptions(except, &["colors", "addColors", "noManaCost"])
+    crate::effects::value_exceptions(except, &["noManaCost"])
 }
 
 /// `face` with the types and abilities that `changes` give.
@@ -1209,6 +1209,17 @@ impl World {
                         .map(spell_exceptions)
                         .transpose()?
                         .unwrap_or_default();
+                    // CR 105.3. The face of the copy keeps its mana cost, so its colors are changed
+                    // by an effect.
+                    use crate::layers::{CopyException, LayerModification};
+                    let colors: Vec<_> = exceptions
+                        .iter()
+                        .filter_map(|e| match e {
+                            CopyException::SetColors(c) => Some(LayerModification::SetColors(*c)),
+                            CopyException::AddColors(c) => Some(LayerModification::AddColors(*c)),
+                            _ => None,
+                        })
+                        .collect();
                     let epic = self.epic_original(ctx, objects);
                     for new_targets in requests {
                         let previous = self.play.hooks.active_storm;
@@ -1235,6 +1246,7 @@ impl World {
                             // CR 611.2a, 611.2c. The permanent that the copy becomes keeps them.
                             if self.zones.object(copy).is_some() {
                                 self.give_abilities(copy, copier, &given)?;
+                                self.give_abilities(copy, copier, &colors)?;
                             }
                             if epic.is_some() {
                                 self.remove_epic(copy)?;
@@ -1327,7 +1339,13 @@ impl World {
                 source: Some(id),
                 controller,
                 timestamp,
-                layer: fineprint_dsl::ability::Layer::L6,
+                layer: match modification {
+                    crate::layers::LayerModification::SetColors(_)
+                    | crate::layers::LayerModification::AddColors(_) => {
+                        fineprint_dsl::ability::Layer::L5
+                    }
+                    _ => fineprint_dsl::ability::Layer::L6,
+                },
                 is_cda: false,
                 origin: crate::layers::EffectOrigin::Resolved,
                 affected: crate::layers::Affected::Objects([id].into()),

@@ -106,6 +106,7 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
             NativeKey::new("native.choice.store", 1),
             NativeKey::new("native.combat.reselect_attack", 1),
             NativeKey::new("native.copy.cast_copy_of_card", 1),
+            NativeKey::new("native.counters.move", 1),
             NativeKey::new("native.damage.remove_all", 1),
             NativeKey::new("native.digital", 1),
             NativeKey::new("native.game.result", 1),
@@ -125,6 +126,7 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
             NativeKey::new("native.turn.extra_turn", 1),
             NativeKey::new(RESTART_GAME_ID, 1),
             NativeKey::new("native.turn.skip", 1),
+            NativeKey::new("native.zone.reorder_graveyard", 1),
         ]
     );
     for k in r.keys() {
