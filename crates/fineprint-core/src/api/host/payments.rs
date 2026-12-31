@@ -2163,6 +2163,11 @@ impl World {
         };
         let mut listed = vec![];
         for rule in rules.iter().filter(|r| optional_payment(r)) {
+            // CR 702.194a. Teamwork is no part of the total cost.
+            let power = rule.params.get("minTotalPower").and_then(|n| n.as_i64());
+            if power.is_some_and(|n| !board.can_pay_teamwork(req.caster, n)) {
+                continue;
+            }
             let same = |i: &u32| {
                 additional_at(&rules, *i as usize).is_some_and(|other| std::ptr::eq(rule, other))
             };
@@ -3569,19 +3574,21 @@ impl World {
         spec: &CostSpec,
         probes: &mut Probes,
     ) -> bool {
-        let emerge = matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="EMERGE");
+        // The sacrifices that the choice names already, or one more offering.
+        let named = !self.sacrifices_for(req, &proposal.costs).is_empty();
+        let chosen = proposal.costs.additional.clone();
         let offering = spec
             .additional_costs
             .iter()
             .enumerate()
             // The default answer names no additional cost.
-            .filter(|_| probes.offer)
+            .filter(|(i, _)| probes.offer && !chosen.contains(&(*i as u32)))
             .filter_map(|(i, key)| (key == "OFFERING").then_some(Some(i as u32)));
         // CR 118.11. An announced permanent that an effect keeps can pay another item too. That is
         // enough for an offer, but doesn't show that the cost can be paid.
         let may_stay = probes.offer && self.cost_effects_may_be_replaced();
         let mut looked_at = 0;
-        for index in emerge.then_some(None).into_iter().chain(offering) {
+        for index in named.then_some(None).into_iter().chain(offering) {
             let mut probe = proposal.clone();
             probe.costs.additional.extend(index);
             let wanted = self.sacrifices_for(req, &probe.costs);

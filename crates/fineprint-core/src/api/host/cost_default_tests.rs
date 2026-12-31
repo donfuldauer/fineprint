@@ -596,6 +596,27 @@ fn req_cast_001_additional_costs_in_objects_need_the_objects() {
     let (asked, done) = listed(&w, id, &[0]);
     assert_eq!(asked, Some(vec!["BARGAIN".to_owned()]));
     assert!(done.permanents.get(other).is_none());
+
+    // CR 702.48a: the test world has one creature, so that only one of two offerings can be paid.
+    let offering = json!({"kind":"KEYWORD","keyword":"OFFERING",
+        "params":{"quality":{"pred":"IS_CREATURE"}}});
+    let (mut w, id) = setup("{1}", vec![offering.clone(), offering], ZoneKind::Hand, 1);
+    let creature = put(&mut w, ZoneKind::Battlefield, 1);
+    for other in w.permanents.ids() {
+        if other != creature {
+            let card = w.zones.object(other).expect("object").card;
+            Arc::make_mut(&mut w.defs)
+                .get_mut(&card)
+                .expect("card")
+                .faces[0]
+                .card_types = vec!["Artifact".into()];
+        }
+    }
+    w.play.rules = w.live_rules().expect("rules");
+    let (asked, done) = listed(&w, id, &[1]);
+    assert_eq!(asked.map(|l| l.len()), Some(2));
+    assert!(done.permanents.get(creature).is_none());
+    assert_eq!(done.play.stack.len(), 1);
 }
 
 /// REQ-CAST-001; CR 601.2g: mana that the player can still make counts, also for life. A mana
