@@ -302,27 +302,30 @@ fn req_dsl_010_up_to_a_number_of_counters_divided() {
 /// REQ-DSL-010. CR 608.2d. The chosen objects together keep within a total.
 #[test]
 fn req_dsl_010_choice_with_a_total() {
-    let step = json!({"op":"TAP_OR_UNTAP","action":"TAP",
+    let step = json!({"op":"MOVE","toZone":"EXILE",
         "objects":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},
         "choice":{"chooser":me(),"kind":"OBJECTS","min":{"LITERAL":0},"max":{"LITERAL":9},
             "total":{"metric":"POWER","max":{"LITERAL":5}}}});
     round_trip(&step);
     let (mut w, source) = main_phase();
-    for _ in 0..4 {
-        put(&mut w, P1, ZoneKind::Battlefield, "Creature");
-    }
+    let bears = [(); 4].map(|()| put(&mut w, P1, ZoneKind::Battlefield, "Creature"));
     let ctx = super::environment::context(P1, source);
     let w = answered(
         &w,
         move |w, c| w.instruction(c, &ctx, &op(step.clone())),
-        |_| None,
+        move |q| {
+            let crate::choice::ChoicePayload::SelectObjectsFromZone { candidates } = &q.payload
+            else {
+                panic!("{q:?}");
+            };
+            let next = candidates.iter().find(|id| bears.contains(id));
+            let objects = next.copied().into_iter().collect();
+            Some(ChoiceResponse::SubmitObjectSelection { objects })
+        },
     );
-    let tapped = w
-        .permanents
-        .ids()
-        .into_iter()
-        .filter(|id| view(&w, *id).tapped);
-    assert!(tapped.map(|id| view(&w, id).power.unwrap()).sum::<i64>() <= 5);
+    // Of these with power 2, a third no longer fits.
+    let left = bears.iter().filter(|id| w.permanents.get(**id).is_some());
+    assert_eq!(left.count(), 2);
 }
 
 /// REQ-EVENT-001. CR 707.9. A copy has more exceptions if the entering object meets a condition.
@@ -335,6 +338,8 @@ fn req_event_001_copy_exceptions_with_a_condition() {
                 "selector":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}},
                 "exceptIf":{"if":{"pred":test},"except":{"power":7}}}]),
         );
+        let mut ability = ability;
+        ability[0]["tierHint"] = json!("COPY_ETB");
         assert!(!refused("Creature", ability.clone()), "{ability}");
         let (mut w, _) = main_phase();
         let relic = put(&mut w, P2, ZoneKind::Battlefield, "Artifact");
@@ -491,7 +496,7 @@ fn req_layer_005_linked_activations_once_each_turn() {
     let (mut w, source) = main_phase();
     let donor = put(&mut w, P1, ZoneKind::Exile, "Artifact");
     let gains = json!([{"kind":"ACTIVATED","abilityId":"test.gain",
-        "cost":{"cost":"PAY_MANA","mana":"{0}"},"effect":[gain(json!({"LITERAL":1}))]}]);
+        "cost":[{"cost":"PAY_MANA","mana":"{0}"}],"effect":[gain(json!({"LITERAL":1}))]}]);
     set(&mut w, donor, gains);
     w.remember(
         Some(source),
@@ -557,14 +562,25 @@ fn req_cast_001_cost_change_for_each_command_cast() {
     let ManaPart::Payable(mana) = basis.mana else {
         panic!("unpayable")
     };
-    assert_eq!(mana.generic, 5 + 2 * 2 - 2);
+    assert_eq!(mana.generic, 5 + 2 * 2);
+    // What reduces the total is known beside the cost itself.
+    let less = &w.spell_stages(&req, stack).reductions;
+    let less: Vec<_> = less
+        .iter()
+        .filter_map(|e| e.modification.cost.clone())
+        .collect();
+    let two = ManaCostDSL::parse("{2}").unwrap();
+    assert_eq!(
+        less,
+        [[fineprint_dsl::ability::CostAST::PayMana { mana: two }]]
+    );
 }
 
 /// REQ-DSL-015. CR 702.167. The materials of craft share a card type.
 #[test]
 fn req_dsl_015_craft_with_materials_that_share_a_type() {
     let ability = |more: Value| {
-        let mut params = json!({"cost":{"cost":"PAY_MANA","mana":"{0}"},
+        let mut params = json!({"cost":[{"cost":"PAY_MANA","mana":"{0}"}],
             "materials":[{"pred":"IS_CREATURE"}]});
         for (key, v) in more.as_object().unwrap() {
             params[key] = v.clone();
@@ -673,7 +689,7 @@ fn req_dsl_010_malformed_shapes_of_these_members() {
         json!({"metric":"POWER"}),
         json!({"metric":"POWER","max":{"LITERAL":3},"min":0}),
     ] {
-        unreadable(json!({"op":"TAP_OR_UNTAP","action":"TAP","objects":mine(),
+        unreadable(json!({"op":"MOVE","toZone":"EXILE","objects":mine(),
             "choice":{"chooser":me(),"kind":"OBJECTS","total":total}}));
     }
     for bad in [

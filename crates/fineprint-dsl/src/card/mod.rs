@@ -812,9 +812,10 @@ fn validate_grant_sources(value: &Value) -> Result<(), String> {
     }
     // The grants of abilities anywhere in `v`: in a static ability, and in an instruction that
     // starts a continuous effect.
-    fn granted(v: &Value) -> Result<usize, String> {
+    fn granted(v: &Value, fixed: bool) -> Result<usize, String> {
         match v {
             Value::Object(part) => {
+                let fixed = fixed || part.get("kind").is_some_and(|k| k == "STATIC");
                 let modification = part.get("modification").unwrap_or(&Value::Null);
                 let grant = &modification["ability"];
                 if part.get("type").is_some_and(|t| t == "CHAR")
@@ -826,13 +827,23 @@ fn validate_grant_sources(value: &Value) -> Result<(), String> {
                 {
                     return count(grant);
                 }
-                part.values().try_fold(0, |sum, x| Ok(sum + granted(x)?))
+                // The protection that a static ability gives names its giver.
+                if fixed
+                    && part.get("type").is_some_and(|t| t == "CHAR")
+                    && part.get("affected").is_some_and(|a| a["ref"] != "SELF")
+                    && modification["op"] == "ADD_KEYWORD"
+                    && modification["keyword"] == "PROTECTION"
+                {
+                    return count(&modification["params"]);
+                }
+                part.values()
+                    .try_fold(0, |sum, x| Ok(sum + granted(x, fixed)?))
             }
-            Value::Array(items) => items.iter().map(granted).sum(),
+            Value::Array(items) => items.iter().map(|x| granted(x, fixed)).sum(),
             _ => Ok(0),
         }
     }
-    let allowed = granted(&value["faces"])?;
+    let allowed = granted(&value["faces"], false)?;
     if total == allowed {
         Ok(())
     } else {

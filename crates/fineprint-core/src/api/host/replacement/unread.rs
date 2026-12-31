@@ -480,6 +480,13 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             let mut acted = false;
             let mut untallied = false;
             let mut missized = false;
+            // The names of the tallies begin alike, so that a misspelt one is found.
+            let unknown = ops.iter().any(|op| {
+                matches!(op, ReplacementOp::ModifyEvent { set }
+                    if matches!(set.get("counterMultiplier"), Some(Field::Name(n))
+                        if n.starts_with("entry.") && !is_entry_tally(n)))
+            });
+            let unsound = |op: &ReplacementOp| matches!(op, ReplacementOp::ModifyEvent { set } if unsound_entry_changes(set));
             for op in ops {
                 acted |= matches!(op, ReplacementOp::Instead { .. });
                 untallied |= !acted
@@ -493,6 +500,10 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             }
             if !matches!(a.matcher.affected, EventSubject::Object(_)) {
                 Some("a player")
+            } else if ops.iter().any(unsound) {
+                Some("an added type that is no word, or a base size that is not two numbers")
+            } else if unknown {
+                Some("a tally that no instruction leaves")
             } else if missized {
                 Some("a size that no tally gives")
             } else if untallied {

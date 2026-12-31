@@ -11,6 +11,7 @@ use super::*;
 use crate::api::IRulesEngine;
 use crate::choice::ChoiceTarget;
 use crate::combat::{AttackState, Declaration};
+use crate::effects::EffectHost;
 use crate::events::{DamageTarget, GameEvent};
 use crate::interp::{EvalContext, InterpEnv};
 use crate::permanent::{AttachTarget, AttackTarget};
@@ -165,7 +166,7 @@ fn creature() -> Value {
 
 /// An activated ability with `effect` on one target of `selector`.
 fn aimed(selector: Value, effect: Value) -> Value {
-    json!([{"kind":"ACTIVATED","abilityId":"test.aimed","cost":{"cost":"PAY_MANA","mana":"{0}"},
+    json!([{"kind":"ACTIVATED","abilityId":"test.aimed","cost":[{"cost":"PAY_MANA","mana":"{0}"}],
         "targets":[{"slot":0,"min":1,"max":1,"selector":selector}],"effect":[effect]}])
 }
 
@@ -175,13 +176,17 @@ fn target() -> Value {
 
 fn hit(w: &mut World, source: ObjectId, target: DamageTarget, amount: i64) {
     let source_controller = w.live_controller(source);
-    w.execute_one(GameEvent::Damage {
+    let event = GameEvent::Damage {
         source: Some(source),
         source_controller,
         target,
         amount,
         combat: false,
-    })
+    };
+    w.emit(
+        &mut ChoiceContext::auto_default(),
+        EventBatch::from_events(vec![event]),
+    )
     .unwrap();
 }
 
@@ -269,7 +274,7 @@ fn req_dsl_003_defending_players_and_the_one_of_an_attacker() {
 /// REQ-DSL-003. CR 509.1. Only blocks of the present combat phase.
 #[test]
 fn req_dsl_003_blocked_this_combat() {
-    let any = json!({"pred":"BLOCK_PAIR_THIS_TURN","role":"BLOCKER"});
+    let any = json!({"pred":"BLOCK_PAIR_THIS_TURN","role":"BLOCKED"});
     let mut now = any.clone();
     now["thisCombat"] = json!(true);
     let (mut w, source) = main_phase();
@@ -449,11 +454,14 @@ fn req_turn_002_required_to_attack_a_described_player() {
         rule(
             json!({"type":"RULE","kind":"ATTACK_REQUIREMENT","attackers":creatures(),
             "attackTarget":{"attackedPlayer":{"pred":"COMPARE","cmp":"GE",
-                "lhs":{"PLAYER_STAT":{"player":{"ref":"THAT_PLAYER"},"stat":"LIFE"}},
+                "lhs":{"PLAYER_ATTR":{"ref":"THAT_PLAYER","attr":"LIFE"}},
                 "rhs":{"LITERAL":life}}}}),
         )
     };
     assert!(!refused("Enchantment", must(5)));
+    let mut unread = must(5);
+    unread[0]["effects"][0]["attackTarget"]["attackedPlayer"]["lhs"] = json!({"UNKNOWN":1});
+    assert!(refused("Enchantment", unread));
     let (mut w, source) = main_phase();
     let bear = put(&mut w, P1, ZoneKind::Battlefield, "Creature");
     w.permanents.set_tapped(source, true).unwrap();
@@ -521,6 +529,8 @@ fn req_dsl_015_cost_paid_by_creatures_of_one_type() {
         set(&mut w, source, ability.clone());
         for name in types {
             let id = put(&mut w, P1, ZoneKind::Battlefield, "Creature");
+            // The type of artifact that all of them have doesn't count.
+            face(&mut w, id).card_types = vec!["Artifact".into(), "Creature".into()];
             face(&mut w, id).subtypes = vec![name.into(), "Equipment".into()];
         }
         live(&mut w);
@@ -539,7 +549,6 @@ fn req_dsl_015_cost_paid_by_creatures_of_one_type() {
 /// REQ-DSL-010. CR 611.2a. The next combat phase can be that of the turn in progress.
 #[test]
 fn req_dsl_010_through_the_next_combat_phase() {
-    use crate::effects::EffectHost;
     let duration = |more: Value| {
         let mut d = json!({"kind":"UNTIL_END_OF_NEXT_TURN_OF","player":me()});
         for (key, value) in more.as_object().unwrap() {
@@ -668,6 +677,9 @@ fn req_core_007_second_and_third_chosen_name() {
     let test = named("chosenName3");
     assert!(serde_json::from_value::<PredicateAST>(test.clone()).is_ok());
     assert!(!holds(&w, source, bear, &test));
+    // The names are those of the registered cards.
+    let known = defs().remove(0);
+    w.catalog = Arc::new([(known.card_def_id.clone(), known)].into());
     run(&mut w, source, store("chosenName3"));
     let kept = |w: &World| {
         let memory = w.memories.get(source).unwrap();
@@ -727,7 +739,7 @@ fn req_ing_008_malformed_shapes_of_combat_and_history() {
         "selector":{"zones":["BATTLEFIELD"],"pred":"HAD_ATTACHED","matches":creature()}});
     assert!(!refused("Creature", bonus_if(selected)));
     for wrong in [
-        json!({"pred":"BLOCK_PAIR_THIS_TURN","role":"BLOCKER","thisCombat":false}),
+        json!({"pred":"BLOCK_PAIR_THIS_TURN","role":"BLOCKED","thisCombat":false}),
         json!({"pred":"ATTACKED_BY"}),
         json!({"pred":"ATTACKED_BY","ref":"SELF","lastCombat":1}),
         json!({"pred":"WAS_ATTACHED_TO"}),

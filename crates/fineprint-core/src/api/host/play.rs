@@ -3024,7 +3024,16 @@ impl World {
                         .get("objects")
                         .is_some_and(names_owned_links)
                     {
-                        return self.combat_selects(e, "objects", id);
+                        let mut ctx = Self::rule_context(e);
+                        self.install_links(&mut ctx);
+                        let test = (e.modification.params.get("objects"))
+                            .and_then(|raw| serde_json::from_value(raw.clone()).ok());
+                        return test
+                            .zip(crate::interp::InterpEnv::object(self, id))
+                            .is_some_and(|(test, card)| {
+                                crate::interp::eval_predicate_object(self, &ctx, &test, &card)
+                                    == Ok(true)
+                            });
                     }
                     let mut ctx = Self::rule_context(e);
                     self.install_links(&mut ctx);
@@ -3143,9 +3152,7 @@ impl World {
         }
         let registry = crate::keywords::KeywordRegistry::with_all();
         let top = self.library_top_seen(p);
-        let every = rules
-            .applying(kind, p)
-            .any(super::cost_laws::any_graveyard);
+        let every = rules.applying(kind, p).any(super::cost_laws::any_graveyard);
         let others = self.zones.players().into_iter();
         let others = others.filter(|&o| every && o != p).map(ZoneId::Graveyard);
         [ZoneId::Graveyard(p), ZoneId::Exile]

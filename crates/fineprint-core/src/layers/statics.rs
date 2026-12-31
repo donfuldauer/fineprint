@@ -1567,6 +1567,7 @@ fn expression(
         },
         V::Memory(key)
             if key.starts_with("stored.")
+                || key.contains(crate::memory::CHOSE)
                 || key.starts_with(crate::interp::GREATEST_THIS_TURN)
                 || matches!(
                     key.as_str(),
@@ -3743,6 +3744,15 @@ fn gate_selector(sel: &ObjectSelectorAST) -> bool {
     }
     if exile_facts(sel) {
         return true;
+    }
+    // Permanents by what is attached to them now.
+    if let ObjectSelectorAST::Filter(f) = sel
+        && f.zones.as_deref() == Some(&[Zone::Battlefield])
+        && f.count.is_none()
+        && f.ordering.is_none()
+        && let Some(PredicateAST::HadAttached { matches }) = f.predicate.as_deref()
+    {
+        return before_grants(matches);
     }
     matches!(sel, ObjectSelectorAST::Filter(f) if f.count.is_none()
         && f.ordering.is_none()
