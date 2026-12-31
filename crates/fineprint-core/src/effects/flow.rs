@@ -1278,6 +1278,21 @@ fn roll<H: FlowHost>(
     Ok((throws, other))
 }
 
+/// CR 706.3. The result of one die with `faces` faces that `who` rolls.
+pub(crate) fn roll_one<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    who: PlayerId,
+    faces: u32,
+) -> Result<i64, Interrupt> {
+    let (throws, _) = roll(host, choices, ctx, who, faces, (1, None, 0))?;
+    throws
+        .first()
+        .map(|t| t.result)
+        .ok_or_else(|| broken("a die without a result"))
+}
+
 // CR 705–706. Evaluate a modifier once and distinguish the natural
 // die face from the final result. Each result belongs to this body.
 fn random_trial<H: FlowHost>(

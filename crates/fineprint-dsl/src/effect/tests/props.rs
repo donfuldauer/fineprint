@@ -270,6 +270,7 @@ fn gen_choose_mode(rng: &mut Pcg64Dxsm, depth: u32) -> Instruction {
                         x_bound: None,
                         single_graveyard: None,
                         per_opponent: None,
+                        per_player: None,
                         only_as_chosen: None,
                         group: None,
                         total: None,

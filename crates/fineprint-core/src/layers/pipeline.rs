@@ -1112,6 +1112,21 @@ pub(super) fn apply_effect(
                 c.rules_text = text;
             }
         }
+        // CR 612.1, 612.2, 613.1c. No effect of a later layer has given an ability yet.
+        LayerModification::RewriteText { category, from, to } => {
+            if let Some(text) = replace_in_rules_text(&c.rules_text, *category, from, to) {
+                c.rules_text = text;
+            }
+            let words = (*category, from.as_str(), to.as_str());
+            for ability in &mut c.abilities {
+                super::text::reword_ability(ability, words);
+            }
+            if *category != fineprint_dsl::text::RewritableCategory::ColorWord
+                && c.subtypes.remove(from)
+            {
+                c.subtypes.insert(to.clone());
+            }
+        }
         // CR 613.1d
         LayerModification::AddTypes {
             supertypes,

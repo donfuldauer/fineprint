@@ -174,6 +174,11 @@ pub(super) enum ModificationWire {
     AddAbility(AbilityAST),
     RemoveAllAbilities,
     RemoveNonmanaAbilities,
+    RewriteText {
+        category: RewritableCategory,
+        from: String,
+        to: String,
+    },
     RemoveKeyword(String),
     ForbidKeyword(String),
     RemoveAbility {
@@ -554,6 +559,11 @@ fn modification_to_wire(m: &LayerModification) -> ModificationWire {
         LayerModification::AddAbility(a) => ModificationWire::AddAbility(a.clone()),
         LayerModification::RemoveAllAbilities => ModificationWire::RemoveAllAbilities,
         LayerModification::RemoveNonmanaAbilities => ModificationWire::RemoveNonmanaAbilities,
+        LayerModification::RewriteText { category, from, to } => ModificationWire::RewriteText {
+            category: *category,
+            from: from.clone(),
+            to: to.clone(),
+        },
         LayerModification::RemoveAbility {
             ability_id,
             end_cost,
@@ -802,6 +812,9 @@ fn modification_from_wire(m: ModificationWire) -> Result<LayerModification, Stat
         ModificationWire::AddAbility(a) => LayerModification::AddAbility(a),
         ModificationWire::RemoveAllAbilities => LayerModification::RemoveAllAbilities,
         ModificationWire::RemoveNonmanaAbilities => LayerModification::RemoveNonmanaAbilities,
+        ModificationWire::RewriteText { category, from, to } => {
+            LayerModification::RewriteText { category, from, to }
+        }
         ModificationWire::RemoveAbility {
             ability_id,
             end_cost,

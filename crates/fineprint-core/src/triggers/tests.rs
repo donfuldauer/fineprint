@@ -3927,6 +3927,7 @@ fn target_slot(min: u32, max: u32) -> TargetSlotAST {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        per_player: None,
         only_as_chosen: None,
         group: None,
         total: None,

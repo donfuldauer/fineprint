@@ -241,7 +241,7 @@ impl CopyState for World {
                     .filter(|t| *t != ChoiceTarget::Object(id))
                     .collect();
                 let groups = if s.previous.is_some()
-                    || s.per_opponent == Some(true)
+                    || s.per_seat()
                     || s.single_graveyard == Some(true)
                     || s.group.is_some()
                 {
@@ -253,7 +253,7 @@ impl CopyState for World {
                             .filter(|t| t.slot == s.slot)
                             .map(|t| t.target),
                     );
-                    if s.per_opponent == Some(true) {
+                    if s.per_seat() {
                         self.controller_groups(
                             &pool,
                             self.play
@@ -1576,6 +1576,7 @@ impl World {
             x_bound: None,
             single_graveyard: None,
             per_opponent: None,
+            per_player: None,
             only_as_chosen: None,
             group: None,
             total: None,
@@ -1792,6 +1793,7 @@ impl World {
                 x_bound: None,
                 single_graveyard: None,
                 per_opponent: None,
+                per_player: None,
                 only_as_chosen: None,
                 group: None,
                 total: None,

@@ -103,6 +103,7 @@ mod rules_tests;
 mod sagas;
 mod sandbox;
 mod sba_facts;
+mod shared_natives;
 mod silent_shapes;
 pub(crate) mod smoke;
 mod specials;
@@ -2493,6 +2494,8 @@ mod feat_4_tests;
 mod feat_51_tests;
 #[cfg(test)]
 mod feat_52_tests;
+#[cfg(test)]
+mod feat_53_tests;
 #[cfg(test)]
 mod feat_5_tests;
 #[cfg(test)]

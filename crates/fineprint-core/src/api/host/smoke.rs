@@ -699,6 +699,7 @@ impl World {
             x_bound: None,
             single_graveyard: None,
             per_opponent: None,
+            per_player: None,
             only_as_chosen: None,
             group: None,
             total: None,
@@ -1289,9 +1290,9 @@ impl World {
             let (min, max) = self.slot_bounds(&ctx, slot);
             let mut candidates = self.spell_candidates(&ctx, slot);
             candidates.sort_by_key(|t| matches!(t,ChoiceTarget::Player(q) if *q==p));
-            if slot.per_opponent == Some(true) {
+            if slot.per_seat() {
                 let groups = self.controller_groups(&candidates, None);
-                let expected = self.opponent_target_count(p);
+                let expected = self.seat_target_count(slot, p, groups.len());
                 if min > 0 && groups.len() != expected {
                     return Err("missing a legal target for an opponent".into());
                 }
