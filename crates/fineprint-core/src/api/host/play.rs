@@ -2902,9 +2902,7 @@ impl World {
         }
         let registry = crate::keywords::KeywordRegistry::with_all();
         let top = self.library_top_seen(p);
-        let every = rules
-            .applying(kind, p)
-            .any(super::cost_laws::any_graveyard);
+        let every = rules.applying(kind, p).any(super::cost_laws::any_graveyard);
         let others = self.zones.players().into_iter();
         let others = others.filter(|&o| every && o != p).map(ZoneId::Graveyard);
         [ZoneId::Graveyard(p), ZoneId::Exile]
