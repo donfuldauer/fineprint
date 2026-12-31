@@ -4,12 +4,13 @@
 
 import type { Answer, Integer, PendingChoice, Target } from "@fineprint/wasm";
 import type { Halo } from "../contracts";
+import { UNKNOWN } from "../game/reading";
 import type { Decision, DecisionContext, TriggerInfo } from "./contract";
 import { attrs, button, el, picture, plural, rich, segmented, words } from "./dom";
 import { sortable, stepper } from "./fields";
 import { icon } from "./icons";
 import { objectKey, Panel, playerKey, range, Selection, targetKey, type Context, type Link } from "./panel";
-import { costText, happening, verdictText } from "./reasons";
+import { castWay, costText, happening, purpose, verdictText } from "./reasons";
 import { cardOption, passLabel } from "./words";
 
 type Of<K extends PendingChoice["choiceType"]> = Extract<PendingChoice, { choiceType: K }>;
@@ -52,12 +53,13 @@ export function createDecision(q: PendingChoice, context: DecisionContext): Deci
   }
 }
 
-/** Says which spell or ability is asking. */
-function origin(p: Panel) {
+/** Says which spell or ability is asking, and what it does unless the panel tells that itself. */
+function origin(p: Panel, text = true) {
   const { q, ctx } = p, source = q.reason.source;
-  const name = ctx.casting ?? (source === null ? null : ctx.label(objectKey(source)));
+  const name = ctx.about?.name ?? ctx.casting ?? (source === null ? null : ctx.label(objectKey(source)));
   if (q.reason.cr?.startsWith("Subgame ")) p.head.append(el("p", "from", q.reason.cr.split(" · ")[0]));
-  if (name) p.head.append(el("p", "from", name));
+  if (name && name !== UNKNOWN) p.head.append(el("p", "from", name));
+  if (text && ctx.about?.text) p.head.append(el("p", "says", rich(ctx.about.text, ctx.manaGlyph, 14)));
 }
 
 /** Selection list for cards or permanents, as rows on the dock or as large cards in a sheet. */
@@ -114,14 +116,18 @@ function priority(q: Of<"PRIORITY_ACTION">, ctx: Context) {
   const describe = (a: Answer): [string, string] => {
     if (typeof a === "string") return [words(a), ""];
     const name = names.get(keyOf(a) ?? "") ?? "";
-    if ("playLand" in a) return ["Play " + name, a.playLand.face_index ? "Side " + (a.playLand.face_index + 1) : "Land for the turn"];
+    // The table can hold two cards of one name, so only a card with two sides leaves out the number.
+    const side = (index: Integer) => ctx.side?.(keyOf(a)!, Number(index)) ?? (index ? name + " (side " + (Number(index) + 1) + ")" : name);
+    if ("playLand" in a) return ["Play " + side(a.playLand.face_index), "Land for the turn"];
     if ("initiateCast" in a) {
       const c = a.initiateCast;
-      return ["Cast " + name, [c.face_index ? "Side " + (c.face_index + 1) : "", c.cast_mode.toLowerCase() === "normal" ? "" : words(c.cast_mode)].filter(Boolean).join(" · ")];
+      return ["Cast " + side(c.face_index), castWay(c.cast_mode) ?? ctx.cost?.(c.cast_mode, keyOf(a)!)[0] ?? words(c.cast_mode)];
     }
     if ("activate" in a) return [name, ctx.ability(objectKey(a.activate.object), a.activate.ability_id)];
     // Its object is the permission, not a card.
     if ("specialAction" in a && a.specialAction.kind === "PLAY_FROM_OUTSIDE") return ["Play a card from outside the game", ""];
+    const door = "specialAction" in a ? ["UNLOCK_LEFT", "UNLOCK_RIGHT"].indexOf(a.specialAction.kind) : -1;
+    if (door >= 0) return ["Unlock " + side(door), ""];
     if ("specialAction" in a) return [words(a.specialAction.kind), name];
     return [words(Object.keys(a)[0]), ""];
   };
@@ -178,9 +184,10 @@ function priority(q: Of<"PRIORITY_ACTION">, ctx: Context) {
 
 function modes(q: Of<"CHOOSE_MODES">, ctx: Context) {
   const p = new Panel(q, ctx, "wide", q.min === q.max && BigInt(q.min) === 1n ? "Choose one" : range(q.min, q.max));
-  origin(p);
-  const { labels, repeatsAllowed, modeCosts } = q.payload;
+  const { repeatsAllowed, modeCosts } = q.payload, labels = ctx.modes ?? q.payload.labels;
   const face = q.reason.source === null ? null : ctx.face(objectKey(q.reason.source));
+  // The picture tells what the card says.
+  origin(p, !face);
   const side = face ? el("div", "source", picture(ctx.portrait, face, 260)) : null;
   const box = attrs(el("div", "modes"), { role: "group", "aria-label": "Modes" });
   p.body.append(el("div", "split", side, box));
@@ -226,7 +233,9 @@ function modes(q: Of<"CHOOSE_MODES">, ctx: Context) {
 
 function costs(q: Of<"CHOOSE_COSTS_AND_X">, ctx: Context) {
   const { alternativeCosts, additionalCosts, xRange, symbolSlots, harmonizeCandidates } = q.payload;
-  const p = new Panel(q, ctx, "dock", xRange && !alternativeCosts.length && !additionalCosts.length ? "Choose X" : "Set the cost");
+  const only = !alternativeCosts.length && !xRange && !symbolSlots.length && !harmonizeCandidates.length && additionalCosts.length === 1;
+  const p = new Panel(q, ctx, "dock", xRange && !alternativeCosts.length && !additionalCosts.length ? "Choose X"
+    : only ? "Pay the extra cost?" : alternativeCosts.length ? "How do you want to pay?" : "Set the cost");
   origin(p);
   // The panel starts from the engine's own answer: some casts need one of the other costs.
   const own = q.defaultOnTimeout, start = typeof own === "object" && "configureCosts" in own ? own.configureCosts : null;
@@ -235,6 +244,7 @@ function costs(q: Of<"CHOOSE_COSTS_AND_X">, ctx: Context) {
   const added = new Selection(additionalCosts.map((_, i) => i), 0, additionalCosts.length);
   added.chosen.push(...(start?.additional ?? []));
   const symbols = symbolSlots.map((_, i) => start?.symbol_options[i] ?? 0);
+  const say = (label: string) => ctx.cost?.(label) ?? [label];
   // One choice out of several, drawn as rows that work like a radio group.
   const single = (label: string, items: { text: string; key?: string }[], at: number, pick: (i: number) => void) => {
     p.body.append(el("h3", "", label));
@@ -247,16 +257,22 @@ function costs(q: Of<"CHOOSE_COSTS_AND_X">, ctx: Context) {
     p.watch(() => rows.forEach((r, i) => p.mark(r, i === at ? 1 : 0, false)));
   };
   if (alternativeCosts.length)
-    single("Pay with", ["Regular cost", ...alternativeCosts].map((text) => ({ text })), alternative === null ? 0 : alternative + 1, (i) => { alternative = i ? i - 1 : null; });
-  if (additionalCosts.length) {
+    single("Pay with", ["Regular cost", ...alternativeCosts.map((c) => say(c)[0])].map((text) => ({ text })), alternative === null ? 0 : alternative + 1, (i) => { alternative = i ? i - 1 : null; });
+  // "This, or else that" is one choice out of two.
+  const either = additionalCosts.map((c) => say(c).length > 1);
+  either.forEach((two, i) => {
+    if (two) single("Pay with", say(additionalCosts[i]).map((text) => ({ text })), added.order(i) ? 0 : 1, (at) => { if (!at !== !!added.order(i)) added.toggle(i); });
+  });
+  if (either.includes(false)) {
     p.body.append(el("h3", "", "Add"));
     const box = p.list("Additional costs");
-    const rows = additionalCosts.map((text, i) => {
-      const r = p.row({ label: text, node: rich(costText(text), ctx.manaGlyph, 16), press: () => { added.toggle(i); p.changed(); } });
+    const rows = additionalCosts.flatMap((label, i) => {
+      if (either[i]) return [];
+      const text = say(label)[0], r = p.row({ label: text, node: rich(costText(text), ctx.manaGlyph, 16), press: () => { added.toggle(i); p.changed(); } });
       box.append(r);
-      return r;
+      return [{ r, i }];
     });
-    p.watch(() => rows.forEach((r, i) => p.mark(r, added.order(i), false)));
+    p.watch(() => rows.forEach(({ r, i }) => p.mark(r, added.order(i), false)));
   }
   if (xRange) {
     const [low, high] = xRange;
@@ -287,7 +303,8 @@ function costs(q: Of<"CHOOSE_COSTS_AND_X">, ctx: Context) {
     single("Help from", [{ text: "None" }, ...keys.map((key) => ({ text: names.get(key)!, key }))], harmonize === null ? 0 : keys.indexOf(objectKey(harmonize)) + 1, (i) => { harmonize = i ? harmonizeCandidates[i - 1] : null; });
     p.readHalos = () => keys.map((k, i): [string, Halo] => [k, harmonize === harmonizeCandidates[i] ? "selected" : "target"]);
   }
-  p.main(() => ({ text: xRange ? (x === null ? "Enter a value" : "X is " + x) : "Confirm cost", ready: !xRange || x !== null }),
+  const extra = () => (only && !either[0] ? (added.chosen.length ? "Cast with it" : "Cast without it") : "Confirm cost");
+  p.main(() => ({ text: xRange ? (x === null ? "Enter a value" : "X is " + x) : extra(), ready: !xRange || x !== null }),
     () => p.send({ configureCosts: { alternative, additional: added.values, x, symbol_options: [...symbols], harmonize } }));
   return p;
 }
@@ -439,10 +456,14 @@ function divide(q: Of<"DIVIDE_VALUE">, ctx: Context) {
 }
 
 function pay(q: Of<"PAY_MANA_AND_COSTS">, ctx: Context) {
-  const { lockedTotal, methods, manaAbilities, autoPay, optional: mayDecline, cancellable } = q.payload;
-  const p = new Panel(q, ctx, "dock", "Pay");
-  origin(p);
-  p.title.append(" ", rich(costText(lockedTotal), ctx.manaGlyph, 22));
+  const { lockedTotal, methods, autoPay, optional: mayDecline, cancellable } = q.payload;
+  const p = new Panel(q, ctx, "dock", "");
+  origin(p, mayDecline);
+  // "{0}, DISCARD" is a price without mana.
+  const free = /^\{0\}, /.test(lockedTotal), price = costText(lockedTotal.replace(/^\{0\}, /, ""));
+  const manaAbilities = free ? [] : q.payload.manaAbilities;
+  const deed = /^[a-z]/.test(price) ? price[0].toUpperCase() + price.slice(1) : "Pay " + price;
+  p.title.append(rich(deed + (mayDecline ? "?" : ""), ctx.manaGlyph, 22));
   const chosen = methods.map(([, ids]) => new Selection(ids, 0, ids.length));
   const mana = new Selection(manaAbilities, 0, manaAbilities.length);
   const manaKeys = manaAbilities.map(([id]) => objectKey(id));
@@ -474,11 +495,10 @@ function pay(q: Of<"PAY_MANA_AND_COSTS">, ctx: Context) {
   }
   const picked = () => mana.chosen.length + chosen.reduce((n, s) => n + s.chosen.length, 0);
   const { preview } = ctx;
-  if (preview) {
-    const known = p.names(preview.sources);
+  const known = p.names(preview?.sources ?? []);
+  if (preview?.sources.length) {
     const say = p.note("Taps " + preview.sources.map((k) => known.get(k)).join(", ") + ".");
-    const go = p.extra("Tap these lands and pay", () => p.send(preview.answer));
-    p.watch(() => { say.hidden = go.hidden = picked() > 0; });
+    p.watch(() => { say.hidden = picked() > 0; });
   }
   const auto = (): Answer => ({ payCosts: { auto_pay: true, methods: [], mana_abilities: [] } });
   const manual = (): Answer => ({
@@ -489,17 +509,19 @@ function pay(q: Of<"PAY_MANA_AND_COSTS">, ctx: Context) {
     },
   });
   const usesAuto = () => autoPay && !picked();
-  if (autoPay) {
-    const other = p.extra("", () => p.send(usesAuto() ? manual() : auto()));
-    p.watch(() => { other.textContent = usesAuto() ? "Use mana pool only" : "Pay for me"; });
+  // The shown taps are the main button. Without them the engine finds its own.
+  const usesPreview = () => !!preview && !picked();
+  if ((autoPay || preview) && !free) {
+    const other = p.extra("", () => p.send(usesPreview() || usesAuto() ? manual() : preview?.answer ?? auto()));
+    p.watch(() => { other.textContent = usesPreview() || usesAuto() ? "Use mana pool only" : "Pay for me"; });
   }
   if (mayDecline) p.extra("Decline", () => p.send("declineOptionalPayment"), "back");
   if (cancellable && !ctx.cancel) p.extra("Cancel", () => p.send("cancelAndRollback"), "back");
   p.foldable(manaAbilities.length + methods.reduce((n, [, ids]) => n + ids.length, 0));
-  p.main(() => usesAuto()
+  p.main(() => free && !picked() && (autoPay || preview) ? { text: deed, ready: true } : usesPreview() ? { text: "Pay", hint: preview!.sources.length ? "Taps " + plural(preview!.sources.length, "source") : "", ready: true } : usesAuto()
     ? { text: "Pay for me", hint: "Taps the sources for you", ready: true }
     : { text: "Pay", hint: picked() ? plural(picked(), "source") + " chosen" : "From your mana pool", ready: true },
-  () => p.send(usesAuto() ? auto() : manual()));
+  () => p.send(usesPreview() ? preview!.answer : usesAuto() ? auto() : manual()));
   p.onPick = (key) => {
     const at = manaKeys.flatMap((k, i) => (k === key ? [i] : []));
     if (at.length) {
@@ -777,12 +799,18 @@ function orderCards(q: Of<"ORDER_CARDS">, ctx: Context) {
 
 function optional(q: Of<"CHOOSE_OPTIONAL_TRIGGER">, ctx: Context) {
   const p = new Panel(q, ctx, "dock", "Use this ability?");
-  origin(p);
-  const info = ctx.trigger(q.payload.description);
-  p.note(info ? [info.name, info.text, ...info.about.map((n) => "for " + n)].filter(Boolean).join(": ") : named(q.payload.description, ctx), "prose");
+  const { description } = q.payload, info = ctx.trigger(description), said = info ? "" : named(description, ctx);
+  // A short description is the deed itself, such as "Pay 2 life".
+  const deed = said.length > 0 && said.length <= 28 && !/[.?!]$/.test(said) ? said : "";
+  origin(p, !info && (!said || !!deed));
+  if (deed) p.title.textContent = deed + "?";
+  else if (/701\.44a/.test(q.reason.cr ?? "")) {
+    p.title.textContent = "Put the revealed card into the graveyard?";
+    p.note("Otherwise it stays on top of the library.", "prose");
+  } else if (info || said) p.note(info ? [info.name, info.text, ...info.about.map((n) => "for " + n)].filter(Boolean).join(": ") : said, "prose");
   const menu = q.options?.enumerated, yes = !Array.isArray(menu) || menu.includes("yes");
-  if (yes) p.extra("No", () => p.send("no"), "back");
-  p.main(() => ({ text: yes ? "Yes" : "No", hint: yes ? "" : "It cannot be used now", ready: true }), () => p.send(yes ? "yes" : "no"));
+  if (yes) p.extra(deed ? "Don’t" : "No", () => p.send("no"), "back");
+  p.main(() => ({ text: yes ? deed || "Yes" : "No", hint: yes ? "" : "It cannot be used now", ready: true }), () => p.send(yes ? "yes" : "no"));
   return p;
 }
 
@@ -914,8 +942,8 @@ function powerRule(validator: unknown, candidates: Integer[]) {
 function select(q: Of<"SELECT_OBJECTS_FROM_ZONE">, ctx: Context) {
   const { candidates } = q.payload;
   const onTable = candidates.length > 0 && candidates.every((id) => ctx.onTable?.(objectKey(id)));
-  const rule = powerRule(q.options?.validator, candidates);
-  const p = new Panel(q, ctx, onTable ? "dock" : "wide", range(q.min, q.max, "card"));
+  const rule = powerRule(q.options?.validator, candidates), noun = onTable ? "permanent" : "card";
+  const p = new Panel(q, ctx, onTable ? "dock" : "wide", range(q.min, q.max, noun));
   origin(p);
   if (rule === null) {
     p.fail("Invalid power requirements.");
@@ -926,13 +954,29 @@ function select(q: Of<"SELECT_OBJECTS_FROM_ZONE">, ctx: Context) {
     p.title.textContent = "Choose creatures";
     p.note("Their total power must be at least " + rule.minimum + ".");
   }
-  if (ctx.step === "CLEANUP" && ctx.mine) {
-    p.title.textContent = "Discard " + range(q.min, q.max, "card").toLowerCase().replace(/^choose /, "");
-    p.note("Your turn ends with at most as many cards as your hand can hold.");
+  const cr = ctx.step === "CLEANUP" && ctx.mine ? "514.1" : q.reason.cr ?? "", searching = /701\.23a/.test(cr);
+  const why = rule ? null : purpose(cr, range(q.min, q.max, noun), onTable ? "" : ctx.about?.text ?? "", candidates.length === 1);
+  if (why) p.title.textContent = why.title;
+  if (why?.note) p.note(why.note);
+  // Copies of one card in a library are the same choice, so only as many are shown as can be taken.
+  const copies = new Map<string, Integer[]>();
+  for (const id of candidates) {
+    const key = searching ? ctx.face(objectKey(id))?.id ?? objectKey(id) : objectKey(id);
+    copies.set(key, [...copies.get(key) ?? [], id]);
   }
-  const sel = new Selection(candidates, q.min, q.max);
-  if (candidates.length) objectList(p, sel, "Cards", rule ? (id) => "Power " + rule.power(id) : undefined);
+  const alike = new Map([...copies.values()].flatMap((ids) => ids.map((id) => [id, ids.length] as const)));
+  const offered = [...copies.values()].flatMap((ids) => ids.slice(0, Math.max(1, Number(q.max))));
+  if (searching) offered.sort((a, b) => ctx.label(objectKey(a)).localeCompare(ctx.label(objectKey(b))));
+  const sel = new Selection(offered, q.min, q.max);
+  if (candidates.length) objectList(p, sel, "Cards", rule ? (id) => "Power " + rule.power(id) : searching ? (id) => (alike.get(id)! > 1 ? alike.get(id) + " copies" : "") : undefined);
   else p.note("There is nothing to choose from.");
+  if (ctx.beside?.length && !onTable) {
+    p.body.append(el("h3", "", "You also see"));
+    const names = p.names(ctx.beside), box = attrs(p.list("You also see", "cards beside"), { role: "list" });
+    box.style.setProperty("--n", String(Math.max(ctx.beside.length, 6)));
+    for (const key of ctx.beside)
+      box.append(attrs(el("div", "lx-pickcard plain", picture(ctx.portrait, ctx.face(key), 170)), { role: "listitem", "aria-label": names.get(key)! }));
+  }
   if (onTable) p.foldable(candidates.length);
   const answer = (): Answer => ({ submitObjectSelection: { objects: sel.values } });
   p.main(() => {

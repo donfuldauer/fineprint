@@ -51,8 +51,10 @@ Every decision is also a panel that works with the keyboard and a screen reader.
   at the end of an opponent's turn. It never passes while you have mana left. The settings can add
   stops on your own spells and at every end step. Turn it off there or beside the table.
 - **Graveyard order** is only asked for when you turn it on in the settings.
-- **Paying:** when the engine has no safe plan, the panel shows which lands would pay the cost and
-  taps them with one click.
+- **Paying:** lands that only make mana tap by themselves. If a creature, damage or another price would be
+  involved, the panel shows what would tap, and **Pay** does it. The settings can turn this off.
+- **Every question** names the card that asks and shows its text. Cards that an effect has just revealed or
+  put into a graveyard are shown too.
 - **Save replay** after a game writes `lumen-match.fpreplay`. It is not offered earlier, because the
   file holds the whole game, hidden cards included.
 - **When the engine fails,** try the call again or go back to the menu. The cards load into a fresh engine.

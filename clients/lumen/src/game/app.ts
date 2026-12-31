@@ -25,7 +25,9 @@ import { decksFor, describe, seatDecks } from "./formats";
 import { identify, narrate, SILENT, Sources } from "./narrate";
 import { forget, recall, remember, type Kept } from "./kept";
 import { faceOf, homeOf, printed, readPack, unreadOf, words, type Collection } from "./pack";
-import { abilityText, chosenModes, parseTrigger, UNKNOWN, type Ability } from "./reading";
+import {
+  abilityText, brief, chosenModes, costLines, enterLines, madeMana, modeWords, onlyTrigger, parseTrigger, shownSide, UNKNOWN, type Ability,
+} from "./reading";
 import { restore, save } from "./store";
 import { goesOn, newSeries, record, score, type Series } from "./series";
 import { Table } from "./table";
@@ -57,6 +59,10 @@ interface Match {
   table: Table;
   viewer: string | null;
   sources: Sources;
+  /** Name of the one card that the last answer chose. A question about a card on its way in may come next. */
+  picked: string | null;
+  /** The ability that the viewer is activating. Its own object is in no view until all its choices are made. */
+  announced: { name: string; text: string } | null;
   frame: Frame | null;
   names: Map<string, string>;
   avatars: Map<string, string>;
@@ -549,7 +555,7 @@ export class App {
     table.tall = isTall(innerWidth / innerHeight);
     table.compact = matchMedia("(pointer: coarse)").matches;
     const match: Match = {
-      setup, series, host, table, viewer: solo, sources: new Sources(), frame: null, names, avatars, humans, lives,
+      setup, series, host, table, viewer: solo, sources: new Sources(), picked: null, announced: null, frame: null, names, avatars, humans, lives,
       log: [], unread, paused: false, over: false, gone: false, slow: false, wake: null, unpause: null,
     };
     this.match = match;
@@ -700,6 +706,16 @@ export class App {
       canMulligan: q.choiceType === "MULLIGAN_DECISION", casting: frame.casting ? this.label(frame.casting) : null,
       cancel: frame.canCancel ? () => this.takeBack(match) : undefined,
       passTurn: frame.canPassTurn ? () => this.passTurn(match) : undefined,
+      about: this.asking(match, frame, q), modes: this.modeTexts(frame, q),
+      cost: (label, object) => {
+        const c = this.known(object ?? frame.casting ?? "");
+        return c ? costLines(this.says(c), abilitiesOf(c), label) : [label];
+      },
+      side: (id, index) => {
+        const c = this.known(id), names = c?.cardDefId ? printed(c.cardDefId, this.collection.pack).name.split(" // ") : [];
+        return names.length > 1 && !c?.status?.faceDown ? names[index] ?? null : null;
+      },
+      beside: frame.beside,
       card: (id) => (this.collection.pack.cards?.[id] ? printed(id, this.collection.pack) : null),
       trigger: (label) => this.trigger(label), effect: (label) => this.effect(label), cardNames: () => this.cardNames(), preview: frame.paymentPreview,
       stack: view.zones.stack.length, step: view.turnInfo.step ?? view.turnInfo.phase ?? "",
@@ -734,12 +750,20 @@ export class App {
   private told(match: Match, q: PendingChoice, answer: Answer) {
     if (match.gone) return;
     const a = typeof answer === "object" ? answer : null;
-    if (q.choiceType === "PRIORITY_ACTION")
-      match.sources.start(a && "activate" in a ? { source: "OBJ_" + a.activate.object, ability: a.activate.ability_id } : null);
+    const one = a && "submitObjectSelection" in a && a.submitObjectSelection.objects.length === 1 ? this.label("OBJ_" + a.submitObjectSelection.objects[0]) : UNKNOWN;
+    match.picked = one === UNKNOWN ? null : one;
+    if (q.choiceType === "PRIORITY_ACTION") {
+      const using = a && "activate" in a ? { source: "OBJ_" + a.activate.object, ability: a.activate.ability_id } : null;
+      match.sources.start(using);
+      const c = using ? this.known(using.source) : undefined;
+      match.announced = using && c?.cardDefId ? { name: capital(this.label(using.source)), text: this.line(c, using.ability) || this.says(c) } : null;
+    }
     if (!a || q.hidden) return;
     const who = match.names.get("PLAYER_" + q.chooser) ?? "A player";
     if (q.choiceType === "CHOOSE_MODES" && "selectModes" in a) {
-      const said = a.selectModes.modes.map((i) => q.payload.labels[i]).filter(Boolean);
+      const texts = this.modeTexts(match.frame, q) ?? q.payload.labels;
+      // The log has no pictures of mana, so a color is only named.
+      const said = a.selectModes.modes.map((i) => (/^[WUBRGC]+$/.test(q.payload.labels[i]) ? texts[i].replace(/^\S+ /, "") : texts[i])).filter(Boolean);
       if (said.length) this.note(match, `${who} chooses: ${said.join(" / ")}`, "PLAYER_" + q.chooser);
     } else if (q.choiceType === "CHOOSE_REPLACEMENT_EFFECT" && "selectReplacement" in a) {
       const effect = q.payload.effects[a.selectReplacement.index];
@@ -930,7 +954,46 @@ export class App {
     const c = this.find(id) ?? old ?? (also ? undefined : match.frame?.revealed?.[id]) ?? match.sources.card(id);
     if (c?.status?.faceDown) return "A face-down card";
     if (!c?.cardDefId) return UNKNOWN;
-    return faceOf(c, this.collection.pack)?.name ?? words(c.cardDefId);
+    const name = faceOf(c, this.collection.pack)?.name ?? words(c.cardDefId);
+    return shownSide(name, "", c.evaluatedCharacteristics?.name ?? undefined).name;
+  }
+  /** A card that the viewer sees now, that the open question shows, or that was seen before it left. */
+  private known(id: string): CardView | undefined {
+    return this.find(id) ?? this.match?.frame?.revealed?.[id] ?? this.match?.sources.card(id);
+  }
+  /** What the side of a card that shows now says. Empty while its identity is hidden. */
+  private says(c: CardView): string {
+    const card = c.status?.faceDown ? undefined : this.collection.pack.cards?.[c.cardDefId ?? ""];
+    return card ? shownSide(card.name ?? "", card.description ?? "", c.evaluatedCharacteristics?.name ?? undefined).text : "";
+  }
+  /** Which card or ability asks, and what it says. */
+  private asking(match: Match, frame: Frame, q: PendingChoice): { name: string; text: string } | null {
+    if (["PRIORITY_ACTION", "DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "MULLIGAN_DECISION", "PREGAME_ACTION", "SHORTCUT_RESPONSE", "ORDER_SIMULTANEOUS_TRIGGERS"].includes(q.choiceType)) return null;
+    const rule = q.reason.cr ?? "", id = q.reason.source === null ? "" : "OBJ_" + q.reason.source;
+    // While mana is made for a spell, the source of the mana can ask as well.
+    const cast = frame.casting && (!id || id === frame.casting || !this.known(id)?.cardDefId) ? frame.casting : "";
+    if (cast) {
+      const c = this.known(cast);
+      return c?.cardDefId ? { name: this.label(cast), text: this.says(c) } : null;
+    }
+    if (/\b(514|704)\./.test(rule)) return null;
+    const c = id ? this.known(id) : undefined;
+    if (/\b616\.1/.test(rule)) return c?.cardDefId ? { name: this.label(id), text: enterLines(this.says(c)) } : match.picked ? { name: match.picked, text: "" } : null;
+    if (!c && match.announced && /\b60[12]\./.test(rule)) return match.announced;
+    const top = frame.stack[0], shown = frame.view.zones.stack[0];
+    if (top && shown?.cardDefId && !/\b603\.3/.test(rule) && (!c || [top.source, top.object, shown.objectId].includes(id) || c.cardDefId === shown.cardDefId)) {
+      const line = top.kind === "spell" ? "" : this.abilityLine(shown, top.kind, shown.announcement?.abilityId ?? match.sources.ability(shown.objectId));
+      return { name: capital(this.label(shown.objectId)), text: line || this.says(shown) };
+    }
+    if (!c?.cardDefId) return null;
+    const text = this.says(c);
+    return { name: capital(this.label(id)), text: (/\b603\.3/.test(rule) && onlyTrigger(text)) || text };
+  }
+  /** Words of the modes that a question offers. */
+  private modeTexts(frame: Frame | null, q: PendingChoice): string[] | undefined {
+    if (q.choiceType !== "CHOOSE_MODES") return undefined;
+    const c = [frame?.casting, q.reason.source === null ? null : "OBJ_" + q.reason.source].map((id) => (id ? this.known(id) : undefined)).find((x) => x?.cardDefId);
+    return modeWords(c ? this.says(c) : "", q.payload.labels, frame?.modePlaces);
   }
   private find(id: string): CardView | undefined {
     return this.match?.table.object(id) ?? this.search(this.match?.frame?.view, id);
@@ -952,38 +1015,50 @@ export class App {
   /** Printed line of an ability, or its keyword. Empty when neither is known. */
   private line(c: CardView | undefined, abilityId: string): string {
     if (!c?.cardDefId || c.status?.faceDown) return "";
-    const abilities = (c.evaluatedCharacteristics?.abilities ?? []) as Ability[];
-    const text = abilityText(this.collection.pack.cards?.[c.cardDefId]?.description ?? "", abilities, abilityId);
-    return text || words(abilities.find((a) => a.abilityId === abilityId)?.keyword ?? "");
+    const abilities = abilitiesOf(c), text = this.says(c);
+    // "kw4.k1" is a part of "kw4", which may be the one that is printed.
+    for (let id = abilityId; id; id = id.includes(".") ? id.slice(0, id.lastIndexOf(".")) : "") {
+      const keyword = abilities.find((a) => a.abilityId === id)?.keyword;
+      const found = abilityText(text, abilities, id) || (keyword ? costLines(text, abilities, keyword)[0] : "");
+      if (found) return found;
+    }
+    return "";
   }
   private ability(object: string, abilityId: string): string {
-    return this.line(this.find(object), abilityId);
+    const line = this.line(this.known(object), abilityId), made = madeMana(abilityId);
+    // Paying life or something else for the mana still has to be said.
+    return !made || (line && !/^\{T\}: Add [^.]*\.?$/i.test(brief(line)) && line !== made) ? [made, line].filter(Boolean).join(" · ") : made;
   }
   /** What a stack entry does. Without an id only the one ability of its kind can be meant. */
   private entryText(c: CardView, kind: string, abilityId: string | undefined, modes: [number, number][]): string {
-    const said = c.cardDefId && !c.status?.faceDown ? chosenModes(this.collection.pack.cards?.[c.cardDefId]?.description ?? "", modes) : [];
+    const said = c.cardDefId && !c.status?.faceDown ? chosenModes(this.says(c), modes) : [];
     const chosen = said.length ? "Chosen: " + said.join(" / ") : "";
     return [kind === "spell" ? "" : this.abilityLine(c, kind, abilityId), chosen].filter(Boolean).join("\n");
   }
   private abilityLine(c: CardView, kind: string, abilityId: string | undefined): string {
     if (abilityId) return this.line(c, abilityId);
-    const same = ((c.evaluatedCharacteristics?.abilities ?? []) as Ability[]).filter((a) => a.kind === kind.toUpperCase());
+    const same = abilitiesOf(c).filter((a) => a.kind === kind.toUpperCase());
     return same.length === 1 && same[0].abilityId ? this.line(c, same[0].abilityId) : "";
   }
   private trigger(label: string): TriggerInfo | null {
     const t = parseTrigger(label);
     if (!t) return null;
-    const c = t.source ? this.find(t.source) ?? this.match?.sources.card(t.source) : undefined;
+    const c = t.source ? this.known(t.source) : undefined;
     return {
       name: capital(t.source ? this.label(t.source) : UNKNOWN), text: this.line(c, t.ability),
       face: c && !c.status?.faceDown ? faceOf(c, this.collection.pack) : null, about: t.about.map((id) => this.label(id)),
     };
   }
-  /** A replacement effect comes as a bare ability id. Its card is named only when no other card fits. */
+  /** A replacement effect comes as "object:ability" or as a bare ability id. Then its card is named only when no other card fits. */
   private effect(label: string): { name: string; text: string } {
+    const own = /^(\d+):(\S+)$/.exec(label);
+    if (own) {
+      const c = this.known("OBJ_" + own[1]);
+      return c?.cardDefId && !c.status?.faceDown ? { name: this.label("OBJ_" + own[1]), text: this.line(c, own[2]) || enterLines(this.says(c)) } : { name: "An effect", text: "" };
+    }
     const z = this.match?.frame?.view.zones;
     const fits = z ? [...z.battlefield, ...z.stack, ...z.command, ...z.exile, ...Object.values(z.graveyards).flat()].filter((c) =>
-      c.cardDefId && !c.status?.faceDown && ((c.evaluatedCharacteristics?.abilities ?? []) as Ability[]).some((a) => a.abilityId === label)) : [];
+      c.cardDefId && !c.status?.faceDown && abilitiesOf(c).some((a) => a.abilityId === label)) : [];
     if (new Set(fits.map((c) => c.cardDefId)).size === 1) return { name: this.label(fits[0].objectId), text: this.line(fits[0], label) };
     return { name: /\s/.test(label) && !/^(etb )?effect \S+$/i.test(label) ? label : "An effect", text: "" };
   }
@@ -1305,6 +1380,7 @@ export class App {
   }
 }
 
+const abilitiesOf = (c: CardView) => (c.evaluatedCharacteristics?.abilities ?? []) as Ability[];
 const COLOR: Record<string, string> = { WHITE: "W", BLUE: "U", BLACK: "B", RED: "R", GREEN: "G", COLORLESS: "C" };
 const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 const TOO_LARGE = "These files are too large.";

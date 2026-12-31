@@ -13,6 +13,18 @@ static var _about := RegEx.create_from_string("=(player|object) (\\d+)(?=,|$)")
 static var _id := RegEx.create_from_string("\\b(OBJ_|object |PLAYER_|player )(\\d+)\\b")
 static var _card_option := RegEx.create_from_string("^\\d+\\. (.+) \\[([^\\[\\]\\s]+)\\](?: \\((.+)\\))?$")
 static var _brackets := RegEx.create_from_string("\\([^()]*\\)")
+static var _reminder := RegEx.create_from_string(" ?\\([^()]*\\)")
+static var _intrinsic := RegEx.create_from_string("^intrinsic:(\\w+)$")
+static var _made := RegEx.create_from_string("(?i)(?:\\.mana\\.|^token\\d*:)([wubrgc]+)$")
+static var _extra := RegEx.create_from_string("(?i)^as an additional cost to cast this spell, (?:you may )?")
+static var _either := RegEx.create_from_string("^(.+) \\(otherwise (.+)\\)$")
+static var _keyword := RegEx.create_from_string("^[A-Z][A-Z_]+$")
+static var _colors := RegEx.create_from_string("^[WUBRGC]+$")
+static var _mode_id := RegEx.create_from_string("^\\S*\\.m(\\d+)$")
+static var _enters := RegEx.create_from_string("(?i)\\benters?\\b")
+static var _when := RegEx.create_from_string("(?i)^(when|whenever)\\b")
+const LAND_MANA := {"plains": "W", "island": "U", "swamp": "B", "mountain": "R", "forest": "G"}
+const COLOR_NAMES := {"W": "white", "U": "blue", "B": "black", "R": "red", "G": "green", "C": "colorless"}
 ## How a line begins that holds an ability of this kind.
 static var _shapes := {
 	"ACTIVATED": RegEx.create_from_string("^[^.\"]*:"),
@@ -99,3 +111,70 @@ static func chosen_modes(text: String, places: Array) -> PackedStringArray:
 static func card_option(text: String) -> Dictionary:
 	var m := _card_option.search(text)
 	return {} if m == null else {"name": m.get_string(1), "id": m.get_string(2), "about": m.get_string(3).left(1).to_upper() + m.get_string(3).substr(1)}
+
+## Text without its reminders in parentheses.
+static func brief(text: String) -> String: return _reminder.sub(text, "", true).strip_edges()
+static func _rows(text: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	for line in text.split("\n"): if brief(line): out.append(brief(line))
+	return out
+static func upper(text: String) -> String: return text.left(1).to_upper() + text.substr(1)
+
+## Name and text of the side that a card shows now. A card with one side keeps both.
+static func shown_side(name: String, text: String, now: String) -> PackedStringArray:
+	var names := name.split(" // ")
+	var texts := text.split("\n//\n")
+	var at := names.find(now)
+	if at < 0 or names.size() < 2: return [name, text]
+	return [names[at], texts[at].strip_edges() if texts.size() == names.size() else text]
+
+## What an ability for mana makes, from the id that the engine offers it under. Empty for other ids.
+static func made_mana(id: String) -> String:
+	var land := _intrinsic.search(id)
+	if land: return "Add {%s}" % LAND_MANA[land.get_string(1).to_lower()] if land.get_string(1).to_lower() in LAND_MANA else ""
+	var made := _made.search(id)
+	return "Add {" + "}{".join(made.get_string(1).to_upper().split("")) + "}" if made else ""
+
+## The printed line behind an extra or another cost that the engine names by an ability id or a
+## keyword. Two lines when the player pays one cost or the other: first the one that is added.
+static func cost_lines(text: String, abilities: Array, label: String) -> PackedStringArray:
+	var all := _rows(text)
+	var extra := ""
+	for line in all: if extra == "" and _extra.search(line): extra = line
+	if label.begins_with("ADDITIONAL."):
+		var line := brief(ability_text(text, abilities, label.trim_prefix("ADDITIONAL.")))
+		line = upper(_extra.sub(line if line else extra, "").trim_suffix("."))
+		return [line if line else "Pay the additional cost"]
+	var either := _either.search(label)
+	if either:
+		var parts := _extra.sub(extra, "").trim_suffix(".").split(" or ")
+		# Only a line with one "or" tells for certain which half is which.
+		return [upper(parts[0]), upper(parts[1])] if parts.size() == 2 else PackedStringArray([upper(either.get_string(1)), upper(either.get_string(2))])
+	if _keyword.search(label) == null: return [label]
+	var start := RegEx.create_from_string("(?i)^" + label.replace("_", "[ -]") + "\\b")
+	for line in all: if start.search(line): return [line]
+	return [upper(label.to_lower().replace("_", " "))]
+
+## A mode that stands for mana, such as "W" or "UR".
+static func is_colors(label: String) -> bool: return _colors.search(label) != null
+
+## Words of an offered mode: a color for mana, the printed line for an id, and anything else as it is.
+## `places` holds [place in its list, length of the list] for each label, or nothing.
+static func mode_words(text: String, labels: Array, places: Array, at: int) -> String:
+	var label := str(labels[at])
+	if _colors.search(label):
+		var named := PackedStringArray()
+		for c in label.split(""): if COLOR_NAMES[c] not in named: named.append(COLOR_NAMES[c])
+		return "{" + "}{".join(label.split("")) + "} " + upper(" and ".join(named))
+	var id := _mode_id.search(label)
+	if id == null: return label
+	return chosen_modes(text, places)[at] if places.size() == labels.size() else "Option %d" % (id.get_string(1).to_int() + 1)
+
+## The lines that say how a card enters.
+static func enter_lines(text: String) -> String:
+	return "\n".join(Array(_rows(text)).filter(func(l: String) -> bool: return _enters.search(l) != null and _when.search(l) == null))
+## The only triggered line of a text. Empty when there are several.
+static func only_trigger(text: String) -> String:
+	var shape: RegEx = _shapes.TRIGGERED
+	var fits := Array(_rows(text)).filter(func(l: String) -> bool: return shape.search(l) != null)
+	return fits[0] if fits.size() == 1 else ""

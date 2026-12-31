@@ -10,10 +10,14 @@ var _x: Variant = null
 var _added: Selection
 var _symbols: Array[int] = []
 var _helpers: Array[String] = []
+## There is nothing to decide but one extra cost.
+var _only := false
 
 func _build() -> void:
 	var range_x: Variant = payload.get("xRange")
-	title("Choose X" if range_x and payload.alternativeCosts.is_empty() and payload.additionalCosts.is_empty() else "Set the cost")
+	_only = not range_x and payload.alternativeCosts.is_empty() and payload.symbolSlots.is_empty() and payload.harmonizeCandidates.is_empty() and payload.additionalCosts.size() == 1
+	title("Choose X" if range_x and payload.alternativeCosts.is_empty() and payload.additionalCosts.is_empty()
+		else "Pay the extra cost?" if _only else "How do you want to pay?" if payload.alternativeCosts else "Set the cost")
 	origin()
 	# The panel starts from the engine's own answer: some casts need one of the other costs.
 	var own: Variant = q.get("defaultOnTimeout")
@@ -22,19 +26,27 @@ func _build() -> void:
 	_harmonize = start.get("harmonize")
 	_added = Selection.new(range(payload.additionalCosts.size()), 0, payload.additionalCosts.size())
 	_added.chosen.assign(start.get("additional", []))
-	if payload.alternativeCosts: _single("Pay with", ["Regular cost"] + payload.alternativeCosts, [], 0 if _alternative == null else _alternative + 1, func(i: int) -> void: _alternative = i - 1 if i else null)
-	if payload.additionalCosts:
+	if payload.alternativeCosts: _single("Pay with", ["Regular cost"] + payload.alternativeCosts.map(func(c: String) -> String: return cost_lines(c)[0]), [], 0 if _alternative == null else _alternative + 1, func(i: int) -> void: _alternative = i - 1 if i else null)
+	var plain: Array[int] = []
+	for i: int in payload.additionalCosts.size():
+		var both := cost_lines(payload.additionalCosts[i])
+		if both.size() < 2: plain.append(i)
+		# "This, or else that" is one choice out of two.
+		else:
+			_only = false
+			_single("Pay with", Array(both), [], 0 if _added.order(i) else 1, func(at: int) -> void: if (at == 0) != (_added.order(i) > 0): _added.toggle(i))
+	if plain:
 		heading("Add")
 		var box := list("Additional costs")
 		var rows: Array[OptionRow] = []
-		for i: int in payload.additionalCosts.size():
-			var o := option(payload.additionalCosts[i], func() -> void:
+		for i in plain:
+			var o := option(cost_lines(payload.additionalCosts[i])[0], func() -> void:
 				_added.toggle(i)
 				refresh())
 			o.rich = cost_text(o.label)
 			rows.append(row(o))
 			box.add_child(rows[-1])
-		watch(func() -> void: for i in rows.size(): rows[i].mark(_added.order(i), false))
+		watch(func() -> void: for n in rows.size(): rows[n].mark(_added.order(plain[n]), false))
 	if range_x:
 		_x = start.get("x")
 		_x_row(range_x[0], range_x[1])
@@ -118,7 +130,7 @@ func _halos() -> Dictionary:
 	return out
 
 func _main() -> Dictionary:
-	if not payload.get("xRange"): return {"text": "Confirm cost", "ready": true}
+	if not payload.get("xRange"): return {"text": "Confirm cost" if not _only else "Cast with it" if _added.chosen else "Cast without it", "ready": true}
 	return {"text": "Enter a value" if _x == null else "X is %d" % _x, "ready": _x != null}
 func _submit() -> void:
 	submit({"configureCosts": {"alternative": _alternative, "additional": _added.values(), "x": _x, "symbol_options": _symbols, "harmonize": _harmonize}})

@@ -5,11 +5,17 @@
 //! Read-only chooser hints (REQ-API-001, REQ-API-002, REQ-NET-003).
 use super::{
     ApiError, ChoiceResponse, MatchSessionId, PendingChoiceRequest, PlayerId, RequestId,
-    RulesEngine, World,
+    RulesEngine, Session, Viewer, World,
 };
 use crate::casting::{CostBasis, ManaComponent, ManaPart};
 use crate::choice::ChoicePayload;
+use crate::knowledge::HandView;
+use crate::view::{
+    HandEntryView, ObjectEntryView, RedactedZonesView, ViewSource, card_wire, hand_slot_wire,
+    object_wire, omniscient_state, player_wire, project_view,
+};
 use fineprint_dsl::mana::ManaCostDSL;
+use std::collections::BTreeSet;
 
 /// Categories of priority windows in which a client may opt to pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +48,40 @@ pub struct ChoiceAdvice {
     pub payment: Option<ChoiceResponse>,
     /// Whether another mulligan is allowed.
     pub can_mulligan: bool,
+    /// What the unfinished resolution has shown the chooser, each with its zone. The player view
+    /// is that from before the resolution and lacks these cards.
+    pub shown: Vec<ShownCard>,
+}
+
+/// A card that the chooser sees by now, as the open question finds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownCard {
+    /// The name of the zone, as in the zones of a player view.
+    pub zone: &'static str,
+    /// Its entry, redacted for the chooser.
+    pub card: ObjectEntryView,
+}
+
+/// The identified cards of a view.
+fn identified(zones: RedactedZonesView) -> Vec<ShownCard> {
+    let hands = zones.hands.into_values().flatten().filter_map(|h| match h {
+        HandEntryView::Visible(card) => Some(*card),
+        HandEntryView::Hidden(_) => None,
+    });
+    let mut out: Vec<ShownCard> = Vec::new();
+    let mut add = |zone, cards: Vec<ObjectEntryView>| {
+        let known = cards.into_iter().filter(|c| c.card_def_id.is_some());
+        out.extend(known.map(|card| ShownCard { zone, card }));
+    };
+    add("hands", hands.collect());
+    add(
+        "graveyards",
+        zones.graveyards.into_values().flatten().collect(),
+    );
+    add("battlefield", zones.battlefield);
+    add("exile", zones.exile);
+    add("command", zones.command);
+    out
 }
 
 fn classify(world: &World, actions: &[ChoiceResponse]) -> Option<PassWindow> {
@@ -73,6 +113,111 @@ fn fixed_mana(text: &str) -> Option<ManaComponent> {
         ManaPart::Payable(mana) => Some(mana),
         ManaPart::Unpayable => None,
     }
+}
+
+/// What the open question of `s` has shown `chooser` beyond the player view (REQ-CORE-004,
+/// CR 400.2): cards that the unfinished resolution moved, and the hand of another player whose
+/// cards the chooser knows. An opponent's hand shows only the known cards, and the engine's object
+/// id only for those that the question itself names.
+fn shown(s: &Session, chooser: PlayerId) -> Result<Vec<ShownCard>, ApiError> {
+    let w = &s.live;
+    let Some(q) = s.chunk.as_ref().and_then(super::Chunk::pending) else {
+        return Ok(Vec::new());
+    };
+    let now = w
+        .unfinished(q)
+        // A restart gave every card another id (CR 728.2).
+        .filter(|now| now.restarts == w.play.restarts);
+    let offered: BTreeSet<_> = match &q.payload {
+        ChoicePayload::SelectObjectsFromZone { candidates } => candidates.iter().copied().collect(),
+        _ => BTreeSet::new(),
+    };
+    let zones = now.as_ref().map_or(&w.zones, |n| &n.zones);
+    let in_other_hand = offered.iter().any(|&id| {
+        zones.object(id).is_some_and(|o| {
+            o.zone.kind() == crate::zones::ZoneKind::Hand
+                && !w.play.control.viewing_players(chooser).contains(&o.owner)
+        })
+    });
+    if now.is_none() && !in_other_hand {
+        return Ok(Vec::new());
+    }
+    let knowledge = now.as_ref().map_or(&w.play.knowledge, |n| &n.knowledge);
+    let source = ViewSource::new(
+        &w.game,
+        zones,
+        now.as_ref().map_or(&w.permanents, |n| &n.permanents),
+        &w.memories,
+        knowledge,
+        now.as_ref().map_or(&w.defs, |n| &n.defs),
+    )
+    .with_control(&w.play.control)
+    .with_events(&w.events)
+    .with_back_faces(&w.play.back_faces)
+    .with_format(&w.format);
+    let view = |source: &ViewSource<'_>| {
+        project_view(source, Viewer::Player(chooser)).map_err(super::internal)
+    };
+    let mut out = Vec::new();
+    if now.is_some() {
+        let base = s.view_source(MatchSessionId(0), &w.play.knowledge);
+        let seen: BTreeSet<String> = identified(view(&base)?.zones)
+            .into_iter()
+            .map(|c| c.card.object_id)
+            .collect();
+        out = identified(view(&source)?.zones);
+        out.retain(|c| !seen.contains(&c.card.object_id));
+    }
+    let known = |knowledge: &crate::knowledge::Knowledge, zones| {
+        let zv = knowledge.project_controlled(zones, chooser, &w.play.control);
+        let players = zv.map_err(super::internal)?.players.into_iter();
+        Ok::<_, ApiError>(
+            players
+                .filter_map(|(p, z)| match z.hand {
+                    HandView::Opponent { known_cards, .. } => Some((p, known_cards)),
+                    HandView::Own(_) => None,
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let before = known(&w.play.knowledge, &w.zones)?;
+    let mut all = None;
+    for (owner, cards) in known(knowledge, zones)? {
+        let asked = offered
+            .iter()
+            .any(|&id| zones.object(id).is_some_and(|o| o.owner == owner));
+        if cards.is_empty()
+            || (!asked && before.iter().any(|(p, old)| *p == owner && *old == cards))
+        {
+            continue;
+        }
+        if all.is_none() {
+            all = Some(
+                omniscient_state(&source)
+                    .map_err(super::internal)?
+                    .zones
+                    .hands,
+            );
+        }
+        let hand = all.as_ref().and_then(|h| h.get(&player_wire(owner)));
+        let cards: BTreeSet<_> = cards.into_iter().map(card_wire).collect();
+        let ids: BTreeSet<_> = offered.iter().map(|&id| object_wire(id)).collect();
+        let known = hand
+            .into_iter()
+            .flatten()
+            .filter(|c| c.card_id.as_ref().is_some_and(|id| cards.contains(id)));
+        for (slot, card) in known.enumerate() {
+            let mut card = card.clone();
+            if !ids.contains(&card.object_id) {
+                card.object_id = hand_slot_wire(owner, slot);
+            }
+            out.push(ShownCard {
+                zone: "hands",
+                card,
+            });
+        }
+    }
+    Ok(out)
 }
 
 impl RulesEngine {
@@ -124,6 +269,7 @@ impl RulesEngine {
             }
             _ => {}
         }
+        advice.shown = shown(s, chooser)?;
         Ok(advice)
     }
 

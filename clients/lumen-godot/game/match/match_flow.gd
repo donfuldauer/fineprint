@@ -229,6 +229,10 @@ func _context(q: Dictionary) -> UiTypes.DecisionContext:
 	context.trigger = state.trigger
 	context.effect = state.effect
 	context.mode = state.mode
+	context.about = state.asking(q)
+	context.cost = state.cost
+	context.side = state.side
+	context.beside = state.frame.get("beside", [])
 	context.card_names = state.card_names
 	context.legal = _verdict
 	context.preview = state.frame.get("paymentPreview", {})
@@ -252,6 +256,10 @@ func _send(answer: Variant) -> void:
 	_act(func() -> int:
 		var q: Dictionary = state.frame.pending
 		_said = Narrator.decided(q, answer, state)
+		var taken: Array = answer.submitObjectSelection.objects if answer is Dictionary and "submitObjectSelection" in answer else []
+		var name := state.label("OBJ_%d" % taken[0]) if taken.size() == 1 else ""
+		state.picked = "" if name == CardReading.UNKNOWN else name
+		if q.choiceType == "PRIORITY_ACTION": state.announce(answer)
 		if answer is Dictionary and "activate" in answer: state.sources.start("OBJ_%d" % answer.activate.object, answer.activate.ability_id)
 		_settle()
 		return _host.answer(answer))

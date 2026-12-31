@@ -69,8 +69,12 @@ export class Sources {
     for (const e of frame.events)
       if (e.type === "TriggerPutOnStackEvent" && e.stackObjectId && e.abilityId) this.abilities.set(String(e.stackObjectId), String(e.abilityId));
     const top = frame.stack[0], { started } = this;
-    if (started && top?.kind === "activated" && top.source === started.source && z.stack[0]) {
+    // A source that was sacrificed or discarded for the cost has no id any more, or a new one.
+    const mine = z.stack[0]?.controllerId === frame.view.viewerId && !this.abilities.has(z.stack[0].objectId) && !this.seen.has(top?.source ?? "");
+    if (started && top?.kind === "activated" && z.stack[0] && (top.source === started.source || mine)) {
       this.abilities.set(z.stack[0].objectId, started.ability);
+      const card = this.seen.get(started.source);
+      if (mine && card && !z.stack[0].cardDefId) this.seen.set(z.stack[0].objectId, card);
       this.started = null;
     }
     frame.stack.forEach((entry, i) => {
@@ -100,6 +104,7 @@ const plain = (id: string) => id.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase
 /** Turns the visible events of one frame into log lines. Hidden cards stay unnamed. */
 export function narrate(events: DomainEvent[], before: View, after: View, name: Name): Line[] {
   const lines: Line[] = [];
+  let looked: { line: Line; who: string; where: string; count: number } | null = null;
   const say = (text: string, seat: string | null = null) =>
     lines.push({ text: text.startsWith(UNKNOWN) ? text[0].toUpperCase() + text.slice(1) : text, seat });
   const announce = (text: string, seat: string) => {
@@ -145,7 +150,8 @@ export function narrate(events: DomainEvent[], before: View, after: View, name: 
           e.reason === "NO_LEGAL_TARGETS" ? "it has no legal target" : "its condition is no longer met"}.`, owner(String(e.sourceId)));
         break;
       case "AbilityActivatedEvent":
-        // Tapping for mana is not worth a line.
+        // Tapping for mana is not worth a line. Such an ability never uses the stack.
+        if (e.stackObjectId === null) break;
         if (known(e.sourceId) && (after.zones.stack.length > before.zones.stack.length || events.some((x) => x.type === "StackResolvedEvent")))
           say(`${name(String(e.playerId))} uses ${name(String(e.sourceId))}.`, String(e.playerId));
         break;
@@ -214,7 +220,13 @@ export function narrate(events: DomainEvent[], before: View, after: View, name: 
       }
       case "LookedAtCardsEvent": {
         const zone = ZONE[String(e.zone)];
-        say(`${name(String(e.playerId))} looks at ${plural(Number(e.count ?? 1), "card")}${zone ? " in " + (zone === "exile" ? "exile" : "a " + zone) : ""}.`, String(e.playerId));
+        const who = String(e.playerId), where = zone ? " in " + (zone === "exile" ? "exile" : "a " + zone) : "", last = lines.at(-1);
+        // Cards that are looked at one by one make one line.
+        const more: number = looked && last === looked.line && looked.who === who && looked.where === where ? looked.count : 0;
+        if (more) lines.pop();
+        const count: number = more + Number(e.count ?? 1);
+        say(`${name(who)} looks at ${plural(count, "card")}${where}.`, who);
+        looked = { line: lines.at(-1)!, who, where, count };
         break;
       }
       case "EngineFaultEvent":

@@ -34,11 +34,35 @@ export function verdictText(v: Verdict): string {
 }
 
 const COST: Record<string, string> = {
-  TAP_SOURCE: "{T}", UNTAP_SOURCE: "untap this", unpayable: "a cost that can't be paid",
+  TAP_SOURCE: "{T}", UNTAP_SOURCE: "untap this", unpayable: "a cost that can't be paid", DISCARD: "discard", SACRIFICE: "sacrifice",
 };
 /** A cost as the player reads it: symbols stay, engine words become plain ones. */
 export const costText = (cost: string) => cost.replace(/\bunpayable\b|\b[A-Z]{2,}(_[A-Z]+)*\b/g,
   (w) => COST[w] ?? w.toLowerCase().replace(/_/g, " "));
+
+/** How a card is cast, when not for its usual cost. Empty for the usual way. */
+const WAY: Record<string, string> = {
+  NORMAL: "", ALTERNATIVE: "For another cost", WITHOUT_PAYING: "Without paying its mana cost", CASCADE: "Without paying its mana cost",
+  DISCOVER: "Without paying its mana cost", SEARCH: "Without paying its mana cost", ADVENTURE: "As an adventure", OMEN: "As an omen",
+  WARPED: "From exile", PLOT: "Plotted, without paying its mana cost", MORPH: "Face down", DISGUISE: "Face down",
+};
+export const castWay = (mode: string): string | undefined => WAY[mode.toUpperCase()];
+
+/** What a choice of cards is for, by the rule behind it. `n` is a count such as "2 cards". */
+export function purpose(rule: string, n: string, about: string, one: boolean): { title: string; note: string } | null {
+  const N = n.replace(/^choose /i, "");
+  switch (/\d{3}\.\d+[a-z]*/.exec(rule)?.[0]) {
+    case "704.5j": return { title: "Choose which one to keep", note: "The others go to the graveyard." };
+    case "401.4": return { title: "Put on the bottom?", note: `${one ? "If you choose it, it goes" : "Cards you choose go"} to the bottom of the library. ${one ? "Otherwise it stays" : "The rest stay"} on top.` };
+    case "514.1": return { title: "Discard " + N, note: "Your turn ends with at most as many cards as your hand can hold." };
+    case "701.23a": return { title: "Search the library", note: "Choose " + N + "." };
+    case "701.9b": return { title: "Choose " + N + " to discard", note: "" };
+    case "701.21a": return { title: "Choose " + N + " to sacrifice", note: "" };
+    case "601.2h": return { title: "Choose " + N + " to pay the cost", note: "" };
+    default:
+      return /\bsurveil\b/i.test(about) ? { title: "Put into the graveyard?", note: `${one ? "If you choose it, it goes" : "Cards you choose go"} to the graveyard. ${one ? "Otherwise it stays" : "The rest stay"} on top of the library.` } : null;
+  }
+}
 
 const HAPPENING: Record<string, string> = {
   ZONE_CHANGE: "A card would move to another zone.", DRAW: "A card would be drawn.", DAMAGE: "Damage would be dealt.",

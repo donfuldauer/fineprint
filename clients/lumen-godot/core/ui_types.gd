@@ -225,6 +225,15 @@ class DecisionContext:
 	var trigger: Callable
 	## (label: String) -> PackedStringArray of the name and the words of a replacement effect.
 	var effect: Callable
+	## The card or ability that asks, and what it says: { name, text }, or empty.
+	var about := {}
+	## (label: String, object: String) -> PackedStringArray. Words of an extra or another cost, for the
+	## given card or, with "", for the spell being cast. Two for "this or else that".
+	var cost: Callable
+	## (object: String, index: int) -> String. Name of one side of a card with two, or "".
+	var side: Callable
+	## Ids of cards that lie beside the candidates but can't be chosen.
+	var beside: Array = []
 	## (object: String, labels: Array, at: int) -> String. The words of a mode.
 	var mode: Callable
 	## () -> PackedStringArray. The names of the loaded cards.

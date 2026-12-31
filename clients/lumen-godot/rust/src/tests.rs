@@ -9,7 +9,8 @@ use crate::{
     ahead::{Ahead, Durable, Host},
     bot::Difficulty,
     host::{
-        Frame, MatchHost, MatchRequest, Mode, Preferences, Reply, Request, Seat, list, mana, pace,
+        Frame, MatchHost, MatchRequest, Mode, Preferences, Reply, Request, Seat, beside, free_tap,
+        list, mana, pace, same_triggers,
     },
 };
 use fineprint_dsl::card::CardDefinitionDSL;
@@ -469,6 +470,76 @@ fn object_number(card: &Value) -> Value {
     json!(id.trim_start_matches("OBJ_").parse::<u64>().unwrap())
 }
 
+/// REQ-CAST-001: a payment happens by itself only from abilities that cost the tap and just make mana.
+#[test]
+fn only_plain_mana_abilities_tap_by_themselves() {
+    let add = json!([{ "op": "NATIVE_EFFECT", "id": "native.mana.add", "params": {} }]);
+    let hurts = json!([add[0], { "op": "DEAL_DAMAGE" }]);
+    let gift = json!([{ "op": "NATIVE_EFFECT", "id": "native.mana.add", "params": { "spellBenefit": {} } }]);
+    let either = json!([{ "op": "CHOOSE_MODE", "modes": [{ "effect": add }, { "effect": add }] }]);
+    let tap = json!([{ "cost": "TAP_SOURCE" }]);
+    let card = json!({ "abilities": [
+        { "abilityId": "plain", "cost": tap, "effect": add },
+        { "abilityId": "either", "cost": tap, "effect": either },
+        { "abilityId": "hurts", "cost": tap, "effect": hurts },
+        { "abilityId": "gift", "cost": tap, "effect": gift },
+        { "abilityId": "life", "cost": [tap[0], { "cost": "PAY_LIFE" }], "effect": add },
+    ] });
+    for (id, free) in [
+        ("plain", true),
+        ("either.mana.r", true),
+        ("intrinsic:Forest", true),
+        ("hurts", false),
+        ("gift", false),
+        ("life", false),
+        ("unknown", false),
+    ] {
+        assert_eq!(free_tap(&card, id), free, "{id}");
+    }
+}
+
+/// REQ-EVENT-002: only triggers without any difference are put in order by themselves.
+#[test]
+fn equal_triggers_need_no_order() {
+    let card = |id: &str, name: &str| json!({ "objectId": id, "cardDefId": name });
+    let table = [
+        card("OBJ_1", "a"),
+        card("OBJ_2", "a"),
+        card("OBJ_3", "b"),
+        json!({ "objectId": "OBJ_4", "cardDefId": "a", "status": { "faceDown": true } }),
+    ];
+    let same = |labels: &[&str]| {
+        let labels: Vec<Value> = labels.iter().map(|l| json!(l)).collect();
+        same_triggers(&labels, &table)
+    };
+    assert!(same(&["object 1 ability x", "object 2 ability x"]));
+    assert!(!same(&["object 1 ability x", "object 2 ability y"]));
+    assert!(!same(&["object 1 ability x", "object 3 ability x"]));
+    assert!(!same(&["object 1 ability x", "object 4 ability x"]));
+    assert!(!same(&[
+        "object 1 ability x with who=player 1",
+        "object 2 ability x with who=player 2"
+    ]));
+    assert!(!same(&[]));
+}
+
+/// REQ-CORE-004: the rest of a looked-at pile is shown beside the candidates, and no other pile.
+#[test]
+fn seen_cards_lie_beside_the_candidates() {
+    let seen = |zone: &str, owner: &str, id: &str| json!({ "zone": zone, "card": { "objectId": id, "ownerId": owner } });
+    let shown = json!([
+        seen("HAND", "PLAYER_2", "OBJ_1"),
+        seen("HAND", "PLAYER_2", "OBJ_2"),
+        seen("HAND", "PLAYER_3", "OBJ_3"),
+        seen("EXILE", "PLAYER_2", "OBJ_4"),
+    ]);
+    let mut q =
+        json!({ "choiceType": "SELECT_OBJECTS_FROM_ZONE", "payload": { "candidates": [1] } });
+    assert_eq!(beside(&q, &shown), [json!("OBJ_2")]);
+    q["choiceType"] = json!("CHOOSE_TARGETS");
+    assert!(beside(&q, &shown).is_empty());
+}
+
 /// REQ-CORE-004: whatever a request names, only unseen library cards are filled in.
 #[test]
 fn only_asked_library_cards_are_revealed() {
@@ -488,7 +559,7 @@ fn only_asked_library_cards_are_revealed() {
     .to_vec();
     let q = |kind: &str, key: &str, ids: &[Value]| json!({ "choiceType": kind, "payload": { key: ids } });
     let search = q("SELECT_OBJECTS_FROM_ZONE", "candidates", &numbers);
-    let shown = host.revealed(&search, &now.view).unwrap();
+    let shown = host.revealed(&search, &now.view, &json!([])).unwrap();
     let ids: BTreeSet<_> = shown.keys().map(String::as_str).collect();
     let first = library[0]["objectId"].as_str().unwrap();
     let second = library[1]["objectId"].as_str().unwrap();
@@ -506,7 +577,11 @@ fn only_asked_library_cards_are_revealed() {
         json!({ "choiceType": "ORDER_CARDS" }),
         Value::Null,
     ] {
-        assert!(host.revealed(&odd, &now.view).unwrap().is_empty());
+        assert!(
+            host.revealed(&odd, &now.view, &json!([]))
+                .unwrap()
+                .is_empty()
+        );
     }
     // An order needs cards that the viewer knows, and one known copy covers one card.
     let twice = |card: &Value| -> Vec<Value> {
@@ -523,9 +598,13 @@ fn only_asked_library_cards_are_revealed() {
     let order = q("ORDER_CARDS", "cards", &same);
     let mut known = now.view.clone();
     known["zones"]["libraries"]["PLAYER_1"]["knownContents"] = json!([]);
-    assert!(host.revealed(&order, &known).unwrap().is_empty());
+    assert!(
+        host.revealed(&order, &known, &json!([]))
+            .unwrap()
+            .is_empty()
+    );
     known["zones"]["libraries"]["PLAYER_1"]["knownContents"] = json!([card["cardDefId"]]);
-    let shown = host.revealed(&order, &known).unwrap();
+    let shown = host.revealed(&order, &known, &json!([])).unwrap();
     assert_eq!(
         shown.keys().collect::<Vec<_>>(),
         [&format!("OBJ_{}", same[0])]

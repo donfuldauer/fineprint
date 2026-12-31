@@ -557,6 +557,9 @@ impl Engine {
                     "passWindow": advice.pass_window.map(|window| window.as_str()),
                     "payment": advice.payment,
                     "canMulligan": advice.can_mulligan,
+                    "shown": advice.shown.iter()
+                        .map(|c| json!({"zone": c.zone, "card": c.card}))
+                        .collect::<Vec<_>>(),
                 }))
             }
             ("demoStack", [s, p]) => e.engine().demo_stack(session(s)?, viewer(p)?).map_err(err),

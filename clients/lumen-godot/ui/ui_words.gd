@@ -59,6 +59,12 @@ const REASONS: Dictionary[String, String] = {
 	"CONDITION_NOT_MET": "Its condition isn't met.",
 }
 const COSTS: Dictionary[String, String] = {"TAP_SOURCE": "{T}", "UNTAP_SOURCE": "untap this", "unpayable": "a cost that can't be paid"}
+## How a card is cast, when not for its usual cost. Empty for the usual way.
+const WAYS: Dictionary[String, String] = {
+	"NORMAL": "", "ALTERNATIVE": "For another cost", "WITHOUT_PAYING": "Without paying its mana cost", "CASCADE": "Without paying its mana cost",
+	"DISCOVER": "Without paying its mana cost", "SEARCH": "Without paying its mana cost", "ADVENTURE": "As an adventure", "OMEN": "As an omen",
+	"WARPED": "From exile", "PLOT": "Plotted, without paying its mana cost", "MORPH": "Face down", "DISGUISE": "Face down",
+}
 const HAPPENING: Dictionary[String, String] = {
 	"ZONE_CHANGE": "A card would move to another zone.", "DRAW": "A card would be drawn.", "DAMAGE": "Damage would be dealt.",
 	"LIFE_CHANGE": "A life total would change.", "ADD_COUNTERS": "Counters would be added.", "REMOVE_COUNTERS": "Counters would be removed.",
@@ -101,6 +107,22 @@ static func cost_text(cost: String) -> String:
 		out += cost.substr(at, found.get_start() - at) + COSTS.get(word, word.to_lower().replace("_", " "))
 		at = found.get_end()
 	return out + cost.substr(at)
+
+## What a choice of cards is for, by the rule behind it, as title and note. `n` is a count such as
+## "Choose 2 cards". Empty when the rule tells nothing.
+static func purpose(rule: String, n: String, about: String, one: bool) -> PackedStringArray:
+	var number := RegEx.create_from_string("\\d{3}\\.\\d+[a-z]*").search(rule)
+	var count := n.trim_prefix("Choose ")
+	var goes := "If you choose it, it goes to the %s. Otherwise it stays on top%s." if one else "Cards you choose go to the %s. The rest stay on top%s."
+	match number.get_string() if number else "":
+		"704.5j": return ["Choose which one to keep", "The others go to the graveyard."]
+		"401.4": return ["Put on the bottom?", goes % ["bottom of the library", ""]]
+		"514.1": return ["Discard " + count, "Your turn ends with at most as many cards as your hand can hold."]
+		"701.23a": return ["Search the library", "Choose " + count + "."]
+		"701.9b": return ["Choose " + count + " to discard", ""]
+		"701.21a": return ["Choose " + count + " to sacrifice", ""]
+		"601.2h": return ["Choose " + count + " to pay the cost", ""]
+	return ["Put into the graveyard?", goes % ["graveyard", " of the library"]] if RegEx.create_from_string("(?i)\\bsurveil\\b").search(about) else PackedStringArray()
 
 ## The event that a replacement effect would change.
 static func happening(event: String) -> String: return HAPPENING.get(event, "Something is about to happen.")

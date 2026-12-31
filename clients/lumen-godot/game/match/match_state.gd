@@ -31,6 +31,12 @@ var frame := {}
 var view: TableView
 ## What this viewer has seen in public before.
 var sources := CardSources.new()
+## Name of the one card that the last answer chose, or "". A question about a card on its way in may
+## come next.
+var picked := ""
+## The ability that the viewer is activating, as { name, text }. Its own object is in no view until all
+## its choices are made.
+var announced := {}
 ## What the engine can't do yet for cards of the decks, by card id. Only `unread` may tell of it.
 var gaps := {}
 var paused := false
@@ -73,7 +79,7 @@ func _title(c: Dictionary) -> String:
 	if TableView.is_face_down(c): return "A face-down card"
 	if TableView.text(c, "cardDefId") == "": return CardReading.UNKNOWN
 	var shown := pack.face_of(c)
-	return shown.name if shown else CardPack.words(c.cardDefId)
+	return CardReading.shown_side(shown.name if shown else CardPack.words(c.cardDefId), "", TableView.text(TableView.traits(c), "name"))[0]
 
 ## Everything this viewer knows of an object, or {}: on the table, shown by the pending choice, or seen
 ## before it left.
@@ -92,11 +98,80 @@ func colors(c: Dictionary) -> PackedStringArray:
 	if f == null: return PackedStringArray()
 	return f.colors if f.colors else PackedStringArray(Array(f.land_colors).filter(func(m: String) -> bool: return m != "C"))
 
-## Printed words of an ability, or "" when they are not known for sure.
+## What the side of a card that shows now says. Empty while its identity is hidden.
+func says(c: Dictionary) -> String:
+	if TableView.is_face_down(c) or TableView.text(c, "cardDefId") == "": return ""
+	return CardReading.shown_side(pack.printed(c.cardDefId).name, pack.description(c.cardDefId), TableView.text(TableView.traits(c), "name"))[1]
+
+## Printed words of an ability or its keyword, or "" when they are not known for sure.
+func line(object: String, id: String) -> String:
+	var c := card(object)
+	var text := says(c)
+	var abilities: Array = TableView.traits(c).get("abilities", [])
+	# "kw4.k1" is a part of "kw4", which may be the one that is printed.
+	while id:
+		var found := CardReading.ability_text(text, abilities, id)
+		if found == "": for a: Variant in abilities:
+			if a is Dictionary and a.get("abilityId") == id and a.get("keyword"): found = CardReading.cost_lines(text, abilities, str(a.keyword))[0]
+		if found: return found
+		id = id.left(id.rfind(".")) if "." in id else ""
+	return ""
+
+static var _plain_mana := RegEx.create_from_string("(?i)^\\{T\\}: Add [^.]*\\.?$")
+## What an ability does, for a list of actions. Paying life or something else for mana is said too.
 func ability(object: String, id: String) -> String:
+	var printed := line(object, id)
+	var made := CardReading.made_mana(id)
+	if made and (printed == "" or _plain_mana.search(CardReading.brief(printed))): return made
+	return " · ".join(PackedStringArray([made, printed])) if made else printed
+
+## Words of an extra or another cost of a card, or of the spell being cast.
+func cost(label_: String, object: String) -> PackedStringArray:
+	var c := card(object if object else TableView.text(frame, "casting"))
+	return CardReading.cost_lines(says(c), TableView.traits(c).get("abilities", []), label_) if c else PackedStringArray([label_])
+
+## Name of one side of a card with two, or "".
+func side(object: String, index: int) -> String:
 	var c := card(object)
 	if TableView.is_face_down(c) or TableView.text(c, "cardDefId") == "": return ""
-	return CardReading.ability_text(pack.description(c.cardDefId), TableView.traits(c).get("abilities", []), id)
+	var names := pack.printed(c.cardDefId).name.split(" // ")
+	return names[index] if names.size() > 1 and index < names.size() else ""
+
+## Which card or ability asks a question, and what it says: { name, text }, or empty.
+func asking(q: Dictionary) -> Dictionary:
+	if q.choiceType in ["PRIORITY_ACTION", "DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "MULLIGAN_DECISION", "PREGAME_ACTION", "SHORTCUT_RESPONSE", "ORDER_SIMULTANEOUS_TRIGGERS"]: return {}
+	var reason: Dictionary = q.reason if q.get("reason") is Dictionary else {}
+	var rule := TableView.text(reason, "cr")
+	var id := "OBJ_%d" % reason.source if reason.get("source") != null else ""
+	var c := card(id) if id else {}
+	var named := TableView.text(c, "cardDefId") != ""
+	var casting := TableView.text(frame, "casting")
+	# While mana is made for a spell, the source of the mana can ask as well.
+	if casting and (id == casting or not named):
+		return {"name": label(casting), "text": says(card(casting))} if card(casting).get("cardDefId") else {}
+	if "514." in rule or "704." in rule: return {}
+	if "616.1" in rule: return {"name": label(id), "text": CardReading.enter_lines(says(c))} if named else {"name": picked, "text": ""} if picked else {}
+	if c.is_empty() and announced and ("601." in rule or "602." in rule): return announced
+	if frame.stack and view.stack and view.stack[0].get("cardDefId") and "603.3" not in rule:
+		var top: Dictionary = frame.stack[0]
+		var shown: Dictionary = view.stack[0]
+		if not named or id in [top.get("source"), top.get("object"), shown.objectId] or c.cardDefId == shown.cardDefId:
+			var known := TableView.text(shown.announcement, "abilityId") if shown.get("announcement") is Dictionary else ""
+			if known == "": known = sources.ability(shown.objectId)
+			var said := line(shown.objectId, known) if top.kind != "spell" and known else ""
+			return {"name": label(shown.objectId), "text": said if said else says(shown)}
+	if not named: return {}
+	var trigger_line := CardReading.only_trigger(says(c)) if "603.3" in rule else ""
+	return {"name": label(id), "text": trigger_line if trigger_line else says(c)}
+
+## Remembers the ability that an answer with priority starts, or that it starts none.
+func announce(answer: Variant) -> void:
+	announced = {}
+	if not (answer is Dictionary and "activate" in answer): return
+	var id := "OBJ_%d" % answer.activate.object
+	if TableView.text(card(id), "cardDefId") == "": return
+	var printed := line(id, answer.activate.ability_id)
+	announced = {"name": label(id), "text": printed if printed else says(card(id))}
 
 ## Puts the engine's label of a trigger into words. Null when the text is something else.
 func trigger(text: String) -> UiTypes.TriggerInfo:
@@ -105,7 +180,7 @@ func trigger(text: String) -> UiTypes.TriggerInfo:
 	var out := UiTypes.TriggerInfo.new()
 	out.name = label(read.source) if read.source else CardReading.UNKNOWN
 	if read.source.begins_with("OBJ_"):
-		out.text = ability(read.source, read.ability)
+		out.text = line(read.source, read.ability)
 		out.face = face_of(read.source)
 	for id: String in read.about: out.about.append(label(id))
 	return out
@@ -114,22 +189,27 @@ func trigger(text: String) -> UiTypes.TriggerInfo:
 func mode(object: String, labels: Array, at: int) -> String:
 	var text := str(labels[at])
 	if " " in text: return CardReading.named(text, label)
-	var c := card(object)
-	var marked := PackedStringArray()
-	if not TableView.is_face_down(c): for line in pack.description(c.get("cardDefId")).split("\n"):
-		if line.strip_edges().begins_with("•"): marked.append(line.strip_edges().trim_prefix("•").strip_edges())
-	return marked[at] if marked.size() == labels.size() else "Option %d" % (at + 1)
+	var c := card(TableView.text(frame, "casting"))
+	if TableView.text(c, "cardDefId") == "": c = card(object)
+	return CardReading.mode_words(says(c), labels, frame.get("modePlaces", []), at)
 
-## Name and words of a replacement effect. Its label is the id of an ability, so the only card on view
-## that has such an ability is its source. Two that fit are not told apart.
+static var _own_effect := RegEx.create_from_string("^(\\d+):(\\S+)$")
+## Name and words of a replacement effect. Its label is "object:ability", or the bare id of an ability.
+## Then the only card on view that has such an ability is its source. Two that fit are not told apart.
 func effect(text: String) -> PackedStringArray:
 	var info := trigger(text)
 	if info: return [info.name, info.text]
+	var own := _own_effect.search(text)
+	if own:
+		var id := "OBJ_" + own.get_string(1)
+		var said := line(id, own.get_string(2))
+		if TableView.is_face_down(card(id)) or TableView.text(card(id), "cardDefId") == "": return ["An effect", ""]
+		return [label(id), said if said else CardReading.enter_lines(says(card(id)))]
 	var fits := {}
 	for c: Dictionary in view.battlefield + view.command + view.stack + frame.get("revealed", {}).values() if view else []:
 		if TableView.is_face_down(c): continue
 		for a: Variant in TableView.traits(c).get("abilities", []):
-			if a is Dictionary and a.get("abilityId") == text: fits[_title(c)] = ability(c.objectId, text)
+			if a is Dictionary and a.get("abilityId") == text: fits[_title(c)] = line(c.objectId, text)
 	if fits.size() == 1: return [fits.keys()[0], fits.values()[0]]
 	return [text if " " in text and not _numbered.search(text) else "An effect", ""]
 
