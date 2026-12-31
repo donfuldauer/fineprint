@@ -90,6 +90,13 @@ impl RestartHost for World {
         }
         game.set_turn_order(seats.to_vec())
             .map_err(|e| failure(e.to_string()))?;
+        crate::format::paired::install_teams(&self.format, &mut game);
+        // CR 800.4a. Who left the match takes no part in the new game.
+        for &p in seats.iter().filter(|&&p| self.has_lost(p)) {
+            if let Some(mut seat) = game.player_mut(p) {
+                seat.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
+            }
+        }
         let mut zones = Zones::new(seats, self.zones.config());
         let mut defs = BTreeMap::new();
         // CR 728.2. Old card ids to new ones, for what the match knows about single cards.
@@ -259,6 +266,8 @@ impl RestartHost for World {
         self.starting_player = None;
         // CR 800.4a. A departure during this resolution is still to be applied in the new game.
         let departures = std::mem::take(&mut self.play.nested_departures);
+        let departed = std::mem::take(&mut self.play.departed);
+        let drawn = std::mem::take(&mut self.play.drawn);
         // REQ-API-004. A determinized fork stays one.
         let viewers = self.play.viewers.take();
         let mut deals = std::mem::take(&mut self.play.deals);
@@ -268,6 +277,8 @@ impl RestartHost for World {
         self.play = Play {
             unfinished,
             nested_departures: departures,
+            departed,
+            drawn,
             viewers,
             restarts: self.play.restarts.saturating_add(1),
             deals,

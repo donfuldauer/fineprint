@@ -566,17 +566,9 @@ impl Session {
     }
 
     fn fresh_world(origin: &Origin) -> Result<World, ApiError> {
-        let life = if origin.format.format_id == "short-leader" && origin.decks.len() > 2 {
-            30
-        } else {
-            origin.format.starting_life
-        };
+        let life = origin.format.starting_life;
         let mut game = GameState::new(origin.seed, origin.decks.len(), life).map_err(internal)?;
-        if origin.format.format_id == "raid-boss" {
-            crate::format::paired::install_raid_boss(&mut game);
-        } else if crate::format::paired::enabled(&origin.format) {
-            crate::format::paired::install(&mut game);
-        }
+        crate::format::paired::install_teams(&origin.format, &mut game);
         let players = game.turn_order().to_vec();
         let mut zones = Zones::new(
             &players,
