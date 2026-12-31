@@ -861,8 +861,9 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             "api/host/payments.rs",
             "per_extra_target" | "add_intrinsic_price" | "extra_mana_input",
         ) => kind == "CostIncrease",
-        ("api/host/payments.rs", "linked_life" | "unit_price" | "stated_rules") => {
-            kind == "AdditionalCostRequire"
+        ("api/host/payments.rs", "linked_life" | "unit_price") => kind == "AdditionalCostRequire",
+        ("api/host/payments.rs", "stated_rules") => {
+            matches!(kind, "AdditionalCostRequire" | "CastPermission")
         }
         ("api/host/payments.rs", "face_rules" | "alternative_grants" | "alternative_usage")
         | ("api/host/play.rs", "printed_alternative") => kind == "AltCostGrant",
@@ -877,8 +878,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             "own_cast_permission" | "limited_cast_route" | "permission_covers",
         ) => kind == "CastPermission",
         ("api/host/carnival.rs", "open_supplement")
-        | ("api/host/play.rs", "refresh_rules")
         | ("api/host/rules.rs", "granted_cast_triggers") => kind == "ZoneRule",
+        ("api/host/play.rs", "refresh_rules") => {
+            matches!(kind, "ZoneRule" | "CastPermission" | "PlayPermission")
+        }
         ("api/host/resolve.rs", "filtered_candidates") => kind == "TargetingRule",
         ("api/host/rules.rs", "win_prohibited" | "exempt_players") => kind == "WinLoseRule",
         ("api/host/triggers.rs", "trigger_modifiers" | "stack_waiting") => kind == "TriggerRule",
@@ -888,10 +891,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // Readers and load checks of members that any effect of the kind can have. Each decides by
         // the action or the member that it names, never by the card.
         ("api/host/flow.rs", "consume_spell_prices") => {
-            matches!(kind, "Prohibition" | "PaymentMethod")
+            matches!(kind, "Prohibition" | "PaymentMethod" | "TimingPermission")
         }
         ("api/host/cast_grants.rs", "next_cast_fault") => {
-            matches!(kind, "ZoneRule" | "PaymentMethod")
+            matches!(kind, "ZoneRule" | "PaymentMethod" | "TimingPermission")
         }
         ("api/host/cast_facts.rs", "is_fact")
         | (
@@ -910,8 +913,22 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         }
         ("api/host/keyword_links.rs", "begin_linked_cost") => kind == "AdditionalCostRequire",
         ("api/host/payments.rs", "alternative_price") => kind == "CostSet",
-        ("api/host/payments.rs", "covers") => {
+        ("api/host/payments.rs", "covers") => matches!(
+            kind,
+            "CastPermission" | "PlayPermission" | "CostReduction" | "CostIncrease"
+        ),
+        ("api/host/payments.rs", "keyword_price_fault")
+        | ("api/host/specials.rs", "reduced_unlock") => kind == "CostReduction",
+        ("api/host/play.rs", "use_limit_fault") => kind == "CastPermission",
+        ("api/host/play.rs", "look_permission_fault") => {
             matches!(kind, "CastPermission" | "PlayPermission")
+        }
+        ("api/host/past_events.rs", "goaded_by_anybody") => kind == "AttackRequirement",
+        ("api/host/replacement.rs", "replacing_rule") => kind == "ZoneRule",
+        ("api/host/rules.rs", "banned_for" | "stays_phased_out")
+        | ("api/host/symbols.rs", "states_x") => kind == "Prohibition",
+        ("api/host/silent_shapes.rs", "ban_fault") => {
+            matches!(kind, "MaxHandSize" | "Prohibition")
         }
         ("api/host/play.rs", "tapped_permission_fault" | "free_exile_fault" | "tapped_by_rule") => {
             kind == "CastPermission"
@@ -930,7 +947,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         }
         ("api/host/extra_turns.rs", "skipped_turn_fault" | "skips_extra_turns") => kind == "Skip",
         ("api/host/fixed_refs.rs", "fix_generic_amount") => {
-            matches!(kind, "AttackCost" | "BlockCost" | "AdditionalLandPlay")
+            matches!(
+                kind,
+                "AttackCost" | "BlockCost" | "AdditionalLandPlay" | "MaxHandSize"
+            )
         }
         (
             "api/host/loyalty_window.rs",
