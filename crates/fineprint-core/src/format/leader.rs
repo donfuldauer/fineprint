@@ -137,6 +137,21 @@ fn mask(c: &Card) -> u8 {
     }
     bits
 }
+/// CR 903.4. Whether an ability of `leader` lets its deck have the card with this front face
+/// whatever its color identity.
+fn admits_any_identity(leader: &Card, face: &fineprint_dsl::card::CardFaceDSL) -> bool {
+    use fineprint_dsl::ability::StaticEffect;
+    let abilities = leader.faces.first().into_iter().flat_map(|f| &f.abilities);
+    let effects = abilities.filter_map(|a| match a {
+        AbilityAST::Static(a) => Some(&a.effects),
+        _ => None,
+    });
+    let stated = effects.flatten().filter_map(|e| match e {
+        StaticEffect::Rule(rule) => super::stated_identity_exceptions(rule),
+        _ => None,
+    });
+    stated.flatten().any(|exception| exception.admits(face))
+}
 pub(super) fn validate(
     d: &DeckSubmission,
     f: &FormatConfig,
@@ -206,6 +221,9 @@ pub(super) fn validate(
         let colors = mask(c);
         if f.deck.enforce_color_identity
             && colors & !identity != 0
+            && !leaders
+                .iter()
+                .any(|leader| admits_any_identity(leader, face))
             && !(f.format_id == "short-leader"
                 && identity == 0
                 && land

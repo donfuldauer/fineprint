@@ -141,6 +141,14 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
         let sound = crate::format::stated_copy_limit(rule).is_some();
         return (!sound).then(|| "DECK_LIMIT: a ZONE_RULE with max, a number or ANY".into());
     }
+    if param("action").is_some_and(|a| a == "DECK_IDENTITY") {
+        let sound = crate::format::stated_identity_exceptions(rule).is_some();
+        return (!sound).then(|| {
+            "DECK_IDENTITY: a ZONE_RULE with anyIdentity, a list of types, supertypes and \
+             minManaValue"
+                .into()
+        });
+    }
     if let Some(why) = combat_number_fault(rule) {
         return Some(why);
     }

@@ -65,4 +65,5 @@ pub use validate::{
     DeckEntry, DeckIssue, DeckIssueCode, DeckSubmission, DeckValidationResult, IssueSeverity,
     validate_deck,
 };
+pub(crate) use validate::{printed_mana_value, stated_identity_exceptions};
 pub(crate) mod leave;

@@ -1716,6 +1716,8 @@ pub fn eval_value(
                 _ => 0,
             })
         }
+        // CR 107.3. The X that was announced, 0 if the costs that were paid have none.
+        ValueExpressionAST::Memory(key) if key == "announced.x" => Ok(ctx.x.unwrap_or(0)),
         ValueExpressionAST::Memory(key) if key == "event.amount" => {
             let key = crate::triggers::EVENT_AMOUNT;
             match ctx.chosen.get(key) {
@@ -1947,6 +1949,7 @@ pub fn eval_value(
                     | "controller.boons"
                     | "controller.spellsCastNotFromStartingDeck"
                     | "controller.unlockedDoors"
+                    | "controller.greatestLeaderManaValue"
                     | "controller.diceRolledThisTurn"
                     | "controller.energyLostThisTurn"
                     | "controller.graveyardAbilitiesThisTurn"

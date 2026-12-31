@@ -118,6 +118,9 @@ pub(super) struct Hooks {
     // The object of the special action that is being paid for (CR 116.2): its cost can't move it.
     // Never encoded or hashed, as above.
     pub(super) special_object: Option<ObjectId>,
+    // The permanent that is being sacrificed for the emerge cost of a spell (CR 702.119a). Set just
+    // before that payment. Never encoded or hashed, as above.
+    pub(super) emerging: Option<ObjectId>,
     pub(super) token_id: Option<String>,
     // A scry was replaced (CR 614.6): what is left of its instructions does nothing. Never encoded
     // or hashed, since they follow in the same resolution.
@@ -131,7 +134,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants, playing_land } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, playing_land } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
 
 pub(super) use crate::interp::moved_key;
 
@@ -153,6 +156,7 @@ impl Hooks {
         out.library_touched = None;
         out.kept_mana = None;
         out.special_object = None;
+        out.emerging = None;
         out.skipped_statics.clear();
         out.flow.work = Default::default();
         out.flow.begin_resolution(0);

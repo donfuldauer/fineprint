@@ -16,6 +16,9 @@ use fineprint_dsl::expr::PredicateAST;
 const TRIGGERED: &str = "TRIGGERED_ABILITY";
 /// The same for an activated ability.
 const ACTIVATED: &str = "ACTIVATED_ABILITY";
+/// The same for a loyalty ability of a luminary (CR 606.3), and the key under which the stack object
+/// remembers that it is one.
+const LUMINARY_LOYALTY: &str = "LUMINARY_LOYALTY_ABILITY";
 /// The replacement field: how many cards an instruction draws beyond its own number.
 const DRAW_EXTRA: &str = "drawExtra";
 
@@ -43,6 +46,10 @@ impl World {
             PredicateAST::HasDesignation { kind } if kind == ACTIVATED => {
                 Some(matches!(entry.kind, EntryKind::Activated))
             }
+            PredicateAST::HasDesignation { kind } if kind == LUMINARY_LOYALTY => {
+                let noted = self.memories.get(entry.id).and_then(|m| m.choice(kind));
+                Some(matches!(entry.kind, EntryKind::Activated) && noted.is_some())
+            }
             PredicateAST::ControlledBy { player } => interp::resolve_players(self, ctx, player)
                 .ok()
                 .map(|found| found.items.contains(&entry.controller)),
@@ -51,6 +58,23 @@ impl World {
                 interp::eval_predicate_object(self, ctx, pred, &view).ok()
             }
             _ => Some(false),
+        }
+    }
+
+    /// CR 606.3. The activated ability `id` of `source` remembers that it is a loyalty ability of a
+    /// luminary, if an ability in the match asks for one. Its source can be gone later.
+    pub(super) fn note_loyalty_ability(&mut self, source: ObjectId, id: ObjectId) {
+        let loyal = matches!(&self.play.activating, Some((from, a, _))
+            if *from == source && a.is_loyalty == Some(true));
+        if !loyal || !self.uses_turn_fact(LUMINARY_LOYALTY) {
+            return;
+        }
+        let view = interp::InterpEnv::object(self, source)
+            .or_else(|| interp::InterpEnv::lki(self, source));
+        if view.is_some_and(|v| v.characteristics.card_types.contains("Luminary")) {
+            let noted = crate::memory::ChoiceValue::Number(1);
+            let record = self.memories.get_mut_or_default(id);
+            record.set_choice(LUMINARY_LOYALTY, noted);
         }
     }
 
@@ -161,15 +185,19 @@ pub(super) fn mixed_scope(
     let ObjectSelectorAST::Filter(f) = selector else {
         return None;
     };
-    let Some(PredicateAST::Or(parts)) = f.predicate.as_deref() else {
-        return None;
+    let parts = match f.predicate.as_deref() {
+        Some(PredicateAST::Or(parts)) => parts.as_slice(),
+        Some(one @ PredicateAST::HasDesignation { kind }) if kind == LUMINARY_LOYALTY => {
+            std::slice::from_ref(one)
+        }
+        _ => return None,
     };
     (f.zones.as_deref() == Some(&[Zone::Stack])
         && f.count.is_none()
         && f.ordering.is_none()
         && parts.iter().any(|p| {
             matches!(p, PredicateAST::HasDesignation { kind }
-if kind == TRIGGERED || kind == ACTIVATED)
+if kind == TRIGGERED || kind == ACTIVATED || kind == LUMINARY_LOYALTY)
         }))
     .then_some(fineprint_dsl::ability::StackTargetKind::SpellOrAbility)
 }
