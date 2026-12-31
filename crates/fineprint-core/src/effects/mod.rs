@@ -321,6 +321,12 @@ pub trait EffectHost: InterpEnv {
     /// Whether a static "can't" effect forbids `what` (CR 101.2).
     fn prohibited(&self, what: &Prohibited) -> bool;
 
+    /// The other new objects of the melded or merged permanent that became `_id` (CR 731.3a).
+    /// A host without such permanents has none.
+    fn other_cards(&self, _id: ObjectId) -> Vec<ObjectId> {
+        Vec::new()
+    }
+
     /// Controller of an ability currently on the stack (CR 113.9, 405.4).
     /// A host containing only spells has no such targets.
     fn stack_ability_controller(&self, _id: ObjectId) -> Option<PlayerId> {

@@ -39,6 +39,8 @@ pub(super) struct Flow {
     // Where in the event log the effect being carried out began. A choice restarts the
     // resolution, which finds the same position again: never encoded or hashed.
     pub(super) effect_start: Option<usize>,
+    // The controllers of the abilities countered by this resolution, for the same time.
+    pub(super) countered: BTreeMap<ObjectId, PlayerId>,
     // How often each action of the running REFLEXIVE_TRIGGER was performed (CR 603.12a), and
     // whether the running action did something that is no logged event. Both only live during
     // one instruction: never encoded or hashed.
@@ -50,7 +52,7 @@ pub(super) struct Flow {
     pub(super) links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
 }
 
-crate::rename::rename_ids!(Flow { post, delayed, base_controllers, control_effects, unlocked, expiry, cast_expiry, links } keep { work, life_lost, effect_start, performed, noted });
+crate::rename::rename_ids!(Flow { post, delayed, base_controllers, control_effects, unlocked, expiry, cast_expiry, links, countered } keep { work, life_lost, effect_start, performed, noted });
 
 /// Where the records of a match stood before an action.
 struct ActionMark {
@@ -128,6 +130,7 @@ impl Flow {
     pub(super) fn begin_resolution(&mut self, log: usize) {
         self.effect_start = Some(log);
         self.life_lost = 0;
+        self.countered.clear();
     }
 
     /// CR 611.2b. The conditions that end a resolved effect ("for as long as ...").
@@ -204,6 +207,7 @@ impl Flow {
     pub(super) fn end_resolution(&mut self) {
         self.effect_start = None;
         self.life_lost = 0;
+        self.countered.clear();
     }
 }
 
@@ -922,14 +926,30 @@ impl FlowHost for World {
                 // a replacement sent it to another public zone. Exiling
                 // requires actual arrival in exile. Only this incarnation
                 // can be seen, even if the card has already moved again.
-                if *cause == expected && (m.old != m.new || stays) && arrival(m.to) {
-                    let public = (stays || self.zones.is_public_info(m.new) == Some(true))
-                        && self.object(m.new).is_some_and(|o| !o.is_token);
-                    ids.insert(m.old, public.then_some(m.new));
+                if *cause != expected || (m.old == m.new && !stays) {
+                    continue;
+                }
+                let public = |id: ObjectId| {
+                    (stays || self.zones.is_public_info(id) == Some(true))
+                        && self.object(id).is_some_and(|o| !o.is_token)
+                };
+                let mut found = Vec::new();
+                if arrival(m.to) {
+                    found.push(public(m.new).then_some(m.new));
+                }
+                // CR 731.3a. The other cards of a melded or merged permanent, one entry each.
+                for &id in self.events.other_cards(m.new) {
+                    if self.zones.object(id).is_some_and(|o| arrival(o.zone)) && public(id) {
+                        found.push(Some(id));
+                    }
+                }
+                if !found.is_empty() {
+                    ids.insert(m.old, found);
                 }
             }
         }
-        Some(ids.into_iter().collect())
+        let each = |(old, found): (ObjectId, Vec<_>)| found.into_iter().map(move |new| (old, new));
+        Some(ids.into_iter().flat_map(each).collect())
     }
     fn damage_recipients(&self, mark: u64) -> Option<Vec<ObjectId>> {
         use crate::events::DamageTarget;
@@ -1084,6 +1104,12 @@ impl FlowHost for World {
             return Ok(());
         }
         let mut entries = Vec::new();
+        // CR 113.7a, 607.2a. A source that has left still has what it noted before.
+        if self.memories.get(source).is_none()
+            && let Some(last) = self.lki.get(source)
+        {
+            *self.memories.get_mut_or_default(source) = last.memory().clone();
+        }
         let memory = self.memories.get_mut_or_default(source);
         match value {
             Remembered::Value(n) if into == MemoryStore::Memory => {

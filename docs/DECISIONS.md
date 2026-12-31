@@ -20566,3 +20566,27 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** CR 400.7d, 601.2i, 707.10. The marker of a spell copy ends when the copy becomes a token, and a token that comes from a cast copy of a card was cast.
 
 **Alternatives:** testing for a token, which is wrong for a cast copy of a card.
+
+## Bug hunt C017 — the events of the other cards of a melded or merged permanent
+
+**Decision:** When a melded or merged permanent leaves the battlefield, its first card has the whole zone-change event. Each other card only has a "put into a graveyard" or "exiled" event without an origin, which no ability that looks back sees. Effects that follow the move, and "exile until", find every card; the number of moved objects counts the permanent once.
+
+**Rationale:** CR 731.3a, 603.6c. One permanent leaves and dies once, but each card is put into the new zone.
+
+**Alternatives:** a full zone-change event for each card (leaves-the-battlefield abilities would trigger once per card). Replacement effects still see only the permanent.
+
+## Bug hunt C022 — attachments in last known information
+
+**Decision:** The record of a departed permanent keeps, for each attachment, whether it was an Equipment or an Aura and who controlled it at that moment.
+
+**Rationale:** CR 608.2h, 700.9, REQ-CORE-003. An attachment can change or leave later.
+
+**Alternatives:** reading the attachments when the question is asked (wrong after they changed).
+
+## Bug hunt C024 — the owner of an ability on the stack
+
+**Decision:** `CONTROLLER_OF` and `OWNER_OF` an ability on the stack both name its controller, also after the same effect countered it.
+
+**Rationale:** CR 113.7a, 608.2h. The ability is no card, so it has no other owner in the engine.
+
+**Alternatives:** the owner of its source for `OWNER_OF` (the source can have left or have none).

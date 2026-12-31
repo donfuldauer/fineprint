@@ -2218,6 +2218,7 @@ impl World {
                 }
             }
             let mut events = events_from_batch_with_lki(batch, &self.lki);
+            events.extend(self.other_arrivals(batch));
             // CR 603.6a, 603.10. Freeze the complete batch before checking
             // intervening conditions, even when a listener just entered.
             if events
@@ -2516,6 +2517,36 @@ impl World {
         // CR 704.5k. Permanents that come in one after the other do not tie.
         self.refresh_worlds();
         Ok(())
+    }
+
+    /// CR 731.3a, 603.6c. One permanent leaves, but each of its cards is put into the new zone. The
+    /// other cards of the melded or merged permanents in `batch` arrive without any departure: no
+    /// ability that looks back finds these events.
+    fn other_arrivals(&self, batch: &crate::events::ExecutedBatch) -> Vec<TriggerEvent> {
+        use fineprint_dsl::ability::{EventKind, FilterValue};
+        let mut out = Vec::new();
+        for event in &batch.events {
+            let crate::events::Outcome::ZoneChange(m) = event.outcome else {
+                continue;
+            };
+            for &id in self.events.other_cards(m.new) {
+                let Some(zone) = self.zones.object(id).map(|o| o.zone.kind()) else {
+                    continue;
+                };
+                let kind = match zone {
+                    ZoneKind::Graveyard => EventKind::PutIntoGraveyard,
+                    ZoneKind::Exile => EventKind::Exiled,
+                    _ => continue,
+                };
+                let to = EventField::Value(FilterValue::Zone(crate::triggers::dsl_zone(zone)));
+                out.push(
+                    TriggerEvent::new(vec![kind])
+                        .with_object(None, Some(id))
+                        .with_field("to", to),
+                );
+            }
+        }
+        out
     }
 
     /// Reports that one ability of `keyword` on `object` is left out alone.

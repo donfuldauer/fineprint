@@ -152,9 +152,11 @@ pub struct ObjectView {
     pub designations: BTreeSet<String>,
     /// Counters on the object by kind.
     pub counters: BTreeMap<String, i64>,
+    /// For last known information: what was attached to the object as it left.
+    pub(crate) last_attached: Option<Vec<(ObjectId, crate::memory::AttachedAs)>>,
 }
 
-crate::rename::rename_ids!(ObjectView { id, timestamp } keep { zone, owner, controller, characteristics, mana_value, power, toughness, loyalty, defense, zone_position, is_token, face_down, tapped, attacking, blocking, entered_this_turn, was_cast, keywords, designations, counters });
+crate::rename::rename_ids!(ObjectView { id, timestamp, last_attached } keep { zone, owner, controller, characteristics, mana_value, power, toughness, loyalty, defense, zone_position, is_token, face_down, tapped, attacking, blocking, entered_this_turn, was_cast, keywords, designations, counters });
 
 impl ObjectView {
     /// A view with the given identity and characteristics (REQ-DSL-003): controller `None`;
@@ -190,6 +192,7 @@ impl ObjectView {
             keywords: BTreeSet::new(),
             designations: BTreeSet::new(),
             counters: BTreeMap::new(),
+            last_attached: None,
         }
     }
 }
@@ -311,6 +314,11 @@ pub trait InterpEnv {
     /// What an object that has gone was attached to when it left (CR 608.2h), for `ATTR` only.
     /// `None` for an object that is still there. The default knows no such host.
     fn last_attached_to(&self, _object: ObjectId) -> Option<Referent> {
+        None
+    }
+    /// The controller of the ability `_id` on the stack, or of one that left it during the effect
+    /// being carried out (CR 113.7a, 608.2h). The default knows no abilities on the stack.
+    fn ability_controller(&self, _id: ObjectId) -> Option<PlayerId> {
         None
     }
     /// The defending player `attacker`'s abilities refer to (CR 508.5): the player `attacker`

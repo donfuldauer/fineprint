@@ -803,7 +803,8 @@ impl EventContext<'_> {
                         } else {
                             request
                         };
-                        self.zones.create_object(self.ids, part, owner, dest)?;
+                        let other = self.zones.create_object(self.ids, part, owner, dest)?;
+                        self.events.add_other_card(moved.new, other);
                     }
                 }
             }

@@ -505,6 +505,10 @@ impl InterpEnv for World {
     fn last_attached_to(&self, id: ObjectId) -> Option<Referent> {
         self.interp_env().last_attached_to(id)
     }
+    fn ability_controller(&self, id: ObjectId) -> Option<PlayerId> {
+        crate::effects::EffectHost::stack_ability_controller(self, id)
+            .or_else(|| self.play.hooks.flow.countered.get(&id).copied())
+    }
     fn attack_target(&self, attacker: ObjectId) -> Option<Referent> {
         self.interp_env().attack_target(attacker)
     }
