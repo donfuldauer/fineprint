@@ -101,7 +101,7 @@ const TABLE: [Row; 23] = [
     Row {
         id: "CREW",
         cr_ref: "702.122",
-        params: N_REQ,
+        params: &[("n", true, P::N), ("perTurn", false, P::N)],
         kinds: &[A],
         redundant: false,
     },

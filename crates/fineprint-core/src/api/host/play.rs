@@ -3145,7 +3145,7 @@ impl World {
         let top = self.library_top_seen(p);
         let every = rules
             .applying(kind, p)
-            .any(|e| super::cost_laws::any_graveyard(e));
+            .any(super::cost_laws::any_graveyard);
         let others = self.zones.players().into_iter();
         let others = others.filter(|&o| every && o != p).map(ZoneId::Graveyard);
         [ZoneId::Graveyard(p), ZoneId::Exile]

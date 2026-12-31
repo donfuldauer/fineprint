@@ -207,7 +207,7 @@ fn req_turn_002_attack_as_though_for_some_targets() {
     let defender = json!([{"kind":"KEYWORD","abilityId":"test.defender","keyword":"DEFENDER"}]);
     set(&mut w, wall, defender);
     let turn = w.play.turns.clone();
-    w.play.turns = turn.into_iter().map(|(p, _)| (p, 99)).collect();
+    w.play.turns = turn.into_keys().map(|p| (p, 99)).collect();
     let with = |w: &World, target: Value| {
         let mut w = w.clone();
         let allowed = json!({"type":"RULE","kind":"ATTACK_AS_THOUGH","ignore":"DEFENDER",
