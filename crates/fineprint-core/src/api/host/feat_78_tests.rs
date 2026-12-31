@@ -669,6 +669,13 @@ fn req_dsl_004_shapes_are_accepted() {
         paid(json!({"cost":"ROLL_DIE","sides":8}))
     ));
     assert!(!refused("Creature", entering(price(&json!("X")))));
+    let total = json!({"MEMORY":"cost.object.sacrificed.totalPower"});
+    let many = json!([{"kind":"STATIC","abilityId":"test.cost","functionsIn":["STACK"],"effects":[
+        {"type":"RULE","kind":"ADDITIONAL_COST_REQUIRE","keyword":"ADDITIONAL.test",
+            "optional":false,"cost":[{"cost":"SACRIFICE","count":"X",
+                "selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}]}]},
+        {"kind":"SPELL","abilityId":"test.spell","effect":gain(total)}]);
+    assert!(!refused("Instant", many));
     let link = json!([{"kind":"KEYWORD","abilityId":"test.delve","keyword":"DELVE"},
         {"kind":"STATIC","abilityId":"test.rule","linkIds":["action.linked.exiled.delve"],
         "effects":[{"type":"CHAR","layer":"6","affected":{"ref":"SELF"},"modification":{

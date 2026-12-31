@@ -856,6 +856,13 @@ impl World {
                     crate::memory::ChoiceValue::Number(1),
                 );
             }
+            // Any number of permanents leaves totals.
+            if matches!(cost.ungrouped(), CostAST::Sacrifice { .. }) {
+                let record = self.memories.get_mut_or_default(id);
+                for key in super::payments::SACRIFICE_TOTALS {
+                    record.set_choice(key, crate::memory::ChoiceValue::Number(1));
+                }
+            }
             let (verb, kind, selector) = match &cost {
                 CostAST::ReturnToHand { selector } => ("returned", ZoneKind::Battlefield, selector),
                 CostAST::Sacrifice {
