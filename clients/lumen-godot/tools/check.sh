@@ -51,6 +51,7 @@ check_parts() {
     grep -rl '^extends SceneTree' --include='*_test.gd' --include=smoke.gd --include='check_*.gd' tests cards/tools | sort)
 }
 check_places() {
+  script lab/clearance_test.gd 60
   script lab/meridian_check.gd 60
   script lab/neon_smoke.gd
   script lab/vesper_test.gd 30
