@@ -957,8 +957,13 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             | "fix_damage_rule"
             | "register_damage_rules"
             | "keeps_damage"
-            | "damage_kept",
+            | "damage_kept"
+            | "withers"
+            | "note_wither",
         ) => kind == "DamageRule",
+        ("combat/attack.rs", "requirement_fault") | ("api/host/combat.rs", "declaring_player") => {
+            matches!(kind, "AttackRequirement" | "BlockRequirement")
+        }
         ("api/host/entry_ban.rs", "entry_ban_fault" | "without_banned_entries") => {
             kind == "Prohibition"
         }

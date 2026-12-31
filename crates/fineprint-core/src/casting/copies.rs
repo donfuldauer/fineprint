@@ -387,6 +387,17 @@ pub(crate) fn change_targets_with_requirement<S: CopyState>(
     req: &ChangeRequest,
     required_single: bool,
 ) -> Result<ChangeOutcome, Interrupt> {
+    change_targets_among(state, ctx, req, required_single, &|_, _| true)
+}
+
+/// [`change_targets_with_requirement`] with only those new targets that `allowed` takes.
+pub(crate) fn change_targets_among<S: CopyState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    req: &ChangeRequest,
+    required_single: bool,
+    allowed_target: &dyn Fn(&S, ChoiceTarget) -> bool,
+) -> Result<ChangeOutcome, Interrupt> {
     let Some(object) = state.stack_object(req.object) else {
         return Ok(ChangeOutcome::NotOnStack);
     };
@@ -413,7 +424,7 @@ pub(crate) fn change_targets_with_requirement<S: CopyState>(
                 max: n,
                 legal: ascending(&spec.candidates)
                     .into_iter()
-                    .filter(|t| !cur.contains(t))
+                    .filter(|t| !cur.contains(t) && allowed_target(state, *t))
                     .collect(),
                 current: cur.clone(),
             }

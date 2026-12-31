@@ -865,12 +865,14 @@ pub enum Instruction {
         /// values.
         grants: Option<Vec<crate::ability::AbilityAST>>,
     },
-    /// `CHANGE_TARGETS{objects, choice?}`.
+    /// `CHANGE_TARGETS{objects, choice?, newTarget?}`.
     ChangeTargets {
         /// Whose targets change.
         objects: ObjectSelectorAST,
         /// The decision.
         choice: Option<ChoiceSpec>,
+        /// What a new target must be beside a legal one.
+        new_target: Option<Box<crate::expr::PredicateAST>>,
     },
     /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?, caster?}`.
     CastFrom {

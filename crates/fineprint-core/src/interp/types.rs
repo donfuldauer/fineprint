@@ -343,6 +343,14 @@ pub trait InterpEnv {
     fn could_target(&self, _spell: ObjectId, _candidate: ObjectId) -> bool {
         false
     }
+    /// The kinds of the counters that `player` has (CR 122.1).
+    fn player_counter_kinds(&self, _player: PlayerId) -> Vec<String> {
+        Vec::new()
+    }
+    /// Whether the Aura `aura` could be attached to `candidate` (CR 303.4, 702.5).
+    fn could_enchant(&self, _aura: ObjectId, _candidate: Referent) -> bool {
+        false
+    }
     /// How often the ability of `source` with this id has been activated this turn.
     fn activations_this_turn(&self, _source: ObjectId, _ability_id: &str) -> i64 {
         0

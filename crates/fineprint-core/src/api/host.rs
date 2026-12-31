@@ -236,6 +236,7 @@ impl crate::layers::statics::StaticFacts for World {
         match key {
             "controller.boons" => Some(self.play.hooks.flow.delayed.boons(player)),
             "controller.spellsCastNotFromStartingDeck" => Some(self.foreign_casts(player)),
+            _ if key.starts_with("controller.attackedWith") => self.attack_fact(player, key),
             _ => None,
         }
     }
@@ -243,6 +244,19 @@ impl crate::layers::statics::StaticFacts for World {
         let mut out = Vec::new();
         if self.events.markers().damage(id) > 0 {
             out.push("MARKED_DAMAGE");
+        }
+        // CR 702.143. Which cards in exile are foretold is public.
+        if self
+            .play
+            .exiled
+            .get(&id)
+            .is_some_and(|(_, _, how)| how == "FORETELL")
+            && self
+                .zones
+                .object(id)
+                .is_some_and(|o| o.zone == ZoneId::Exile)
+        {
+            out.push(crate::layers::statics::FORETOLD);
         }
         if let Some(o) = self.zones.object(id) {
             let holder = match o.zone {
@@ -2282,6 +2296,8 @@ mod feat_26_tests;
 mod feat_27_tests;
 #[cfg(test)]
 mod feat_2_tests;
+#[cfg(test)]
+mod feat_34_tests;
 #[cfg(test)]
 mod feat_3_tests;
 #[cfg(test)]

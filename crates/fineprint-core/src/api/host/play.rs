@@ -2636,6 +2636,7 @@ impl World {
     /// next card stays unknown until that is finished (CR 401.5).
     pub(super) fn refresh_rules(&mut self) -> Result<(), Interrupt> {
         self.play.rules = self.live_rules()?;
+        self.note_wither();
         let players = self.zones.players();
         let tops = |w: &World| -> Vec<_> {
             let players = w.zones.players().into_iter();

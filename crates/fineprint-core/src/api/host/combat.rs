@@ -43,7 +43,7 @@ use crate::txn::Transactions;
 /// Facts which must survive priority windows or are shared by the declaration callbacks.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Combat {
-    active: Option<PlayerId>,
+    pub(super) active: Option<PlayerId>,
     defender: Option<PlayerId>,
     single_defender: Option<PlayerId>,
     declared: bool,
@@ -64,7 +64,7 @@ pub(super) struct Combat {
     attacked_types: BTreeMap<ObjectId, (bool, bool)>,
     bands: Vec<BTreeSet<ObjectId>>,
     first: Option<DamageStart>,
-    rules: RuleSet,
+    pub(super) rules: RuleSet,
     triggers: Vec<TriggerEvent>,
     damage: Vec<CombatDamage>,
     // Only on the private damage-assignment transaction. No permanent,
@@ -220,6 +220,7 @@ impl World {
         let count=match key{
             "turn.attackers"|"controller.declaredAttackers"=>history.iter().filter(|(_,p,_)|key=="turn.attackers" || *p==player).map(|(id,_,_)|id).collect::<BTreeSet<_>>().len(),
             "controller.attackedOpponents"=>history.iter().filter(|(_,p,_)|*p==player).filter_map(|(_,_,other)|*other).collect::<BTreeSet<_>>().len(),
+            "controller.attackedWithLeader"=>usize::from(self.play.chronicle.led.contains(&player)),
             "combat.attackedPower"=>return self.play.combat_power.get(&player).copied().unwrap_or(Some(0)),
             "controller.attackedBy"=>self.permanents.ids().into_iter().filter(|&id|self.permanents.get(id).is_some_and(|p| matches!(p.combat().attack,Attacking::Attacking(Some(AttackTarget::Player(defender))) if defender==player))).count(),
             _=>return None,
@@ -2233,7 +2234,7 @@ impl World {
         let options = combat::attack_options(self);
         let answer = ask_declaration(
             choices,
-            self.attacking_player(),
+            self.declaring_player(true),
             combat::declare_attackers_payload(&options),
         )?;
         let ChoiceResponse::SubmitAttackers { attacks } = answer else {
@@ -2730,6 +2731,29 @@ impl World {
         Ok(())
     }
 
+    /// CR 508.1, 509.1. Who chooses the attackers (`attack`) or the blockers: the player whose
+    /// creatures they are, unless the newest effect about it names its controller.
+    pub(super) fn declaring_player(&self, attack: bool) -> PlayerId {
+        let (kind, own, rules) = if attack {
+            let rules = combat::AttackHost::rule_set(self);
+            (RuleKind::AttackRequirement, self.attacking_player(), rules)
+        } else {
+            let rules = combat::BlockHost::rule_set(self);
+            (RuleKind::BlockRequirement, self.defending_player(), rules)
+        };
+        rules
+            .applying(kind, own)
+            .filter(|e| {
+                e.modification
+                    .params
+                    .contains_key(combat::attack::DECLARED_BY)
+            })
+            .map(|e| e.controller)
+            .filter(|&p| !self.has_lost(p))
+            .last()
+            .unwrap_or(own)
+    }
+
     /// CR 509.1, 734.1. Asks for blockers until a declaration is made, as [`World::attack_step`].
     fn block_step(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
         while !self.block_declared(choices)? {}
@@ -2750,7 +2774,7 @@ impl World {
             let options = combat::block_options(self);
             let answer = ask_declaration(
                 choices,
-                self.defending_player(),
+                self.declaring_player(false),
                 combat::declare_blockers_payload(&options),
             )?;
             let ChoiceResponse::SubmitBlockers { blocks } = answer else {
@@ -2998,6 +3022,10 @@ impl AttackHost for World {
             && !self.combat_selects(entry, "exceptAttackers", creature)
     }
 
+    fn attacker_causes(&self, entry: &RuleEntry, creature: ObjectId) -> bool {
+        self.combat_selects(entry, combat::attack::IF_ATTACKING, creature)
+    }
+
     fn attacker_alongside(&self, entry: &RuleEntry, creature: ObjectId) -> bool {
         self.combat_selects(entry, "alongside", creature)
     }
@@ -3222,6 +3250,7 @@ impl AttackState for World {
     fn queue_attack_triggers(&mut self, declaration: &Declaration) {
         self.play.combat.declared |= !declaration.is_empty();
         self.record_attacked(declaration);
+        self.record_attacks_now(declaration);
         // CR 508.3. Compare object identities before recording this batch.
         // A new controller does not grant another first attack.
         let first_attacks = self.uses_turn_fact("firstAttack").then(|| {
@@ -3752,7 +3781,7 @@ impl World {
                         (CounterTarget::Player(p), "poison", poison)
                     }
                     DamageTarget::Object(o) => {
-                        let withered = (dealt.infect || dealt.wither)
+                        let withered = (dealt.infect || self.events.withers(&dealt))
                             && self.permanents.get(o).is_some()
                             && provider
                                 .characteristics(o)

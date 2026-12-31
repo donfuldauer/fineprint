@@ -386,7 +386,8 @@ pub(crate) fn check_no_target_test(v: &Value, what: &str) -> JResult<()> {
     fn found(v: &Value) -> bool {
         match v {
             Value::Object(map) => {
-                map.get("pred").is_some_and(|p| p == "COULD_BE_TARGET_OF")
+                map.get("pred")
+                    .is_some_and(|p| p == "COULD_BE_TARGET_OF" || p == "COULD_BE_ENCHANTED_BY")
                     || map.values().any(found)
             }
             Value::Array(items) => items.iter().any(found),
@@ -394,7 +395,9 @@ pub(crate) fn check_no_target_test(v: &Value, what: &str) -> JResult<()> {
         }
     }
     if found(v) {
-        return Err(format!("COULD_BE_TARGET_OF can't stand in {what}"));
+        return Err(format!(
+            "COULD_BE_TARGET_OF and COULD_BE_ENCHANTED_BY can't stand in {what}"
+        ));
     }
     Ok(())
 }
@@ -624,6 +627,20 @@ pub enum PredicateAST {
         /// Who was attacked.
         defender: PlayerSelectorAST,
     },
+    /// `ATTACKED_THIS_TURN`: the creature, or a creature of the player, was declared as an attacker
+    /// of one of these players this turn.
+    AttackedThisTurn {
+        /// Who was attacked.
+        defender: PlayerSelectorAST,
+        /// `includeControlledLuminaries`: an attack on a luminary of the player counts too.
+        luminaries: bool,
+    },
+    /// `COULD_BE_ENCHANTED_BY` with a reference written flat: the Aura that the reference names
+    /// could be attached to this object or player.
+    CouldBeEnchantedBy {
+        /// The Aura, in any public zone.
+        reference: ReferenceAST,
+    },
     /// `CONTROLLED_SINCE_TURN_BEGAN`: the permanent's controller has controlled it continuously
     /// since the current turn began.
     ControlledSinceTurnBegan,
@@ -840,6 +857,10 @@ pub enum ObjectAttr {
     ZonePosition,
     /// `{"COUNTERS": kind}`: the number of counters of that kind.
     Counters(String),
+    /// `{"ATTACHED": subtype}`: the number of permanents with that subtype attached to the object.
+    Attached(String),
+    /// `{"KEYWORD_SUM": keyword}`: the sum of the numbers `n` of all its abilities of that keyword.
+    KeywordSum(String),
 }
 
 /// A property of a player read by `PLAYER_ATTR` (REQ-DSL-003).
@@ -931,6 +952,11 @@ pub enum HistoryQuery {
     },
     /// `CARDS_DRAWN_THIS_TURN` with required `player`.
     CardsDrawnThisTurn {
+        /// The player.
+        player: PlayerSelectorAST,
+    },
+    /// `CARDS_DISCARDED_THIS_TURN` with required `player`.
+    CardsDiscardedThisTurn {
         /// The player.
         player: PlayerSelectorAST,
     },
@@ -1468,6 +1494,8 @@ impl PredicateAST {
             PredicateAST::CrewedThisTurn { .. } => "CREWED_THIS_TURN",
             PredicateAST::CountersPutThisTurn { .. } => "COUNTERS_PUT_THIS_TURN",
             PredicateAST::AttackedLastTurn { .. } => "ATTACKED_LAST_TURN",
+            PredicateAST::AttackedThisTurn { .. } => "ATTACKED_THIS_TURN",
+            PredicateAST::CouldBeEnchantedBy { .. } => "COULD_BE_ENCHANTED_BY",
             PredicateAST::ControlledSinceTurnBegan => "CONTROLLED_SINCE_TURN_BEGAN",
             PredicateAST::CastFromZone { .. } => "CAST_FROM_ZONE",
             PredicateAST::WasCast => "WAS_CAST",
@@ -1598,6 +1626,21 @@ impl PredicateAST {
             "ATTACKED_LAST_TURN" => PredicateAST::AttackedLastTurn {
                 defender: PlayerSelectorAST::from_json(o.req("defender")?)?,
             },
+            "ATTACKED_THIS_TURN" => PredicateAST::AttackedThisTurn {
+                defender: PlayerSelectorAST::from_json(o.req("defender")?)?,
+                luminaries: match o.opt("includeControlledLuminaries")? {
+                    None => false,
+                    Some(Value::Bool(true)) => true,
+                    Some(_) => {
+                        return Err("includeControlledLuminaries is true or absent".to_owned());
+                    }
+                },
+            },
+            "COULD_BE_ENCHANTED_BY" => {
+                let reference = ReferenceAST::take_from(o)?;
+                ReferenceAST::object_name(reference.name())?;
+                PredicateAST::CouldBeEnchantedBy { reference }
+            }
             "CONTROLLED_SINCE_TURN_BEGAN" => PredicateAST::ControlledSinceTurnBegan,
             "CAST_FROM_ZONE" => {
                 let zone = Zone::from_json(o.req("zone")?)?;
@@ -1833,9 +1876,20 @@ impl Members for PredicateAST {
                 Ok(())
             }
             PredicateAST::AttackedLastTurn { defender } => m.serialize_entry("defender", defender),
+            PredicateAST::AttackedThisTurn {
+                defender,
+                luminaries,
+            } => {
+                m.serialize_entry("defender", defender)?;
+                if *luminaries {
+                    m.serialize_entry("includeControlledLuminaries", luminaries)?;
+                }
+                Ok(())
+            }
             PredicateAST::Blocks { reference }
             | PredicateAST::BlockedBy { reference }
             | PredicateAST::CouldBeTargetOf { reference }
+            | PredicateAST::CouldBeEnchantedBy { reference }
             | PredicateAST::CrewedThisTurn { reference } => {
                 ser_check(ReferenceAST::object_name(reference.name()))?;
                 reference.members(m)
@@ -1949,6 +2003,8 @@ impl FromJson for ObjectAttr {
         }
         match single_member(v, "object attr")? {
             ("COUNTERS", kind) => Ok(ObjectAttr::Counters(free_str(kind, "COUNTERS")?)),
+            ("ATTACHED", kind) => Ok(ObjectAttr::Attached(free_str(kind, "ATTACHED")?)),
+            ("KEYWORD_SUM", id) => Ok(ObjectAttr::KeywordSum(free_str(id, "KEYWORD_SUM")?)),
             (other, _) => Err(format!("unknown object attr {other:?}")),
         }
     }
@@ -1970,6 +2026,14 @@ impl Serialize for ObjectAttr {
             ObjectAttr::Counters(kind) => {
                 ser_check(check_free_str(kind, "COUNTERS"))?;
                 return tagged(s, "COUNTERS", kind);
+            }
+            ObjectAttr::Attached(kind) => {
+                ser_check(check_free_str(kind, "ATTACHED"))?;
+                return tagged(s, "ATTACHED", kind);
+            }
+            ObjectAttr::KeywordSum(id) => {
+                ser_check(check_free_str(id, "KEYWORD_SUM"))?;
+                return tagged(s, "KEYWORD_SUM", id);
             }
         };
         s.serialize_str(name)
@@ -2044,6 +2108,7 @@ impl HistoryQuery {
             HistoryQuery::LifeLostThisTurn { .. } => "LIFE_LOST_THIS_TURN",
             HistoryQuery::LifeGainedThisTurn { .. } => "LIFE_GAINED_THIS_TURN",
             HistoryQuery::CardsDrawnThisTurn { .. } => "CARDS_DRAWN_THIS_TURN",
+            HistoryQuery::CardsDiscardedThisTurn { .. } => "CARDS_DISCARDED_THIS_TURN",
             HistoryQuery::PermanentsSacrificedThisTurn { .. } => "PERMANENTS_SACRIFICED_THIS_TURN",
             HistoryQuery::PermanentsEnteredThisTurn { .. } => "PERMANENTS_ENTERED_THIS_TURN",
             HistoryQuery::CountersPutThisTurn { .. } => "COUNTERS_PUT_THIS_TURN",
@@ -2086,6 +2151,9 @@ impl FromJson for HistoryQuery {
                 player: player(&mut o)?,
             },
             "CARDS_DRAWN_THIS_TURN" => HistoryQuery::CardsDrawnThisTurn {
+                player: player(&mut o)?,
+            },
+            "CARDS_DISCARDED_THIS_TURN" => HistoryQuery::CardsDiscardedThisTurn {
                 player: player(&mut o)?,
             },
             "PERMANENTS_SACRIFICED_THIS_TURN" => HistoryQuery::PermanentsSacrificedThisTurn {
@@ -2199,7 +2267,10 @@ impl Members for HistoryBody<'_> {
             }
             HistoryQuery::LifeLostThisTurn { player }
             | HistoryQuery::LifeGainedThisTurn { player }
-            | HistoryQuery::CardsDrawnThisTurn { player } => m.serialize_entry("player", player),
+            | HistoryQuery::CardsDrawnThisTurn { player }
+            | HistoryQuery::CardsDiscardedThisTurn { player } => {
+                m.serialize_entry("player", player)
+            }
             HistoryQuery::PermanentsEnteredThisTurn { condition, per } => {
                 if let Some(c) = condition {
                     m.serialize_entry("where", c)?;

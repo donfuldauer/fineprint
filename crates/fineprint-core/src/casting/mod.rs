@@ -145,7 +145,7 @@ pub use copies::{
     CopyRefusal, CopyRequest, CopyState, NewTargets, StackObjectKind, StackObjectView,
     change_targets, copy_for_each, copy_spell_or_ability,
 };
-pub(crate) use copies::{change_targets_with_requirement, could_be_every_target};
+pub(crate) use copies::{change_targets_among, could_be_every_target};
 pub use cost::{
     CostBasis, CostError, LockedCost, ManaComponent, ManaPart, ReductionStep, SymbolChoice,
     determine_total_cost,

@@ -169,6 +169,7 @@ impl World {
         if symbol == "CHAOS_ENSUES" {
             event.kinds.push(EventKind::ChaosEnsues);
         }
+        self.count_die(&mut event);
         self.detect_events(&[event])
     }
 

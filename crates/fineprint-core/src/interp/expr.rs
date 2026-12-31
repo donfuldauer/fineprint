@@ -807,6 +807,33 @@ fn eval_pred(
                 _ => false,
             }
         }
+        // CR 508.1b, 608.2i. As it was declared, whatever happened to the creature since.
+        PredicateAST::AttackedThisTurn {
+            defender,
+            luminaries,
+        } => {
+            let who = players_of(env, ctx, defender)?;
+            env.chronicle().is_some_and(|record| {
+                record.attacks_now.iter().any(|(id, by, (to, indirect))| {
+                    who.contains(to)
+                        && (*luminaries || !*indirect)
+                        && match subject {
+                            Subject::Object(s) => s.id == *id,
+                            Subject::Player(p) => p == *by,
+                        }
+                })
+            })
+        }
+        // CR 303.4, 702.5.
+        PredicateAST::CouldBeEnchantedBy { reference } => {
+            let candidate = match subject {
+                Subject::Object(s) => Referent::Object(s.id),
+                Subject::Player(p) => Referent::Player(p),
+            };
+            information_sources(env, ctx, reference)?
+                .into_iter()
+                .any(|r| matches!(r, Referent::Object(aura) if env.could_enchant(aura, candidate)))
+        }
         PredicateAST::ControlledSinceTurnBegan => obj(&|s| env.controlled_since_turn_began(s.id)),
         // CR 601.2a, 400.7d.
         PredicateAST::CastFromZone { zone, player } => match subject {
@@ -1499,6 +1526,7 @@ pub fn eval_value(
                     | "game.maxHand"
                     | "game.minGraveyard"
                     | "game.maxGraveyard"
+                    | "game.minLibrary"
                     | "opponent.minHand"
                     | "opponent.minGraveyard"
                     | "opponent.maxHand"
@@ -1513,6 +1541,7 @@ pub fn eval_value(
                 | "opponent.minGraveyard"
                 | "game.maxGraveyard"
                 | "game.minGraveyard" => PlayerStat::GraveyardSize,
+                "game.minLibrary" => PlayerStat::LibrarySize,
                 _ => PlayerStat::Life,
             };
             let minimum = key.contains(".min");
@@ -1593,6 +1622,8 @@ pub fn eval_value(
                     | "game.maxCreatures"
                     | "opponent.maxCreatures"
                     | "opponent.maxArtifacts"
+                    | "controller.attackedWithLeader"
+                    | "turn.blockersDeclared"
             ) || key.starts_with("controller.attackedWith.") =>
         {
             env.condition_fact(ctx.controller, key)
@@ -2116,7 +2147,7 @@ fn base_size(env: &dyn InterpEnv, view: &ObjectView) -> (Option<i64>, Option<i64
 
 /// One characteristic of an object as an integer (a missing power or toughness counts as 0,
 /// CR 208.5).
-fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectAttr) -> i64 {
+pub(crate) fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectAttr) -> i64 {
     match attr {
         // CR 208.5: a missing value counts as 0.
         ObjectAttr::Power => view.power.unwrap_or(0),
@@ -2130,6 +2161,28 @@ fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectAttr) -> i64
         ObjectAttr::ZonePosition => i64::from(view.zone_position),
         ObjectAttr::ColorCount => i64::from(view.characteristics.colors.bits().count_ones()),
         ObjectAttr::Counters(kind) => view.counters.get(kind).copied().unwrap_or(0),
+        // CR 301.5, 303.4. Only what is on the battlefield is attached.
+        ObjectAttr::Attached(kind) => len_i64(
+            env.objects_in(Zone::Battlefield)
+                .into_iter()
+                .filter(|&id| env.attached_to(id) == Some(Referent::Object(view.id)))
+                .filter_map(|id| env.object(id))
+                .filter(|o| o.characteristics.subtypes.contains(kind))
+                .count(),
+        ),
+        ObjectAttr::KeywordSum(id) => {
+            let numbers = view
+                .characteristics
+                .abilities
+                .iter()
+                .filter_map(|a| match a {
+                    fineprint_dsl::ability::AbilityAST::Keyword(k) if k.keyword == *id => {
+                        k.params.as_ref()?.get("n")?.as_i64()
+                    }
+                    _ => None,
+                });
+            sat_sum(numbers)
+        }
     }
 }
 
@@ -2392,6 +2445,17 @@ fn eval_history(
                     count.saturating_add(record.counters_on(id, kind.as_deref(), by.as_deref()));
             }
             Ok(count)
+        }
+        // CR 701.9. Whatever zone the card went to.
+        HistoryAST::CardsDiscardedThisTurn { player } => {
+            let who = players_of(env, ctx, player)?;
+            let turn = env.turn_number();
+            Ok(env.event_log().map_or(0, |log| {
+                sat_sum(
+                    who.iter()
+                        .map(|&p| crate::layers::statics::discards(log, turn, p)),
+                )
+            }))
         }
         HistoryAST::ScriedOrSurveilledThisTurn { player, action } => {
             use fineprint_dsl::expr::LibraryLook;

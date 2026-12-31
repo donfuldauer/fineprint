@@ -626,6 +626,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "CHANGE_TARGETS" => I::ChangeTargets {
             objects: req(o, "objects")?,
             choice: opt(o, "choice")?,
+            new_target: opt(o, "newTarget")?.map(Box::new),
         },
         "CAST_FROM" => I::CastFrom {
             caster: opt(o, "caster")?,

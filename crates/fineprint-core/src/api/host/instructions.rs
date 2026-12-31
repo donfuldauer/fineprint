@@ -1559,7 +1559,7 @@ impl World {
         self.permanents.attached_to(id) != Some(self.object_host(target))
             && self.attachable_to(id, target)
     }
-    fn attachable_to(&self, id: ObjectId, target: ObjectId) -> bool {
+    pub(super) fn attachable_to(&self, id: ObjectId, target: ObjectId) -> bool {
         let host = self.object_host(target);
         if id == target {
             return false;
@@ -2258,6 +2258,12 @@ impl EffectHost for World {
         kind: fineprint_dsl::ability::EventKind,
         deeds: &[(PlayerId, Option<ObjectId>)],
     ) -> Result<(), Interrupt> {
+        if kind == fineprint_dsl::ability::EventKind::Fought
+            && self.uses_turn_fact("foughtThisTurn")
+        {
+            let fighters = deeds.iter().filter_map(|&(_, object)| object);
+            self.play.chronicle.fought.extend(fighters);
+        }
         let events: Vec<_> = deeds
             .iter()
             .map(|&(player, object)| {

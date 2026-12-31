@@ -676,6 +676,8 @@ impl Reads<'_> {
             | PredicateAST::CrewedThisTurn { .. }
             | PredicateAST::CountersPutThisTurn { .. }
             | PredicateAST::AttackedLastTurn { .. }
+            | PredicateAST::AttackedThisTurn { .. }
+            | PredicateAST::CouldBeEnchantedBy { .. }
             | PredicateAST::ControlledSinceTurnBegan
             | PredicateAST::CastFromZone { .. }
             | PredicateAST::CouldBeTargetOf { .. }
@@ -737,6 +739,7 @@ impl Reads<'_> {
                         | ObjectAttr::Loyalty
                         | ObjectAttr::Defense => false,
                         ObjectAttr::Counters(kind) => self.kind(kind),
+                        ObjectAttr::Attached(_) | ObjectAttr::KeywordSum(_) => true,
                     }
             }
             ValueExpressionAST::PlayerAttr { reference, attr } => {

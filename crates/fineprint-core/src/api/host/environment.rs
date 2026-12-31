@@ -100,6 +100,17 @@ impl World {
         if self.play.attacked.contains(&view.id) {
             view.designations.insert(ATTACKED_THIS_TURN.into());
         }
+        // CR 606.3. Kept for the permanent that it is, also as it last was.
+        if self.play.loyalty.contains(&view.id) {
+            view.designations.insert("loyaltyActivatedThisTurn".into());
+        }
+        // CR 601.2i. The place of the spell among those cast this turn; a copy has none.
+        if view.zone == Zone::Stack
+            && let Some(n) = self.play.cast.iter().position(|(_, s)| s.id == view.id)
+        {
+            let place = n.saturating_add(1);
+            view.designations.insert(format!("spellOfTurn.{place}"));
+        }
         for key in self.play.chronicle.designations(view.id, view.controller) {
             view.designations.insert(key.into());
         }
@@ -255,7 +266,30 @@ impl InterpEnv for World {
             | "controller.declaredAttackers"
             | "controller.attackedOpponents"
             | "combat.attackedPower"
+            | "controller.attackedWithLeader"
             | "controller.attackedBy" => self.attack_fact(player, key),
+            // CR 509.1. Whether the first declare blockers step of the turn has begun or can't
+            // come any more.
+            "turn.blockersDeclared" => {
+                use crate::events::Phase;
+                let past = match self.events.phase() {
+                    Some(Phase::Combat) => {
+                        self.play.first_combat_finished
+                            || matches!(
+                                self.events.step(),
+                                Some(
+                                    Step::DeclareBlockers
+                                        | Step::FirstStrikeDamage
+                                        | Step::CombatDamage
+                                        | Step::EndOfCombat
+                                )
+                            )
+                    }
+                    Some(Phase::PostcombatMain | Phase::Ending) => true,
+                    _ => self.play.first_combat_finished,
+                };
+                Some(i64::from(past))
+            }
             "controller.castFromHand" => {
                 let mut missing = false;
                 for (_, spell) in self
@@ -549,6 +583,15 @@ impl InterpEnv for World {
                     .get(&card)
                     .is_some_and(|d| super::two_sided(d.layout))
             })
+    }
+    fn player_counter_kinds(&self, player: PlayerId) -> Vec<String> {
+        self.game.player(player).map_or_else(Vec::new, |p| {
+            let held = p.counters().iter().filter(|(_, n)| **n > 0);
+            held.map(|(kind, _)| kind.clone()).collect()
+        })
+    }
+    fn could_enchant(&self, aura: ObjectId, candidate: Referent) -> bool {
+        self.aura_could_enchant(aura, candidate)
     }
     fn could_target(&self, spell: ObjectId, candidate: ObjectId) -> bool {
         let target = crate::choice::ChoiceTarget::Object(candidate);

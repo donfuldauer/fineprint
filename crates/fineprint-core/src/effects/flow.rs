@@ -745,6 +745,16 @@ fn choose_from<H: FlowHost>(
                 );
             }
         }
+        // A reference can name a player, who has counters too.
+        if let ObjectSelectorAST::Ref(reference) = selector {
+            let named = crate::interp::resolve_reference(super::env(host), ctx, reference)
+                .map_err(super::interp_err)?;
+            for item in named.items {
+                if let crate::interp::Referent::Player(p) = item {
+                    kinds.extend(host.player_counter_kinds(p));
+                }
+            }
+        }
         let Some(chooser) = first_player(host, ctx, &spec.chooser)? else {
             return Ok(());
         };

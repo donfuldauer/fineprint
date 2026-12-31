@@ -266,7 +266,10 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
             .or_else(|| {
                 a.effects.iter().find_map(|e| match e {
                     // A printed ability that changes damage is a REPLACEMENT ability.
-                    StaticEffect::Rule(rule) if super::damage_rules::keeps_damage(rule) => {
+                    StaticEffect::Rule(rule)
+                        if super::damage_rules::keeps_damage(rule)
+                            || super::damage_rules::withers(rule) =>
+                    {
                         super::damage_rules::damage_rule_fault(rule)
                     }
                     StaticEffect::Rule(rule) if rule.kind == RuleKind::DamageRule => {
@@ -309,6 +312,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::play::free_exile_fault(rule))
                         .or_else(|| super::play::land_ban_fault(rule))
                         .or_else(|| ban_fault(rule))
+                        .or_else(|| crate::combat::attack::requirement_fault(rule))
                         .or_else(|| cause_fault(rule)),
                     StaticEffect::Char(_) | StaticEffect::Player(_) => None,
                 })
