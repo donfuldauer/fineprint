@@ -20494,3 +20494,27 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Decision:** The default stays the empty declaration where that is legal. Otherwise it is one declaration that meets the maximum of requirements, taken from the solver (ascending ids, not acting preferred on ties) and needing no cost.
 **Rationale:** A timeout must give a legal answer, the same one in every replay (R3).
 **Alternatives:** Rejecting the timeout, or asking again, which leaves the match stuck.
+
+## Bug hunt B015, B016, B017 — Mana sources whose output isn't certain
+
+**Decision:** offers also count mana abilities with a counted amount, abilities that tap and sacrifice their source for a choice of colors, and triggered mana with a choice. Such a source makes a cost payable only if a payment with it has been carried out in full on a scratch board; when the search reaches its limit, it doesn't count. The search for all other sources is unchanged. The colors of triggered mana are picked only in that preview: `mana_sources`, and with it every suggested payment, still leaves such a source out. A sacrificed source of any color is now asked for its output by number in the payment window, as a tapped one is.
+
+**Rationale:** CR 601.2g, 605.4a, 608.2h. Another activation can change a count, and three sacrificed sources of any color alone give more ways than the search looks at, so "maybe" would offer spells that can't be paid for.
+
+**Alternatives:** trust the listed output (offers spells that can't be paid for); answer the color choice automatically (the choice is the player's).
+
+## Bug hunt B018 — How often a repeatable cost is offered
+
+**Decision:** the bound is the mana the player can make, plus the objects for convoke, delve and improvise, plus what reductions take off, of which at most 64 count.
+
+**Rationale:** CR 601.2b, 601.2f. A bound may be too high, because the payment decides, but not too low. A definition can state any reduction (R12).
+
+**Alternatives:** try every number of payments (one search for each).
+
+## Bug hunt B039 — A spell's own minimum and set cost
+
+**Decision:** they join the effects of other objects on the total cost: every minimum first, then what sets the cost.
+
+**Rationale:** the order that `RuleSet::cost_stages` already uses.
+
+**Alternatives:** the spell's own effects last (a second order for the same effects).
