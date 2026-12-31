@@ -313,6 +313,21 @@ fn take_choose_mode(o: &mut Obj<'_>) -> JResult<Instruction> {
     })
 }
 
+/// The member `entryCounters` of an entry: the number of counters by kind.
+fn entry_counters(
+    o: &mut Obj<'_>,
+) -> JResult<Option<BTreeMap<String, crate::expr::ValueExpressionAST>>> {
+    o.opt("entryCounters")?
+        .map(|v| {
+            v.as_object()
+                .ok_or_else(|| "entryCounters must be an object".to_owned())?
+                .iter()
+                .map(|(k, v)| Ok((k.clone(), crate::expr::ValueExpressionAST::from_json(v)?)))
+                .collect()
+        })
+        .transpose()
+}
+
 /// Decodes the members of an op outside the set that [`nested_decoder`] handles.
 #[inline(never)]
 fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
@@ -334,19 +349,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "MOVE" => I::Move {
             attached_to: opt(o, "attachedTo")?,
-            entry_counters: o
-                .opt("entryCounters")?
-                .map(|v| {
-                    let map = v
-                        .as_object()
-                        .ok_or_else(|| "entryCounters must be an object".to_owned())?;
-                    map.iter()
-                        .map(|(k, v)| {
-                            Ok((k.clone(), crate::expr::ValueExpressionAST::from_json(v)?))
-                        })
-                        .collect::<JResult<BTreeMap<_, _>>>()
-                })
-                .transpose()?,
+            entry_counters: entry_counters(o)?,
             attacking: opt_bool(o, "attacking")?,
             objects: req(o, "objects")?,
             to_zone: req(o, "toZone")?,
@@ -358,6 +361,9 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             choice: opt(o, "choice")?,
         },
         "SEARCH_LIBRARY" => I::SearchLibrary {
+            attached_to: opt(o, "attachedTo")?,
+            entry_counters: entry_counters(o)?,
+            face_down: opt_bool(o, "faceDown")?,
             link_id: opt_string(o, "linkId")?,
             different_names: opt_bool(o, "differentNames")?,
             remainder_zone: opt(o, "remainderZone")?,
@@ -404,6 +410,8 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "PLAY_PERMISSION_GRANT" => I::PlayPermissionGrant {
             limit: o.opt("limit")?.map(max_iter).transpose()?,
+            until_next_grant: opt_bool(o, "untilNextGrant")?,
+            enters_tapped: opt_bool(o, "entersTapped")?,
             objects: req(o, "objects")?,
             duration: req(o, "duration")?,
             who: req(o, "who")?,
@@ -576,6 +584,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             choice: opt(o, "choice")?,
         },
         "CAST_FROM" => I::CastFrom {
+            caster: opt(o, "caster")?,
             lands: opt_bool(o, "lands")?,
             max_spells: opt(o, "maxSpells")?,
             max_mana_value: opt(o, "maxManaValue")?,

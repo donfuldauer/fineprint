@@ -147,9 +147,13 @@ pub struct PlayPermission {
     /// CR 601.3. For a permission to play only some of several objects, the number of that
     /// permission and how many of its objects may still be played.
     pub limit: Option<(u64, u32)>,
+    /// The next permission of this kind from the same source ends this one.
+    pub until_next_grant: bool,
+    /// CR 614.1c. A permanent played with this permission enters tapped.
+    pub enters_tapped: bool,
 }
 
-crate::rename::rename_ids!(PlayPermission { object, source } keep { who, also_as, exile_on_graveyard, granted_by, limit });
+crate::rename::rename_ids!(PlayPermission { object, source } keep { who, also_as, exile_on_graveyard, granted_by, limit, until_next_grant, enters_tapped });
 
 /// A return an `EXILE_UNTIL` instruction scheduled (REQ-DSL-010; CR 610.3, CR 610.3c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,6 +212,11 @@ pub trait EffectHost: InterpEnv {
     /// CR 101.2, 701.23. Whether the player can't search libraries.
     fn cant_search(&self, _player: PlayerId) -> bool {
         false
+    }
+    /// Whether a search may find this card: an Aura that must enter attached to a given host has
+    /// to be able to enchant it.
+    fn may_be_found(&self, _card: ObjectId) -> bool {
+        true
     }
     /// CR 122.5. Whether the destination can receive this counter
     /// before moving it. Hosts without placement restrictions allow it.
@@ -326,6 +335,8 @@ pub trait EffectHost: InterpEnv {
     /// Whether the "until" event of `duration` already happened since the resolving spell or
     /// ability was put on the stack or triggered (CR 610.3a, CR 610.3b).
     fn duration_already_ended(&self, duration: &DurationAST, source: Option<ObjectId>) -> bool;
+    /// Ends the permissions of `source` that last until its next one.
+    fn end_previous_grants(&mut self, _source: Option<ObjectId>) {}
     /// A number that no limited play permission in force has.
     fn next_play_group(&self) -> u64 {
         0

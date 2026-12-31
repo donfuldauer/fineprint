@@ -413,6 +413,7 @@ fn moves_objects(action: &CostAction) -> bool {
             | CostAction::Discard { .. }
             | CostAction::ReturnToHand
             | CostAction::PutInLibrary { .. }
+            | CostAction::ExileToGraveyard
             | CostAction::Exile { .. }
             | CostAction::Behold { exile: true }
     )
@@ -3069,6 +3070,7 @@ impl World {
                         | CostAST::RevealMany { .. }
                         | CostAST::ExileFromZone { .. }
                         | CostAST::PutInLibrary { .. }
+                        | CostAST::ExileToGraveyard { .. }
                         | CostAST::CollectEvidence { .. }
                         | CostAST::Forage
                         | CostAST::Mill { .. }
@@ -4993,6 +4995,7 @@ impl CostHost for World {
                     CostAction::Discard { .. } | CostAction::Reveal => {
                         obj.owner == p && obj.zone == Zone::Hand
                     }
+                    CostAction::ExileToGraveyard => obj.zone == Zone::Exile,
                     CostAction::PutInLibrary { zone, .. } => {
                         obj.zone == *zone
                             && match zone {
@@ -5351,6 +5354,10 @@ impl World {
             CostAST::PayEnergy {
                 amount: ValueExpressionAST::Literal(count),
             } => self.resource(p, source, CostResource::Energy) >= *count,
+            CostAST::ExileToGraveyard { selector } => {
+                !cost_candidates(self, p, source, &CostAction::ExileToGraveyard, selector)
+                    .is_empty()
+            }
             CostAST::PutInLibrary {
                 zone,
                 selector,
@@ -5771,6 +5778,9 @@ impl World {
                 selector,
                 &one,
             ),
+            CostAST::ExileToGraveyard { selector } => {
+                (CostAction::ExileToGraveyard, selector, &one)
+            }
             CostAST::ReturnToHand { selector } => (CostAction::ReturnToHand, selector, &one),
             CostAST::ReturnManyToHand { selector, count } => {
                 (CostAction::ReturnToHand, selector, count)
@@ -5957,6 +5967,7 @@ impl World {
             CostAST::Sacrifice { selector, .. }
             | CostAST::ReturnToHand { selector }
             | CostAST::PutInLibrary { selector, .. }
+            | CostAST::ExileToGraveyard { selector }
             | CostAST::Behold { selector, .. }
             | CostAST::ReturnManyToHand { selector, .. }
             | CostAST::ExileFromZone { selector, .. } => Some(selector),
@@ -7141,6 +7152,9 @@ impl World {
                         .ok_or(PayError::Unpayable)?,
                 },
                 CostAction::ReturnToHand => movement(ZoneKind::Hand, ZoneChangeCause::Other),
+                CostAction::ExileToGraveyard => {
+                    movement(ZoneKind::Graveyard, ZoneChangeCause::Other)
+                }
                 CostAction::PutInLibrary { bottom, .. } => {
                     let mut request = MoveRequest::new(ZoneKind::Library);
                     if *bottom {

@@ -1489,6 +1489,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             unless: Some(vec![]),
         },
         Instruction::CastFrom {
+            caster: None,
             max_spells: None,
             max_mana_value: None,
             offer: None,
@@ -1630,6 +1631,8 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             except: Some(BTreeMap::new()),
         },
         Instruction::PlayPermissionGrant {
+            until_next_grant: None,
+            enters_tapped: None,
             limit: None,
             exile_on_graveyard: None,
             objects: self_sel(),

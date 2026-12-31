@@ -2227,13 +2227,33 @@ fn gate_selector(sel: &ObjectSelectorAST) -> bool {
         && f.predicate.as_deref().is_none_or(before_grants))
 }
 
-/// CR 406.3, 607.2a. The link of a selector that finds exactly the cards that an ability of the same
-/// object exiled. Their characteristics in exile don't depend on any layer of the battlefield.
+/// CR 406.3, 607.2a. The link of a selector that finds the cards that an ability of the same
+/// object exiled, or those of them with some characteristics of their own. Their characteristics
+/// in exile don't depend on any layer of the battlefield.
 fn linked_exile(sel: &ObjectSelectorAST) -> Option<&str> {
     let ObjectSelectorAST::Filter(f) = sel else {
         return None;
     };
-    match f.predicate.as_deref()? {
+    let own = |p: &PredicateAST| {
+        let own = |p: &PredicateAST| {
+            matches!(
+                p,
+                PredicateAST::HasKeyword { .. }
+                    | PredicateAST::HasCardType { .. }
+                    | PredicateAST::HasColor { .. }
+                    | PredicateAST::IsCreature
+            )
+        };
+        own(p) || matches!(p, PredicateAST::Not(inner) if own(inner))
+    };
+    let linked = match f.predicate.as_deref()? {
+        PredicateAST::And(parts) => match parts.as_slice() {
+            [link, rest @ ..] if rest.iter().all(own) => link,
+            _ => return None,
+        },
+        whole => whole,
+    };
+    match linked {
         PredicateAST::SameAs {
             reference: ReferenceAST::Linked { link_id },
         } if f.count.is_none()
@@ -3209,6 +3229,15 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification) -> Zone {
         _ => None,
     };
     match name.and_then(serde_json::Value::as_str) {
+        // CR 702.62. Only the abilities that work in exile are given.
+        Some("SUSPEND")
+            if m.params
+                .get("params")
+                .or_else(|| m.params.get("ability").and_then(|a| a.get("params")))
+                .is_some_and(|p| p.get("countersOnly").is_some()) =>
+        {
+            Zone::Exile
+        }
         Some(
             "SCAVENGE" | "UNEARTH" | "FLASHBACK" | "DISTURB" | "ESCAPE" | "HARMONIZE" | "MAYHEM"
             | "ENCORE",

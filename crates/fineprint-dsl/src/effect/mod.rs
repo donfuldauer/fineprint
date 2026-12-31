@@ -464,8 +464,15 @@ pub enum Instruction {
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
-    /// `SEARCH_LIBRARY{player, selector, count, toZone, position?, choice?, tapped?, reveal?, shuffleFirst?, includeGraveyard?, includeHand?, linkId?}`.
+    /// `SEARCH_LIBRARY{player, selector, count, toZone, position?, choice?, tapped?, reveal?, shuffleFirst?, includeGraveyard?, includeHand?, linkId?,
+    /// attachedTo?, entryCounters?, faceDown?}`.
     SearchLibrary {
+        /// The permanent or player to which the found card enters attached (JSON `attachedTo`).
+        attached_to: Option<ObjectSelectorAST>,
+        /// Counters with which the found cards enter (JSON `entryCounters`).
+        entry_counters: Option<BTreeMap<String, ValueExpressionAST>>,
+        /// `Some(true)`: the found cards are exiled face down (JSON `faceDown`).
+        face_down: Option<bool>,
         /// The link that names the cards which the search exiled (JSON `linkId`, CR 607.2a).
         link_id: Option<String>,
         /// Require pairwise disjoint nonempty names (CR 201.2b).
@@ -542,10 +549,15 @@ pub enum Instruction {
         /// Exiled face down (JSON `faceDown`).
         face_down: Option<bool>,
     },
-    /// `PLAY_PERMISSION_GRANT{objects, duration, who, alsoAs?, exileOnGraveyard?, limit?}`.
+    /// `PLAY_PERMISSION_GRANT{objects, duration, who, alsoAs?, exileOnGraveyard?, limit?,
+    /// untilNextGrant?, entersTapped?}`.
     PlayPermissionGrant {
         /// How many of the objects each player may play in all; without it, any number.
         limit: Option<NonZeroU32>,
+        /// `Some(true)`: the next such permission of the same source ends this one.
+        until_next_grant: Option<bool>,
+        /// `Some(true)`: a permanent played with this permission enters tapped.
+        enters_tapped: Option<bool>,
         /// Replace stack-to-graveyard moves only for spells cast using this permission.
         exile_on_graveyard: Option<bool>,
         /// What may be played.
@@ -819,8 +831,10 @@ pub enum Instruction {
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
-    /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?}`.
+    /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?, caster?}`.
     CastFrom {
+        /// Who casts, if it isn't the controller of the effect.
+        caster: Option<PlayerSelectorAST>,
         /// "Play" instead of "cast": a land card among the objects may be played too (CR 701.18b).
         lands: Option<bool>,
         /// Maximum number of spells cast (JSON `maxSpells`).

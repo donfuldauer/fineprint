@@ -242,6 +242,8 @@ pub enum CostAction {
         /// Put it on the bottom instead of on top.
         bottom: bool,
     },
+    /// Put a card from exile into its owner's graveyard (CR 400.3).
+    ExileToGraveyard,
     /// Return to its owner's hand (CR 400.3).
     ReturnToHand,
     /// Reveal a hand card or designate a controlled permanent (CR 701.4).
@@ -481,6 +483,7 @@ pub(super) fn moves(action: &CostAction) -> bool {
             | CostAction::ReturnToHand
             | CostAction::Exile { .. }
             | CostAction::PutInLibrary { .. }
+            | CostAction::ExileToGraveyard
             | CostAction::Behold { exile: true }
     )
 }
@@ -494,6 +497,7 @@ fn uses_up(action: &CostAction) -> bool {
         CostAction::Exile { zone } | CostAction::PutInLibrary { zone, .. } => {
             *zone == Zone::Battlefield
         }
+        CostAction::ExileToGraveyard => false,
         _ => moves(action),
     }
 }
@@ -1632,6 +1636,16 @@ pub(super) fn pay_node<S: CostHost + PayState>(
                 own,
             )
         }
+        CostAST::ExileToGraveyard { selector } => pick_and_apply(
+            state,
+            player,
+            source,
+            &CostAction::ExileToGraveyard,
+            selector,
+            1,
+            planned,
+            own,
+        ),
         CostAST::PutInLibrary {
             zone,
             selector,

@@ -1433,6 +1433,9 @@ fn req_dsl_010_nothing_moves_to_a_zone_that_is_no_destination() {
 
 fn search(selector: ObjectSelectorAST, count: i64, choice: Option<ChoiceSpec>) -> Instruction {
     Instruction::SearchLibrary {
+        attached_to: None,
+        entry_counters: None,
+        face_down: None,
         link_id: None,
         different_names: None,
         remainder_zone: None,
@@ -1463,6 +1466,9 @@ fn search_each_player_is_one_batch() {
     let l1 = library(&mut h, 1, 3);
     let l2 = library(&mut h, 2, 3);
     let ins = Instruction::SearchLibrary {
+        attached_to: None,
+        entry_counters: None,
+        face_down: None,
         link_id: None,
         different_names: None,
         remainder_zone: None,
@@ -1882,6 +1888,8 @@ fn play_permission_grant_records_permissions() {
     let src = h.creature(1, 1, 1);
     ctx.source = Some(src);
     let ins = Instruction::PlayPermissionGrant {
+        until_next_grant: None,
+        enters_tapped: None,
         limit: None,
         exile_on_graveyard: None,
         objects: objs(),
@@ -2019,6 +2027,9 @@ fn search_by_reference_reveal_to_and_unsupported_destination() {
     let out = zrun(&h, &ctx, &ins, &[select(&[lib[2]])]).done();
     assert_eq!(out.zone(ZoneId::Hand(p(1))).len(), 1);
     let bad = Instruction::SearchLibrary {
+        attached_to: None,
+        entry_counters: None,
+        face_down: None,
         link_id: None,
         different_names: None,
         remainder_zone: None,

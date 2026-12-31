@@ -611,6 +611,8 @@ mod tests {
                 granted_by: P1,
                 also_as: None,
                 exile_on_graveyard: false,
+                until_next_grant: false,
+                enters_tapped: false,
             };
             let kept = w.library(P2)[0];
             w.play.hooks.grants = vec![

@@ -638,6 +638,14 @@ pub enum PredicateAST {
         /// Reference to the comparison object.
         with: ReferenceAST,
     },
+    /// `SHARES` with `withAny`: the subject has a characteristic in common with at least one
+    /// other object that the selector matches.
+    SharesAny {
+        /// The property to compare.
+        attr: SharedAttr,
+        /// The comparison objects (JSON `withAny`).
+        with_any: Box<ObjectSelectorAST>,
+    },
     /// `CONTROLS` with `selector` and optionally `player`.
     Controls {
         /// What must be controlled.
@@ -1296,7 +1304,7 @@ impl PredicateAST {
             PredicateAST::SameAs { .. } => "SAME_AS",
             PredicateAST::AttachedTo { .. } => "ATTACHED_TO",
             PredicateAST::HasAttached { .. } => "HAS_ATTACHED",
-            PredicateAST::Shares { .. } => "SHARES",
+            PredicateAST::Shares { .. } | PredicateAST::SharesAny { .. } => "SHARES",
             PredicateAST::Controls { .. } => "CONTROLS",
             PredicateAST::PlayerHasMaxSpeed { .. } => "PLAYER_HAS_MAX_SPEED",
             PredicateAST::Compare { .. } => "COMPARE",
@@ -1447,6 +1455,10 @@ impl PredicateAST {
             },
             "HAS_ATTACHED" => PredicateAST::HasAttached {
                 selector: Box::new(ObjectSelectorAST::from_json(o.req("selector")?)?),
+            },
+            "SHARES" if o.has("withAny") => PredicateAST::SharesAny {
+                attr: SharedAttr::from_json(o.req("attr")?)?,
+                with_any: Box::new(ObjectSelectorAST::from_json(o.req("withAny")?)?),
             },
             "SHARES" => PredicateAST::Shares {
                 attr: SharedAttr::from_json(o.req("attr")?)?,
@@ -1623,6 +1635,10 @@ impl Members for PredicateAST {
             PredicateAST::Shares { attr, with } => {
                 m.serialize_entry("attr", attr)?;
                 m.serialize_entry("with", with)
+            }
+            PredicateAST::SharesAny { attr, with_any } => {
+                m.serialize_entry("attr", attr)?;
+                m.serialize_entry("withAny", with_any)
             }
             PredicateAST::Controls { selector, player } => {
                 m.serialize_entry("selector", selector)?;

@@ -124,3 +124,28 @@ fn readings_are_checked() {
         assert!(Readings::from_json(bad.as_bytes()).is_err());
     }
 }
+
+/// REQ-ING-007. A word that the card data lists as a keyword is no gap when it stands in a line with
+/// a reading, and stays one everywhere else.
+#[test]
+fn a_reading_covers_the_keywords_of_its_line() {
+    let odd = "Brightword! Let there be one card more in your hand from your library.";
+    let config = TokenizerConfig::default();
+    let status = |text: &str, lines: &[Value], names: &[&str]| {
+        let mut grammar = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+        grammar.set_readings(readings(lines).unwrap());
+        let mut card = record(text);
+        card.keywords = names.iter().map(|&n| n.to_owned()).collect();
+        let b = build(&[card], &grammar, &Overrides::default(), &BTreeMap::new()).unwrap();
+        b.definitions[ID].support_status
+    };
+    let text = format!("{FIRST}\n{odd}");
+    let read = [line(1, odd, ("words", json!(PLAIN)))];
+    let word = ["Flying", "Brightword"];
+    assert_eq!(status(&text, &[], &word), SupportStatus::Partial);
+    assert_eq!(status(&text, &read, &word), SupportStatus::AutoParsed);
+    let more = ["Flying", "Brightword", "Otherword"];
+    assert_eq!(status(&text, &read, &more), SupportStatus::Partial);
+    let twice = format!("{text}\nBrightword");
+    assert_eq!(status(&twice, &read, &word), SupportStatus::Partial);
+}

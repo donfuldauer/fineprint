@@ -1105,6 +1105,9 @@ fn expand_transfigure(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         value: Box::new(attr(ReferenceAST::SourceLki, ObjectAttr::ManaValue)),
     };
     let search = Instruction::SearchLibrary {
+        attached_to: None,
+        entry_counters: None,
+        face_down: None,
         link_id: None,
         different_names: None,
         remainder_zone: None,
@@ -1700,6 +1703,7 @@ fn expand_rebound(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         REBOUND_VAR,
         |card| {
             you_may(vec![Instruction::CastFrom {
+                caster: None,
                 max_spells: None,
                 max_mana_value: None,
                 offer: None,
@@ -1852,6 +1856,7 @@ fn expand_miracle(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         with_link(in_zones(a.base(1), &[Zone::Hand]), &link),
         event(EventKind::Drawn, self_ref(), Some(revealed), None),
         vec![you_may(vec![Instruction::CastFrom {
+            caster: None,
             max_spells: None,
             max_mana_value: None,
             offer: None,

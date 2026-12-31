@@ -1035,6 +1035,8 @@ impl World {
                                 who: p,
                                 also_as: None,
                                 exile_on_graveyard: false,
+                                until_next_grant: false,
+                                enters_tapped: false,
                                 source: ctx.source,
                                 granted_by: p,
                             },

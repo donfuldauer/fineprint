@@ -547,6 +547,7 @@ fn expand_cascade(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     // CR 702.85a, 608.2g: "You may cast that card without paying its mana cost if the resulting
     // spell's mana value is less than this spell's mana value."
     let cast = Instruction::CastFrom {
+        caster: None,
         max_spells: None,
         max_mana_value: None,
         offer: None,

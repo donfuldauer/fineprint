@@ -2006,6 +2006,7 @@ impl World {
     pub(super) fn pop_entry(&mut self, id: ObjectId) {
         self.play.cleanup_spells.remove(&id);
         self.play.stack_grave_exile.remove(&id);
+        self.play.stack_enters_tapped.remove(&id);
         self.play.sneak.remove(&id);
         self.play.awaken.remove(&id);
         self.play.links.entry_left(id);

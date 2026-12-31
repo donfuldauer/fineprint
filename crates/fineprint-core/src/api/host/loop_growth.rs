@@ -313,6 +313,7 @@ impl World {
             track_previous_casts,
             cleanup_spells,
             stack_grave_exile,
+            stack_enters_tapped,
             attack_history,
             block_pairs,
             combat_declarations,
@@ -436,7 +437,7 @@ impl World {
                     (entered, sacrificed),
                     (
                         attacked,
-                        (cleanup_spells, stack_grave_exile),
+                        (cleanup_spells, stack_grave_exile, stack_enters_tapped),
                         attack_history,
                         combat_declarations,
                         combat_power,

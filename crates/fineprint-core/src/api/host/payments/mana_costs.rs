@@ -37,6 +37,7 @@ fn moves_itself(cost: &CostAST) -> bool {
         | CostAST::ReturnToHand { selector }
         | CostAST::ReturnManyToHand { selector, .. }
         | CostAST::PutInLibrary { selector, .. }
+        | CostAST::ExileToGraveyard { selector }
         | CostAST::ExileFromZone { selector, .. }
         | CostAST::Behold {
             selector,
@@ -159,6 +160,7 @@ fn payable_item(cost: &CostAST, zone: Zone) -> bool {
         } => finds_in(from, Battlefield) && amount(n),
         CostAST::ExileFromZone { .. }
         | CostAST::PutInLibrary { .. }
+        | CostAST::ExileToGraveyard { .. }
         | CostAST::Mill { .. }
         | CostAST::Waterbend { .. }
         | CostAST::PlayersGainLife { .. }

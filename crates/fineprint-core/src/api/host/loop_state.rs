@@ -276,6 +276,9 @@ impl World {
                         Some(ExileInstead::Flashback) => 1,
                         Some(ExileInstead::Harmonize) => 2,
                     });
+                    if self.play.stack_enters_tapped.contains(&entry.id) {
+                        data.push(4);
+                    }
                     facts.is_copy.encode_canonical(&mut data);
                     facts.adventure.encode_canonical(&mut data);
                     facts.omen.encode_canonical(&mut data);
