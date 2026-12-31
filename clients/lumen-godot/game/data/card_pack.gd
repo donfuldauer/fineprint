@@ -34,6 +34,8 @@ var cards := {}
 static var _slug := RegEx.create_from_string("[^a-z0-9_]")
 ## The part of a sentence that says which mana is added.
 static var _adds := RegEx.create_from_string("(?i)\\badds?\\b([^.\\n]*)")
+## Sample cards are named by their id.
+static var _sample := RegEx.create_from_string("^(test|demo|lumen)\\.")
 static var _symbol := RegEx.create_from_string("\\{([^{}]{1,8})\\}")
 static var _any := RegEx.create_from_string("(?i)\\bany (one |single )?(color|type)\\b|\\bany combination of colors\\b|\\bof each color\\b")
 ## "red or green mana" in words.
@@ -155,6 +157,10 @@ func face_of(card: Dictionary, loadout: UiTypes.Loadout = null) -> CardFace:
 	var now: Variant = card.get("evaluatedCharacteristics")
 	if not card.get("cardDefId") is String or not now is Dictionary: return null
 	var face := printed(card.cardDefId, loadout)
+	# A token that an effect defines isn't in the pack, and its id is only a hash.
+	if _text(meta(card.cardDefId).get("name"), LONGEST_NAME) == "":
+		var given := _text(now.get("name"), LONGEST_NAME)
+		if given: face.name = words(given) if _sample.search(given) else given
 	var types := PackedStringArray()
 	for t: String in now.cardTypes: types.append(t.to_upper())
 	var subtypes := PackedStringArray(now.get("subtypes") if now.get("subtypes") else [])
