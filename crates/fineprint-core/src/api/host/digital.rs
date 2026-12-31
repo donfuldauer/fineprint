@@ -497,6 +497,7 @@ impl World {
                             .collect(),
                         counters,
                         tapped,
+                        becomes: Vec::new(),
                     };
                     let previous = w.play.hooks.entering.replace(seed);
                     let report = w.emit(c, batch);

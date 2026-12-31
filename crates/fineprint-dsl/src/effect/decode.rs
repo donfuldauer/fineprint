@@ -44,15 +44,6 @@ fn opt_string(o: &mut Obj<'_>, key: &str) -> JResult<Option<String>> {
 }
 
 /// Decodes the optional non-empty opaque object `key` (rule A5).
-/// A member that is left out instead of being `false`.
-fn only_true(o: &mut Obj<'_>, key: &'static str) -> JResult<bool> {
-    match opt_bool(o, key)? {
-        None => Ok(false),
-        Some(true) => Ok(true),
-        Some(false) => Err(format!("{key} can only be true").into()),
-    }
-}
-
 fn opt_opaque(o: &mut Obj<'_>, key: &str) -> JResult<Option<BTreeMap<String, Value>>> {
     o.opt(key)?.map(|m| opaque_map(m, true, key)).transpose()
 }

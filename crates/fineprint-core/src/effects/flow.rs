@@ -246,7 +246,7 @@ fn dispatch<H: FlowHost>(
                     ..
                 }
                 | Instruction::Manifest { objects, .. }
-                | Instruction::Cloak { objects } => Some(objects_of(host, ctx, objects)?),
+                | Instruction::Cloak { objects, .. } => Some(objects_of(host, ctx, objects)?),
                 _ => None,
             };
             let mark = host.event_mark();

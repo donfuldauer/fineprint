@@ -69,8 +69,8 @@ pub(super) fn lasting_test(test: Value, own: bool) -> Value {
     }
 }
 
-/// CR 113.7a, 701.6a. "Counter target activated ability from an artifact source. Destroy that
-/// artifact." The slot names the ability, so an instruction that is only possible with its source
+/// CR 113.7a, 701.6a. An ability of an artifact is countered, then "that artifact" is destroyed.
+/// The slot names the ability, so an instruction that is only possible with its source
 /// needs the source that the counter action remembers. `None` if nothing before it does so.
 fn bind_countered_sources(node: &mut Value) -> Option<()> {
     const KEY: &str = "countered";

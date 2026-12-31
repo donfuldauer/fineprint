@@ -180,10 +180,10 @@ fn lasting_fault(v: &Value) -> Option<String> {
         match p.get("op").and_then(Value::as_str) {
             Some("NOT") => of_object(p.get("condition")?),
             Some("AND" | "OR") => p.get("conditions")?.as_array()?.iter().find_map(of_object),
-            _ => p
-                .get("pred")?
-                .as_str()
-                .filter(|name| matches!(*name, "HAS_COUNTER" | "TAPPED" | "UNTAPPED")),
+            _ => {
+                let test = p.get("pred")?.as_str()?;
+                matches!(test, "HAS_COUNTER" | "TAPPED" | "UNTAPPED").then_some(test)
+            }
         }
     }
     let duration = v.get("duration")?;

@@ -303,7 +303,7 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         "gained" => value != &FilterValue::Bool(true) || matcher.kind != K::ControlChanged,
         "declaringAttack" => !truth(value) || matcher.kind != K::Tapped,
         "damagedBySourceThisTurn" => {
-            matches!(value, FilterValue::Name(name) if name != "ATTACHED")
+            matches!(value, FilterValue::Name(name) if name != "ATTACHED") // guard-allow: card-branch (a role)
                 || matcher.kind != K::Dies
         }
         _ => false,
