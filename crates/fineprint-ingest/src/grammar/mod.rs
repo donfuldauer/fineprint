@@ -316,6 +316,7 @@ impl ParsedAbility {
                     | "native.permanent.unattach"
                     | "native.spell.double_x"
                     | "native.spell.set_x"
+                    | "native.spell.to_library_instead"
                     | "native.combat.become_attacking"
                     | "native.counters.each_kind"
                     | "native.turn.end_combat"
@@ -338,7 +339,7 @@ impl ParsedAbility {
             || (self
             .required_native
             .iter()
-            .all(|id| matches!(id.as_str(), "native.mana.add" | "native.digital" | "native.zone.return_in_untap_step"))
+            .all(|id| matches!(id.as_str(), "native.mana.add" | "native.mana.unless_paid" | "native.digital" | "native.zone.return_in_untap_step"))
             && self.ast.iter().all(|node| match node {
                 // CR 605.1a. A disqualifying cost, effect or target means
                 // production resolves like the same instruction on a spell.

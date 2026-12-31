@@ -280,21 +280,22 @@ fn req_cast_001_granted_price_of_a_keyword() {
                 "cost":[{"cost":"PAY_MANA","mana":"{0}"}]}),
         )
     };
+    const MODE: &str = "ALTERNATIVE";
     let (mut w, source) = main_phase();
     let card = put(&mut w, P1, ZoneKind::Hand, "Creature");
     cost(&mut w, card, "{7}{R}");
     face(&mut w, card).subtypes = vec!["Goblin".into()];
     set(&mut w, source, price("PROWL"));
-    assert!(!can_cast(&w, card, "NORMAL"));
+    assert!(!can_cast(&w, card, MODE));
     let mut other = w.clone();
     other.play.prowl.insert(P1, ["Elf".to_owned()].into());
-    assert!(!can_cast(&other, card, "NORMAL"));
+    assert!(!can_cast(&other, card, MODE));
     w.play.prowl.insert(P1, ["Goblin".to_owned()].into());
-    assert!(can_cast(&w, card, "NORMAL"));
+    assert!(can_cast(&w, card, MODE));
     set(&mut w, source, price("FREERUNNING"));
-    assert!(!can_cast(&w, card, "NORMAL"));
+    assert!(!can_cast(&w, card, MODE));
     w.play.freerunning.insert(P1);
-    assert!(can_cast(&w, card, "NORMAL"));
+    assert!(can_cast(&w, card, MODE));
 }
 
 /// REQ-CAST-001. CR 609.4b. Mana that is spent only as though it were colorless.
@@ -328,7 +329,7 @@ fn req_cast_001_mana_unless_a_player_pays() {
     let ability = json!([{"kind":"ACTIVATED","abilityId":"test.act","cost":[{"cost":"TAP_SOURCE"}],
         "isManaAbility":true,"timing":"INSTANT","effect":[
             mana(json!({"mana":"{G}","amount":1,"player":me()})),
-            native("native.mana.unless_paid", json!({"players":{"players":"OPPONENTS"},
+            native("native.mana.unless_paid", json!({"players":{"ref":"EACH_OPPONENT"},
                 "costs":[{"cost":"PAY_MANA","mana":"{1}"}]}))]}]);
     assert!(!refused("Artifact", ability.clone()));
     let (mut w, _) = main_phase();
@@ -337,9 +338,17 @@ fn req_cast_001_mana_unless_a_player_pays() {
     let mut rich = w.clone();
     rich.mana_pool_mut(P2)
         .add(ManaUnit::new(ManaType::Blue, rock));
-    let made = act(&w, activation(rock));
+    // The opponent pays if there is mana for it.
+    let offer = |q: &crate::choice::PendingChoiceRequest| {
+        let payable = matches!(
+            q.payload,
+            ChoicePayload::PayManaAndCosts { auto_pay: true, .. }
+        );
+        payable.then(|| pay(q)).flatten()
+    };
+    let made = act_with(&w, activation(rock), offer);
     assert_eq!(made.mana_pool(P1).units().len(), 1);
-    let paid = act(&rich, activation(rock));
+    let paid = act_with(&rich, activation(rock), offer);
     assert_eq!(paid.mana_pool(P1).units().len(), 0);
 }
 
@@ -555,7 +564,7 @@ fn req_event_001_power_of_the_attackers() {
 /// REQ-EVENT-001. CR 508.1b, 603.10f. A player whom some creature attacked this turn loses.
 #[test]
 fn req_event_001_loss_of_an_attacked_player() {
-    let event = json!({"kind":"PLAYER_LOST","subject":{"pred":"IS_PLAYER"},
+    let event = json!({"kind":"PLAYER_LOST","subject":{"players":"ALL_PLAYERS"},
         "filters":{"attackedThisTurnBy":{"op":"AND","conditions":[{"pred":"IS_CREATURE"},
             {"pred":"CONTROLLED_BY","player":me()}]}}});
     assert!(!refused("Creature", watch(event.clone())));
@@ -607,6 +616,18 @@ fn req_ing_008_marks_and_malformed_shapes() {
     assert!(!refused("Creature", fight));
     let all = json!({"players":"ALL_PLAYERS"});
     for bad in [
+        spell(json!([native(
+            "native.spell.to_library_instead",
+            json!({})
+        )])),
+        spell(json!([native(
+            "native.choice.word",
+            json!({"var":"$n","of":"CARD_NAME","basic":true,"body":[gain(number(1))]})
+        )])),
+    ] {
+        assert!(refused("Sorcery", bad.clone()), "{bad}");
+    }
+    for bad in [
         law("ZONE_RULE", json!({"action":"CANT_BE_BEAMED_UP"})),
         law(
             "ZONE_RULE",
@@ -621,14 +642,6 @@ fn req_ing_008_marks_and_malformed_shapes() {
             json!({"keyword":"ALTERNATIVE","asKeyword":"DASH","players":me(),"spells":all_spells(),
                 "cost":[{"cost":"PAY_MANA","mana":"{1}"}]}),
         ),
-        spell(json!([native(
-            "native.spell.to_library_instead",
-            json!({})
-        )])),
-        spell(json!([native(
-            "native.choice.word",
-            json!({"var":"$n","of":"CARD_NAME","basic":true,"body":[gain(number(1))]})
-        )])),
     ] {
         assert!(refused("Creature", bad.clone()), "{bad}");
     }

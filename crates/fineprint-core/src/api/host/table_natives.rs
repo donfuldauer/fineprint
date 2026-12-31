@@ -187,8 +187,7 @@ impl World {
             let rule = step(json!({"op":"CREATE_CONTINUOUS_EFFECT",
                 "duration":{"kind":"UNTIL_END_OF_COMBAT"},"effects":[{"type":"RULE",
                 "kind":"EVASION","attackers":{"ref":"BOUND","var":"$attacker"},
-                "blockedOnlyBy":{"zones":["BATTLEFIELD"],
-                    "predicate":{"op":"OR","conditions":allowed}}}]}))?;
+                "blockedOnlyBy":{"zones":["BATTLEFIELD"],"op":"OR","conditions":allowed}}]}))?;
             self.instruction(choices, &own, &rule)?;
         }
         Ok(())

@@ -516,7 +516,8 @@ fn req_event_001_mana_that_an_ability_made() {
         "trigger":{"mode":"EVENT","event":{"kind":"ACTIVATED","subject":{"ref":"SELF"},
             "filters":{"manaAbility":true},"bind":{"amount":"$eventAmount"}}}}));
     assert!(!refused("Creature", abilities.clone()));
-    let (mut w, source) = main_phase();
+    let (mut w, _) = main_phase();
+    let source = put(&mut w, P1, ZoneKind::Battlefield, "Creature");
     set(&mut w, source, abilities);
     let w = act(&w, use_of(source, "test.tap"));
     assert_eq!(triggered(&w), 1);
@@ -604,7 +605,13 @@ fn req_cast_001_different_colors_for_x() {
     add_mana(&mut w, ManaType::Red, 2);
     add_mana(&mut w, ManaType::Colorless, 1);
     add_mana(&mut w, ManaType::Blue, 1);
-    let cast = |x| act_with(&w, cast_of(card, 0, "NORMAL"), paying(Some(x), vec![]));
+    // The default is to pay if the mana suffices, and to take the spell back otherwise.
+    let cast = |x| {
+        act_with(&w, cast_of(card, 0, "NORMAL"), move |q| {
+            matches!(q.payload, ChoicePayload::ChooseCostsAndX { .. })
+                .then(|| costs(Some(x), vec![]))
+        })
+    };
     assert_eq!(cast(2).play.stack.len(), 1);
     assert_eq!(cast(3).play.stack.len(), 0, "only two colors are there");
 }
@@ -617,7 +624,7 @@ fn req_cast_001_least_x_of_a_kicker() {
         .as_array_mut()
         .unwrap()
         .push(json!({"kind":"KEYWORD","abilityId":"test.kick",
-        "keyword":"KICKER","params":{"cost":{"cost":"PAY_MANA","mana":"{X}"}}}));
+        "keyword":"KICKER","params":{"cost":[{"cost":"PAY_MANA","mana":"{X}"}]}}));
     assert!(!refused("Creature", abilities.clone()));
     let (mut w, _) = main_phase();
     let card = put(&mut w, P1, ZoneKind::Hand, "Creature");
@@ -636,7 +643,7 @@ fn req_cast_001_least_x_of_a_kicker() {
 /// REQ-CAST-001. CR 601.2c, 701.59a. Evidence for the mana value of the target.
 #[test]
 fn req_cast_001_evidence_that_the_targets_count() {
-    let value = json!({"OBJECT_ATTR":{"object":{"ref":"TARGET","slot":0},"attr":"MANA_VALUE"}});
+    let value = json!({"ATTR":{"ref":"TARGET","slot":0,"attr":"MANA_VALUE"}});
     let mut price = additional(
         "test.evidence",
         json!({"cost":[{"cost":"COLLECT_EVIDENCE","n":value}]}),
@@ -762,7 +769,7 @@ fn req_cast_001_counted_price_of_a_permission() {
     let law = json!({"type":"RULE","kind":"CAST_PERMISSION","action":"CAST","players":me(),
         "zone":"GRAVEYARD","objects":{"zones":["GRAVEYARD"],"pred":"IS_CREATURE"},
         "additionalCost":[{"cost":"PAY_MANA","mana":"{1}"}],
-        "additionalTimes":{"COUNT":{"zones":["GRAVEYARD"],"pred":"IS_ARTIFACT"}}});
+        "additionalTimes":{"COUNT":{"zones":["GRAVEYARD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}}});
     assert!(!refused("Enchantment", rule(law.clone())));
     let (mut w, source) = main_phase();
     let card = put(&mut w, P1, ZoneKind::Graveyard, "Creature");

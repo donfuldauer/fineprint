@@ -3835,6 +3835,11 @@ impl World {
                 .targets
                 .clone_from(&proposal.targets);
         }
+        // CR 107.3a, 601.2b. What the payment may be spent on can depend on the announced X.
+        if let Some(x) = proposal.costs.x {
+            let proposals = &mut txn.state_mut().play.proposals;
+            proposals.entry(stack_object).or_default().costs.x = Some(x);
+        }
         txn.state_mut()
             .note_announcement(req, stack_object, &proposal);
         // Only the announced spell on the stack may use this permission.

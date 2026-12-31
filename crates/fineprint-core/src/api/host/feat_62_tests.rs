@@ -368,7 +368,7 @@ fn req_cast_001_casting_for_the_suspend_cost() {
     let step = |keyword: &str| {
         spell(
             json!([{"op":"CAST_FROM","altCostKeyword":keyword,"objects":{"zones":["HAND"],
-            "pred":"AND","args":[{"pred":"OWNED_BY","player":me()},
+            "op":"AND","conditions":[{"pred":"OWNED_BY","player":me()},
                 {"pred":"HAS_KEYWORD","keyword":"SUSPEND"}]}}]),
         )
     };
@@ -521,7 +521,7 @@ fn req_cast_001_counters_for_mana_paid_beyond_the_cost() {
 fn req_cast_001_sacrifices_that_rules_impose() {
     let toll = |more: Value| {
         let mut out = json!({"players":{"players":"ALL_PLAYERS"},
-            "cost":[{"cost":"SACRIFICE","selector":{"zones":["BATTLEFIELD"],"pred":"AND","args":[
+            "cost":[{"cost":"SACRIFICE","selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[
                 {"pred":"HAS_CARD_TYPE","value":{"name":"Land"}},
                 {"pred":"CONTROLLED_BY","player":me()}]},"count":{"LITERAL":1}}]});
         let members = out.as_object_mut().unwrap();
@@ -626,7 +626,12 @@ fn req_dsl_010_emblem_linked_to_its_maker() {
 /// REQ-DSL-004. CR 202.3, 702.6a. An equip cost from the mana value of the object that gets it.
 #[test]
 fn req_dsl_004_equip_for_the_mana_value() {
-    let equip = |params: Value| json!([{"kind":"KEYWORD","abilityId":"test.equip","keyword":"EQUIP","params":params}]);
+    let equip = |params: Value| {
+        json!([{"kind":"STATIC","abilityId":"test.equip","functionsIn":["BATTLEFIELD"],
+            "effects":[{"type":"CHAR","layer":"6",
+                "affected":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}},
+                "modification":{"op":"ADD_KEYWORD","keyword":"EQUIP","params":params}}]}])
+    };
     assert!(!refused(
         "Artifact",
         equip(json!({"costFromManaValue":true}))
