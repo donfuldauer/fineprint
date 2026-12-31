@@ -50,10 +50,13 @@ impl Instruction {
                 to_zone,
                 face_down,
                 face_down_as,
+                transformed,
                 ..
             } => {
-                if face_down_as.is_some() && *face_down != Some(true) {
-                    return Err("faceDownAs requires faceDown".to_owned());
+                if face_down_as.is_some()
+                    && (*face_down != Some(true) || *transformed == Some(true))
+                {
+                    return Err("faceDownAs requires faceDown and excludes transformed".to_owned());
                 }
                 if attached_to.is_some()
                     || entry_counters.is_some()
