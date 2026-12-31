@@ -59,6 +59,9 @@ pub(super) const PAYING_LIFE: &str = "PAYING_LIFE";
 pub(super) const WATERBENDING: &str = "WATERBENDING";
 /// The variable that names the spell being cast in the amount of a cost change or price.
 const CAST_SPELL: &str = "$castSpell";
+/// CR 508.1h, 509.1d. The variable that names, in a cost to attack or block, all creatures of the
+/// declaration that it is paid for.
+const DECLARED: &str = "$declared";
 /// What the permanents that were sacrificed for the cost of a spell or ability add up to.
 const TOTAL_POWER: &str = "cost.object.sacrificed.totalPower";
 const TOTAL_TOUGHNESS: &str = "cost.object.sacrificed.totalToughness";
@@ -4224,6 +4227,12 @@ impl World {
             purpose.tags.extend(self.alternative_laws(&face.abilities));
         }
         Self::tag_spending(&mut purpose, self.cast_spending(req));
+        // CR 118.9. An alternative cost isn't the mana cost.
+        if proposal.costs.alternative.is_some()
+            || matches!(&req.kind, CastKind::Spell { cast_mode, .. } if cast_mode == "ALTERNATIVE")
+        {
+            (purpose.tags).retain(|tag| !tag.starts_with(crate::mana::FREE_SYMBOLS));
+        }
         purpose
             .tags
             .extend(self.distinct_colors(req, &proposal.costs));
@@ -6176,6 +6185,11 @@ impl World {
         if self.play.paying_on_resolution {
             ctx.x = self.payment_x();
         }
+        let declaring = &self.play.combat.declaring;
+        if !declaring.is_empty() {
+            let named = declaring.iter().map(|id| Referent::Object(*id)).collect();
+            ctx.bindings.insert(DECLARED.into(), named);
+        }
         // CR 601.2b. A cost of casting may name the spell that it is a cost of.
         if !ctx.bindings.contains_key(CAST_SPELL)
             && self
@@ -8004,6 +8018,10 @@ impl World {
                 continue;
             }
             if rule.action() != Some("SPEND_AS")
+                || rule
+                    .modification
+                    .params
+                    .contains_key(super::cost_laws::ONE_SPELL)
                 || !self.spends_for(rule, source)
                 || !super::cost_laws::spends_on(rule, ability)
             {
@@ -8183,6 +8201,9 @@ impl World {
             && object == id
         {
             Self::tag_spending(&mut purpose, spending);
+        }
+        if !face_down {
+            purpose.tags.extend(self.free_symbols(player, id, face));
         }
         if !face_down && face.is_some_and(super::cost_laws::refuses_mana) {
             purpose.tags.insert(crate::mana::NO_MANA.into());

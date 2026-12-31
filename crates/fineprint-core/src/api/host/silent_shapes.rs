@@ -520,6 +520,9 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
         RuleKind::AttackRequirement if param("ifAttacking").is_some() => {
             crate::combat::attack::requirement_fault(rule)
         }
+        RuleKind::BlockRequirement if param("randomPiles").is_some() => {
+            crate::combat::attack::requirement_fault(rule)
+        }
         RuleKind::TriggerRule if param("keyword").is_some() || param("rooms").is_some() => {
             let only = |keys: &[&str]| {
                 (rule.params.keys()).all(|k| k == "action" || keys.contains(&k.as_str()))

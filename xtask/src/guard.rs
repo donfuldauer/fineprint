@@ -859,6 +859,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("combat/attack.rs", "company_fault") => {
             matches!(kind, "AttackRestriction" | "BlockRestriction")
         }
+        // Whether chance decides instead of a declaration, by its member.
+        ("combat/block.rs", "piles_at_random") => kind == "BlockRequirement",
         ("combat/block.rs", "new") => matches!(
             kind,
             "Evasion" | "BlockRestriction" | "BlockRequirement" | "BlockCost" | "BlockCapacity"
@@ -1162,6 +1164,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "CastPermission"
                 | "ZoneRule"
         ),
+        // Permissions about the mana cost of one spell, by their member.
+        ("api/host/cost_laws.rs", "one_spell_permissions") => kind == "ManaRule",
         ("api/host/cost_laws.rs", "cost_ban_fault" | "cost_banned_for" | "copy_banned") => {
             kind == "Prohibition"
         }

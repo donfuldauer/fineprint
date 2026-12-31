@@ -845,7 +845,55 @@ impl World {
 
 /// The variable that stands for `player` in the condition of an ability that an effect gave.
 pub(super) fn granter_variable(player: PlayerId) -> String {
-    format!("$granter_{}", player.get())
+    crate::interp::fixed_player_variable(player)
+}
+
+/// CR 608.2h. Puts the player that a variable of `ctx` names in its place in `given`, an ability
+/// that an effect gives. A variable that the ability binds itself stays.
+fn fix_players(given: &mut serde_json::Value, ctx: &EvalContext) {
+    use crate::interp::Referent;
+    use serde_json::Value;
+    fn reads(v: &Value) -> bool {
+        v.get("ref").is_some_and(|r| r == "BOUND")
+    }
+    // The strings of `v` beside the references to variables: the names it binds are among them.
+    fn words(v: &Value, out: &mut std::collections::BTreeSet<String>) {
+        match v {
+            Value::String(s) => {
+                out.insert(s.clone());
+            }
+            Value::Array(list) => list.iter().for_each(|x| words(x, out)),
+            Value::Object(map) => {
+                for (key, x) in map {
+                    out.insert(key.clone());
+                    if key != "var" || !reads(v) {
+                        words(x, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    fn put(v: &mut Value, ctx: &EvalContext, own: &std::collections::BTreeSet<String>) {
+        let read = reads(v);
+        match v {
+            Value::Array(list) => list.iter_mut().for_each(|x| put(x, ctx, own)),
+            Value::Object(map) => {
+                if read
+                    && let Some(Value::String(var)) = map.get_mut("var")
+                    && !own.contains(var)
+                    && let Some([Referent::Player(p)]) = ctx.bindings.get(var).map(Vec::as_slice)
+                {
+                    *var = granter_variable(*p);
+                }
+                map.values_mut().for_each(|x| put(x, ctx, own));
+            }
+            _ => {}
+        }
+    }
+    let mut own = std::collections::BTreeSet::new();
+    words(given, &mut own);
+    put(given, ctx, &own);
 }
 
 /// Puts `player` in the place of the activators `GRANTER` of the activated ability `given`.
@@ -1551,6 +1599,7 @@ impl ContinuousHost for World {
         // CR 602.5. "Only you may activate this ability": the player is fixed now.
         if let Some(given) = modification.params.get_mut("ability") {
             fix_granter(given, ctx.controller);
+            fix_players(given, ctx);
         }
         for v in [&mut modification.power, &mut modification.toughness] {
             if let Some(PtValue::Expr(expr)) = v {

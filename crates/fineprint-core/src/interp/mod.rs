@@ -55,8 +55,8 @@ pub(crate) use expr::{
 };
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};
 pub(crate) use past_facts::{BLOCKED, IGNORED, PAST_FACTS, REGENERATED, STRUGGLED};
-pub(crate) use resolve::AFFECTED_PLAYER;
 pub(crate) use resolve::select_filtered;
+pub(crate) use resolve::{AFFECTED_PLAYER, fixed_player_variable};
 pub use resolve::{partition_possible, resolve_players, resolve_reference, select_objects};
 pub use types::{
     ChosenValue, EvalContext, Ignored, InterpEnv, InterpError, ObjectView, Partition, PlayerStat,
