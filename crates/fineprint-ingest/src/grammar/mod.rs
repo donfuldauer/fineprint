@@ -274,7 +274,6 @@ impl ParsedAbility {
                     | "native.combat.become_attacking"
                     | "native.counters.each_kind"
                     | "native.turn.end_combat"
-                    | "native.combat.become_attacking"
                     | "native.combat.reselect_attack"
                     | "native.turn.control_player"
                     | "native.outside.cast"
