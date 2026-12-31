@@ -52,6 +52,9 @@ pub(super) struct Combat {
     // a declare blockers step.
     pub(super) blockers_step_begun: bool,
     seen_blocked: BTreeSet<ObjectId>,
+    /// Which creatures blocked each attacker this combat, itself for an effect that made it
+    /// blocked. Kept only for a card that can make attackers unblocked.
+    blocked_by: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
     luminaries: BTreeSet<ObjectId>,
     /// Whether each attacked permanent was a luminary and a battle at the last check of its
     /// types ([`World::leave_combat_by_type`]). Never encoded or hashed: every decision follows a
@@ -72,7 +75,7 @@ pub(super) struct Combat {
     pub(super) paying: Option<(String, ObjectId)>,
 }
 
-crate::rename::rename_ids!(Combat { seen_blocked, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
+crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
 
 fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
     card.characteristics
@@ -1763,6 +1766,56 @@ impl World {
         }
     }
 
+    /// Whether `target` is the nearest opponent of the attacker's controller in the direction that
+    /// the source of `entry` keeps as `store`, or a luminary of that opponent. Without such a
+    /// choice nothing is restricted.
+    fn nearest_attack(
+        &self,
+        entry: &RuleEntry,
+        store: Option<&str>,
+        creature: ObjectId,
+        target: AttackTarget,
+    ) -> bool {
+        use crate::memory::ChoiceValue;
+        let Some(direction) = store.zip(entry.source).and_then(|(store, source)| {
+            let live = self.memories.get(source).and_then(|m| m.choice(store));
+            match live.or_else(|| self.lki.get(source)?.memory().choice(store))? {
+                ChoiceValue::Anchor(word) => Some(word.to_ascii_uppercase()),
+                _ => None,
+            }
+        }) else {
+            return true;
+        };
+        let Some(attacker) = self.combat_object(creature).and_then(|o| o.controller) else {
+            return true;
+        };
+        // The turn order goes to the left.
+        let mut seats = self.game.turn_order().to_vec();
+        match direction.as_str() {
+            "LEFT" => {}
+            "RIGHT" => seats.reverse(),
+            _ => return true,
+        }
+        let Some(own) = seats.iter().position(|&p| p == attacker) else {
+            return true;
+        };
+        let nearest = seats
+            .iter()
+            .cycle()
+            .skip(own + 1)
+            .take(seats.len())
+            .find(|&&p| {
+                !self.has_lost(p) && crate::interp::InterpEnv::opponents(self, attacker, p)
+            });
+        match target {
+            AttackTarget::Player(p) => nearest == Some(&p),
+            AttackTarget::Permanent(id) => self.combat_object(id).is_some_and(|o| {
+                o.characteristics.card_types.contains("Luminary")
+                    && o.controller.as_ref() == nearest
+            }),
+        }
+    }
+
     /// CR 506.4, 506.4c-e. Removes from combat what no longer has the card types its place in
     /// combat needs. Call it whenever continuous effects may have changed: a permanent that
     /// regains the type later does not return to combat.
@@ -2333,10 +2386,42 @@ impl World {
                 .set_blocked(attacker, true)
                 .map_err(|e| failure(e.to_string()))?;
             self.play.combat.seen_blocked.insert(attacker);
+            self.note_blocker(attacker, attacker);
             events.push(combat_event(EventKind::BecomesBlocked, attacker));
         }
         if !events.is_empty() {
             self.detect_events(&events)?;
+        }
+        Ok(())
+    }
+
+    /// Remembers that `blocker` blocked `attacker`, if a card of the match can ask.
+    fn note_blocker(&mut self, attacker: ObjectId, blocker: ObjectId) {
+        if self.uses_text(&["\"unblocks\""]) {
+            let blockers = &mut self.play.combat.blocked_by;
+            blockers.entry(attacker).or_default().insert(blocker);
+        }
+    }
+
+    /// The attackers that only `blocker`, which has just left combat, blocked this combat become
+    /// unblocked.
+    pub(super) fn unblock_from(&mut self, blocker: ObjectId) -> Result<(), Interrupt> {
+        let only = BTreeSet::from([blocker]);
+        let freed: Vec<_> = self
+            .play
+            .combat
+            .blocked_by
+            .iter()
+            .filter(|(_, by)| **by == only)
+            .map(|(&attacker, _)| attacker)
+            .collect();
+        for attacker in freed {
+            self.play.combat.blocked_by.remove(&attacker);
+            if self.permanents.blocked(attacker) {
+                self.permanents
+                    .set_blocked(attacker, false)
+                    .map_err(|e| failure(e.to_string()))?;
+            }
         }
         Ok(())
     }
@@ -2379,9 +2464,23 @@ impl World {
         // CR 509.3c. Only an attacker that no creature blocked before becomes blocked now.
         let mut before =
             self.permanents.blocked(attacker) || self.play.combat.seen_blocked.contains(&attacker);
+        let band = self.attacking_band(attacker);
         for blocker in blockers {
+            // One that already blocks blocks this attacker too.
+            let mut blocks: BTreeSet<_> = self
+                .permanents
+                .get(blocker)
+                .map(|p| p.combat().blocking.iter().copied().collect())
+                .unwrap_or_default();
+            if !blocks.insert(attacker) {
+                continue;
+            }
+            for &member in &band {
+                self.note_blocker(member, blocker);
+            }
+            let blocks: Vec<_> = blocks.into_iter().collect();
             self.permanents
-                .set_blocking(blocker, &[attacker])
+                .set_blocking(blocker, &blocks)
                 .map_err(|e| failure(e.to_string()))?;
             events.push(
                 combat_event(EventKind::BecomesBlocked, attacker)
@@ -2393,7 +2492,7 @@ impl World {
             );
             before = true;
         }
-        for member in self.attacking_band(attacker) {
+        for member in band {
             if member != attacker && self.permanents.unblocked(member) {
                 events.push(combat_event(EventKind::BecomesBlocked, member));
             }
@@ -2679,6 +2778,10 @@ impl Combat {
             out.extend_from_slice(b"ATTACKED-THIS-STEP");
             self.attacked_this_step.encode_canonical(out);
         }
+        if !self.blocked_by.is_empty() {
+            out.extend_from_slice(b"BLOCKED-BY");
+            self.blocked_by.encode_canonical(out);
+        }
         permanents.encode_defenders(out);
         self.luminaries.encode_canonical(out);
         if !self.bands.is_empty() {
@@ -2793,9 +2896,17 @@ impl AttackHost for World {
 
     fn attacker_matches(&self, entry: &RuleEntry, creature: ObjectId) -> bool {
         self.combat_selects(entry, "attackers", creature)
+            && !self.combat_selects(entry, "exceptAttackers", creature)
     }
 
-    fn target_matches(&self, entry: &RuleEntry, _creature: ObjectId, target: AttackTarget) -> bool {
+    fn attacker_alongside(&self, entry: &RuleEntry, creature: ObjectId) -> bool {
+        self.combat_selects(entry, "alongside", creature)
+    }
+
+    fn target_matches(&self, entry: &RuleEntry, creature: ObjectId, target: AttackTarget) -> bool {
+        if let Some(store) = entry.modification.params.get(combat::attack::ONLY_NEAREST) {
+            return !self.nearest_attack(entry, store.as_str(), creature, target);
+        }
         if let Some(predicate) = entry
             .modification
             .params
@@ -3137,6 +3248,9 @@ impl BlockHost for World {
             })
             .collect()
     }
+    fn blocker_alongside(&self, entry: &RuleEntry, blocker: ObjectId) -> bool {
+        self.combat_selects(entry, "alongside", blocker)
+    }
     fn blocker_matches(&self, entry: &RuleEntry, blocker: ObjectId) -> bool {
         self.combat_selects(entry, "blockers", blocker)
     }
@@ -3264,6 +3378,9 @@ impl BlockState for World {
         }
         for &(attacker, blocker) in &events.blocked_by {
             self.play.combat.seen_blocked.insert(attacker);
+            for member in self.attacking_band(attacker) {
+                self.note_blocker(member, blocker);
+            }
             self.publish(Domain::BlockDeclared { attacker, blocker });
             self.play.combat.triggers.push(
                 combat_event(EventKind::BecomesBlocked, attacker)

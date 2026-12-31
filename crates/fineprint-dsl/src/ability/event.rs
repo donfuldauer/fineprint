@@ -173,6 +173,14 @@ wire_enum! {
         Voted => "VOTED",
         /// CR 701.30. A player clashed: one occurrence for each of the two (filter `won`).
         Clashed => "CLASHED",
+        /// CR 701.59. A player collected evidence, as a cost or by an instruction.
+        EvidenceCollected => "EVIDENCE_COLLECTED",
+        /// CR 701.61. A player foraged, as a cost or by an instruction.
+        Foraged => "FORAGED",
+        /// CR 702.149. A training ability resolved and put a counter on the subject.
+        Trained => "TRAINED",
+        /// CR 701.14a. The subject fought: one occurrence for each fighter.
+        Fought => "FOUGHT",
     }
 }
 

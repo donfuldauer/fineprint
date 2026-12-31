@@ -2127,8 +2127,17 @@ const FORAGE: ActionMacro = ActionMacro {
     expand: expand_forage,
 };
 
+/// Whether `i` is the whole of the keyword action forage, which has no instruction of its own.
+pub(crate) fn is_forage(i: &Instruction) -> bool {
+    matches!(forage().as_slice(), [whole] if whole == i)
+}
+
 /// CR 701.61a: "Exile three cards from your graveyard or sacrifice a Food."
 fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
+    Ok(forage())
+}
+
+fn forage() -> Vec<Instruction> {
     let graveyard = filter(
         &[Zone::Graveyard],
         PredicateAST::OwnedBy {
@@ -2182,7 +2191,7 @@ fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             ("food", vec![sacrifice.clone()]),
         ],
     );
-    Ok(vec![Instruction::If {
+    vec![Instruction::If {
         cond: can_exile,
         then: vec![Instruction::If {
             cond: can_sacrifice.clone(),
@@ -2194,7 +2203,7 @@ fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             then: vec![sacrifice],
             otherwise: None,
         }]),
-    }])
+    }]
 }
 
 // CR 701.55

@@ -14,11 +14,11 @@ use serde_json::{Map, Value};
 
 use crate::canonical::MAX_DEPTH;
 use crate::effect::Instruction;
-use crate::expr::ObjectSelectorAST;
 use crate::expr::json::{
     AsMap, FromJson, JResult, Members, Obj, array_of, check_free_str, check_int,
     deserialize_via_from_json, free_str, is_noncharacter, ser_check, u32_of,
 };
+use crate::expr::{ObjectSelectorAST, PredicateAST};
 
 /// Validity of an opaque JSON value (the brief's OPAQUE rule): no `null` anywhere, integers only
 /// and within ±(2^53 − 1), no noncharacter in any string or member name, and nesting within
@@ -486,6 +486,9 @@ pub struct TargetSlotAST {
     /// The game picks these targets at random as the triggered ability is put on the stack. Only
     /// `true`, and only for the single slot of a triggered ability without modes.
     pub random: Option<bool>,
+    /// What else a target has to be as it is chosen. It is not tested again as the spell or
+    /// ability resolves.
+    pub only_as_chosen: Option<PredicateAST>,
 }
 
 /// The variable that names the player who chooses the targets of a slot. The engine writes the
@@ -598,6 +601,12 @@ impl TargetSlotAST {
         {
             return Err("random is true or absent and needs a fixed number of targets".into());
         }
+        if self.only_as_chosen.is_some()
+            && !matches!(&self.selector, ObjectSelectorAST::Filter(f)
+                if f.count.is_none() && f.ordering.is_none())
+        {
+            return Err("onlyAsChosen requires a selector that is a filter".into());
+        }
         if self.x_bound.is_some() && (self.min != 0 || self.max != u32::MAX) {
             return Err("xBound requires the full target range".into());
         }
@@ -704,6 +713,10 @@ impl FromJson for TargetSlotAST {
             single_graveyard: opt_bool(&mut o, "singleGraveyard")?,
             random: opt_bool(&mut o, "random")?,
             per_opponent: opt_bool(&mut o, "perOpponent")?,
+            only_as_chosen: o
+                .opt("onlyAsChosen")?
+                .map(PredicateAST::from_json)
+                .transpose()?,
             group: o.opt("group")?.map(TargetGroup::from_json).transpose()?,
             total: o.opt("total")?.map(TargetTotal::from_json).transpose()?,
             previous: o
@@ -753,6 +766,7 @@ impl Members for TargetSlotAST {
         put_opt(m, "stackTargets", self.stack_targets.as_ref())?;
         put_opt(m, "ifCost", self.if_cost.as_ref())?;
         put_opt(m, "random", self.random.as_ref())?;
+        put_opt(m, "onlyAsChosen", self.only_as_chosen.as_ref())?;
         m.serialize_entry("min", &self.min)?;
         m.serialize_entry("max", &self.max)
     }

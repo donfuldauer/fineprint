@@ -51,6 +51,16 @@ impl World {
         }
     }
 
+    /// CR 500.9. Counts the upkeep and end steps of the turn as they begin.
+    pub(super) fn count_step(&mut self, step: crate::events::Step) {
+        use crate::events::Step;
+        let end = step == Step::End;
+        if (end || step == Step::Upkeep) && self.asks_for(&["turn.firstUpkeep", "turn.firstEnd"]) {
+            let n = self.play.chronicle.steps.entry(end).or_default();
+            *n = n.saturating_add(1);
+        }
+    }
+
     /// CR 120.1. The sources of the damage in the log from `cursor` on.
     pub(super) fn record_dealt_damage(&mut self, cursor: usize) {
         let batches = self.events.log().batches().iter().skip(cursor);
@@ -259,6 +269,21 @@ impl World {
     }
 }
 
+/// The step that the filter `duringStep` calls `name`.
+pub(super) fn step_named(name: &str) -> Option<Step> {
+    Some(match name {
+        "UPKEEP" => Step::Upkeep,
+        "DRAW" => Step::Draw,
+        "BEGINNING_OF_COMBAT" => Step::BeginningOfCombat,
+        "DECLARE_ATTACKERS" => Step::DeclareAttackers,
+        "DECLARE_BLOCKERS" => Step::DeclareBlockers,
+        "COMBAT_DAMAGE" => Step::CombatDamage,
+        "END_OF_COMBAT" => Step::EndOfCombat,
+        "END" => Step::End,
+        _ => return None,
+    })
+}
+
 /// REQ-ING-008. Why a filter of `matcher` could never hold.
 pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
     use EventKind as K;
@@ -273,6 +298,9 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
                     _ => true,
                 }
         }
+        "duringStep" => !matches!(value, FilterValue::Name(name) if step_named(name).is_some()),
+        "duringUntapStep" => !truth(value) || matcher.kind != K::Untapped,
+        "gained" => value != &FilterValue::Bool(true) || matcher.kind != K::ControlChanged,
         "declaringAttack" => !truth(value) || matcher.kind != K::Tapped,
         "damagedBySourceThisTurn" => {
             matches!(value, FilterValue::Name(name) if name != "ATTACHED")

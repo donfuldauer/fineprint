@@ -46,7 +46,12 @@ intrinsic_price = { "this ability costs {" ~ activation_amount ~ "} " ~ intrinsi
       " for each " ~ static_count | " if " ~ condition | ", where x is " ~ (power_aggregate | stat_value)) }
 restriction = { ". " ~ intrinsic_price | ". " ~ activation_players ~ ((" but " | " and ") ~ (activator_turn | timing))? | "."? ~ " activate " ~ (timing | limit | activate_grave | activate_if) ~ (" and " ~ (timing | limit | activate_grave | activate_if))? }
 timing = {
-    "only during your turn, before attackers are declared"
+    "only before attackers are declared"
+    | "only during an opponent's turn, before attackers are declared"
+    | "only during an opponent's turn and only before combat"
+    | "only before blockers are declared"
+    | "only before the end of combat step"
+    | "only during your turn, before attackers are declared"
     | "only during your upkeep" | "only during any upkeep step"
     | "only during your draw step" | "only during an opponent's upkeep"
     | "only during the declare attackers step"

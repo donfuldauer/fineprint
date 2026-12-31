@@ -115,6 +115,7 @@ fn gen_targets(rng: &mut Pcg64Dxsm) -> Option<Vec<TargetSlotAST>> {
                     x_bound: None,
                     single_graveyard: None,
                     per_opponent: None,
+                    only_as_chosen: None,
                     group: None,
                     total: None,
                     previous: None,

@@ -76,6 +76,7 @@ fn tslot(slot: u32, min: u32, max: u32) -> TargetSlotAST {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        only_as_chosen: None,
         group: None,
         total: None,
         previous: None,

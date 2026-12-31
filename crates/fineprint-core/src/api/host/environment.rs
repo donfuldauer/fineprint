@@ -209,6 +209,18 @@ impl InterpEnv for World {
                 self.events.phase() == Some(crate::events::Phase::Combat)
                     && !self.play.first_combat_finished,
             )),
+            // CR 500.9. Whether this is the first upkeep or end step of the turn.
+            "turn.firstUpkeep" | "turn.firstEnd" => {
+                let end = key == "turn.firstEnd";
+                let step = if end { Step::End } else { Step::Upkeep };
+                let seen = self.play.chronicle.steps.get(&end).copied().unwrap_or(1);
+                Some(i64::from(self.events.step() == Some(step) && seen == 1))
+            }
+            "controller.venuesVisitedThisTurn" => {
+                let visited = &self.play.chronicle.venues;
+                Some(visited.get(&player).copied().unwrap_or(0))
+            }
+            "controller.ringTempts" => Some(self.ring_tempt_count(player)),
             "turn.controllerUpkeep"
             | "turn.controllerDraw"
             | "turn.controllerEnd"

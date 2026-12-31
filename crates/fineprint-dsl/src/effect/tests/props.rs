@@ -269,6 +269,7 @@ fn gen_choose_mode(rng: &mut Pcg64Dxsm, depth: u32) -> Instruction {
                         x_bound: None,
                         single_graveyard: None,
                         per_opponent: None,
+                        only_as_chosen: None,
                         group: None,
                         total: None,
                         previous: None,
@@ -542,7 +543,11 @@ for_each_target: None,
             objects: sel(rng),
             profile: maybe(rng, s),
         },
-        40 => I::PhaseOut { objects: sel(rng) },
+        40 => I::PhaseOut {
+            objects: sel(rng),
+            until_source_leaves: false,
+            tap_on_phase_in: false,
+        },
         41 => I::Attach {
             objects: sel(rng),
             to: sel(rng),
@@ -767,7 +772,10 @@ for_each_target: None,
                 },
             }
         }
-        85 => I::BecomeBlocked { objects: sel(rng) },
+        85 => I::BecomeBlocked {
+            objects: sel(rng),
+            by: None,
+        },
         86 => I::PutSticker {
             objects: sel(rng),
             kind: maybe(rng, |rng| StickerKind::ALL[pick(rng, 4)]),
@@ -790,7 +798,10 @@ for_each_target: None,
             first: gen_player(rng),
             second: gen_player(rng),
         },
-        80 => I::RemoveFromCombat { objects: sel(rng) },
+        80 => I::RemoveFromCombat {
+            objects: sel(rng),
+            unblocks: false,
+        },
         79 => I::FollowMove {
             bind: var(rng),
             before: maybe(rng, |r|gen_pred(r,1)),

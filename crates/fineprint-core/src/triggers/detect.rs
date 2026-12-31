@@ -137,6 +137,22 @@ pub trait TriggerEnv {
         field: Option<&EventField>,
     ) -> bool;
 
+    /// [`TriggerEnv::predicate_holds`] for the filter of an event about `subject`, which the
+    /// predicate knows as `$eventSubject`.
+    ///
+    /// Default: without that name.
+    fn predicate_about(
+        &self,
+        view: StateView,
+        reg: &TriggerRegistration,
+        pred: &PredicateAST,
+        field: Option<&EventField>,
+        subject: Option<ObjectId>,
+    ) -> bool {
+        let _ = subject;
+        self.predicate_holds(view, reg, pred, field)
+    }
+
     /// Does the intervening "if" condition (CR 603.4) hold, with the event's `bindings`?
     fn condition_holds(
         &self,
@@ -444,7 +460,9 @@ fn matches(
                 name.starts_with("announced.") && env.predicate_holds(view, reg, p, Some(field))
             })
         }
-        FilterValue::Predicate(p) => env.predicate_holds(view, reg, p, event.fields.get(key)),
+        FilterValue::Predicate(p) => {
+            env.predicate_about(view, reg, p, event.fields.get(key), subject_object(event, view))
+        }
         FilterValue::Bool(_)
         | FilterValue::Int(_)
         | FilterValue::Zone(_)

@@ -21,6 +21,11 @@ fn err(e: impl std::fmt::Debug) -> ChoiceError {
     ChoiceError::Procedure(format!("state change: {e:?}"))
 }
 
+/// The designation of a permanent that is phased out until this object leaves the battlefield.
+const PHASED_UNTIL: &str = "phasedUntil";
+/// The designation of a permanent that will phase in tapped.
+const TAPS_ON_PHASE_IN: &str = "tapsOnPhaseIn";
+
 impl World {
     pub(super) fn live_controller(&self, id: ObjectId) -> Option<PlayerId> {
         let p = self.permanents.get(id)?;
@@ -53,6 +58,7 @@ impl World {
             if let Some(p) = self.permanents.get(id) {
                 if p.status().phased_out {
                     if p.designation("indirectPhasing").is_none()
+                        && p.designation(PHASED_UNTIL).is_none()
                         && !self.stays_phased_out(&rules, id)
                         && self
                             .play
@@ -123,6 +129,65 @@ impl World {
             events
                 .push(TriggerEvent::new(vec![EventKind::PhasedIn]).with_object(Some(id), Some(id)));
         }
+        self.refresh_statics(&changed)?;
+        for id in returning {
+            self.prepare_permanent(id, true)?;
+        }
+        self.observe(&before, &events)
+    }
+
+    /// CR 702.26. What was phased out until `source` leaves the battlefield phases in, with what
+    /// phased out attached to it, and tapped if the effect says so.
+    pub(super) fn phase_in_freed(&mut self, source: ObjectId) -> Result<(), Interrupt> {
+        let until = i64::try_from(source.get()).map(DesignationValue::Int).ok();
+        let direct: Vec<_> = self
+            .permanents
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                self.permanents.get(id).is_some_and(|p| {
+                    p.status().phased_out
+                        && until.is_some()
+                        && p.designation(PHASED_UNTIL) == until.as_ref()
+                })
+            })
+            .collect();
+        if direct.is_empty() {
+            return Ok(());
+        }
+        let mut returning: BTreeSet<_> = direct.iter().copied().collect();
+        let mut queue = direct;
+        while let Some(id) = queue.pop() {
+            for a in self.attachments_of(id) {
+                let along = self
+                    .permanents
+                    .get(a)
+                    .is_some_and(|p| p.designation("indirectPhasing").is_some());
+                if along && returning.insert(a) {
+                    queue.push(a);
+                }
+            }
+        }
+        let before = self.clone();
+        let mut events = Vec::new();
+        for &id in &returning {
+            let taps = self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.designation(TAPS_ON_PHASE_IN).is_some());
+            self.permanents.set_phased_out(id, false).map_err(err)?;
+            for label in ["indirectPhasing", PHASED_UNTIL, TAPS_ON_PHASE_IN] {
+                self.permanents.clear_designation(id, label).map_err(err)?;
+            }
+            if taps {
+                // It phases in tapped, so it doesn't become tapped.
+                self.permanents.set_tapped(id, true).map_err(err)?;
+            }
+            self.play.phased_under.remove(&id);
+            events
+                .push(TriggerEvent::new(vec![EventKind::PhasedIn]).with_object(Some(id), Some(id)));
+        }
+        let changed: Vec<_> = returning.iter().copied().collect();
         self.refresh_statics(&changed)?;
         for id in returning {
             self.prepare_permanent(id, true)?;
@@ -424,6 +489,30 @@ impl StateHost for World {
         self.live_rules()
             .is_ok_and(|rules| self.banned_for(&rules, "PHASE_OUT", id))
     }
+    fn hold_phased_out(
+        &mut self,
+        id: ObjectId,
+        source: ObjectId,
+        taps: bool,
+    ) -> Result<(), ChoiceError> {
+        if self
+            .permanents
+            .get(id)
+            .is_none_or(|p| !p.status().phased_out)
+        {
+            return Ok(());
+        }
+        let source = i64::try_from(source.get()).map_err(|e| err(e.to_string()))?;
+        self.permanents
+            .set_designation(id, PHASED_UNTIL, DesignationValue::Int(source))
+            .map_err(err)?;
+        if taps {
+            self.permanents
+                .set_designation(id, TAPS_ON_PHASE_IN, DesignationValue::Flag)
+                .map_err(err)?;
+        }
+        Ok(())
+    }
     fn phase_out(&mut self, id: ObjectId, indirect: bool) -> Result<(), ChoiceError> {
         let before = self.clone();
         self.apply_phase_out(id, indirect, before.live_controller(id))?;
@@ -444,6 +533,11 @@ impl StateHost for World {
         let before: Vec<_> = changes.iter().map(|&(id, _)| held(self, id)).collect();
         self.change_controllers(changes, duration, source)?;
         // An effect that gives a player what they already control is no control change.
+        let former = changes
+            .iter()
+            .zip(&before)
+            .filter_map(|(&(id, _), old)| Some((id, (*old)?)))
+            .collect();
         let events = changes
             .iter()
             .zip(before)
@@ -455,7 +549,7 @@ impl StateHost for World {
                     .with_player(p)
             })
             .collect::<Vec<_>>();
-        self.detect_events(&events).map_err(unasked)
+        self.detect_control(&events, former).map_err(unasked)
     }
     fn goaded_by(&self, id: ObjectId) -> BTreeSet<PlayerId> {
         self.live_goaders(id)

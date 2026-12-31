@@ -983,7 +983,17 @@ fn phase_out_direct_and_nested_indirect() {
         target: AttachTarget::Permanent(aura),
     });
     let ctx = cx(1, &[aura, already, other_c, c], &[]);
-    let out = run(&h, &ctx, &Instruction::PhaseOut { objects: objs() }, &[]).done();
+    let out = run(
+        &h,
+        &ctx,
+        &Instruction::PhaseOut {
+            objects: objs(),
+            until_source_leaves: false,
+            tap_on_phase_in: false,
+        },
+        &[],
+    )
+    .done();
     assert_eq!(
         out.phase_calls,
         vec![(aura, true), (nested, true), (c, false), (other_c, false)]

@@ -373,7 +373,7 @@ fn req_dsl_005_kind_selects_variant() {
 /// REQ-DSL-006: EventKind is closed with exactly the 70 names, in order.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
-    const NAMES: [&str; 74] = [
+    const NAMES: [&str; 78] = [
         "ZONE_CHANGE",
         "ENTERS",
         "DIES",
@@ -448,8 +448,12 @@ fn req_dsl_006_event_kind_closed_set() {
         "CONNIVED",
         "VOTED",
         "CLASHED",
+        "EVIDENCE_COLLECTED",
+        "FORAGED",
+        "TRAINED",
+        "FOUGHT",
     ];
-    assert_eq!(EventKind::ALL.len(), 74);
+    assert_eq!(EventKind::ALL.len(), 78);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);
@@ -568,7 +572,7 @@ fn req_dsl_006_007_009_small_closed_sets() {
     check_wire_enum(EventBatch::ALL, EventBatch::as_str, EventBatch::from_wire);
     assert_eq!(BatchBy::ALL.len(), 2);
     check_wire_enum(BatchBy::ALL, BatchBy::as_str, BatchBy::from_wire);
-    assert_eq!(ActivationTiming::ALL.len(), 13);
+    assert_eq!(ActivationTiming::ALL.len(), 18);
     assert_eq!(
         ActivationTiming::ALL
             .iter()
@@ -587,7 +591,12 @@ fn req_dsl_006_007_009_small_closed_sets() {
             "DECLARE_ATTACKERS",
             "DECLARE_BLOCKERS",
             "END_OF_COMBAT",
-            "YOUR_DRAW"
+            "YOUR_DRAW",
+            "BEFORE_ATTACKERS",
+            "OPPONENT_BEFORE_ATTACKERS",
+            "OPPONENT_BEFORE_COMBAT",
+            "BEFORE_BLOCKERS",
+            "BEFORE_END_OF_COMBAT"
         ]
     );
     check_wire_enum(
@@ -1866,6 +1875,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        only_as_chosen: None,
         group: None,
         total: None,
         previous: None,

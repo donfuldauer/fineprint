@@ -1267,6 +1267,7 @@ fn expand_awaken(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             x_bound: None,
             single_graveyard: None,
             per_opponent: None,
+            only_as_chosen: None,
             group: None,
             total: None,
             previous: None,

@@ -177,8 +177,16 @@ fn req_obj_002_live_transform_convert_and_phasing() {
         )
         .unwrap();
         assert_ne!(w.face(id).unwrap().name, "Synthetic reverse");
-        w.instruction(c, &ctx, &Instruction::PhaseOut { objects })
-            .unwrap();
+        w.instruction(
+            c,
+            &ctx,
+            &Instruction::PhaseOut {
+                objects,
+                until_source_leaves: false,
+                tap_on_phase_in: false,
+            },
+        )
+        .unwrap();
         assert!(w.permanents.get(id).unwrap().status().phased_out);
         w.apply_phasing(P2).unwrap();
         assert!(w.permanents.get(id).unwrap().status().phased_out);

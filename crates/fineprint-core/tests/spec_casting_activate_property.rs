@@ -254,6 +254,16 @@ fn oracle(req: &CastRequest, f: &ActivationFacts) -> Option<ActivationRefusal> {
             own && matches!(ctx.phase, Some(Phase::Beginning | Phase::PrecombatMain))
         }
         ActivationTiming::DeclareAttackers => ctx.phase == Some(Phase::Combat),
+        ActivationTiming::BeforeAttackers => {
+            matches!(ctx.phase, Some(Phase::Beginning | Phase::PrecombatMain))
+        }
+        ActivationTiming::OpponentBeforeAttackers | ActivationTiming::OpponentBeforeCombat => {
+            !own && matches!(ctx.phase, Some(Phase::Beginning | Phase::PrecombatMain))
+        }
+        ActivationTiming::BeforeBlockers | ActivationTiming::BeforeEndOfCombat => matches!(
+            ctx.phase,
+            Some(Phase::Beginning | Phase::PrecombatMain | Phase::Combat)
+        ),
         ActivationTiming::DeclareBlockers
         | ActivationTiming::EndOfCombat
         | ActivationTiming::YourDraw => false,

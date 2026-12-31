@@ -47,7 +47,11 @@ fn face_up_i(profile: Option<&str>) -> Instruction {
 }
 
 fn phase_out() -> Instruction {
-    Instruction::PhaseOut { objects: x() }
+    Instruction::PhaseOut {
+        objects: x(),
+        until_source_leaves: false,
+        tap_on_phase_in: false,
+    }
 }
 
 fn tap(o: ObjectId) -> GameEvent {

@@ -605,6 +605,7 @@ fn move_objects<H: EffectHost>(
     }
     let to = destination("MOVE", m.to_zone).map_err(|why| unsupported(&why))?;
     let mut ids = objects_of(host, ctx, objects)?;
+    let mut evidence = false;
     if let Some(s) = spec {
         if to == ZoneKind::Library
             && m.position == Some(DslPosition::Top)
@@ -623,6 +624,7 @@ fn move_objects<H: EffectHost>(
         {
             let required = *required;
             ids = choose_evidence(host, choices, ctx, Some(s), ids, required)?;
+            evidence = !ids.is_empty();
         } else {
             let (min, max) = spec_bounds(host, ctx, s, ids.len())?;
             ids = choose_objects(
@@ -679,6 +681,12 @@ fn move_objects<H: EffectHost>(
     let seen = seen_picks(host, ctx, spec, &ids)?;
     transfer(host, choices, ids, request, reveal)?;
     keep_seen_picks(host, &seen)?;
+    if evidence {
+        host.note_deeds(
+            fineprint_dsl::ability::EventKind::EvidenceCollected,
+            &[(ctx.controller, None)],
+        )?;
+    }
     // Everybody sees whether a single card goes on top or on the bottom.
     if let [(card, players)] = &seen[..]
         && to == ZoneKind::Library

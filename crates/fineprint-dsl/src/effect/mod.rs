@@ -697,11 +697,15 @@ pub enum Instruction {
     RemoveFromCombat {
         /// The selected permanents.
         objects: ObjectSelectorAST,
+        /// Attackers that only one of them blocked this combat become unblocked (`true` only).
+        unblocks: bool,
     },
     /// CR 509.3c. Make unblocked attackers blocked without declaring a blocker.
     BecomeBlocked {
         /// The selected attackers.
         objects: ObjectSelectorAST,
+        /// The creatures that block them from now on.
+        by: Option<ObjectSelectorAST>,
     },
     /// CR 123.3. The controller places one available sticker on an owned object.
     PutSticker {
@@ -911,6 +915,10 @@ pub enum Instruction {
     PhaseOut {
         /// What phases out.
         objects: ObjectSelectorAST,
+        /// `"until":"SOURCE_LEAVES"`: they phase in only when the source leaves the battlefield.
+        until_source_leaves: bool,
+        /// `"tapOnPhaseIn":true`, only with `until`: they phase in tapped.
+        tap_on_phase_in: bool,
     },
     /// `ATTACH{objects, to}`.
     Attach {

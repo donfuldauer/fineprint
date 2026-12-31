@@ -48,6 +48,10 @@ impl TimingContext {
         let opponent = self.active_player.is_some() && !own;
         let upkeep = self.phase == Some(Phase::Beginning) && self.step == Some(Step::Upkeep);
         let combat = |step| self.in_combat() && self.step == Some(step);
+        // CR 506.8c–e. The host closes these windows after the first combat phase.
+        let before_combat = matches!(self.phase, Some(Phase::Beginning | Phase::PrecombatMain));
+        let before_attackers = before_combat || combat(Step::BeginningOfCombat);
+        let before_blockers = before_attackers || combat(Step::DeclareAttackers);
         let allowed = match timing {
             T::Instant => return None,
             T::Sorcery => return (!self.sorcery_timing()).then_some(R::SorceryTiming),
@@ -67,6 +71,16 @@ impl TimingContext {
             T::DeclareAttackers => combat(Step::DeclareAttackers),
             T::DeclareBlockers => combat(Step::DeclareBlockers),
             T::EndOfCombat => combat(Step::EndOfCombat),
+            T::BeforeAttackers => before_attackers,
+            T::OpponentBeforeAttackers => opponent && before_attackers,
+            T::OpponentBeforeCombat => opponent && before_combat,
+            T::BeforeBlockers => before_blockers,
+            T::BeforeEndOfCombat => {
+                before_blockers
+                    || combat(Step::DeclareBlockers)
+                    || combat(Step::FirstStrikeDamage)
+                    || combat(Step::CombatDamage)
+            }
         };
         (!allowed).then_some(R::ActivationWindow(timing))
     }
