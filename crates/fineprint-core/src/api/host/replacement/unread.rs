@@ -220,8 +220,28 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
     let event = a.matcher.event;
     let ops = a.replace_with.as_slice();
     let what = match event {
-        // World::explore_instead (CR 614.6, 701.44a).
-        EventKind::Explore => match ops {
+        // World::scry_instead, whole_mill and coins_added (CR 614.1a, 614.6).
+        EventKind::Scry | EventKind::Milled | EventKind::FlippedCoin | EventKind::Proliferated => {
+            let instead = matches!(ops, [ReplacementOp::Instead { .. }]);
+            let runs = match (event, only_change(a)) {
+                (EventKind::Scry, Some(("add", Field::Int(1..=64)))) => true,
+                (EventKind::Milled, Some(("add", Field::Int(1..=64))))
+                | (EventKind::FlippedCoin, Some(("extraCoins", Field::Int(1..=16)))) => {
+                    a.optional != Some(true)
+                }
+                (EventKind::Scry | EventKind::Proliferated, None) => instead,
+                _ => false,
+            };
+            if !of_players(a) {
+                Some("this subject")
+            } else if !filters.is_empty() {
+                Some("a filter")
+            } else {
+                (!runs).then_some("this change")
+            }
+        }
+        // World::action_instead (CR 614.6, 701.44a, 701.50a).
+        EventKind::Explore | EventKind::Connived => match ops {
             [ReplacementOp::Instead { .. }] => {
                 if matches!(a.matcher.affected, EventSubject::Object(_)) {
                     (!filters.is_empty()).then_some("a filter")

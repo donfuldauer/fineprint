@@ -1450,6 +1450,11 @@ impl World {
                 | EventKind::Destroyed
                 | EventKind::PlayerLost
                 | EventKind::Explore
+                | EventKind::Connived
+                | EventKind::Proliferated
+                | EventKind::Scry
+                | EventKind::Milled
+                | EventKind::FlippedCoin
         ) && !self.game.effects().is_empty())
         .then(|| self.evaluated_permanents(&sources));
         let dying = if event == EventKind::ZoneChange {
@@ -2078,45 +2083,114 @@ impl World {
 
     // CR 121.6. A replacement completes before the next draw, without
     // generating an artificial draw for the card put into the player's hand.
-    /// CR 614.6, 616.1. What the rules that replace an explore of `explorer` do instead. The
-    /// controller of the explorer chooses among several; `$replacedObject` names the explorer.
-    pub(super) fn explore_instead(
+    /// CR 614.6, 616.1. What the rules that replace an explore or a connive of `actor`, or a
+    /// proliferation of `player`, do instead. `player` controls the actor and chooses among several
+    /// rules; `$replacedObject` names the actor.
+    pub(super) fn action_instead(
         &mut self,
         c: &mut ChoiceContext<'_>,
-        explorer: ObjectId,
-        controller: PlayerId,
+        kind: EventKind,
+        actor: Option<ObjectId>,
+        player: PlayerId,
     ) -> Result<bool, Interrupt> {
-        let rules = self.rules_for(EventKind::Explore);
+        let done = self.replace_action(c, kind, (actor, player), None)?;
+        Ok(done.is_none())
+    }
+
+    /// CR 614.6, 616.1, 701.22a. What a scry of `n` cards by `player` becomes: the number of cards
+    /// to look at, or `None` once something else was done instead.
+    pub(super) fn scry_instead(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        n: i64,
+    ) -> Result<Option<i64>, Interrupt> {
+        self.replace_action(c, EventKind::Scry, (None, player), Some(n))
+    }
+
+    fn replace_action(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        kind: EventKind,
+        (actor, player): (Option<ObjectId>, PlayerId),
+        amount: Option<i64>,
+    ) -> Result<Option<i64>, Interrupt> {
+        use crate::events::CounterTarget;
+        let mut n = amount.unwrap_or(0);
+        let rules = self.rules_for(kind);
         let mut pool: Vec<_> = rules
             .iter()
-            .filter(|r| r.matches(self, explorer) && self.rule_condition_holds(r))
+            .filter(|r| {
+                actor.map_or_else(|| r.matches_player(self, player), |id| r.matches(self, id))
+                    && self.rule_condition_holds(r)
+            })
             .collect();
-        // The first thing that an explore does to the permanent stands for the event.
+        // The first thing that the action does to the permanent stands for the event.
         let event = GameEvent::AddCounters {
-            target: crate::events::CounterTarget::Object(explorer),
+            target: actor.map_or(CounterTarget::Player(player), CounterTarget::Object),
             kind: "+1/+1".into(),
             amount: 1,
         };
-        while let Some((rule, accepted)) = select(self, c, controller, &event, pool.clone())? {
+        while let Some((rule, accepted)) = select(self, c, player, &event, pool.clone())? {
+            pool.retain(|r| !std::ptr::eq(*r, rule));
             if !accepted {
-                pool.retain(|r| !std::ptr::eq(*r, rule));
+                continue;
+            }
+            if let (Some(_), Some(Field::Int(more))) = (amount, rule.field("add")) {
+                n = n.saturating_add(*more);
                 continue;
             }
             let [ReplacementOp::Instead { instructions }] = rule.ability.replace_with.as_slice()
             else {
-                pool.retain(|r| !std::ptr::eq(*r, rule));
                 continue;
             };
             let mut ctx = self.linked_context(rule.controller, rule.source);
-            ctx.bindings.insert(
-                "$replacedObject".into(),
-                vec![crate::interp::Referent::Object(explorer)],
-            );
+            if let Some(actor) = actor {
+                ctx.bindings.insert(
+                    "$replacedObject".into(),
+                    vec![crate::interp::Referent::Object(actor)],
+                );
+            }
+            if amount.is_some() {
+                ctx.chosen.insert(
+                    crate::triggers::EVENT_AMOUNT.into(),
+                    crate::interp::ChosenValue::Number(n),
+                );
+            }
+            ctx.that_player = Some(player);
             let id = &rule.ability.base.ability_id;
             self.perform_replacement(c, ctx, id, instructions)?;
-            return Ok(true);
+            return Ok(None);
         }
-        Ok(false)
+        Ok(Some(n))
+    }
+
+    /// CR 614.1a, 701.17a. How many cards `player` mills when an instruction says `count`. Each
+    /// addition applies once to the instruction.
+    pub(super) fn whole_mill(&self, player: PlayerId, count: usize) -> usize {
+        if count == 0 {
+            return 0;
+        }
+        self.rules_for(EventKind::Milled)
+            .iter()
+            .filter(|rule| rule.matches_player(self, player) && self.rule_condition_holds(rule))
+            .filter_map(|rule| match rule.field("add") {
+                Some(Field::Int(n)) => usize::try_from(*n).ok(),
+                _ => None,
+            })
+            .fold(count, usize::saturating_add)
+    }
+
+    /// CR 614.1a. "Flip two coins and ignore one", from every source.
+    pub(super) fn coins_added(&self, player: PlayerId) -> usize {
+        self.rules_for(EventKind::FlippedCoin)
+            .iter()
+            .filter(|rule| rule.matches_player(self, player) && self.rule_condition_holds(rule))
+            .filter_map(|rule| match rule.field("extraCoins") {
+                Some(Field::Int(n)) => usize::try_from(*n).ok(),
+                _ => None,
+            })
+            .fold(0, usize::saturating_add)
     }
 
     fn replace_draw(

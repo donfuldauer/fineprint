@@ -743,6 +743,10 @@ impl FlowHost for World {
         self.dice_added(player)
     }
 
+    fn extra_coins(&self, player: PlayerId) -> usize {
+        self.coins_added(player)
+    }
+
     fn departures(
         &self,
         mark: u64,

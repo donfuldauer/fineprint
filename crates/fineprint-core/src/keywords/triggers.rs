@@ -749,6 +749,19 @@ const EVOLVE: KeywordMacro = KeywordMacro {
 
 /// CR 702.100a, 603.4, 603.6a.
 fn expand_evolve(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
+    let (trigger, effect, condition) = evolving();
+    let mut t = triggered(a, 0, trigger, effect);
+    t.intervening_if = Some(condition);
+    Ok(one_trigger(t))
+}
+
+/// Whether `t` is the ability that evolve stands for.
+pub(crate) fn is_evolve(t: &TriggeredAbilityAST) -> bool {
+    let (trigger, effect, condition) = evolving();
+    t.trigger == trigger && t.effect == effect && t.intervening_if.as_ref() == Some(&condition)
+}
+
+fn evolving() -> (Trigger, Vec<Instruction>, PredicateAST) {
     let creature_yours = filter(PredicateAST::And(vec![PredicateAST::IsCreature, yours()]));
     let trigger = event(
         EventKind::Enters,
@@ -762,17 +775,12 @@ fn expand_evolve(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             attr(ReferenceAST::SelfRef, a),
         )
     };
-    let mut t = triggered(
-        a,
-        0,
-        trigger,
-        vec![put_counters(self_ref(), PLUS_ONE, literal(1))],
-    );
-    t.intervening_if = Some(PredicateAST::Or(vec![
+    let condition = PredicateAST::Or(vec![
         greater(ObjectAttr::Power),
         greater(ObjectAttr::Toughness),
-    ]));
-    Ok(one_trigger(t))
+    ]);
+    let effect = vec![put_counters(self_ref(), PLUS_ONE, literal(1))];
+    (trigger, effect, condition)
 }
 
 // CR 702.43

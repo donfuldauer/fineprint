@@ -1719,7 +1719,12 @@ pub fn eval_value(
                     | "opponent.maxArtifacts"
                     | "controller.attackedWithLeader"
                     | "turn.blockersDeclared"
-            ) || key.starts_with("controller.attackedWith.") =>
+                    | "controller.spellsCastThisGame"
+                    | "controller.cyclesThisTurn"
+                    | "controller.exploresThisTurn"
+                    | "controller.loyaltyActivationsThisTurn"
+            ) || key.starts_with("controller.attackedWith.")
+                || key.starts_with("controller.completedDungeon.") =>
         {
             env.condition_fact(ctx.controller, key)
                 .ok_or_else(|| InterpError::UnboundVariable(key.clone()))

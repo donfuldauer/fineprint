@@ -303,6 +303,10 @@ pub trait EffectHost: InterpEnv {
     fn cards_to_draw(&mut self, _player: PlayerId, count: usize) -> usize {
         count
     }
+    /// The same for the cards of a mill instruction (CR 614.1a, 701.17a).
+    fn cards_to_mill(&mut self, _player: PlayerId, count: usize) -> usize {
+        count
+    }
     /// Whether a replacement effect could apply to a draw of `player` (CR 121.6) while an
     /// instruction draws many cards, whatever its condition is now.
     fn draw_could_be_replaced(&mut self, player: PlayerId) -> bool {

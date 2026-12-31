@@ -331,18 +331,137 @@ impl Serialize for XBound {
     }
 }
 
+/// Relationship to the immediately preceding, required singleton slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PreviousTarget {
+    /// `DIFFERENT`: every choice differs from the earlier target.
+    Different,
+    /// `OWNED_BY`: the earlier target is the owner of each chosen object.
+    OwnedBy,
+    /// `CONTROLLED_BY`: the earlier target controls each chosen object.
+    ControlledBy,
+    /// `SAME_CONTROLLER`: the earlier target, a player or a permanent, or its controller controls
+    /// each chosen object.
+    SameController,
+    /// An object with one test, and `"different": true` if the same object can't be chosen again.
+    Related {
+        /// How each chosen object compares with the earlier target.
+        test: PreviousTest,
+        /// Whether each choice also differs from the earlier target.
+        different: bool,
+    },
+}
+
+/// How a chosen object compares with the object that is the earlier target (CR 601.2c).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PreviousTest {
+    /// `{"power":"LE"}`, also `toughness` and `manaValue`: the number of the chosen object stands
+    /// in this relation to that of the earlier target.
+    Number(TargetMetric, crate::expr::Cmp),
+    /// `{"shares":"CARD_TYPE"}`: both have such a quality in common.
+    Shares(PreviousShare),
+    /// `{"attachedTo":true}`: the chosen object is attached to the earlier target.
+    AttachedTo,
+    /// `{"sameController":true}`, only with `different`: alone it is `SAME_CONTROLLER`.
+    SameController,
+}
+
 crate::expr::json::wire_enum! {
-    /// Relationship to the immediately preceding, required singleton slot.
-    PreviousTarget {
-        /// Every choice differs from the earlier target.
-        Different => "DIFFERENT",
-        /// The earlier target is the owner of each chosen object.
-        OwnedBy => "OWNED_BY",
-        /// The earlier target controls each chosen object.
-        ControlledBy => "CONTROLLED_BY",
-        /// The earlier target, a player or a permanent, or its controller controls each chosen
-        /// object.
-        SameController => "SAME_CONTROLLER",
+    /// A quality that two targets have in common.
+    PreviousShare {
+        /// A card type.
+        CardType => "CARD_TYPE",
+        /// A creature type.
+        CreatureType => "CREATURE_TYPE",
+        /// A color.
+        Color => "COLOR",
+        /// A name (CR 201.2a).
+        Name => "NAME",
+    }
+}
+
+impl PreviousTarget {
+    /// The relations that are a single word, with it.
+    const WORDS: [(PreviousTarget, &'static str); 4] = [
+        (PreviousTarget::Different, "DIFFERENT"),
+        (PreviousTarget::OwnedBy, "OWNED_BY"),
+        (PreviousTarget::ControlledBy, "CONTROLLED_BY"),
+        (PreviousTarget::SameController, "SAME_CONTROLLER"),
+    ];
+}
+
+impl FromJson for PreviousTarget {
+    fn from_json(v: &Value) -> JResult<Self> {
+        if let Value::String(word) = v {
+            return Self::WORDS
+                .into_iter()
+                .find_map(|(link, text)| (text == word).then_some(link))
+                .ok_or_else(|| format!("unknown PreviousTarget {word:?}"));
+        }
+        let mut o = Obj::new(v, "previous")?;
+        let mut tests = Vec::new();
+        for (key, metric) in [
+            ("power", TargetMetric::Power),
+            ("toughness", TargetMetric::Toughness),
+            ("manaValue", TargetMetric::ManaValue),
+        ] {
+            if let Some(cmp) = o.opt(key)? {
+                tests.push(PreviousTest::Number(
+                    metric,
+                    crate::expr::Cmp::from_json(cmp)?,
+                ));
+            }
+        }
+        if let Some(what) = o.opt("shares")? {
+            tests.push(PreviousTest::Shares(PreviousShare::from_json(what)?));
+        }
+        let attached = opt_bool(&mut o, "attachedTo")?;
+        let controller = opt_bool(&mut o, "sameController")?;
+        let different = opt_bool(&mut o, "different")?;
+        o.finish()?;
+        if [attached, controller, different].contains(&Some(false)) {
+            return Err("a member of `previous` is true or absent".into());
+        }
+        tests.extend(attached.map(|_| PreviousTest::AttachedTo));
+        tests.extend(controller.map(|_| PreviousTest::SameController));
+        let [test] = tests[..] else {
+            return Err("`previous` needs exactly one test".into());
+        };
+        let different = different.is_some();
+        if test == PreviousTest::SameController && !different {
+            return Err("`sameController` alone is SAME_CONTROLLER".into());
+        }
+        if test == PreviousTest::AttachedTo && different {
+            return Err("what is attached always differs".into());
+        }
+        Ok(Self::Related { test, different })
+    }
+}
+
+impl Serialize for PreviousTarget {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let Self::Related { test, different } = self else {
+            let word = Self::WORDS.iter().find(|(link, _)| link == self);
+            return s.serialize_str(word.map_or("", |(_, text)| text));
+        };
+        let mut m = s.serialize_map(None)?;
+        match test {
+            PreviousTest::Number(metric, cmp) => {
+                let key = match metric {
+                    TargetMetric::Power => "power",
+                    TargetMetric::Toughness => "toughness",
+                    TargetMetric::ManaValue => "manaValue",
+                };
+                m.serialize_entry(key, cmp)?;
+            }
+            PreviousTest::Shares(what) => m.serialize_entry("shares", what)?,
+            PreviousTest::AttachedTo => m.serialize_entry("attachedTo", &true)?,
+            PreviousTest::SameController => m.serialize_entry("sameController", &true)?,
+        }
+        if *different {
+            m.serialize_entry("different", &true)?;
+        }
+        m.end()
     }
 }
 

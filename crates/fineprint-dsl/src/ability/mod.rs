@@ -49,8 +49,9 @@ mod statics;
 mod tests;
 
 pub use self::common::{
-    ModeAST, ModeBounds, ModePeriod, ModeSetAST, PreviousTarget, StackTargetKind, StackTargets,
-    TargetCostCondition, TargetGroup, TargetMetric, TargetSlotAST, TargetTotal, XBound,
+    ModeAST, ModeBounds, ModePeriod, ModeSetAST, PreviousShare, PreviousTarget, PreviousTest,
+    StackTargetKind, StackTargets, TargetCostCondition, TargetGroup, TargetMetric, TargetSlotAST,
+    TargetTotal, XBound,
 };
 pub use self::cost::{
     ActivationLimit, ActivationPermission, ActivationPrice, ActivationTiming, CostAST,

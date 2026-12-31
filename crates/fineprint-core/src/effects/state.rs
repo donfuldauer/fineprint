@@ -192,15 +192,16 @@ pub trait StateHost: TokenHost {
     ) -> Result<(), Interrupt> {
         Ok(())
     }
-    /// CR 614.6. Does what an effect puts in the place of an explore of `explorer`, and says
-    /// whether there was one. The default is none.
+    /// CR 614.6. Does what an effect puts in the place of an explore or a connive (`kind`) of
+    /// `actor`, and says whether there was one. The default is none.
     ///
     /// # Errors
     /// A host failure, or an open choice.
-    fn replace_explore(
+    fn replace_action(
         &mut self,
         _choices: &mut ChoiceContext<'_>,
-        _explorer: ObjectId,
+        _kind: fineprint_dsl::ability::EventKind,
+        _actor: ObjectId,
         _controller: PlayerId,
     ) -> Result<bool, Interrupt> {
         Ok(false)
@@ -1219,7 +1220,8 @@ fn explore_one<H: StateHost>(
     explorer: ObjectId,
     controller: PlayerId,
 ) -> Result<(), Interrupt> {
-    if host.replace_explore(choices, explorer, controller)? {
+    let kind = fineprint_dsl::ability::EventKind::Explore;
+    if host.replace_action(choices, kind, explorer, controller)? {
         return Ok(());
     }
     let top = host
@@ -1290,6 +1292,10 @@ fn connive_one<H: StateHost>(
     (conniver, n): (ObjectId, i64),
     controller: PlayerId,
 ) -> Result<(), Interrupt> {
+    let kind = fineprint_dsl::ability::EventKind::Connived;
+    if host.replace_action(choices, kind, conniver, controller)? {
+        return Ok(());
+    }
     if n > MAX_REPEATED_EVENTS {
         let kind = crate::choice::WorkLimitKind::DrawCount;
         return Err(super::above_limit(kind, "CONNIVE", n));
