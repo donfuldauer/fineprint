@@ -2862,8 +2862,22 @@ impl World {
                     {
                         return false;
                     }
-                } else if entry.modification.params.contains_key(ORDINAL) {
-                    return false;
+                } else if let Some(ordinal) = entry.modification.params.get(ORDINAL) {
+                    // CR 602.2. Earlier activations by the same player of abilities of what the
+                    // rule describes, as those objects are or were last.
+                    if !matches!(req.kind, CastKind::Ability { .. }) {
+                        return false;
+                    }
+                    let described = |id: ObjectId| {
+                        let view = self.object(id).or_else(|| self.lki(id));
+                        view.is_some_and(|o| self.covers(entry, &o))
+                    };
+                    let earlier = (self.play.chronicle.activations.iter())
+                        .filter(|((p, id, _), _)| *p == req.caster && described(*id))
+                        .fold(0_i64, |sum, (_, n)| sum.saturating_add(*n));
+                    if ordinal.as_i64() != Some(earlier.saturating_add(1)) {
+                        return false;
+                    }
                 }
                 // CR 118.9. An alternative cost is offered with the announcement instead.
                 if alternative_price(&entry.modification) {
@@ -3871,9 +3885,14 @@ impl World {
         if self
             .activation(id, name)
             .is_some_and(|a| a.is_loyalty == Some(true))
-            && !self.play.loyalty.insert(id)
         {
-            self.play.loyalty_again.insert(id);
+            if self.uses_turn_fact(super::loyalty_window::MORE) {
+                let n = self.play.chronicle.loyalty_uses.entry(id).or_default();
+                *n = n.saturating_add(1);
+            }
+            if !self.play.loyalty.insert(id) {
+                self.play.loyalty_again.insert(id);
+            }
         }
     }
     pub(super) fn cost_nodes(
@@ -4149,6 +4168,7 @@ impl ActivateState for World {
     fn record_activation(&mut self, req: &CastRequest, _: ObjectId) {
         if let CastKind::Ability { ability_id } = &req.kind {
             self.count_kind(req.caster, req.object, ability_id);
+            self.record_ability_use(req.caster, req.object);
             self.mark_used(req.object, ability_id);
         }
     }
@@ -7945,6 +7965,7 @@ impl World {
         }
         library_touching |= reveal.is_some();
         self.mark_used(id, name);
+        self.record_ability_use(p, id);
         let follow_ups = executed
             .iter()
             .filter(|step| Self::is_mode_follow_up(step))

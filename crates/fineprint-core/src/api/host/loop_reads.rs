@@ -568,6 +568,7 @@ impl Reads<'_> {
             | ExpiryHook::BeginningOfStep { .. }
             | ExpiryHook::BeginningOfNextTurnOf { .. }
             | ExpiryHook::CleanupOfNextTurnOf { .. }
+            | ExpiryHook::CombatOfNextTurnOf { .. }
             | ExpiryHook::SourceLeavesBattlefield(_)
             | ExpiryHook::PlayerStopsControlling { .. }
             | ExpiryHook::Never => false,
@@ -693,6 +694,7 @@ impl Reads<'_> {
             | PredicateAST::CastFromZone { .. }
             | PredicateAST::CouldBeTargetOf { .. }
             | PredicateAST::Targets { .. }
+            | PredicateAST::ControllerMatches { .. }
             | PredicateAST::WasCast => true,
             PredicateAST::HasCounter { kind, compare } => {
                 self.kind(kind) || compare.as_ref().is_some_and(|(_, v)| self.value(v))
@@ -747,6 +749,7 @@ impl Reads<'_> {
                         // What decides them is an effect or a counter that is looked at itself.
                         ObjectAttr::ManaValue
                         | ObjectAttr::BlockerCount
+                        | ObjectAttr::AttacksThisTurn
                         | ObjectAttr::ColorCount
                         | ObjectAttr::Loyalty
                         | ObjectAttr::Defense => false,

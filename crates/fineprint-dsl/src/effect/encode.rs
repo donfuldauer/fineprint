@@ -477,7 +477,10 @@ impl Instruction {
                                     | D::UntilEndOfCombat
                                     | D::UntilYourNextTurn
                                     | D::UntilEndOfYourNextTurn
-                                    | D::UntilEndOfNextTurnOf { .. }
+                                    | D::UntilEndOfNextTurnOf {
+                                        ends_with_combat: false,
+                                        ..
+                                    }
                             )
                         ))
                 {
@@ -1675,10 +1678,12 @@ impl Instruction {
             }
             I::Populate | I::ChaosEnsues | I::Venture | I::RingTempts => Ok(()),
             I::Amass {
+                player,
                 n,
                 subtype,
                 remember_as,
             } => {
+                put_opt(m, "player", player.as_ref())?;
                 m.serialize_entry("n", n)?;
                 put_opt(m, "subtype", subtype.as_ref())?;
                 put_opt(m, "rememberAs", remember_as.as_ref())

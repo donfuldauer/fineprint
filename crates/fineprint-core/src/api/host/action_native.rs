@@ -452,7 +452,20 @@ impl World {
             }
             "native.combat.reselect_attack" if call.params.len() == 1 => {
                 for id in objects(self, "objects")? {
-                    self.reselect_attack(choices, controller, id)?;
+                    self.reselect_attack(choices, controller, id, None)?;
+                }
+            }
+            // CR 508.7a. The effect names the player whom they attack from now on.
+            "native.combat.reselect_attack"
+                if call.params.len() == 2 && call.params.contains_key("to") =>
+            {
+                let to =
+                    serde_json::from_value(call.params["to"].clone()).map_err(|_| invalid())?;
+                let to = crate::effects::players_of(self, &ctx, &to)?;
+                if let [to] = to.as_slice() {
+                    for id in objects(self, "objects")? {
+                        self.reselect_attack(choices, controller, id, Some(*to))?;
+                    }
                 }
             }
             // CR 701.3. Name the old host so simultaneous reattachment cannot be undone.

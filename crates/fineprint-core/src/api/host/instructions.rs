@@ -641,6 +641,19 @@ impl World {
                 let who = serde_json::from_value(ast.params["player"].clone()).map_err(broken)?;
                 let mut bound = ast.clone();
                 let registry = NativeRegistry::builtin();
+                // Who gets control of the player, if it isn't the controller of the effect.
+                if ast.id == "native.turn.control_player"
+                    && let Some(raw) = ast.params.get("controller").filter(|v| v.is_object())
+                {
+                    let named = serde_json::from_value(raw.clone()).map_err(broken)?;
+                    let named = effects::players_of(self, ctx, &named)?;
+                    let Some(first) = named.first() else {
+                        return Ok(());
+                    };
+                    bound
+                        .params
+                        .insert("controller".into(), serde_json::Value::from(first.get()));
+                }
                 for player in effects::players_of(self, ctx, &who)? {
                     bound
                         .params
@@ -1880,6 +1893,14 @@ impl World {
             ExpiryPoint::EndPhase(Phase::Combat) => {
                 self.finish_combat();
                 self.fire_hooks(TurnEvent::CombatPhaseEnds)?;
+                let active = self.game.turn().active_player();
+                let active = active.map_or_else(Vec::new, |p| {
+                    crate::format::paired::members(&self.game, p).collect()
+                });
+                self.fire_hooks(TurnEvent::PlayerCombatEnds {
+                    active,
+                    turn: self.game.turn().turn_number(),
+                })?;
                 return self.return_exiled_unprompted();
             }
             ExpiryPoint::EndStep(Step::Untap) => return self.end_untap_restrictions(),

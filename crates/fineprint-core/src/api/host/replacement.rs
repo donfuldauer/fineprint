@@ -458,6 +458,11 @@ impl Rule {
             EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::EachOpponent)) => {
                 crate::casting::CastState::are_opponents(w, self.controller, p)
             }
+            // CR 303.4. The player whom the Aura enchants.
+            EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Enchanted)) => {
+                w.permanents.attached_to(self.source)
+                    == Some(crate::permanent::AttachTarget::Player(p))
+            }
             // CR 607.2d. The player chosen for the source.
             EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Remembered { key })) => {
                 w.kept_player(self.source, key.as_str()) == Some(p)
@@ -2509,6 +2514,12 @@ impl World {
                     if !rule.matches_player(self, player) {
                         continue;
                     }
+                    // CR 119.9, 608.2h. Only what a resolving spell or ability of the player does.
+                    let own = (self.play.hooks.current.as_ref())
+                        .is_some_and(|ctx| ctx.controller == player);
+                    if rule.filter("byController").is_some() && !own {
+                        continue;
+                    }
                     while registry.get(EffectId::new(next)).is_some() {
                         next = next
                             .checked_sub(1)
@@ -2551,7 +2562,7 @@ impl World {
                     .matcher
                     .filters
                     .as_ref()
-                    .is_some_and(|m| !m.is_empty())
+                    .is_some_and(|m| !unread::life_filters(kind, m))
             {
                 continue;
             }
@@ -3202,7 +3213,7 @@ impl World {
 
     /// CR 614.12, 702.155b, 715.2d. `source` is the entrant in this projection, so its chapters are
     /// those of the face it enters with, of what it copies and of what other effects give it.
-    fn choose_chapter(
+    pub(super) fn choose_chapter(
         &self,
         c: &mut ChoiceContext<'_>,
         source: ObjectId,

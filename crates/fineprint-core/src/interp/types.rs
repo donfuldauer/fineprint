@@ -381,6 +381,10 @@ pub trait InterpEnv {
     fn blocker_count(&self, _attacker: ObjectId) -> i64 {
         0
     }
+    /// CR 702.22c. Whether two different attacking creatures are in the same band.
+    fn banded_together(&self, _one: ObjectId, _other: ObjectId) -> bool {
+        false
+    }
     /// CR 613.4b. The base power and toughness of an object, or of one that has gone as it last
     /// existed, if they can differ from its power and toughness.
     fn base_size(&self, _object: ObjectId) -> Option<(Option<i64>, Option<i64>)> {

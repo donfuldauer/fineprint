@@ -102,12 +102,35 @@ impl World {
         self.saga(id).map(|_| lore(id))
     }
 
+    /// CR 702.155b. Whether the entering Saga `id` has read ahead only because an effect gives it.
+    /// Its chapter is chosen as the lore counters are put on it.
+    pub(super) fn given_read_ahead(&self, id: ObjectId) -> bool {
+        self.uses_turn_fact("READ_AHEAD")
+            && self.saga(id).is_some()
+            && self.object(id).is_some_and(|o| {
+                let mut abilities = o.characteristics.abilities.iter();
+                abilities.any(|a| matches!(a, AbilityAST::Keyword(k) if k.keyword == "READ_AHEAD"))
+            })
+    }
+
     /// CR 715.3a, 614.1c, 122.6. The counters a Saga enters with are open to replacements.
     pub(super) fn place_entry_lore(
         &mut self,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        let events = std::mem::take(&mut self.play.hooks.entry_lore);
+        let mut events = std::mem::take(&mut self.play.hooks.entry_lore);
+        for event in &mut events {
+            if let GameEvent::AddCounters {
+                target: CounterTarget::Object(id),
+                amount,
+                ..
+            } = event
+                && self.play.read_ahead.contains(id)
+                && let Some(player) = self.live_controller(*id)
+            {
+                *amount = self.choose_chapter(choices, *id, player)?;
+            }
+        }
         if !events.is_empty() {
             crate::effects::EffectHost::emit(self, choices, EventBatch::from_events(events))?;
         }

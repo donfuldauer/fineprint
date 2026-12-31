@@ -265,12 +265,27 @@ pub(super) fn withers(rule: &RuleModification) -> bool {
     rule.kind == RuleKind::DamageRule && rule.params.get("action").is_some_and(|v| v == "AS_WITHER")
 }
 
+/// Whether `rule` lets all damage to its players be dealt as though the source had infect
+/// (CR 702.90b).
+pub(super) fn infects(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::DamageRule && rule.params.get("action").is_some_and(|v| v == "AS_INFECT")
+}
+
 impl World {
-    /// CR 702.80, 609.4. Tells the events whether all damage withers now.
+    /// CR 702.80, 702.90b, 609.4. Tells the events whether all damage withers now, and to which
+    /// players it is dealt as though its source had infect.
     pub(super) fn note_wither(&mut self) {
-        let rules = self.play.rules.entries(RuleKind::DamageRule);
-        let all = rules.iter().any(|e| withers(&e.modification));
+        let rules = &self.play.rules;
+        let mut entries = rules.entries(RuleKind::DamageRule).iter();
+        let all = entries.any(|e| withers(&e.modification));
+        let infected = (self.zones.players().into_iter())
+            .filter(|&p| {
+                let mut own = rules.applying(RuleKind::DamageRule, p);
+                own.any(|e| infects(&e.modification))
+            })
+            .collect();
         self.events.set_all_wither(all);
+        self.events.set_infected(infected);
     }
 
     /// CR 514.2. The permanents from which this cleanup step removes no damage.
@@ -298,6 +313,11 @@ pub(super) fn damage_rule_fault(rule: &RuleModification) -> Option<String> {
     }
     if withers(rule) {
         return (rule.params.len() != 1).then(|| "AS_WITHER takes nothing else".into());
+    }
+    if infects(rule) {
+        let known = |k: &String| matches!(k.as_str(), "action" | "players");
+        let sound = rule.params.contains_key("players") && rule.params.keys().all(known);
+        return (!sound).then(|| "AS_INFECT needs `players` and nothing else".into());
     }
     if keeps_damage(rule) {
         let objects = rule.params.get("objects").cloned().unwrap_or_default();

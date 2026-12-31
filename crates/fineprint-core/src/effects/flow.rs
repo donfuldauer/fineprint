@@ -129,6 +129,11 @@ pub trait FlowHost: ContinuousHost {
     fn extra_votes(&self, _voter: PlayerId) -> Result<Vec<(Option<ObjectId>, bool)>, Interrupt> {
         Ok(Vec::new())
     }
+    /// CR 701.38a. Who chooses what `voter` votes for: the voter, unless an effect names another
+    /// player.
+    fn vote_chooser(&self, voter: PlayerId) -> PlayerId {
+        voter
+    }
     /// CR 701.38. Tell the players how `voter` voted. `known_to` names the players who may know
     /// a secret vote, and is `None` for an open one.
     fn record_vote(
@@ -2086,7 +2091,8 @@ fn cast_vote<H: FlowHost>(
         Ballot::Labels(v) => (ResolvedCandidates::Strings(v.clone()), 1),
         Ballot::YesNo => (ResolvedCandidates::None, 1),
     };
-    let r = resolved(ctx, voter, candidates, min, 1, reveal_to.to_vec(), CR);
+    let chooser = host.vote_chooser(voter);
+    let r = resolved(ctx, chooser, candidates, min, 1, reveal_to.to_vec(), CR);
     match generate_request(choices.next_request_id(), spec, r)? {
         Generated::Random => Ok(Some(match ballot {
             Ballot::Objects(v) => VoteChoice::Object(v[random_index(host, v.len())]),

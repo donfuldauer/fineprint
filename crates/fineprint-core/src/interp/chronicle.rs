@@ -51,9 +51,21 @@ pub struct Chronicle {
     pub(crate) deeds: BTreeMap<(PlayerId, String), i64>,
     /// The same for the whole match.
     pub(crate) deeds_ever: BTreeMap<(PlayerId, String), i64>,
+    /// CR 508.1. How often each creature was declared as an attacker this turn.
+    pub(crate) attack_counts: BTreeMap<ObjectId, i64>,
+    /// CR 508.1, 509.1. The creatures that attacked or blocked since the last upkeep step of each
+    /// player began, and between that step and the one before.
+    pub(crate) struggles: BTreeMap<PlayerId, (BTreeSet<ObjectId>, BTreeSet<ObjectId>)>,
+    /// CR 602.2. How often each player activated an ability of each object this turn, and whether
+    /// that object was a card in a graveyard (`true`).
+    pub(crate) activations: BTreeMap<(PlayerId, ObjectId, bool), i64>,
+    /// CR 606.3. How often loyalty abilities of each permanent were activated this turn.
+    pub(crate) loyalty_uses: BTreeMap<ObjectId, i64>,
+    /// The past facts that hold for everything, in a trial of a card only.
+    pub(crate) deemed: BTreeSet<String>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped } keep { looks, searches, steps, venues, led, dice, deeds, deeds_ever });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, attack_counts, struggles, activations, loyalty_uses } keep { looks, searches, steps, venues, led, dice, deeds, deeds_ever, deemed });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -76,6 +88,24 @@ impl Chronicle {
         self.dice.clear();
         self.tapped.clear();
         self.deeds.clear();
+        self.attack_counts.clear();
+        self.activations.clear();
+        self.loyalty_uses.clear();
+    }
+
+    /// Whether `object` attacked or blocked between the last two upkeep steps of `player`.
+    pub(crate) fn struggled(&self, player: PlayerId, object: ObjectId) -> bool {
+        self.struggles
+            .get(&player)
+            .is_some_and(|(_, before)| before.contains(&object))
+    }
+
+    /// CR 602.2. How often `player` activated an ability of a card in a graveyard this turn.
+    pub(crate) fn graveyard_activations(&self, player: PlayerId) -> i64 {
+        self.activations
+            .iter()
+            .filter(|((p, _, buried), _)| *p == player && *buried)
+            .fold(0, |sum, (_, n)| sum.saturating_add(*n))
     }
 
     /// The number of counters put on `object` this turn, of `kind` and by one of `by` if given.
@@ -175,6 +205,26 @@ impl CanonicalEncode for Chronicle {
         if !self.deeds_ever.is_empty() {
             out.extend_from_slice(b"EVER");
             self.deeds_ever.encode_canonical(out);
+        }
+        if !self.attack_counts.is_empty() {
+            out.extend_from_slice(b"ATTACK-COUNTS");
+            self.attack_counts.encode_canonical(out);
+        }
+        if !self.struggles.is_empty() {
+            out.extend_from_slice(b"STRUGGLES");
+            self.struggles.encode_canonical(out);
+        }
+        if !self.activations.is_empty() {
+            out.extend_from_slice(b"ACTIVATIONS");
+            self.activations.encode_canonical(out);
+        }
+        if !self.loyalty_uses.is_empty() {
+            out.extend_from_slice(b"LOYALTY-USES");
+            self.loyalty_uses.encode_canonical(out);
+        }
+        if !self.deemed.is_empty() {
+            out.extend_from_slice(b"DEEMED");
+            self.deemed.encode_canonical(out);
         }
     }
 }

@@ -32,6 +32,7 @@
 
 mod chronicle;
 mod expr;
+mod past_facts;
 mod resolve;
 mod types;
 
@@ -45,8 +46,9 @@ pub(crate) use expr::{
     information_counters, information_sources, is_of_kind, last_known_key, mana_color_key,
     most_common_types, moved_key, object_attr, symbol_has_color,
 };
-pub(crate) use expr::{NAMELESS, TURNED_FACE_UP, counted_players};
+pub(crate) use expr::{NAMELESS, ROLLED, TURNED_FACE_UP, counted_players, rolled_result};
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};
+pub(crate) use past_facts::{PAST_FACTS, STRUGGLED};
 pub(crate) use resolve::AFFECTED_PLAYER;
 pub(crate) use resolve::select_filtered;
 pub use resolve::{partition_possible, resolve_players, resolve_reference, select_objects};

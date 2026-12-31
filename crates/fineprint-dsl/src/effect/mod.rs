@@ -836,8 +836,10 @@ pub enum Instruction {
     },
     /// `POPULATE`.
     Populate,
-    /// `AMASS{n,subtype?,rememberAs?}` (CR 701.47a, 701.47d).
+    /// `AMASS{n,subtype?,rememberAs?,player?}` (CR 701.47a, 701.47d).
     Amass {
+        /// Who amasses, instead of the controller of the effect.
+        player: Option<PlayerSelectorAST>,
         /// The amount.
         n: ValueExpressionAST,
         /// Canonical creature subtype. Defaults to Zombie when absent.

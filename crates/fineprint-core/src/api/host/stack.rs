@@ -1500,6 +1500,18 @@ impl World {
         if max_mana_value.is_some() && offer.is_none() {
             return Err(broken("a total mana value without an offer"));
         }
+        // CR 707.12. The player who copies the cards and casts the copies.
+        let caster = match call.params.get("caster") {
+            None => call.controller,
+            Some(raw) => {
+                let named = serde_json::from_value(raw.clone()).map_err(broken)?;
+                match crate::effects::players_of(self, &ctx, &named)?.as_slice() {
+                    [one] => *one,
+                    [] => return Ok(crate::native::NativeOutput::default()),
+                    _ => return Err(broken("a copy has one caster")),
+                }
+            }
+        };
         let mut copies = Vec::new();
         let originals = match self.encoded_card(call) {
             Some(card) => vec![card],
@@ -1527,7 +1539,7 @@ impl World {
                 .map_err(|e| failure(e.to_string()))?;
             Arc::make_mut(&mut self.defs).insert(card, def);
             let copy = self
-                .with_context(|ec| ec.create_card_copy(card, call.controller, zone, None))
+                .with_context(|ec| ec.create_card_copy(card, caster, zone, None))
                 .map_err(|e| failure(e.to_string()))?;
             self.note_double_faced_copy(card);
             if offer.is_some() {
@@ -1537,7 +1549,7 @@ impl World {
             if optional {
                 // CR 707.12, 608.2d, 704.5e. The copy exists before the
                 // decision. If not cast, it lasts until the next SBA.
-                let scope = super::environment::context(call.controller, copy);
+                let scope = super::environment::context(caster, copy);
                 let cast = Instruction::CastFrom {
                     caster: None,
                     max_spells: None,
@@ -1553,13 +1565,13 @@ impl World {
                     lands: None,
                 };
                 if !self.nested_cast_offered(&scope, &cast)?
-                    || !crate::effects::ask_yes_no(choices, &ctx, call.controller, "CR 707.12")?
+                    || !crate::effects::ask_yes_no(choices, &ctx, caster, "CR 707.12")?
                 {
                     continue;
                 }
             }
             let cost = nested_cost(Some(free), &alt_cost);
-            self.cast_nested(choices, call.controller, copy, cost)?;
+            self.cast_nested(choices, caster, copy, cost)?;
         }
         if offer.is_some() {
             // CR 707.12, 704.5e. Every copy exists before the first cast. One that is not cast
@@ -1578,6 +1590,8 @@ impl World {
                 spend_as: None,
                 lands: None,
             };
+            let mut ctx = ctx;
+            ctx.controller = caster;
             self.offer_casts(choices, &ctx, &cast, copies)?;
         }
         Ok(crate::native::NativeOutput::default())

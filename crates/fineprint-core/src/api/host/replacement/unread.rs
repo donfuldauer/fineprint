@@ -46,13 +46,22 @@ fn amount(change: Option<(&str, &Field)>) -> bool {
     )
 }
 
+/// Whether a change of a gain or loss of life can use `filters`: none, or for a gain that it comes
+/// from a spell or ability of the player who gains the life.
+pub(super) fn life_filters(event: EventKind, filters: &BTreeMap<String, Field>) -> bool {
+    let known = |(key, v): (&String, &Field)| {
+        event == EventKind::LifeGained && key == "byController" && matches!(v, Field::Bool(true))
+    };
+    filters.iter().all(known)
+}
+
 /// Whether the subject of `a` can be a player (`Rule::matches_player`).
 fn of_players(a: &ReplacementAbilityAST) -> bool {
     matches!(
         a.matcher.affected,
         EventSubject::Players(_)
             | EventSubject::Object(ObjectSelectorAST::Ref(
-                ReferenceAST::Controller | ReferenceAST::EachOpponent
+                ReferenceAST::Controller | ReferenceAST::EachOpponent | ReferenceAST::Enchanted
             ))
     ) || matches!(
         &a.matcher.affected,
@@ -326,7 +335,7 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
                 Some("this subject")
             } else if a.optional == Some(true) {
                 Some("an optional change")
-            } else if !filters.is_empty() {
+            } else if !life_filters(event, filters) {
                 Some("a filter")
             } else {
                 // "Lose that much life instead" (World::life_adjustments).

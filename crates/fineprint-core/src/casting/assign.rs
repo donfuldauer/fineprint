@@ -522,6 +522,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::CouldBeTargetOf { .. }
         | PredicateAST::CouldProduce { .. }
         | PredicateAST::Targets { .. }
+        | PredicateAST::ControllerMatches { .. }
         | PredicateAST::AttachedTo { .. }
         | PredicateAST::HasAttached { .. }
         | PredicateAST::Blocks { .. }

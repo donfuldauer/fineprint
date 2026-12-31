@@ -40,6 +40,9 @@ use crate::sba::SbaEnvironment;
 use crate::triggers::{EventField, TriggerEvent};
 use crate::txn::Transactions;
 
+/// The designation of an attacking creature that enlisted another one this combat.
+const ENLISTED: &str = "enlistedThisCombat";
+
 /// Facts which must survive priority windows or are shared by the declaration callbacks.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Combat {
@@ -62,7 +65,7 @@ pub(super) struct Combat {
     /// types ([`World::leave_combat_by_type`]). Never encoded or hashed: every decision follows a
     /// check, so there it equals the types that the permanent has.
     attacked_types: BTreeMap<ObjectId, (bool, bool)>,
-    bands: Vec<BTreeSet<ObjectId>>,
+    pub(super) bands: Vec<BTreeSet<ObjectId>>,
     first: Option<DamageStart>,
     pub(super) rules: RuleSet,
     triggers: Vec<TriggerEvent>,
@@ -2051,6 +2054,7 @@ impl World {
         self.play.combat_power.clear();
         self.play.combat_declarations.remove("attackedThisCombat");
         self.play.combat_declarations.remove("blockedThisCombat");
+        self.play.combat_declarations.remove(ENLISTED);
         self.play.combat = Combat::default();
     }
 
@@ -2468,12 +2472,13 @@ impl World {
 
     /// CR 508.7a. `chooser` reselects which player or permanent the attacking creature `id` attacks,
     /// among those that it could attack. It keeps attacking, and nothing triggers (CR 508.7a). What
-    /// it attacks now is the default.
+    /// it attacks now is the default. With `to` it is that player, if the creature could attack it.
     pub(super) fn reselect_attack(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         chooser: PlayerId,
         id: ObjectId,
+        to: Option<PlayerId>,
     ) -> Result<(), Interrupt> {
         if !DamageHost::attackers(self).contains(&id) {
             return Ok(());
@@ -2505,7 +2510,11 @@ impl World {
         if legal.is_empty() {
             return Ok(());
         }
-        let target = Self::ask_attacked(choices, chooser, id, "CR 508.7a", legal)?;
+        let target = match to.map(ChoiceTarget::Player) {
+            Some(named) if legal.contains(&named) => named,
+            Some(_) => return Ok(()),
+            None => Self::ask_attacked(choices, chooser, id, "CR 508.7a", legal)?,
+        };
         if Some(target) == now {
             return Ok(());
         }
@@ -3292,6 +3301,14 @@ impl AttackState for World {
         );
         self.play.combat.paying = None;
         paid?.map_err(|e| failure(format!("optional attack cost: {e:?}")))?;
+        // CR 702.154a. The attacker has enlisted the tapped creature.
+        if param("keyword") == Some("ENLIST") && self.uses_turn_fact(ENLISTED) {
+            let enlisted = &mut self.play.combat_declarations;
+            enlisted
+                .entry(ENLISTED.into())
+                .or_default()
+                .insert(attacker);
+        }
         Ok(Vec::new())
     }
 
@@ -3322,6 +3339,7 @@ impl AttackState for World {
         self.play.combat.declared |= !declaration.is_empty();
         self.record_attacked(declaration);
         self.record_attacks_now(declaration);
+        self.record_struggles(declaration.keys().copied());
         // CR 508.3. Compare object identities before recording this batch.
         // A new controller does not grant another first attack.
         let first_attacks = self.uses_turn_fact("firstAttack").then(|| {
@@ -3561,6 +3579,7 @@ impl BlockState for World {
         }
     }
     fn queue_block_triggers(&mut self, events: &BlockEvents) {
+        self.record_struggles(events.blocks.iter().copied());
         // CR 509.1, 509.4. Becoming blocked and being put onto the
         // battlefield blocking are not declarations of a blocker.
         for key in ["blockedThisTurn", "blockedThisCombat"] {
@@ -3862,7 +3881,7 @@ impl World {
                         } else {
                             0
                         };
-                        let poison = if dealt.infect {
+                        let poison = if self.events.infects(&dealt, p) {
                             let sum = amount.checked_add(toxic);
                             saturated |= sum.is_none();
                             sum.unwrap_or(i64::MAX)

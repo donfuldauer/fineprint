@@ -17,8 +17,12 @@ pub const RESTART_GAME_ID: &str = "native.turn.restart_game";
 /// The id of the control-another-player native (frozen; version 1).
 pub const CONTROL_PLAYER_ID: &str = "native.turn.control_player";
 
-/// The only member of the control-player params.
+/// The member of the control-player params that names the controlled player.
 const PLAYER_PARAM: &str = "player";
+
+/// The optional member of the control-player params: who gets control, instead of the controller of
+/// the effect.
+const CONTROLLER_PARAM: &str = "controller";
 
 /// A [`NativeError`] as a definition error ([`definition_errors`]).
 fn interrupt(e: &NativeError) -> Interrupt {
@@ -91,8 +95,12 @@ fn control_player(
     players: &[PlayerId],
     call: &NativeCall<'_>,
 ) -> Result<NativeOutput, Interrupt> {
-    if call.params.len() != 1 {
-        return Err(bad_params(call, "expected exactly the member \"player\""));
+    let other = call.params.get(CONTROLLER_PARAM);
+    if call.params.len() != 1 + usize::from(other.is_some()) {
+        return Err(bad_params(
+            call,
+            "expected the member \"player\", and \"controller\" if another player gets control",
+        ));
     }
     let n = call
         .params
@@ -104,8 +112,16 @@ fn control_player(
     if !players.contains(&player) {
         return Err(bad_params(call, format!("player {n} is not in the game")));
     }
+    let controller = match other {
+        None => call.controller,
+        Some(v) => v
+            .as_u64()
+            .map(PlayerId::new)
+            .filter(|p| players.contains(p))
+            .ok_or_else(|| bad_params(call, "\"controller\" must be a player in the game"))?,
+    };
     // CR 724.1, CR 724.1a: a pending effect on the player's next turn; the last one wins.
-    control.add_control_effect(player, call.controller);
+    control.add_control_effect(player, controller);
     Ok(NativeOutput::default())
 }
 

@@ -192,7 +192,9 @@ impl Fixing<'_> {
             PredicateAST::BlockPairThisTurn {
                 with: Some(with), ..
             } => self.predicate(with),
-            PredicateAST::Targets { matches } => self.predicate(matches),
+            PredicateAST::Targets { matches } | PredicateAST::ControllerMatches { matches } => {
+                self.predicate(matches)
+            }
             PredicateAST::CastFromZone {
                 player: Some(player),
                 ..

@@ -7,7 +7,7 @@
 use super::*;
 use crate::effects::VoteChoice;
 use crate::events::GameEvent;
-use crate::interp::InterpEnv;
+use crate::interp::{InterpEnv, ROLLED, STRUGGLED};
 use crate::triggers::{EventField, TriggerEvent};
 use fineprint_dsl::ability::{EventKind, EventMatcher, FilterValue, RuleKind};
 use std::collections::BTreeSet;
@@ -17,6 +17,15 @@ pub(super) const FIRST_THIS_TURN: &str = "firstThisTurn";
 
 /// The start of the memory key for a completed dungeon, before its name.
 const COMPLETED: &str = "controller.completedDungeon.";
+
+/// The memory key for the cards in a player's hand as the turn began.
+const HAND_AT_START: &str = "controller.handAtTurnStart";
+
+/// The memory key for the untapped lands of the active player as the turn began.
+const LANDS_AT_START: &str = "activePlayer.untappedLandsAtTurnStart";
+
+/// The memory key for the activated abilities of cards in graveyards this turn.
+const GRAVE_ABILITIES: &str = "controller.graveyardAbilitiesThisTurn";
 
 /// What is counted for each player, with the memory key. One that doesn't end in `ThisTurn` counts
 /// over the whole match.
@@ -44,6 +53,7 @@ impl World {
     /// CR 608.2i. The turn ends: keep the attacks of its players for their next turn.
     pub(super) fn end_chronicle_turn(&mut self) {
         self.play.chronicle.begin_turn();
+        self.count_turn_start();
         if !self.asks_for(&["attackedLastTurn", "ATTACKED_LAST_TURN"]) {
             return;
         }
@@ -70,6 +80,15 @@ impl World {
     /// CR 508.1. Who attacks whom by `declaration`, and who attacks with a leader.
     pub(super) fn record_attacks_now(&mut self, declaration: &crate::combat::Declaration) {
         use crate::permanent::AttackTarget;
+        if !declaration.is_empty() && self.asks_for(&["ATTACKS_THIS_TURN"]) {
+            for &id in declaration.keys() {
+                let n = self.play.chronicle.attack_counts.entry(id).or_default();
+                *n = n.saturating_add(1);
+            }
+            if let Err(e) = self.refresh_counts() {
+                self.play.error = Some(e);
+            }
+        }
         let (defenders, led) = (
             self.asks_for(&["ATTACKED_THIS_TURN"]),
             self.asks_for(&["controller.attackedWithLeader"]),
@@ -99,6 +118,90 @@ impl World {
                     .chronicle
                     .attacks_now
                     .insert((id, by, (p, indirect)));
+            }
+        }
+    }
+
+    /// CR 508.1, 509.1. `ids` are declared as attackers or blockers.
+    pub(super) fn record_struggles(&mut self, ids: impl Iterator<Item = ObjectId>) {
+        if !self.asks_for(&[STRUGGLED]) {
+            return;
+        }
+        let ids: Vec<_> = ids.collect();
+        for p in self.zones.players() {
+            let since = self.play.chronicle.struggles.entry(p).or_default();
+            since.0.extend(ids.iter().copied());
+        }
+    }
+
+    /// CR 502.1. What the players have as the turn begins, for the memory keys that ask for it.
+    fn count_turn_start(&mut self) {
+        if self.uses_turn_fact(HAND_AT_START) {
+            for p in self.zones.players() {
+                let n = self.zones.contents(ZoneId::Hand(p)).len();
+                self.set_turn_start(p, HAND_AT_START, n);
+            }
+        }
+        if self.uses_turn_fact(LANDS_AT_START) {
+            for p in self.zones.players() {
+                let ids = self.zones.contents(ZoneId::Battlefield).into_iter();
+                let n = ids
+                    .filter(|&id| {
+                        let state = self.permanents.get(id);
+                        state.is_some_and(|state| !state.status().tapped)
+                    })
+                    .filter_map(|id| self.combat_object(id))
+                    .filter(|o| {
+                        o.controller == Some(p) && o.characteristics.card_types.contains("Land")
+                    })
+                    .count();
+                self.set_turn_start(p, LANDS_AT_START, n);
+            }
+        }
+    }
+
+    fn set_turn_start(&mut self, player: PlayerId, key: &str, n: usize) {
+        let n = i64::try_from(n).unwrap_or(i64::MAX);
+        let at = (player, key.to_owned());
+        self.play.chronicle.deeds.insert(at, n);
+    }
+
+    /// The number that the turn keeps for `player` under `key`, without a check of the key.
+    pub(super) fn turn_start_count(&self, player: PlayerId, key: &str) -> i64 {
+        let at = (player, key.to_owned());
+        let deeds = &self.play.chronicle.deeds;
+        deeds.get(&at).copied().unwrap_or(0)
+    }
+
+    /// CR 602.2. `player` activates an ability of `source`, which can have left its zone as a cost.
+    pub(super) fn record_ability_use(&mut self, player: PlayerId, source: ObjectId) {
+        if !self.asks_for(&[GRAVE_ABILITIES, "activationOrdinal"]) {
+            return;
+        }
+        let zone = (self.zones.object(source).map(|o| o.zone))
+            .or_else(|| self.lki.get(source).map(|old| old.zone()))
+            .or_else(|| {
+                let turn = self.game.turn().turn_number();
+                let batches = self.events.log().batches().iter().rev();
+                let mut moves = batches
+                    .take_while(|batch| batch.turn == turn)
+                    .flat_map(|batch| &batch.events);
+                moves.find_map(|record| match record.outcome {
+                    crate::events::Outcome::ZoneChange(m) if m.old == source => Some(m.from),
+                    _ => None,
+                })
+            });
+        let buried = matches!(zone, Some(ZoneId::Graveyard(_)));
+        let all = &mut self.play.chronicle.activations;
+        let n = all.entry((player, source, buried)).or_default();
+        *n = n.saturating_add(1);
+    }
+
+    /// Lets the past facts that the card on trial asks for hold for everything in the trial.
+    pub(super) fn deem_past_facts(&mut self) {
+        for kind in crate::interp::PAST_FACTS {
+            if self.asks_for(&[kind]) {
+                self.play.chronicle.deemed.insert(kind.to_owned());
             }
         }
     }
@@ -143,6 +246,15 @@ impl World {
         let Some(p) = event.subject_player else {
             return;
         };
+        // CR 706.3. The result with every modifier.
+        if event.kinds.contains(&EventKind::RolledDie)
+            && self.uses_fact_prefix(ROLLED)
+            && let Some(EventField::Value(FilterValue::Int(result))) = event.fields.get("result")
+        {
+            let key = (p, format!("{ROLLED}{result}"));
+            let n = self.play.chronicle.deeds.entry(key).or_default();
+            *n = n.saturating_add(1);
+        }
         let numbered = self.asks_for(&["turnOrdinal"]);
         if !event.kinds.contains(&EventKind::RolledDie) || !(numbered || self.reads_dice()) {
             return;
@@ -164,6 +276,16 @@ impl World {
     pub(super) fn count_step(&mut self, step: crate::events::Step) {
         use crate::events::Step;
         let end = step == Step::End;
+        if step == Step::Upkeep
+            && let Some(active) = self.game.turn().active_player()
+        {
+            let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+            for p in team {
+                if let Some((since, before)) = self.play.chronicle.struggles.get_mut(&p) {
+                    *before = std::mem::take(since);
+                }
+            }
+        }
         if (end || step == Step::Upkeep) && self.asks_for(&["turn.firstUpkeep", "turn.firstEnd"]) {
             let n = self.play.chronicle.steps.entry(end).or_default();
             *n = n.saturating_add(1);
@@ -173,7 +295,7 @@ impl World {
     /// CR 706.1. Works out again what depends on the number of dice, after [`World::count_die`].
     pub(super) fn refresh_dice(&mut self, events: &[TriggerEvent]) -> Result<(), Interrupt> {
         let rolled = |e: &TriggerEvent| e.kinds.contains(&EventKind::RolledDie);
-        if events.iter().any(rolled) && self.reads_dice() {
+        if events.iter().any(rolled) && (self.reads_dice() || self.uses_fact_prefix(ROLLED)) {
             self.refresh_counts()?;
         }
         Ok(())

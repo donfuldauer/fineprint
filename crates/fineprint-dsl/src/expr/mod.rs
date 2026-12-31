@@ -569,6 +569,12 @@ pub enum PredicateAST {
         /// The test of one target.
         matches: Box<PredicateAST>,
     },
+    /// `CONTROLLER_MATCHES` with `matches`: the predicate holds for the player who controls the
+    /// object. `AFFECTED` names that player in a comparison.
+    ControllerMatches {
+        /// The test of the player.
+        matches: Box<PredicateAST>,
+    },
     /// `IS_MULTICOLORED`.
     IsMulticolored,
     /// `FACE_UP`.
@@ -868,6 +874,8 @@ pub enum ObjectAttr {
     ColorCount,
     /// `"BLOCKER_COUNT"`: creatures currently blocking this object.
     BlockerCount,
+    /// `"ATTACKS_THIS_TURN"`: how often it was declared as an attacker this turn.
+    AttacksThisTurn,
     /// `"ZONE_POSITION"`: the place of a card in its library or graveyard, 0 for the top.
     ZonePosition,
     /// `{"COUNTERS": kind}`: the number of counters of that kind.
@@ -1502,6 +1510,7 @@ impl PredicateAST {
             PredicateAST::HasAbility { .. } => "HAS_ABILITY",
             PredicateAST::CouldBeTargetOf { .. } => "COULD_BE_TARGET_OF",
             PredicateAST::Targets { .. } => "TARGETS",
+            PredicateAST::ControllerMatches { .. } => "CONTROLLER_MATCHES",
             PredicateAST::IsMulticolored => "IS_MULTICOLORED",
             PredicateAST::FaceUp => "FACE_UP",
             PredicateAST::FaceDown => "FACE_DOWN",
@@ -1606,6 +1615,9 @@ impl PredicateAST {
                 PredicateAST::CouldBeTargetOf { reference }
             }
             "TARGETS" => PredicateAST::Targets {
+                matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
+            },
+            "CONTROLLER_MATCHES" => PredicateAST::ControllerMatches {
                 matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
             },
             "NO_ABILITIES" => PredicateAST::NoAbilities,
@@ -1920,7 +1932,9 @@ impl Members for PredicateAST {
                 Ok(())
             }
             PredicateAST::AttackedLastTurn { defender } => m.serialize_entry("defender", defender),
-            PredicateAST::Targets { matches } => m.serialize_entry("matches", matches),
+            PredicateAST::Targets { matches } | PredicateAST::ControllerMatches { matches } => {
+                m.serialize_entry("matches", matches)
+            }
             PredicateAST::AttackedThisTurn {
                 defender,
                 luminaries,
@@ -2042,6 +2056,7 @@ impl FromJson for ObjectAttr {
                 "DEFENSE" => Ok(ObjectAttr::Defense),
                 "COLOR_COUNT" => Ok(ObjectAttr::ColorCount),
                 "BLOCKER_COUNT" => Ok(ObjectAttr::BlockerCount),
+                "ATTACKS_THIS_TURN" => Ok(ObjectAttr::AttacksThisTurn),
                 "ZONE_POSITION" => Ok(ObjectAttr::ZonePosition),
                 other => Err(format!("unknown object attr {other:?}")),
             };
@@ -2067,6 +2082,7 @@ impl Serialize for ObjectAttr {
             ObjectAttr::Defense => "DEFENSE",
             ObjectAttr::ColorCount => "COLOR_COUNT",
             ObjectAttr::BlockerCount => "BLOCKER_COUNT",
+            ObjectAttr::AttacksThisTurn => "ATTACKS_THIS_TURN",
             ObjectAttr::ZonePosition => "ZONE_POSITION",
             ObjectAttr::Counters(kind) => {
                 ser_check(check_free_str(kind, "COUNTERS"))?;

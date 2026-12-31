@@ -23,7 +23,7 @@ use crate::memory::ChoiceValue;
 
 /// The subject a predicate is tested on.
 #[derive(Clone, Copy)]
-enum Subject<'a> {
+pub(super) enum Subject<'a> {
     Object(&'a ObjectView),
     Player(PlayerId),
 }
@@ -320,7 +320,7 @@ fn known_view(env: &dyn InterpEnv, id: ObjectId) -> Option<ObjectView> {
 }
 
 /// The events of this turn, the latest first.
-fn turn_records<'a>(
+pub(super) fn turn_records<'a>(
     env: &'a dyn InterpEnv,
     what: &str,
 ) -> Result<impl Iterator<Item = &'a crate::events::ExecutedEvent>, InterpError> {
@@ -597,6 +597,16 @@ pub(crate) const NAMELESS: &str = "NAMELESS";
 /// The designation of an object that was turned face up this turn.
 pub(crate) const TURNED_FACE_UP: &str = "TURNED_FACE_UP_THIS_TURN";
 
+/// The start of the memory key for how often a player rolled a certain number this turn.
+pub(crate) const ROLLED: &str = "controller.rolledThisTurn.";
+
+/// CR 706.3. The number that `key` asks for, if it starts with [`ROLLED`].
+pub(crate) fn rolled_result(key: &str) -> Option<i64> {
+    let digits = key.strip_prefix(ROLLED)?;
+    let n: i64 = digits.parse().ok()?;
+    (n > 0 && digits == n.to_string()).then_some(n)
+}
+
 /// The mark of a view that lists only some abilities of an object that has any.
 pub(crate) const HAS_ABILITIES: &str = "HAS_ABILITIES";
 
@@ -761,6 +771,14 @@ fn eval_pred(
             }
             false
         }
+        // CR 109.5. A card without a controller has none to test.
+        PredicateAST::ControllerMatches { matches } => match subject {
+            Subject::Object(s) => match s.controller {
+                Some(p) => eval_predicate_player(env, ctx, matches, p)?,
+                None => false,
+            },
+            Subject::Player(_) => false,
+        },
         PredicateAST::HasAdventure => obj(&|s| !s.face_down && env.has_adventure(s.id)),
         PredicateAST::IsMulticolored => obj(&|s| s.characteristics.colors.bits().count_ones() >= 2),
         // The environment supplies the status flags. FaceUp is simply "not face down": it is true
@@ -973,10 +991,15 @@ fn eval_pred(
         PredicateAST::HasDesignation { kind } if kind == "GOADED" => {
             obj(&|s| s.designations.iter().any(|d| d.starts_with("goadedBy")) || env.goaded(s.id))
         }
-        PredicateAST::HasDesignation { kind } => match subject {
-            Subject::Object(s) => s.designations.contains(kind),
-            Subject::Player(p) => holds_designation(env, p, kind),
-        },
+        PredicateAST::HasDesignation { kind } => {
+            match super::past_facts::past_fact(env, ctx, kind, subject)? {
+                Some(fact) => fact,
+                None => match subject {
+                    Subject::Object(s) => s.designations.contains(kind),
+                    Subject::Player(p) => holds_designation(env, p, kind),
+                },
+            }
+        }
         PredicateAST::HasCounter { kind, compare: c } => match subject {
             Subject::Object(s) => {
                 let n = ctx
@@ -1670,6 +1693,9 @@ pub fn eval_value(
                     | "controller.unlockedDoors"
                     | "controller.diceRolledThisTurn"
                     | "controller.energyLostThisTurn"
+                    | "controller.graveyardAbilitiesThisTurn"
+                    | "controller.handAtTurnStart"
+                    | "activePlayer.untappedLandsAtTurnStart"
                     | "game.playersLost"
                     | "game.minCreatures"
                     | "opponent.minCreatures"
@@ -1737,6 +1763,7 @@ pub fn eval_value(
                     | "controller.exploresThisTurn"
                     | "controller.loyaltyActivationsThisTurn"
             ) || key.starts_with("controller.attackedWith.")
+                || rolled_result(key).is_some()
                 || key.starts_with("controller.completedDungeon.") =>
         {
             env.condition_fact(ctx.controller, key)
@@ -2281,6 +2308,11 @@ pub(crate) fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectA
         ObjectAttr::Defense => view.defense.unwrap_or(0),
         ObjectAttr::ManaValue => view.mana_value,
         ObjectAttr::BlockerCount => env.blocker_count(view.id),
+        ObjectAttr::AttacksThisTurn => env
+            .chronicle()
+            .and_then(|c| c.attack_counts.get(&view.id))
+            .copied()
+            .unwrap_or(0),
         ObjectAttr::ZonePosition => i64::from(view.zone_position),
         ObjectAttr::ColorCount => i64::from(view.characteristics.colors.bits().count_ones()),
         ObjectAttr::Counters(kind) => counters_of_kind(&view.counters, kind),
