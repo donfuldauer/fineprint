@@ -155,6 +155,11 @@ func face_of(card: Dictionary, loadout: UiTypes.Loadout = null) -> CardFace:
 	var now: Variant = card.get("evaluatedCharacteristics")
 	if not card.get("cardDefId") is String or not now is Dictionary: return null
 	var face := printed(card.cardDefId, loadout)
+	# A card that shows its other side reads as that side.
+	var side := CardReading.shown_side(face.name, face.text, str(now.get("name")))
+	if side[0] != face.name and not face.name.begins_with(side[0] + " // "):
+		face.name = side[0]
+		face.text = side[1]
 	var types := PackedStringArray()
 	for t: String in now.cardTypes: types.append(t.to_upper())
 	var subtypes := PackedStringArray(now.get("subtypes") if now.get("subtypes") else [])

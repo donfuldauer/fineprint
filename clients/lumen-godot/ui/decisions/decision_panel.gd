@@ -246,17 +246,37 @@ func extra(text: String, run: Callable, sfx := "ui.click") -> UiButton:
 	part("Extras").add_child(b)
 	return b
 
-## Says which spell or ability is asking.
-func origin() -> void:
+## Says which spell or ability is asking, and what it does unless the panel tells that itself.
+func origin(text := true) -> void:
 	var lines := PackedStringArray()
 	var about: String = str(q.get("reason", {}).get("cr", ""))
 	if about.begins_with("Subgame "): lines.append(about.get_slice(" · ", 0))
-	var asking: String = ctx.casting if ctx.casting else ctx.label.call(source) if source else ""
-	if asking: lines.append(asking)
+	var asking: String = ctx.about.name if ctx.about else ctx.casting if ctx.casting else ctx.label.call(source) if source else ""
+	if asking and asking != CardReading.UNKNOWN: lines.append(asking)
 	for line in lines:
 		var l := UiKit.label(line, &"From" if layout == "dock" else &"SheetFrom", true)
 		if layout == "wide": l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		part("Head").add_child(l)
+	if text and ctx.about and ctx.about.text: _says(ctx.about.text)
+
+## What the asking card says, above the choice. A long text scrolls.
+func _says(text: String) -> void:
+	var words := UiKit.rich(text, &"RichHint" if layout == "dock" else &"RichSheetHint", 14)
+	if layout == "wide": words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	words.size_flags_horizontal = SIZE_EXPAND_FILL
+	var scroll := FitScroll.new()
+	scroll.name = "Says"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.most = 106.0
+	if layout == "wide":
+		scroll.custom_minimum_size.x = 640
+		scroll.size_flags_horizontal = SIZE_SHRINK_CENTER
+	scroll.add_child(words)
+	part("Head").add_child(scroll)
+
+## Words of an extra or another cost.
+func cost_lines(label: String, object := "") -> PackedStringArray:
+	return ctx.cost.call(label, object) if ctx.cost.is_valid() else PackedStringArray([label])
 
 func list(label: String) -> VBoxContainer:
 	var box := VBoxContainer.new()

@@ -12,7 +12,8 @@ func _layout() -> String:
 	return "dock" if ids and ctx.on_table.is_valid() and ids.all(func(id: int) -> bool: return ctx.on_table.call(object_key(id))) else "wide"
 
 func _build() -> void:
-	title(span(low, high, "card"))
+	var noun := "permanent" if layout == "dock" else "card"
+	title(span(low, high, noun))
 	origin()
 	var options: Variant = q.get("options")
 	_rule = _power_rule(options.get("validator") if options is Dictionary else null)
@@ -22,13 +23,49 @@ func _build() -> void:
 	if _rule:
 		title("Choose creatures")
 		note("Their total power must be at least %d." % _rule.minimum)
-	if ctx.step == "CLEANUP" and ctx.mine:
-		title("Discard " + span(low, high, "card").to_lower().trim_prefix("choose "))
-		note("Your turn ends with at most as many cards as your hand can hold.")
-	sel = Selection.new(payload.candidates, low, high)
-	if payload.candidates: objects("Cards", (func(id: int) -> String: return "Power %d" % _rule.powers[id]) if _rule else Callable())
+	var rule := "514.1" if ctx.step == "CLEANUP" and ctx.mine else str((q.get("reason", {}) as Dictionary).get("cr", ""))
+	var why := PackedStringArray() if _rule else UiWords.purpose(rule, span(low, high, noun), ctx.about.get("text", "") if layout == "wide" else "", payload.candidates.size() == 1)
+	if why:
+		title(why[0])
+		if why[1]: note(why[1])
+	var searching: bool = "701.23a" in rule and not _rule
+	sel = Selection.new(_offered() if searching else payload.candidates, low, high)
+	if payload.candidates: objects("Cards", (func(id: int) -> String: return "Power %d" % _rule.powers[id]) if _rule else _copies if searching else Callable())
 	else: note("There is nothing to choose from.")
+	if ctx.beside and layout == "wide":
+		var words := UiKit.label("You also see", &"H3", true)
+		words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		body.add_child(words)
+		var named := names(ctx.beside)
+		_others = card_box("You also see")
+		_others.modulate = Color(0.68, 0.66, 0.7)
+		for key: String in ctx.beside: _others.add_child(card(option(named[key], Callable(), key), true))
 	if layout == "dock": foldable(payload.candidates.size())
+
+var _others: Container
+## How many equal cards stand behind a shown one, by its id.
+var _alike := {}
+func _copies(id: int) -> String: return "%d copies" % _alike[id] if _alike[id] > 1 else ""
+
+## Copies of one card in a library are the same choice, so only as many are shown as can be taken.
+func _offered() -> Array:
+	var copies := {}
+	for id: int in payload.candidates:
+		var face := face_of(object_key(id))
+		copies.get_or_add(face.id if face else object_key(id), []).append(id)
+	var out := []
+	for ids: Array in copies.values():
+		for id: int in ids: _alike[id] = ids.size()
+		out.append_array(ids.slice(0, maxi(1, high)))
+	out.sort_custom(func(a: int, b: int) -> bool:
+		var by := str(ctx.label.call(object_key(a))).naturalnocasecmp_to(str(ctx.label.call(object_key(b))))
+		return by < 0 or (by == 0 and a < b))
+	return out
+
+func _fit() -> void:
+	super()
+	if _others == null: return
+	for node: PickCard in _others.get_children(): node.set_width(clampf(get_viewport_rect().size.y * 0.13, 62.0, 110.0))
 
 ## A malformed requirement must not turn into an ordinary choice by count.
 func _power_rule(validator: Variant) -> Variant:

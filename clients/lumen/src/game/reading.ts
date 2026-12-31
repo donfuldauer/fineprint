@@ -107,3 +107,69 @@ export function chosenModes(text: string, places: readonly (readonly [number, nu
     return (fits.length === 1 ? fits[0][at] : undefined) ?? `Option ${at + 1}`;
   });
 }
+
+/** Text without its reminders in parentheses. */
+export const brief = (text: string) => text.replace(/ ?\([^()]*\)/g, "").trim();
+const rows = (text: string) => text.split("\n").map((l) => brief(l)).filter(Boolean);
+const upper = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
+
+/** Name and text of the side that a card shows now. A card with one side keeps both. */
+export function shownSide(name: string, text: string, now: string | undefined): { name: string; text: string } {
+  const names = name.split(" // "), texts = text.split(/\n\/\/\n/), at = names.indexOf(now ?? "");
+  if (at < 0 || names.length < 2) return { name, text };
+  return { name: names[at], text: texts.length === names.length ? texts[at].trim() : text };
+}
+
+/** What an ability for mana makes, from the id that the engine offers it under. Empty for other ids. */
+export function madeMana(id: string): string {
+  const land = /^intrinsic:(\w+)$/.exec(id);
+  if (land) return BASIC[land[1].toLowerCase()] ? `Add {${BASIC[land[1].toLowerCase()]}}` : "";
+  const made = /(?:\.mana\.|^token\d*:)([wubrgc]+)$/i.exec(id);
+  return made ? "Add " + [...made[1].toUpperCase()].map((c) => `{${c}}`).join("") : "";
+}
+
+/**
+ * The printed line behind an extra or another cost that the engine names by an ability id or a
+ * keyword. Two lines when the player pays one cost or the other: first the one that is added.
+ */
+export function costLines(text: string, abilities: readonly Ability[], label: string): string[] {
+  const all = rows(text), own = /^ADDITIONAL\.(\S+)$/.exec(label);
+  const extra = /^as an additional cost to cast this spell, (?:you may )?/i;
+  if (own) {
+    const line = brief(abilityText(text, abilities, own[1])) || all.find((l) => extra.test(l)) || "";
+    return [upper(line.replace(extra, "").replace(/\.$/, "")) || "Pay the additional cost"];
+  }
+  const either = /^(.+) \(otherwise (.+)\)$/.exec(label);
+  if (either) {
+    const line = all.find((l) => extra.test(l))?.replace(extra, "").replace(/\.$/, "") ?? "";
+    const parts = line.split(" or ");
+    // Only a line with one "or" tells for certain which half is which.
+    return (parts.length === 2 ? parts : [either[1], either[2]]).map(upper);
+  }
+  if (!/^[A-Z][A-Z_]+$/.test(label)) return [label];
+  const word = label.toLowerCase().replace(/_/g, "[ -]");
+  const line = all.find((l) => new RegExp(`^${word}\\b`, "i").test(l));
+  return [line ?? upper(label.toLowerCase().replace(/_/g, " "))];
+}
+
+const COLOR_NAME: Record<string, string> = { W: "white", U: "blue", B: "black", R: "red", G: "green", C: "colorless" };
+/** Words for the offered modes: colors for mana, printed lines for ids, and everything else as it is. */
+export function modeWords(text: string, labels: readonly string[], places: readonly (readonly [number, number])[] | undefined): string[] {
+  const lines = places?.length === labels.length ? chosenModes(text, places) : [];
+  return labels.map((label, i) => {
+    if (/^[WUBRGC]+$/.test(label)) {
+      const colors = [...label];
+      return colors.map((c) => `{${c}}`).join("") + " " + upper([...new Set(colors)].map((c) => COLOR_NAME[c]).join(" and "));
+    }
+    const id = /^\S*\.m(\d+)$/.exec(label);
+    return id ? lines[i] ?? `Option ${Number(id[1]) + 1}` : label;
+  });
+}
+
+/** The lines that say how a card enters. */
+export const enterLines = (text: string) => rows(text).filter((l) => /\benters?\b/i.test(l) && !/^(when|whenever)\b/i.test(l)).join("\n");
+/** The only triggered line of a text. Empty when there are several. */
+export function onlyTrigger(text: string): string {
+  const fits = rows(text).filter((l) => KIND_LINE.TRIGGERED.test(l));
+  return fits.length === 1 ? fits[0] : "";
+}

@@ -308,6 +308,16 @@ export interface DecisionContext {
   cancel?: () => void;
   /** Present while the player may propose to pass until their turn ends. */
   passTurn?: () => void;
+  /** The card or ability that asks, and what it says. */
+  about?: { name: string; text: string } | null;
+  /** Words of the offered modes, one for each label. */
+  modes?: string[];
+  /** Words of an extra or another cost, for the spell being cast or for the given card. Two for "this or else that". */
+  cost?(label: string, object?: string): string[];
+  /** Name of one side of a card with two. Null for a card with one. */
+  side?(object: string, index: number): string | null;
+  /** Cards that lie beside the candidates but can't be chosen. */
+  beside?: string[];
   /** Printed face of a loaded card, by its card id. Null when it is not loaded. */
   card?(id: string): CardFace | null;
   /** Number of items on the stack, so "Pass" can read "Resolve" or "Next". */

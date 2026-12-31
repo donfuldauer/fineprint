@@ -7,14 +7,23 @@ extends ChoicePanel
 var _mana: Selection
 var _mana_keys: Array[String] = []
 var _methods: Array[Selection] = []
+## A price without mana, such as "Discard a card", or "".
+var _deed := ""
 
 func _build() -> void:
-	title("Pay")
-	part("TitleRow").add_child(UiKit.rich(cost_text(payload.lockedTotal), &"RichTitle", 22, true))
-	origin()
+	var declinable: bool = payload.get("optional", false)
+	var total: String = payload.lockedTotal
+	var price := cost_text(total.trim_prefix("{0}, "))
+	if total.begins_with("{0}, "): _deed = CardReading.upper(price)
+	if price.begins_with("{"):
+		title("Pay")
+		part("TitleRow").add_child(UiKit.rich(price + ("?" if declinable else ""), &"RichTitle", 22, true))
+	else: title(CardReading.upper(price) + ("?" if declinable else ""))
+	origin(declinable)
 	for m: Array in payload.methods: _methods.append(Selection.new(m[1], 0, m[1].size()))
-	_mana = Selection.new(payload.manaAbilities, 0, payload.manaAbilities.size())
-	for m: Array in payload.manaAbilities: _mana_keys.append(object_key(m[0]))
+	var sources: Array = [] if _deed else payload.manaAbilities
+	_mana = Selection.new(sources, 0, sources.size())
+	for m: Array in sources: _mana_keys.append(object_key(m[0]))
 	var all := _mana_keys.duplicate()
 	for m in _methods: all.append_array(keys_of(m.items))
 	var named := names(all)
@@ -33,17 +42,15 @@ func _build() -> void:
 			_mana.chosen.clear()
 			refresh())
 		watch(func() -> void: clear.visible = not _mana.chosen.is_empty())
-	if payload.autoPay:
-		var other := extra("", func() -> void: submit(_manual() if _uses_auto() else _auto()))
-		watch(func() -> void: other.text = "Use mana pool only" if _uses_auto() else "Pay for me")
-	if ctx.preview:
+	# The shown taps are the main button. Without them the engine finds its own.
+	if (payload.autoPay or ctx.preview) and not _deed:
+		var other := extra("", func() -> void: submit(_manual() if _uses_preview() or _uses_auto() else ctx.preview.answer if ctx.preview else _auto()))
+		watch(func() -> void: other.text = "Use mana pool only" if _uses_preview() or _uses_auto() else "Pay for me")
+	if ctx.preview and ctx.preview.sources:
 		var taps := names(ctx.preview.sources)
 		var words := note("Taps " + ", ".join(ctx.preview.sources.map(func(k: String) -> String: return taps[k])) + ".")
-		var go := extra("Tap these lands and pay", submit.bind(ctx.preview.answer), "card.tap")
-		watch(func() -> void:
-			words.visible = _picked() == 0
-			go.visible = _picked() == 0)
-	if payload.get("optional", false): extra("Decline", submit.bind("declineOptionalPayment"), "ui.back")
+		watch(func() -> void: words.visible = _picked() == 0)
+	if declinable: extra("Decline", submit.bind("declineOptionalPayment"), "ui.back")
 	if payload.get("cancellable", false) and not ctx.cancel.is_valid(): extra("Cancel", submit.bind("cancelAndRollback"), "ui.back")
 	foldable(all.size())
 
@@ -59,6 +66,7 @@ func _rows(box: Container, options: Array, sel: Selection, mana: bool) -> void:
 	watch(func() -> void: for i in rows.size(): rows[i].mark(sel.order(i), mana))
 
 func _picked() -> int: return _methods.reduce(func(n: int, s: Selection) -> int: return n + s.chosen.size(), _mana.chosen.size())
+func _uses_preview() -> bool: return not ctx.preview.is_empty() and _picked() == 0
 func _uses_auto() -> bool: return payload.autoPay and _picked() == 0
 func _auto() -> Dictionary: return {"payCosts": {"auto_pay": true, "methods": [], "mana_abilities": []}}
 func _manual() -> Dictionary:
@@ -99,6 +107,8 @@ func badges() -> Dictionary:
 	return out
 
 func _main() -> Dictionary:
+	if _deed and (_uses_preview() or _uses_auto()): return {"text": _deed, "ready": true}
+	if _uses_preview(): return {"text": "Pay", "hint": "Taps " + UiKit.plural(ctx.preview.sources.size(), "source") if ctx.preview.sources else "", "ready": true}
 	if _uses_auto(): return {"text": "Pay for me", "hint": "Taps the sources for you", "ready": true}
 	return {"text": "Pay", "hint": UiKit.plural(_picked(), "source") + " chosen" if _picked() else "From your mana pool", "ready": true}
-func _submit() -> void: submit(_auto() if _uses_auto() else _manual())
+func _submit() -> void: submit(ctx.preview.answer if _uses_preview() else _auto() if _uses_auto() else _manual())

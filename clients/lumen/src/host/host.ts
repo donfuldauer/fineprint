@@ -4,9 +4,10 @@
 
 import {
   RulesEngine, choiceAdvice, demoStack,
-  type Answer, type CardView, type GameOver, type ImportStep, type Integer, type ManaCost, type PendingChoice, type View,
+  type Answer, type CardView, type ChoiceAdvice, type GameOver, type ImportStep, type Integer, type ManaCost, type PendingChoice, type View,
 } from "@fineprint/wasm";
 import { Bot } from "./bot";
+import { freeTap, partOf, sameTriggers } from "./taps";
 import type { CardGaps, DeckCheck, DeckIssue, DomainEvent, Frame, HostApi, LoadStep, MatchRequest, PaymentPreview, Preferences, Verdict } from "./protocol";
 
 const seatId = (n: Integer) => "PLAYER_" + n;
@@ -56,16 +57,6 @@ function modeLists(value: unknown, into: string[][] = []): string[][] {
     for (const v of Object.values(value)) modeLists(v, into);
   }
   return into;
-}
-/** The first part of a definition with this id. */
-function partOf(value: unknown, id: string): unknown {
-  if (!value || typeof value !== "object") return null;
-  if (!Array.isArray(value) && (value as { id?: unknown }).id === id) return value;
-  for (const v of Object.values(value)) {
-    const found = partOf(v, id);
-    if (found) return found;
-  }
-  return null;
 }
 /** Where the chosen modes stand in their list. Mode ids are opaque, and only unique within one list. */
 export function modePlaces(definition: unknown, abilityId: string | null, chosen: readonly string[]): [number, number][] {
@@ -294,6 +285,16 @@ export class MatchHost implements HostApi {
     // The order in a graveyard rarely matters, so it is only asked for on request.
     if (q.choiceType === "ORDER_CARDS" && !this.prefs.orderGraveyard
       && q.payload.destinations.length === 1 && q.payload.destinations[0] === "Graveyard") return q.defaultOnTimeout;
+    // Nothing fits, and nothing has to.
+    if (q.choiceType === "CHOOSE_TARGETS" && q.payload.slots.every((s) => !s.legal.length && !s.current.length && Number(s.min) === 0))
+      return { selectTargets: { targets: q.payload.slots.map(() => []) } };
+    if (q.choiceType === "SELECT_OBJECTS_FROM_ZONE" && !q.payload.candidates.length && Number(q.min) === 0)
+      return { submitObjectSelection: { objects: [] } };
+    if (q.choiceType === "ORDER_SIMULTANEOUS_TRIGGERS") {
+      const { battlefield } = this.need().getPlayerView(this.session, q.chooser).zones;
+      const card = (id: string) => battlefield.find((c) => c.objectId === id && !c.status?.faceDown)?.cardDefId;
+      return sameTriggers(q.payload.triggers, card) ? { orderTriggers: { order: q.payload.triggers.map((_, i) => i) } } : null;
+    }
     if (q.choiceType !== "PRIORITY_ACTION" || !this.prefs.autoPass || !q.payload.canPass) return null;
     const engine = this.need();
     const view = engine.getPlayerView(this.session, q.chooser);
@@ -345,10 +346,24 @@ export class MatchHost implements HostApi {
     for (let round = 0; round < 3; round++) {
       const q = this.pending;
       if (q?.choiceType !== "PAY_MANA_AND_COSTS" || q.chooser !== chooser || q.payload.optional) return;
-      const { payment } = choiceAdvice(this.need(), this.session, chooser, q.requestId);
+      const payment = choiceAdvice(this.need(), this.session, chooser, q.requestId).payment ?? this.landPayment(q);
       if (!payment) return;
       this.submit(q, payment);
     }
+  }
+  /** The taps of a payment when all of them are lands that cost nothing else. Anything with a price stays with the player. */
+  private landPayment(q: PendingChoice): Answer | null {
+    if (q.choiceType !== "PAY_MANA_AND_COSTS" || q.payload.methods.length || !q.payload.cancellable) return null;
+    const plan = this.preview(q);
+    if (!plan || typeof plan.answer !== "object" || !("payCosts" in plan.answer)) return null;
+    const engine = this.need(), { battlefield } = engine.getPlayerView(this.session, q.chooser).zones;
+    const free = plan.answer.payCosts.mana_abilities.every(([source, ability]) => {
+      const c = battlefield.find((o) => o.objectId === "OBJ_" + source), types = c?.evaluatedCharacteristics?.cardTypes ?? [];
+      // A creature that taps can't attack or block, so that is the player's choice.
+      return !!c?.cardDefId && types.includes("LAND") && !types.includes("CREATURE")
+        && freeTap(ability.startsWith("intrinsic:") ? null : engine.getCardDefinition(c.cardDefId), ability);
+    });
+    return free ? plan.answer : null;
   }
 
   private position(chooser: Integer): Before {
@@ -448,16 +463,17 @@ export class MatchHost implements HostApi {
   }
 
   /**
-   * The library cards a decision lets its chooser look at (REQ-CORE-004). Only candidates of this
-   * request count, never a hand or a face-down card. For an order, the chooser must know the card already.
+   * The cards a decision lets its chooser look at (REQ-CORE-004). `shown` comes from the engine, which
+   * tells the chooser only what they may know. Of a library only candidates of this request count, never
+   * a face-down card. For an order, the chooser must know the card already.
    */
-  private revealed(q: PendingChoice, view: View): Record<string, CardView> {
-    const out: Record<string, CardView> = {};
+  private revealed(q: PendingChoice, view: View, shown: ChoiceAdvice["shown"]): Record<string, CardView> {
+    const out: Record<string, CardView> = Object.fromEntries(shown.map(({ card }) => [card.objectId, card]));
     const ids = q.choiceType === "SELECT_OBJECTS_FROM_ZONE" ? q.payload.candidates
       : q.choiceType === "ORDER_CARDS" ? q.payload.cards : null;
     if (!ids?.length) return out;
     const known = named(view.zones);
-    const wanted = ids.map((n) => "OBJ_" + n).filter((id) => !known.has(id));
+    const wanted = ids.map((n) => "OBJ_" + n).filter((id) => !known.has(id) && !out[id]);
     if (!wanted.length) return out;
     const { libraries } = this.need().getOmniscientState(this.session).zones;
     const cards = new Map<string, { card: CardView; owner: string }>();
@@ -479,6 +495,23 @@ export class MatchHost implements HostApi {
       out[id] = found.card;
     }
     return out;
+  }
+  /** Cards that lie where the candidates do but can't be chosen, such as the rest of a hand the player looks at. */
+  private beside(q: PendingChoice, shown: ChoiceAdvice["shown"]): string[] {
+    if (q.choiceType !== "SELECT_OBJECTS_FROM_ZONE") return [];
+    const asked = new Set(q.payload.candidates.map((n) => "OBJ_" + n)), place = (s: (typeof shown)[number]) => s.zone + s.card.ownerId;
+    const zones = new Set(shown.filter((s) => asked.has(s.card.objectId)).map(place));
+    return shown.filter((s) => zones.has(place(s)) && !asked.has(s.card.objectId)).map((s) => s.card.objectId);
+  }
+  /** Where the offered modes stand on their card. The engine names them by id and leaves out those that can't be chosen. */
+  private offeredModes(q: PendingChoice, view: View): [number, number][] {
+    if (q.choiceType !== "CHOOSE_MODES") return [];
+    const z = view.zones, asking = [this.casting?.object, q.reason.source === null ? undefined : "OBJ_" + q.reason.source];
+    const all = [...z.stack, ...z.battlefield, ...z.command, ...z.exile, ...Object.values(z.graveyards).flat(), ...Object.values(z.hands).flat()];
+    const card = asking.map((id) => id && all.find((c) => "objectId" in c && c.objectId === id)?.cardDefId).find(Boolean);
+    if (!card) return [];
+    const places = modePlaces(this.need().getCardDefinition(card), null, q.payload.labels);
+    return places;
   }
   /** What the view tells about chosen modes, as places in the lists of their cards. */
   private modes(view: View, stack: ReturnType<typeof demoStack>): Record<string, [number, number][]> {
@@ -533,7 +566,9 @@ export class MatchHost implements HostApi {
     this.public = [];
     const view = engine.getPlayerView(this.session, this.audience());
     const advice = mode === "human" && q ? choiceAdvice(engine, this.session, q.chooser, q.requestId) : null;
-    const revealed = mode === "human" && q ? this.revealed(q, view) : {};
+    const revealed = mode === "human" && q ? this.revealed(q, view, advice?.shown ?? []) : {};
+    const beside = mode === "human" && q ? this.beside(q, advice?.shown ?? []) : [];
+    const offered = mode === "human" && q ? this.offeredModes(q, view) : [];
     const paymentPreview = mode === "human" && q && !advice?.payment ? this.preview(q) : null;
     const stack = demoStack(engine, this.session, this.audience());
     const modes = this.modes(view, stack);
@@ -551,6 +586,8 @@ export class MatchHost implements HostApi {
       canCancel: this.casting !== null && mode === "human",
       decisions: this.decisions,
       ...(Object.keys(revealed).length ? { revealed } : {}),
+      ...(beside.length ? { beside } : {}),
+      ...(offered.length ? { modePlaces: offered } : {}),
       ...(paymentPreview ? { paymentPreview } : {}),
       ...(Object.keys(modes).length ? { modes } : {}),
       ...(mode === "human" && q && this.canPassTurn(q, view) ? { canPassTurn: true as const } : {}),

@@ -45,9 +45,20 @@ func attribute(frame: Dictionary, view: TableView, before: TableView, pack: Card
 		for c: Dictionary in list: if c.get("cardDefId") and not TableView.is_face_down(c): _seen[c.objectId] = c
 	for e: Dictionary in frame.events:
 		if e.type == "TriggerPutOnStackEvent" and e.get("stackObjectId") and e.get("abilityId"): _abilities[e.stackObjectId] = str(e.abilityId)
-	if _started and frame.stack and view.stack and frame.stack[0].kind == "activated" and frame.stack[0].get("source") == _started[0]:
-		_abilities[view.stack[0].objectId] = _started[1]
+	if _started and frame.stack and view.stack and frame.stack[0].kind == "activated":
+		var top: Dictionary = view.stack[0]
+		var source: Variant = frame.stack[0].get("source")
+		# A source that was sacrificed or discarded for the cost has no id any more, or a new one.
+		var mine: bool = top.get("controllerId") == frame.view.get("viewerId") and top.objectId not in _abilities and source not in _seen
+		if source != _started[0] and not mine:
+			_show(frame, view, before, pack)
+			return
+		_abilities[top.objectId] = _started[1]
+		if mine and _started[0] in _seen and not top.get("cardDefId"): _seen[top.objectId] = _seen[_started[0]]
 		_started.clear()
+	_show(frame, view, before, pack)
+
+func _show(frame: Dictionary, view: TableView, before: TableView, pack: CardPack) -> void:
 	for i in mini(frame.stack.size(), view.stack.size()):
 		var entry: Dictionary = frame.stack[i]
 		var own: Dictionary = view.stack[i]

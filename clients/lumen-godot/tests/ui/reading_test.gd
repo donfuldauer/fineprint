@@ -28,6 +28,9 @@ func _initialize() -> void:
 	_hidden()
 	_piles()
 	_words()
+	_costs()
+	_asking()
+	_purposes()
 	_pay()
 	_card_options()
 	_chance()
@@ -206,6 +209,128 @@ func _counts() -> void:
 	_check("small numbers", UiWords.grouped(999), "999")
 	_check("large numbers", UiWords.grouped(1234567), "1,234,567")
 
+## REQ-CAST-001. Costs, modes and sides are told in the words of the card.
+func _costs() -> void:
+	var text := "As an additional cost to cast this spell, you may gather proof 8. (Exile cards worth 8.)\nBoost {4} (You may pay an additional {4}.)\nDraw a card."
+	var cost := func(t: String, label: String) -> Array: return Array(CardReading.cost_lines(t, [], label))
+	_check("extra cost", cost.call(text, "ADDITIONAL.a0"), ["Gather proof 8"])
+	_check("keyword cost", cost.call(text, "BOOST"), ["Boost {4}"])
+	_check("keyword without a line", cost.call(text, "JUMP_START"), ["Jump start"])
+	_check("mana cost", cost.call(text, "{1}{R}"), ["{1}{R}"])
+	_check("one or the other", cost.call("As an additional cost to cast this spell, sacrifice a creature or discard a card.", "Sacrifice 1 (otherwise Discard 1)"), ["Sacrifice a creature", "Discard a card"])
+	_check("one or the other without a line", cost.call("", "Sacrifice 1 (otherwise Discard 1)"), ["Sacrifice 1", "Discard 1"])
+	var modes := "Choose two —\n• First.\n• Second.\n• Third."
+	_check("modes", [0, 1].map(func(i: int) -> String: return CardReading.mode_words(modes, ["a.m0", "a.m2"], [[0, 3], [2, 3]], i)), ["First.", "Third."])
+	_check("mode without a place", CardReading.mode_words(modes, ["a.m0", "a.m2"], [], 1), "Option 3")
+	_check("colors", [0, 1, 2, 3].map(func(i: int) -> String: return CardReading.mode_words("", ["W", "UR", "UU", "Fly high"], [], i)), ["{W} White", "{U}{R} Blue and red", "{U}{U} Blue", "Fly high"])
+	_check("made mana", ["a1.mana.r", "intrinsic:Forest", "token0:W", "a1"].map(CardReading.made_mana), ["Add {R}", "Add {G}", "Add {W}", ""])
+	_check("shown side", Array(CardReading.shown_side("Test Front // Test Back", "Flying\n//\nTrample", "Test Back")), ["Test Back", "Trample"])
+	_check("one side", Array(CardReading.shown_side("Test Front", "Flying", "Other")), ["Test Front", "Flying"])
+	_check("how it enters", CardReading.enter_lines("This land enters tapped.\nWhen this land enters, draw a card."), "This land enters tapped.")
+	_check("the only trigger", CardReading.only_trigger("Flying\nWhen this creature enters, draw a card."), "When this creature enters, draw a card.")
+	_check("two triggers", CardReading.only_trigger("When this creature enters, draw a card.\nWhenever this creature attacks, draw a card."), "")
+
+	var got: Array = []
+	var ctx := UiSamples.context(func(a: Variant) -> void: got.append(a))
+	ctx.cost = func(label: String, _object: String) -> PackedStringArray: return PackedStringArray(["Give a card", "Take a card"]) if "otherwise" in label else PackedStringArray(["Boost {4}"])
+	var blank := {"alternativeCosts": [], "xRange": null, "symbolSlots": [], "harmonizeCandidates": []}
+	var panel := _panel("CHOOSE_COSTS_AND_X", blank.merged({"additionalCosts": ["BOOST"]}), ctx)
+	_check("without the extra cost", (panel.part("Primary") as PrimaryButton).title, "Cast without it")
+	_press(panel, "Boost")
+	_check("with the extra cost", (panel.part("Primary") as PrimaryButton).title, "Cast with it")
+	panel.confirm()
+	panel.dispose()
+	panel = _panel("CHOOSE_COSTS_AND_X", blank.merged({"additionalCosts": ["Give 1 (otherwise Take 1)"]}), ctx)
+	_press(panel, "Give a card")
+	panel.confirm()
+	panel.dispose()
+	_check("extra costs", got.map(func(a: Dictionary) -> Array: return a.configureCosts.additional), [[0], [0]])
+	ctx.side = func(_object: String, index: int) -> String: return ["Test Front", "Test Back"][index]
+	panel = _panel("PRIORITY_ACTION", {"canPass": false, "canProposeShortcut": false, "actions": [{"initiateCast": {"object": 5, "face_index": 1, "cast_mode": "NORMAL"}}, {"playLand": {"object": 5, "face_index": 0}}]}, ctx)
+	var rows := panel.find_children("*", "OptionRow", true, false).map(func(r: Node) -> String: return (r as Control).accessibility_name)
+	_check("sides by name", ["Cast Test Back", "Play Test Front"].map(func(t: String) -> bool: return rows.any(func(r: String) -> bool: return r.begins_with(t))), [true, true])
+	panel.dispose()
+
+func _panel(kind: String, payload: Dictionary, ctx: UiTypes.DecisionContext, change := {}) -> ChoicePanel:
+	var request := UiSamples.request(kind, {"payload": payload})
+	request.merge(change, true)
+	var panel := ChoicePanel.create(request, ctx)
+	root.add_child(panel)
+	return panel
+
+func _press(panel: ChoicePanel, label: String) -> void:
+	for b in UiKit.buttons(panel):
+		if (b.accessibility_name if b.accessibility_name else (b as Button).text).begins_with(label):
+			b.pressed.emit()
+			return
+	printerr("FAIL no button " + label)
+	_failed += 1
+
+func _heads(panel: ChoicePanel) -> Array:
+	var title := panel.part("Title") as Label
+	var says := panel.find_child("Says", true, false)
+	return [title.text, (says.get_child(0) as RichTextLabel).get_parsed_text() if says else ""]
+
+## REQ-API-002. Every question names the asking card and what it says.
+func _asking() -> void:
+	# An ability that is being activated has an object that no view holds yet.
+	var state := _state({"battlefield": [_herald(5)]})
+	state.frame = {"stack": []}
+	var targets := {"choiceType": "CHOOSE_TARGETS", "reason": {"cr": "CR 601.2c", "source": 142}}
+	state.announce({"activate": {"object": 5, "ability_id": "hit"}})
+	_check("activated ability", state.asking(targets), {"name": "Test Herald", "text": "Whenever this creature attacks, you gain 1 life."})
+	state.announce("passPriority")
+	_check("nothing activated", state.asking(targets), {})
+	var sent: Array = []
+	var ctx := UiSamples.context(func(a: Variant) -> void: sent.append(a))
+	ctx.about = {"name": "Test Herald", "text": "Look at two cards, then keep one."}
+	var panel := _panel("CHOOSE_TARGETS", {"slots": [{"min": 1, "max": 1, "legal": [{"object": 21}], "current": []}], "mayKeepIllegal": false}, ctx)
+	_check("target says", _heads(panel)[1], ctx.about.text)
+	panel.dispose()
+	panel = _panel("CHOOSE_OPTIONAL_TRIGGER", {"description": "Pay 2 life"}, ctx, {"options": ["yes", "no"]})
+	_check("deed", _heads(panel), ["Pay 2 life?", ctx.about.text])
+	_check("deed on the button", (panel.part("Primary") as PrimaryButton).title, "Pay 2 life")
+	panel.confirm()
+	_check("deed answer", sent, ["yes"])
+	panel.dispose()
+	panel = _panel("CHOOSE_OPTIONAL_TRIGGER", {"description": ""}, ctx, {"options": ["yes", "no"], "reason": {"cr": "CR 701.44a", "source": null}})
+	_check("revealed card", _heads(panel)[0], "Put the revealed card into the graveyard?")
+	panel.dispose()
+	panel = _panel("PAY_MANA_AND_COSTS", {"lockedTotal": "{0}, DISCARD", "methods": [], "manaAbilities": [[5, "a0"]], "autoPay": true, "optional": true, "cancellable": false}, ctx)
+	_check("a price without mana", _heads(panel), ["Discard?", ctx.about.text])
+	_check("its button", (panel.part("Primary") as PrimaryButton).title, "Discard")
+	_check("no mana for it", panel.find_children("*", "OptionRow", true, false).size(), 0)
+	panel.dispose()
+	_check("an ability whose source was its price", _priced("PLAYER_1"), ["test.herald", "hit"])
+	_check("not for an ability of someone else", _priced("PLAYER_2"), [null, ""])
+
+## Card and ability of an entry on the stack after the viewer sacrificed its source.
+func _priced(controller: String) -> Array:
+	var sources := CardSources.new()
+	sources.attribute({"stack": [], "events": []}, _state({"battlefield": [_herald(5)]}).view, null, _pack())
+	sources.start("OBJ_5", "hit")
+	var after := _state({"stack": [{"objectId": "OBJ_9", "cardDefId": null, "controllerId": controller}]}).view
+	sources.attribute({"stack": [{"kind": "activated", "source": null}], "events": [], "view": {"viewerId": "PLAYER_1"}}, after, null, _pack())
+	return [after.stack[0].get("cardDefId"), sources.ability("OBJ_9")]
+
+## REQ-CORE-004. A choice of cards says what it is for and shows what else is seen.
+func _purposes() -> void:
+	var ctx := UiSamples.context(func(_a: Variant) -> void: pass)
+	var title := func(cr: String, candidates: Array) -> String:
+		var panel := _panel("SELECT_OBJECTS_FROM_ZONE", {"candidates": candidates}, ctx, {"min": 0, "max": 1, "reason": {"cr": cr, "source": null}})
+		var out: String = _heads(panel)[0]
+		panel.dispose()
+		return out
+	_check("bottom", title.call("CR 401.4", [5]), "Put on the bottom?")
+	_check("keep one", title.call("CR 704.5j", [5, 6]), "Choose which one to keep")
+	ctx.about = {"name": "Test Herald", "text": "Surveil 1."}
+	_check("surveil", title.call("CR 608.2d", [5]), "Put into the graveyard?")
+	ctx.beside = ["OBJ_7"]
+	var panel := _panel("SELECT_OBJECTS_FROM_ZONE", {"candidates": [5, 6]}, ctx, {"min": 0, "max": 1})
+	_check("seen but not offered", panel.pick("OBJ_7"), false)
+	_check("seen", panel.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text == "You also see"), panel.layout == "wide")
+	panel.dispose()
+
 func _pay() -> void:
 	var sent: Array = []
 	var ctx := UiSamples.context(func(a: Variant) -> void: sent.append(a))
@@ -215,6 +340,7 @@ func _pay() -> void:
 	root.add_child(panel)
 	_check("lands of the preview", panel.halos().OBJ_5, "target")
 	_check("nothing is sent by itself", sent, [])
-	for b in UiKit.buttons(panel): if (b as Button).text == "Tap these lands and pay": b.pressed.emit()
+	_check("the main button pays", (panel.part("Primary") as PrimaryButton).title, "Pay")
+	panel.confirm()
 	_check("preview", sent, [answer])
 	panel.dispose()

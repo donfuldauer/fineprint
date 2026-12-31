@@ -20,6 +20,7 @@ static func tell(events: Array, state: MatchState, before: TableView, after: Tab
 	var known := func(id: Variant) -> bool: return id is String and id != "" and name.call(id) != CardReading.UNKNOWN
 	# Damage already says how much life went.
 	var hurt := {}
+	var looked := {}
 	for e: Dictionary in events: if e.type == "DamageDealtEvent": hurt["%s %d" % [TableView.target(e), e.amount]] = true
 	for e: Dictionary in events:
 		var id := TableView.text(e, "objectId")
@@ -39,6 +40,8 @@ static func tell(events: Array, state: MatchState, before: TableView, after: Tab
 				state.note("The ability of %s does nothing: %s." % [name.call(e.sourceId), "it has no legal target" if e.get("reason") == "NO_LEGAL_TARGETS" else "its condition is no longer met"], owner.call(e.sourceId))
 			"AbilityActivatedEvent":
 				# Tapping for mana is not worth a line.
+				# Such an ability never uses the stack.
+				if "stackObjectId" in e and e.stackObjectId == null: continue
 				if known.call(e.get("sourceId")) and (after.stack.size() > before.stack.size() or events.any(func(x: Dictionary) -> bool: return x.type == "StackResolvedEvent")):
 					state.note("%s uses %s." % [name.call(player), name.call(e.sourceId)], player)
 			"StackResolvedEvent": if known.call(id): state.note("%s resolves." % name.call(id), TableView.text(e, "controllerId"))
@@ -77,7 +80,14 @@ static func tell(events: Array, state: MatchState, before: TableView, after: Tab
 					loud.append(line)
 			"LookedAtCardsEvent":
 				var zone: String = ZONES.get(e.get("zone"), "")
-				state.note("%s looks at %s%s." % [name.call(player), UiKit.plural(e.get("count", 1), "card"), "" if zone == "" else " in exile" if zone == "exile" else " in a " + zone], player)
+				var where := "" if zone == "" else " in exile" if zone == "exile" else " in a " + zone
+				var count: int = e.get("count", 1)
+				# Cards that are looked at one by one make one line.
+				if looked and looked.line == state.log[-1].id and looked.who == player and looked.where == where:
+					count += looked.count
+					state.log.pop_back()
+				state.note("%s looks at %s%s." % [name.call(player), UiKit.plural(count, "card"), where], player)
+				looked = {"line": state.log[-1].id, "who": player, "where": where, "count": count}
 			# The viewer's event holds the kind only.
 			"EngineFaultEvent": state.note("The rules engine could not carry something out and went on (%s)." % UiKit.words(TableView.text(e, "kind")).to_lower())
 			"TokenCreatedEvent": state.note("%s appears." % name.call(id), owner.call(id))
@@ -112,7 +122,10 @@ static func decided(q: Dictionary, answer: Variant, state: MatchState) -> String
 		var labels: Array = q.payload.get("labels", [])
 		var source: Variant = q.reason.get("source") if q.get("reason") is Dictionary else null
 		var chosen := PackedStringArray()
-		for i: int in answer.selectModes.modes: if i >= 0 and i < labels.size(): chosen.append(state.mode("OBJ_%d" % source if source != null else "", labels, i))
+		for i: int in answer.selectModes.modes: if i >= 0 and i < labels.size(): 
+			var words := state.mode("OBJ_%d" % source if source != null else "", labels, i)
+			# The log has no pictures of mana, so a color is only named.
+			chosen.append(words.get_slice("} ", 1) if CardReading.is_colors(str(labels[i])) else words)
 		if chosen: return "%s chooses: %s" % [who, "; ".join(chosen)]
 	elif "selectReplacement" in answer:
 		var effects: Array = q.payload.get("effects", [])

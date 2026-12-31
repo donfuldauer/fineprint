@@ -7,6 +7,7 @@ extends Control
 ##   id=home play gallery cosmetics settings help error
 ##   id=hud hud2 hud4 spectate wait emotes log inspect banner toast pause concede zone detail handoff gameover
 ##   id=<CHOICE_TYPE>, with v=<variant>, pick=OBJ_1,PLAYER_2 and press=<button label>
+##     about=<text of the asking card> beside=OBJ_7,OBJ_9
 ##   also: place=vesper scale=1.4 won=0|draw open=ixaru keys=1 still=1
 
 const MENUS: Array[String] = ["home", "play", "gallery", "cosmetics", "settings", "help", "error"]
@@ -124,7 +125,10 @@ func _choice(kind: String, variant: String) -> void:
 	var hud := _hud(state)
 	var change: Dictionary = UiSamples.data.variants.get(kind + ":" + variant, {})
 	var ctx: Dictionary = change.get("ctx", UiSamples.data.samples[kind].get("ctx", {}))
-	var panel := ChoicePanel.create(UiSamples.request(kind, change), UiSamples.context(print, ctx))
+	var context := UiSamples.context(print, ctx)
+	if "about" in _options: context.about = {"name": "Test Herald", "text": _options.about}
+	context.beside = Array(str(_options.get("beside", "")).split(",", false))
+	var panel := ChoicePanel.create(UiSamples.request(kind, change), context)
 	hud.decision(panel)
 	for key in str(_options.get("pick", "")).split(",", false): panel.pick(key)
 	for label in str(_options.get("press", "")).split(",", false):

@@ -20711,3 +20711,27 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** CR 731.3a. One permanent leaves, but an effect that follows it finds each of its cards, as FOLLOW_MOVE already does.
 
 **Alternatives:** a second trigger for the other card (the permanent died only once).
+
+## Lumen — questions during an unfinished resolution
+
+**Decision:** `choiceAdvice` returns `shown`: the cards that the unfinished resolution moved to a public zone, and hands that it revealed to the chooser, each with its zone. The player view itself still shows the state before the resolution.
+
+**Rationale:** REQ-API-002, REQ-CORE-004. A question such as "put one of the milled cards into your hand" named object ids that no view held, so a client could only show unknown cards. The advice is private to the chooser, and only holds what the chooser may already see.
+
+**Alternatives:** publishing the state in the middle of a resolution as the player view (other players would see it, and a take-back would have to be hidden again); names inside the question (every payload would change).
+
+## Lumen — payments and orders that need no question
+
+**Decision:** with automatic payment on, a cost that can be paid by lands alone is paid without a panel, if each of these abilities costs only the tap and only makes mana. Creatures, damage, a rider on the mana, other payment methods and optional payments still ask. Triggers of the same ability of copies of one card are put in the engine's order without a question. So is a choice of targets or cards that has nothing to choose from and may be empty.
+
+**Rationale:** REQ-CAST-001, REQ-EVENT-002. Every spell from a deck with lands of several colors opened the same panel, and its answer was nearly always the shown taps. Triggers whose texts, sources and causes are alike have one outcome in every order that a player can tell apart. *Settings > Play* turns automatic payment off, and a cast can be taken back until it is on the stack.
+
+**Alternatives:** a stricter plan by the engine only (it offers none when two different lands would do); asking every time (what the sweep found tiresome).
+
+## Lumen — words for what the engine names by an id
+
+**Decision:** panels show the printed line behind a cost, a mode, a trigger or an ability, found by its id and place in the text. If the text doesn't tell for certain which line it is, the panel shows the engine's own words, never a guess.
+
+**Rationale:** REQ-API-002. Labels such as `a.m2` or `ADDITIONAL.a0` say nothing to a player.
+
+**Alternatives:** texts inside the engine's questions (the engine keeps no printed text for them).

@@ -65,7 +65,8 @@ lines and lists them, and the enlarged card names them in the gallery and in a m
 
 *Settings > Play* has automatic pass and automatic payment, and three more stops that are off at first:
 the order of cards that go to a graveyard together, your own spells, and the end step. A pass is never
-automatic while you have mana in your pool. When a match is over, **Save replay** writes its log to a
+automatic while you have mana in your pool. Automatic payment only taps lands that just make mana. Anything
+else is shown first, and **Pay** does it. When a match is over, **Save replay** writes its log to a
 file. That file holds every hidden card, so it is not offered during a match.
 
 ## Open it in the editor

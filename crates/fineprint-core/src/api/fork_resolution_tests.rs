@@ -493,6 +493,95 @@ fn req_api_004_shown_cards_keep_identity_and_index() {
     }
 }
 
+/// REQ-API-002, REQ-CORE-004, CR 608.2d, CR 701.17a: the advice names the cards that the
+/// resolution moved before its question, which the player view does not hold yet.
+#[test]
+fn req_api_002_advice_shows_cards_moved_by_the_resolution() {
+    let milled = json!({"conditions": [{"pred": "SAME_AS", "ref": "BOUND", "var": "$moved"},
+        {"pred": "IS_CREATURE"}], "op": "AND", "zones": ["GRAVEYARD"]});
+    let effect = json!([{"op": "FOLLOW_MOVE", "bind": "$moved", "body": [
+        {"op": "MILL", "player": you(), "count": {"LITERAL": 3}},
+        {"op": "CHOOSE_FROM", "bind": "$taken", "body": [
+            {"op": "MOVE", "objects": {"ref": "BOUND", "var": "$taken"}, "toZone": "HAND"}],
+            "choice": {"kind": "OBJECTS", "chooser": you(), "min": {"LITERAL": 0},
+                "max": {"LITERAL": 1}, "candidates": {"SELECTOR": milled}}}]}]);
+    let decks = vec![deck(4, &[(GREEN, 20)]), deck_of(GREEN, 20)];
+    let mut t = Table::new(effect, decks, 7, 3);
+    t.cast_until("CR 608.2d");
+    let q = t.e.get_pending_choice(t.id).unwrap().unwrap();
+    let crate::choice::ChoicePayload::SelectObjectsFromZone { candidates } = &q.payload else {
+        panic!("{q:?}");
+    };
+    assert!(!candidates.is_empty());
+    let advice = t.e.choice_advice(t.id, P1, q.request_id).unwrap();
+    assert_eq!(advice.shown.len(), 3);
+    assert!(
+        advice
+            .shown
+            .iter()
+            .all(|s| s.zone == "graveyards" && s.card.card_def_id.is_some())
+    );
+    let view = t.e.get_player_view(t.id, Viewer::Player(P1)).unwrap();
+    let view = json!(view).to_string();
+    for id in candidates {
+        let id = crate::view::object_wire(*id);
+        assert!(advice.shown.iter().any(|s| s.card.object_id == id));
+        assert!(!view.contains(&format!("\"{id}\"")));
+    }
+}
+
+/// REQ-API-002, REQ-CORE-004, CR 701.9b, CR 701.20a: the advice shows a hand that was revealed to
+/// the chooser, with the object ids of the candidates only, and nothing of a hand that was not.
+#[test]
+fn req_api_002_advice_shows_only_a_revealed_hand() {
+    let foe = json!({"ref": "EACH_OPPONENT"});
+    let hand = json!({"player": foe, "pred": "OWNED_BY"});
+    let creatures =
+        json!({"op": "AND", "zones": ["HAND"], "conditions": [hand, {"pred": "IS_CREATURE"}]});
+    let discard = json!({"op": "DISCARD", "player": foe, "count": {"LITERAL": 1}, "choice": {
+        "kind": "OBJECTS", "chooser": you(), "min": {"LITERAL": 1}, "max": {"LITERAL": 1},
+        "candidates": {"SELECTOR": creatures}}});
+    let reveal = json!({"op": "REVEAL",
+        "objects": {"player": foe, "pred": "OWNED_BY", "zones": ["HAND"]}});
+    for (seed, revealed) in [(1, true), (3, true), (1, false)] {
+        let effect = if revealed {
+            json!([reveal, discard])
+        } else {
+            json!([discard])
+        };
+        let mut mixed = deck_of(GREEN, 10);
+        mixed.main.extend(deck_of(CASCADER, 10).main);
+        let mut t = Table::new(effect, vec![deck(20, &[]), mixed], 6, seed);
+        t.cast_until("CR 701.9b");
+        let q = t.e.get_pending_choice(t.id).unwrap().unwrap();
+        let crate::choice::ChoicePayload::SelectObjectsFromZone { candidates } = &q.payload else {
+            panic!("{q:?}");
+        };
+        let shown = t.e.choice_advice(t.id, P1, q.request_id).unwrap().shown;
+        if !revealed {
+            assert!(shown.is_empty(), "{shown:?}");
+            continue;
+        }
+        let in_hand = t.session(t.id).live.zones.contents(ZoneId::Hand(P2)).len();
+        assert_eq!(shown.len(), in_hand);
+        assert!(
+            shown
+                .iter()
+                .all(|s| s.zone == "hands" && s.card.card_def_id.is_some())
+        );
+        let named: BTreeSet<_> = shown
+            .iter()
+            .map(|s| s.card.object_id.clone())
+            .filter(|id| id.starts_with("OBJ_"))
+            .collect();
+        let asked: BTreeSet<_> = candidates
+            .iter()
+            .map(|&id| crate::view::object_wire(id))
+            .collect();
+        assert_eq!(named, asked);
+    }
+}
+
 /// REQ-API-004, CR 734.1, CR 701.23a: the window of another player's search is hidden. A sample
 /// continues at the next question if it has no such window, passes one that only it has, and
 /// never tells which of both the match had.
