@@ -47,6 +47,8 @@ pub(super) struct Hooks {
     // paradigm (CR 702.192a).
     pub(super) resolved_names: std::collections::BTreeSet<(PlayerId, String)>,
     pub(super) assembling_entry: bool,
+    /// What follows the entries of the batch that is being carried out.
+    pub(super) entered_then: Vec<super::replacement::EntryFollowup>,
     // Only while a MOVE emits its own batch. Restored even when a choice
     // interrupts planning, so no seed survives into a checkpoint.
     pub(super) entering: Option<MoveEntry>,
@@ -138,7 +140,7 @@ pub(super) struct Hooks {
     pub(super) open_zones: Vec<(super::open_zones::OpenZone, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, open_zones, playing_land, restart_keeps } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
+crate::rename::rename_ids!(Hooks { entered_then, former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, open_zones, playing_land, restart_keeps } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
 
 pub(super) use crate::interp::moved_key;
 
@@ -1947,6 +1949,9 @@ impl World {
                             AttachTarget::Card(_) => return true,
                         };
                         !self.combat_selects(r, "host", target)
+                            // CR 702.16n. What is attached to it already may stay.
+                            || self.permanents.attached_to(id) == Some(host)
+                                && self.combat_selects(r, "keepAttached", id)
                             || params.contains_key("attachments")
                                 && !self.combat_selects(r, "attachments", id)
                     }
@@ -2351,6 +2356,7 @@ impl World {
         }
         for (id, group) in &registry.live_prevention {
             registry.damage_targets.remove(id);
+            registry.redirects.remove(id);
             if group.source.is_some() {
                 registry.damage_sources.remove(id);
             }
@@ -2475,6 +2481,7 @@ impl World {
         for done in more {
             self.after_move(choices, &done)?;
         }
+        self.after_entries(choices)?;
         for done in instead {
             self.instead_of_destruction(choices, &done)?;
         }

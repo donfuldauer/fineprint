@@ -117,6 +117,16 @@ pub trait TriggerEnv {
         *reference == ReferenceAST::Controller && player == reg.controller
     }
 
+    /// CR 603.8. The objects that `each` selects now, for the state trigger `reg`.
+    fn objects_in_state(
+        &self,
+        _view: StateView,
+        _reg: &TriggerRegistration,
+        _each: &ObjectSelectorAST,
+    ) -> Vec<ObjectId> {
+        Vec::new()
+    }
+
     /// Whether this source actually dealt positive damage to this particular
     /// object earlier this turn (CR 120.8, 400.7). Events without history
     /// cannot witness a match.
@@ -244,7 +254,7 @@ fn event_regs(regs: &[TriggerRegistration]) -> Vec<EventReg<'_>> {
                 matcher,
                 look_back: look_back_kind(matcher),
             }),
-            Trigger::PhaseStep { .. } | Trigger::State(_) => None,
+            Trigger::PhaseStep { .. } | Trigger::State(_) | Trigger::StateEach { .. } => None,
         })
         .collect();
     out.sort_by(|a, b| {
@@ -580,6 +590,14 @@ fn exiled_from_you(event: &TriggerEvent, from: &str, you: PlayerId) -> bool {
     }
 }
 
+/// CR 603.2c. The source by which `matcher` groups simultaneous damage, if it does.
+fn damage_source(matcher: &EventMatcher, event: &TriggerEvent) -> Option<ObjectId> {
+    if matcher.batch_by != Some(BatchBy::Source) {
+        return None;
+    }
+    event.subject_post.or(event.subject_pre)
+}
+
 /// For “a creature is dealt damage” or “one or more counters on a creature”
 /// group simultaneous occurrences by the affected player or permanent.
 fn recipient_group(matcher: &EventMatcher, event: &TriggerEvent) -> Option<DamageTarget> {
@@ -861,9 +879,12 @@ pub(crate) fn detect_in_scope(
     let post_list = env.registrations(StateView::PostEvent);
     let pre = event_regs(&pre_list);
     let post = event_regs(&post_list);
-    let states = post_list
-        .iter()
-        .any(|r| matches!(r.ability.trigger, Trigger::State(_)));
+    let states = post_list.iter().any(|r| {
+        matches!(
+            r.ability.trigger,
+            Trigger::State(_) | Trigger::StateEach { .. }
+        )
+    });
 
     // CR 603.2, CR 603.10: match every event against the registrations of its view.
     let mut candidates: Vec<Candidate<'_>> = Vec::new();
@@ -910,6 +931,9 @@ pub(crate) fn detect_in_scope(
                         Some(p) => Some(p),
                         None => continue,
                     },
+                    // The group is told by its source below, not by a player.
+                    Some(BatchBy::Source) if event.subject_post.is_none() => continue,
+                    Some(BatchBy::Source) => None,
                 };
                 // CR 603.2c: EACH triggers per occurrence; ONE_OR_MORE once per batch or group.
                 if er.matcher.batch == Some(DslEventBatch::OneOrMore) {
@@ -933,6 +957,7 @@ pub(crate) fn detect_in_scope(
                         er.reg.ability.base.ability_id.as_str(),
                         player,
                         recipient_group(er.matcher, event),
+                        damage_source(er.matcher, event),
                     );
                     if let Some(&c) = grouped.get(&key) {
                         candidates[c].additional.extend(additional);

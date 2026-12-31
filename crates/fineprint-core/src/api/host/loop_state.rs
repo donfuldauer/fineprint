@@ -402,7 +402,8 @@ impl World {
         });
         let waiting = play.waiting.iter().filter_map(|(t, _)| {
             let source = t.source.filter(|_| t.origin == TriggerOrigin::State)?;
-            Some((source, self.limit_key(source, &t.ability_id)))
+            let limit = self.limit_key(source, &t.ability_id);
+            Some((source, crate::triggers::state_key(&limit, &t.bindings)))
         });
         let present: BTreeSet<(ObjectId, String)> = stacked.chain(waiting).collect();
         let mut entries: Vec<Vec<u8>> = used
@@ -410,9 +411,17 @@ impl World {
             .filter_map(|(source, key)| {
                 let mut entry = Vec::new();
                 ranks.get(source)?.encode_canonical(&mut entry);
+                // The object of a state trigger about each object, if it has one.
+                let (key, object) = match key.rsplit_once(crate::triggers::STATE_OBJECT_MARK) {
+                    Some((key, id)) => (key, Some(ObjectId::new(id.parse().ok()?))),
+                    None => (key.as_str(), None),
+                };
                 let (name, grantor) = self.ranked_key(*source, key, ranks)?;
                 name.encode_canonical(&mut entry);
                 grantor.encode_canonical(&mut entry);
+                if let Some(object) = object {
+                    ranks.get(&object)?.encode_canonical(&mut entry);
+                }
                 Some(entry)
             })
             .collect();
@@ -968,6 +977,13 @@ fn effect_conditions<'a>(effect: &'a [Instruction], out: &mut Vec<&'a PredicateA
                 target_conditions(targets.as_deref(), out);
                 if let Trigger::State(condition) = trigger {
                     out.push(condition);
+                }
+                if let Trigger::StateEach {
+                    each: fineprint_dsl::expr::ObjectSelectorAST::Filter(f),
+                    ..
+                } = trigger
+                {
+                    out.extend(f.predicate.as_deref());
                 }
                 effect_conditions(effect, out);
             }

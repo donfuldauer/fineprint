@@ -220,6 +220,7 @@ impl World {
         }
         let natural = self.visit_die();
         let mut results = [natural];
+        self.offer_changed_rolls(c, p, &mut results)?;
         self.exchange_die(c, p, 6, &mut results)?;
         self.visit_venues(p, natural, results[0])
     }

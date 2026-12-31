@@ -474,6 +474,7 @@ impl World {
         };
         let bound = match &event.ability.trigger {
             Trigger::Event(m) => m.bind.clone().unwrap_or_default(),
+            Trigger::StateEach { bind, .. } => BTreeMap::from([("object".into(), bind.clone())]),
             Trigger::PhaseStep { .. } | Trigger::State(_) => BTreeMap::new(),
         };
         let number = || EventField::Value(FilterValue::Int(1));

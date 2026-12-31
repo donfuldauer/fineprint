@@ -95,6 +95,42 @@ fn moved_and_more(a: &ReplacementAbilityAST) -> Option<&[fineprint_dsl::effect::
     }
 }
 
+/// "If [this holds], that player instead puts it onto the battlefield, then does something more":
+/// the condition, judged before the entry with the player as THAT_PLAYER, and the instructions.
+fn entered_and_more(
+    a: &ReplacementAbilityAST,
+) -> Option<(
+    &fineprint_dsl::expr::PredicateAST,
+    &[fineprint_dsl::effect::Instruction],
+)> {
+    let [
+        ReplacementOp::ModifyEvent { set },
+        ReplacementOp::Instead { instructions },
+    ] = a.replace_with.as_slice()
+    else {
+        return None;
+    };
+    match set.get("thenIf") {
+        Some(Field::Predicate(test)) if set.len() == 1 && a.matcher.event == EventKind::Enters => {
+            Some((test, instructions))
+        }
+        _ => None,
+    }
+}
+
+/// What a replacement still does once the object `entrant` has entered.
+#[derive(Clone, Debug)]
+pub(super) struct EntryFollowup {
+    source: ObjectId,
+    controller: PlayerId,
+    ability: String,
+    instructions: Vec<fineprint_dsl::effect::Instruction>,
+    /// The player under whose control the object enters.
+    player: PlayerId,
+}
+
+crate::rename::rename_ids!(EntryFollowup { source, instructions } keep { controller, ability, player });
+
 /// The action of a rule by which something else happens instead of a destruction.
 const DESTROYED_INSTEAD: &str = "DESTROYED_INSTEAD";
 
@@ -1052,6 +1088,29 @@ pub(super) fn counter_modes(
 /// The total of the dice that the controller rolled as the object enters (CR 706.3).
 pub(super) const ENTRY_ROLLED: &str = "entry.rolled";
 
+/// The key of the permanent, chosen as an object enters, that it enters attached to.
+pub(super) const ENTERS_ATTACHED: &str = "attachedTo";
+
+/// REQ-ING-008. Why play can't let `spec` choose what an object enters attached to.
+pub(super) fn attached_choice_fault(
+    spec: &fineprint_dsl::choice::ChoiceSpec,
+) -> Option<&'static str> {
+    use fineprint_dsl::choice::{ChoiceCandidates, ChoiceKind};
+    let sound = spec.kind == ChoiceKind::Objects
+        && matches!(spec.candidates, Some(ChoiceCandidates::Selector(_)))
+        && matches!(
+            spec.chooser,
+            fineprint_dsl::expr::PlayerSelectorAST::Ref(ReferenceAST::Controller)
+        )
+        && spec.hidden.is_none()
+        && spec.random.is_none()
+        && spec.reveal_to.is_none()
+        && spec.min.is_none()
+        && spec.max.is_none();
+    (!sound)
+        .then_some("what it enters attached to is one object among some that its controller sees")
+}
+
 /// The numbers that instructions carried out as an object enters leave for its counters.
 const ENTRY_TALLIES: [&str; 6] = [
     "entry.moved",
@@ -1269,6 +1328,10 @@ pub(super) struct Entry {
     /// CR 723.3a. It enters with its prepare spell available.
     /// It enters attacking (CR 508.4).
     attacking: bool,
+    /// The permanent that it enters attached to.
+    attached: Option<ObjectId>,
+    /// What follows its entry.
+    then: Vec<EntryFollowup>,
     prepared: bool,
     begin_day: bool,
     /// CR 603.12. The card it copied is exiled by a reflexive trigger.
@@ -1285,7 +1348,7 @@ pub(super) struct Entry {
 /// permanent is controlled.
 pub(super) const COUNTER_IF_REVEAL: &str = "counterIfRevealOrControl";
 
-crate::rename::rename_ids!(Entry { copy, values } keep { form, becomes, unpaid, controller, loyalty_reduction, transformed, flipped, creature_counters, this_turn, copy_ends, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token, face_down, attacking });
+crate::rename::rename_ids!(Entry { copy, values, attached, then } keep { form, becomes, unpaid, controller, loyalty_reduction, transformed, flipped, creature_counters, this_turn, copy_ends, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token, face_down, attacking });
 
 impl Entry {
     pub(super) fn enters_face_down(&self) -> bool {
@@ -1306,6 +1369,8 @@ impl Entry {
             && self.this_turn.is_empty()
             && !self.tapped
             && !self.attacking
+            && self.attached.is_none()
+            && self.then.is_empty()
             && !self.prepared
             && !self.begin_day
             && !self.exile_copied
@@ -1538,6 +1603,22 @@ impl World {
     }
 
     /// CR 614.6, 615.5. As [`World::run_instead`], for the ability `ability` of the source of `ctx`.
+    /// The numbers that `native.choice.each` left for `id`.
+    fn numbers_of_players(&self, id: ObjectId) -> BTreeMap<String, i64> {
+        let kept = |key: &str| {
+            let parts = [".player.", ".count.", crate::memory::CHOSE];
+            parts.iter().any(|part| key.contains(part))
+        };
+        let memory = self.memories.get(id).into_iter();
+        memory
+            .flat_map(crate::memory::Memory::choices)
+            .filter_map(|(key, value)| match value {
+                crate::memory::ChoiceValue::Number(n) if kept(key) => Some((key.to_string(), *n)),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub(super) fn perform_replacement(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -1608,6 +1689,28 @@ impl World {
         }
         let id = rule.ability.base.ability_id.clone();
         self.perform_replacement(choices, ctx, &id, instructions)
+    }
+
+    /// CR 614.1a, 614.6. Carries out what follows the entries of the batch that is over.
+    pub(super) fn after_entries(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        if self.play.hooks.assembling_entry {
+            return Ok(());
+        }
+        for done in std::mem::take(&mut self.play.hooks.entered_then) {
+            if self.game_over.is_some()
+                || self.has_lost(done.controller)
+                || self.has_lost(done.player)
+            {
+                continue;
+            }
+            let mut ctx = self.linked_context(done.controller, done.source);
+            ctx.that_player = Some(done.player);
+            self.perform_replacement(choices, ctx, &done.ability, &done.instructions)?;
+        }
+        Ok(())
     }
 
     fn perform_body(
@@ -4793,6 +4896,28 @@ impl World {
                 .any(chooses)
                 .then(|| (self.guard(c), base.as_deref().cloned()));
             let mut apply = || -> Result<(), Interrupt> {
+                if let Some((test, more)) = entered_and_more(&rule.ability) {
+                    let before = base.as_deref().unwrap_or(self);
+                    let mut ctx = before.linked_context(rule.controller, rule.source);
+                    ctx.that_player = Some(controller);
+                    let holds = match crate::interp::InterpEnv::object(before, rule.source) {
+                        Some(view) => {
+                            crate::interp::eval_predicate_object(before, &ctx, test, &view)
+                                .map_err(|e| failure(e.to_string()))?
+                        }
+                        None => false,
+                    };
+                    if holds {
+                        plan.then.push(EntryFollowup {
+                            source: rule.source,
+                            controller: rule.controller,
+                            ability: rule.ability.base.ability_id.clone(),
+                            instructions: more.to_vec(),
+                            player: controller,
+                        });
+                    }
+                    return Ok(());
+                }
                 if let Some((spec, labels, n)) = counter_modes(&rule.ability) {
                     use crate::choice::{
                         Generated, ResolvedCandidates, ResolvedChoice, generate_request,
@@ -4845,6 +4970,41 @@ impl World {
                                 self.kept_choice(c, &ctx, what, base.as_deref(), Some(object))?;
                             plan.values.extend(kept);
                         }
+                        // CR 614.12, 701.3a. The entrant is judged as it would be on the battlefield.
+                        ReplacementOp::Choose { choice, store } if store == ENTERS_ATTACHED => {
+                            if let Some(why) = attached_choice_fault(choice) {
+                                return Err(unsupported(why));
+                            }
+                            let Some(fineprint_dsl::choice::ChoiceCandidates::Selector(among)) =
+                                &choice.candidates
+                            else {
+                                return Err(broken("no candidates"));
+                            };
+                            let ctx = self.linked_context(controller, object);
+                            let before = base.as_deref().unwrap_or(self);
+                            let mut candidates = crate::interp::select_objects(before, &ctx, among)
+                                .map_err(|e| failure(e.to_string()))?
+                                .items;
+                            candidates.retain(|&id| {
+                                id != object
+                                    && self.permanents.get(id).is_some()
+                                    && projected.attachable_to(entrant, id)
+                            });
+                            let picked = crate::effects::choose_objects(
+                                self,
+                                c,
+                                &ctx,
+                                crate::effects::ObjectChoice {
+                                    spec: Some(choice.as_ref()),
+                                    default_chooser: controller,
+                                    candidates,
+                                    min: usize::from(choice.up_to != Some(true)),
+                                    max: 1,
+                                    cr: "CR 614.12",
+                                },
+                            )?;
+                            plan.attached = picked.first().copied();
+                        }
                         // CR 614.12a. What is done as the object enters happens before it does.
                         ReplacementOp::Instead { instructions } if rule.self_only() => {
                             if plan.token {
@@ -4860,7 +5020,12 @@ impl World {
                                 .and_then(|m| m.spell_history())
                                 .and_then(|h| h.x_value);
                             let id = &rule.ability.base.ability_id;
+                            let earlier = self.numbers_of_players(object);
                             self.perform_replacement(c, ctx, id, instructions)?;
+                            // CR 607.2d. The permanent keeps what each player chose for it.
+                            let now = self.numbers_of_players(object);
+                            let new = now.into_iter().filter(|(k, n)| earlier.get(k) != Some(n));
+                            plan.counts.extend(new);
                             if let Some(base) = base.as_deref_mut() {
                                 base.mirror_departures(self, &held)?;
                             }
@@ -5504,12 +5669,14 @@ impl World {
                                         else {
                                             return Err(unsupported("missing entry counter value"));
                                         };
-                                        crate::interp::eval_value(
-                                            self,
-                                            &self.linked_context(controller, object),
-                                            value,
-                                        )
-                                        .map_err(|e| failure(e.to_string()))?
+                                        let mut ctx = self.linked_context(controller, object);
+                                        // CR 614.12. What it enters as a copy of, if anything.
+                                        let copied = plan.copy.iter();
+                                        let copied = copied
+                                            .map(|(id, _)| crate::interp::Referent::Object(*id));
+                                        ctx.bindings.insert("$copied".into(), copied.collect());
+                                        crate::interp::eval_value(self, &ctx, value)
+                                            .map_err(|e| failure(e.to_string()))?
                                     }
                                     Some(Field::Name(key))
                                         if matches!(
@@ -6230,6 +6397,10 @@ impl World {
         }
         if plan.attacking {
             self.put_attacking(c, &[id], None)?;
+        }
+        self.play.hooks.entered_then.extend(plan.then);
+        if let Some(host) = plan.attached.filter(|h| self.permanents.get(*h).is_some()) {
+            self.attach_entrant(id, AttachTarget::Permanent(host))?;
         }
         self.keep(id, &plan.values);
         // CR 707.5. Its abilities can name the permanent that it copied, if that is still there.

@@ -585,7 +585,7 @@ fn req_dsl_006_007_009_small_closed_sets() {
         ["EACH", "ONE_OR_MORE"]
     );
     check_wire_enum(EventBatch::ALL, EventBatch::as_str, EventBatch::from_wire);
-    assert_eq!(BatchBy::ALL.len(), 2);
+    assert_eq!(BatchBy::ALL.len(), 4);
     check_wire_enum(BatchBy::ALL, BatchBy::as_str, BatchBy::from_wire);
     assert_eq!(ActivationTiming::ALL.len(), 21);
     assert_eq!(

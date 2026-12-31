@@ -16,6 +16,19 @@ use super::event::EventField;
 use super::lookback::StateView;
 use crate::memory::MemoryTable;
 
+/// The reserved binding with the object that an instance of a [`Trigger::StateEach`] is about.
+pub(crate) const STATE_OBJECT: &str = "$stateObject";
+/// What stands between the [`TriggerEnv::limit_key`] and the object in the key of such an instance.
+pub(crate) const STATE_OBJECT_MARK: &str = "|on.";
+
+/// The key of the instance with these `bindings` of the ability with the limit key `limit`.
+pub(crate) fn state_key(limit: &str, bindings: &BTreeMap<String, EventField>) -> String {
+    match bindings.get(STATE_OBJECT) {
+        Some(EventField::Object(id)) => format!("{limit}{STATE_OBJECT_MARK}{}", id.get()),
+        _ => limit.to_owned(),
+    }
+}
+
 /// The state-trigger tracker (REQ-EVENT-002, CR 603.8): which state-trigger instances are
 /// outstanding.
 ///
@@ -86,41 +99,58 @@ impl StateTriggers {
         regs.sort_by(|a, b| {
             (a.source, &a.ability.base.ability_id).cmp(&(b.source, &b.ability.base.ability_id))
         });
-        let empty: BTreeMap<String, EventField> = BTreeMap::new();
         let mut out = Vec::new();
         for reg in &regs {
-            let Trigger::State(pred) = &reg.ability.trigger else {
-                continue;
+            // What it triggers for: the state as a whole, or each object that is in the state.
+            let (pred, cases) = match &reg.ability.trigger {
+                Trigger::State(pred) => (Some(pred), vec![BTreeMap::new()]),
+                Trigger::StateEach { each, bind } => {
+                    let mut ids = env.objects_in_state(StateView::PostEvent, reg, each);
+                    ids.sort_unstable();
+                    ids.dedup();
+                    let case = |id| {
+                        [bind.as_str(), STATE_OBJECT]
+                            .map(|var| (var.to_owned(), EventField::Object(id)))
+                            .into()
+                    };
+                    (None, ids.into_iter().map(case).collect())
+                }
+                _ => continue,
             };
             // CR 113.2c: a copy is told from the others by what granted it, not by its place
             // among them, which changes as they come and go.
-            let key = (reg.source, env.limit_key(StateView::PostEvent, reg));
-            // CR 603.8: no new instance while the existing one has not left the stack.
-            if self.outstanding.contains(&key) {
-                continue;
+            let limit = env.limit_key(StateView::PostEvent, reg);
+            for bindings in cases {
+                let key = (reg.source, state_key(&limit, &bindings));
+                // CR 603.8: no new instance while the existing one has not left the stack.
+                if self.outstanding.contains(&key) {
+                    continue;
+                }
+                // CR 603.8: triggers as soon as the game state matches the condition.
+                if pred.is_some_and(|pred| {
+                    !env.condition_holds(StateView::PostEvent, reg, pred, &bindings)
+                }) {
+                    continue;
+                }
+                // CR 603.4: the intervening "if" clause is checked when the trigger event occurs.
+                if let Some(cond) = &reg.ability.intervening_if
+                    && !env.condition_holds(StateView::PostEvent, reg, cond, &bindings)
+                {
+                    continue;
+                }
+                if !allowed(reg) || !reg.count_if_allowed(memory, &limit, turn) {
+                    continue;
+                }
+                self.outstanding.insert(key);
+                out.push(WaitingTrigger {
+                    source: reg.source,
+                    controller: reg.controller,
+                    ability_id: reg.ability.base.ability_id.clone(),
+                    look_back: None,
+                    event_indices: Vec::new(),
+                    bindings,
+                });
             }
-            // CR 603.8: triggers as soon as the game state matches the condition.
-            if !env.condition_holds(StateView::PostEvent, reg, pred, &empty) {
-                continue;
-            }
-            // CR 603.4: the intervening "if" clause is checked when the trigger event occurs.
-            if let Some(cond) = &reg.ability.intervening_if
-                && !env.condition_holds(StateView::PostEvent, reg, cond, &empty)
-            {
-                continue;
-            }
-            if !allowed(reg) || !reg.count_if_allowed(memory, &key.1, turn) {
-                continue;
-            }
-            self.outstanding.insert(key);
-            out.push(WaitingTrigger {
-                source: reg.source,
-                controller: reg.controller,
-                ability_id: reg.ability.base.ability_id.clone(),
-                look_back: None,
-                event_indices: Vec::new(),
-                bindings: BTreeMap::new(),
-            });
         }
         out
     }

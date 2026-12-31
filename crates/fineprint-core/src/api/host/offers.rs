@@ -22,6 +22,8 @@ const MAY_PAY: &str = "MAY_PAY";
 /// dice: to roll some of them again, and to change one result by 1.
 const REROLL_DICE: &str = "REROLL_DICE";
 const CHANGE_ROLL: &str = "CHANGE_ROLL";
+/// The member of a `CHANGE_ROLL` that is offered for each die that is rolled, not once each turn.
+const EACH_ROLL: &str = "eachRoll";
 /// The delayed trigger that a payment ends. Only the engine writes it.
 const DELAYED: &str = "delayedTrigger";
 
@@ -65,16 +67,24 @@ pub(super) fn offer_fault(rule: &RuleModification) -> Option<String> {
     if !named && !matches!(action, REROLL_DICE | CHANGE_ROLL) {
         return None;
     }
-    let known =
-        |k: &String| matches!(k.as_str(), "action" | "players" | "costs") || named && k == "name";
+    let each = rule.params.get(EACH_ROLL);
+    let known = |k: &String| {
+        matches!(k.as_str(), "action" | "players" | "costs")
+            || named && k == "name"
+            || action == CHANGE_ROLL && k == EACH_ROLL
+    };
     let sound = rule.kind == RuleKind::ZoneRule
         && rule.cost.is_none()
         && rule.params.contains_key("players")
         && costs_of(rule).is_some()
         && (!named || name_of(rule).is_some())
+        && each.is_none_or(|v| *v == true)
         && rule.params.keys().all(known);
     (!sound).then(|| {
-        format!("{action}: a ZONE_RULE with players and costs, and MAY_PAY with a one-word name")
+        format!(
+            "{action}: a ZONE_RULE with players and costs, MAY_PAY with a one-word name, and \
+             CHANGE_ROLL perhaps with `eachRoll`: true"
+        )
     })
 }
 
@@ -289,6 +299,46 @@ impl World {
             let by = if at % 2 == 0 { 1 } else { -1 };
             results[at / 2] = results[at / 2].saturating_add(by);
         }
+        self.offer_each_roll(choices, who, results)
+    }
+
+    /// CR 706.3. The offers that come after every die: each source can change each result once, as
+    /// long as its costs are paid.
+    fn offer_each_roll(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        who: PlayerId,
+        results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        let rules = self.live_rules()?;
+        let offers: Vec<_> = (rules.applying(RuleKind::ZoneRule, who))
+            .filter(|e| e.action() == Some(CHANGE_ROLL) && each_roll(e))
+            .filter_map(|e| Some((e.source?, costs_of(&e.modification)?)))
+            .collect();
+        for (source, costs) in offers {
+            let mut left: Vec<usize> = (0..results.len()).collect();
+            while !left.is_empty() {
+                let mut ctx = super::environment::context(who, source);
+                if !self.pay_resolution_cost(choices, who, &costs, false, &mut ctx)? {
+                    break;
+                }
+                let offered: Vec<(String, usize, i64)> = (left.iter())
+                    .flat_map(|&i| {
+                        [1, -1].map(|by| {
+                            let to = results[i].saturating_add(by);
+                            (format!("{} becomes {to}", die(i, results[i])), i, to)
+                        })
+                    })
+                    .collect();
+                let labels = offered.iter().map(|(label, ..)| label.clone()).collect();
+                let word = text(choices, who, source, "ANCHOR_WORD", labels)?;
+                let (_, i, to) = (offered.into_iter())
+                    .find(|(label, ..)| *label == word)
+                    .ok_or_else(invalid)?;
+                results[i] = to;
+                left.retain(|&other| other != i);
+            }
+        }
         Ok(())
     }
 
@@ -305,7 +355,7 @@ impl World {
         }
         let rules = self.live_rules()?;
         let offers: Vec<_> = (rules.applying(RuleKind::ZoneRule, who))
-            .filter(|e| e.action() == Some(action))
+            .filter(|e| e.action() == Some(action) && !each_roll(e))
             .filter_map(|e| Some((e.source?, costs_of(&e.modification)?)))
             .collect();
         let mut paid = Vec::new();
@@ -322,6 +372,11 @@ impl World {
         }
         Ok(paid)
     }
+}
+
+/// Whether the offer comes after every roll.
+fn each_roll(entry: &crate::layers::RuleEntry) -> bool {
+    entry.modification.params.contains_key(EACH_ROLL)
 }
 
 /// The words for the die `i` with the result `n`.

@@ -503,7 +503,12 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
                 ops.iter()
                     .any(|op| {
                         matches!(op, ReplacementOp::Skip | ReplacementOp::Prevent { .. })
-                            || (!own && matches!(op, ReplacementOp::Instead { .. }))
+                            || (!own
+                                && matches!(op, ReplacementOp::Instead { .. })
+                                && super::entered_and_more(a).is_none())
+                            || matches!(op, ReplacementOp::ModifyEvent { set }
+                                if set.contains_key("thenIf"))
+                                && (own || super::entered_and_more(a).is_none())
                     })
                     .then_some("this change")
             }

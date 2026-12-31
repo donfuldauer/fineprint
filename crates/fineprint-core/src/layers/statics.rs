@@ -1906,7 +1906,7 @@ trait Known {
 enum Donors {
     /// The cards that the source exiled by this link, or that were used to craft it.
     Linked(String),
-    /// Permanents.
+    /// Permanents, or cards in graveyards.
     Among(ObjectSelectorAST),
 }
 
@@ -2189,8 +2189,10 @@ impl Known for Live<'_> {
                 let ids = crate::interp::select_objects(&env, self.ctx, &filter)
                     .map_err(|e| unsupported(format!("STATIC keywords: {e}")))?;
                 for id in ids.items {
-                    if let Some(value) = values.get(&id) {
-                        out.push((id, value.characteristics.abilities.clone()));
+                    let settled = values.get(&id).map(|v| v.characteristics.abilities.clone());
+                    let base = || Some(self.board.world.base(id)?.characteristics.abilities);
+                    if let Some(abilities) = settled.or_else(base) {
+                        out.push((id, abilities));
                     }
                 }
             }
@@ -2284,6 +2286,9 @@ impl Known for Live<'_> {
         {
             self.settle_noted(params);
             settle_words(params, self.text);
+            if let Some(id) = self.ctx.source {
+                pin_grantor(params, id);
+            }
         }
         Ok(members)
     }
@@ -2354,11 +2359,19 @@ fn compile_parts(
             .ok_or_else(invalid)?;
         let ty = m.params.get("cardType").and_then(|v| v.as_str());
         let triggered = m.params.get("andTriggered");
+        let only_triggered = m.params.get("onlyTriggered");
         let once = m.params.get("oncePerTurn");
-        let extras = [ty.is_some(), triggered.is_some(), once.is_some()];
+        let extras = [
+            ty.is_some(),
+            triggered.is_some(),
+            once.is_some(),
+            only_triggered.is_some(),
+        ];
         if m.params.len() != 1 + extras.iter().filter(|x| **x).count()
             || triggered.is_some_and(|v| v != true)
             || once.is_some_and(|v| v != true)
+            || only_triggered.is_some_and(|v| v != true)
+            || only_triggered.is_some() && (triggered.is_some() || once.is_some())
             || m.power.is_some()
             || m.toughness.is_some()
             || part.layer != Layer::L6
@@ -2367,7 +2380,13 @@ fn compile_parts(
         {
             return Err(invalid());
         }
-        let mut gained = known.linked_activations(link, ty, triggered.is_some())?;
+        let both = triggered.or(only_triggered).is_some();
+        let mut gained = known.linked_activations(link, ty, both)?;
+        if only_triggered.is_some() {
+            gained.retain(|one| {
+                matches!(one, LayerModification::AddAbility(AbilityAST::Triggered(_)))
+            });
+        }
         // CR 602.5b. "Only once each turn", beside a limit of its own.
         for change in gained.iter_mut().filter(|_| once.is_some()) {
             if let LayerModification::AddAbility(AbilityAST::Activated(a)) = change {
@@ -2539,7 +2558,7 @@ fn gained_keywords(
         (None, Some(cards)) => {
             let cards = serde_json::from_value(cards.clone()).map_err(|_| invalid())?;
             if !matches!(&cards, ObjectSelectorAST::Filter(f)
-                if f.zones.as_deref() == Some(&[Zone::Battlefield]))
+                if matches!(f.zones.as_deref(), Some([Zone::Battlefield | Zone::Graveyard])))
                 || !gate_selector(&cards)
             {
                 return Err(invalid());
@@ -3027,6 +3046,7 @@ pub(crate) fn reads_affected(m: &Modification) -> bool {
     fn names(e: &ValueExpressionAST) -> bool {
         match e {
             ValueExpressionAST::Attr { reference, .. } => *reference == ReferenceAST::Affected,
+            ValueExpressionAST::Memory(key) => crate::memory::asks_choice_of_affected(key),
             ValueExpressionAST::Math { lhs, rhs, .. } => names(lhs) || names(rhs),
             ValueExpressionAST::Count(sel)
             | ValueExpressionAST::Aggregate { selector: sel, .. }
@@ -3091,6 +3111,16 @@ pub(crate) fn for_affected(
             ValueExpressionAST::Math { lhs, rhs, .. } => {
                 bind(lhs, object)?;
                 bind(rhs, object)
+            }
+            // CR 607.2d. What the controller of the object chose for the source.
+            ValueExpressionAST::Memory(key) if crate::memory::asks_choice_of_affected(key) => {
+                *e = match object.and_then(|(_, o)| o.controller) {
+                    Some(p) => ValueExpressionAST::Memory(
+                        key.replace(".$affected", &format!(".player.{}", p.get())),
+                    ),
+                    None => ValueExpressionAST::Literal(0),
+                };
+                Ok(())
             }
             _ => Ok(()),
         }
@@ -3283,6 +3313,23 @@ fn unreadable_effect(ability: &serde_json::Value) -> Option<String> {
     None
 }
 
+// Pin the original grantor in the live AST. Costs run before the stack
+// object exists, so neither context bindings nor a later attachment lookup
+// can identify the appropriate instance for both payment and resolution.
+fn pin_grantor(value: &mut serde_json::Value, id: ObjectId) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("ref").is_some_and(|r| r == "GRANT_SOURCE") {
+                map.insert("grantObject".into(), id.get().into());
+            } else {
+                map.values_mut().for_each(|v| pin_grantor(v, id));
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|v| pin_grantor(v, id)),
+        _ => {}
+    }
+}
+
 /// REQ-DSL-014, REQ-ING-008. The ability that an `ADD_ABILITY` or a member of `ADD_ABILITIES`
 /// grants, or why it is refused: the DSL can't read it (it is no object, has no id, or its keyword
 /// has a malformed name), or it is a keyword that can't work ([`crate::keywords::check_instance`]).
@@ -3290,25 +3337,9 @@ fn granted_ability(
     ability: &serde_json::Value,
     source: Option<ObjectId>,
 ) -> Result<AbilityAST, String> {
-    // Pin the original grantor in the live AST. Costs run before the stack
-    // object exists, so neither context bindings nor a later attachment lookup
-    // can identify the appropriate instance for both payment and resolution.
-    fn pin(value: &mut serde_json::Value, id: ObjectId) {
-        match value {
-            serde_json::Value::Object(map) => {
-                if map.get("ref").is_some_and(|r| r == "GRANT_SOURCE") {
-                    map.insert("grantObject".into(), id.get().into());
-                } else {
-                    map.values_mut().for_each(|v| pin(v, id));
-                }
-            }
-            serde_json::Value::Array(items) => items.iter_mut().for_each(|v| pin(v, id)),
-            _ => {}
-        }
-    }
     let mut live = ability.clone();
     if let Some(id) = source {
-        pin(&mut live, id);
+        pin_grantor(&mut live, id);
     }
     let ability = serde_json::from_value(live)
         .map_err(|e| unreadable_effect(ability).unwrap_or_else(|| e.to_string()))?;

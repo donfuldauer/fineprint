@@ -763,6 +763,9 @@ impl World {
                 continue;
             };
             let base = permanent.controller();
+            if base != player && self.control_banned(object, player) {
+                continue;
+            }
             let id = self
                 .game
                 .register_effect(

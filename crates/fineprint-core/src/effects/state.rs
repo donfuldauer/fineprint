@@ -226,6 +226,11 @@ pub trait StateHost: TokenHost {
     fn phasing_out_prohibited(&self, _object: ObjectId) -> bool {
         false
     }
+    /// Whether an effect says that `player` can't gain control of `object` (CR 101.2). The default
+    /// is no.
+    fn control_prohibited(&self, _object: ObjectId, _player: PlayerId) -> bool {
+        false
+    }
     /// One simultaneous layer-2 control change (CR 613.1b, CR 611.2c: the affected set is fixed now): each `(object, new controller)`; removes each from combat (CR 506.4); restarts each one's continuous-control turn number at the current turn (CR 302.6, REQ-ZONE-001); records the ControlChanged events for triggers.
     ///
     /// # Errors
@@ -946,7 +951,7 @@ fn exchange_control<H: StateHost>(
         return Ok(());
     };
     // CR 701.12b: the same controller: the exchange does nothing.
-    if ca == cb {
+    if ca == cb || host.control_prohibited(*a, cb) || host.control_prohibited(*b, ca) {
         return Ok(());
     }
     host.change_control(&[(*a, cb), (*b, ca)], &DurationAST::Permanent, ctx.source)

@@ -88,5 +88,7 @@ pub use lki::{
     CharacteristicsProvider, Information, InformationUser, LkiRecord, LkiStore,
     capture_lki_on_move, information_for,
 };
-pub(crate) use record::{CAST_FACT, CHOSEN_WORDS, NOTED_TYPE, chosen_player_key};
+pub(crate) use record::{
+    CAST_FACT, CHOSE, CHOSEN_WORDS, NOTED_TYPE, asks_choice_of_affected, chosen_player_key,
+};
 pub use record::{ChoiceValue, Memory, MemoryTable, SpellHistory};

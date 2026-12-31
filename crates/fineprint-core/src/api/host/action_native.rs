@@ -49,10 +49,15 @@ fn each_choice(
     use fineprint_dsl::choice::{ChoiceKind, ChoiceSpec};
     let players = serde_json::from_value(params.get("players")?.clone()).ok()?;
     let mut spec: ChoiceSpec = serde_json::from_value(params.get("choice")?.clone()).ok()?;
-    spec.hidden = Some(true);
+    // CR 101.4. In the open, a later player knows what the earlier ones chose.
+    let open = params.get("open");
+    if open.is_some_and(|v| *v != true) {
+        return None;
+    }
+    spec.hidden = open.is_none().then_some(true);
     let store = params.get("store")?.as_str()?;
     let word = !store.is_empty() && store.chars().all(|c| c.is_ascii_alphanumeric());
-    let sound = params.len() == 3
+    let sound = params.len() == 3 + usize::from(open.is_some())
         && word
         && matches!(spec.kind, ChoiceKind::Number | ChoiceKind::Mode)
         && super::entry_choices::fault(&spec, each_key(&spec)).is_none();
@@ -303,6 +308,8 @@ impl World {
                     if let Some(count) = numbers.get_mut(&format!("{store}.count.{word}")) {
                         *count += 1;
                     }
+                    let chose = crate::memory::CHOSE;
+                    numbers.insert(format!("{store}{chose}{word}.player.{}", player.get()), 1);
                     let at = words.iter().position(|w| *w == word).unwrap_or(0);
                     (i64::try_from(at + 1).unwrap_or(0), word)
                 }

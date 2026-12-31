@@ -813,6 +813,7 @@ for_each_target: None,
         },
         82 => I::RedirectDamage {
                   live_group: Default::default(),
+                  optional: Default::default(),
             from: gen_subject(rng),
             to: gen_subject(rng),
             duration: gen_duration(rng),

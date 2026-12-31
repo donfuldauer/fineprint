@@ -1952,6 +1952,7 @@ impl World {
                     crate::replacement::Redirect {
                         source: id,
                         optional: Some(rule.base.ability_id.clone()),
+                        asks: None,
                         reoffer: false,
                     },
                 );

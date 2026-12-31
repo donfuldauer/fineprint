@@ -1602,11 +1602,13 @@ impl Instruction {
                 duration,
                 amount,
                 live_group,
+                optional,
             } => {
                 m.serialize_entry("from", from)?;
                 m.serialize_entry("to", to)?;
                 m.serialize_entry("duration", duration)?;
                 put_opt(m, "liveGroup", live_group.then_some(&true))?;
+                put_opt(m, "optional", optional.then_some(&true))?;
                 put_opt(m, "amount", amount.as_ref())
             }
             I::ExchangeLife { first, second } => {

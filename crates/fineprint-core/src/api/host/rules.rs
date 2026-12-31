@@ -212,6 +212,18 @@ impl World {
         })
     }
 
+    /// CR 101.2. Whether an effect says that other players can't gain control of the permanent `id`,
+    /// and `player` is one of them.
+    pub(super) fn control_banned(&self, id: ObjectId, player: PlayerId) -> bool {
+        self.live_rules().is_ok_and(|rules| {
+            rules.entries(RuleKind::Prohibition).iter().any(|e| {
+                e.action() == Some("GAIN_CONTROL")
+                    && e.controller != player
+                    && self.combat_selects(e, "objects", id)
+            })
+        })
+    }
+
     /// CR 101.2, 732.1. Whether an effect says that it can't become night.
     pub(super) fn night_banned(&self) -> bool {
         self.live_rules().is_ok_and(|rules| {

@@ -60,7 +60,7 @@ impl TrialEvent {
     fn of(a: &TriggeredAbilityAST, d: &CardDefinitionDSL, text: &TextTokenStream) -> Option<Self> {
         let selector = match &a.trigger {
             Trigger::Event(m) => m.subject.as_ref(),
-            Trigger::PhaseStep { .. } | Trigger::State(_) => None,
+            Trigger::PhaseStep { .. } | Trigger::State(_) | Trigger::StateEach { .. } => None,
         };
         let subject = match selector {
             Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))) => None,

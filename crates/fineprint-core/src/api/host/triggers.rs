@@ -726,6 +726,15 @@ impl TriggerEnv for Views<'_> {
         registrations.retain(|r| r.ability.base.is_mana_ability != Some(true));
         registrations
     }
+    fn objects_in_state(
+        &self,
+        v: StateView,
+        r: &TriggerRegistration,
+        each: &ObjectSelectorAST,
+    ) -> Vec<ObjectId> {
+        let w = self.at(v);
+        interp::select_objects(w, &matcher_context(w, r), each).map_or_else(|_| vec![], |s| s.items)
+    }
     fn object_matches(
         &self,
         v: StateView,
@@ -3738,7 +3747,8 @@ impl World {
         // CR 603.8, 113.2c. The board is still the one on which the state triggers triggered.
         let state_key = |w: &World, t: &PendingTrigger| {
             let source = t.source.filter(|_| t.origin == TriggerOrigin::State)?;
-            Some(w.limit_key(source, &t.ability_id))
+            let limit = w.limit_key(source, &t.ability_id);
+            Some(crate::triggers::state_key(&limit, &t.bindings))
         };
         // The abilities whose older mode choices are forgotten. Those placed together keep theirs.
         let mut renewed = std::collections::BTreeSet::new();

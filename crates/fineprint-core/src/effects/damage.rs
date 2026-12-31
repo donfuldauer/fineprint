@@ -106,9 +106,14 @@ fn dispatch<H: EffectHost>(
             duration,
             amount,
             live_group,
+            optional,
         } => {
             if *live_group {
-                return redirect_group(host, ctx, from, to, duration, amount.is_some());
+                let how = (amount.is_some(), *optional);
+                return redirect_group(host, ctx, from, to, duration, how);
+            }
+            if *optional {
+                return Err(broken("an optional redirection needs liveGroup"));
             }
             redirect_damage(host, ctx, from, to, duration, amount.as_ref())
         }
@@ -838,7 +843,7 @@ fn redirect_group<H: EffectHost>(
     from: &EventSubject,
     to: &EventSubject,
     duration: &DurationAST,
-    pool: bool,
+    (pool, optional): (bool, bool),
 ) -> Result<(), Interrupt> {
     use crate::replacement::{LivePrevention, Modification};
     use fineprint_dsl::expr::Zone;
@@ -885,6 +890,7 @@ fn redirect_group<H: EffectHost>(
             source_zone: None,
             recipient,
             include_controller: false,
+            optional,
         },
     );
     host.expire_effect(id, duration).map_err(host_err)
@@ -1025,6 +1031,7 @@ fn prevent<H: EffectHost>(
             source_zone,
             recipient,
             include_controller: controller,
+            optional: false,
         })
     } else {
         if controller {

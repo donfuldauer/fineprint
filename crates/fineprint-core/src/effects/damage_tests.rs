@@ -1302,6 +1302,7 @@ fn req_dsl_010_redirect_resolves_the_finite_amount_once() {
         duration: DurationAST::UntilEndOfTurn,
         amount: Some(lit(n)),
         live_group: false,
+        optional: false,
     };
     assert_eq!(drun(&h, &ctx1(), &op(0), &[]).done().registry.len(), 0);
     let out = drun(&h, &ctx1(), &op(2), &[]).done();

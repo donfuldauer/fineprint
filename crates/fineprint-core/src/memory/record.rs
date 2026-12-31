@@ -203,6 +203,16 @@ pub(crate) const CHOSEN_WORDS: [&str; 8] = [
     "chosenWord",
 ];
 
+/// What stands before the word in the key of a number that is 1 if a player chose that word for the
+/// source: `<store>.chose.<word>.player.<id>`.
+pub(crate) const CHOSE: &str = ".chose.";
+
+/// Whether `key` asks for the word that the controller of the affected object chose for the source
+/// (CR 607.2d): `<store>.chose.<word>.$affected`.
+pub(crate) fn asks_choice_of_affected(key: &str) -> bool {
+    key.contains(CHOSE) && key.ends_with(".$affected")
+}
+
 /// The keys under which the creature types noted for a permanent are kept, each with its name.
 pub(crate) const NOTED_TYPE: &str = "noted.type.";
 

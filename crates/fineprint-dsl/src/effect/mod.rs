@@ -735,6 +735,9 @@ pub enum Instruction {
         /// `from` is a filter of permanents, read again for each damage (JSON `liveGroup`, `true`
         /// when given).
         live_group: bool,
+        /// The controller is asked for each damage (JSON `optional`, `true` when given). Only with
+        /// `liveGroup`.
+        optional: bool,
     },
     /// CR 506.4. Remove attackers or blockers without clearing damage.
     RemoveFromCombat {

@@ -415,6 +415,9 @@ impl World {
 }
 
 impl StateHost for World {
+    fn control_prohibited(&self, object: ObjectId, player: PlayerId) -> bool {
+        self.control_banned(object, player)
+    }
     fn face_up_prohibited(&self, object: ObjectId) -> bool {
         self.banned_for(&self.play.rules, "TURN_FACE_UP", object)
     }
