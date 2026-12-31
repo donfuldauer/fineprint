@@ -1694,6 +1694,8 @@ impl RulesEngine {
             {
                 return Err("unverified session definition".into());
             }
+            // REQ-ING-008, REQ-NFR-006. A save is untrusted: it gets registration's cost limit.
+            super::host::check_cost_sizes(&def)?;
             if cards.insert(def.card_def_id.clone(), def).is_some() {
                 return Err("a card definition is listed twice".to_owned());
             }

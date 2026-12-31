@@ -351,6 +351,9 @@ impl StateHost for World {
                 })
         })
     }
+    fn turn_exiled_face_up(&mut self, id: ObjectId) {
+        self.zones.reveal_exiled(id);
+    }
     fn set_face_down_profile(&mut self, id: ObjectId, profile: &str) -> Result<(), ChoiceError> {
         let controller = self
             .live_controller(id)

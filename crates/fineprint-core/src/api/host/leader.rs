@@ -34,6 +34,10 @@ impl Command {
             self.leaders.insert(c, p);
         }
     }
+    /// The new cards of a restarted game have no state-based offer behind them.
+    pub(super) fn forget_checked(&mut self) {
+        self.checked.clear();
+    }
     pub(super) fn encode(&self, out: &mut Vec<u8>) {
         if self.leaders.is_empty() {
             return;
