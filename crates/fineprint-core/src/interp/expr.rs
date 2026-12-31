@@ -396,7 +396,11 @@ fn eval_pred(
         PredicateAST::HasDesignation { kind } => obj(&|s| s.designations.contains(kind)),
         PredicateAST::HasCounter { kind, compare: c } => match subject {
             Subject::Object(s) => {
-                let n = s.counters.get(kind).copied().unwrap_or(0);
+                let n = ctx
+                    .counter_kind(kind)
+                    .and_then(|kind| s.counters.get(kind))
+                    .copied()
+                    .unwrap_or(0);
                 match c {
                     None => n >= 1,
                     Some((cmp, v)) => compare(*cmp, n, eval_value(env, ctx, v)?),
@@ -584,6 +588,7 @@ pub fn eval_value(
                 PlayerAttr::LibrarySize => PlayerStat::LibrarySize,
                 PlayerAttr::GraveyardSize => PlayerStat::GraveyardSize,
                 PlayerAttr::Counters(kind) => PlayerStat::Counters(kind.clone()),
+                PlayerAttr::UnspentMana(kind) => PlayerStat::UnspentMana(kind.clone()),
                 PlayerAttr::Devotion(words) => {
                     let colors = words
                         .iter()
@@ -693,10 +698,9 @@ pub fn eval_value(
             }
         }
         ValueExpressionAST::Memory(key)
-            if matches!(
-                key.as_str(),
-                "activation.manaFrom.treasure" | "activation.manaFrom.creature"
-            ) =>
+            if key
+                .strip_prefix("activation.")
+                .is_some_and(|k| crate::mana::MANA_FROM.contains(&k)) =>
         {
             Ok(match ctx.chosen.get(key) {
                 Some(super::ChosenValue::Number(n)) => *n,
@@ -1255,7 +1259,7 @@ fn permanent_by_effect(
 /// The objects whose information `ATTR` reads through `reference`. CR 608.2h, 113.7a, 400.7: an
 /// object that has gone gives its last known information, not that of the object it became, unless
 /// [`permanent_by_effect`]. Only information: the reference itself names nothing for an action.
-fn information_sources(
+pub(crate) fn information_sources(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
     reference: &ReferenceAST,
@@ -1616,7 +1620,11 @@ fn eval_history(
             }
             Ok(n)
         }
-        HistoryAST::ManaSpentToCast { reference, color } => {
+        HistoryAST::ManaSpentToCast {
+            reference,
+            color,
+            source,
+        } => {
             let color = match color {
                 Some(w) => Some(resolve_word(env, ctx, w)?),
                 None => None,
@@ -1630,7 +1638,10 @@ fn eval_history(
                 resolve_reference(env, ctx, reference)?.items
             };
             Ok(sat_sum(items.into_iter().filter_map(|r| match r {
-                Referent::Object(id) => Some(env.mana_spent_to_cast(id, color.as_deref())),
+                Referent::Object(id) => Some(match source {
+                    Some(source) => env.mana_spent_from(id, source),
+                    None => env.mana_spent_to_cast(id, color.as_deref()),
+                }),
                 Referent::Player(_) => None,
             })))
         }

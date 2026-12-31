@@ -2275,7 +2275,7 @@ impl World {
                     interp::ChosenValue::Number(i64::from(index)),
                 );
             }
-            for key in ["manaFrom.treasure", "manaFrom.creature"] {
+            for key in crate::mana::MANA_FROM {
                 let count = crate::keywords::paid_times(history, key);
                 if count > 0 {
                     ctx.chosen.insert(

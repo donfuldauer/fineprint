@@ -118,11 +118,35 @@ impl Fixing<'_> {
                 all.iter_mut().for_each(|p| self.predicate(p));
             }
             PredicateAST::Not(p) => self.predicate(p),
+            // A word chosen while the effect was made stays what it is.
             PredicateAST::HasCounter {
-                compare: Some((_, value)),
-                ..
+                kind,
+                compare: None,
+            } => {
+                if let Some(word) = self.ctx.counter_kind(kind) {
+                    *kind = word.to_owned();
+                }
             }
-            | PredicateAST::ZonePosition { value, .. }
+            PredicateAST::HasName { value }
+            | PredicateAST::HasColor { value }
+            | PredicateAST::HasSubtype { value }
+            | PredicateAST::HasCardType { value } => {
+                if let fineprint_dsl::expr::WordRef::Chosen(key) = value
+                    && let Some(crate::interp::ChosenValue::Word(word)) = self.ctx.chosen.get(key)
+                {
+                    *value = fineprint_dsl::expr::WordRef::Name(word.clone());
+                }
+            }
+            PredicateAST::HasCounter {
+                kind,
+                compare: Some((_, value)),
+            } => {
+                if let Some(word) = self.ctx.counter_kind(kind) {
+                    *kind = word.to_owned();
+                }
+                self.value(value);
+            }
+            PredicateAST::ZonePosition { value, .. }
             | PredicateAST::ManaValue { value, .. }
             | PredicateAST::Power { value, .. }
             | PredicateAST::Toughness { value, .. } => self.value(value),

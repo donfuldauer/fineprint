@@ -24,6 +24,9 @@ mod sba;
 pub(super) use sba::LiveRedirects;
 mod shared_rules;
 use shared_rules::SharedRules;
+
+/// Beside the multiplier `MANA_SPENT_TO_CAST`: only mana from sources of this quality.
+pub(super) const MANA_SOURCE: &str = "counterManaSource";
 mod unread;
 pub(super) use unread::{unread, unread_entry_grant};
 
@@ -3270,9 +3273,16 @@ impl World {
                                             crate::keywords::paid_times(h, "kicker") as i64
                                         }),
                                     Some(Field::Name(key)) if key == "MANA_SPENT_TO_CAST" => {
-                                        crate::interp::InterpEnv::mana_spent_to_cast(
-                                            self, object, None,
-                                        )
+                                        match set.get(MANA_SOURCE) {
+                                            Some(Field::Name(source)) => {
+                                                crate::interp::InterpEnv::mana_spent_from(
+                                                    self, object, source,
+                                                )
+                                            }
+                                            _ => crate::interp::InterpEnv::mana_spent_to_cast(
+                                                self, object, None,
+                                            ),
+                                        }
                                     }
                                     Some(Field::Name(key))
                                         if matches!(

@@ -615,6 +615,7 @@ impl World {
                                 n.as_str(),
                                 "flying"
                                     | "haste"
+                                    | "fear"
                                     | "first strike"
                                     | "double strike"
                                     | "trample"
@@ -658,6 +659,11 @@ impl World {
                             }
                             ("tapUnlessPayLife", FilterValue::Int(n)) => *n > 0 && set.len() == 1,
                             ("counterKind", _) => counter,
+                            (super::replacement::MANA_SOURCE, FilterValue::Name(s)) => {
+                                fineprint_dsl::expr::MANA_SOURCES.contains(&s.as_str())
+                                    && matches!(set.get("counterMultiplier"),
+                                        Some(FilterValue::Name(n)) if n == "MANA_SPENT_TO_CAST")
+                            }
                             ("amount" | "counterCount", FilterValue::Int(n)) => *n > 0,
                             ("counterCountFrom", FilterValue::Name(n)) => {
                                 matches!(n.as_str(), "X" | "CHOSEN_CHAPTER")

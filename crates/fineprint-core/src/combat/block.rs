@@ -46,7 +46,7 @@
 //!   absent). Duplicate entries count separately. A bare `"attackers"` selector preserves the
 //!   each-blocker interpretation of FP-066. With `"perAttacker": true` and `"attackers"` but
 //!   no `"blockers"`, one requirement per selected attacker is obeyed when at least one eligible
-//!   blocker blocks it. Malformed per-attacker entries are ignored.
+//!   blocker blocks it; with `"blockers"` too, when at least one of those does. Malformed per-attacker entries are ignored.
 //! - `BLOCK_COST`: the cost list is [`RuleModification::cost`](fineprint_dsl::ability::RuleModification)
 //!   (an entry without a non-empty cost list has no effect). `"per": "EACH_BLOCK"` charges it
 //!   once per declared (blocker, attacker) pair with both selected; `"EACH_BLOCKER"` (the
@@ -420,6 +420,9 @@ struct Model<'h> {
     requirements: Vec<&'h RuleEntry>,
     /// The number of requirements satisfied by blocking each attacker at least once.
     per_attacker: BTreeMap<ObjectId, u64>,
+    /// The requirements that name the blockers too: obeyed once by each attacker that at least
+    /// one of those creatures blocks.
+    by_quality: Vec<(ObjectId, &'h RuleEntry)>,
     /// The applying block costs with a cost list, in application order.
     costs: Vec<(&'h RuleEntry, Per)>,
     /// The applying well-formed capacity entries.
@@ -533,13 +536,20 @@ impl<'h> Model<'h> {
             .collect();
         let mut requirements = Vec::new();
         let mut per_attacker = BTreeMap::<ObjectId, u64>::new();
+        let mut by_quality = Vec::new();
         for entry in rules.applying(RuleKind::BlockRequirement, defender) {
             let params = &entry.modification.params;
             match params.get("perAttacker") {
                 None => requirements.push(entry),
                 Some(Value::Bool(true))
-                    if params.contains_key(ATTACKERS) && !params.contains_key(BLOCKERS) =>
+                    if params.contains_key(ATTACKERS) && params.contains_key(BLOCKERS) =>
                 {
+                    let picked = attackers
+                        .iter()
+                        .filter(|&&id| selects_attacker(host, entry, id));
+                    by_quality.extend(picked.map(|&id| (id, entry)));
+                }
+                Some(Value::Bool(true)) if params.contains_key(ATTACKERS) => {
                     for &id in &attackers {
                         if selects_attacker(host, entry, id) {
                             let score = per_attacker.entry(id).or_default();
@@ -575,6 +585,7 @@ impl<'h> Model<'h> {
             evasions,
             requirements,
             per_attacker,
+            by_quality,
             costs,
             capacities,
         }
@@ -660,9 +671,19 @@ impl<'h> Model<'h> {
                 .any(|(b, set)| self.eligible.contains(&b) && set.contains(id))
                 .then_some(score)
         });
+        let by_quality = self.by_quality.iter().filter_map(|(id, entry)| {
+            declared(declaration)
+                .any(|(b, set)| {
+                    self.eligible.contains(&b)
+                        && set.contains(id)
+                        && selects_blocker(self.host, entry, b)
+                })
+                .then_some(1)
+        });
         declared(declaration)
             .map(|(b, set)| self.score(b, set))
             .chain(by_attacker)
+            .chain(by_quality)
             .fold(0, u64::saturating_add)
     }
 
@@ -839,7 +860,8 @@ fn solve_max(model: &Model<'_>) -> u64 {
         // A bound that no number of eligible blockers can reach never binds.
         let hi = hi.filter(|&h| h < blocker_count);
         let bonus = model.per_attacker.get(&a).copied().unwrap_or(0);
-        if lo >= 2 || hi.is_some() || bonus != 0 {
+        let named = model.by_quality.iter().any(|&(id, _)| id == a);
+        if lo >= 2 || hi.is_some() || bonus != 0 || named {
             let cap = hi
                 .map_or(lo, |h| h.max(lo))
                 .max(1)
@@ -849,12 +871,26 @@ fn solve_max(model: &Model<'_>) -> u64 {
             bonuses.push(bonus);
         }
     }
+    // Each requirement that names blockers has a place of its own, reached at most once.
+    let mut qualities: Vec<(usize, usize, &RuleEntry)> = Vec::new();
+    for &(a, entry) in &model.by_quality {
+        if let Some(&attacker) = constrained.get(&a) {
+            qualities.push((attacker, bounds.len(), entry));
+            bounds.push((0, None, 1));
+            bonuses.push(1);
+        }
+    }
     let track_alone = !model.alones.is_empty();
 
     let mut states: BTreeMap<(Vec<u64>, Alone), u64> = BTreeMap::new();
     states.insert((vec![0; bounds.len()], Alone::None), 0);
     for &b in &blockers {
         let options = blocker_options(model, b, &constrained);
+        let fulfils: Vec<(usize, usize)> = qualities
+            .iter()
+            .filter(|(_, _, entry)| selects_blocker(host, entry, b))
+            .map(|&(attacker, place, _)| (attacker, place))
+            .collect();
         let mut next: BTreeMap<(Vec<u64>, Alone), u64> = BTreeMap::new();
         for ((counts, alone), &value) in &states {
             'option: for ((set, is_declared), &score) in &options {
@@ -867,6 +903,11 @@ fn solve_max(model: &Model<'_>) -> u64 {
                         continue 'option;
                     }
                     c[k] = v.min(cap);
+                }
+                for &(attacker, place) in &fulfils {
+                    if set.contains(&attacker) {
+                        c[place] = 1;
+                    }
                 }
                 let al = if track_alone && *is_declared {
                     match alone {
@@ -2057,6 +2098,28 @@ mod unit_tests {
             .with("perAttacker", json!(true))]);
         assert_eq!(check(&h, &[(1, &[11])]), Ok(1));
         assert_eq!(check(&h, &[(1, &[11]), (2, &[11])]), Ok(1));
+    }
+
+    /// REQ-TURN-002. CR 509.1c. "Must be blocked by one of these if able" is one requirement.
+    #[test]
+    fn req_turn_002_blocked_by_one_of_a_quality() {
+        let h = H::new(&[1, 2, 3], &[11, 12]).with_rules(&[fx(1, RuleKind::BlockRequirement)
+            .blockers(&[1, 2])
+            .attackers(&[11])
+            .with("perAttacker", json!(true))]);
+        assert_eq!(max_block_requirements(&h), 1);
+        assert_eq!(check(&h, &[(1, &[11])]), Ok(1));
+        assert_eq!(check(&h, &[(1, &[12]), (2, &[11])]), Ok(1));
+        assert_eq!(check(&h, &[(1, &[11]), (2, &[11])]), Ok(1));
+        assert_eq!(
+            check(&h, &[(1, &[12]), (3, &[11])]),
+            Err(BlockIllegal::FewerRequirementsThanMax { obeyed: 0, max: 1 })
+        );
+        let h = H::new(&[3], &[11]).with_rules(&[fx(1, RuleKind::BlockRequirement)
+            .blockers(&[1])
+            .attackers(&[11])
+            .with("perAttacker", json!(true))]);
+        assert_eq!(check(&h, &[]), Ok(0));
     }
 
     #[test]

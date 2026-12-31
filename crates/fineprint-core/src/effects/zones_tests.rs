@@ -394,7 +394,7 @@ impl InterpEnv for Host {
             PlayerStat::HandSize => len(ZoneId::Hand(player)),
             PlayerStat::LibrarySize => len(ZoneId::Library(player)),
             PlayerStat::GraveyardSize => len(ZoneId::Graveyard(player)),
-            PlayerStat::Speed | PlayerStat::Counters(_) => 0,
+            PlayerStat::Speed | PlayerStat::Counters(_) | PlayerStat::UnspentMana(_) => 0,
         })
     }
     fn devotion(&self, _player: PlayerId, _colors: &[String]) -> i64 {
@@ -1436,6 +1436,8 @@ fn search(selector: ObjectSelectorAST, count: i64, choice: Option<ChoiceSpec>) -
         different_names: None,
         remainder_zone: None,
         split_chooser: None,
+        split_count: None,
+        remainder_tapped: None,
         shuffle_first: None,
         include_graveyard: None,
         include_hand: None,
@@ -1463,6 +1465,8 @@ fn search_each_player_is_one_batch() {
         different_names: None,
         remainder_zone: None,
         split_chooser: None,
+        split_count: None,
+        remainder_tapped: None,
         shuffle_first: None,
         include_graveyard: None,
         include_hand: None,
@@ -2015,6 +2019,8 @@ fn search_by_reference_reveal_to_and_unsupported_destination() {
         different_names: None,
         remainder_zone: None,
         split_chooser: None,
+        split_count: None,
+        remainder_tapped: None,
         shuffle_first: None,
         include_graveyard: None,
         include_hand: None,

@@ -456,6 +456,9 @@ impl InterpEnv for World {
         Some(view)
     }
     fn player_stat(&self, p: PlayerId, stat: &PlayerStat) -> Option<i64> {
+        if let PlayerStat::UnspentMana(kind) = stat {
+            return Some(self.unspent_mana(p, kind.as_deref()));
+        }
         if let Some(info) = self.play.last_players.get(&p) {
             match stat {
                 PlayerStat::HandSize => return i64::try_from(info.hand).ok(),
@@ -542,6 +545,15 @@ impl InterpEnv for World {
                         .map(|(_, n)| n)
                         .sum()
                 },
+            )
+    }
+    fn mana_spent_from(&self, id: ObjectId, source: &str) -> i64 {
+        self.lki
+            .get(id)
+            .and_then(|r| r.memory().spell_history())
+            .map_or_else(
+                || self.interp_env().mana_spent_from(id, source),
+                |h| h.mana_from(source),
             )
     }
     fn life_lost_this_way(&self) -> i64 {

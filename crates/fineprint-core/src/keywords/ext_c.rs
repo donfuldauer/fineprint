@@ -608,6 +608,7 @@ fn expand_extort(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             first_payer: None,
             cost_x: None,
             unpaid_bind: None,
+            mana_cost_of: None,
             if_paid: None,
             payer: controller(),
             cost: vec![CostAST::PayMana { mana: hybrid }],

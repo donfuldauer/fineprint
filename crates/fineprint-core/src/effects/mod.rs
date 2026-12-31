@@ -177,6 +177,8 @@ pub enum Prohibited {
     Draw(PlayerId),
     /// The permanent can't be sacrificed.
     Sacrifice(ObjectId),
+    /// What is resolving can't make the player discard cards.
+    Discard(PlayerId),
     /// The spell can't be countered (CR 113.6g).
     Counter(ObjectId),
     /// The permanent can't be regenerated (CR 701.19c).

@@ -426,6 +426,7 @@ fn history(w: &WordRef) -> Box<ValueExpressionAST> {
                 HistoryQuery::ManaSpentToCast {
                     reference: ReferenceAST::SelfRef,
                     color: Some(w.clone()),
+                    source: None,
                 },
             ))),
         }),
@@ -475,6 +476,7 @@ fn deep_predicate(w: &WordRef) -> PredicateAST {
                 HistoryQuery::ManaSpentToCast {
                     reference: ReferenceAST::SelfRef,
                     color: None,
+                    source: None,
                 },
             ))),
         },
@@ -535,6 +537,7 @@ fn resolve_predicate_each_path_errors() {
                 HistoryQuery::ManaSpentToCast {
                     reference: ReferenceAST::SelfRef,
                     color: Some(bad()),
+                    source: None,
                 },
             ))),
         },

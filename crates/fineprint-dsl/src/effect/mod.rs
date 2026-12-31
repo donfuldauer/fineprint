@@ -444,6 +444,10 @@ pub enum Instruction {
         remainder_zone: Option<Zone>,
         /// Who decides which single card goes to toZone after revealing.
         split_chooser: Option<PlayerSelectorAST>,
+        /// How many of the found cards the split puts in `toZone`; absent, one.
+        split_count: Option<u32>,
+        /// `Some(true)`: the rest enters the battlefield tapped.
+        remainder_tapped: Option<bool>,
         /// Shuffle the rest before putting the found cards on top (CR 701.24b).
         shuffle_first: Option<bool>,
         /// Include matching cards in that player's graveyard in the same decision.
@@ -1049,6 +1053,8 @@ pub enum Instruction {
         first_payer: Option<String>,
         /// X defined by the payment instruction, scoped to this cost and either outcome.
         cost_x: Option<ValueExpressionAST>,
+        /// The cost is the mana cost of this object (CR 118.6); `cost` is then empty.
+        mana_cost_of: Option<crate::expr::ReferenceAST>,
         /// Who pays.
         payer: PlayerSelectorAST,
         /// The cost (non-empty).

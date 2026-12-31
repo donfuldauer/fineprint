@@ -326,6 +326,8 @@ pub(crate) struct Play {
     /// Whether a payment that a resolving spell or ability asks for is being made (CR 118.12).
     /// Set only during the payment: never encoded or hashed.
     pub(super) paying_on_resolution: bool,
+    /// Whether the cost paid during the resolution was announced with {X}.
+    pub(super) paying_x: bool,
     /// CR 702.33. Scope restricted mana to this announced kicked spell
     /// while paying. Never encoded or hashed.
     pub(super) paying_kicker: Option<ObjectId>,
@@ -411,6 +413,9 @@ pub(crate) struct Play {
     pub(super) empty: ManaPool,
     pub(super) used_turn: BTreeMap<(ObjectId, String), u32>,
     pub(super) used_game: BTreeMap<(ObjectId, String), u32>,
+    /// How often each player has activated abilities of a keyword or loyalty abilities this turn,
+    /// while a card in the match asks.
+    pub(super) kind_uses: BTreeMap<(PlayerId, String), u32>,
     pub(super) loyalty: BTreeSet<ObjectId>,
     /// The permanents of `loyalty` that activated a loyalty ability twice this turn or more.
     pub(super) loyalty_again: BTreeSet<ObjectId>,
@@ -453,7 +458,7 @@ pub(crate) struct Play {
     pub(super) links: super::keyword_links::KeywordLinks,
 }
 
-crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, attack_history, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, paying_on_resolution, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, attack_history, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -728,6 +733,10 @@ impl Play {
         if !self.loyalty_again.is_empty() {
             out.extend_from_slice(b"loyalty-twice");
             self.loyalty_again.encode_canonical(out);
+        }
+        if !self.kind_uses.is_empty() {
+            out.extend_from_slice(b"kind-uses");
+            self.kind_uses.encode_canonical(out);
         }
         if !self.delayed_costs.is_empty() {
             out.extend_from_slice(b"delayed-costs");
@@ -3058,6 +3067,15 @@ impl World {
             rule.params
                 .get("ifAdditional")
                 .is_none_or(|key| additional.iter().any(|p| key == &p.keyword))
+                && rule.params.get("ifTargetMatches").is_none_or(|raw| {
+                    // CR 601.3e. The announced targets decide whether the permission applies.
+                    let ctx = super::environment::context(req.caster, stack_object);
+                    proposal
+                        .targets
+                        .iter()
+                        .flatten()
+                        .any(|&target| txn.state().target_matches(&ctx, raw, target))
+                })
         });
         if outside
             && timing.iter().any(|rule| {
@@ -4158,7 +4176,10 @@ impl ActionHost for World {
                                     key.as_str().is_some_and(|k| {
                                         self.offered_with_payment(&req, f, true, Some(k))
                                     })
-                                })
+                                }) && rule
+                                    .params
+                                    .get("ifTargetMatches")
+                                    .is_none_or(|raw| self.has_matching_target(&req, raw))
                             })),
                     own_permission,
                 })

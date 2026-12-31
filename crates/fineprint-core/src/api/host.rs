@@ -224,6 +224,9 @@ impl crate::layers::statics::StaticFacts for World {
     fn leader_identity(&self, player: PlayerId) -> u8 {
         World::leader_identity(self, player)
     }
+    fn unspent_mana(&self, player: PlayerId, kind: Option<&str>) -> i64 {
+        World::unspent_mana(self, player, kind)
+    }
     fn crime_this_turn(&self, player: PlayerId) -> bool {
         self.play.crimes.contains(&player)
     }
@@ -1564,6 +1567,7 @@ impl TurnHost for World {
         self.play.sacrificed.clear();
         self.play.entered.clear();
         self.play.used_turn.clear();
+        self.play.kind_uses.clear();
         self.play.attacked.clear();
         self.play.combat_declarations.clear();
         self.play.loyalty.clear();
@@ -1654,7 +1658,7 @@ impl TurnHost for World {
             // combat and unrestricted retention paths.
             combat || !pool.is_empty() || Self::keep_mana(&rules, p, None)
         });
-        Ok(())
+        self.refresh_unspent()
     }
 
     fn apply_phasing(&mut self, active: PlayerId) -> Result<(), Interrupt> {
@@ -2148,6 +2152,8 @@ mod transformed_tests;
 
 #[cfg(test)]
 mod back_face_entry_tests;
+#[cfg(test)]
+mod feat_5_tests;
 #[cfg(test)]
 mod shared_shapes_tests;
 

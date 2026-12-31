@@ -117,6 +117,23 @@ pub struct SpellHistory {
     pub exiled_to_pay: Vec<DurableRef>,
 }
 
+impl SpellHistory {
+    /// The mana from sources of one quality that was spent (CR 106.3, 400.7d).
+    #[must_use]
+    pub fn mana_from(&self, source: &str) -> i64 {
+        if source == "snow" {
+            return self
+                .mana_spent
+                .iter()
+                .filter(|((_, kind), _)| kind == source)
+                .map(|(_, n)| n)
+                .sum();
+        }
+        let key = format!("manaFrom.{source}");
+        i64::try_from(self.costs_paid.iter().filter(|k| **k == key).count()).unwrap_or(i64::MAX)
+    }
+}
+
 crate::rename::rename_ids!(SpellHistory { exiled_to_pay } keep { costs_paid, mana_spent, additional_costs, x_value, cast_face });
 
 impl CanonicalEncode for SpellHistory {

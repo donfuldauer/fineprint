@@ -22,7 +22,11 @@ fn sample(kind: ChoiceKind) -> ResolvedChoice {
         ChoiceKind::Objects => resolved(objects(&[3, 5, 7]), 1, 2),
         ChoiceKind::Mode => resolved(strings(&labels("mode", 3)), 1, 2),
         ChoiceKind::Number => resolved(ResolvedCandidates::None, 2, 6),
-        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::CardType | ChoiceKind::Pile => {
+        ChoiceKind::Color
+        | ChoiceKind::CreatureType
+        | ChoiceKind::CardType
+        | ChoiceKind::Pile
+        | ChoiceKind::CounterKind => {
             let l = vec![
                 "test.value_c".to_owned(),
                 "test.value_a".to_owned(),

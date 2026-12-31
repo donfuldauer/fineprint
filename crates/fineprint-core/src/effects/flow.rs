@@ -79,6 +79,12 @@ pub trait FlowHost: ContinuousHost {
         Vec::new()
     }
 
+    /// The mana cost of an object as it is or last was, and the value of its {X} (CR 202.1,
+    /// 107.3). `None` if it has no mana cost.
+    fn printed_mana_cost(&self, _id: ObjectId) -> Option<(fineprint_dsl::mana::ManaCostDSL, i64)> {
+        None
+    }
+
     /// Can this bound card be announced under the specified cast instruction?
     /// A host without an integrated casting pipeline cannot offer the option.
     ///
@@ -367,6 +373,7 @@ fn dispatch<H: FlowHost>(
         Instruction::Unless {
             unpaid_bind: None,
             first_payer: None,
+            mana_cost_of,
             cost_x,
             mandatory,
             payer,
@@ -381,16 +388,36 @@ fn dispatch<H: FlowHost>(
                 local.x = Some(value_of(host, ctx, expression)?.max(0));
             }
             let mut success = local.clone();
+            // CR 118.6, 202.1. The printed cost of an object, which is unpayable if it has none.
+            // Its X is its own, not that of this instruction.
+            let printed = match mana_cost_of {
+                None => None,
+                Some(reference) => {
+                    let object = crate::interp::information_sources(env(host), ctx, reference)
+                        .map_err(interp_err)?
+                        .into_iter()
+                        .find_map(|r| match r {
+                            Referent::Object(id) => Some(id),
+                            Referent::Player(_) => None,
+                        });
+                    let Some((mana, x)) = object.and_then(|id| host.printed_mana_cost(id)) else {
+                        return run_body(host, choices, &local, body);
+                    };
+                    success.x = Some(x);
+                    Some([fineprint_dsl::ability::CostAST::PayMana { mana }])
+                }
+            };
             let paid = match first_player(host, ctx, payer)? {
                 Some(p) => host.pay_resolution_cost(
                     choices,
                     p,
-                    cost,
+                    printed.as_ref().map_or(cost.as_slice(), |c| c.as_slice()),
                     *mandatory == Some(true),
                     &mut success,
                 )?,
                 None => false,
             };
+            success.x = local.x;
             if paid {
                 run_body(
                     host,
@@ -642,6 +669,50 @@ fn choose_from<H: FlowHost>(
             return Ok(());
         };
         let word = choose_word(host, choices, ctx, spec, chooser)?;
+        let mut inner = ctx.clone();
+        inner
+            .chosen
+            .insert(bind.to_owned(), crate::interp::ChosenValue::Word(word));
+        return run_body(host, choices, &inner, body);
+    }
+    if let (ChoiceKind::CounterKind, Some(ChoiceCandidates::Selector(selector))) =
+        (spec.kind, &spec.candidates)
+    {
+        // CR 122.1. The kinds that are on the objects as the choice is made.
+        let mut kinds = std::collections::BTreeSet::new();
+        for id in objects_of(host, ctx, selector)? {
+            if let Some(view) = host.object(id) {
+                kinds.extend(
+                    view.counters
+                        .into_iter()
+                        .filter(|(_, n)| *n > 0)
+                        .map(|(k, _)| k),
+                );
+            }
+        }
+        let Some(chooser) = first_player(host, ctx, &spec.chooser)? else {
+            return Ok(());
+        };
+        let kinds: Vec<String> = kinds.into_iter().collect();
+        let word = match kinds.as_slice() {
+            [] => return Ok(()),
+            [only] => only.clone(),
+            _ => {
+                let domain = ResolvedCandidates::Strings(kinds.clone());
+                let request = resolved(ctx, chooser, domain, 1, 1, vec![], "CR 608.2d");
+                let Generated::Ask(prompt) =
+                    generate_request(choices.next_request_id(), spec, request)?
+                else {
+                    return Err(broken("expected a public choice"));
+                };
+                match choices.ask(prompt)? {
+                    ChoiceResponse::SubmitChoiceValue {
+                        value: crate::choice::ChoiceValue::Text(word),
+                    } if kinds.contains(&word) => word,
+                    _ => return Err(failure("expected a kind of counter")),
+                }
+            }
+        };
         let mut inner = ctx.clone();
         inner
             .chosen

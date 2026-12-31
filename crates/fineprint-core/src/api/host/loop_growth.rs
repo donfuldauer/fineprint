@@ -296,6 +296,7 @@ impl World {
             previewed,
             activating,
             paying_on_resolution,
+            paying_x,
             paying_kicker,
             protected_spells,
             announced_sacrifices,
@@ -349,6 +350,7 @@ impl World {
             used_turn,
             loyalty_again,
             used_game,
+            kind_uses,
             loyalty,
             attacked,
             awaken,
@@ -389,6 +391,9 @@ impl World {
             "uses",
             &(used_turn, used_game, loyalty, state_triggers, state_keys),
         );
+        if !kind_uses.is_empty() {
+            put("kindUses", kind_uses);
+        }
         if !loyalty_again.is_empty() {
             put("loyaltyAgain", loyalty_again);
         }
@@ -460,7 +465,12 @@ impl World {
             &(
                 (own_symbols, cost_actions, activating, nested_cost, spending),
                 (items_ahead, previewed),
-                (paying_on_resolution, announced_sacrifices, delayed_costs),
+                (
+                    paying_on_resolution,
+                    paying_x,
+                    announced_sacrifices,
+                    delayed_costs,
+                ),
             ),
         );
         if nested_x_limit.is_some() {

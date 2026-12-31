@@ -289,13 +289,15 @@ fn take_unless(o: &mut Obj<'_>) -> JResult<Instruction> {
         .map(|items| instr_list(items, "ifPaid"))
         .transpose()?;
     let body = crate::ability::vec_of(o.req("body")?, "body", if_paid.is_none())?;
+    let mana_cost_of = opt(o, "manaCostOf")?;
     Ok(Instruction::Unless {
         mandatory: opt_bool(o, "mandatory")?,
         unpaid_bind: opt_string(o, "unpaidBind")?,
         first_payer: opt_string(o, "firstPayer")?,
         cost_x: opt(o, "costX")?,
         payer: req(o, "payer")?,
-        cost: costs(o, "cost")?,
+        cost: crate::ability::vec_of(o.req("cost")?, "cost", mana_cost_of.is_none())?,
+        mana_cost_of,
         body,
         if_paid,
     })
@@ -359,6 +361,11 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             different_names: opt_bool(o, "differentNames")?,
             remainder_zone: opt(o, "remainderZone")?,
             split_chooser: opt(o, "splitChooser")?,
+            split_count: o
+                .opt("splitCount")?
+                .map(|n| u32_of(n, "splitCount"))
+                .transpose()?,
+            remainder_tapped: opt_bool(o, "remainderTapped")?,
             shuffle_first: opt_bool(o, "shuffleFirst")?,
             include_graveyard: opt_bool(o, "includeGraveyard")?,
             include_hand: opt_bool(o, "includeHand")?,
@@ -490,7 +497,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
                 .transpose()?,
             divided: opt_bool(o, "divided")?,
             objects: req(o, "objects")?,
-            kind: string(o, "kind")?,
+            kind: crate::expr::counter_kind(o.req("kind")?)?,
             count: req(o, "count")?,
         },
         "REMOVE_COUNTERS" => I::RemoveCounters {

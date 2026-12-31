@@ -209,6 +209,8 @@ pub enum PlayerStat {
     GraveyardSize,
     /// Number of counters of that kind on the player.
     Counters(String),
+    /// Amount of unspent mana, of one type (by its letter) or of all.
+    UnspentMana(Option<String>),
 }
 
 /// The game as the interpreter reads it (REQ-DSL-003). The integration unit implements it on
@@ -339,6 +341,12 @@ pub trait InterpEnv {
     /// id of a permanent that the spell became; the result is then the payment carried in that
     /// permanent's spell history (CR 400.7d).
     fn mana_spent_to_cast(&self, spell: ObjectId, color: Option<&str>) -> i64;
+    /// Mana from sources of one quality (`fineprint_dsl::expr::MANA_SOURCES`) spent to cast
+    /// `spell`, in the same way (CR 106.3, 400.7d). Hosts that don't track it say 0.
+    fn mana_spent_from(&self, spell: ObjectId, source: &str) -> i64 {
+        let _ = (spell, source);
+        0
+    }
     /// The total life lost to the latest LOSE_LIFE instruction of the current resolution, after
     /// replacements ("life lost this way", CR 702.101a). Hosts that don't track it say 0.
     fn life_lost_this_way(&self) -> i64 {
@@ -401,6 +409,17 @@ fineprint_base::impl_canonical_struct!(EvalContext {
 });
 
 impl EvalContext {
+    /// The kind of counter that `kind` names: itself, or the kind bound to its `$` variable.
+    pub(crate) fn counter_kind<'a>(&'a self, kind: &'a str) -> Option<&'a str> {
+        if !kind.starts_with('$') {
+            return Some(kind);
+        }
+        match self.chosen.get(kind)? {
+            ChosenValue::Word(word) => Some(word),
+            _ => None,
+        }
+    }
+
     // CR 115.3. Multiple picks for one instance of "target" share a
     // slot. Keep the first in the public scalar view and the rest in a
     // private list. A DSL variable cannot contain a period.
