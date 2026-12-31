@@ -731,8 +731,8 @@ fn req_cast_002_instead_body_leaves_out_one_instruction() {
     }
 }
 
-// REQ-API-002. A printed replacement of an untapping is not read by a live match, so its broken
-// instruction doesn't matter: the permanent untaps and the turn goes on.
+// REQ-API-002. A live match replaces only the untapping of an untap step, so this replacement of
+// any untapping is reported as left out: the permanent untaps and the turn goes on.
 #[test]
 fn req_api_002_replaced_untapping_never_stops_the_match() {
     let odd = json!({"op":"INSTEAD","instructions":[gain(&unknown()[0]), gain(&lit(2))]});
@@ -742,7 +742,7 @@ fn req_api_002_replaced_untapping_never_stops_the_match() {
     ]);
     let card = thing("test.maker", abilities);
     let (m, faults) = play(&[card], &["test.maker", "!test.maker"], 3);
-    assert!(faults.is_empty(), "{faults:?}");
+    assert_eq!(faults, [["DEFINITION_ERROR"]]);
     assert_eq!(m.life(0), 21);
     // It was tapped in turn 1.
     let maker = m.permanents("test.maker");

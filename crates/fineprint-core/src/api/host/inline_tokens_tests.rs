@@ -1054,6 +1054,7 @@ fn req_ing_008_phrases_that_work_stay_accepted() {
         "MAX_SPEED",
         "POWER_UP",
         "FLASHBACK",
+        "BUSHIDO",
         "READ_AHEAD",
     ];
     let mut phrases = vec!["x".to_owned(), "test ability".into(), "Flying".into()];
