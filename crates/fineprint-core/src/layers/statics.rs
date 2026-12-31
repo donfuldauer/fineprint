@@ -1538,43 +1538,44 @@ fn expression(
             rhs: Box::new(expression(rhs, text)?),
         },
         V::Memory(key)
-            if matches!(
-                key.as_str(),
-                "controller.partySize"
-                    | "intensity"
-                    | "controller.boons"
-                    | "controller.spellsCastNotFromStartingDeck"
-                    | "controller.unlockedDoors"
-                    | "controller.greatestLeaderManaValue"
-                    | "controller.diceRolledThisTurn"
-                    | "controller.energyLostThisTurn"
-                    | "controller.venuesVisitedThisTurn"
-                    | "game.playersLost"
-                    | "game.minCreatures"
-                    | "opponent.minCreatures"
-                    | "turn.controllerActive"
-                    | "controller.startingDeckSize"
-                    | "controller.opponents"
-                    | "controller.dungeonsCompleted"
-                    | "game.handTotal"
-                    | "opponent.highestLife"
-                    | "game.minLife"
-                    | "game.maxLife"
-                    | "opponent.largestHand"
-                    | "opponent.totalPoison"
-                    | "controller.basicLandTypes"
-                    | "source.auras"
-                    | "source.attacksThisGame"
-                    | "source.equipment"
-                    | "source.modified"
-                    | "attachment.modified"
-                    | "source.auraOrEquipment"
-                    | "source.counters"
-                    | "attachment.auras"
-                    | "attachment.equipment"
-                    | "attachment.auraOrEquipment"
-                    | "attachment.counters"
-            ) =>
+            if key.starts_with("stored.")
+                || matches!(
+                    key.as_str(),
+                    "controller.partySize"
+                        | "intensity"
+                        | "controller.boons"
+                        | "controller.spellsCastNotFromStartingDeck"
+                        | "controller.unlockedDoors"
+                        | "controller.greatestLeaderManaValue"
+                        | "controller.diceRolledThisTurn"
+                        | "controller.energyLostThisTurn"
+                        | "controller.venuesVisitedThisTurn"
+                        | "game.playersLost"
+                        | "game.minCreatures"
+                        | "opponent.minCreatures"
+                        | "turn.controllerActive"
+                        | "controller.startingDeckSize"
+                        | "controller.opponents"
+                        | "controller.dungeonsCompleted"
+                        | "game.handTotal"
+                        | "opponent.highestLife"
+                        | "game.minLife"
+                        | "game.maxLife"
+                        | "opponent.largestHand"
+                        | "opponent.totalPoison"
+                        | "controller.basicLandTypes"
+                        | "source.auras"
+                        | "source.attacksThisGame"
+                        | "source.equipment"
+                        | "source.modified"
+                        | "attachment.modified"
+                        | "source.auraOrEquipment"
+                        | "source.counters"
+                        | "attachment.auras"
+                        | "attachment.equipment"
+                        | "attachment.auraOrEquipment"
+                        | "attachment.counters"
+                ) =>
         {
             expr.clone()
         }
@@ -2281,6 +2282,7 @@ impl Known for Live<'_> {
         if members.get("keyword").is_some_and(|k| k == "PROTECTION")
             && let Some(params) = members.get_mut("params")
         {
+            self.settle_noted(params);
             settle_words(params, self.text);
         }
         Ok(members)
@@ -4702,6 +4704,39 @@ fn chosen_words(
             .to_owned(),
     };
     Some(crate::memory::CHOSEN_WORDS.map(word).into())
+}
+
+impl Live<'_> {
+    /// Every "of a noted creature type" in `value` becomes one of the types noted for the source.
+    fn settle_noted(&self, value: &mut serde_json::Value) {
+        use serde_json::{Value, json};
+        match value {
+            Value::Object(map)
+                if map.get("pred").is_some_and(|p| p == "HAS_SUBTYPE")
+                    && map.get("value") == Some(&json!({"textToken": "notedType"})) =>
+            {
+                let memory = self
+                    .ctx
+                    .source
+                    .filter(|id| self.board.zones.object(*id).is_some_and(|o| !o.face_down))
+                    .and_then(|id| self.board.memories?.get(id));
+                let noted: Vec<Value> = memory
+                    .into_iter()
+                    .flat_map(crate::memory::Memory::choices)
+                    .filter_map(|(key, _)| key.strip_prefix(crate::memory::NOTED_TYPE))
+                    .map(|name| json!({"pred":"HAS_SUBTYPE","value":{"name":name}}))
+                    .collect();
+                *value = if noted.is_empty() {
+                    json!({"pred":"HAS_SUBTYPE","value":{"name":"-"}})
+                } else {
+                    json!({"op":"OR","conditions":noted})
+                };
+            }
+            Value::Object(map) => map.values_mut().for_each(|v| self.settle_noted(v)),
+            Value::Array(items) => items.iter_mut().for_each(|v| self.settle_noted(v)),
+            _ => {}
+        }
+    }
 }
 
 /// CR 607.2d. Every word in `value` that was chosen for the source becomes a plain one.

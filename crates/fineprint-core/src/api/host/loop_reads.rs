@@ -788,6 +788,7 @@ impl Reads<'_> {
                         | ObjectAttr::BlockerCount
                         | ObjectAttr::AttacksThisTurn
                         | ObjectAttr::ColorCount
+                        | ObjectAttr::NotedTypes
                         | ObjectAttr::Loyalty
                         | ObjectAttr::Defense => false,
                         ObjectAttr::Counters(kind) => self.kind(kind),

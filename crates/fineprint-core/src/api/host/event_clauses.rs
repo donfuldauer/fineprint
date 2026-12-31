@@ -8,7 +8,7 @@ use super::*;
 use crate::choice::ChoiceContext;
 use crate::interp::{self, EvalContext};
 use crate::resolve::{EntryKind, StackEntry};
-use fineprint_dsl::ability::{FilterValue as Field, ReplacementOp};
+use fineprint_dsl::ability::{FilterValue as Field, ReplacementAbilityAST, ReplacementOp};
 use fineprint_dsl::choice::{ChoiceCandidates, ChoiceSpec};
 use fineprint_dsl::expr::PredicateAST;
 
@@ -225,6 +225,22 @@ pub(super) fn dice_addition(ops: &[ReplacementOp]) -> Option<usize> {
         Some(Field::Int(n)) if set.len() == 1 && (1..=16).contains(n) => usize::try_from(*n).ok(),
         _ => None,
     }
+}
+
+/// Whether `a` lets the player who rolls exchange one result with the base power or the base
+/// toughness of its source, for dice with as many sides as its filter names.
+pub(super) fn exchanges_result(a: &ReplacementAbilityAST) -> bool {
+    let [ReplacementOp::ModifyEvent { set }] = a.replace_with.as_slice() else {
+        return false;
+    };
+    a.optional == Some(true)
+        && set.len() == 1
+        && matches!(set.get("exchangeResult"), Some(Field::Name(with)) if with == "BASE_SIZE")
+        && a.matcher
+            .filters
+            .iter()
+            .flatten()
+            .all(|(key, v)| matches!((key.as_str(), v), ("sides", Field::Int(1..))))
 }
 
 /// The cards a rule adds to a whole draw instruction.

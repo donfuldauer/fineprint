@@ -989,6 +989,8 @@ pub enum ObjectAttr {
     AttacksThisTurn,
     /// `"ZONE_POSITION"`: the place of a card in its library or graveyard, 0 for the top.
     ZonePosition,
+    /// `"NOTED_TYPES"`: how many creature types were noted for it.
+    NotedTypes,
     /// `{"COUNTERS": kind}`: the number of counters of that kind.
     Counters(String),
     /// `{"ATTACHED": subtype}`: the number of permanents with that subtype attached to the object.
@@ -2353,6 +2355,7 @@ impl FromJson for ObjectAttr {
                 "BLOCKER_COUNT" => Ok(ObjectAttr::BlockerCount),
                 "ATTACKS_THIS_TURN" => Ok(ObjectAttr::AttacksThisTurn),
                 "ZONE_POSITION" => Ok(ObjectAttr::ZonePosition),
+                "NOTED_TYPES" => Ok(ObjectAttr::NotedTypes),
                 other => Err(format!("unknown object attr {other:?}")),
             };
         }
@@ -2379,6 +2382,7 @@ impl Serialize for ObjectAttr {
             ObjectAttr::BlockerCount => "BLOCKER_COUNT",
             ObjectAttr::AttacksThisTurn => "ATTACKS_THIS_TURN",
             ObjectAttr::ZonePosition => "ZONE_POSITION",
+            ObjectAttr::NotedTypes => "NOTED_TYPES",
             ObjectAttr::Counters(kind) => {
                 ser_check(check_free_str(kind, "COUNTERS"))?;
                 return tagged(s, "COUNTERS", kind);

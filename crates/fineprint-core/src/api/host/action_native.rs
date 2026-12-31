@@ -478,6 +478,10 @@ impl World {
             | "native.trigger.unless_paid" => {
                 self.run_special_native(id, choices, &ctx, call.params)?;
             }
+            "native.card.change_owner" => self.change_owners(choices, &ctx, call.params)?,
+            "native.note.creature_type" => {
+                self.note_creature_type(choices, &ctx, call.params)?;
+            }
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
             "native.choice.store" if call.params.len() == 2 => {
                 self.store_word(choices, &ctx, call.params)?;
@@ -695,7 +699,7 @@ impl World {
                 self.claim_prize(controller, ctx.source)?
             }
             "native.action.roll_to_visit_your_venues" if call.params.is_empty() => {
-                self.visit_roll(controller)?
+                self.chosen_visit_roll(choices, controller)?;
             }
             crate::format::subgames::START => {
                 let store: Option<String> = super::shared_natives::read_opt(&call.params, "store")?;

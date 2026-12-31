@@ -195,8 +195,37 @@ impl World {
         if !enabled(&self.format) {
             return Ok(());
         }
+        // CR 614.1a. The player is asked before anything else happens in the phase.
+        if self.exchanges_dice(p) {
+            self.play.variants.visiting = Some(p);
+            return Ok(());
+        }
+        let natural = self.visit_die();
+        self.visit_venues(p, natural, natural)
+    }
+
+    fn visit_die(&mut self) -> i64 {
         let n = self.game.prng_mut().next_bounded(6).unwrap_or_default() + 1;
-        let label = format!("VISIT_{n}");
+        i64::try_from(n).unwrap_or(1)
+    }
+
+    /// [`Self::visit_roll`] with the choices that change the result of the die.
+    pub(super) fn chosen_visit_roll(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        p: PlayerId,
+    ) -> Result<(), Interrupt> {
+        if !enabled(&self.format) {
+            return Ok(());
+        }
+        let natural = self.visit_die();
+        let mut results = [natural];
+        self.exchange_die(c, p, 6, &mut results)?;
+        self.visit_venues(p, natural, results[0])
+    }
+
+    fn visit_venues(&mut self, p: PlayerId, natural: i64, roll: i64) -> Result<(), Interrupt> {
+        let label = format!("VISIT_{roll}");
         use crate::triggers::{EventField, TriggerEvent};
         use fineprint_dsl::ability::FilterValue;
         let mut events = self
@@ -207,13 +236,12 @@ impl World {
         if events.is_empty() {
             events.push(TriggerEvent::new(vec![EventKind::RolledDie]).with_player(p));
         }
-        let roll = i64::try_from(n).expect("one six-sided die");
         for event in &mut events {
             for (field, value) in [
                 ("visit", FilterValue::Bool(true)),
                 ("result", FilterValue::Int(roll)),
-                ("natural", FilterValue::Int(roll)),
-                ("highestNatural", FilterValue::Bool(roll == 6)),
+                ("natural", FilterValue::Int(natural)),
+                ("highestNatural", FilterValue::Bool(natural == 6)),
                 ("sides", FilterValue::Int(6)),
             ] {
                 event
@@ -313,6 +341,9 @@ impl World {
         }
         if let Some(p) = self.play.variants.upkeep.take() {
             self.crank(c, p)?;
+        }
+        if let Some(p) = self.play.variants.visiting.take() {
+            self.chosen_visit_roll(c, p)?;
         }
         let mut owners = std::collections::BTreeSet::new();
         let mut missing: BTreeMap<PlayerId, Vec<ObjectId>> = BTreeMap::new();

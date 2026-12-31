@@ -44,8 +44,9 @@ pub use chronicle::{Attacks, Chronicle};
 pub(crate) use expr::counters_of_kind;
 pub(crate) use expr::{
     AURA_CARD, CARRYING_OUT, DEVOTION_PLUS, FORMER_HOST, HAS_ABILITIES, SOURCE_OBJECTS,
-    ability_mark, devotion_plus, eval_of_x, information_counters, information_sources, is_of_kind,
-    last_known_key, mana_color_key, most_common_types, moved_key, object_attr, symbol_has_color,
+    ability_mark, color_bit, devotion_plus, eval_of_x, information_counters, information_sources,
+    is_of_kind, last_known_key, mana_color_key, most_common_types, moved_key, object_attr,
+    symbol_has_color,
 };
 pub(crate) use expr::{
     COUNTERS_PUT, COUNTERS_REMOVED, DISCOVERED, GREATEST_THIS_TURN, NAMELESS, PILES_AND_GUESSES,

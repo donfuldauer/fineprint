@@ -178,6 +178,20 @@ pub trait FlowHost: ContinuousHost {
     ) -> Result<(), Interrupt> {
         Ok(())
     }
+    /// CR 614.1a. `_player` may change the `_results` of dice with `_faces` sides that were rolled
+    /// at once.
+    ///
+    /// # Errors
+    /// An unanswered choice, or a failure of the live match.
+    fn exchange_results(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _player: PlayerId,
+        _faces: u32,
+        _results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
     /// CR 614.1a. How many more coins `_player` flips for each flip, all but one of which the
     /// player ignores.
     fn extra_coins(&self, _player: PlayerId) -> usize {
@@ -1349,6 +1363,7 @@ fn roll<H: FlowHost>(
     host.reroll(choices, who, faces, &mut naturals)?;
     let mut results: Vec<i64> = naturals.iter().map(|n| n.saturating_add(add)).collect();
     host.change_results(choices, who, &mut results)?;
+    host.exchange_results(choices, who, faces, &mut results)?;
     let highest = results.iter().copied().max().unwrap_or(0);
     let sum = results.iter().fold(0_i64, |sum, n| sum.saturating_add(*n));
     let last = naturals.len().saturating_sub(1);

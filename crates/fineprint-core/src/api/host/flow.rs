@@ -970,6 +970,16 @@ impl FlowHost for World {
         self.offer_changed_rolls(choices, player, results)
     }
 
+    fn exchange_results(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        faces: u32,
+        results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        self.exchange_die(choices, player, faces, results)
+    }
+
     fn extra_coins(&self, player: PlayerId) -> usize {
         self.coins_added(player)
     }
@@ -1292,6 +1302,10 @@ impl FlowHost for World {
         match value {
             Remembered::Value(n) if into == MemoryStore::Memory => {
                 memory.set_choice(key, ChoiceValue::Number(n));
+                // A static ability can count what is stored on its permanent.
+                if key.starts_with("stored.") {
+                    self.refresh_statics(&[source]).map_err(err)?;
+                }
                 return Ok(());
             }
             Remembered::Value(n) => entries.push(LinkEntry::Int(n)),

@@ -484,7 +484,8 @@ pub(super) fn ask_mana(
 pub(super) struct XLaw {
     pub(super) min: u64,
     pub(super) max: Option<u64>,
-    only: Option<fineprint_dsl::mana::Color>,
+    /// The colors of the only mana that pays for X, one or two; empty for any mana.
+    only: Vec<fineprint_dsl::mana::Color>,
 }
 
 /// What a rule can say about the payment of the spell or ability that states it.
@@ -523,6 +524,17 @@ fn only_color(letter: &str) -> Option<fineprint_dsl::mana::Color> {
     })
 }
 
+/// The one or two different colors that `letters` names.
+fn only_colors(letters: &str) -> Option<Vec<fineprint_dsl::mana::Color>> {
+    let mut split = letters.split("").filter(|letter| !letter.is_empty());
+    let first = only_color(split.next()?)?;
+    let Some(second) = split.next() else {
+        return Some(vec![first]);
+    };
+    let second = only_color(second)?;
+    (second != first && split.next().is_none()).then(|| vec![first, second])
+}
+
 /// REQ-ING-008. Why play would never read the rule about X that `rule` is.
 pub(super) fn x_law_fault(rule: &RuleModification) -> Option<String> {
     // `xMax` of a TIMING_PERMISSION is another rule (`loyalty_window`).
@@ -554,7 +566,7 @@ pub(super) fn x_law_fault(rule: &RuleModification) -> Option<String> {
             .is_none_or(|v| serde_json::from_value::<V>(v.clone()).is_ok())
         && rule.params.get("xOnly").is_none_or(|v| {
             v.as_str()
-                .is_some_and(|c| only_color(c).is_some() || c == EACH_COLOR_ONCE && casts)
+                .is_some_and(|c| only_colors(c).is_some() || c == EACH_COLOR_ONCE && casts)
         })
         && rule.params.get(IF_ADDITIONAL).is_none_or(|v| {
             v.as_str().is_some_and(|k| !k.is_empty())
@@ -759,16 +771,16 @@ impl World {
         }
         let nodes = self.cost_nodes(req, prop.costs.alternative);
         // CR 107.3a, 601.2f. "Spend only black mana on X": X is that much black mana.
-        let only = prop
-            .costs
-            .x
-            .filter(|x| *x > 0)
-            .and_then(|x| Some((self.x_law(req).only?, x)))
-            .map(|(color, x)| {
-                let count = symbols(&nodes).filter(|s| is_x(*s)).count() as u64;
-                (color, x.saturating_mul(count))
-            });
+        let only = self.x_law(req).only;
         let mut answers = prop.costs.symbol_options.iter();
+        // With two colors the player says how much of the first one pays for X.
+        let first = match only.as_slice() {
+            [_, _] if has_x(&nodes) => answers.next().copied().map(u64::from),
+            _ => None,
+        };
+        let on_x = prop.costs.x.unwrap_or(0).saturating_mul(
+            u64::try_from(symbols(&nodes).filter(|s| is_x(*s)).count()).unwrap_or(u64::MAX),
+        );
         let free = matches!(req.kind, CastKind::Ability { .. })
             || prop.costs.alternative.is_some()
             || self
@@ -790,10 +802,12 @@ impl World {
         {
             mana.generic = mana.generic.saturating_add(self.command_tax(req.object));
         }
-        if let Some((color, n)) = only
-            && let ManaPart::Payable(mana) = &mut basis.mana
-        {
+        let first = first.unwrap_or(on_x).min(on_x);
+        for (color, n) in only.into_iter().zip([first, on_x - first]) {
             use fineprint_dsl::mana::Color;
+            let ManaPart::Payable(mana) = &mut basis.mana else {
+                break;
+            };
             let n = n.min(mana.generic);
             mana.generic -= n;
             let part = match color {
@@ -853,6 +867,20 @@ impl World {
         (basis, extra)
     }
 
+    /// CR 107.3a, 601.2b. The question how much of the first of two colors pays for X, if a rule
+    /// of the spell or ability of `req` names two.
+    pub(super) fn x_split_slot(&self, req: &CastRequest, nodes: &[CostAST]) -> Option<Vec<String>> {
+        let [first, _] = self.x_law(req).only[..] else {
+            return None;
+        };
+        let most = self.x_capacity(req.caster, nodes).min(99);
+        has_x(nodes).then(|| {
+            (0..=most)
+                .map(|n| format!("{n} {{{}}} on X", first.letter()))
+                .collect()
+        })
+    }
+
     /// The most mana `p` can make now, plus the permanents that can be tapped for a waterbend
     /// item of `nodes` (CR 107.3a, 701.67a).
     pub(super) fn x_capacity(&self, p: PlayerId, nodes: &[CostAST]) -> u64 {
@@ -884,7 +912,7 @@ impl World {
     }
 
     /// CR 107.3a, 601.2b. What the rules of the spell or activated ability of `req` say about its
-    /// X: the least and the greatest value, and the only color of mana that may pay for it.
+    /// X: the least and the greatest value, and the only colors of mana that may pay for it.
     pub(super) fn x_law(&self, req: &CastRequest) -> XLaw {
         let mut law = XLaw::default();
         let (abilities, ability, mode) = match &req.kind {
@@ -944,7 +972,9 @@ impl World {
                         .unwrap_or(0);
                     law.max = Some(law.max.map_or(n, |old| old.min(n)));
                 }
-                law.only = law.only.or_else(|| text("xOnly").and_then(only_color));
+                if law.only.is_empty() {
+                    law.only = text("xOnly").and_then(only_colors).unwrap_or_default();
+                }
                 if text("xOnly") == Some(EACH_COLOR_ONCE) {
                     // CR 105.1. There are five colors.
                     law.max = Some(law.max.map_or(5, |old| old.min(5)));

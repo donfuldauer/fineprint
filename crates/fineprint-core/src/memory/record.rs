@@ -203,6 +203,9 @@ pub(crate) const CHOSEN_WORDS: [&str; 8] = [
     "chosenWord",
 ];
 
+/// The keys under which the creature types noted for a permanent are kept, each with its name.
+pub(crate) const NOTED_TYPE: &str = "noted.type.";
+
 /// Whether `key` names a player that was chosen for the source (CR 607.2d).
 pub(crate) fn chosen_player_key(key: &str) -> bool {
     matches!(key, "chosenPlayer" | "chosenPlayer2")
@@ -535,7 +538,8 @@ impl MemoryTable {
             }
             // CR 400.7d. What the spell fixed as it was cast.
             for (key, value) in &old.choices {
-                if key.starts_with(CAST_FACT) {
+                // A creature type chosen as the spell was cast is chosen for the permanent too.
+                if key.starts_with(CAST_FACT) || key == "chosenType" {
                     fresh.set_choice(key, value.clone());
                 }
             }

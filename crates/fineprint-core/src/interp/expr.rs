@@ -92,7 +92,7 @@ fn resolve_word(
 }
 
 /// The colour bit of a colour word (ASCII case-insensitive letter or name), if any.
-fn color_bit(word: &str) -> Option<u8> {
+pub(crate) fn color_bit(word: &str) -> Option<u8> {
     let w = word.to_ascii_lowercase();
     match w.as_str() {
         "w" | "white" => Some(1),
@@ -2972,6 +2972,10 @@ pub(crate) fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectA
             .unwrap_or(0),
         ObjectAttr::ZonePosition => i64::from(view.zone_position),
         ObjectAttr::ColorCount => i64::from(view.characteristics.colors.bits().count_ones()),
+        ObjectAttr::NotedTypes => env.memory(view.id).map_or(0, |memory| {
+            let noted = |key: &str| key.starts_with(crate::memory::NOTED_TYPE);
+            len_i64(memory.choices().filter(|(key, _)| noted(key)).count())
+        }),
         ObjectAttr::Counters(kind) => counters_of_kind(&view.counters, kind),
         // CR 301.5, 303.4. Only what is on the battlefield is attached.
         ObjectAttr::Attached(kind) => len_i64(

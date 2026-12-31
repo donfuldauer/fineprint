@@ -222,6 +222,8 @@ pub(crate) struct CardChange {
     pub(crate) add_supertypes: Vec<String>,
     pub(crate) colors: Option<Vec<String>>,
     pub(crate) mana_cost: Option<ManaCostDSL>,
+    /// The cards gain the protection abilities that these objects have.
+    pub(crate) protection_of: Option<ObjectSelectorAST>,
     /// The cards gain a copy of the ability that is resolving.
     #[serde(default)]
     pub(crate) gain_this_ability: bool,

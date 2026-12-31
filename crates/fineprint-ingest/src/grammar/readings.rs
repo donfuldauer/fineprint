@@ -314,6 +314,9 @@ impl Grammar<'_> {
             Reading::Abilities(nodes) => {
                 let mut nodes = nodes.clone();
                 nodes.iter_mut().for_each(|n| name_ids(n, &id));
+                if line.anchor.as_deref() == Some("Visit") {
+                    nodes = super::trigger::visits_by_light(nodes, record.venue_lights.as_deref())?;
+                }
                 nodes
             }
             Reading::Words(words) => {

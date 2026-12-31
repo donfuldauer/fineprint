@@ -83,6 +83,7 @@ mod flow;
 mod flow_tests;
 mod inline_tokens;
 mod instructions;
+mod kept_natives;
 mod keyword_grants;
 mod keyword_links;
 mod keywords_payments;
@@ -295,6 +296,24 @@ impl crate::layers::statics::StaticFacts for World {
                 .is_some_and(|o| o.zone == ZoneId::Exile)
         {
             out.push(crate::layers::statics::FORETOLD);
+        }
+        // CR 702.158. The sector its controller chose for a creature.
+        if let Some(crate::state::DesignationValue::Text(sector)) = self
+            .permanents
+            .get(id)
+            .and_then(|p| p.designation("sector"))
+        {
+            let known = [
+                ("alpha", "SECTOR_ALPHA"),
+                ("beta", "SECTOR_BETA"),
+                ("gamma", "SECTOR_GAMMA"),
+            ];
+            out.extend(
+                known
+                    .iter()
+                    .filter(|(s, _)| s == sector)
+                    .map(|(_, mark)| *mark),
+            );
         }
         if let Some(o) = self.zones.object(id) {
             let holder = match o.zone {
@@ -2597,6 +2616,8 @@ mod feat_65_tests;
 mod feat_66_tests;
 #[cfg(test)]
 mod feat_67_tests;
+#[cfg(test)]
+mod feat_68_tests;
 #[cfg(test)]
 mod feat_6_tests;
 #[cfg(test)]
