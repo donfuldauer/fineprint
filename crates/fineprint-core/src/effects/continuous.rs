@@ -56,6 +56,16 @@ pub enum ExpiryHook {
         /// Whose step.
         player: PlayerId,
     },
+    /// UNTIL{step, whose, afterThisTurn}: ends as that step of a turn of `player` after turn number
+    /// `after_turn` begins.
+    BeginningOfLaterStep {
+        /// The step or main phase.
+        step: StepId,
+        /// Whose step.
+        player: PlayerId,
+        /// The turn in which the effect was created.
+        after_turn: u64,
+    },
     /// UNTIL_YOUR_NEXT_TURN: ends as the next turn of `player` that begins after turn number
     /// `after_turn` begins (docs/DECISIONS.md "#63 FP-061 - UNTIL_YOUR_NEXT_TURN end point";
     /// nearest rules CR 724.1 and CR 701.15a).
@@ -109,6 +119,11 @@ impl crate::rename::Rename for ExpiryHook {
             Self::EndOfTurnCleanup
             | Self::EndOfCombatPhase
             | Self::BeginningOfStep { step: _, player: _ }
+            | Self::BeginningOfLaterStep {
+                step: _,
+                player: _,
+                after_turn: _,
+            }
             | Self::BeginningOfNextTurnOf {
                 player: _,
                 after_turn: _,
@@ -154,6 +169,15 @@ pub enum TurnEvent {
         step: StepId,
         /// The active player of that turn.
         active_player: PlayerId,
+    },
+    /// The same moment as [`TurnEvent::StepBegins`], with the number of the turn.
+    TurnStepBegins {
+        /// The step or main phase.
+        step: StepId,
+        /// The active player of that turn.
+        active_player: PlayerId,
+        /// The number of that turn.
+        turn: u64,
     },
     /// A turn begins.
     TurnBegins {
@@ -248,6 +272,12 @@ fn hook_of<H: EffectHost>(
                 player,
             }
         }
+        DurationAST::UntilLater { step, whose } => ExpiryHook::BeginningOfLaterStep {
+            step: *step,
+            player: first_player(host, ctx, whose)?
+                .ok_or_else(|| broken("UNTIL names no player"))?,
+            after_turn: host.turn_number(),
+        },
         // CR 611.2b: the host re-checks the condition.
         DurationAST::ForAsLongAs { predicate } => {
             ExpiryHook::WhilePredicateHolds(predicate.clone())
@@ -304,6 +334,18 @@ pub fn hook_expires(hook: &ExpiryHook, event: &TurnEvent) -> bool {
                 active_player,
             },
         ) => step == s && player == active_player,
+        (
+            ExpiryHook::BeginningOfLaterStep {
+                step,
+                player,
+                after_turn,
+            },
+            TurnEvent::TurnStepBegins {
+                step: s,
+                active_player,
+                turn,
+            },
+        ) => step == s && player == active_player && turn > after_turn,
         (
             ExpiryHook::BeginningOfNextTurnOf { player, after_turn },
             TurnEvent::TurnBegins { player: p, turn },

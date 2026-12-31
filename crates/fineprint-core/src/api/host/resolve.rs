@@ -971,6 +971,9 @@ impl World {
             }
             PreviousTest::Shares(what) => match what {
                 S::CardType => c.card_types.iter().any(|t| d.card_types.contains(t)),
+                S::ArtifactCreatureOrLand => ["Artifact", "Creature", "Land"]
+                    .iter()
+                    .any(|t| c.card_types.contains(*t) && d.card_types.contains(*t)),
                 S::CreatureType | S::NoCreatureType => {
                     let common = c.subtypes.iter().any(|t| {
                         d.subtypes.contains(t) && self.vocabulary.is_subtype_of("Creature", t)

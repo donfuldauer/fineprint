@@ -486,6 +486,11 @@ impl World {
                     "recipient" | "defender" | "causedBy" => EventField::Player(opponent),
                     "amount"
                     | "batchCount"
+                    | "totalPower"
+                    | "totalToughness"
+                    | "hurtPlayers"
+                    | "toBottom"
+                    | "highestResult"
                     | "castX"
                     | "remaining"
                     | "turnOrdinal"

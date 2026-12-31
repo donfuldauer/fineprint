@@ -388,6 +388,8 @@ crate::expr::json::wire_enum! {
         NoCreatureType => "NO_CREATURE_TYPE",
         /// One of the card types artifact and creature.
         ArtifactOrCreature => "ARTIFACT_OR_CREATURE",
+        /// One of the card types artifact, creature and land.
+        ArtifactCreatureOrLand => "ARTIFACT_CREATURE_OR_LAND",
     }
 }
 

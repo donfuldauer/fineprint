@@ -60,7 +60,6 @@ pub const ALL_PRESET_IDS: &[&str] = &[
 
 pub use presets::{PRESET_BANLIST_VERSION, PRESET_IDS, multiplayer, preset};
 pub(crate) use validate::required_variants;
-pub(crate) use validate::stated_copy_limit;
 pub use validate::{
     DeckEntry, DeckIssue, DeckIssueCode, DeckSubmission, DeckValidationResult, IssueSeverity,
     validate_deck,

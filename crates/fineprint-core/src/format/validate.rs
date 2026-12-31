@@ -99,6 +99,8 @@ pub(crate) struct IdentityException {
     types: Vec<String>,
     #[serde(default)]
     supertypes: Vec<String>,
+    #[serde(default)]
+    subtypes: Vec<String>,
     min_mana_value: Option<u32>,
 }
 
@@ -107,6 +109,7 @@ impl IdentityException {
     pub(crate) fn admits(&self, face: &fineprint_dsl::card::CardFaceDSL) -> bool {
         self.types.iter().all(|t| face.card_types.contains(t))
             && self.supertypes.iter().all(|t| face.supertypes.contains(t))
+            && self.subtypes.iter().all(|t| face.subtypes.contains(t))
             && self
                 .min_mana_value
                 .is_none_or(|n| printed_mana_value(face) >= i64::from(n))
@@ -126,7 +129,9 @@ pub(crate) fn stated_identity_exceptions(
     let raw = rule.params.get("anyIdentity").filter(|_| sound)?;
     let all = Vec::<IdentityException>::deserialize(raw).ok()?;
     // An exception for every card would switch the rule off.
-    let limited = |e: &IdentityException| !e.types.is_empty() || !e.supertypes.is_empty();
+    let limited = |e: &IdentityException| {
+        !(e.types.is_empty() && e.supertypes.is_empty() && e.subtypes.is_empty())
+    };
     (!all.is_empty() && all.iter().all(limited)).then_some(all)
 }
 

@@ -451,7 +451,7 @@ fn deal_damage<H: EffectHost>(
 /// The excess of each share of a permanent is dealt to `other` instead, in the same batch
 /// (CR 120.6, 702.2c), before any replacement effect applies.
 fn move_excess<H: EffectHost>(
-    host: &H,
+    host: &mut H,
     source: ObjectId,
     shares: &mut Vec<(DamageTarget, i64)>,
     other: DamageTarget,
@@ -468,6 +468,7 @@ fn move_excess<H: EffectHost>(
             moved = moved.saturating_add(excess);
         }
     }
+    host.record_excess_moved(moved);
     if moved > 0 {
         match shares.iter_mut().find(|(target, _)| *target == other) {
             Some((_, n)) => *n = n.saturating_add(moved),

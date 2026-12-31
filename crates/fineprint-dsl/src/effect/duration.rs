@@ -33,6 +33,14 @@ pub enum DurationAST {
         /// Whose step.
         whose: PlayerSelectorAST,
     },
+    /// `UNTIL{step, whose, afterThisTurn: true}`: the same, but a step of the running turn doesn't
+    /// count.
+    UntilLater {
+        /// The step or main phase.
+        step: StepId,
+        /// Whose step.
+        whose: PlayerSelectorAST,
+    },
     /// `FOR_AS_LONG_AS{predicate}` (CR 611.2b).
     ForAsLongAs {
         /// The condition that keeps the effect alive.
@@ -90,7 +98,7 @@ impl DurationAST {
             DurationAST::UntilEndOfTurn => "UNTIL_END_OF_TURN",
             DurationAST::UntilYourNextTurn => "UNTIL_YOUR_NEXT_TURN",
             DurationAST::UntilEndOfCombat => "UNTIL_END_OF_COMBAT",
-            DurationAST::Until { .. } => "UNTIL",
+            DurationAST::Until { .. } | DurationAST::UntilLater { .. } => "UNTIL",
             DurationAST::ForAsLongAs { .. } => "FOR_AS_LONG_AS",
             DurationAST::WhileSourceOnBattlefield => "WHILE_SOURCE_ON_BATTLEFIELD",
             DurationAST::WhileControlledBy { .. } => "WHILE_CONTROLLED_BY",
@@ -121,10 +129,14 @@ impl FromJson for DurationAST {
             "UNTIL_END_OF_TURN" => DurationAST::UntilEndOfTurn,
             "UNTIL_YOUR_NEXT_TURN" => DurationAST::UntilYourNextTurn,
             "UNTIL_END_OF_COMBAT" => DurationAST::UntilEndOfCombat,
-            "UNTIL" => DurationAST::Until {
-                step: req(&mut o, "step")?,
-                whose: req(&mut o, "whose")?,
-            },
+            "UNTIL" => {
+                let (step, whose) = (req(&mut o, "step")?, req(&mut o, "whose")?);
+                match o.opt("afterThisTurn")? {
+                    None => DurationAST::Until { step, whose },
+                    Some(Value::Bool(true)) => DurationAST::UntilLater { step, whose },
+                    Some(_) => return Err("afterThisTurn must be true".to_owned()),
+                }
+            }
             // CR 611.2b: "for as long as" durations.
             "FOR_AS_LONG_AS" => DurationAST::ForAsLongAs {
                 predicate: req(&mut o, "predicate")?,
@@ -176,6 +188,11 @@ impl Members for DurationAST {
             DurationAST::Until { step, whose } => {
                 m.serialize_entry("step", step)?;
                 m.serialize_entry("whose", whose)
+            }
+            DurationAST::UntilLater { step, whose } => {
+                m.serialize_entry("step", step)?;
+                m.serialize_entry("whose", whose)?;
+                m.serialize_entry("afterThisTurn", &true)
             }
             DurationAST::ForAsLongAs { predicate } => m.serialize_entry("predicate", predicate),
             DurationAST::WhileControlledBy { player } => m.serialize_entry("player", player),

@@ -474,6 +474,83 @@ impl World {
                     }
                 }
             }
+            // CR 107.3a. The X of a spell or of an activated ability on the stack becomes a number.
+            "native.spell.set_x"
+                if call.params.len() == 2 && call.params.contains_key("objects") =>
+            {
+                let value = call.params.get("value").and_then(serde_json::Value::as_i64);
+                let value = value.filter(|n| *n >= 0).ok_or_else(invalid)?;
+                let raw = serde_json::from_value(call.params["objects"].clone())
+                    .map_err(|_| invalid())?;
+                for id in self.stack_entries_of(&ctx, &raw)? {
+                    self.set_stack_x(id, value);
+                }
+            }
+            // CR 508.4, 508.4a. Creatures that are on the battlefield are attacking from now on.
+            // They were never declared as attackers.
+            "native.combat.become_attacking"
+                if call.params.contains_key("objects")
+                    && call
+                        .params
+                        .keys()
+                        .all(|k| matches!(k.as_str(), "objects" | "defender")) =>
+            {
+                let defender = match call.params.get("defender") {
+                    None => None,
+                    Some(raw) => {
+                        let who = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+                        let who = crate::effects::players_of(self, &ctx, &who)?;
+                        let [one] = who.as_slice() else {
+                            return Ok(out);
+                        };
+                        Some(*one)
+                    }
+                };
+                let attacking = crate::combat::BlockHost::attackers(self);
+                let mut joining = objects(self, "objects")?;
+                joining.retain(|id| !attacking.contains(id));
+                self.put_attacking(choices, &joining, defender)?;
+            }
+            // CR 122.1. For each kind of counter among some objects, a counter of that kind on one
+            // of the others.
+            "native.counters.each_kind"
+                if call.params.len() == 2
+                    && call.params.contains_key("from")
+                    && call.params.contains_key("to") =>
+            {
+                let mut kinds = std::collections::BTreeSet::new();
+                for id in objects(self, "from")? {
+                    let held = effects::TokenHost::object_counters(self, id);
+                    kinds.extend(
+                        held.into_iter()
+                            .filter(|(_, n)| *n > 0)
+                            .map(|(kind, _)| kind),
+                    );
+                }
+                let to = objects(self, "to")?;
+                for kind in kinds {
+                    let mut candidates = to.clone();
+                    candidates.retain(|&id| effects::EffectHost::can_put_counter(self, id, &kind));
+                    let chosen = effects::choose_objects(
+                        self,
+                        choices,
+                        &ctx,
+                        ObjectChoice {
+                            spec: None,
+                            default_chooser: controller,
+                            candidates,
+                            min: 1,
+                            max: 1,
+                            cr: "CR 608.2h",
+                        },
+                    )?;
+                    batch.extend(chosen.first().map(|&id| GameEvent::AddCounters {
+                        target: crate::events::CounterTarget::Object(id),
+                        kind,
+                        amount: 1,
+                    }));
+                }
+            }
             // CR 702.26. Permanents phase in and others phase out in one event.
             "native.action.phase" if call.params.len() == 2 => {
                 let side = |key: &str| {
@@ -1640,6 +1717,18 @@ impl World {
         Ok(Some(step))
     }
 
+    /// CR 701.22a. How many cards were put on the bottom of a library since `mark`.
+    fn put_on_bottom_since(&self, mark: u64) -> i64 {
+        let batches = self.events.log().batches_since(mark).into_iter();
+        let lowered = batches.flat_map(|batch| &batch.events).filter(|entry| {
+            matches!(entry.instance.event(), GameEvent::ZoneChange { request, .. }
+                if request.to == ZoneKind::Library
+                    && request.position == crate::zones::Position::Bottom)
+                && matches!(entry.outcome, crate::events::Outcome::ZoneChange(_))
+        });
+        i64::try_from(lowered.count()).unwrap_or(i64::MAX)
+    }
+
     // CR 400.7, 701.65a, 701.70a. Capture card identities immediately
     // before the move and link only the objects created in the expected zone.
     pub(super) fn zone_action(
@@ -1674,7 +1763,9 @@ impl World {
                 .map_err(broken)?
                 .items;
             let looked = ctx.linked.get(key).map_or(0, Vec::len);
+            let mark = self.events.log().len() as u64;
             effects::execute_zone_instruction(self, choices, ctx, i)?;
+            let lowered = self.put_on_bottom_since(mark);
             if kind == EventKind::Surveil
                 && let Some(cards) = ctx.linked.get(key)
             {
@@ -1693,6 +1784,12 @@ impl World {
                     crate::triggers::TriggerEvent::new(vec![kind])
                         .with_player(p)
                         .with_field("amount", amount.clone())
+                        .with_field(
+                            "toBottom",
+                            crate::triggers::EventField::Value(
+                                fineprint_dsl::ability::FilterValue::Int(lowered),
+                            ),
+                        )
                 })
                 .collect::<Vec<_>>();
             return self.detect_events(&events);

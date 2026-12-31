@@ -972,10 +972,10 @@ fn eval_pred(
         }
         // CR 109.5. A card without a controller has none to test.
         PredicateAST::ControllerMatches { matches } => match subject {
-            Subject::Object(s) => match s.controller {
-                Some(p) => eval_predicate_player(env, ctx, matches, p)?,
-                None => false,
-            },
+            // CR 108.4a. A card that has no controller is asked for its owner instead.
+            Subject::Object(s) => {
+                eval_predicate_player(env, ctx, matches, s.controller.unwrap_or(s.owner))?
+            }
             Subject::Player(_) => false,
         },
         PredicateAST::HasAdventure => obj(&|s| !s.face_down && env.has_adventure(s.id)),
@@ -1282,6 +1282,16 @@ fn eval_pred(
             information_sources(env, ctx, reference)?
                 .iter()
                 .any(|r| matches!(r, Referent::Object(id) if band.contains(id)))
+        }
+        // CR 702.95b.
+        PredicateAST::PairedWith { reference } => {
+            let Subject::Object(s) = subject else {
+                return Ok(false);
+            };
+            let Some(other) = env.partner_of(s.id) else {
+                return Ok(false);
+            };
+            information_sources(env, ctx, reference)?.contains(&Referent::Object(other))
         }
         // CR 702.110b.
         PredicateAST::ExploitedBy { reference } => match (subject, env.chronicle()) {
@@ -2224,6 +2234,7 @@ pub fn eval_value(
                     | "opponent.maxNonbasicLands"
             ) || crate::api::TURN_DEEDS.contains(&key.as_str())
                 || key.starts_with("controller.spellsCastThisGame.")
+                || key.starts_with("controller.cyclesThisGame.")
                 || rolled_result(key).is_some()
                 || key.starts_with("controller.attackedWith.")
                 || key.starts_with("controller.completedDungeon.") =>

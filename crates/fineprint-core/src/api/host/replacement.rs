@@ -264,6 +264,7 @@ fn replacing_rule(
                     "entryCounters",
                     "then",
                     "linkId",
+                    "to",
                 ]) && param("linkId").is_none_or(|v| v.as_str().is_some_and(|s| !s.is_empty())),
             ) else {
                 return refuse(
@@ -271,13 +272,24 @@ fn replacing_rule(
                      then and linkId",
                 );
             };
+            // CR 608.2n. It can go to its owner's hand instead, where nothing more is done to it.
+            let to = match param("to") {
+                None => "EXILE",
+                Some(v) if *v == "HAND" && more.is_empty() && then.is_empty() => {
+                    if param("linkId").is_some() {
+                        return refuse("a card that goes to a hand has no linkId");
+                    }
+                    "HAND"
+                }
+                Some(_) => return refuse("`to` is HAND, without entryCounters and then"),
+            };
             // CR 607.2a. The exiled card is one "exiled with" the source.
             if let Some(link) = param("linkId") {
                 more.push(json!({"op":"REMEMBER","into":"LINKED","key":link,
                     "objects":{"ref":"BOUND","var":"$replacedObject"}}));
             }
             more.extend(then);
-            let mut with = vec![json!({"op":"MODIFY_EVENT","set":{"to":"EXILE"}})];
+            let mut with = vec![json!({"op":"MODIFY_EVENT","set":{"to":to}})];
             if !more.is_empty() {
                 with.push(json!({"op":"INSTEAD","instructions":more}));
             }
@@ -896,7 +908,17 @@ pub(super) fn counter_modes(
 }
 
 /// The numbers that instructions carried out as an object enters leave for its counters.
-const ENTRY_TALLIES: [&str; 3] = ["entry.moved", "entry.removed", "entry.lifePaid"];
+const ENTRY_TALLIES: [&str; 5] = [
+    "entry.moved",
+    "entry.removed",
+    "entry.lifePaid",
+    "entry.sacrificedPower",
+    "entry.sacrificedToughness",
+];
+
+/// What the name of the number of devoured permanents with a subtype begins with. The subtype
+/// follows in lower case.
+const DEVOURED_TYPE: &str = "devour.devoured.type.";
 
 /// The start of the tallies that are 1 if a card moved as the object enters has a keyword ability,
 /// for example `entry.movedKeyword.FLYING`, and 0 if none has it.
@@ -4064,9 +4086,11 @@ impl World {
         false
     }
 
-    /// How many objects changed zones, and how many counters were removed, since `mark`.
-    fn tallied_since(&self, mark: u64, player: PlayerId) -> [i64; 3] {
+    /// How many objects changed zones, and how many counters were removed, since `mark`. Also the
+    /// total power and toughness of what was sacrificed, as it last existed (CR 608.2h).
+    fn tallied_since(&self, mark: u64, player: PlayerId) -> [i64; 5] {
         let (mut moved, mut removed, mut paid) = (0i64, 0i64, 0i64);
+        let (mut power, mut toughness) = (0i64, 0i64);
         for batch in self.events.log().batches_since(mark) {
             for entry in &batch.events {
                 if let GameEvent::LifeChange { player: who, delta } = entry.instance.event()
@@ -4078,6 +4102,13 @@ impl World {
                 match &entry.outcome {
                     crate::events::Outcome::ZoneChange(m) if m.old != m.new => {
                         moved = moved.saturating_add(1);
+                        if let GameEvent::ZoneChange { cause, .. } = entry.instance.event()
+                            && *cause == ZoneChangeCause::Sacrifice
+                            && let Some(gone) = crate::interp::InterpEnv::lki(self, m.old)
+                        {
+                            power = power.saturating_add(gone.power.unwrap_or(0));
+                            toughness = toughness.saturating_add(gone.toughness.unwrap_or(0));
+                        }
                     }
                     crate::events::Outcome::CountersRemoved { removed: n } => {
                         removed = removed.saturating_add(*n);
@@ -4086,7 +4117,7 @@ impl World {
                 }
             }
         }
-        [moved, removed, paid]
+        [moved, removed, paid, power.max(0), toughness.max(0)]
     }
 
     /// CR 614.1e. Puts on the permanent `id`, which has just been turned face up, the counters that
@@ -4475,9 +4506,21 @@ impl World {
                             chosen.extend(tallies.iter().zip(done));
                         }
                         // CR 614.12a. The form is chosen before the permanent enters.
-                        ReplacementOp::EnterAs { forms } => {
-                            let ids = forms.iter().map(|f| f.id.clone()).collect();
-                            let id = text(c, controller, rule.source, "FORM", ids)?;
+                        ReplacementOp::EnterAs { forms, random } => {
+                            let ids: Vec<String> = forms.iter().map(|f| f.id.clone()).collect();
+                            let id = if *random == Some(true) {
+                                // Each form is as likely as the others.
+                                let drawn = crate::effects::EffectHost::random_below(
+                                    self,
+                                    ids.len() as u64,
+                                );
+                                usize::try_from(drawn)
+                                    .ok()
+                                    .and_then(|i| ids.get(i).cloned())
+                                    .ok_or_else(|| broken("no entry form"))?
+                            } else {
+                                text(c, controller, rule.source, "FORM", ids)?
+                            };
                             let form = forms
                                 .iter()
                                 .find(|f| f.id == id)
@@ -4689,6 +4732,20 @@ impl World {
                             )?;
                             if let Some(base) = base.as_deref_mut() {
                                 base.mirror_departures(self, &held)?;
+                            }
+                            // CR 702.82b. How many of the devoured permanents had each subtype.
+                            if sacrifice && self.uses_fact_prefix(DEVOURED_TYPE) {
+                                for id in held {
+                                    if self.permanents.get(id).is_none()
+                                        && let Some(gone) = crate::interp::InterpEnv::lki(self, id)
+                                    {
+                                        for name in &gone.characteristics.subtypes {
+                                            let key =
+                                                format!("{DEVOURED_TYPE}{}", name.to_lowercase());
+                                            *plan.counts.entry(key).or_default() += 1;
+                                        }
+                                    }
+                                }
                             }
                             chosen.insert(store, n);
                             *plan.counts.entry(store.clone()).or_default() += n;
@@ -5736,6 +5793,7 @@ impl World {
                 .set_tapped(id, true)
                 .map_err(|e| failure(e.to_string()))?;
         }
+        let copied_from = plan.copy.as_ref().map(|(copied, _)| *copied);
         if let Some((copied, values)) = plan.copy {
             let effect = self.install_entry_copy(id, &values)?;
             if plan.copy_ends {
@@ -5783,6 +5841,10 @@ impl World {
             self.put_attacking(c, &[id], None)?;
         }
         self.keep(id, &plan.values);
+        // CR 707.5. Its abilities can name the permanent that it copied, if that is still there.
+        if let Some(copied) = copied_from {
+            self.note_objects_for(Some(id), super::instructions::ENTRY_COPIED, &[copied])?;
+        }
         for (key, n) in plan.counts {
             // CR 702.136a. Each instance that declined a counter grants haste.
             if n == 0 && key.starts_with("riot.counter.") {

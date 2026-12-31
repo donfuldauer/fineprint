@@ -225,6 +225,8 @@ pub trait EffectHost: InterpEnv {
     fn ante_card(&mut self, _card: ObjectId) -> Result<(), Interrupt> {
         Err(unsupported("MOVE to ANTE"))
     }
+    /// Notes how much excess damage the running DEAL_DAMAGE instruction deals elsewhere.
+    fn record_excess_moved(&mut self, _amount: i64) {}
     /// How much of `amount` damage from `source` to the permanent `target` would be excess damage.
     /// `None` for a host that can't tell.
     fn excess_of(&self, _source: ObjectId, _target: ObjectId, _amount: i64) -> Option<i64> {

@@ -574,6 +574,7 @@ impl Reads<'_> {
             ExpiryHook::EndOfTurnCleanup
             | ExpiryHook::EndOfCombatPhase
             | ExpiryHook::BeginningOfStep { .. }
+            | ExpiryHook::BeginningOfLaterStep { .. }
             | ExpiryHook::BeginningOfNextTurnOf { .. }
             | ExpiryHook::CleanupOfNextTurnOf { .. }
             | ExpiryHook::CombatOfNextTurnOf { .. }
@@ -712,6 +713,7 @@ impl Reads<'_> {
             | PredicateAST::HasMost { .. }
             | PredicateAST::Enchants { .. }
             | PredicateAST::BandedWith { .. }
+            | PredicateAST::PairedWith { .. }
             | PredicateAST::ExploitedBy { .. }
             | PredicateAST::DrawnThisTurn { .. }
             | PredicateAST::EnteredSinceYourLastTurn

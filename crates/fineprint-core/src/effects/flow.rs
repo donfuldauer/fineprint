@@ -1294,13 +1294,29 @@ fn roll<H: FlowHost>(
         None => {}
     }
     let mut throws = Vec::new();
-    for raw in naturals {
+    let highest = naturals
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(0)
+        .saturating_add(add);
+    let last = naturals.len().saturating_sub(1);
+    for (at, raw) in naturals.into_iter().enumerate() {
         let result = raw.saturating_add(add);
         let event = TriggerEvent::new(vec![EventKind::RolledDie])
             .with_field("natural", EventField::Value(FilterValue::Int(raw)))
             .with_field(
                 "highestNatural",
                 EventField::Value(FilterValue::Bool(raw == i64::from(faces))),
+            )
+            // CR 706.3. For "whenever you roll one or more dice": once for each roll.
+            .with_field(
+                "lastOfRoll",
+                EventField::Value(FilterValue::Bool(at == last)),
+            )
+            .with_field(
+                "highestResult",
+                EventField::Value(FilterValue::Int(highest)),
             )
             .with_field(
                 "sides",
