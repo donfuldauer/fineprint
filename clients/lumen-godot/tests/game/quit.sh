@@ -3,8 +3,9 @@
 # If a copy of the MPL was not distributed with this file, You can obtain one at
 # https://mozilla.org/MPL/2.0/.
 #
-# Closes the window while the game loads, shows its menu, and plays: every time it has to end without
-# an error and with nothing left in memory. With an argument it tests that program, not the project.
+# Closes the window while the game loads, shows its menu, plays, and ends a match: every time it has to
+# end without an error and with nothing left in memory. With an argument it tests that program, not the
+# project.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit
 game=("${GODOT:-godot}" --path .)
@@ -12,7 +13,7 @@ game=("${GODOT:-godot}" --path .)
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 failed=0
-for options in "quit=0" "quit=0.6" "quit=1.2" "quit=5" "watch quit=1.5" "watch quit=2.5" "watch quit=6" "watch steps=4 quit=11"; do
+for options in "quit=0" "quit=0.6" "quit=1.2" "quit=5" "watch quit=1.5" "watch quit=2.5" "watch quit=6" "watch steps=4 quit=11" "watch steps=20 quit=end"; do
   code=0
   # shellcheck disable=SC2086 # several options
   "${game[@]}" --headless --verbose --max-fps 60 -- seed=7 $options < /dev/null > "$log" 2>&1 || code=$?
