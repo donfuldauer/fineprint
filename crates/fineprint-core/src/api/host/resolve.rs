@@ -2625,10 +2625,18 @@ impl World {
                 }
             }
             if matches!(entry.kind, EntryKind::Spell(_)) {
-                self.finish_spell(choices, *target, SpellDestination::Graveyard)?;
-            } else {
-                self.pop_entry(*target);
+                // CR 701.6a. Countering is no resolution, so triggers and replacements see it.
+                crate::effects::EffectHost::emit(
+                    self,
+                    choices,
+                    EventBatch::from_events(vec![GameEvent::ZoneChange {
+                        object: *target,
+                        request: MoveRequest::new(ZoneKind::Graveyard),
+                        cause: ZoneChangeCause::CounterSpell,
+                    }]),
+                )?;
             }
+            self.pop_entry(*target);
             return self.check_action();
         }
         if self.play.equip_luminaries.contains(&e.id) {

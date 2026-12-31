@@ -1243,22 +1243,28 @@ impl World {
         }
         self.detect_events(&events)?;
         for target in targets {
-            self.queue_target_ward(caster, by, target);
+            self.queue_target_ward(caster, by, target)?;
         }
         Ok(())
     }
 
     // CR 702.21a. Preserve the binding through waiting, placement and resolution.
-    fn queue_target_ward(&mut self, caster: PlayerId, by: ObjectId, target: ObjectId) {
+    fn queue_target_ward(
+        &mut self,
+        caster: PlayerId,
+        by: ObjectId,
+        target: ObjectId,
+    ) -> Result<(), Interrupt> {
         let Some(controller) = self.live_controller(target) else {
-            return;
+            return Ok(());
         };
         if !crate::casting::CastState::are_opponents(self, caster, controller) {
-            return;
+            return Ok(());
         }
         let Some(f) = self.combat_object(target) else {
-            return;
+            return Ok(());
         };
+        let event = TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::BecameTarget]);
         let mut pending = vec![];
         for a in &f.characteristics.abilities {
             if let AbilityAST::Keyword(k) = a
@@ -1266,6 +1272,15 @@ impl World {
                 && let Ok(expanded) = crate::keywords::ALL_KEYWORDS.expand(k)
             {
                 for trigger in expanded.triggered() {
+                    let copies = self.trigger_copies(
+                        &TriggerRegistration {
+                            source: target,
+                            controller,
+                            ability: trigger.clone(),
+                        },
+                        &event,
+                        Some(target),
+                    )?;
                     let waiting = WaitingTrigger {
                         source: target,
                         controller,
@@ -1274,14 +1289,29 @@ impl World {
                         event_indices: vec![],
                         bindings: BTreeMap::from([("$wardTarget".into(), EventField::Object(by))]),
                     };
-                    pending.push((
+                    let queued = (
                         PendingTrigger::from_waiting(waiting, trigger, TriggerOrigin::Event),
                         trigger.clone(),
-                    ));
+                    );
+                    pending.extend(std::iter::repeat_n(queued, copies));
                 }
             }
         }
         self.play.waiting.extend(pending);
+        Ok(())
+    }
+
+    /// CR 603.2d. How many times an ability triggers that no event detection found: none if a rule
+    /// says that it doesn't, and once more for each rule that says so.
+    fn trigger_copies(
+        &self,
+        registration: &TriggerRegistration,
+        event: &TriggerEvent,
+        cause: Option<ObjectId>,
+    ) -> Result<usize, Interrupt> {
+        let rules = self.live_rules()?;
+        let extra = trigger_modifiers(self, &rules, registration, event, cause);
+        Ok(extra.map_or(0, |ids| ids.len().saturating_add(1)))
     }
 
     // CR 603.3d, 702.21a. Putting a trigger on the stack can itself
@@ -1593,7 +1623,7 @@ impl World {
         self.designation_events(before, events);
         let mut modifier_rules = [None, None];
         let mut interruption = None;
-        let waiting = detect_in_scope(
+        let (waiting, states) = detect_in_scope(
             &Views {
                 before,
                 after: self,
@@ -1694,6 +1724,10 @@ impl World {
                     .waiting
                     .push((PendingTrigger::from_waiting(t, &a, TriggerOrigin::Event), a));
             }
+        }
+        // CR 603.8. As soon as the state is there, also in the middle of a resolution.
+        if states && self.turn_number() > 0 && !self.play.suppress_triggers {
+            self.check_state_triggers()?;
         }
         Ok(())
     }
@@ -2714,7 +2748,9 @@ impl World {
         if at == StepId::End {
             self.end_cost_triggers();
         }
-        if team.is_empty() {
+        // CR 800.4j. With the active player gone, only "each" step of the kind still counts.
+        let absent = team.is_empty();
+        if absent && self.game.turn().active_player().is_none() {
             return;
         }
         let view = Views {
@@ -2723,7 +2759,15 @@ impl World {
         };
         let mut waiting = vec![];
         let mut counted = None;
+        let mut broken = None;
         for r in view.registrations(StateView::PostEvent) {
+            // CR 800.4d.
+            if self.has_lost(r.controller) {
+                continue;
+            }
+            let all = PlayerSelectorAST::Players(PlayerGroup::AllPlayers);
+            let every = absent
+                && matches!(&r.ability.trigger, Trigger::PhaseStep { whose, .. } if *whose == all);
             if let Trigger::PhaseStep { step, whose } = &r.ability.trigger
                 && (*step == at
                     || *step == StepId::Main
@@ -2732,7 +2776,7 @@ impl World {
                     interp::resolve_players(self, &context(r.controller, r.source), whose)
             {
                 let mut players = team.iter().filter(|&p| whose.items.contains(p)).peekable();
-                if players.peek().is_none() {
+                if players.peek().is_none() && !every {
                     continue;
                 }
                 // CR 805.4d. Once for each such player if the ability refers to "that
@@ -2755,29 +2799,50 @@ impl World {
                     if r.ability.intervening_if.as_ref().is_none_or(|pred| {
                         view.condition_holds(StateView::PostEvent, &r, pred, &bindings)
                     }) {
-                        if r.ability.limit.is_some()
-                            && !r.count_if_allowed(
-                                counted.get_or_insert_with(|| self.memories.clone()),
-                                &view.limit_key(StateView::PostEvent, &r),
-                                self.turn_number(),
-                            )
+                        // A delayed trigger is no ability of its source (CR 603.7).
+                        let delayed = &self.play.hooks.flow.delayed;
+                        let copies = if delayed
+                            .captured(r.source, &r.ability.base.ability_id)
+                            .is_some()
                         {
-                            continue;
+                            1
+                        } else {
+                            match self.trigger_copies(&r, &TriggerEvent::new(Vec::new()), None) {
+                                Ok(copies) => copies,
+                                Err(e) => {
+                                    broken = Some(e);
+                                    0
+                                }
+                            }
+                        };
+                        for _ in 0..copies {
+                            if r.ability.limit.is_some()
+                                && !r.count_if_allowed(
+                                    counted.get_or_insert_with(|| self.memories.clone()),
+                                    &view.limit_key(StateView::PostEvent, &r),
+                                    self.turn_number(),
+                                )
+                            {
+                                break;
+                            }
+                            waiting.push(WaitingTrigger {
+                                source: r.source,
+                                controller: r.controller,
+                                ability_id: r.ability.base.ability_id.clone(),
+                                look_back: None,
+                                event_indices: vec![],
+                                bindings: bindings.clone(),
+                            });
                         }
-                        waiting.push(WaitingTrigger {
-                            source: r.source,
-                            controller: r.controller,
-                            ability_id: r.ability.base.ability_id.clone(),
-                            look_back: None,
-                            event_indices: vec![],
-                            bindings,
-                        });
                     }
                 }
             }
         }
         if let Some(memory) = counted {
             self.memories = memory;
+        }
+        if broken.is_some() {
+            self.play.error = broken;
         }
         if !self.play.hooks.flow.delayed.is_empty() {
             self.fire_delayed(&self.clone(), &waiting);
@@ -2939,18 +3004,9 @@ impl World {
         }
     }
 
-    pub(super) fn stack_waiting(
-        &mut self,
-        apnap: &[PlayerId],
-        choices: &mut ChoiceContext<'_>,
-    ) -> Result<TriggerPlacement, Interrupt> {
-        if self.game_over.is_some() {
-            return Ok(TriggerPlacement::default());
-        }
-        if self.play.cursor != self.events.log().len() {
-            self.observe_batches(&self.clone())?;
-            self.place_entry_lore(choices)?;
-        }
+    // CR 603.8. The state triggers whose state is there now, but not those that already wait or
+    // are on the stack.
+    fn check_state_triggers(&mut self) -> Result<(), Interrupt> {
         let mut states = std::mem::take(&mut self.play.state_triggers);
         let mut memory = self.memories.clone();
         let waiting = states.check_with_memory(
@@ -2991,6 +3047,22 @@ impl World {
         }
         self.memories = memory;
         self.enqueue(expanded, TriggerOrigin::State);
+        Ok(())
+    }
+
+    pub(super) fn stack_waiting(
+        &mut self,
+        apnap: &[PlayerId],
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<TriggerPlacement, Interrupt> {
+        if self.game_over.is_some() {
+            return Ok(TriggerPlacement::default());
+        }
+        if self.play.cursor != self.events.log().len() {
+            self.observe_batches(&self.clone())?;
+            self.place_entry_lore(choices)?;
+        }
+        self.check_state_triggers()?;
         if self.play.waiting.is_empty() && self.play.inherent.is_empty() {
             return Ok(TriggerPlacement::default());
         }

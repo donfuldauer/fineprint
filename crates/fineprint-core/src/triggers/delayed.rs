@@ -436,6 +436,11 @@ impl DelayedTriggers {
         self.entries.remove(&id.0).is_some()
     }
 
+    /// Removes the delayed triggers `player` controls, who left the game (CR 800.4d).
+    pub(crate) fn player_left(&mut self, player: PlayerId) {
+        self.entries.retain(|_, d| d.controller != player);
+    }
+
     /// The number of registered delayed triggers.
     #[must_use]
     pub fn len(&self) -> usize {

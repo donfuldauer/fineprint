@@ -133,6 +133,7 @@ impl World {
         indirect: bool,
         controller: Option<PlayerId>,
     ) -> Result<(), ChoiceError> {
+        self.play.hooks.flow.noted = true;
         if let Some(player) = controller {
             self.play.phased_under.insert(id, player);
         }
@@ -312,6 +313,7 @@ impl StateHost for World {
     fn flip_face(&mut self, id: ObjectId, convert: bool) -> Result<(), ChoiceError> {
         let p = self.permanents.get_mut(id).map_err(err)?;
         p.transformed = !p.transformed;
+        self.play.hooks.flow.noted = true;
         self.game
             .stamp_object(id, crate::layers::StampReason::TransformedOrConverted)
             .map_err(err)?;
@@ -407,6 +409,7 @@ impl StateHost for World {
         let held = |w: &World, id| w.permanents.get(id).map(|p| p.controller());
         let before: Vec<_> = changes.iter().map(|&(id, _)| held(self, id)).collect();
         self.change_controllers(changes, duration, source)?;
+        self.play.hooks.flow.noted |= !changes.is_empty();
         // An effect that gives a player what they already control is no control change.
         let events = changes
             .iter()
@@ -529,6 +532,9 @@ impl StateHost for World {
         Ok(onto)
     }
     fn note_keyword_action(&mut self, action: KeywordAction) -> Result<(), ChoiceError> {
+        // CR 603.12. A player who could not blight has not done it.
+        self.play.hooks.flow.noted |=
+            !matches!(action, KeywordAction::Blighted { creature: None, .. });
         let event = match action {
             // CR 702.140d: observe the resulting creature after the merge.
             KeywordAction::Mutated { object } => TriggerEvent::new(vec![EventKind::Mutated])
