@@ -1700,6 +1700,13 @@ impl World {
             },
             ExpiryPoint::EndPhase(Phase::Combat) => {
                 self.finish_combat();
+                // CR 500.5a, 725.2. The phase can end without its end of combat step.
+                for pool in self.play.pools.values_mut() {
+                    for mut unit in pool.empty() {
+                        unit.riders.retain(|r| r.id != "keep_until_end_of_combat");
+                        pool.add(unit);
+                    }
+                }
                 self.fire_hooks(TurnEvent::CombatPhaseEnds)?;
                 return self.return_exiled_unprompted();
             }

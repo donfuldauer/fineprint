@@ -1888,8 +1888,10 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return None;
         }
-        self.play
-            .rules
+        // CR 402.2, 514.1. A turn that an effect ended comes here without another refresh.
+        let live = self.live_rules().ok();
+        live.as_ref()
+            .unwrap_or(&self.play.rules)
             .hand_limit_from(player, 7 + i64::from(self.persona_modifiers(player).0))
             .and_then(|n| u64::try_from(n).ok())
     }

@@ -20662,3 +20662,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** CR 613.1b, 613.8a. In a chain of such Auras, the one in the middle waits for the last one. Without the dependency, the first one was applied by its timestamp with a controller that its source no longer has at the end, so a player kept a creature through an Aura of another player.
 
 **Alternatives:** evaluating layer 2 again until nothing changes (the base controllers stay the same, so the order and the result do too).
+
+## Bug hunt D023 — rules that skip a step
+
+**Decision:** a static `SKIP` rule is reported as a fault at registration unless it names the step `DRAW` or the turn `EXTRA`.
+
+**Rationale:** REQ-ING-008. Only those two are carried out. Any other step registered without a fault and did nothing.
+
+**Alternatives:** carrying out every step (new behaviour that no parsed text asks for); leaving the definition silent (the bug).

@@ -471,8 +471,8 @@ impl World {
                 && let Some(limit) = entry.modification.params.remove("limit")
                 && let Some(source) = entry.source
             {
-                let key = format!("turn.accepted.cast.resolved.{}", origin.get());
-                if limit != 1 || self.play.used_turn.contains_key(&(source, key.clone())) {
+                let key = format!("{}{}", super::play::ONE_CAST_IN_ALL, origin.get());
+                if limit != 1 || self.play.used_game.contains_key(&(source, key.clone())) {
                     continue;
                 }
                 entry
@@ -2320,7 +2320,8 @@ impl World {
         legal.extend(
             permanents
                 .into_iter()
-                .filter(|(o, p)| defenders.contains(p) && self.live_controller(*o) != own)
+                // CR 310.8. A battle counts by its protector, not by its controller.
+                .filter(|(_, p)| defenders.contains(p) && Some(*p) != own)
                 .map(|(o, _)| ChoiceTarget::Object(o)),
         );
         let now = self.permanents.attack_target(id).map(|t| match t {
