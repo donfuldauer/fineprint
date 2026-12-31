@@ -853,6 +853,17 @@ impl World {
         Ok(())
     }
 
+    /// CR 606.3. An activated ability on the stack that remembers that it is a loyalty ability of a
+    /// luminary.
+    fn trial_loyalty_ability(&mut self, p: PlayerId) -> Result<(), String> {
+        self.trial_stack_ability(p, false)?;
+        let entry = self.play.stack.last().ok_or("missing trial stack entry")?;
+        let noted = crate::memory::ChoiceValue::Number(1);
+        let record = self.memories.get_mut_or_default(entry.id);
+        record.set_choice(super::event_clauses::LUMINARY_LOYALTY, noted);
+        Ok(())
+    }
+
     // A trial starts after the cost has been paid. Build an eligible
     // payment in a separate world so the cost's last known attributes
     // are real, but the helper never becomes a target in the scenario.
@@ -1197,6 +1208,18 @@ impl World {
                 let graveyard =
                     exile || !zones.contains(&Zone::Stack) && zones.contains(&Zone::Graveyard);
                 if !graveyard && !zones.contains(&Zone::Stack) {
+                    continue;
+                }
+                // CR 606.3. The target is no spell: a loyalty ability of a luminary.
+                if matches!(f.predicate.as_deref(),
+                    Some(fineprint_dsl::expr::PredicateAST::HasDesignation { kind })
+                        if kind == super::event_clauses::LUMINARY_LOYALTY)
+                {
+                    let mut order = self.game.turn_order().iter().copied();
+                    let opponent = order.find(|q| *q != p).ok_or("missing trial opponent")?;
+                    for _ in 0..s.min {
+                        self.trial_loyalty_ability(opponent)?;
+                    }
                     continue;
                 }
                 let face = self.face_at(id, face_index).ok_or("missing trial face")?;

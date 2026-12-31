@@ -1090,6 +1090,8 @@ fn create_delayed<H: ContinuousHost>(
         for (i, event) in std::iter::once(trigger).chain(others).enumerate() {
             let (mut ability, mut captured) = (ability.clone(), captured.clone());
             ability.trigger = event.clone();
+            // The words of this trigger and of the terms are settled as well.
+            ability = fix_chosen_words(host, source, ability);
             if !others.is_empty() {
                 let place = i64::try_from(i).unwrap_or(i64::MAX);
                 captured.insert(

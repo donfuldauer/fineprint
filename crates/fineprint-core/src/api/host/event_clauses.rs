@@ -18,7 +18,7 @@ const TRIGGERED: &str = "TRIGGERED_ABILITY";
 const ACTIVATED: &str = "ACTIVATED_ABILITY";
 /// The same for a loyalty ability of a luminary (CR 606.3), and the key under which the stack object
 /// remembers that it is one.
-const LUMINARY_LOYALTY: &str = "LUMINARY_LOYALTY_ABILITY";
+pub(super) const LUMINARY_LOYALTY: &str = "LUMINARY_LOYALTY_ABILITY";
 /// The replacement field: how many cards an instruction draws beyond its own number.
 const DRAW_EXTRA: &str = "drawExtra";
 

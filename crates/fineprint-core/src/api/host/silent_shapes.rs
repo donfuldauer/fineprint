@@ -64,6 +64,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
             .or_else(|| super::cost_laws::copy_price_fault(map))
             .or_else(|| super::action_native::each_choice_fault(map))
             .or_else(|| super::procedures::procedure_fault(map))
+            .or_else(|| super::digital::digital_fault(map))
             .or_else(|| crate::native::phase_opening_fault(map)),
         "CREATE_DELAYED_TRIGGER" => {
             let mode = map.get("trigger")?.get("mode")?;

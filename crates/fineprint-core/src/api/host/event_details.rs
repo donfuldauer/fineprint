@@ -646,9 +646,10 @@ pub(super) fn detail_fault(kind: EventKind, key: &str, value: &FilterValue) -> b
             value != &FilterValue::Bool(true) || !matches!(kind, K::Resolved | K::Triggered)
         }
         super::triggers::CAUSED_BY => {
-            !matches!(value, FilterValue::Name(cause)
-                if matches!(cause.as_str(), "ATTACKS" | "ENTERS"))
-                || kind != K::Triggered
+            // Of a trigger it is what made it trigger, of a zone change who did it.
+            let word = matches!(value, FilterValue::Name(cause)
+                if matches!(cause.as_str(), "ATTACKS" | "ENTERS"));
+            !(if kind == K::Triggered { word } else { test })
         }
         "bySource" => !test || kind != K::BecameTarget,
         "byKeyword" => !matches!(value, FilterValue::Name(_)) || kind != K::BecameTarget,

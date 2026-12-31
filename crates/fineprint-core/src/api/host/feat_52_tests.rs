@@ -227,7 +227,7 @@ fn pick(
 }
 
 fn typed(zone: &str, player: &str, card_type: &str) -> Value {
-    json!({"zones":[zone],"pred":"AND","args":[{"pred":player,"player":me()},
+    json!({"zones":[zone],"op":"AND","conditions":[{"pred":player,"player":me()},
         {"pred":"HAS_CARD_TYPE","value":{"name":card_type}}]})
 }
 
@@ -315,8 +315,8 @@ fn req_dsl_015_each_creature_tapped_for_a_cost() {
     let ability = activated(
         json!([{"cost":"TAP_OBJECTS","selector":typed("BATTLEFIELD","CONTROLLED_BY","Creature"),
             "count":{"LITERAL":2}}]),
-        json!([gain(json!({"COUNT":{"zones":["HAND"],"pred":"AND",
-            "args":[shares("$costTapped1"), shares("$costTapped2")]}}))]),
+        json!([gain(json!({"COUNT":{"zones":["HAND"],"op":"AND",
+            "conditions":[shares("$costTapped1"), shares("$costTapped2")]}}))]),
     );
     assert!(!refused("Artifact", ability.clone()));
     let (mut w, _) = main_phase();
@@ -577,9 +577,9 @@ fn req_dsl_015_symbols_of_the_milled_card() {
 /// controller.
 #[test]
 fn req_dsl_015_mana_value_against_the_graveyard_of_its_controller() {
-    let target = json!({"zones":["BATTLEFIELD"],"pred":"MANA_VALUE","cmp":"LE","value":{"COUNT":
-        {"zones":["GRAVEYARD"],"pred":"OWNED_BY",
-            "player":{"ref":"CONTROLLER_OF","of":{"ref":"AFFECTED"}}}}});
+    let target = json!({"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_CREATURE"},
+        {"pred":"MANA_VALUE","cmp":"LE","value":{"COUNT":{"zones":["GRAVEYARD"],"pred":"OWNED_BY",
+            "player":{"ref":"CONTROLLER_OF","of":{"ref":"AFFECTED"}}}}}]});
     let spell = json!([{"kind":"SPELL","abilityId":"test.spell",
         "targets":[{"slot":0,"min":1,"max":1,"selector":target}],
         "effect":[{"op":"DESTROY","objects":{"ref":"TARGET","slot":0}}]}]);

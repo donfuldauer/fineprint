@@ -142,6 +142,19 @@ fn on_battlefield(zone: &Destination) -> bool {
     )
 }
 
+/// REQ-ING-008. Why play can't read the digital action of the `NATIVE_EFFECT` with the members
+/// `call`.
+pub(super) fn digital_fault(call: &Map<String, Value>) -> Option<String> {
+    if call.get("id")? != "native.digital" {
+        return None;
+    }
+    let given = call.get("params").and_then(Value::as_object);
+    let params = given.into_iter().flatten();
+    let params = params.map(|(k, v)| (k.clone(), v.clone())).collect();
+    let read = crate::format::digital_2::parse(&params).is_some();
+    (!read).then(|| "native.digital: a parameter is missing, unknown or out of range".into())
+}
+
 impl World {
     /// Notes the definitions of the game before some of them are replaced (REQ-API-005).
     pub(super) fn note_definitions(&mut self) {

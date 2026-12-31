@@ -360,7 +360,8 @@ fn req_dsl_003_snow_mana_of_the_colors_of_a_spell() {
             .insert((key.0.to_owned(), key.1.to_owned()), n);
     }
     w.memories.get_mut_or_default(id).set_spell_history(history);
-    let spent = json!({"MANA_SPENT_TO_CAST":{"ref":"SELF","source":"snowOfItsColors"}});
+    let spent = json!({"HISTORY":{"MANA_SPENT_TO_CAST":{"ref":"SELF",
+        "source":"snowOfItsColors"}}});
     cost(&mut w, id, "{0}");
     assert_eq!(value(&w, id, spent.clone()), 0);
     cost(&mut w, id, "{G}");
@@ -578,13 +579,14 @@ fn req_dsl_010_target_loyalty_ability() {
         "kind":"LUMINARY_LOYALTY_ABILITY"});
     let counter = json!([{"kind":"SPELL","abilityId":"test.s",
         "targets":[{"slot":0,"min":1,"max":1,"selector":loyalty}],
-        "effect":[{"op":"COUNTER_SPELL","objects":{"ref":"TARGET","slot":0}}]}]);
+        "effect":[{"op":"COUNTER_SPELL","objects":{"ref":"TARGET","slot":0},
+            "abilities":true}]}]);
     assert!(!refused("Instant", counter.clone()), "{counter}");
-    let (mut w, source) = main_phase();
+    let (mut w, _) = main_phase();
     let spell = put(&mut w, P1, ZoneKind::Hand, "Instant");
     set(&mut w, spell, counter);
     let ability = |loyal: bool| {
-        let mut all = activated("test.a", json!([]), gain(exactly(1)));
+        let mut all = activated("test.a", json!([{"cost":"TAP_SOURCE"}]), gain(exactly(1)));
         if loyal {
             all[0]["cost"] = json!([{"cost":"LOYALTY","delta":exactly(1)}]);
             all[0]["isLoyalty"] = json!(true);
@@ -596,9 +598,16 @@ fn req_dsl_010_target_loyalty_ability() {
     .unwrap();
     for loyal in [false, true] {
         let mut w = w.clone();
-        face(&mut w, source).card_types = vec!["Luminary".into()];
-        set(&mut w, source, ability(loyal));
-        let w = act(&w, use_of(source, "test.a"));
+        let luminary = put(&mut w, P1, ZoneKind::Battlefield, "Luminary");
+        set(&mut w, luminary, ability(loyal));
+        let ctx = super::environment::context(P1, luminary);
+        let marks = json!({"op":"PUT_COUNTERS","objects":{"ref":"SELF"},"kind":"loyalty",
+            "count":exactly(3)});
+        run_as(&mut w, &ctx, marks);
+        live(&mut w);
+        let action = use_of(luminary, "test.a");
+        assert!(w.priority_actions(P1).contains(&action), "{loyal}");
+        let w = act(&w, action);
         let ctx = super::environment::context(P1, spell);
         let entry = w.play.stack.last().unwrap();
         assert_eq!(w.stack_selector_admits(&ctx, entry, Some(&test)), loyal);
@@ -611,7 +620,7 @@ fn req_dsl_014_offspring_given_to_spells() {
     let grant = rule(
         json!({"type":"RULE","kind":"ZONE_RULE","action":"GRANT_CAST_TRIGGER",
         "players":me(),"spells":{"zones":["STACK"],"pred":"IS_CREATURE"},"keyword":"OFFSPRING",
-        "params":{"cost":{"cost":"PAY_MANA","mana":"{2}"}}}),
+        "params":{"cost":[{"cost":"PAY_MANA","mana":"{2}"}]}}),
     );
     assert!(!refused("Enchantment", grant.clone()));
     for paid in [false, true] {
@@ -795,7 +804,7 @@ fn req_cast_001_one_spell_each_turn_from_any_graveyard() {
     let permission = rule(
         json!({"type":"RULE","kind":"CAST_PERMISSION","action":"CAST","zone":"GRAVEYARD",
         "players":me(),"onceOnYourTurn":true,"anyGraveyard":true,
-        "objects":{"pred":"IS_CREATURE"}}),
+        "objects":{"zones":["GRAVEYARD"],"pred":"IS_CREATURE"}}),
     );
     assert!(!refused("Enchantment", permission.clone()));
     let (mut w, source) = main_phase();

@@ -453,7 +453,8 @@ fn req_dsl_003_the_controller_of_the_tested_object() {
 fn req_cast_001_mana_for_each_permanent_tapped() {
     let ability = makes(
         json!([{"cost":"TAP_SOURCE"},{"cost":"TAP_OBJECTS","count":{"LITERAL":99},"group":"UP_TO",
-            "selector":{"op":"AND","conditions":[of("BATTLEFIELD","CONTROLLED_BY"),
+            "selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[
+                {"pred":"CONTROLLED_BY","player":me()},
                 {"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}},{"pred":"UNTAPPED"}]}}]),
         json!([{"op":"REPEAT","times":{"MEMORY":"cost.object.tapped.count"},
             "body":[mana(json!({"mana":"{C}"}))]}]),
@@ -560,8 +561,8 @@ fn req_dsl_014_keywords_in_a_library() {
 fn req_dsl_010_mana_values_of_exiled_cards() {
     let key = "turn.greatest.test";
     let note = |more: Value| zone_rule("NOTE_EXILED", more);
-    let size = json!({"type":"CHAR","layer":"7a","isCda":true,"affected":itself(),
-        "modification":{"op":"SET_BASE_PT","power":{"MEMORY":key}}});
+    let size = json!({"type":"CHAR","layer":"7a","isCDA":true,"affected":itself(),
+        "modification":{"op":"SET_BASE_PT","power":{"MEMORY":key},"toughness":5}});
     let abilities = json!([
         {"kind":"STATIC","abilityId":"test.note",
             "effects":[note(json!({"players":everyone(),"key":key}))]},
