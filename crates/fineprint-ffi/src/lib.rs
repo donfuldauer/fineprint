@@ -173,11 +173,9 @@ impl<'de> Visitor<'de> for UniqueVisitor {
 
 fn decode(encoding: u32, bytes: &[u8]) -> Result<Value, FpResult> {
     match encoding {
-        FP_JSON => {
-            serde_json::from_slice(bytes)
-                .map(|Unique(value)| value)
-                .map_err(|e| FpResult::error(FP_DECODE, &e.to_string()))
-        }
+        FP_JSON => serde_json::from_slice(bytes)
+            .map(|Unique(value)| value)
+            .map_err(|e| FpResult::error(FP_DECODE, &e.to_string())),
         FP_MSGPACK => {
             let mut reader = rmp_serde::Deserializer::new(Cursor::new(bytes));
             reader.set_max_depth(128);
