@@ -635,7 +635,7 @@ fn req_dsl_006_007_009_small_closed_sets() {
 // Costs (F)
 
 /// One valid document per cost node, in `CostAST::NAMES` order.
-const COST_DOCS: [&str; 29] = [
+const COST_DOCS: [&str; 30] = [
     r#"{"cost":"PAY_MANA","mana":"{1}{G}"}"#,
     r#"{"cost":"PAY_LIFE","amount":{"LITERAL":2}}"#,
     r#"{"cost":"TAP_SOURCE"}"#,
@@ -659,6 +659,7 @@ const COST_DOCS: [&str; 29] = [
     r#"{"cost":"LOYALTY","delta":{"LITERAL":-2}}"#,
     r#"{"cost":"COMPOSITE","costs":[{"cost":"TAP_SOURCE"},{"cost":"PAY_LIFE","amount":{"LITERAL":1}}]}"#,
     r#"{"cost":"EXERT_SOURCE"}"#,
+    r#"{"cost":"REVEAL_CHOICE","store":"chosenPlayer"}"#,
     r#"{"cost":"PAY_ONE_OF","options":[{"cost":"PAY_LIFE","amount":{"LITERAL":2}},{"cost":"PAY_MANA","mana":"{4}"}]}"#,
     r#"{"cost":"BEHOLD","selector":{"zones":["HAND","BATTLEFIELD"],"pred":"IS_CREATURE"},"exile":false}"#,
     r#"{"cost":"PUT_IN_LIBRARY","zone":"GRAVEYARD","selector":{"ref":"SELF"},"bottom":true}"#,
@@ -2605,7 +2606,7 @@ fn req_dsl_007_pay_one_of_requires_one_finite_choice() {
     let mut repeated = choices(5);
     repeated["options"][4] = payment(1);
     assert!(serde_json::from_value::<CostAST>(repeated).is_err());
-    let group = COST_DOCS[23];
+    let group = COST_DOCS[24];
     let mana = r#"{"cost":"PAY_MANA","mana":"{3}"}"#;
     for list in [
         String::new(),
@@ -2633,7 +2634,7 @@ fn req_dsl_007_pay_one_of_requires_one_finite_choice() {
 /// reference to a specific object can replace the printed quality.
 #[test]
 fn req_dsl_007_behold_requires_both_domains_and_a_quality() {
-    let valid: serde_json::Value = serde_json::from_str(COST_DOCS[24]).unwrap();
+    let valid: serde_json::Value = serde_json::from_str(COST_DOCS[25]).unwrap();
     for invalid in [
         serde_json::json!({"ref":"SELF"}),
         serde_json::json!({"zones":["HAND","BATTLEFIELD"]}),
