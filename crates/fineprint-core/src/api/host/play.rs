@@ -6,6 +6,7 @@
 mod colored_mana;
 mod land_mana;
 use crate::choice::Decided;
+pub(super) use land_mana::{Made, OwnOutput, Recipient};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::payments::CostFault;
@@ -1757,10 +1758,14 @@ impl World {
             _ => return None,
         };
         let (verb, field) = key.strip_prefix("cost.object.")?.split_once('.')?;
-        if !matches!(field, "power" | "toughness" | "manaValue") {
+        if !matches!(field, "power" | "toughness" | "manaValue" | "count") {
             return None;
         }
         let items = Self::mana_cost_items(a);
+        if (verb, field) == ("revealed", "count") {
+            let counted = |c: &&CostAST| matches!(c, CostAST::Grouped { cost, .. } if matches!(cost.as_ref(), CostAST::RevealMany { .. }));
+            return (items.iter().filter(counted).count() == 1).then_some((key, bonus));
+        }
         let mut paid = items
             .iter()
             .filter(|c| !matches!(c, CostAST::TapSource | CostAST::PayMana { .. }));
@@ -1901,6 +1906,16 @@ impl World {
             } else {
                 second
             });
+        }
+        match Self::own_output(a) {
+            // Known only once the costs are paid.
+            Some(OwnOutput::Made(_)) => return Ok(Vec::new()),
+            Some(OwnOutput::For(_, plain)) => {
+                let plain = [Instruction::NativeEffect(plain)];
+                return Self::fixed_units(&plain)
+                    .map_err(|_| NoMana::Output(a.effect.first(), "has invalid mana parameters"));
+            }
+            None => {}
         }
         if Self::land_output_set(a) || Self::color_output_set(a) {
             // CR 106.7. Only the live state can supply the eligible
@@ -2270,6 +2285,37 @@ impl World {
                     {
                         out.push((id, a.base.ability_id));
                     }
+                }
+            }
+        }
+        // CR 114.4, 605.3a. The mana abilities of emblems.
+        for id in self.zones.contents(ZoneId::Command) {
+            let own = self.zones.object(id).is_some_and(|o| o.owner == p);
+            let makes = |a: &AbilityAST| {
+                matches!(a, AbilityAST::Activated(a) if a.base.is_mana_ability == Some(true)
+                    && a.base.functions_in.as_deref() == Some(&[Zone::Command]))
+            };
+            if !own || !self.face(id).is_some_and(|f| f.abilities.iter().any(makes)) {
+                continue;
+            }
+            for a in self.activated_abilities(id, None) {
+                let name = a.base.ability_id.clone();
+                if makes(&AbilityAST::Activated(a.clone()))
+                    && Self::fixed_production(&a).is_ok()
+                    && self.mana_input_available(p, id, &name, Some(&a))
+                    && casting::check_activation(
+                        &CastRequest {
+                            caster: p,
+                            object: id,
+                            kind: CastKind::Ability {
+                                ability_id: name.clone(),
+                            },
+                        },
+                        &self.facts(p, id, &a),
+                    )
+                    .is_none()
+                {
+                    out.push((id, name));
                 }
             }
         }

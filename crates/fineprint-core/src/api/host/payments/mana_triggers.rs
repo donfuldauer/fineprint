@@ -42,6 +42,9 @@ fn follows_mana(instruction: &Instruction) -> bool {
             divided, choice, ..
         } => divided.is_none() && choice.is_none(),
         Instruction::GainLife { .. } | Instruction::LoseLife { .. } => true,
+        Instruction::NativeEffect(call) => {
+            call.id == "native.digital" && call.params.get("kind").is_some_and(|v| v == "INTENSIFY")
+        }
         _ => false,
     }
 }

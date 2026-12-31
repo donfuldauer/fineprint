@@ -603,6 +603,10 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "CREATE_EMBLEM" => I::CreateEmblem {
             player: req(o, "player")?,
             abilities: non_empty_vec(o.req("abilities")?, "abilities")?,
+            until_end_of_turn: match opt_bool(o, "untilEndOfTurn")? {
+                Some(false) => return Err("untilEndOfTurn is true or absent".into()),
+                other => other.is_some(),
+            },
         },
         "CREATE_PREDEFINED_TOKEN" => I::CreatePredefinedToken {
             kind: string(o, "kind")?,

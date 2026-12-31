@@ -187,6 +187,8 @@ wire_enum! {
         Discovered => "DISCOVERED",
         /// CR 701.62. A player manifested dread (field `cards`: those put into the graveyard).
         ManifestedDread => "MANIFESTED_DREAD",
+        /// CR 702.30a. A player paid the echo cost of the subject.
+        EchoPaid => "ECHO_PAID",
     }
 }
 

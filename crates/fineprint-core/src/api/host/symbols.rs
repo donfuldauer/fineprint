@@ -134,6 +134,8 @@ fn counted_x(node: &CostAST) -> bool {
                     ..
                 }
         )
+        || matches!(node, CostAST::Grouped { cost, .. }
+            if matches!(cost.as_ref(), CostAST::ExileFromZone { min_total_mv: Some(V::X), .. }))
 }
 
 /// Whether a mana symbol or nonmana amount in these costs announces X.
@@ -170,6 +172,17 @@ fn lock_amounts(nodes: &mut [CostAST], x: Option<u64>) -> Option<()> {
         }
         if let CostAST::Loyalty { delta } = node {
             *delta = V::Literal(-i64::try_from(x?).ok()?);
+            continue;
+        }
+        if let CostAST::Grouped { cost, .. } = node {
+            let CostAST::ExileFromZone {
+                min_total_mv: Some(total),
+                ..
+            } = cost.as_mut()
+            else {
+                return None;
+            };
+            *total = V::Literal(i64::try_from(x?).ok()?);
             continue;
         }
         let qty = match node {

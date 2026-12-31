@@ -46,6 +46,7 @@ fn output_set(a: &ActivatedAbilityAST) -> Option<(Lands, &[InstructionMode])> {
         return None;
     }
     let mut group = None;
+    let mut raised = None;
     for (mode, symbol) in modes.iter().zip(["W", "U", "B", "R", "G", "C"]) {
         let [Instruction::NativeEffect(call)] = mode.effect.as_slice() else {
             return None;
@@ -54,7 +55,7 @@ fn output_set(a: &ActivatedAbilityAST) -> Option<(Lands, &[InstructionMode])> {
             || mode.id != symbol
             || call.id != "native.mana.add"
             || call.version != 1
-            || call.params.len() != 2
+            || call.params.len() != 2 + usize::from(call.params.contains_key(IF_COUNTER))
             || call.layers.is_some()
             || call.rule_kinds.is_some()
         {
@@ -78,11 +79,111 @@ fn output_set(a: &ActivatedAbilityAST) -> Option<(Lands, &[InstructionMode])> {
         if group.replace(scope).is_some_and(|old| old != scope) {
             return None;
         }
+        let more = call.params.get(IF_COUNTER);
+        if more.is_some_and(|raw| if_counter(raw).is_none())
+            || raised.replace(more).is_some_and(|old| old != more)
+        {
+            return None;
+        }
     }
     Some((group?, modes))
 }
 
+/// "If this has a counter of that kind on it, add that much of that type instead."
+const IF_COUNTER: &str = "amountIfCounter";
+
+/// The kind of counter and the amount of `{"kind":KIND,"amount":n}`.
+fn if_counter(raw: &serde_json::Value) -> Option<(&str, i64)> {
+    let fields = raw.as_object().filter(|fields| fields.len() == 2)?;
+    let kind = fields
+        .get("kind")?
+        .as_str()
+        .filter(|kind| !kind.is_empty())?;
+    let amount = fields.get("amount")?.as_i64()?;
+    (2..=100).contains(&amount).then_some((kind, amount))
+}
+
+/// What an ability with one output makes that its costs or the pool settle (member `made`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::api::host) enum Made {
+    /// As much of each type as is unspent once the costs are paid.
+    Unspent,
+    /// One mana of a type that the land sacrificed for the cost could produce.
+    SacrificedLand,
+}
+
+/// Who else than the controller gets the mana of an ability with one output (member `recipient`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::api::host) enum Recipient {
+    AllPlayers,
+    ChosenPlayer,
+}
+
+/// An output of its own kind: the one instruction of an ability, with one more member.
+pub(in crate::api::host) enum OwnOutput {
+    Made(Made),
+    For(Recipient, fineprint_dsl::effect::NativeEffectAST),
+}
+
 impl World {
+    /// CR 605.3b. The output of `a` that `made` or `recipient` describes.
+    pub(in crate::api::host) fn own_output(a: &ActivatedAbilityAST) -> Option<OwnOutput> {
+        let [Instruction::NativeEffect(call)] = a.effect.as_slice() else {
+            return None;
+        };
+        if call.id != "native.mana.add" || call.version != 1 {
+            return None;
+        }
+        if let Some(made) = call.params.get("made") {
+            // `mana` stands for one unit of whatever is made.
+            if call.params.len() != 2 || call.params.get("mana")?.as_str()? != "{C}" {
+                return None;
+            }
+            let made = match made.as_str()? {
+                "AS_UNSPENT" => Made::Unspent,
+                "SACRIFICED_LAND" => Made::SacrificedLand,
+                _ => return None,
+            };
+            let sacrifices = |c: &&CostAST| matches!(c, CostAST::Sacrifice { .. });
+            let one = |c: &CostAST| {
+                matches!(
+                    c,
+                    CostAST::Sacrifice {
+                        count: fineprint_dsl::expr::ValueExpressionAST::Literal(1),
+                        ..
+                    }
+                )
+            };
+            let n = a.cost.iter().filter(sacrifices).count();
+            let fits = made == Made::Unspent || n == 1 && a.cost.iter().any(one);
+            return fits.then_some(OwnOutput::Made(made));
+        }
+        let who = match call.params.get("recipient")?.as_str()? {
+            "ALL_PLAYERS" => Recipient::AllPlayers,
+            "CHOSEN_PLAYER" => Recipient::ChosenPlayer,
+            _ => return None,
+        };
+        let mut plain = call.clone();
+        plain.params.remove("recipient");
+        Some(OwnOutput::For(who, plain))
+    }
+
+    /// CR 106.7. The lands that `player` controls and what each could produce.
+    pub(in crate::api::host) fn lands_and_types(
+        &self,
+        player: PlayerId,
+    ) -> BTreeMap<ObjectId, BTreeSet<ManaType>> {
+        let ids = self.permanents.ids();
+        ids.into_iter()
+            .filter(|&id| self.live_controller(id) == Some(player))
+            .filter(|&id| {
+                self.object(id)
+                    .is_some_and(|view| view.characteristics.card_types.contains("Land"))
+            })
+            .map(|id| (id, self.land_types(player, Lands::Only(id), false)))
+            .collect()
+    }
+
     pub(super) fn land_output_set(a: &ActivatedAbilityAST) -> bool {
         output_set(a).is_some()
     }
@@ -92,6 +193,7 @@ impl World {
     pub(in crate::api::host) fn restricted_outputs(
         &self,
         player: PlayerId,
+        id: Option<ObjectId>,
         a: &ActivatedAbilityAST,
     ) -> Option<Vec<InstructionMode>> {
         let Some((scope, modes)) = output_set(a) else {
@@ -106,6 +208,12 @@ impl World {
                     return None;
                 };
                 n.params.remove("onlyProducedBy");
+                if let Some(raw) = n.params.remove(IF_COUNTER)
+                    && let Some((kind, amount)) = if_counter(&raw)
+                    && id.is_some_and(|id| self.events.markers().counter(id, kind) > 0)
+                {
+                    n.params.insert("amount".into(), amount.into());
+                }
                 choices.push(clean);
             }
         }

@@ -827,9 +827,21 @@ impl World {
                 )
                 .map_err(Interrupt::Error)?;
             }
-            CreateEmblem { player, abilities } => {
+            CreateEmblem {
+                player,
+                abilities,
+                until_end_of_turn,
+            } => {
                 let recipients = effects::players_of(self, ctx, player)?;
-                self.give_emblems(&recipients, abilities)?;
+                let made = self.give_emblems(&recipients, abilities)?;
+                if *until_end_of_turn {
+                    for id in made {
+                        self.memories.get_mut_or_default(id).set_choice(
+                            super::tokens::BRIEF_EMBLEM,
+                            crate::memory::ChoiceValue::Number(1),
+                        );
+                    }
+                }
             }
             CreatePredefinedToken { .. }
             | CreateCopyToken { .. }
@@ -2731,6 +2743,11 @@ impl EffectHost for World {
         };
         self.play.hooks.current = enclosing;
         let capture = std::mem::replace(&mut self.play.hooks.paid_attributes, outer);
+        // CR 702.30a. Only the trigger of echo has this binding.
+        if matches!(result, Ok(true)) && context.bindings.contains_key("$echoController") {
+            let paid = fineprint_dsl::ability::EventKind::EchoPaid;
+            self.note_deeds(paid, &[(payer, Some(source))])?;
+        }
         if matches!(result, Ok(true))
             && let Some((_, attrs)) = capture
         {

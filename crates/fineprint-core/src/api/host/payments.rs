@@ -56,7 +56,10 @@ const CAST_SPELL: &str = "$castSpell";
 const TOTAL_POWER: &str = "cost.object.sacrificed.totalPower";
 const TOTAL_TOUGHNESS: &str = "cost.object.sacrificed.totalToughness";
 const TOTAL_VALUE: &str = "cost.object.sacrificed.totalManaValue";
-pub(super) const SACRIFICE_TOTALS: [&str; 4] = [
+/// How many card types there are among the sacrificed permanents (CR 205.2a).
+const TOTAL_TYPES: &str = "cost.object.sacrificed.cardTypes";
+pub(super) const SACRIFICE_TOTALS: [&str; 5] = [
+    TOTAL_TYPES,
     TOTAL_POWER,
     TOTAL_TOUGHNESS,
     TOTAL_VALUE,
@@ -83,8 +86,21 @@ pub(super) const SACRIFICED_PERMANENT: &str = "cost.object.sacrificed.permanent"
 pub(super) const EXILED_PERMANENT: &str = "cost.object.exiled.permanent";
 /// The total mana value of the cards discarded for the cost.
 pub(super) const DISCARDED_VALUE: &str = "cost.object.discarded.totalManaValue";
+/// How many cards a cost of revealing up to a number of cards revealed.
+pub(super) const REVEALED_COUNT: &str = "cost.object.revealed.count";
 /// Where the payment stores the id of that permanent.
 pub(super) const TAPPED_PERMANENT: &str = "cost.object.tapped.card";
+
+/// The variables for all permanents that a TAP_OBJECTS cost tapped and for all cards that an
+/// EXILE_FROM_ZONE cost exiled, as they are in exile, each with the start of the keys that store
+/// their ids.
+pub(crate) const COST_GROUPS: [(&str, &str); 2] = [
+    ("$costTappedAll", "cost.object.tapped.all."),
+    ("$costExiledAll", "cost.object.exiled.all."),
+];
+
+/// The variables for the first and the second permanent that a TAP_OBJECTS cost tapped.
+pub(crate) const COST_TAPPED_EACH: [&str; 2] = ["$costTapped1", "$costTapped2"];
 
 /// Binds [`COST_SACRIFICED`], [`COST_EXILED`] and [`COST_TAPPED`] if the payment behind `ctx` recorded one such
 /// object.
@@ -102,6 +118,31 @@ pub(super) fn bind_sacrificed(ctx: &mut EvalContext) {
         let card = u64::try_from(*n).ok().filter(|&n| n > 0);
         let items = card.map(|n| Referent::Object(ObjectId::new(n)));
         ctx.bindings.insert(var.into(), items.into_iter().collect());
+    }
+    for (var, prefix) in COST_GROUPS {
+        let ids: BTreeMap<u64, u64> = ctx
+            .chosen
+            .iter()
+            .filter_map(|(key, value)| {
+                let place = key.strip_prefix(prefix)?.parse().ok()?;
+                match value {
+                    crate::interp::ChosenValue::Number(n) => Some((place, u64::try_from(*n).ok()?)),
+                    _ => None,
+                }
+            })
+            .collect();
+        if prefix == COST_GROUPS[0].1 {
+            // "That shares a creature type with each creature tapped this way" asks for each.
+            for (var, id) in COST_TAPPED_EACH.iter().zip(ids.values()) {
+                let one = vec![Referent::Object(ObjectId::new(*id))];
+                ctx.bindings.insert((*var).into(), one);
+            }
+        }
+        if !ids.is_empty() {
+            let items = ids.into_values().filter(|n| *n > 0);
+            let items = items.map(|n| Referent::Object(ObjectId::new(n))).collect();
+            ctx.bindings.insert(var.into(), items);
+        }
     }
 }
 
@@ -4460,6 +4501,8 @@ impl World {
                     PlayerSelectorAST::Ref(ReferenceAST::Controller | ReferenceAST::EachOpponent),
                 amount: ValueExpressionAST::Literal(1..),
             } => true,
+            // A roll or flip with nothing of its own after it.
+            Instruction::RandomTrial { body, .. } => body.is_empty(),
             // CR 603.7a. Nothing is chosen as the ability is created, so it needs no announcement.
             Instruction::CreateDelayedTrigger {
                 targets: None,
@@ -5125,6 +5168,10 @@ impl PayState for World {
     ) -> Result<(), Interrupt> {
         self.consume_spell_prices(p, id)?;
         self.apply_spell_benefits(p, id, units)
+    }
+
+    fn notes_mana_makers(&self) -> bool {
+        self.uses_text(&["\"source\":\"this\""])
     }
 
     fn record_cast(&mut self, p: PlayerId, id: ObjectId, h: SpellHistory) {
@@ -6419,7 +6466,18 @@ impl World {
                     cause: ZoneChangeCause::Mill,
                 })
                 .collect();
+            // CR 608.2h. The mana value and the mana symbols of a single milled card.
+            let view = match top {
+                [only] => self.object(*only),
+                _ => None,
+            };
             crate::effects::EffectHost::emit(self, ctx, EventBatch::from_events(events))?;
+            if let Some(view) = view {
+                let value = [("manaValue", view.mana_value)];
+                for (stat, n) in value.into_iter().chain(symbols_of(&view)) {
+                    self.note_paid_number(id, &format!("cost.object.milled.{stat}"), n);
+                }
+            }
             return Ok(Ok(ManaActivation {
                 library_touching: true,
             }));
@@ -6546,6 +6604,11 @@ impl World {
             return Ok(Err(PayError::Unpayable));
         };
         if n == 0 {
+            if matches!(item, CostAST::Sacrifice { .. }) {
+                for key in SACRIFICE_TOTALS {
+                    self.note_paid_number(id, key, 0);
+                }
+            }
             return Ok(Ok(ManaActivation::default()));
         }
         // In the order of the default answer.
@@ -6948,6 +7011,40 @@ impl World {
                 }
             }
             if paid.is_ok()
+                && let Some((var, prefix)) = match (&action, item.ungrouped()) {
+                    (CostAction::Tap, CostAST::TapObjects { .. } | CostAST::TapPower { .. }) => {
+                        Some(COST_GROUPS[0])
+                    }
+                    (CostAction::Exile { .. }, CostAST::ExileFromZone { .. }) => {
+                        Some(COST_GROUPS[1])
+                    }
+                    _ => None,
+                }
+                && (self.uses_text(&[&format!("\"{var}\"")])
+                    || prefix == COST_GROUPS[0].1
+                        && COST_TAPPED_EACH
+                            .iter()
+                            .any(|one| self.uses_text(&[&format!("\"{one}\"")])))
+            {
+                for (i, &object) in objects.iter().enumerate() {
+                    let n = if matches!(action, CostAction::Tap) {
+                        i64::try_from(object.get()).unwrap_or_default()
+                    } else {
+                        self.card_after_payment(object, before_payment as u64, None)
+                    };
+                    let key = format!("{prefix}{i}");
+                    if local_payment {
+                        if let Some((_, attrs)) = &mut self.play.hooks.paid_attributes {
+                            attrs.insert(key, n);
+                        }
+                    } else {
+                        self.memories
+                            .get_mut_or_default(id)
+                            .set_choice(&key, crate::memory::ChoiceValue::Number(n));
+                    }
+                }
+            }
+            if paid.is_ok()
                 && let Some((var, card_key)) = match (&action, item) {
                     (CostAction::Sacrifice, _) => Some((COST_SACRIFICED, SACRIFICED_CARD)),
                     (CostAction::Exile { .. }, CostAST::ExileFromZone { .. })
@@ -6993,6 +7090,16 @@ impl World {
             .into_iter()
             .filter(|key| self.uses_turn_fact(key))
             .map(|key| {
+                if key == TOTAL_TYPES {
+                    let views = objects.iter().filter_map(|&id| self.object(id));
+                    let types: std::collections::BTreeSet<String> = views
+                        .flat_map(|view| {
+                            let types = &view.characteristics.card_types;
+                            types.iter().cloned().collect::<Vec<_>>()
+                        })
+                        .collect();
+                    return (key, i64::try_from(types.len()).unwrap_or(i64::MAX));
+                }
                 let others = objects.iter().filter(|&&id| id != source);
                 let sum = others
                     .filter_map(|&id| self.object(id))
@@ -7691,7 +7798,7 @@ impl World {
         )
     }
 
-    fn payment_modes(
+    pub(super) fn payment_modes(
         ctx: &mut ChoiceContext<'_>,
         p: PlayerId,
         id: ObjectId,
@@ -7892,9 +7999,26 @@ impl World {
         let Some(mut units) = self.production(id, name) else {
             return Ok(Err(PayError::Unpayable));
         };
-        let restriction = self.output_restriction(id, name);
+        let mut restriction = self.output_restriction(id, name);
         let reveal = self.reveal_mana(id, name);
         let ability = self.activation(id, name);
+        let own_output = ability.as_ref().and_then(Self::own_output);
+        let made = match &own_output {
+            Some(super::play::OwnOutput::Made(made)) => Some(*made),
+            _ => None,
+        };
+        let recipient = match &own_output {
+            Some(super::play::OwnOutput::For(who, plain)) => {
+                restriction = Self::mana_restriction(plain, false).ok().flatten();
+                Some(*who)
+            }
+            _ => None,
+        };
+        // CR 608.2h. What each land could produce while it is still there.
+        let lands = match made {
+            Some(super::play::Made::SacrificedLand) => self.lands_and_types(p),
+            _ => BTreeMap::new(),
+        };
         let benefit = ability.as_ref().and_then(Self::output_benefit);
         let mut costs = ability
             .as_ref()
@@ -8167,6 +8291,47 @@ impl World {
                 }
             }
         }
+        match made {
+            Some(super::play::Made::Unspent) => {
+                let pool = self.mana_pool_mut(p).units();
+                units = pool.iter().map(|unit| unit.mana_type).collect();
+            }
+            Some(super::play::Made::SacrificedLand) => {
+                let gone = lands
+                    .iter()
+                    .find(|(land, _)| self.permanents.get(**land).is_none());
+                let types: Vec<_> = gone
+                    .into_iter()
+                    .flat_map(|(_, types)| types.iter().copied())
+                    .collect();
+                let index = if types.len() > 1 {
+                    let labels = types.iter().map(|t| t.as_str().to_owned()).collect();
+                    let picks = Self::payment_modes(ctx, p, id, "CR 106.7", labels, 1)?;
+                    picks.first().map_or(0, |pick| *pick as usize)
+                } else {
+                    0
+                };
+                units = types.get(index).copied().into_iter().collect();
+            }
+            None => {}
+        }
+        // CR 106.4. Who gets the mana: the controller, or whom the ability names.
+        let receivers = match recipient {
+            None => vec![p],
+            Some(super::play::Recipient::AllPlayers) => self.players(),
+            Some(super::play::Recipient::ChosenPlayer) => {
+                let mut players = self.players();
+                // The controller is the first, and so the default.
+                players.sort_by_key(|q| (*q != p, *q));
+                let labels = players
+                    .iter()
+                    .map(|q| format!("player.{}", q.get()))
+                    .collect();
+                let picks = Self::payment_modes(ctx, p, id, "CR 608.2d", labels, 1)?;
+                let pick = picks.first().map_or(0, |pick| *pick as usize);
+                players.get(pick).copied().into_iter().collect()
+            }
+        };
         // CR 616.1. The payment or the player picks what the rules about this output make of it.
         let mut made = law.options(units);
         let index = match picked.1 {
@@ -8191,8 +8356,10 @@ impl World {
                 unit = unit.with_rider(Self::bind_benefit(b, p));
             }
             unit.riders.extend(origins.iter().cloned());
-            self.mana_pool_mut(p)
-                .add(if snow { unit.snow() } else { unit });
+            let unit = if snow { unit.snow() } else { unit };
+            for &receiver in &receivers {
+                self.mana_pool_mut(receiver).add(unit.clone());
+            }
         }
         library_touching |= reveal.is_some();
         self.mark_used(id, name);
@@ -9671,7 +9838,7 @@ mod printed_cost_tests {
         assert!(!w.mana_abilities(other).iter().any(|(obj, _)| *obj == peer));
         assert_eq!(w.production(id, "reflect"), Some(vec![ManaType::Red]));
         let all: ActivatedAbilityAST = serde_json::from_value(choose(scope, true)).unwrap();
-        let available = w.restricted_outputs(PLAYER, &all).unwrap();
+        let available = w.restricted_outputs(PLAYER, None, &all).unwrap();
         assert_eq!(
             available.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
             ["R", "C"]
@@ -9682,7 +9849,7 @@ mod printed_cost_tests {
             [ManaUnit::new(ManaType::Red, id)]
         );
         w.permanents.set_controller(peer, PLAYER, 1).unwrap();
-        assert!(w.restricted_outputs(PLAYER, &all).unwrap().is_empty());
+        assert!(w.restricted_outputs(PLAYER, None, &all).unwrap().is_empty());
         for invalid in ["version", "id"] {
             let mut bad = choose(scope, true);
             bad["effect"][0]["modes"][1]["effect"][0][invalid] = if invalid == "version" {

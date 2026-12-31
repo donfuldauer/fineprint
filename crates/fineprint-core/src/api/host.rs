@@ -2038,6 +2038,7 @@ impl TurnHost for World {
             active,
             turn: self.game.turn().turn_number(),
         })?;
+        self.end_brief_emblems()?;
         self.return_exiled_unprompted()
     }
 
@@ -2407,6 +2408,8 @@ mod feat_47_tests;
 mod feat_48_tests;
 #[cfg(test)]
 mod feat_4_tests;
+#[cfg(test)]
+mod feat_52_tests;
 #[cfg(test)]
 mod feat_5_tests;
 #[cfg(test)]

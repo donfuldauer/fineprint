@@ -398,6 +398,11 @@ pub trait PayState: crate::txn::Transactional {
         Ok(())
     }
 
+    /// Whether a card asks which permanent made the mana spent on a spell.
+    fn notes_mana_makers(&self) -> bool {
+        false
+    }
+
     /// CR 601.2i, 603.3: puts the abilities that trigger on the cast or on the spell being put
     /// onto the stack into the waiting queue (not onto the stack).
     fn queue_cast_triggers(&mut self, player: PlayerId, stack_object: ObjectId);
@@ -785,7 +790,12 @@ fn pay_in_place<S: PayState>(
     // CR 601.2i: step 9, the spell becomes cast.
     if let PaymentUse::Announcement(mut history) = payment {
         history.costs_paid.extend(costs_paid);
+        let makers = txn.state_mut().notes_mana_makers();
         for unit in &spent {
+            if makers {
+                let maker = unit.source.get();
+                history.costs_paid.push(format!("manaFrom.by.{maker}"));
+            }
             // CR 601.2h, 602.2b. One actual payment contributes once
             // to each applicable source quality. Preserve normal spell
             // benefits and the snow and colored mana breakdown.

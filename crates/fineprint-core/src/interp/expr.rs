@@ -812,6 +812,22 @@ fn of_candidate<'a>(
     })
 }
 
+/// Whether a filter counts what the controller of the tested object owns or controls.
+fn names_affected(selector: &ObjectSelectorAST) -> bool {
+    fn holds(p: &PredicateAST) -> bool {
+        match p {
+            PredicateAST::And(parts) | PredicateAST::Or(parts) => parts.iter().any(holds),
+            PredicateAST::ControlledBy { player } | PredicateAST::OwnedBy { player } => matches!(
+                player,
+                PlayerSelectorAST::Ref(ReferenceAST::ControllerOf { of })
+                    if **of == ReferenceAST::Affected
+            ),
+            _ => false,
+        }
+    }
+    matches!(selector, ObjectSelectorAST::Filter(f) if f.predicate.as_deref().is_some_and(holds))
+}
+
 fn eval_pred(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
@@ -1243,7 +1259,21 @@ fn eval_pred(
             _ => false,
         },
         PredicateAST::ManaValue { cmp, value } => match subject {
-            Subject::Object(s) => compare(*cmp, s.mana_value, eval_value(env, ctx, value)?),
+            Subject::Object(s) => {
+                // "Less than or equal to the number of cards in its controller's graveyard".
+                let tested = super::resolve::AFFECTED_PLAYER;
+                if let ValueExpressionAST::Count(selector) = value.as_ref()
+                    && !ctx.bindings.contains_key(tested)
+                    && names_affected(selector)
+                {
+                    let mut own = ctx.clone();
+                    own.bindings
+                        .insert(tested.into(), vec![Referent::Object(s.id)]);
+                    compare(*cmp, s.mana_value, eval_value(env, &own, value)?)
+                } else {
+                    compare(*cmp, s.mana_value, eval_value(env, ctx, value)?)
+                }
+            }
             Subject::Player(_) => false,
         },
         PredicateAST::Power { cmp, value }
@@ -3009,6 +3039,10 @@ fn eval_history(
             };
             Ok(sat_sum(items.into_iter().filter_map(|r| match r {
                 Referent::Object(id) => Some(match source {
+                    // CR 106.3. "Mana produced by this".
+                    Some(source) if source == "this" => ctx.source.map_or(0, |this| {
+                        env.mana_spent_from(id, &format!("by.{}", this.get()))
+                    }),
                     Some(source) => env.mana_spent_from(id, source),
                     None => env.mana_spent_to_cast(id, color.as_deref()),
                 }),

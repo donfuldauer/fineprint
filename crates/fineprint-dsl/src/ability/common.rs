@@ -780,7 +780,8 @@ impl TargetSlotAST {
             use crate::expr::ValueExpressionAST as V;
             if self.min != 0
                 || self.group.is_some()
-                || self.x_bound.is_some()
+                // CR 601.2c. "Up to X target cards with total mana value X or less".
+                || self.x_bound.as_ref().is_some_and(|bound| *bound != XBound::UpTo)
                 || !matches!(total.max, V::Literal(0..) | V::X)
             {
                 return Err(

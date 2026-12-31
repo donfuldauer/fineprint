@@ -177,7 +177,7 @@ impl World {
         a: &ActivatedAbilityAST,
     ) -> Option<Vec<InstructionMode>> {
         self.color_outputs(player, id, a)
-            .or_else(|| self.restricted_outputs(player, a))
+            .or_else(|| self.restricted_outputs(player, Some(id), a))
     }
 
     // A tap can itself change the color set. Use a private post-tap

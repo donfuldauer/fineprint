@@ -235,6 +235,50 @@ wire_enum! {
         DifferentNames => "DIFFERENT_NAMES",
         /// All of them are in the graveyard of one player.
         SameGraveyard => "SAME_GRAVEYARD",
+        /// Any number of them up to `count`, also none.
+        UpTo => "UP_TO",
+        /// Their total mana value is `minTotalMV`, not more.
+        ExactTotal => "EXACT_TOTAL",
+        /// `minTotalMV` counts the card types among them instead of their mana value.
+        CardTypes => "CARD_TYPES",
+        /// `minTotalMV` counts the white mana symbols in their mana costs.
+        WhiteSymbols => "WHITE_SYMBOLS",
+        /// The same for blue.
+        BlueSymbols => "BLUE_SYMBOLS",
+        /// The same for black.
+        BlackSymbols => "BLACK_SYMBOLS",
+        /// The same for red.
+        RedSymbols => "RED_SYMBOLS",
+        /// The same for green.
+        GreenSymbols => "GREEN_SYMBOLS",
+    }
+}
+
+impl CostGroup {
+    /// Whether any number of objects pay, up to a total that `minTotalMV` states.
+    #[must_use]
+    pub const fn is_total(self) -> bool {
+        !matches!(
+            self,
+            CostGroup::SharedName
+                | CostGroup::DifferentNames
+                | CostGroup::SameGraveyard
+                | CostGroup::UpTo
+        )
+    }
+
+    /// The color whose mana symbols are counted.
+    #[must_use]
+    pub const fn symbols_of(self) -> Option<crate::mana::Color> {
+        use crate::mana::Color;
+        match self {
+            CostGroup::WhiteSymbols => Some(Color::White),
+            CostGroup::BlueSymbols => Some(Color::Blue),
+            CostGroup::BlackSymbols => Some(Color::Black),
+            CostGroup::RedSymbols => Some(Color::Red),
+            CostGroup::GreenSymbols => Some(Color::Green),
+            _ => None,
+        }
     }
 }
 
@@ -546,6 +590,39 @@ impl CostAST {
     /// Whether `group` can be asked of the objects that pay `self`.
     fn can_group(&self, group: CostGroup) -> bool {
         use ValueExpressionAST::Literal;
+        if group.is_total() {
+            return matches!(self, CostAST::ExileFromZone {
+                zone: Zone::Battlefield | Zone::Graveyard | Zone::Hand,
+                selector: ObjectSelectorAST::Filter(_),
+                count: None,
+                min_total_mv: Some(least),
+            } if matches!(least, Literal(1..))
+                || group == CostGroup::ExactTotal && *least == ValueExpressionAST::X);
+        }
+        if group == CostGroup::UpTo {
+            return matches!(
+                self,
+                CostAST::Sacrifice {
+                    selector: ObjectSelectorAST::Filter(_),
+                    count: Literal(1..),
+                } | CostAST::TapObjects {
+                    selector: ObjectSelectorAST::Filter(_),
+                    count: Literal(1..),
+                } | CostAST::Discard {
+                    selector: ObjectSelectorAST::Filter(_),
+                    count: Literal(1..),
+                    random: None | Some(false),
+                } | CostAST::RevealMany {
+                    selector: ObjectSelectorAST::Filter(_),
+                    count: Literal(1..),
+                } | CostAST::ExileFromZone {
+                    zone: Zone::Battlefield | Zone::Graveyard | Zone::Hand,
+                    selector: ObjectSelectorAST::Filter(_),
+                    count: Some(Literal(1..)),
+                    ..
+                }
+            );
+        }
         let (selector, zone) = match self {
             CostAST::Sacrifice {
                 selector,
@@ -590,7 +667,7 @@ impl CostAST {
                 if cost.can_group(*group) {
                     Ok(())
                 } else {
-                    Err("group needs a cost of two or more chosen objects of a fitting zone".into())
+                    Err("group needs a cost of two or more chosen objects of a fitting zone, or minTotalMV".into())
                 }
             }
             CostAST::TapPower { selector, least } => {

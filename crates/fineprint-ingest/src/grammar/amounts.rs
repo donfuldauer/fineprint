@@ -1125,6 +1125,7 @@ pub(super) fn check_paid_references(
                         Some("tapped") => "TAP_OBJECTS",
                         Some("exiled") => "EXILE_FROM_ZONE",
                         Some("revealed") => "REVEAL",
+                        Some("milled") => "MILL",
                         Some("returned") => "RETURN_TO_HAND",
                         Some("countersRemoved") => "REMOVE_COUNTERS",
                         _ => return false,
@@ -1144,6 +1145,15 @@ pub(super) fn check_paid_references(
                     let Some(cost) = items.next() else {
                         return false;
                     };
+                    // A cost that says what its objects have together is read as a whole.
+                    if kind == "MILL" && cost["amount"] == json!({"LITERAL":1})
+                        || matches!(
+                            suffix,
+                            "revealed.count" | "sacrificed.cardTypes" | "sacrificed.count"
+                        )
+                    {
+                        continue;
+                    }
                     if items.next().is_some()
                         || cost["count"] != json!({"LITERAL":1})
                             && (!matches!(kind, "REVEAL" | "RETURN_TO_HAND")
