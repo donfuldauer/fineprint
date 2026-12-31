@@ -883,11 +883,11 @@ impl EventContext<'_> {
                     // CR 120.3a. The losses of a batch add up, so each one starts from the life
                     // that the earlier ones left.
                     if let Some(life) = self.game.player(p).map(|seat| seat.life())
-                        && life >= 1
-                        && lost >= life
-                        && self.provider.damage_leaves_one(p)
+                        && let Some(floor) = self.provider.damage_floor(p, life)
+                        && life >= floor
+                        && lost > life.saturating_sub(floor)
                     {
-                        lost = life - 1;
+                        lost = life.saturating_sub(floor);
                     }
                     if self.life_change(p, lost.saturating_neg())?.is_none() {
                         outcome = Outcome::DamageWithoutLifeLoss;

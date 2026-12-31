@@ -15,11 +15,15 @@ use fineprint_dsl::expr::ObjectSelectorAST;
 
 const LOYALTY: &str = "LOYALTY";
 const TWICE: &str = "LOYALTY_TWICE";
+const BOAST_TWICE: &str = "BOAST_TWICE";
 
 /// REQ-ING-008. What keeps a `LOYALTY` permission from being carried out.
 pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
     let twice = rule.kind == RuleKind::TimingPermission
-        && rule.params.get("action").is_some_and(|v| v == TWICE);
+        && rule
+            .params
+            .get("action")
+            .is_some_and(|v| v == TWICE || v == BOAST_TWICE);
     if twice {
         let sound = rule.cost.is_none()
             && rule
@@ -29,8 +33,10 @@ pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
             && rule.params.get("objects").is_some_and(|raw| {
                 serde_json::from_value::<ObjectSelectorAST>(raw.clone()).is_ok()
             });
-        return (!sound)
-            .then(|| "TIMING_PERMISSION LOYALTY_TWICE: it needs objects, and nothing else".into());
+        return (!sound).then(|| {
+            "TIMING_PERMISSION LOYALTY_TWICE, BOAST_TWICE: they need objects, and nothing else"
+                .into()
+        });
     }
     let ours = rule.kind == RuleKind::TimingPermission
         && rule.params.get("action").is_some_and(|v| v == LOYALTY);
@@ -52,6 +58,15 @@ pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
 }
 
 impl World {
+    /// CR 702.142a, 101.1. Whether `p` may activate the boast ability `name` of `id` twice each turn.
+    pub(super) fn boasts_twice(&self, p: PlayerId, id: ObjectId, name: &str) -> bool {
+        self.play
+            .rules
+            .applying(RuleKind::TimingPermission, p)
+            .any(|e| e.action() == Some(BOAST_TWICE) && self.combat_selects(e, "objects", id))
+            && self.is_keyword_activation(id, name, "BOAST")
+    }
+
     /// CR 606.3. Whether `id` may not activate another loyalty ability this turn.
     pub(super) fn loyalty_spent(&self, p: PlayerId, id: ObjectId) -> bool {
         self.play.loyalty.contains(&id)

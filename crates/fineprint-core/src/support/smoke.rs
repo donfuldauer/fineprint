@@ -1213,7 +1213,7 @@ impl Wanted {
                 self.double_faced = true;
                 return;
             }
-            PredicateAST::EnteredThisTurn => {
+            PredicateAST::EnteredThisTurn | PredicateAST::EnteredSinceYourLastTurn => {
                 self.permanent = true;
                 self.entered_this_turn = true;
                 return;

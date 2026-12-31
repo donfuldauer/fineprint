@@ -992,6 +992,7 @@ fn phase_out_direct_and_nested_indirect() {
         &Instruction::PhaseOut {
             objects: objs(),
             until_source_leaves: false,
+            until_source_untaps: false,
             tap_on_phase_in: false,
         },
         &[],

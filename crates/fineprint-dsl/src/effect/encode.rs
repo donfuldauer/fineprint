@@ -1478,10 +1478,16 @@ impl Instruction {
             I::PhaseOut {
                 objects,
                 until_source_leaves,
+                until_source_untaps,
                 tap_on_phase_in,
             } => {
                 m.serialize_entry("objects", objects)?;
-                put_opt(m, "until", until_source_leaves.then_some(&"SOURCE_LEAVES"))?;
+                let until = if *until_source_untaps {
+                    "SOURCE_LEAVES_OR_UNTAPS"
+                } else {
+                    "SOURCE_LEAVES"
+                };
+                put_opt(m, "until", until_source_leaves.then_some(&until))?;
                 put_opt(m, "tapOnPhaseIn", tap_on_phase_in.then_some(&true))
             }
             I::Transform { objects }
@@ -1637,9 +1643,14 @@ impl Instruction {
                 put_opt(m, "except", except.as_ref())?;
                 put_opt(m, "grants", grants.as_ref())
             }
-            I::ChangeTargets { objects, choice } => {
+            I::ChangeTargets {
+                objects,
+                choice,
+                to,
+            } => {
                 m.serialize_entry("objects", objects)?;
-                put_opt(m, "choice", choice.as_ref())
+                put_opt(m, "choice", choice.as_ref())?;
+                put_opt(m, "to", to.as_ref())
             }
             I::CastFrom {
                 max_spells,

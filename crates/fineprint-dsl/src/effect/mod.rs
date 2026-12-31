@@ -865,12 +865,14 @@ pub enum Instruction {
         /// values.
         grants: Option<Vec<crate::ability::AbilityAST>>,
     },
-    /// `CHANGE_TARGETS{objects, choice?}`.
+    /// `CHANGE_TARGETS{objects, choice?, to?}`.
     ChangeTargets {
         /// Whose targets change.
         objects: ObjectSelectorAST,
         /// The decision.
         choice: Option<ChoiceSpec>,
+        /// CR 115.7b. One target changes to one of these objects, if it can. Excludes `choice`.
+        to: Option<ObjectSelectorAST>,
     },
     /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?, caster?}`.
     CastFrom {
@@ -939,6 +941,8 @@ pub enum Instruction {
         objects: ObjectSelectorAST,
         /// `"until":"SOURCE_LEAVES"`: they phase in only when the source leaves the battlefield.
         until_source_leaves: bool,
+        /// `"until":"SOURCE_LEAVES_OR_UNTAPS"`: they phase in also when the source becomes untapped.
+        until_source_untaps: bool,
         /// `"tapOnPhaseIn":true`, only with `until`: they phase in tapped.
         tap_on_phase_in: bool,
     },

@@ -21,6 +21,19 @@ impl RuleSet {
     }
 }
 
+/// The LIFE_RULE action of damage that leaves a certain life total, 1 without `floor`.
+const DAMAGE_FLOOR: &str = "DAMAGE_LEAVES_ONE";
+
+/// REQ-ING-008. What keeps the `floor` of a LIFE_RULE from being read.
+pub(super) fn life_floor_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let floor = rule.params.get("floor")?;
+    let sound = rule.kind == RuleKind::LifeRule
+        && rule.params.get("action").is_some_and(|a| a == DAMAGE_FLOOR)
+        && floor.as_i64().is_some_and(|n| n > 0);
+    (rule.kind == RuleKind::LifeRule && !sound)
+        .then(|| "LIFE_RULE floor is a positive number, for DAMAGE_LEAVES_ONE".into())
+}
+
 impl World {
     // CR 101.2, 122.6. This is a prohibition on placement, not
     // removal after the event. Check the current controller and attachment.
@@ -105,6 +118,22 @@ impl World {
                         .any(|e| e.action() == Some(action))
                 })
         })
+    }
+
+    /// CR 614.1a. The greatest number, not above `life`, at which a LIFE_RULE leaves the life total
+    /// of `p` when damage would take it below that number.
+    pub(super) fn damage_floor(&self, p: PlayerId, life: i64) -> Option<i64> {
+        let rules = self.live_rules().ok()?;
+        std::iter::once(p)
+            .chain(crate::format::paired::partner(&self.game, p))
+            .flat_map(|seat| rules.applying(RuleKind::LifeRule, seat).collect::<Vec<_>>())
+            .filter(|e| e.action() == Some(DAMAGE_FLOOR))
+            .map(|e| {
+                let floor = e.modification.params.get("floor");
+                floor.and_then(serde_json::Value::as_i64).unwrap_or(1)
+            })
+            .filter(|floor| *floor <= life)
+            .max()
     }
 
     // CR 121.2b. Count completed draws, never proposals replaced by other events.

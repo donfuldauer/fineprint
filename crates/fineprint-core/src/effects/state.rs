@@ -125,7 +125,7 @@ pub trait StateHost: TokenHost {
     /// CR 701.27g / 701.28f: true when the instruction's ability is an activated or triggered ability of `object` itself (ctx.source == Some(object)) and `object` has transformed or converted since that ability was put on the stack (since the delayed trigger was created, for a delayed trigger of the permanent). The host owns the stack record; this unit only applies the rule.
     fn flip_blocked_by_once_rule(&self, object: ObjectId, ctx: &EvalContext) -> bool;
     /// The phased-out `object` phases in only when `source` leaves the battlefield, and tapped if
-    /// `taps`. A host without this says so.
+    /// `taps`; with `untaps` also when `source` becomes untapped. A host without this says so.
     ///
     /// # Errors
     /// A host that can't hold it.
@@ -134,6 +134,7 @@ pub trait StateHost: TokenHost {
         _object: ObjectId,
         _source: ObjectId,
         _taps: bool,
+        _untaps: bool,
     ) -> Result<(), ChoiceError> {
         Err(ChoiceError::Procedure(
             "this host can't hold a phased-out permanent".into(),
@@ -373,8 +374,15 @@ fn dispatch<H: StateHost>(
         Instruction::PhaseOut {
             objects,
             until_source_leaves,
+            until_source_untaps,
             tap_on_phase_in,
-        } => phase_out(host, ctx, objects, *until_source_leaves, *tap_on_phase_in),
+        } => phase_out(
+            host,
+            ctx,
+            objects,
+            until_source_leaves.then_some(*until_source_untaps),
+            *tap_on_phase_in,
+        ),
         Instruction::Attach { objects, to } => attach(host, choices, ctx, objects, to),
         Instruction::GainControl {
             objects,
@@ -762,12 +770,16 @@ fn phase_out<H: StateHost>(
     host: &mut H,
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
-    until_source_leaves: bool,
+    until: Option<bool>,
     tap_on_phase_in: bool,
 ) -> Result<(), Interrupt> {
-    // CR 611.2b. The duration is over before it starts if the source has left.
-    let source = ctx.source.filter(|id| on_battlefield(host, *id));
-    if until_source_leaves && source.is_none() {
+    // CR 611.2b. The duration is over before it starts if the source has left, or is untapped.
+    // Without "can't phase in for as long as it remains tapped" they still phase out.
+    let untaps = until == Some(true);
+    let source = ctx.source.filter(|id| {
+        on_battlefield(host, *id) && (!untaps || host.object(*id).is_some_and(|v| v.tapped))
+    });
+    if until == Some(false) && source.is_none() {
         return Ok(());
     }
     let mut selected = permanents_of(host, ctx, objects)?;
@@ -788,8 +800,8 @@ fn phase_out<H: StateHost>(
     // CR 702.26h: an object that would phase out directly and indirectly does so indirectly.
     for id in selected.into_iter().filter(|id| !indirect.contains(id)) {
         host.phase_out(id, false).map_err(host_err)?;
-        if let Some(source) = source.filter(|_| until_source_leaves) {
-            host.hold_phased_out(id, source, tap_on_phase_in)
+        if let Some(source) = source.filter(|_| until.is_some()) {
+            host.hold_phased_out(id, source, tap_on_phase_in, untaps)
                 .map_err(host_err)?;
         }
     }

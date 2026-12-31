@@ -375,7 +375,7 @@ pub fn change_targets<S: CopyState>(
     ctx: &mut ChoiceContext<'_>,
     req: &ChangeRequest,
 ) -> Result<ChangeOutcome, Interrupt> {
-    change_targets_with_requirement(state, ctx, req, false)
+    change_targets_with_requirement(state, ctx, req, false, None)
 }
 
 // CR 115.7a. A mandatory change of a single target cannot leave it
@@ -386,6 +386,7 @@ pub(crate) fn change_targets_with_requirement<S: CopyState>(
     ctx: &mut ChoiceContext<'_>,
     req: &ChangeRequest,
     required_single: bool,
+    only: Option<&[ObjectId]>,
 ) -> Result<ChangeOutcome, Interrupt> {
     let Some(object) = state.stack_object(req.object) else {
         return Ok(ChangeOutcome::NotOnStack);
@@ -414,6 +415,11 @@ pub(crate) fn change_targets_with_requirement<S: CopyState>(
                 legal: ascending(&spec.candidates)
                     .into_iter()
                     .filter(|t| !cur.contains(t))
+                    .filter(|t| {
+                        only.is_none_or(
+                            |ids| matches!(t, ChoiceTarget::Object(id) if ids.contains(id)),
+                        )
+                    })
                     .collect(),
                 current: cur.clone(),
             }

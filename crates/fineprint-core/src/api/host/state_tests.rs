@@ -189,6 +189,7 @@ fn req_obj_002_live_transform_convert_and_phasing() {
             &Instruction::PhaseOut {
                 objects,
                 until_source_leaves: false,
+                until_source_untaps: false,
                 tap_on_phase_in: false,
             },
         )

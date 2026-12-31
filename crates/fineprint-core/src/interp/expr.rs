@@ -758,6 +758,14 @@ fn eval_pred(
             Subject::Player(_) => false,
         },
         PredicateAST::EnteredThisTurn => obj(&|s| s.entered_this_turn),
+        PredicateAST::EnteredSinceYourLastTurn => {
+            let log = env
+                .event_log()
+                .ok_or_else(|| InterpError::UnboundVariable("turn.entered".into()))?;
+            let since = fineprint_dsl::expr::DamageTurns::SinceYourLastTurn;
+            let (first, _) = damage_turns(env, ctx, log, Some(since));
+            obj(&|s| env.entered_turn(s.id).is_some_and(|turn| turn >= first))
+        }
         PredicateAST::DamageThisTurn { role, combat } => {
             use crate::events::DamageTarget;
             let candidate = match subject {
@@ -1541,6 +1549,7 @@ pub fn eval_value(
                     | "controller.startedGame"
                     | "controller.boons"
                     | "controller.spellsCastNotFromStartingDeck"
+                    | "controller.startingDeckSize"
                     | "controller.turnsTaken"
                     | "controller.startingLife"
                     | "controller.permanentLeft"
@@ -1559,6 +1568,7 @@ pub fn eval_value(
                     | "turn.attackers"
                     | "controller.declaredAttackers"
                     | "controller.attackedOpponents"
+                    | "controller.attackingOpponents"
                     | "combat.attackedPower"
                     | "controller.attackedBy"
                     | "controller.citysBlessing"

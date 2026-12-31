@@ -677,6 +677,7 @@ impl Reads<'_> {
             | PredicateAST::CountersPutThisTurn { .. }
             | PredicateAST::AttackedLastTurn { .. }
             | PredicateAST::ControlledSinceTurnBegan
+            | PredicateAST::EnteredSinceYourLastTurn
             | PredicateAST::CastFromZone { .. }
             | PredicateAST::CouldBeTargetOf { .. }
             | PredicateAST::WasCast => true,

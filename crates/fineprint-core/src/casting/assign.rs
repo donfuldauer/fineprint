@@ -532,6 +532,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::CountersPutThisTurn { .. }
         | PredicateAST::AttackedLastTurn { .. }
         | PredicateAST::ControlledSinceTurnBegan
+        | PredicateAST::EnteredSinceYourLastTurn
         | PredicateAST::CastFromZone { .. }
         | PredicateAST::ZonePosition { .. }
         | PredicateAST::Shares { .. }

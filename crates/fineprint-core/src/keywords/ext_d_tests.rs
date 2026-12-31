@@ -106,7 +106,11 @@ const TABLE: &[Row] = &[
         name: "Craft",
         cr_ref: "702.167",
         cr_rules: &["702.167a", "702.167b"],
-        params: &[C, ("materials", ParamKind::QualityList, true)],
+        params: &[
+            C,
+            ("materials", ParamKind::QualityList, true),
+            ("atLeast", ParamKind::Count, false),
+        ],
         multiplicity: IND,
         kinds: &["ACTIVATED"],
     },

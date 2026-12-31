@@ -583,6 +583,8 @@ pub enum PredicateAST {
     },
     /// `ENTERED_THIS_TURN`.
     EnteredThisTurn,
+    /// `ENTERED_SINCE_YOUR_LAST_TURN`: after the last ended turn of the controller of the effect.
+    EnteredSinceYourLastTurn,
     /// `DAMAGE_THIS_TURN`, using the identity of this incarnation.
     DamageThisTurn {
         /// The candidate's role in the damage event.
@@ -1462,6 +1464,7 @@ impl PredicateAST {
             PredicateAST::Blocks { .. } => "BLOCKS",
             PredicateAST::BlockedBy { .. } => "BLOCKED_BY",
             PredicateAST::EnteredThisTurn => "ENTERED_THIS_TURN",
+            PredicateAST::EnteredSinceYourLastTurn => "ENTERED_SINCE_YOUR_LAST_TURN",
             PredicateAST::DamageThisTurn { .. } => "DAMAGE_THIS_TURN",
             PredicateAST::PutIntoZoneThisTurn { .. } => "PUT_INTO_ZONE_THIS_TURN",
             PredicateAST::BlockPairThisTurn { .. } => "BLOCK_PAIR_THIS_TURN",
@@ -1561,6 +1564,7 @@ impl PredicateAST {
                 }
             }
             "ENTERED_THIS_TURN" => PredicateAST::EnteredThisTurn,
+            "ENTERED_SINCE_YOUR_LAST_TURN" => PredicateAST::EnteredSinceYourLastTurn,
             "DAMAGE_THIS_TURN" => PredicateAST::DamageThisTurn {
                 role: DamageRole::from_json(o.req("role")?)?,
                 combat: o

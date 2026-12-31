@@ -226,6 +226,39 @@ impl World {
                     self.memories.get_mut_or_default(source).reveal_choice(&key);
                 }
             }
+            // CR 104.1. An effect makes the whole game a draw.
+            "native.game.result"
+                if call.params.len() == 1
+                    && call.params.get("outcome").is_some_and(|v| v == "DRAW") =>
+            {
+                if self.limited_influence(controller).is_some() {
+                    return Err(unsupported(id));
+                }
+                if self.game_over.is_none() {
+                    self.disclose_faces(None);
+                    self.game_over = Some(GameOver {
+                        winners: Vec::new(),
+                        losers: Vec::new(),
+                        reason: GameOverReason::Draw,
+                    });
+                }
+            }
+            // CR 709.5f, 709.5g. The player chooses a half that can be unlocked or locked.
+            "native.action.door"
+                if call
+                    .params
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "objects" | "action")) =>
+            {
+                let locks = match call.params.get("action").and_then(|v| v.as_str()) {
+                    Some("UNLOCK") => false,
+                    Some("LOCK_OR_UNLOCK") => true,
+                    _ => return Err(invalid()),
+                };
+                for room in objects(self, "objects")? {
+                    self.turn_door(choices, controller, room, locks)?;
+                }
+            }
             "native.game.result" if call.params.len() == 2 => {
                 let win = match call.params.get("outcome").and_then(|v| v.as_str()) {
                     Some("WIN") => true,

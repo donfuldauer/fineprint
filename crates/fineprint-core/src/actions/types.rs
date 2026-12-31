@@ -75,6 +75,7 @@ impl TimingContext {
             T::OpponentBeforeAttackers => opponent && before_attackers,
             T::OpponentBeforeCombat => opponent && before_combat,
             T::BeforeBlockers => before_blockers,
+            T::BeforeCombatDamage => before_blockers || combat(Step::DeclareBlockers),
             T::BeforeEndOfCombat => {
                 before_blockers
                     || combat(Step::DeclareBlockers)

@@ -1355,7 +1355,13 @@ fn req_cast_003_stack_targets_mandatory_failure_and_replay() {
         );
         let start = || {
             ChoiceSession::start(base.clone(), |s: &mut Host, ctx: &mut ChoiceContext<'_>| {
-                super::change_targets_with_requirement(s, ctx, &change_req(ChangeMode::One), true)
+                super::change_targets_with_requirement(
+                    s,
+                    ctx,
+                    &change_req(ChangeMode::One),
+                    true,
+                    None,
+                )
             })
             .unwrap()
         };

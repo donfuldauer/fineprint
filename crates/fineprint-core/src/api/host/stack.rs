@@ -1243,7 +1243,13 @@ impl World {
                     }
                     self.check_action()?;
                 }
-                Instruction::ChangeTargets { choice, .. } => {
+                Instruction::ChangeTargets { choice, to, .. } => {
+                    let only = match to {
+                        None => None,
+                        Some(to) => {
+                            Some(interp::select_objects(self, ctx, to).map_err(broken)?.items)
+                        }
+                    };
                     let (chooser, mode) = if let Some(choice) = choice {
                         let players =
                             interp::resolve_players(self, ctx, &choice.chooser).map_err(broken)?;
@@ -1264,14 +1270,17 @@ impl World {
                                 ChangeMode::All
                             },
                         )
+                    } else if only.is_some() {
+                        (ctx.controller, ChangeMode::One)
                     } else {
                         (ctx.controller, ChangeMode::All)
                     };
-                    let required = mode == ChangeMode::One
-                        && choice
-                            .as_ref()
-                            .and_then(|c| c.min.as_ref())
-                            .is_some_and(|min| interp::eval_value(self, ctx, min) == Ok(1));
+                    let required = only.is_some()
+                        || mode == ChangeMode::One
+                            && choice
+                                .as_ref()
+                                .and_then(|c| c.min.as_ref())
+                                .is_some_and(|min| interp::eval_value(self, ctx, min) == Ok(1));
                     crate::casting::change_targets_with_requirement(
                         self,
                         choices,
@@ -1281,6 +1290,7 @@ impl World {
                             mode,
                         },
                         required,
+                        only.as_deref(),
                     )?;
                     self.check_action()?;
                 }

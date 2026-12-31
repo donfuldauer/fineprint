@@ -623,10 +623,17 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
                 .map(|v| non_empty_vec(v, "grants"))
                 .transpose()?,
         },
-        "CHANGE_TARGETS" => I::ChangeTargets {
-            objects: req(o, "objects")?,
-            choice: opt(o, "choice")?,
-        },
+        "CHANGE_TARGETS" => {
+            let (choice, to) = (opt(o, "choice")?, opt(o, "to")?);
+            if choice.is_some() && to.is_some() {
+                return Err("CHANGE_TARGETS has a choice or `to`, not both".into());
+            }
+            I::ChangeTargets {
+                objects: req(o, "objects")?,
+                choice,
+                to,
+            }
+        }
         "CAST_FROM" => I::CastFrom {
             caster: opt(o, "caster")?,
             lands: opt_bool(o, "lands")?,
@@ -672,11 +679,17 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "PHASE_OUT" => {
             let objects = req(o, "objects")?;
-            let until_source_leaves = match opt_string(o, "until")?.as_deref() {
-                None => false,
-                Some("SOURCE_LEAVES") => true,
-                Some(_) => return Err("PHASE_OUT until can only be SOURCE_LEAVES".into()),
-            };
+            let (until_source_leaves, until_source_untaps) =
+                match opt_string(o, "until")?.as_deref() {
+                    None => (false, false),
+                    Some("SOURCE_LEAVES") => (true, false),
+                    Some("SOURCE_LEAVES_OR_UNTAPS") => (true, true),
+                    Some(_) => {
+                        return Err("PHASE_OUT until can only be SOURCE_LEAVES or \
+                                    SOURCE_LEAVES_OR_UNTAPS"
+                            .into());
+                    }
+                };
             let tap_on_phase_in = only_true(o, "tapOnPhaseIn")?;
             if tap_on_phase_in && !until_source_leaves {
                 return Err("PHASE_OUT tapOnPhaseIn needs until".into());
@@ -684,6 +697,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             I::PhaseOut {
                 objects,
                 until_source_leaves,
+                until_source_untaps,
                 tap_on_phase_in,
             }
         }

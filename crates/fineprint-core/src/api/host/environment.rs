@@ -198,7 +198,9 @@ impl InterpEnv for World {
         use crate::designations::DesignationHost;
         match key {
             "game.dayNight" => Some(crate::layers::statics::StaticFacts::day_night_fact(self)),
-            "controller.boons" | "controller.spellsCastNotFromStartingDeck" => {
+            "controller.boons"
+            | "controller.spellsCastNotFromStartingDeck"
+            | "controller.startingDeckSize" => {
                 crate::layers::statics::StaticFacts::noted_fact(self, player, key)
             }
             "controller.startedGame" => {
@@ -254,6 +256,7 @@ impl InterpEnv for World {
             "turn.attackers"
             | "controller.declaredAttackers"
             | "controller.attackedOpponents"
+            | "controller.attackingOpponents"
             | "combat.attackedPower"
             | "controller.attackedBy" => self.attack_fact(player, key),
             "controller.castFromHand" => {
@@ -660,6 +663,9 @@ impl InterpEnv for World {
         self.permanents.get(id).is_some_and(|p| {
             p.controlled_continuously_since_start_of(self.game.turn().turn_number())
         })
+    }
+    fn entered_turn(&self, id: ObjectId) -> Option<u64> {
+        self.permanents.get(id).map(|p| p.entered_turn())
     }
     fn goaded(&self, id: ObjectId) -> bool {
         self.permanents.get(id).is_some() && self.goaded_by_anybody(id)

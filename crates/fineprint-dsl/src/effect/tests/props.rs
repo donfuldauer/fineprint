@@ -517,6 +517,7 @@ for_each_target: None,
         33 => I::ChangeTargets {
             objects: sel(rng),
             choice: opt_choice(rng),
+            to: None,
         },
         34 => I::CastFrom {
             caster: maybe(rng, gen_player),
@@ -549,6 +550,7 @@ for_each_target: None,
         40 => I::PhaseOut {
             objects: sel(rng),
             until_source_leaves: false,
+            until_source_untaps: false,
             tap_on_phase_in: false,
         },
         41 => I::Attach {

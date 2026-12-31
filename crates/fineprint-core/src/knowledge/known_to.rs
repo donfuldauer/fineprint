@@ -110,6 +110,26 @@ impl Knowledge {
         Ok(())
     }
 
+    /// Lets `player` look at the face-down permanent `id`, as an effect allows (CR 708.5). As with
+    /// [`Knowledge::grant_look`], what the player has seen stays known until the card moves.
+    ///
+    /// # Errors
+    /// Those of [`Knowledge::grant_look`], for an object that is no face-down permanent.
+    pub fn grant_permanent_look(
+        &mut self,
+        zones: &Zones,
+        id: ObjectId,
+        player: PlayerId,
+    ) -> Result<(), KnowledgeError> {
+        let record = record_of(zones, id)?;
+        require_player(zones, player)?;
+        if !(record.face_down && record.zone == ZoneId::Battlefield) {
+            return Err(KnowledgeError::NotFaceDown(id));
+        }
+        self.add_players(record.card, [player]);
+        Ok(())
+    }
+
     /// Whether `viewer` may see the identity ([`CardId`]) of the object `id` now
     /// (REQ-CORE-004). True iff (1) the object is public information (a public zone, not face
     /// down), (2) it is in the viewer's hand, (3) it is a face-down permanent or spell the

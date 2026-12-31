@@ -70,6 +70,8 @@ wire_enum! {
         BeforeBlockers => "BEFORE_BLOCKERS",
         /// Before the end of combat step of the turn's first combat phase.
         BeforeEndOfCombat => "BEFORE_END_OF_COMBAT",
+        /// Before the combat damage step of the turn's first combat phase.
+        BeforeCombatDamage => "BEFORE_COMBAT_DAMAGE",
     }
 }
 
@@ -84,6 +86,7 @@ impl ActivationTiming {
                 | ActivationTiming::OpponentBeforeCombat
                 | ActivationTiming::BeforeBlockers
                 | ActivationTiming::BeforeEndOfCombat
+                | ActivationTiming::BeforeCombatDamage
         )
     }
 }

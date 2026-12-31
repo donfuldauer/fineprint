@@ -1182,10 +1182,19 @@ const CRAFT: KeywordMacro = KeywordMacro {
             kind: ParamKind::QualityList,
             required: true,
         },
+        ParamSpec {
+            name: AT_LEAST,
+            kind: ParamKind::Count,
+            required: false,
+        },
     ],
     multiplicity: Multiplicity::Independent,
     expand: expand_craft,
 };
+
+/// The least number of objects of the only material of a CRAFT ability, "N or more". They are
+/// counted by an announced X of at least this number (`World::x_law`).
+pub(crate) const AT_LEAST: &str = "atLeast";
 
 /// The predicate of one material (CR 702.167b: a permanent you control or a card in your
 /// graveyard): a filter keeps its predicate (no count or ordering; zones, if any, only
@@ -1220,6 +1229,20 @@ fn expand_craft(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let materials = a
         .quality_list(MATERIALS)?
         .ok_or_else(|| a.missing(MATERIALS))?;
+    let number = match a.count(AT_LEAST)? {
+        None => literal(1),
+        Some(0) => return Err(a.bad(AT_LEAST, "must be at least 1")),
+        Some(_) if materials.len() != 1 => {
+            return Err(a.bad(AT_LEAST, "needs exactly one material"));
+        }
+        Some(_) => {
+            let text = json(a, COST, &cost)?.to_string();
+            if text.contains("{X}") || text.contains("\"X\"") {
+                return Err(a.bad(AT_LEAST, "the cost must not have an X of its own"));
+            }
+            ValueExpressionAST::X
+        }
+    };
     // CR 702.167a: "[Cost], Exile this permanent, Exile [materials] from among permanents you
     // control and/or cards in your graveyard".
     cost.push(CostAST::ExileFromZone {
@@ -1243,7 +1266,7 @@ fn expand_craft(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                 vec![Zone::Battlefield, Zone::Graveyard],
                 PredicateAST::And(conditions),
             ),
-            count: Some(literal(1)),
+            count: Some(number.clone()),
             min_total_mv: None,
         });
     }

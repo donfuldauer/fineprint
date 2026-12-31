@@ -293,6 +293,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.action.behold", 1),
             key("native.action.claim_prize", 1),
             key("native.action.clash", 1),
+            key("native.action.door", 1),
             key("native.action.foretell", 1),
             key("native.action.heal", 1),
             key("native.action.learn", 1),

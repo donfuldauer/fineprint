@@ -916,7 +916,9 @@ impl InterpEnv for StaticEnv<'_> {
             }
             "game.dayNight" => return Some(self.board.starting?.day_night_fact()),
             "controller.startedGame" => return self.board.starting?.started_game(player),
-            "controller.boons" | "controller.spellsCastNotFromStartingDeck" => {
+            "controller.boons"
+            | "controller.spellsCastNotFromStartingDeck"
+            | "controller.startingDeckSize" => {
                 return self.board.starting?.noted_fact(player, key);
             }
             "controller.startingLife" => return Some(self.board.starting?.starting_life(player)),
@@ -1281,6 +1283,7 @@ fn expression(
                     | "intensity"
                     | "controller.boons"
                     | "controller.spellsCastNotFromStartingDeck"
+                    | "controller.startingDeckSize"
                     | "controller.opponents"
                     | "game.handTotal"
                     | "opponent.highestLife"
@@ -2802,6 +2805,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | "intensity"
                 | "controller.boons"
                 | "controller.spellsCastNotFromStartingDeck"
+                | "controller.startingDeckSize"
                 | "game.handTotal"
                 | "opponent.largestHand"
                 | "game.dayNight"

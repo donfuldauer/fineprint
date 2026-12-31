@@ -130,6 +130,52 @@ impl World {
             == p
     }
 
+    /// CR 709.5f, 709.5g. `chooser` unlocks a locked half of the Room `id`, or with `locks` instead
+    /// locks an unlocked one. Without such a half nothing happens.
+    pub(super) fn turn_door(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        chooser: PlayerId,
+        id: ObjectId,
+        locks: bool,
+    ) -> Result<(), Interrupt> {
+        let Some(room) = self.permanents.get(id).filter(|p| !p.status().phased_out) else {
+            return Ok(());
+        };
+        let now = doors(Some(room));
+        let ways: Vec<(String, SplitHalf, bool)> = [SplitHalf::Left, SplitHalf::Right]
+            .into_iter()
+            .filter(|&half| self.room_half(id, half).is_some())
+            .map(|half| (half, now.is_unlocked(half)))
+            .filter(|(_, open)| locks || !open)
+            .map(|(half, open)| {
+                let way = unlock_kind(half);
+                let word = if open {
+                    way.trim_start_matches("UN").to_owned()
+                } else {
+                    way.to_owned()
+                };
+                (word, half, open)
+            })
+            .collect();
+        let words: Vec<String> = ways.iter().map(|w| w.0.clone()).collect();
+        let chosen = match words.as_slice() {
+            [] => return Ok(()),
+            [only] => only.clone(),
+            _ => super::replacement::text(choices, chooser, id, "DOOR", words)?,
+        };
+        let Some(&(_, half, open)) = ways.iter().find(|w| w.0 == chosen) else {
+            return Err(failure("expected a door of the Room".into()));
+        };
+        if !open {
+            return self.unlock_door(id, half);
+        }
+        self.permanents
+            .clear_designation(id, unlock_kind(half))
+            .map_err(|e| failure(e.to_string()))?;
+        self.refresh_statics(&[id])
+    }
+
     // CR 709.5h, 709.5i: evaluate abilities only after changing the designation.
     pub(super) fn unlock_door(&mut self, id: ObjectId, half: SplitHalf) -> Result<(), Interrupt> {
         let change = unlock_half(doors(self.permanents.get(id)), half);

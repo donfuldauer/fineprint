@@ -72,12 +72,14 @@ pub(super) struct Combat {
     as_unblocked: BTreeSet<ObjectId>,
     assign_toughness: BTreeSet<ObjectId>,
     assign_none: BTreeSet<ObjectId>,
+    /// Those that assign damage as though their power were positive.
+    assign_positive: BTreeSet<ObjectId>,
     /// The link id of the optional attack cost being paid by tapping and its attacker, set only
     /// during that payment: never encoded or hashed.
     pub(super) paying: Option<(String, ObjectId)>,
 }
 
-crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
+crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, assign_positive, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
 
 fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
     card.characteristics
@@ -220,6 +222,7 @@ impl World {
         let count=match key{
             "turn.attackers"|"controller.declaredAttackers"=>history.iter().filter(|(_,p,_)|key=="turn.attackers" || *p==player).map(|(id,_,_)|id).collect::<BTreeSet<_>>().len(),
             "controller.attackedOpponents"=>history.iter().filter(|(_,p,_)|*p==player).filter_map(|(_,_,other)|*other).collect::<BTreeSet<_>>().len(),
+            "controller.attackingOpponents"=>self.permanents.ids().into_iter().filter(|&id| self.live_controller(id)==Some(player)).filter_map(|id| match self.permanents.get(id)?.combat().attack {Attacking::Attacking(Some(AttackTarget::Player(p)))=>Some(p),_=>None}).collect::<BTreeSet<_>>().len(),
             "combat.attackedPower"=>return self.play.combat_power.get(&player).copied().unwrap_or(Some(0)),
             "controller.attackedBy"=>self.permanents.ids().into_iter().filter(|&id|self.permanents.get(id).is_some_and(|p| matches!(p.combat().attack,Attacking::Attacking(Some(AttackTarget::Player(defender))) if defender==player))).count(),
             _=>return None,
@@ -2145,6 +2148,17 @@ impl World {
             }) {
                 self.play.combat.assign_toughness.insert(id);
             }
+            if entries.iter().any(|entry| {
+                entry.applies_to(f.controller)
+                    && entry
+                        .modification
+                        .params
+                        .get("assignment")
+                        .is_some_and(|s| s == "AS_POSITIVE")
+                    && self.combat_selects(entry, "objects", id)
+            }) {
+                self.play.combat.assign_positive.insert(id);
+            }
         }
         for id in DamageHost::attackers(self) {
             if !participants.contains(&id) || !self.is_blocked(id) {
@@ -3535,14 +3549,19 @@ impl DamageHost for World {
             power: if self.play.combat.assign_none.contains(&creature) {
                 0
             } else {
-                (if self.play.combat.assign_toughness.contains(&creature) {
+                let number = (if self.play.combat.assign_toughness.contains(&creature) {
                     &card.characteristics.toughness
                 } else {
                     &card.characteristics.power
                 })
                 .as_ref()
                 .and_then(literal_of)
-                .unwrap_or(0)
+                .unwrap_or(0);
+                if self.play.combat.assign_positive.contains(&creature) {
+                    number.saturating_abs()
+                } else {
+                    number
+                }
             },
             toughness: card
                 .characteristics

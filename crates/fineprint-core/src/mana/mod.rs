@@ -250,10 +250,13 @@ impl ManaRestriction {
         &self.tags
     }
 
-    /// Whether `purpose` carries at least one of the tags (CR 106.6).
+    /// Whether `purpose` carries at least one of the tags (CR 106.6). A tag that joins several
+    /// with `+` stands for all of them together.
     #[must_use]
     pub fn allows(&self, purpose: &SpendPurpose) -> bool {
-        self.tags.iter().any(|t| purpose.tags.contains(t))
+        self.tags
+            .iter()
+            .any(|t| t.split('+').all(|part| purpose.tags.contains(part)))
     }
 }
 

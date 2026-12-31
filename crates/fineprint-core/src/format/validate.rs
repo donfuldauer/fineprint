@@ -481,7 +481,8 @@ pub fn validate_deck(
         let limit = if restricted {
             1
         } else {
-            u64::from(format.deck.max_copies)
+            let own = catalog.definition(id).and_then(deck_limit);
+            own.unwrap_or(0).max(u64::from(format.deck.max_copies))
         };
         // CR 100.2a, CR 205.4c (basic land = basic supertype). Restricted cards are never exempt.
         let exempt =
@@ -622,4 +623,47 @@ fn req_dsl_015_variant_actions_check_nested_scripts() {
             );
         }
     }
+}
+
+/// CR 100.2a, 113.6n. How many copies of the card a deck can have by a rule of the card itself.
+fn deck_limit(card: &fineprint_dsl::card::CardDefinitionDSL) -> Option<u64> {
+    use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+    card.faces
+        .iter()
+        .flat_map(|f| &f.abilities)
+        .filter_map(|a| match a {
+            AbilityAST::Static(a) => Some(&a.effects),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|e| match e {
+            StaticEffect::Rule(rule) if is_deck_limit(rule) => Some(rule),
+            _ => None,
+        })
+        .map(|rule| {
+            rule.params
+                .get("max")
+                .map_or(u64::MAX, |n| n.as_u64().unwrap_or(0))
+        })
+        .max()
+}
+
+fn is_deck_limit(rule: &fineprint_dsl::ability::RuleModification) -> bool {
+    rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
+        && rule.params.get("action").is_some_and(|a| a == "DECK_LIMIT")
+}
+
+/// REQ-ING-008. What keeps a rule about the copies in a deck from being read.
+pub(crate) fn deck_limit_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let sound = rule.cost.is_none()
+        && rule
+            .params
+            .keys()
+            .all(|k| matches!(k.as_str(), "action" | "max"))
+        && rule
+            .params
+            .get("max")
+            .is_none_or(|n| n.as_u64().is_some_and(|n| n > 0));
+    (is_deck_limit(rule) && !sound)
+        .then(|| "ZONE_RULE DECK_LIMIT has at most the member max, a positive number".into())
 }
