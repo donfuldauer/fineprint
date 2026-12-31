@@ -4322,6 +4322,21 @@ fn req_ing_006_prior_controller_by_noun() {
     ]);
 }
 
+/// REQ-ING-009, CR 701.40a. "It" after a manifest action is the permanent that the action made.
+#[test]
+fn req_ing_009_manifested_card_is_the_antecedent() {
+    let first = "When Synthetic Probe enters, manifest the top card of your library";
+    let a = snapshot(&format!("{first}, then put a +1/+1 counter on it."));
+    let step = &a["effect"][0];
+    assert_eq!(step["op"], "FOLLOW_MOVE", "{a}");
+    assert_eq!(step["body"][0]["op"], "MANIFEST");
+    assert_eq!(step["body"][1]["objects"]["var"], "$manifested");
+    let a = snapshot(&format!("{first}."));
+    assert_eq!(a["effect"][0]["op"], "MANIFEST");
+    let dread = "When Synthetic Probe enters, manifest dread, then put a +1/+1 counter on it.";
+    reject(&[dread]);
+}
+
 /// REQ-ING-006, REQ-ING-009. The grammatical subject of an optional
 /// action chooses and receives the result, even after a zone change.
 #[test]
@@ -4343,7 +4358,10 @@ fn req_ing_009_opt_in_for_each_recipient() {
     assert_eq!(may["body"][0]["player"]["var"], "$choosing");
     assert!(may["body"][0]["count"].to_string().contains("$choosing"));
     let a = snapshot("When Synthetic Probe enters, each opponent may scry 1.");
-    assert_eq!(a["effect"][0]["body"][1]["player"]["var"], "$choosing");
+    assert_eq!(a["effect"][0]["op"], "FOR_EACH");
+    let may = &a["effect"][0]["body"][0];
+    assert_eq!(may["player"]["var"], "$choosing");
+    assert_eq!(may["body"][1]["player"]["var"], "$choosing");
     for line in [
         "Target opponent may draw two cards.",
         "Target player may gain 2 life.",

@@ -2086,6 +2086,7 @@ impl World {
         for (old, new) in resolved {
             self.carry_convokers(old, new);
         }
+        self.carry_entry_exiles()?;
         for i in self.play.cursor..self.events.log().len() {
             let batch = &self.events.log().batches()[i];
             let mut left = vec![];

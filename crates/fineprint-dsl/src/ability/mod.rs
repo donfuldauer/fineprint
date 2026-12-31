@@ -404,6 +404,9 @@ fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
     if set.is_some_and(|m| m.random.is_some()) {
         return Err("random modes require a triggered ability".into());
     }
+    if set.is_some_and(|m| m.different_targets.is_some()) {
+        return Err("differentTargets requires a triggered ability".into());
+    }
     Ok(())
 }
 
@@ -572,6 +575,14 @@ impl TriggeredAbilityAST {
         let mut slots = out.targets.iter().flatten();
         if out.modes.is_some() && slots.any(|slot| slot.random.is_some()) {
             return Err("random targets need a triggered ability without modes".into());
+        }
+        if out.targets.is_some()
+            && out
+                .modes
+                .as_ref()
+                .is_some_and(|m| m.different_targets.is_some())
+        {
+            return Err("differentTargets leaves no targets outside the modes".into());
         }
         Ok(out)
     }

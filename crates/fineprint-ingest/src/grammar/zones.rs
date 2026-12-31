@@ -1866,7 +1866,14 @@ fn keeps_linked_cards(i: &fineprint_dsl::effect::Instruction) -> bool {
     match i {
         Instruction::PutCounters { .. }
         | Instruction::CreatePredefinedToken { .. }
+        | Instruction::CreateToken { .. }
+        | Instruction::Draw { .. }
+        | Instruction::GainLife { .. }
+        | Instruction::LoseLife { .. }
         | Instruction::PlayPermissionGrant { .. } => true,
+        Instruction::May { body, .. } | Instruction::ForEach { body, .. } => {
+            body.iter().all(keeps_linked_cards)
+        }
         Instruction::If {
             then, otherwise, ..
         } => then
@@ -1877,6 +1884,22 @@ fn keeps_linked_cards(i: &fineprint_dsl::effect::Instruction) -> bool {
     }
 }
 
+/// Whether `i` comes before an exile action without being part of it: cards that are revealed,
+/// looked at or drawn, and a number that is noted.
+fn precedes_exile(i: &fineprint_dsl::effect::Instruction) -> bool {
+    use fineprint_dsl::effect::{Instruction, RememberSource};
+    matches!(
+        i,
+        Instruction::Reveal { .. }
+            | Instruction::LookAt { .. }
+            | Instruction::Draw { .. }
+            | Instruction::Remember {
+                source: RememberSource::Value(_),
+                ..
+            }
+    )
+}
+
 /// `chosen` also accepts an exile action that picks its cards while it resolves.
 fn link_one(
     producer: &mut fineprint_dsl::ability::AbilityAST,
@@ -1884,11 +1907,24 @@ fn link_one(
     chosen: bool,
 ) -> Option<()> {
     use fineprint_dsl::ability::AbilityAST;
-    use fineprint_dsl::effect::{Instruction, MemoryStore, RememberSource};
-    use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST, Zone};
+    use fineprint_dsl::expr::Zone;
     let (base, effect) = match producer {
         AbilityAST::Triggered(a) => (&mut a.base, &mut a.effect),
         AbilityAST::Activated(a) => (&mut a.base, &mut a.effect),
+        // CR 607.2a, 614.12a. What is exiled as the permanent enters, or instead of another event.
+        AbilityAST::Replacement(a) if chosen && a.base.link_ids.is_none() => {
+            use fineprint_dsl::ability::ReplacementOp;
+            let mut parts = a.replace_with.iter_mut().filter_map(|op| match op {
+                ReplacementOp::Instead { instructions } => Some(instructions),
+                _ => None,
+            });
+            let (Some(instructions), None) = (parts.next(), parts.next()) else {
+                return None;
+            };
+            link_exile(instructions, link, chosen)?;
+            a.base.link_ids = Some(vec![link.into()]);
+            return Some(());
+        }
         // CR 607.2q. The cards exiled to pay an additional cost of the spell.
         AbilityAST::Static(a) => {
             use fineprint_dsl::ability::{CostAST, RuleKind, StaticEffect};
@@ -1919,33 +1955,50 @@ fn link_one(
     if base.link_ids.is_some() {
         return None;
     }
-    let sequence = match effect.as_mut_slice() {
-        [Instruction::May { body, .. }] => body,
-        // Cards that are shown first, and one of them that may be exiled.
-        [
-            Instruction::Reveal { .. } | Instruction::LookAt { .. },
-            Instruction::May { body, .. },
-        ] if chosen => body,
-        // CR 607.2a. The selection is what the action exiles.
-        [
-            Instruction::ChooseFrom {
-                each_chooser: None,
-                also_choose: None,
-                pile_chooser: None,
-                body,
-                ..
-            },
-        ] if chosen => body,
-        _ => effect,
+    link_exile(effect, link, chosen)?;
+    base.link_ids = Some(vec![link.into()]);
+    Some(())
+}
+
+/// Makes the one exile action of `effect` file its cards under `link`.
+fn link_exile(
+    effect: &mut Vec<fineprint_dsl::effect::Instruction>,
+    link: &str,
+    chosen: bool,
+) -> Option<()> {
+    use fineprint_dsl::effect::{Instruction, MemoryStore, RememberSource};
+    use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST, Zone};
+    // What comes first adds nothing to what is exiled.
+    let mut start = if chosen {
+        effect.iter().take_while(|i| precedes_exile(i)).count()
+    } else {
+        0
     };
-    // Cards that are revealed or looked at first add nothing to what is exiled.
-    let mut start = usize::from(
-        chosen
-            && matches!(
-                sequence.first(),
-                Some(Instruction::Reveal { .. } | Instruction::LookAt { .. })
-            ),
-    );
+    // CR 607.2a. A permission, a selection or each player's part of the action.
+    let around = effect.get(start + 1..).unwrap_or_default();
+    let alone = around.is_empty() || chosen && around.iter().all(keeps_linked_cards);
+    if let Some(
+        Instruction::May { .. }
+        | Instruction::ForEach { .. }
+        | Instruction::ChooseFrom {
+            also_choose: None,
+            pile_chooser: None,
+            ..
+        },
+    ) = effect.get(start)
+    {
+        let single = matches!(effect[start], Instruction::May { .. });
+        if !alone || !(chosen || single) {
+            return None;
+        }
+        return match &mut effect[start] {
+            Instruction::May { body, .. }
+            | Instruction::ForEach { body, .. }
+            | Instruction::ChooseFrom { body, .. } => link_exile(body, link, chosen),
+            _ => None,
+        };
+    }
+    let sequence = effect;
     // The cards that a search finds are known only after it.
     if let [
         Instruction::SearchLibrary {
@@ -1966,7 +2019,6 @@ fn link_one(
         })
     {
         *link_id = Some(link.into());
-        base.link_ids = Some(vec![link.into()]);
         return Some(());
     }
     // Cards of a library are named before they are exiled. That name is only for the move.
@@ -1991,7 +2043,7 @@ fn link_one(
             .filter(|i| !matches!(i, Instruction::PlayPermissionGrant { .. }))
             .collect();
         let read = serde_json::to_string(&others).ok()?;
-        if !chosen || read.contains(key.as_str()) {
+        if !chosen || read.contains(&format!("\"{key}\"")) {
             return None;
         }
         start += 1;
@@ -2006,6 +2058,16 @@ fn link_one(
     if decided && !chosen {
         return None;
     }
+    let exile = sequence.get_mut(start..)?;
+    // The exile action stays the first one of its body, so its cards are named before both.
+    let exile = match exile {
+        [Instruction::FollowMove { body, .. }, rest @ ..]
+            if chosen && rest.iter().all(keeps_linked_cards) =>
+        {
+            body.as_mut_slice()
+        }
+        _ => exile,
+    };
     let [
         Instruction::Move {
             objects,
@@ -2018,7 +2080,7 @@ fn link_one(
             ..
         },
         rest @ ..,
-    ] = &mut sequence.as_mut_slice()[start..]
+    ] = exile
     else {
         return None;
     };
@@ -2041,7 +2103,6 @@ fn link_one(
             source,
         },
     );
-    base.link_ids = Some(vec![link.into()]);
     Some(())
 }
 
@@ -3056,6 +3117,33 @@ mod tests {
             assert!(!card.fully_parsed(), "{text}");
             assert!(!card.abilities[0].last().unwrap().residue.is_empty());
         }
+    }
+
+    /// REQ-ING-009. CR 607.2a. What precedes or follows an exile action, or is around it, doesn't
+    /// keep its cards from being linked. A second exile action does.
+    #[test]
+    fn req_ing_009_linked_exiles_in_other_places() {
+        let exile = json!({"op":"MOVE","objects":{"ref":"BOUND","var":"$c"},"toZone":"EXILE"});
+        let draw = json!({"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}});
+        let own = json!({"zones":["GRAVEYARD"],"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}});
+        let link = format!("{}test", super::RETURN_LINK);
+        let linked = |effect: serde_json::Value| {
+            let mut effect = serde_json::from_value(effect).unwrap();
+            super::link_exile(&mut effect, &link, true).map(|()| json!(effect))
+        };
+        for effect in [
+            json!([draw, exile, draw]),
+            json!([{"op":"FOR_EACH","iterator":own,"bind":"$c","body":[exile]}, draw]),
+        ] {
+            let out = linked(effect.clone()).unwrap().to_string();
+            assert!(out.contains("action.linked.selection.test"), "{out}");
+        }
+        let follow = json!([{"op":"FOLLOW_MOVE","bind":"$m","body":[exile, draw]}]);
+        let out = linked(follow).unwrap();
+        assert_eq!(out[0]["op"], "REMEMBER");
+        assert_eq!(out[1]["body"][0]["objects"]["ref"], "REMEMBERED");
+        assert!(linked(json!([exile, exile])).is_none());
+        assert!(linked(json!([draw])).is_none());
     }
 
     #[test]

@@ -746,25 +746,44 @@ fn classify(
     let original = lines[i].original.as_str();
     // CR 715.2b, 715.2c: chapter numerals.
     if let Some((chapters, effect)) = lines::chapter(body) {
+        // CR 700.2. The options of a modal chapter stay in its text.
+        let options = lines[i + 1..]
+            .iter()
+            .take_while(|l| lines::option_text(&l.text, true).is_some())
+            .count();
+        let mut joined = original.to_string();
+        let mut source = effect.to_string();
+        for option in &lines[i + 1..=i + options] {
+            joined.push('\n');
+            joined.push_str(&option.original);
+            source.push('\n');
+            source.push_str(&option.text);
+        }
         out.push(TokenizedAbility {
-            original: original.to_string(),
+            body: marker.piece(&joined, &source),
+            original: joined,
             kind: AbilityKind::Chapter { chapters },
             anchor: None,
             section,
-            body: marker.piece(original, effect),
         });
-        return i + 1;
+        return i + 1 + options;
     }
     // CR 207.2c, 207.2d: an anchor word has no rules meaning; it is kept as text.
     let (anchor, rest) = match lines::anchor(body) {
         Some((a, r)) => (Some(a.to_string()), r),
         None => (None, body),
     };
-    // CR 700.2, 700.2i: a "choose" header followed by option lines.
-    if lines::is_modal_header(rest) {
+    // CR 700.2, 700.2i: a "choose" header followed by option lines. Bullets also belong to any other
+    // line above them, unless each of them has the anchor word of a choice made on entering.
+    let owns_bullets = lines
+        .get(i + 1)
+        .is_some_and(|next| lines::option_text(&next.text, true).is_some())
+        && lines::owns_bullets(rest);
+    if owns_bullets || lines::is_modal_header(rest) {
         // CR 700.2. A casting condition may replace the usual dash
         // with a sentence describing how many modes can be chosen.
-        let bullets_ok = lines::ends_with_dash(rest)
+        let bullets_ok = owns_bullets
+            || lines::ends_with_dash(rest)
             || (rest.starts_with("Choose one. If ") && rest.ends_with(" instead."))
             || (rest.contains(", choose one. If ") && rest.ends_with(" instead."))
             || (rest.starts_with("Choose ")
@@ -810,16 +829,21 @@ fn classify(
     // Preserve even malformed rows so a failed range or unknown effect
     // rejects the entire ability, including the header.
     if rest.to_ascii_lowercase().contains("roll ")
-        && lines.get(i + 1).is_some_and(|l| l.text.contains(" | "))
+        && lines
+            .get(i + 1)
+            .is_some_and(|l| lines::result_row(&l.text).is_some())
     {
         let mut joined = original.to_string();
         let mut source = rest.to_string();
         let mut j = i + 1;
-        while let Some(row) = lines.get(j).filter(|l| l.text.contains(" | ")) {
+        while let Some((row, text)) = lines
+            .get(j)
+            .and_then(|l| Some((l, lines::result_row(&l.text)?)))
+        {
             joined.push('\n');
             joined.push_str(&row.original);
             source.push('\n');
-            source.push_str(&row.text);
+            source.push_str(&text);
             j += 1;
         }
         let kind = if anchor.is_some() {

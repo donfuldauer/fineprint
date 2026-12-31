@@ -6823,6 +6823,80 @@ impl World {
         self.link_convokers(new, &there);
     }
 
+    /// CR 607.2a, 614.12a. The cards that an object's own replacement exiled as it entered are
+    /// linked to the permanent that it became.
+    pub(super) fn carry_entry_exiles(&mut self) -> Result<(), Interrupt> {
+        use crate::effects::FlowHost as _;
+        let links = &self.play.hooks.flow.links;
+        let entered: Vec<(ObjectId, ObjectId)> = self
+            .events
+            .log()
+            .batches()
+            .iter()
+            .skip(self.play.cursor)
+            .flat_map(|batch| &batch.events)
+            .filter_map(|e| match e.outcome {
+                crate::events::Outcome::ZoneChange(m)
+                    if m.to == ZoneId::Battlefield
+                        && links.contains_key(&m.old)
+                        && self.permanents.get(m.new).is_some() =>
+                {
+                    Some((m.old, m.new))
+                }
+                _ => None,
+            })
+            .collect();
+        for (old, new) in entered {
+            let own: std::collections::BTreeSet<String> = self
+                .face(new)
+                .into_iter()
+                .flat_map(|f| &f.abilities)
+                .filter_map(|a| match a {
+                    AbilityAST::Replacement(r) => r.base.link_ids.clone(),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|l| l.starts_with("action.linked.exiled."))
+                .collect();
+            let mut ctx = super::environment::context(PlayerId::new(1), old);
+            self.install_links_of(&mut ctx, old);
+            let mut carried = false;
+            for link in own {
+                let kept = self.play.hooks.flow.links.get(&new);
+                if kept.is_some_and(|l| l.contains_key(&link)) {
+                    continue;
+                }
+                let there: Vec<ObjectId> = ctx
+                    .linked
+                    .remove(&link)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|r| match r {
+                        crate::interp::Referent::Object(o) => {
+                            self.zones.object(o).is_some().then_some(o)
+                        }
+                        crate::interp::Referent::Player(_) => None,
+                    })
+                    .collect();
+                if there.is_empty() {
+                    continue;
+                }
+                self.remember(
+                    Some(new),
+                    &link,
+                    fineprint_dsl::effect::MemoryStore::Linked,
+                    crate::effects::Remembered::Objects(there),
+                )
+                .map_err(Interrupt::Error)?;
+                carried = true;
+            }
+            if carried {
+                self.refresh_statics(&[new])?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn convoker_count(&self, id: ObjectId) -> i64 {
         match self
             .memories

@@ -21,6 +21,8 @@ fn movement(step: &Instruction) -> Option<&Instruction> {
         | I::Discard { .. }
         | I::Sacrifice { .. }
         | I::Destroy { .. }
+        | I::Manifest { .. }
+        | I::Cloak { .. }
         | I::CounterSpell {
             abilities: None, ..
         }

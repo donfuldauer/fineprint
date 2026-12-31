@@ -248,6 +248,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::symbols::x_law_fault(rule))
                         .or_else(|| super::play::use_limit_fault(rule, false))
                         .or_else(|| super::play::look_permission_fault(rule))
+                        .or_else(|| super::play::exile_look_fault(rule))
                         .or_else(|| super::payments::keyword_price_fault(rule))
                         .or_else(|| targeting_fault(rule))
                         .or_else(|| super::payments::land_output::output_law_fault(rule))

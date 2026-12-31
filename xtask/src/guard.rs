@@ -876,8 +876,12 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             "api/host/play.rs",
             "own_cast_permission" | "limited_cast_route" | "permission_covers",
         ) => kind == "CastPermission",
+        // Which cards in exile a player may look at, with or without a permission to play them.
+        ("api/host/play.rs", "refresh_rules") => {
+            matches!(kind, "CastPermission" | "PlayPermission" | "ZoneRule")
+        }
         ("api/host/carnival.rs", "open_supplement")
-        | ("api/host/play.rs", "refresh_rules")
+        | ("api/host/play.rs", "looks_at_exiled")
         | ("api/host/rules.rs", "granted_cast_triggers") => kind == "ZoneRule",
         ("api/host/resolve.rs", "filtered_candidates") => kind == "TargetingRule",
         ("api/host/rules.rs", "win_prohibited" | "exempt_players") => kind == "WinLoseRule",

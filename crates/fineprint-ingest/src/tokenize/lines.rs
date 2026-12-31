@@ -240,6 +240,33 @@ pub(super) fn is_modal_header(line: &str) -> bool {
         .any(|w| w.eq_ignore_ascii_case("choose"))
 }
 
+/// Whether bullet lines that follow this line are its options. A choice between words made as the
+/// permanent enters isn't modal: there each bullet is an ability of its own (CR 614.12c), and so is
+/// each line after a bullet that stands alone.
+pub(super) fn owns_bullets(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let words = lower.split_once(" enters, choose ").is_some_and(|(_, c)| {
+        lower.starts_with("as ")
+            && !["one ", "one.", "two ", "up to ", "any number"]
+                .iter()
+                .any(|n| c.starts_with(n))
+    });
+    !line.starts_with(BULLET) && !line.contains(" | ") && !lower.starts_with("spree") && !words
+}
+
+/// A row of a die-result table (CR 706.3), with a bar after the result.
+pub(super) fn result_row(line: &str) -> Option<std::borrow::Cow<'_, str>> {
+    if line.contains(" | ") {
+        return Some(line.into());
+    }
+    let (result, effect) = line.split_once(" — ")?;
+    let number = |n: &str| !n.is_empty() && n.len() <= 3 && n.chars().all(|c| c.is_ascii_digit());
+    let mut ends = result.split(['–', '-', '—']);
+    let known = ends.next().is_some_and(number) && ends.next().is_none_or(number);
+    (known && ends.next().is_none() && !effect.is_empty())
+        .then(|| format!("{result} | {effect}").into())
+}
+
 /// True when the header ends with an em dash.
 pub(super) fn ends_with_dash(line: &str) -> bool {
     line.ends_with(EM_DASH)

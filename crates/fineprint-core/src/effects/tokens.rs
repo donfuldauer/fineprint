@@ -632,7 +632,7 @@ fn attachment_of<H: TokenHost>(
     }
 }
 
-/// The `CREATE_TOKEN.modifiers` map: `rememberAs`, `tapped` (bool), `attacking` (bool or
+/// The `CREATE_TOKEN.modifiers` map: `rememberAs` with `rememberAppend`, `tapped` (bool), `attacking` (bool or
 /// variable), `blocking` (a reference to the attacker) and `counters` (kind to integer).
 fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interrupt> {
     const WHAT: &str = "CREATE_TOKEN modifiers";
@@ -650,6 +650,7 @@ fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interru
             }
             "attachedTo" => extras.attached_to = Some(attached_to_of(WHAT, key, v)?),
             "rememberAs" => extras.remember = Some(memory_key(WHAT, key, v)?),
+            "rememberAppend" => extras.append = bool_of(WHAT, key, v)?,
             "tapped" => extras.entry.tapped = bool_of(WHAT, key, v)?,
             "attacking" => extras.attacking = attack_of(WHAT, key, v)?,
             "blocking" => extras.blocking = Some(attached_to_of(WHAT, key, v)?),
@@ -659,6 +660,9 @@ fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interru
     }
     if extras.attacking.is_some() && extras.blocking.is_some() {
         return Err(bad(WHAT, "blocking", "absent with attacking"));
+    }
+    if extras.append && extras.remember.is_none() {
+        return Err(bad(WHAT, "rememberAppend", "used with rememberAs"));
     }
     if extras.attach_source.is_some() && extras.attached_to.is_some() {
         return Err(bad(WHAT, "attachSource", "absent with attachedTo"));
@@ -1130,11 +1134,33 @@ fn create_token<H: TokenHost>(
     if let Some(optional) = extras.attach_source {
         host.attach_source_to_created(choices, ctx, &made, optional)?;
     }
-    if let Some(key) = extras.remember {
-        host.remember_tokens(ctx.source, &key, made)
-            .map_err(Interrupt::Error)?;
+    remember_made(host, ctx, &extras, made)
+}
+
+/// Stores the tokens under `rememberAs`, beside those of earlier instructions with `rememberAppend`.
+/// The source keeps them for each of its abilities (CR 607.2).
+fn remember_made<H: TokenHost>(
+    host: &mut H,
+    ctx: &EvalContext,
+    extras: &Extras,
+    mut made: Vec<ObjectId>,
+) -> Result<(), Interrupt> {
+    let Some(key) = &extras.remember else {
+        return Ok(());
+    };
+    if extras.append {
+        let earlier = ObjectSelectorAST::Ref(ReferenceAST::Remembered { key: key.clone() });
+        let earlier = objects_of(host, ctx, &earlier)?;
+        made.extend(
+            earlier
+                .into_iter()
+                .filter(|&id| host.zones().object(id).is_some()),
+        );
+        made.sort_unstable();
+        made.dedup();
     }
-    Ok(())
+    host.remember_tokens(ctx.source, key, made)
+        .map_err(Interrupt::Error)
 }
 
 /// The predefined token `key` (a CR 111.10 letter or name) as a token definition.
@@ -1271,24 +1297,13 @@ fn create_copy<H: TokenHost>(
             });
         }
     }
-    let mut made = create_copies(host, choices, ctx, &sources, n, &exceptions, &extras)?;
+    let made = create_copies(host, choices, ctx, &sources, n, &exceptions, &extras)?;
     if let Some(player) = &extras.must_attack
         && !made.is_empty()
     {
         host.require_attack(choices, ctx, &made, player)?;
     }
-    if let Some(key) = extras.remember {
-        if extras.append {
-            let key = key.clone();
-            let earlier = ObjectSelectorAST::Ref(ReferenceAST::Remembered { key });
-            made.extend(objects_of(host, ctx, &earlier)?);
-            made.sort_unstable();
-            made.dedup();
-        }
-        host.remember_tokens(ctx.source, &key, made)
-            .map_err(Interrupt::Error)?;
-    }
-    Ok(())
+    remember_made(host, ctx, &extras, made)
 }
 
 /// CR 608.2h, 707.2. The objects of `of` that can be copied: those that are still there, and the ones

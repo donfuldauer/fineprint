@@ -148,6 +148,7 @@ fn gen_modes(rng: &mut Pcg64Dxsm) -> Option<ModeSetAST> {
         let max = pick(rng, n + 1);
         let min = pick(rng, max + 1);
         ModeSetAST {
+            different_targets: None,
             once_per: None,
             conditional: None,
             x_bound: None,

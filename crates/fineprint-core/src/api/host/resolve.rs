@@ -201,6 +201,11 @@ impl Script {
                             }
                         }
                     }
+                    if set.different_targets == Some(true) && i != &indices[0] {
+                        for slot in &mut slots {
+                            slot.previous = Some(fineprint_dsl::ability::PreviousTarget::Different);
+                        }
+                    }
                     self.slots.extend(slots);
                     self.effect.extend(effect);
                 }
