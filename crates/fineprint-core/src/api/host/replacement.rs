@@ -98,6 +98,9 @@ fn moved_and_more(a: &ReplacementAbilityAST) -> Option<&[fineprint_dsl::effect::
 /// The action of a rule by which something else happens instead of a destruction.
 const DESTROYED_INSTEAD: &str = "DESTROYED_INSTEAD";
 
+/// The action of a rule by which the next permanents enter as copies of a certain one.
+const ENTER_AS_COPY: &str = "ENTER_AS_COPY";
+
 /// Whether `v` is a filter of permanents.
 fn permanents_filter(v: &serde_json::Value) -> bool {
     matches!(serde_json::from_value(v.clone()), Ok(ObjectSelectorAST::Filter(f))
@@ -178,6 +181,42 @@ fn replacing_rule(
                 "match":{"event":"ENTERS","affected":objects},
                 "replaceWith":[{"op":"MODIFY_EVENT",
                     "set":{"counterKind":kind,"counterCount":count}}]})
+        }
+        // CR 614.1c, 707.5. The original is fixed when the effect is created, as `bound:copyOf`.
+        ENTER_AS_COPY => {
+            let objects = param("objects").filter(|v| permanents_filter(v));
+            let named = param("copyOf").is_some_and(|v| {
+                matches!(
+                    serde_json::from_value((*v).clone()),
+                    Ok(ObjectSelectorAST::Ref(
+                        ReferenceAST::Bound { .. } | ReferenceAST::Target { .. }
+                    ))
+                )
+            });
+            let (Some(objects), true, true, true) = (
+                objects,
+                named,
+                only(&["objects", "copyOf", "bound:copyOf", "once"]),
+                param("once").is_some_and(|v| *v == true),
+            ) else {
+                return refuse(
+                    "it needs a filter of permanents, a copyOf that is BOUND or a TARGET, once, \
+                     and nothing else",
+                );
+            };
+            let mut objects = objects.clone();
+            if let Some(filter) = objects.as_object_mut() {
+                filter.remove("zones");
+            }
+            let original = match param("bound:copyOf") {
+                Some(id) => json!({"zones":["BATTLEFIELD"],"pred":"SAME_AS",
+                    "ref":"GRANT_SOURCE","grantObject":id}),
+                None => json!({"zones":["BATTLEFIELD"],"op":"AND","conditions":[
+                    {"pred":"IS_TOKEN"},{"op":"NOT","condition":{"pred":"IS_TOKEN"}}]}),
+            };
+            json!({"kind":"REPLACEMENT","abilityId":"rule",
+                "match":{"event":"ENTERS","affected":objects},
+                "replaceWith":[{"op":"COPY_ENTRY","selector":original}]})
         }
         "ENTER_TO_EXILE" => {
             let objects = param("objects").filter(|v| {
@@ -427,7 +466,7 @@ fn replacing_rule(
         _ => return None,
     };
     let event = match action {
-        "ENTER_WITH_COUNTERS" | "ENTER_UNDER_YOUR_CONTROL" => EventKind::Enters,
+        "ENTER_WITH_COUNTERS" | "ENTER_UNDER_YOUR_CONTROL" | ENTER_AS_COPY => EventKind::Enters,
         "COUNTERS_PUT" => EventKind::CountersPut,
         "TOKEN_CREATED" => EventKind::TokenCreated,
         "PLAYER_LOST" => EventKind::PlayerLost,
@@ -457,7 +496,7 @@ pub(super) fn is_replacing_rule(rule: &fineprint_dsl::ability::RuleModification)
     replacing_rule(rule).is_some()
 }
 
-/// Whether `rule` gives counters only to what enters next (CR 614.1c).
+/// Whether `rule` changes only what enters next (CR 614.1c).
 pub(super) fn is_single_entry_rule(rule: &fineprint_dsl::ability::RuleModification) -> bool {
     is_replacing_rule(rule)
         && rule.params.get("once").is_some_and(|v| v == true)

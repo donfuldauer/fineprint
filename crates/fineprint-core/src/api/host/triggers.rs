@@ -318,6 +318,27 @@ fn matcher_context(w: &World, r: &TriggerRegistration) -> EvalContext {
     w.install_links(&mut ctx);
     ctx
 }
+/// The filter of TRIGGERED: what the source itself did to make the ability trigger.
+pub(super) const CAUSED_BY: &str = "causedBy";
+/// The same among the bindings of a waiting trigger.
+const OWN_CAUSE: &str = "$causedBySource";
+
+/// CR 603.2. Whether the ability of `t` triggered because its source attacked or entered.
+fn own_cause(t: &crate::triggers::WaitingTrigger, events: &[TriggerEvent]) -> Option<EventField> {
+    use fineprint_dsl::ability::{EventKind, FilterValue};
+    let mut own = t
+        .event_indices
+        .iter()
+        .filter_map(|&at| events.get(at))
+        .filter(|event| event.subject_post == Some(t.source));
+    let kind = own.find_map(|event| {
+        [EventKind::Attacks, EventKind::Enters]
+            .into_iter()
+            .find(|kind| event.kinds.contains(kind))
+    })?;
+    Some(EventField::Value(FilterValue::Name(kind.as_str().into())))
+}
+
 // CR 603.2d, 603.10. Consult the same event view as the ability.
 // The effects are built lazily once per view of each simultaneous batch.
 pub(super) fn trigger_modifiers(
@@ -1005,9 +1026,11 @@ impl PlacementEnv for World {
     }
     fn mode_already_chosen(&self, t: &PendingTrigger, mode: u32) -> bool {
         t.source.is_some_and(|id| {
-            self.play
-                .chosen_modes
-                .contains_key(&(id, self.limit_key(id, &t.ability_id), mode))
+            self.play.chosen_modes.contains_key(&(
+                id,
+                self.mode_key(id, &t.ability_id, t.modes.as_ref()),
+                mode,
+            ))
         })
     }
 
@@ -2006,6 +2029,7 @@ impl World {
         }
         self.memories = memory;
         self.fire_delayed(before, &waiting);
+        let causes = self.asks_for(&[CAUSED_BY]);
         // CR 603.10a. Snapshot a departing source's ability before the
         // simultaneous zone changes remove its registration.
         for mut t in waiting {
@@ -2029,6 +2053,9 @@ impl World {
                     );
                 }
                 registered.default_trigger_x(t.source, &a, &mut t.bindings);
+                if causes && let Some(cause) = own_cause(&t, events) {
+                    t.bindings.insert(OWN_CAUSE.into(), cause);
+                }
                 // CR 702.40a. Store the count before priority can change it.
                 if matches!(op, Some(TriggerKeyword::Gravestorm)) {
                     t.bindings.insert(
@@ -3680,6 +3707,35 @@ impl World {
         Ok(())
     }
 
+    /// CR 603.2, 603.3b. The ability that is on the stack as `id` triggered because its source
+    /// attacked or entered.
+    fn own_trigger(&mut self, t: &PendingTrigger, id: ObjectId) -> Result<(), Interrupt> {
+        let (Some(cause), Some(source)) = (t.bindings.get(OWN_CAUSE), t.source) else {
+            return Ok(());
+        };
+        let event = TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Triggered])
+            .with_object(Some(source), Some(source))
+            .with_field("controller", EventField::Player(t.controller))
+            .with_field("stackAbility", EventField::Object(id))
+            .with_field(CAUSED_BY, cause.clone());
+        self.detect_events(&[event])
+    }
+
+    /// CR 603.3c, 603.3d. Chance chose modes or targets of a trigger that was put on the stack.
+    fn chosen_by_chance(&mut self, s: &crate::triggers::StackedTrigger) -> Result<(), Interrupt> {
+        let t = &s.trigger;
+        let modes = t.modes.as_ref().is_some_and(|set| set.random == Some(true));
+        let slots = t.targets.iter().zip(&s.targets);
+        let targets = slots
+            .filter(|(slot, _)| slot.random == Some(true))
+            .any(|(_, chosen)| !chosen.is_empty());
+        let kind = fineprint_dsl::ability::EventKind::ChanceDecided;
+        for _ in 0..usize::from(modes && !s.modes.is_empty()) + usize::from(targets) {
+            crate::effects::EffectHost::note_deeds(self, kind, &[(t.controller, None)])?;
+        }
+        Ok(())
+    }
+
     pub(super) fn stack_waiting(
         &mut self,
         apnap: &[PlayerId],
@@ -3753,7 +3809,7 @@ impl World {
             if let Some(period) = t.modes.as_ref().and_then(|set| set.once_per)
                 && let Some(source) = t.source
             {
-                let key = self.limit_key(source, &t.ability_id);
+                let key = self.mode_key(source, &t.ability_id, t.modes.as_ref());
                 if period == fineprint_dsl::ability::ModePeriod::LastCombat
                     && !s.modes.is_empty()
                     && renewed.insert((source, key.clone()))
@@ -3904,6 +3960,8 @@ impl World {
                     announcement,
                 });
             }
+            self.own_trigger(t, id)?;
+            self.chosen_by_chance(s)?;
         }
         for removed in &placement.removed {
             let reported = self.report_costed_modes(&removed.trigger);
@@ -3918,6 +3976,11 @@ impl World {
                     );
                 }
                 continue;
+            }
+            // CR 603.3d. It triggered all the same. The new id names nothing on the stack.
+            if removed.trigger.bindings.contains_key(OWN_CAUSE) {
+                let id = self.ids.issue().map_err(|e| failure(e.to_string()))?;
+                self.own_trigger(&removed.trigger, id)?;
             }
             if let Some(id) = removed.trigger.source {
                 self.publish(Domain::TriggerRemoved {

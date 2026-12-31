@@ -565,15 +565,19 @@ fn dispatch<H: FlowHost>(
             payment,
             effect,
             targets,
-        } => reflexive(
-            host,
-            choices,
-            ctx,
-            if_action_taken,
-            payment.as_deref(),
-            effect,
-            targets.as_deref(),
-        ),
+            modes,
+        } => {
+            let mut ability = delayed_ability(&reflexive_placeholder(), effect, targets.as_deref());
+            ability.modes = modes.as_deref().cloned();
+            reflexive(
+                host,
+                choices,
+                ctx,
+                if_action_taken,
+                payment.as_deref(),
+                ability,
+            )
+        }
         other => Err(wrong_family("continuous", other.name())),
     }
 }
@@ -1199,8 +1203,7 @@ fn reflexive<H: FlowHost>(
     ctx: &EvalContext,
     if_action_taken: &[Instruction],
     payment: Option<&[fineprint_dsl::ability::CostAST]>,
-    effect: &[Instruction],
-    targets: Option<&[TargetSlotAST]>,
+    ability: TriggeredAbilityAST,
 ) -> Result<(), Interrupt> {
     // CR 603.12 follows CR 603.7d-e for the source and controller.
     let source = ctx
@@ -1221,7 +1224,6 @@ fn reflexive<H: FlowHost>(
         }
         host.action_occurrences_since(mark, if_action_taken)
     };
-    let ability = delayed_ability(&reflexive_placeholder(), effect, targets);
     // CR 603.12a: once per occurrence.
     // A payment does not introduce a new object antecedent. Preserve
     // the outer event's identities under their lexical names, without

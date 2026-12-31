@@ -283,8 +283,9 @@ pub fn resolve_predicate_words(
             combat: *combat,
             this_turn: *this_turn,
         },
-        PredicateAST::Targets { matches, only } => PredicateAST::Targets {
+        PredicateAST::Targets { matches, only, of } => PredicateAST::Targets {
             only: *only,
+            of: of.clone(),
             matches: Box::new(resolve_predicate_words(matches, stream)?),
         },
         PredicateAST::HasAttached { selector } => PredicateAST::HasAttached {

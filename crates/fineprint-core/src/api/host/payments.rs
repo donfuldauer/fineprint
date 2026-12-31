@@ -99,11 +99,15 @@ const TAPPED_COUNT: &str = "cost.object.tapped.count";
 pub(super) const TAPPED_PERMANENT: &str = "cost.object.tapped.card";
 
 /// The variables for all permanents that a TAP_OBJECTS cost tapped and for all cards that an
-/// EXILE_FROM_ZONE cost exiled, as they are in exile, each with the start of the keys that store
-/// their ids.
-pub(crate) const COST_GROUPS: [(&str, &str); 2] = [
+/// EXILE_FROM_ZONE cost exiled, as they are in exile, and for what was attached to the permanents
+/// that a SACRIFICE cost sacrificed, each with the start of the keys that store their ids.
+pub(crate) const COST_GROUPS: [(&str, &str); 3] = [
     ("$costTappedAll", "cost.object.tapped.all."),
     ("$costExiledAll", "cost.object.exiled.all."),
+    (
+        "$costSacrificedAttachments",
+        "cost.object.sacrificed.attachment.",
+    ),
 ];
 
 /// The variables for the first and the second permanent that a TAP_OBJECTS cost tapped.
@@ -5980,6 +5984,22 @@ impl World {
 }
 
 impl CostHost for World {
+    fn has_kept_choice(&self, source: ObjectId, store: &str) -> bool {
+        (self.memories.get(source)).is_some_and(|m| m.choice(store).is_some())
+    }
+    fn reveal_kept_choice(
+        &mut self,
+        source: ObjectId,
+        store: &str,
+    ) -> Result<ManaActivation, PayError> {
+        if !self.has_kept_choice(source, store) {
+            return Err(PayError::Unpayable);
+        }
+        self.memories
+            .get_mut_or_default(source)
+            .reveal_choice(store);
+        Ok(ManaActivation::default())
+    }
     fn exert_source(&mut self, p: PlayerId, source: ObjectId) -> Result<ManaActivation, PayError> {
         if self
             .permanents
@@ -7099,6 +7119,9 @@ impl World {
             CostAST::BeholdMany { selector, count } => {
                 (CostAction::Behold { exile: false }, selector, count)
             }
+            CostAST::Detach {
+                object: object @ ObjectSelectorAST::Filter(_),
+            } => (CostAction::Detach, object, &one),
             CostAST::Reveal { selector } => (CostAction::Reveal, selector, &one),
             CostAST::RevealMany { selector, count } => (CostAction::Reveal, selector, count),
             CostAST::Composite { costs } => {
@@ -7354,6 +7377,19 @@ impl World {
                 }
                 Some((verb, view, self.zones.object(obj)?.card))
             });
+            // CR 608.2h. What is attached now, before the sacrifice ends that.
+            let (var, attachment_key) = COST_GROUPS[2];
+            let attached: Vec<ObjectId> = if matches!(action, CostAction::Sacrifice)
+                && self.uses_text(&[&format!("\"{var}\"")])
+            {
+                let all = objects.iter().flat_map(|&id| {
+                    self.permanents
+                        .attachments_of(crate::permanent::AttachTarget::Permanent(id))
+                });
+                all.collect()
+            } else {
+                vec![]
+            };
             let totals = match action {
                 CostAction::Sacrifice => self.sacrifice_totals(source, &objects),
                 // CR 608.2h. Every card is seen as it is discarded into a public zone.
@@ -7494,6 +7530,19 @@ impl World {
             if paid.is_ok() {
                 for (key, n) in totals {
                     self.add_paid_number(id, key, n);
+                }
+                for (i, object) in attached.into_iter().enumerate() {
+                    let n = i64::try_from(object.get()).unwrap_or_default();
+                    let key = format!("{attachment_key}{i}");
+                    if local_payment {
+                        if let Some((_, attrs)) = &mut self.play.hooks.paid_attributes {
+                            attrs.insert(key, n);
+                        }
+                    } else {
+                        self.memories
+                            .get_mut_or_default(id)
+                            .set_choice(&key, crate::memory::ChoiceValue::Number(n));
+                    }
                 }
             }
             if paid.is_ok()
@@ -8997,6 +9046,19 @@ impl World {
             "amount",
             crate::triggers::EventField::Value(fineprint_dsl::ability::FilterValue::Int(produced)),
         );
+        let mut event = event;
+        if self.asks_for(&[crate::triggers::COLOR_NUMBERS]) {
+            for t in crate::mana::ManaType::ALL {
+                let made = units.iter().filter(|unit| **unit == t).count();
+                let made = i64::try_from(made).unwrap_or(i64::MAX);
+                event = event.with_field(
+                    &crate::triggers::produced_key(t),
+                    crate::triggers::EventField::Value(fineprint_dsl::ability::FilterValue::Int(
+                        made,
+                    )),
+                );
+            }
+        }
         let event = if tapped_for_mana {
             event.with_field(
                 "tappedForMana",
@@ -9060,6 +9122,7 @@ impl World {
             },
             Err(e) => return Ok(Err(e)),
         };
+        let by_chance = matches!(action, CostAction::Discard { random: true });
         if !batch.is_empty() {
             let tapping = (*action == CostAction::Tap).then_some((payer, false));
             let tap_actor = std::mem::replace(&mut self.play.hooks.tap_actor, tapping);
@@ -9087,6 +9150,13 @@ impl World {
                 if result.is_err() {
                     return Ok(Err(PayError::Unpayable));
                 }
+            }
+            if by_chance {
+                crate::effects::EffectHost::note_deeds(
+                    self,
+                    fineprint_dsl::ability::EventKind::ChanceDecided,
+                    &[(payer, None)],
+                )?;
             }
         }
         Ok(Ok(ManaActivation::default()))

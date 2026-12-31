@@ -267,6 +267,7 @@ fn req_api_002_instructions_and_cleanup() {
             objects,
             duration: DurationAST::UntilEndOfTurn,
             face_down: None,
+            host: None,
         };
         w.instruction(c, &ctx, &exile).expect("exile");
         assert!(w.zones.object(id).is_none());

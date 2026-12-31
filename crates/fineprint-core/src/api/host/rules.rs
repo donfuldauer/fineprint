@@ -88,7 +88,7 @@ pub(super) fn action_only_fault(rule: &RuleModification) -> Option<String> {
     let action = rule.params.get("action")?.as_str()?;
     let kind = match action {
         "OPPONENTS_DRAW_STEP" => RuleKind::DrawRule,
-        REVEAL_DRAWS | REVEAL_FIRST_DRAW | CHOOSE_VOTES => RuleKind::ZoneRule,
+        REVEAL_DRAWS | REVEAL_FIRST_DRAW | CHOOSE_VOTES | COPY_ONCE_MORE => RuleKind::ZoneRule,
         _ => return None,
     };
     let known = |k: &String| matches!(k.as_str(), "action" | "players");
@@ -103,6 +103,9 @@ pub(super) fn action_only_fault(rule: &RuleModification) -> Option<String> {
 
 /// The action of a `ZONE_RULE` whose controller chooses the votes of its players.
 pub(super) const CHOOSE_VOTES: &str = "CHOOSE_VOTES";
+
+/// The action of a `ZONE_RULE` whose players, whenever they would copy a spell, copy it once more.
+pub(super) const COPY_ONCE_MORE: &str = "COPY_SPELLS_ONCE_MORE";
 
 /// The parameter of a resolved ban on casting that starts only after so many more spells.
 pub(super) const MORE_SPELLS: &str = "moreSpells";
@@ -175,6 +178,41 @@ impl World {
             player: Some(player),
             scope: HistoryScope::Turn(self.game.turn().turn_number()),
         }) as u64
+    }
+
+    /// CR 614.1a, 707.10. How many copies `copier` makes in addition to those of the spell
+    /// `original` that an instruction makes: one for each effect that says so, whatever the number.
+    pub(super) fn more_copies(&self, copier: PlayerId, original: ObjectId) -> usize {
+        let spell = (self.copy_entry(original))
+            .is_some_and(|e| matches!(e.kind, crate::resolve::EntryKind::Spell(_)));
+        if !spell || self.play.hooks.copies_held {
+            return 0;
+        }
+        self.live_rules().map_or(0, |rules| {
+            let own = rules.applying(RuleKind::ZoneRule, copier);
+            own.filter(|e| e.action() == Some(COPY_ONCE_MORE)).count()
+        })
+    }
+
+    /// CR 707.10c. Makes the copies of [`World::more_copies`]. Their targets can be new ones.
+    pub(super) fn copy_once_more(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        copier: PlayerId,
+        original: ObjectId,
+    ) -> Result<(), Interrupt> {
+        let more = self.more_copies(copier, original);
+        self.reserve_objects(more)?;
+        for _ in 0..more {
+            let request = crate::casting::CopyRequest {
+                original,
+                copier,
+                new_targets: crate::casting::NewTargets::MayChoose,
+            };
+            crate::casting::copy_spell_or_ability(self, choices, &request)?;
+            self.check_action()?;
+        }
+        Ok(())
     }
 
     // CR 101.2, 122.6. This is a prohibition on placement, not

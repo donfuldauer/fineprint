@@ -3528,6 +3528,24 @@ impl World {
         let spending = txn.state().play.spending;
         txn.state_mut().play.spending = Some((req.object, spend_as));
         let price = self.permission_terms(req, during_resolution);
+        // The permission ends with the object that it is about, so its terms are read before.
+        let to_bottom = !during_resolution && self.granted_with(req, |t| t == TO_LIBRARY_BOTTOM);
+        let depends =
+            !during_resolution && self.granted_with(req, |t| spared_surcharge(t).is_some());
+        let settled = depends.then(|| {
+            let (mut other, less) = price.clone();
+            if let Some(known) = self.grant_surcharge(req, None)
+                && let Some(at) = other.iter().position(|item| *item == known)
+            {
+                other.remove(at);
+            }
+            let with = |spared| {
+                let mut all = other.clone();
+                all.extend(self.grant_surcharge(req, Some(spared)));
+                (all, less)
+            };
+            [with(false), with(true)]
+        });
         let previous_price = txn.state_mut().play.permission_price.replace(price);
         let hints = casting::CostHints {
             entwine: self.entwine_cost(req),
@@ -3693,6 +3711,14 @@ impl World {
                 .get_mut_or_default(stack_object)
                 .set_choice("gift", crate::memory::ChoiceValue::Player(player));
         }
+        // CR 601.2c, 601.2f. The chosen targets settle what the permission adds to the cost.
+        if let Some([dear, cheap]) = settled {
+            let ctx = super::environment::context(req.caster, stack_object);
+            let own = Self::own_creature_target();
+            let mut chosen = proposal.targets.iter().flatten();
+            let spared = chosen.any(|&target| txn.state().target_matches(&ctx, &own, target));
+            txn.state_mut().play.permission_price = Some(if spared { cheap } else { dear });
+        }
         // CR 601.2a, 601.2f. The rules as they are with the spell on the stack.
         let live = txn.state().live_rules()?;
         let before = std::mem::replace(&mut txn.state_mut().play.rules, live);
@@ -3817,6 +3843,11 @@ impl World {
             self.spend_grant(req.caster, spent_grant);
             if exile || limited.is_some_and(|(_, redirect)| redirect) {
                 self.play.stack_grave_exile.insert(stack_object);
+            }
+            if to_bottom {
+                self.memories
+                    .get_mut_or_default(stack_object)
+                    .set_choice(GRAVE_TO_BOTTOM, crate::memory::ChoiceValue::Number(1));
             }
             if tapped {
                 self.play.stack_enters_tapped.insert(stack_object);
@@ -4093,6 +4124,18 @@ fn surcharge(terms: &str) -> Option<u64> {
     lessened(&format!("LESS_{}", terms.strip_prefix("MORE_")?))
 }
 
+/// The generic mana that a spell cast by a grant costs more unless it targets a creature that its
+/// caster controls, as `MORE_n_UNLESS_OWN_CREATURE_TARGET` after the colon of an `alsoAs` says.
+fn spared_surcharge(terms: &str) -> Option<u64> {
+    surcharge(terms.strip_suffix("_UNLESS_OWN_CREATURE_TARGET")?)
+}
+
+/// After the colon of an `alsoAs`: the spell goes on the bottom of its owner's library if it would
+/// be put into a graveyard.
+const TO_LIBRARY_BOTTOM: &str = "TO_LIBRARY_BOTTOM";
+/// The key under which a spell on the stack keeps [`TO_LIBRARY_BOTTOM`].
+pub(super) const GRAVE_TO_BOTTOM: &str = "cast.graveyardToLibraryBottom";
+
 /// What the `alsoAs` of a grant says after the colon.
 fn grant_suffix(grant: &crate::effects::PlayPermission) -> Option<&str> {
     Some(grant.also_as.as_deref()?.split_once(':')?.1)
@@ -4109,10 +4152,16 @@ pub(super) fn grant_mode_fault(mode: &str) -> Option<String> {
                 spending,
                 "ANY_TYPE" | "ANY_COLOR" | "COLORLESS_AS_ANY_COLOR" | "SNOW_AS_ANY_COLOR"
             ) || matches!(base, "PLAY" | "CAST_ONLY")
-                && matches!(spending, UNDAUNTED | AFFINITY_FOR_ARTIFACTS | IF_CREATURE)
+                && matches!(
+                    spending,
+                    UNDAUNTED | AFFINITY_FOR_ARTIFACTS | IF_CREATURE | TO_LIBRARY_BOTTOM
+                )
                 || matches!(base, "PLAY" | "CAST_ONLY")
-                    && (lessened(spending).is_some() || surcharge(spending).is_some()))
+                    && (lessened(spending).is_some()
+                        || surcharge(spending).is_some()
+                        || spared_surcharge(spending).is_some()))
                 && (base, spending) != ("PLAY", IF_CREATURE)
+                || (base, spending) == ("CAST_WITHOUT_PAYING", TO_LIBRARY_BOTTOM)
         }
         None => {
             matches!(
@@ -4196,7 +4245,11 @@ impl World {
         if let Some((base, permission)) = mode.and_then(|m| m.split_once(':'))
             && matches!(
                 base,
-                "PLAY" | "CAST_ONLY" | "PLAY_DURING_NEXT_TURN" | "CAST_DURING_NEXT_TURN"
+                "PLAY"
+                    | "CAST_ONLY"
+                    | "PLAY_DURING_NEXT_TURN"
+                    | "CAST_DURING_NEXT_TURN"
+                    | "CAST_WITHOUT_PAYING"
             )
         {
             let spending = match permission {
@@ -4273,17 +4326,26 @@ impl World {
             (self.permission_price(req), self.grant_discount(req))
         };
         if !during_resolution {
-            price.extend(self.grant_surcharge(req));
+            price.extend(self.grant_surcharge(req, None));
         }
         price.extend(self.command_tax_in_life(req.object));
         (price, less)
     }
 
     /// CR 118.8, 601.2f. The generic mana that every resolved permission for `req` adds to its cost:
-    /// the least of them, and nothing if one adds nothing.
-    fn grant_surcharge(&self, req: &CastRequest) -> Option<CostAST> {
+    /// the least of them, and nothing if one adds nothing. `spared` says whether the spell targets a
+    /// creature that its caster controls; before the targets are known, whether it could.
+    fn grant_surcharge(&self, req: &CastRequest, spared: Option<bool>) -> Option<CostAST> {
         let grants = self.play.hooks.grants.iter();
-        let more = |grant| grant_suffix(grant).and_then(surcharge);
+        let more = |grant| {
+            let terms = grant_suffix(grant)?;
+            let unless = || {
+                let spared = spared
+                    .unwrap_or_else(|| self.has_matching_target(req, &Self::own_creature_target()));
+                spared_surcharge(terms).map(|n| if spared { 0 } else { n })
+            };
+            surcharge(terms).or_else(unless)
+        };
         if !grants.clone().any(|(grant, _)| more(grant).is_some()) {
             return None;
         }
@@ -4294,6 +4356,19 @@ impl World {
             .filter(|n| *n > 0)?;
         let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{least}}}")).ok()?;
         Some(CostAST::PayMana { mana })
+    }
+
+    /// The selector of the targets that [`spared_surcharge`] is about.
+    fn own_creature_target() -> serde_json::Value {
+        serde_json::json!({"zones":["BATTLEFIELD"],"op":"AND","conditions":[
+            {"pred":"IS_CREATURE"},{"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}]})
+    }
+
+    /// Whether the permission that `req` is cast with says `terms` after the colon.
+    fn granted_with(&self, req: &CastRequest, terms: impl Fn(&str) -> bool) -> bool {
+        self.play.hooks.grants.iter().any(|(grant, expiry)| {
+            grant_suffix(grant).is_some_and(&terms) && self.grant_supports_mode(req, grant, expiry)
+        })
     }
 
     /// CR 601.2f. The most generic mana by which a resolved permission for `req` reduces its cost.

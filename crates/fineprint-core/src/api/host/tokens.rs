@@ -104,8 +104,11 @@ impl World {
                         ReflexiveTrigger {
                             if_action_taken,
                             effect,
+                            modes,
                             ..
                         } => {
+                            let chosen = modes.iter().flat_map(|set| &set.modes);
+                            pending.extend(chosen.flat_map(|m| &m.effect));
                             pending.extend(if_action_taken);
                             pending.extend(effect);
                         }

@@ -625,8 +625,14 @@ pub(super) fn detail_fault(kind: EventKind, key: &str, value: &FilterValue) -> b
         "finalChapter" => {
             value != &FilterValue::Bool(true) || !matches!(kind, K::Resolved | K::Triggered)
         }
+        super::triggers::CAUSED_BY => {
+            !matches!(value, FilterValue::Name(cause)
+                if matches!(cause.as_str(), "ATTACKS" | "ENTERS"))
+                || kind != K::Triggered
+        }
         "bySource" => !test || kind != K::BecameTarget,
         "byKeyword" => !matches!(value, FilterValue::Name(_)) || kind != K::BecameTarget,
+        "formerObject" => !test || kind != K::Enters,
         "playedCard" => !test || !matches!(kind, K::CardPlayed | K::Cast),
         "exiledWith" => {
             !matches!(value, FilterValue::Name(_)) || !matches!(kind, K::CardPlayed | K::Cast)

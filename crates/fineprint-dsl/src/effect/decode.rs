@@ -151,11 +151,24 @@ fn take_reflexive_trigger(o: &mut Obj<'_>) -> JResult<Instruction> {
     } else {
         instrs(o, "ifActionTaken")?
     };
+    let modes = (o.opt("modes")?)
+        .map(crate::ability::ModeSetAST::from_json)
+        .transpose()?
+        .map(Box::new);
+    // With modes, `targets` and `effect` are those of the modes; strict decoding refuses others.
+    let (targets, effect) = match &modes {
+        Some(_) => (None, vec![]),
+        None => (
+            crate::ability::opt_trigger_targets(o)?,
+            instrs(o, "effect")?,
+        ),
+    };
     Ok(Instruction::ReflexiveTrigger {
-        targets: crate::ability::opt_trigger_targets(o)?,
+        targets,
         payment,
         if_action_taken,
-        effect: instrs(o, "effect")?,
+        effect,
+        modes,
     })
 }
 
@@ -457,6 +470,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             objects: req(o, "objects")?,
             duration: req(o, "duration")?,
             face_down: opt_bool(o, "faceDown")?,
+            host: opt(o, "whileOnBattlefield")?,
         },
         "PLAY_PERMISSION_GRANT" => I::PlayPermissionGrant {
             limit: o.opt("limit")?.map(max_iter).transpose()?,

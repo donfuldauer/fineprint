@@ -22,8 +22,43 @@ const MAY_PAY: &str = "MAY_PAY";
 /// dice: to roll some of them again, and to change one result by 1.
 const REROLL_DICE: &str = "REROLL_DICE";
 const CHANGE_ROLL: &str = "CHANGE_ROLL";
+/// The action of a resolved `ZONE_RULE` by which the next roll of its players has one die more, and
+/// its controller chooses the result to ignore.
+const NEXT_ROLL_IGNORES: &str = "NEXT_ROLL_IGNORES_ONE";
 /// The delayed trigger that a payment ends. Only the engine writes it.
 const DELAYED: &str = "delayedTrigger";
+
+/// REQ-ING-008. What keeps `rule` from changing the next roll of its players.
+pub(super) fn next_roll_fault(rule: &RuleModification, resolved: bool) -> Option<String> {
+    if rule
+        .params
+        .get("action")
+        .is_none_or(|a| a != NEXT_ROLL_IGNORES)
+    {
+        return None;
+    }
+    let known = |k: &String| matches!(k.as_str(), "action" | "players") || k.contains(':');
+    let sound = resolved
+        && rule.kind == RuleKind::ZoneRule
+        && rule.cost.is_none()
+        && rule.params.contains_key("players")
+        && rule.params.keys().all(known);
+    (!sound)
+        .then(|| format!("{NEXT_ROLL_IGNORES}: a resolved ZONE_RULE with players and nothing else"))
+}
+
+/// CR 706.3. The place of the die among `results` that `who` ignores for the effect of `source`.
+pub(super) fn ignored_die(
+    choices: &mut ChoiceContext<'_>,
+    (who, source): (PlayerId, ObjectId),
+    results: &[i64],
+) -> Result<usize, Interrupt> {
+    let labels: Vec<String> = (results.iter().enumerate())
+        .map(|(i, n)| die(i, *n))
+        .collect();
+    let word = text(choices, who, source, "ANCHOR_WORD", labels.clone())?;
+    labels.iter().position(|l| *l == word).ok_or_else(invalid)
+}
 
 /// Under which name a payment of `player` is kept for the turn.
 fn paid_key(name: &str, player: PlayerId) -> String {
@@ -268,6 +303,27 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// CR 614.1a. Who chooses the results to ignore in the roll that `who` makes now. The effects
+    /// that say so are used up.
+    pub(super) fn next_roll_choosers(
+        &mut self,
+        who: PlayerId,
+    ) -> Result<Vec<(PlayerId, ObjectId)>, Interrupt> {
+        let (mut used, mut found) = (vec![], vec![]);
+        for rule in self.live_rules()?.applying(RuleKind::ZoneRule, who) {
+            if rule.action() == Some(NEXT_ROLL_IGNORES)
+                && let Some(source) = rule.source
+            {
+                used.push(rule.id);
+                found.push((rule.controller, source));
+            }
+        }
+        if !used.is_empty() {
+            self.expire_flow_with(None, used)?;
+        }
+        Ok(found)
     }
 
     /// CR 706.3. The offers to change one of the `results` by 1.

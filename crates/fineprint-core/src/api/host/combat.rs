@@ -1038,6 +1038,22 @@ impl World {
                             .insert("keepGrantingAura".into(), origin.get().into());
                     }
                     if m.kind == RuleKind::TargetingRule {
+                        // CR 702.16a. "From the chosen card name": the name that the source keeps.
+                        let named = serde_json::json!({"pred":"HAS_NAME",
+                            "value":{"textToken":"chosenName"}});
+                        let quality = m.params.get("quality").and_then(|q| q.as_str());
+                        if quality.is_some_and(|q| {
+                            serde_json::from_str::<serde_json::Value>(q).is_ok_and(|q| q == named)
+                        }) {
+                            let kept = self.memories.get(id).and_then(|w| w.choice("chosenName"));
+                            let Some(crate::memory::ChoiceValue::CardName(name)) = kept else {
+                                continue;
+                            };
+                            let quality =
+                                serde_json::json!({"pred":"HAS_NAME","value":{"name":name}});
+                            m.params
+                                .insert("quality".into(), quality.to_string().into());
+                        }
                         // CR 115.1. Expand the affected group or attachment
                         // on this view, before the target is rechecked.
                         if let Some(raw) = m.params.remove("objects") {
@@ -2056,7 +2072,13 @@ impl World {
         // and combat status in the proposal. Do not remove prevention
         // effects. Their other instructions still apply.
         let rules = self.live_rules()?;
-        registry.firm_recipients = self.firm_recipients(&rules);
+        let dealers = (batch.events().iter())
+            .filter_map(|e| match e.event() {
+                GameEvent::Damage { source, .. } => Some(*source),
+                _ => None,
+            })
+            .collect();
+        registry.firm_recipients = self.firm_recipients(&rules, &dealers);
         for event in batch.events() {
             let GameEvent::Damage { source, combat, .. } = event.event() else {
                 continue;

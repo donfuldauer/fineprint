@@ -1456,7 +1456,7 @@ impl World {
                         .map(|a| self.given_ability(ctx, a))
                         .collect::<Result<Vec<_>, _>>()?;
                     // CR 707.10e. One copy for each other possible target.
-                    let requests: Vec<NewTargets> = match for_each_target {
+                    let mut requests: Vec<NewTargets> = match for_each_target {
                         Some(wanted) => {
                             self.play.hooks.active_storm = gone;
                             let others = self.other_targets(ctx, id, wanted);
@@ -1467,6 +1467,13 @@ impl World {
                         None if *new_targets == Some(true) => vec![NewTargets::MayChoose],
                         None => vec![NewTargets::Keep],
                     };
+                    if !requests.is_empty() {
+                        self.play.hooks.active_storm = gone;
+                        let more = self.more_copies(copier, id);
+                        self.play.hooks.active_storm = previous;
+                        self.reserve_objects(more)?;
+                        requests.extend((0..more).map(|_| NewTargets::MayChoose));
+                    }
                     let exceptions = except
                         .as_ref()
                         .map(spell_exceptions)

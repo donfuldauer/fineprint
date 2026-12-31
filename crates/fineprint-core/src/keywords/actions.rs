@@ -2136,6 +2136,37 @@ pub(crate) fn is_forage(i: &Instruction) -> bool {
     matches!(forage().as_slice(), [whole] if whole == i)
 }
 
+/// Whether `i` is the whole of the keyword action adapt (CR 701.46a), which has no instruction of
+/// its own.
+pub(crate) fn is_adapt(i: &Instruction) -> bool {
+    let Instruction::If {
+        cond:
+            PredicateAST::Compare {
+                lhs,
+                cmp: Cmp::Eq,
+                rhs,
+            },
+        then,
+        otherwise: None,
+    } = i
+    else {
+        return false;
+    };
+    let own = matches!(
+        lhs.as_ref(),
+        ValueExpressionAST::Attr {
+            reference: ReferenceAST::SelfRef,
+            attr: ObjectAttr::Counters(kind),
+        } if kind == PLUS_ONE
+    );
+    let puts = matches!(
+        then.as_slice(),
+        [Instruction::PutCounters { objects, kind, divided: None, .. }]
+            if *objects == self_ref() && kind == PLUS_ONE
+    );
+    own && puts && **rhs == literal(0)
+}
+
 /// CR 701.61a: "Exile three cards from your graveyard or sacrifice a Food."
 fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
     Ok(forage())

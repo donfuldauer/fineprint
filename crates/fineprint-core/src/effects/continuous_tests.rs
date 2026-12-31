@@ -1560,6 +1560,7 @@ fn delayed_trigger_needs_a_source() {
 fn reflexive(if_action_taken: Vec<Instruction>) -> Instruction {
     Instruction::ReflexiveTrigger {
         payment: None,
+        modes: None,
         targets: None,
         if_action_taken,
         effect: vec![gain(5)],

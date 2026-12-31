@@ -260,6 +260,7 @@ impl ParsedAbility {
                     | "native.mana.note_spent"
                     | "native.permanent.become_copy"
                     | "native.permanent.flip"
+                    | "native.counters.ignore_to_adapt"
                     | "native.counters.move"
                     | "native.zone.reorder_graveyard"
                     | "native.link.give"

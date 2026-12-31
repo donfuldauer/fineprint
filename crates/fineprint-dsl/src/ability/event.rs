@@ -209,6 +209,10 @@ wire_enum! {
         EmpoweredAlly => "EMPOWERED_ALLY",
         /// CR 701.48a. A player learned.
         Learned => "LEARNED",
+        /// A player had chance decide: discarded at random, chose targets or modes at random, or
+        /// flipped coins or rolled dice. Once for each such action, however many cards, targets,
+        /// modes, coins or dice (CR 603.2c).
+        ChanceDecided => "CHANCE_DECIDED",
     }
 }
 

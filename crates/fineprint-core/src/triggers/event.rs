@@ -216,6 +216,7 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::Airbend
         | K::Investigated
         | K::EmpoweredAlly
+        | K::ChanceDecided
         | K::Learned
         | K::PlayerLost => (PlayerSubject::Named, false),
         // The player who may cast it, and the card in exile.

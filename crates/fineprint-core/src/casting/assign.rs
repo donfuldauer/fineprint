@@ -183,7 +183,7 @@ impl Leaf {
     fn new(node: &CostAST, scope: Option<usize>) -> Leaf {
         let made = match node {
             // CR 701.3d.
-            CostAST::Detach { object } => Some(ObjectSelectorAST::Ref(object.clone())),
+            CostAST::Detach { object } => Some(object.clone()),
             // CR 701.68b: one creature that the payer controls.
             CostAST::Blight { .. } => Some(ObjectSelectorAST::Filter(SelectorFilter {
                 zones: Some(vec![Zone::Battlefield]),
@@ -273,6 +273,7 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
         CostAST::TapSource
         | CostAST::UntapSource
         | CostAST::ExertSource
+        | CostAST::RevealChoice { .. }
         | CostAST::PayLife { .. }
         | CostAST::PayEnergy { .. }
         | CostAST::PlayersGainLife { .. } => Some(0),
@@ -981,6 +982,13 @@ fn try_evaluate<'a, S: CostHost>(
             }
         },
         CostAST::ExertSource => Item::Exert,
+        CostAST::RevealChoice { store } => {
+            if state.has_kept_choice(by.source, store) {
+                Item::LifeGain
+            } else {
+                Item::Unpayable
+            }
+        }
         CostAST::Mill { amount } => match count(amount)? {
             0 => Item::Nothing,
             _ => Item::Mill,

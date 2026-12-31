@@ -29,6 +29,24 @@ fn donors_of(
     matches!(donors, Selector::Ref(_)).then_some(donors)
 }
 
+/// The turn in which the permanent adapts once as though it had no +1/+1 counters.
+const BLIND_ADAPT: &str = "adapt.blind";
+
+impl World {
+    /// CR 701.46a. The permanent `source` adapts now. Whether it does as though it had no +1/+1
+    /// counters, which an effect allows for one time.
+    pub(super) fn takes_blind_adapt(&mut self, source: Option<ObjectId>) -> bool {
+        let turn = ChoiceValue::Number(i64::try_from(self.turn_number()).unwrap_or(i64::MAX));
+        let Some(id) = source else { return false };
+        let marked = (self.memories.get(id)).is_some_and(|m| m.choice(BLIND_ADAPT) == Some(&turn));
+        if marked {
+            let memory = self.memories.get_mut_or_default(id);
+            memory.set_choice(BLIND_ADAPT, ChoiceValue::Number(0));
+        }
+        marked
+    }
+}
+
 /// The key by which [`World::kept_choice`] knows the kind of choice of `native.choice.each`.
 fn each_key(spec: &fineprint_dsl::choice::ChoiceSpec) -> &'static str {
     if spec.kind == fineprint_dsl::choice::ChoiceKind::Number {
@@ -42,17 +60,21 @@ fn each_key(spec: &fineprint_dsl::choice::ChoiceSpec) -> &'static str {
 fn each_choice(
     params: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Option<(
-    fineprint_dsl::expr::PlayerSelectorAST,
+    Vec<fineprint_dsl::expr::PlayerSelectorAST>,
     fineprint_dsl::choice::ChoiceSpec,
     String,
 )> {
     use fineprint_dsl::choice::{ChoiceKind, ChoiceSpec};
-    let players = serde_json::from_value(params.get("players")?.clone()).ok()?;
+    let mut players = vec![serde_json::from_value(params.get("players")?.clone()).ok()?];
+    // "You and target opponent each": the choices of both are revealed together.
+    if let Some(more) = params.get("andPlayers") {
+        players.push(serde_json::from_value(more.clone()).ok()?);
+    }
     let mut spec: ChoiceSpec = serde_json::from_value(params.get("choice")?.clone()).ok()?;
     spec.hidden = Some(true);
     let store = params.get("store")?.as_str()?;
     let word = !store.is_empty() && store.chars().all(|c| c.is_ascii_alphanumeric());
-    let sound = params.len() == 3
+    let sound = params.len() == 2 + players.len()
         && word
         && matches!(spec.kind, ChoiceKind::Number | ChoiceKind::Mode)
         && super::entry_choices::fault(&spec, each_key(&spec)).is_none();
@@ -270,9 +292,11 @@ impl World {
         use crate::memory::ChoiceValue as Stored;
         use fineprint_dsl::choice::ChoiceCandidates;
         let (players, spec, store) = each_choice(params).ok_or_else(invalid)?;
-        let mut seats = interp::resolve_players(self, ctx, &players)
-            .map_err(|_| invalid())?
-            .items;
+        let mut seats = Vec::new();
+        for players in &players {
+            let found = interp::resolve_players(self, ctx, players).map_err(|_| invalid())?;
+            seats.extend(found.items);
+        }
         let mut seen = std::collections::BTreeSet::new();
         seats.retain(|p| seen.insert(*p) && !self.has_lost(*p));
         let mut chosen = Vec::new();
@@ -916,6 +940,17 @@ impl World {
                 };
                 for id in objects(self, "objects")? {
                     self.reselect_attack(choices, controller, id, None, only_players)?;
+                }
+            }
+            // CR 701.46a. The mark is gone with the turn, or with the next time that it adapts.
+            "native.counters.ignore_to_adapt" if call.params.len() == 1 => {
+                let turn =
+                    ChoiceValue::Number(i64::try_from(self.turn_number()).unwrap_or(i64::MAX));
+                for id in objects(self, "objects")? {
+                    if self.permanents.get(id).is_some() {
+                        let memory = self.memories.get_mut_or_default(id);
+                        memory.set_choice(BLIND_ADAPT, turn.clone());
+                    }
                 }
             }
             // CR 508.7a. The effect names the player whom they attack from now on.

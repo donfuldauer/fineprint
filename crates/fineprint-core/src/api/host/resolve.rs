@@ -955,7 +955,11 @@ impl World {
         let first = match first {
             ChoiceTarget::Object(first) => first,
             ChoiceTarget::Player(p) => {
-                return test == PreviousTest::SameController && self.live_controller(id) == Some(p);
+                return self.live_controller(id).is_some_and(|own| match test {
+                    PreviousTest::SameController => own == p,
+                    PreviousTest::OpponentControls => InterpEnv::opponents(self, p, own),
+                    _ => false,
+                });
             }
         };
         let view = |id| self.object(id).or_else(|| self.lki(id));
@@ -998,6 +1002,9 @@ impl World {
             PreviousTest::SameController => {
                 a.controller.is_some() && a.controller == self.live_controller(id)
             }
+            PreviousTest::OpponentControls => (a.controller)
+                .zip(self.live_controller(id))
+                .is_some_and(|(p, own)| InterpEnv::opponents(self, p, own)),
         }
     }
 
@@ -1523,15 +1530,12 @@ impl World {
             return false;
         };
         !self.play.chosen_modes.is_empty()
-            && self
-                .script(req)
-                .modes
-                .is_some_and(|set| set.once_per.is_some())
-            && self.play.chosen_modes.contains_key(&(
-                req.object,
-                self.limit_key(req.object, ability_id),
-                mode,
-            ))
+            && (self.script(req).modes)
+                .filter(|set| set.once_per.is_some())
+                .is_some_and(|set| {
+                    let key = self.mode_key(req.object, ability_id, Some(&set));
+                    (self.play.chosen_modes).contains_key(&(req.object, key, mode))
+                })
     }
 
     /// CR 700.2. Keeps the modes that the ability `id` on the stack was activated with, if they
@@ -1540,10 +1544,13 @@ impl World {
         let CastKind::Ability { ability_id } = &req.kind else {
             return;
         };
-        let Some(period) = self.script(req).modes.and_then(|set| set.once_per) else {
+        let Some(set) = self.script(req).modes else {
             return;
         };
-        let key = self.limit_key(req.object, ability_id);
+        let Some(period) = set.once_per else {
+            return;
+        };
+        let key = self.mode_key(req.object, ability_id, Some(&set));
         let modes = self.play.proposals.get(&id).map(|p| p.modes.clone());
         for mode in modes.unwrap_or_default() {
             self.play.chosen_modes.insert(

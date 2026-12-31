@@ -371,6 +371,9 @@ pub enum PreviousTest {
     BlockedByIt,
     /// `{"sameController":true}`, only with `different`: alone it is `SAME_CONTROLLER`.
     SameController,
+    /// `{"opponentControls":true}`: an opponent of the earlier target player, or of the controller
+    /// of the earlier target, controls the chosen object.
+    OpponentControls,
 }
 
 crate::expr::json::wire_enum! {
@@ -431,14 +434,16 @@ impl FromJson for PreviousTarget {
         let attached = opt_bool(&mut o, "attachedTo")?;
         let blocked = opt_bool(&mut o, "blockedByIt")?;
         let controller = opt_bool(&mut o, "sameController")?;
+        let opponent = opt_bool(&mut o, "opponentControls")?;
         let different = opt_bool(&mut o, "different")?;
         o.finish()?;
-        if [attached, blocked, controller, different].contains(&Some(false)) {
+        if [attached, blocked, controller, opponent, different].contains(&Some(false)) {
             return Err("a member of `previous` is true or absent".into());
         }
         tests.extend(attached.map(|_| PreviousTest::AttachedTo));
         tests.extend(blocked.map(|_| PreviousTest::BlockedByIt));
         tests.extend(controller.map(|_| PreviousTest::SameController));
+        tests.extend(opponent.map(|_| PreviousTest::OpponentControls));
         let [test] = tests[..] else {
             return Err("`previous` needs exactly one test".into());
         };
@@ -446,7 +451,11 @@ impl FromJson for PreviousTarget {
         if test == PreviousTest::SameController && !different {
             return Err("`sameController` alone is SAME_CONTROLLER".into());
         }
-        if matches!(test, PreviousTest::AttachedTo | PreviousTest::BlockedByIt) && different {
+        if matches!(
+            test,
+            PreviousTest::AttachedTo | PreviousTest::BlockedByIt | PreviousTest::OpponentControls
+        ) && different
+        {
             return Err("what is attached or blocked always differs".into());
         }
         Ok(Self::Related { test, different })
@@ -473,6 +482,7 @@ impl Serialize for PreviousTarget {
             PreviousTest::AttachedTo => m.serialize_entry("attachedTo", &true)?,
             PreviousTest::BlockedByIt => m.serialize_entry("blockedByIt", &true)?,
             PreviousTest::SameController => m.serialize_entry("sameController", &true)?,
+            PreviousTest::OpponentControls => m.serialize_entry("opponentControls", &true)?,
         }
         if *different {
             m.serialize_entry("different", &true)?;
@@ -1120,6 +1130,9 @@ pub struct ModeSetAST {
     pub max: u32,
     /// Once per mode, per source, per period. Only on triggered abilities.
     pub once_per: Option<ModePeriod>,
+    /// All mode sets of a source with this name share what `oncePer` remembers (JSON `onceGroup`):
+    /// "choose one that hasn't been chosen" of one ability with several trigger events.
+    pub once_group: Option<String>,
     /// Alternate bounds if the condition holds: as a spell is announced, or as a triggered ability
     /// is put onto the stack (CR 603.3c). Not on activated abilities.
     pub conditional: Option<ModeBounds>,
@@ -1151,6 +1164,12 @@ impl ModeSetAST {
             check_free_str(&mode.id, "mode id")?;
             if !seen.insert(mode.id.as_str()) {
                 return Err(format!("mode id {:?} is listed twice", mode.id));
+            }
+        }
+        if let Some(group) = &self.once_group {
+            check_free_str(group, "onceGroup")?;
+            if self.once_per.is_none() {
+                return Err("onceGroup needs oncePer".into());
             }
         }
         if self.min > self.max {
@@ -1256,6 +1275,9 @@ impl FromJson for ModeSetAST {
             max: u32_of(o.req("max")?, "max")?,
             repeats_allowed: opt_bool(&mut o, "repeatsAllowed")?,
             once_per: o.opt("oncePer")?.map(ModePeriod::from_json).transpose()?,
+            once_group: (o.opt("onceGroup")?)
+                .map(|v| crate::expr::json::str_of(v, "onceGroup").map(str::to_owned))
+                .transpose()?,
             conditional: o
                 .opt("conditional")?
                 .map(ModeBounds::from_json)
@@ -1281,6 +1303,7 @@ impl Members for ModeSetAST {
         m.serialize_entry("min", &self.min)?;
         m.serialize_entry("max", &self.max)?;
         put_opt(m, "oncePer", self.once_per.as_ref())?;
+        put_opt(m, "onceGroup", self.once_group.as_ref())?;
         put_opt(m, "conditional", self.conditional.as_ref())?;
         put_opt(m, "repeatsAllowed", self.repeats_allowed.as_ref())?;
         put_opt(m, "xBound", self.x_bound.as_ref())?;

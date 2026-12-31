@@ -549,6 +549,7 @@ fn expand_cascade(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         objects: hit,
         duration: DurationAST::Permanent,
         face_down: None,
+        host: None,
     };
     // CR 702.85a, 608.2g: "You may cast that card without paying its mana cost if the resulting
     // spell's mana value is less than this spell's mana value."

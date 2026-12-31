@@ -86,6 +86,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                     .or_else(|| super::cost_laws::cost_law_fault(rule))
                     .or_else(|| super::specials::ignore_rule_fault(rule, true))
                     .or_else(|| super::rules::further_spells_fault(rule, true))
+                    .or_else(|| super::offers::next_roll_fault(rule, true))
                     .or_else(|| {
                         let raises = rule.params.get("action");
                         raises
@@ -724,6 +725,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::rules::life_floor_fault(rule))
                         .or_else(|| super::leader::tax_fault(rule))
                         .or_else(|| super::rules::further_spells_fault(rule, false))
+                        .or_else(|| super::offers::next_roll_fault(rule, false))
                         .or_else(|| super::play::alternative_timing_fault(rule))
                         .or_else(|| ban_fault(rule))
                         .or_else(|| crate::combat::attack::requirement_fault(rule))

@@ -910,6 +910,10 @@ fn validate_affected(value: &Value) -> Result<(), String> {
                         .iter()
                         .filter(|query| v["HISTORY"][**query]["player"]["ref"] == "AFFECTED")
                         .count()
+                    + usize::from({
+                        let dealt = &v["HISTORY"]["DAMAGE_THIS_TURN"]["recipient"];
+                        dealt["pred"] == "SAME_AS" && dealt["ref"] == "AFFECTED"
+                    })
                     + m.values()
                         .filter(|v| v["pred"] != "COMPARE" && v["pred"] != "HAS_MOST")
                         .map(player)
@@ -994,7 +998,7 @@ fn validate_affected(value: &Value) -> Result<(), String> {
              MANA_VALUE or COUNTERS attribute in the value of a POWER or TOUGHNESS test, or the \
              object in the genericAmount of an ATTACK_COST, or the \
              player of a CONTROLLED_BY or OWNED_BY test, of a PLAYER_ATTR or of a HISTORY of \
-             life, draws or spells in a COMPARE, or the CONTROLLER_OF it in a COUNT that a \
+             life, draws, spells or damage dealt to that player in a COMPARE, or the CONTROLLER_OF it in a COUNT that a \
              MANA_VALUE test compares with, or in \
              the value of a MANA_VALUE test of a PROHIBITION of CAST"
                 .into(),
