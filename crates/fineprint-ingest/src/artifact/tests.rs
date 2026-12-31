@@ -489,8 +489,8 @@ fn a_failing_reading_costs_only_its_card() {
     run(&args).unwrap();
     let summary: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
-    // The card itself is still tested, without the reading.
-    assert_eq!(summary["smokeTestsPassed"], 2);
+    // The card without its reading is left as text, so only the other one is tested.
+    assert_eq!(summary["smokeTestsPassed"], 1);
     let problems = summary["readingProblems"].as_array().unwrap();
     assert_eq!(problems.len(), 1);
     assert!(problems[0].as_str().unwrap().starts_with(OTHER));
