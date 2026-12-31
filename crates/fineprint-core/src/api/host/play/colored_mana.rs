@@ -67,6 +67,14 @@ fn palette(a: &ActivatedAbilityAST) -> Option<(SourceColors, &[InstructionMode])
             ] if matches!(words.as_slice(),[WordRef::Name(name)] if name==word) => {
                 (body.as_slice(), true)
             }
+            // The same amount of any one color, for each opponent attacked this turn (CR 508.6).
+            [
+                Instruction::Repeat {
+                    with_x: None,
+                    times: ValueExpressionAST::Memory(key),
+                    body,
+                },
+            ] if key == "controller.attackedOpponents" => (body.as_slice(), true),
             effect => (effect, false),
         };
         let [Instruction::NativeEffect(call)] = body else {

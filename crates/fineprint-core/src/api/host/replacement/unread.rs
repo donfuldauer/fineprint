@@ -395,7 +395,8 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             let runs = matches!(
                 (field(a, "multiply"), field(a, "add")),
                 (Some(Field::Int(0..)), None) | (None, Some(Field::Int(_)))
-            ) || matches!(only_change(a), Some(("divide", Field::Int(2..))));
+            ) || matches!(only_change(a), Some(("divide", Field::Int(2..))))
+                || super::fixes_counters(a, of_players(a));
             (!runs).then_some("this change")
         }
         // World::advance_entry (CR 614.12).

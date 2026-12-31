@@ -301,7 +301,7 @@ pub enum ReferenceAST {
 }
 
 /// The designations that `DESIGNATED_PLAYER` can ask for (REQ-DSL-003): one player has each.
-pub const PLAYER_DESIGNATIONS: [&str; 2] = ["monarch", "initiative"];
+pub const PLAYER_DESIGNATIONS: [&str; 3] = ["monarch", "initiative", "defending"];
 
 fn check_player_designation(kind: &str) -> JResult<()> {
     if PLAYER_DESIGNATIONS.contains(&kind) {

@@ -16,6 +16,75 @@ fn invalid() -> Interrupt {
     broken("invalid keyword action parameter")
 }
 
+/// The objects that a resolving GAIN_ACTIVATIONS names one by one, if it does.
+fn donors_of(
+    c: &fineprint_dsl::ability::CharacteristicEffect,
+) -> Option<fineprint_dsl::expr::ObjectSelectorAST> {
+    use fineprint_dsl::expr::ObjectSelectorAST as Selector;
+    if c.modification.op != "GAIN_ACTIVATIONS" || c.modification.params.len() != 1 {
+        return None;
+    }
+    let cards = c.modification.params.get("cards")?;
+    let donors: Selector = serde_json::from_value(cards.clone()).ok()?;
+    matches!(donors, Selector::Ref(_)).then_some(donors)
+}
+
+/// The key by which [`World::kept_choice`] knows the kind of choice of `native.choice.each`.
+fn each_key(spec: &fineprint_dsl::choice::ChoiceSpec) -> &'static str {
+    if spec.kind == fineprint_dsl::choice::ChoiceKind::Number {
+        "chosenNumber"
+    } else {
+        "chosenWord"
+    }
+}
+
+/// The players, the choice and the name of its numbers of `native.choice.each`, if they are sound.
+fn each_choice(
+    params: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Option<(
+    fineprint_dsl::expr::PlayerSelectorAST,
+    fineprint_dsl::choice::ChoiceSpec,
+    String,
+)> {
+    use fineprint_dsl::choice::{ChoiceKind, ChoiceSpec};
+    let players = serde_json::from_value(params.get("players")?.clone()).ok()?;
+    let mut spec: ChoiceSpec = serde_json::from_value(params.get("choice")?.clone()).ok()?;
+    spec.hidden = Some(true);
+    let store = params.get("store")?.as_str()?;
+    let word = !store.is_empty() && store.chars().all(|c| c.is_ascii_alphanumeric());
+    let sound = params.len() == 3
+        && word
+        && matches!(spec.kind, ChoiceKind::Number | ChoiceKind::Mode)
+        && super::entry_choices::fault(&spec, each_key(&spec)).is_none();
+    sound.then(|| (players, spec, store.to_owned()))
+}
+
+/// The name of the high bid of `native.choice.bid`, if it is sound.
+fn bid_store(params: &std::collections::BTreeMap<String, serde_json::Value>) -> Option<String> {
+    let store = params.get("store")?.as_str()?;
+    let word = !store.is_empty() && store.chars().all(|c| c.is_ascii_alphanumeric());
+    (params.len() == 1 && word).then(|| store.to_owned())
+}
+
+/// REQ-ING-008. Why play can't let each player choose, or bid, as the call says.
+pub(super) fn each_choice_fault(
+    call: &serde_json::Map<String, serde_json::Value>,
+) -> Option<String> {
+    let id = call.get("id")?.as_str()?;
+    if !matches!(id, "native.choice.each" | "native.choice.bid") {
+        return None;
+    }
+    let params = call.get("params").and_then(|p| p.as_object());
+    let params = params.map(|p| p.clone().into_iter().collect());
+    if id == "native.choice.bid" {
+        let sound = params.and_then(|p| bid_store(&p)).is_some();
+        return (!sound).then(|| "native.choice.bid: needs a `store` word and nothing else".into());
+    }
+    params.and_then(|p| each_choice(&p)).is_none().then(|| {
+        "native.choice.each: needs `players`, a NUMBER or MODE `choice` and a `store` word".into()
+    })
+}
+
 impl World {
     pub(in crate::api) fn lessons_allowed(format: &crate::format::FormatConfig) -> bool {
         !format
@@ -111,6 +180,129 @@ impl World {
             .reveal_to_all(&self.zones, object)
             .map_err(|_| invalid())?;
         self.publish(Domain::CardRevealed { object });
+        Ok(())
+    }
+
+    /// CR 608.2d. A bidding that the controller of the effect starts at 0. In turn order, each player
+    /// may top the high bid, until it stands. The Memory of the source keeps the high bidder as
+    /// `chosenPlayer` and the bid as the number `<store>`.
+    fn life_bid(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        params: &std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), Interrupt> {
+        use crate::memory::ChoiceValue as Stored;
+        let store = bid_store(params).ok_or_else(invalid)?;
+        let mut seats = self.game.turn_order().to_vec();
+        seats.retain(|p| !self.has_lost(*p));
+        let mut at = seats
+            .iter()
+            .position(|p| *p == ctx.controller)
+            .ok_or_else(invalid)?;
+        let (mut leader, mut high, mut passed) = (ctx.controller, 0i64, 1usize);
+        while passed < seats.len() && high < i64::MAX && !self.work_spent() {
+            at = (at + 1) % seats.len();
+            let player = seats[at];
+            let mut own = ctx.clone();
+            own.controller = player;
+            if !effects::ask_yes_no(choices, &own, player, "CR 608.2d")? {
+                passed += 1;
+                continue;
+            }
+            let raw = serde_json::json!({"chooser":{"ref":"CONTROLLER"},"kind":"NUMBER",
+                "min":{"LITERAL":high + 1}});
+            let spec = serde_json::from_value(raw).map_err(|_| invalid())?;
+            let kept = self.kept_choice(choices, &own, (&spec, "chosenNumber"), None, None)?;
+            if let Some((_, Stored::Number(n), _)) = kept.first() {
+                (leader, high, passed) = (player, *n, 1);
+                self.publish(Domain::VoteCast {
+                    player,
+                    target: None,
+                    label: Some(n.to_string()),
+                    known_to: None,
+                });
+            }
+        }
+        if let Some(source) = ctx.source {
+            let memory = self.memories.get_mut_or_default(source);
+            memory.set_choice("chosenPlayer", Stored::Player(leader));
+            memory.set_choice(&store, Stored::Number(high));
+        }
+        Ok(())
+    }
+
+    /// CR 101.4, 608.2d. Each of several players chooses a number or a word in secret. When they all
+    /// have, the choices become public and are kept as numbers in the Memory of the source:
+    /// `<store>.player.<id>` for each player, a word as its place in the list, `<store>.max` and
+    /// `<store>.min` for numbers, `<store>.count.<word>` for words.
+    fn choices_of_each(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        params: &std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), Interrupt> {
+        use crate::memory::ChoiceValue as Stored;
+        use fineprint_dsl::choice::ChoiceCandidates;
+        let (players, spec, store) = each_choice(params).ok_or_else(invalid)?;
+        let mut seats = interp::resolve_players(self, ctx, &players)
+            .map_err(|_| invalid())?
+            .items;
+        let mut seen = std::collections::BTreeSet::new();
+        seats.retain(|p| seen.insert(*p) && !self.has_lost(*p));
+        let mut chosen = Vec::new();
+        for player in seats {
+            let mut own = ctx.clone();
+            own.controller = player;
+            let kept = self.kept_choice(choices, &own, (&spec, each_key(&spec)), None, None)?;
+            chosen.extend(kept.into_iter().map(|(_, value, _)| (player, value)));
+        }
+        let words: &[String] = match &spec.candidates {
+            Some(ChoiceCandidates::Enum(words)) => words,
+            _ => &[],
+        };
+        let mut numbers = std::collections::BTreeMap::new();
+        for word in words {
+            numbers.insert(format!("{store}.count.{word}"), 0);
+        }
+        for (player, value) in chosen {
+            let (n, label) = match value {
+                Stored::Number(n) => {
+                    let top = numbers.entry(format!("{store}.max")).or_insert(n);
+                    *top = n.max(*top);
+                    let least = numbers.entry(format!("{store}.min")).or_insert(n);
+                    *least = n.min(*least);
+                    (n, n.to_string())
+                }
+                Stored::Anchor(word) => {
+                    if let Some(count) = numbers.get_mut(&format!("{store}.count.{word}")) {
+                        *count += 1;
+                    }
+                    let at = words.iter().position(|w| *w == word).unwrap_or(0);
+                    (i64::try_from(at + 1).unwrap_or(0), word)
+                }
+                _ => return Err(invalid()),
+            };
+            numbers.insert(format!("{store}.player.{}", player.get()), n);
+            self.publish(Domain::VoteCast {
+                player,
+                target: None,
+                label: Some(label),
+                known_to: None,
+            });
+        }
+        if words.is_empty() {
+            for end in ["max", "min"] {
+                numbers.entry(format!("{store}.{end}")).or_insert(0);
+            }
+        }
+        if let Some(source) = ctx.source {
+            for (key, n) in numbers {
+                self.memories
+                    .get_mut_or_default(source)
+                    .set_choice(&key, Stored::Number(n));
+            }
+        }
         Ok(())
     }
 
@@ -218,6 +410,8 @@ impl World {
             "native.choice.store" if call.params.len() == 2 => {
                 self.store_word(choices, &ctx, call.params)?;
             }
+            "native.choice.bid" => self.life_bid(choices, &ctx, call.params)?,
+            "native.choice.each" => self.choices_of_each(choices, &ctx, call.params)?,
             // CR 607.2d, 701.20a. What was chosen in secret for the source becomes public.
             "native.choice.reveal" if call.params.len() == 1 => {
                 let key = call.params.get("store").and_then(|v| v.as_str());
@@ -960,6 +1154,33 @@ impl World {
                     crate::layers::statics::split_grants(c).map_err(DefinitionError::new)?
             {
                 out.extend(grants.into_iter().map(StaticEffect::Char));
+                continue;
+            }
+            // CR 608.2h, 613.1f. "Gains all activated abilities of target creature": the abilities
+            // that it has now, for the duration.
+            if let StaticEffect::Char(c) = part
+                && let Some(donors) = donors_of(c)
+            {
+                let ids = interp::select_objects(self, ctx, &donors)
+                    .map_err(|_| invalid())?
+                    .items;
+                let mut given = Vec::new();
+                for id in ids {
+                    if let Some(card) = self.combat_object(id) {
+                        let abilities = &card.characteristics.abilities;
+                        crate::layers::statics::collect_activations(id, abilities, &mut given);
+                    }
+                }
+                for one in given {
+                    let crate::layers::LayerModification::AddAbility(ability) = one else {
+                        continue;
+                    };
+                    let ability = serde_json::to_value(ability).map_err(|_| invalid())?;
+                    let mut own = c.clone();
+                    own.modification = fineprint_dsl::ability::Modification::new("ADD_ABILITY");
+                    own.modification.params.insert("ability".into(), ability);
+                    out.push(StaticEffect::Char(own));
+                }
                 continue;
             }
             let StaticEffect::Rule(r) = part else {

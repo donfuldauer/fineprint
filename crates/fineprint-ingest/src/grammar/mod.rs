@@ -273,7 +273,7 @@ impl ParsedAbility {
         }) || (self
             .required_native
             .iter()
-            .all(|id| matches!(id.as_str(), "native.choice.store" | "native.choice.reveal"))
+            .all(|id| matches!(id.as_str(), "native.choice.store" | "native.choice.reveal" | "native.choice.each" | "native.choice.bid"))
             // CR 607.2d. Only an ability of a permanent has a place to keep its choice.
             && self.ast.iter().all(|node| {
                 matches!(node, AbilityAST::Triggered(_) | AbilityAST::Activated(_))

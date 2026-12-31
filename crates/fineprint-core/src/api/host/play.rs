@@ -1937,6 +1937,7 @@ impl World {
                         | "controller.totalPower"
                         | "controller.greatestPower"
                         | "controller.partySize"
+                        | "controller.attackedOpponents"
                 ),
                 ValueExpressionAST::History(history) => {
                     use fineprint_dsl::expr::HistoryQuery;

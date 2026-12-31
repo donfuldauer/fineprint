@@ -333,6 +333,8 @@ impl InterpEnv for World {
             "controller.spellsCastThisGame"
             | "controller.turnedFaceUpThisTurn"
             | "controller.wasMonarchAtTurnStart"
+            | super::past_events::LAST_CAST
+            | super::past_events::LAST_ENTERED
             | "controller.venturesThisTurn"
             | "controller.cyclesThisTurn"
             | "controller.exploresThisTurn"
@@ -452,6 +454,7 @@ impl InterpEnv for World {
             }))),
             "controller.monarch" => Some(i64::from(self.monarch() == Some(player))),
             "controller.initiative" => Some(i64::from(self.initiative() == Some(player))),
+            "controller.defending" => Some(i64::from(self.is_defending(player))),
             "controller.controlsOwnLeader" | "controller.controlsLeader" => {
                 let own = key == "controller.controlsOwnLeader";
                 Some(i64::from(

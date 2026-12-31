@@ -255,16 +255,18 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
             .into_iter()
             .filter_map(|id| self.object(id))
             .filter(|v| v.controller == Some(p))
-            .filter_map(|v| v.characteristics.mana_cost)
-            .map(|mana| {
-                mana.symbols()
-                    .iter()
-                    .filter(|s| {
-                        colors
-                            .iter()
-                            .any(|c| crate::interp::symbol_has_color(&s.to_string(), c))
-                    })
-                    .count() as i64
+            .map(|v| {
+                let symbols = v.characteristics.mana_cost.as_ref().map_or(0, |mana| {
+                    mana.symbols()
+                        .iter()
+                        .filter(|s| {
+                            colors
+                                .iter()
+                                .any(|c| crate::interp::symbol_has_color(&s.to_string(), c))
+                        })
+                        .count() as i64
+                });
+                symbols.saturating_add(crate::interp::devotion_plus(&v))
             })
             .sum()
     }

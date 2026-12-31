@@ -809,7 +809,9 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // The additional votes of a player (CR 701.38d).
         ("api/host/flow.rs", "extra_votes" | "vote_chooser") => kind == "ZoneRule",
         ("api/host/rules.rs", "draw_along" | "along") => kind == "DrawRule",
-        ("api/host/rules.rs", "show_draw") => kind == "ZoneRule",
+        ("api/host/rules.rs", "show_draw" | "shows_first_draw" | "devotion_fault") => {
+            kind == "ZoneRule"
+        }
         ("api/host/rules.rs", "action_only_fault") => matches!(kind, "DrawRule" | "ZoneRule"),
         ("api/host/rules.rs", "controls_searches") => kind == "ZoneRule",
         // The number of copies that a card allows in a deck; it reads no RuleSet.

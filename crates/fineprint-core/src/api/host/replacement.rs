@@ -44,6 +44,36 @@ struct MoveChanges<'a> {
 pub(super) enum AfterMove {
     Shuffle(PlayerId),
     Do(Box<MoveFollowup>),
+    /// What a replacement of counters does once they are there.
+    Count(Box<CountFollowup>),
+}
+
+/// The second part of "they get one counter instead, and …" for the player that got them.
+#[derive(Clone)]
+pub(super) struct CountFollowup {
+    rule: Rule,
+    player: PlayerId,
+}
+
+/// The instructions of a replacement that fixes a number of counters and does something more.
+fn counted_and_more(a: &ReplacementAbilityAST) -> Option<&[fineprint_dsl::effect::Instruction]> {
+    match a.replace_with.as_slice() {
+        [
+            ReplacementOp::ModifyEvent { set },
+            ReplacementOp::Instead { instructions },
+        ] if set.len() == 1 && matches!(set.get("amount"), Some(Field::Int(0..))) => {
+            Some(instructions)
+        }
+        _ => None,
+    }
+}
+
+/// Whether [`World::replace_counters`] fixes the number of counters for `a`, with something more
+/// to do only for the counters of a player.
+pub(super) fn fixes_counters(a: &ReplacementAbilityAST, players: bool) -> bool {
+    counted_and_more(a).is_some_and(|more| players && !more.is_empty())
+        || matches!(a.replace_with.as_slice(), [ReplacementOp::ModifyEvent { set }]
+            if set.len() == 1 && matches!(set.get("amount"), Some(Field::Int(0..))))
 }
 
 /// The second part of "[move it there] instead, and [do something]" (CR 614.1a).
@@ -1190,6 +1220,25 @@ impl World {
         let outcome = self.perform_body(choices, ctx, instructions);
         self.play.hooks.replacing.pop();
         outcome
+    }
+
+    /// CR 614.1a, 614.6. Carries out the second part of a replacement of counters. The player that
+    /// got them is THAT_PLAYER.
+    pub(super) fn after_count(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        done: &CountFollowup,
+    ) -> Result<(), Interrupt> {
+        let CountFollowup { rule, player } = done;
+        let Some(instructions) = counted_and_more(&rule.ability) else {
+            return Ok(());
+        };
+        if self.game_over.is_some() || self.has_lost(rule.controller) {
+            return Ok(());
+        }
+        let mut ctx = self.linked_context(rule.controller, rule.source);
+        ctx.that_player = Some(*player);
+        self.perform_replacement(choices, ctx, &rule.ability.base.ability_id, instructions)
     }
 
     /// CR 614.1a, 614.6. Carries out the second part of a replaced move, if the object did go where
@@ -2712,6 +2761,7 @@ impl World {
         target: CounterTarget,
         kind: &str,
         amount: &mut i64,
+        later: &mut Vec<AfterMove>,
     ) -> Result<(), Interrupt> {
         let rules = self.rules_for(EventKind::CountersPut);
         let mut pool: Vec<_> = rules
@@ -2719,7 +2769,8 @@ impl World {
             .filter(|r| {
                 (matches!(r.field("multiply"),Some(Field::Int(n)) if *n>=0)
                     || matches!(r.field("divide"), Some(Field::Int(2..)))
-                    || matches!(r.field("add"), Some(Field::Int(_))))
+                    || matches!(r.field("add"), Some(Field::Int(_)))
+                    || matches!(r.field("amount"), Some(Field::Int(0..))))
                     && self.rule_condition_holds(r)
                     // CR 614.16. Entry counters come from a replacement effect. Costs, combat
                     // damage and turn-based actions aren't effects.
@@ -2773,6 +2824,18 @@ impl World {
                 // CR 107.1a. Rounded down.
                 if let Some(Field::Int(by @ 2..)) = rule.field("divide") {
                     *amount /= by;
+                    continue;
+                }
+                // CR 614.1a. "They get one of those counters instead, and …"
+                if let Some(Field::Int(fixed)) = rule.field("amount") {
+                    *amount = *fixed;
+                    if counted_and_more(&rule.ability).is_some() {
+                        let done = CountFollowup {
+                            rule: Rule::clone(rule),
+                            player,
+                        };
+                        later.push(AfterMove::Count(Box::new(done)));
+                    }
                     continue;
                 }
                 let next = match (rule.field("multiply"), rule.field("add")) {
@@ -2935,7 +2998,7 @@ impl World {
                         amount,
                         kind,
                     } => {
-                        self.replace_counters(c, *target, kind, amount)?;
+                        self.replace_counters(c, *target, kind, amount, shuffles)?;
                         if *amount == 0 {
                             continue;
                         }

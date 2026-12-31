@@ -73,6 +73,8 @@ pub(super) struct Combat {
     // Only on the private damage-assignment transaction. No permanent,
     // trigger, checkpoint or subsequent damage step sees these choices.
     as_unblocked: BTreeSet<ObjectId>,
+    /// Those whose damage is divided among the defending player and their creatures.
+    divided: BTreeSet<ObjectId>,
     assign_toughness: BTreeSet<ObjectId>,
     assign_none: BTreeSet<ObjectId>,
     /// Those that assign damage as though their power were positive.
@@ -82,7 +84,7 @@ pub(super) struct Combat {
     pub(super) paying: Option<(String, ObjectId)>,
 }
 
-crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, assign_positive, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
+crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, divided, assign_toughness, assign_none, assign_positive, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
 
 fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
     card.characteristics
@@ -117,6 +119,10 @@ pub(super) fn names_affected(raw: &serde_json::Value) -> bool {
         serde_json::Value::Object(map) => {
             // In `ATTR` it is the object that the rule judges, not its player.
             map.get("ref").is_some_and(|r| r == "AFFECTED")
+                || map
+                    .get("MEMORY")
+                    .and_then(|key| key.as_str())
+                    .is_some_and(|key| key.starts_with("affected."))
                 || map
                     .iter()
                     .any(|(key, v)| key != "ATTR" && names_affected(v))
@@ -1926,6 +1932,25 @@ impl World {
         Ok(ids)
     }
 
+    /// CR 506.2, 508.5. Whether `player` is a defending player: one whom a creature attacks, or
+    /// whose permanent it attacks, and before attackers are declared the only one that could be.
+    pub(super) fn is_defending(&self, player: PlayerId) -> bool {
+        if self.events.phase() != Some(crate::events::Phase::Combat) {
+            return false;
+        }
+        let mut attacked = self
+            .permanents
+            .ids()
+            .into_iter()
+            .filter_map(|id| self.permanents.attack_target(id))
+            .filter_map(|target| self.defense(target))
+            .peekable();
+        if attacked.peek().is_some() {
+            return attacked.any(|p| p == player);
+        }
+        self.defending_seats() == [player]
+    }
+
     fn defending_seats(&self) -> Vec<PlayerId> {
         let order = self.game.turn_order();
         let active = self.attacking_player();
@@ -2260,7 +2285,7 @@ impl World {
             }
         }
         for id in DamageHost::attackers(self) {
-            if !participants.contains(&id) || !self.is_blocked(id) {
+            if !participants.contains(&id) {
                 continue;
             }
             let Some(f) = DamageHost::facts(self, id) else {
@@ -2276,6 +2301,20 @@ impl World {
                         && self.combat_selects(e, "objects", id)
                 })
             };
+            if applies("MAY_DIVIDE_AMONG_DEFENDERS")
+                && f.power > 0
+                && self.combat_defender(id).is_some_and(|p| !self.has_lost(p))
+            {
+                let mut ctx = EvalContext::new(f.controller);
+                ctx.source = Some(id);
+                if crate::effects::ask_yes_no(choices, &ctx, f.controller, "CR 510.1c")? {
+                    self.play.combat.divided.insert(id);
+                    continue;
+                }
+            }
+            if !self.is_blocked(id) {
+                continue;
+            }
             let mandatory = applies("AS_UNBLOCKED");
             if !mandatory && !applies("MAY_AS_UNBLOCKED") {
                 continue;
@@ -2868,7 +2907,13 @@ impl World {
                     .params
                     .contains_key(combat::attack::DECLARED_BY)
             })
-            .map(|e| e.controller)
+            .map(|e| {
+                // CR 509.1. "The attacking player chooses how each creature blocks."
+                match e.modification.params.get(combat::attack::DECLARED_BY) {
+                    Some(who) if who["ref"] == "ACTIVE_PLAYER" => self.attacking_player(),
+                    _ => e.controller,
+                }
+            })
             .filter(|&p| !self.has_lost(p))
             .last()
             .unwrap_or(own)
@@ -3816,6 +3861,21 @@ impl DamageHost for World {
             .get(blocker)
             .map(|p| p.combat().blocking.clone())
             .unwrap_or_default()
+    }
+    fn divided(&self, attacker: ObjectId) -> Option<Vec<DamageTarget>> {
+        if !self.play.combat.divided.contains(&attacker) {
+            return None;
+        }
+        let player = self.combat_defender(attacker)?;
+        let creatures = self.permanents.ids().into_iter().filter(|&id| {
+            self.live_controller(id) == Some(player)
+                && self
+                    .combat_object(id)
+                    .is_some_and(|o| o.characteristics.card_types.contains("Creature"))
+        });
+        let mut all = vec![DamageTarget::Player(player)];
+        all.extend(creatures.map(DamageTarget::Object));
+        Some(all)
     }
     fn banding_chooser(&self, attacker: ObjectId) -> Option<PlayerId> {
         let blockers = self.blockers_of(attacker);

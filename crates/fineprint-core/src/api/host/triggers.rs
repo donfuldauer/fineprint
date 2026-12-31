@@ -96,6 +96,12 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                 ctx.x = Some(*n);
                 continue;
             }
+            // CR 122.1. The kind of the counters of the event, for `"kind":{"chosen":"$k"}`.
+            EventField::Value(fineprint_dsl::ability::FilterValue::Name(word)) => {
+                ctx.chosen
+                    .insert(k.clone(), interp::ChosenValue::Word(word.clone()));
+                continue;
+            }
             EventField::Value(_) => continue,
         };
         ctx.bindings.insert(k.clone(), vec![item]);
@@ -2642,6 +2648,11 @@ impl World {
                         .entry(player)
                         .or_insert_with(|| before.turn_stat(player, HistoryStat::CardsDrawn));
                     *total = total.saturating_add(1);
+                    // CR 701.20a, 603.2. "Whenever you reveal a card this way."
+                    if *total == 1 && self.shows_first_draw(player) {
+                        let shown = EventField::Value(FilterValue::Bool(true));
+                        e.fields.insert("revealed".into(), shown);
+                    }
                     e.fields.insert(
                         "turnOrdinal".into(),
                         EventField::Value(FilterValue::Int(*total)),

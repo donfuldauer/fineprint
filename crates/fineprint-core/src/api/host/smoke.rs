@@ -493,6 +493,7 @@ impl World {
                     | "earlierInstantsAndSorceries"
                     | "ownEarlierInstantsAndSorceries" => number(),
                     "defenders" => EventField::Players(vec![opponent]),
+                    "kind" => EventField::Value(FilterValue::Name("+1/+1".into())),
                     _ => EventField::Object(subject),
                 };
                 (var, value)

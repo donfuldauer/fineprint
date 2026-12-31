@@ -55,7 +55,9 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
         "CHOOSE_MODE" => mode_targets(map),
         "PLAY_PERMISSION_GRANT" => super::play::grant_mode_fault(map.get("alsoAs")?.as_str()?),
         "NATIVE_EFFECT" => super::become_copy::copy_call_fault(map)
-            .or_else(|| super::cost_laws::copy_price_fault(map)),
+            .or_else(|| super::cost_laws::copy_price_fault(map))
+            .or_else(|| super::action_native::each_choice_fault(map))
+            .or_else(|| crate::native::phase_opening_fault(map)),
         "CREATE_DELAYED_TRIGGER" => {
             let mode = map.get("trigger")?.get("mode")?;
             (mode == "STATE")
@@ -76,6 +78,12 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                     .or_else(|| super::payments::keyword_price_fault(rule))
                     .or_else(|| super::cost_laws::cost_law_fault(rule))
                     .or_else(|| super::rules::further_spells_fault(rule, true))
+                    .or_else(|| {
+                        let raises = rule.params.get("action");
+                        raises
+                            .is_some_and(|a| a == crate::interp::DEVOTION_PLUS)
+                            .then(|| "only a static ability has DEVOTION_PLUS".into())
+                    })
                     .or_else(|| ban_fault(rule))
                     .or_else(|| super::loyalty_window::added_loyalty_fault(rule))
                     .or_else(|| cause_fault(rule)),
@@ -473,6 +481,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
     match a {
         AbilityAST::Replacement(a) if installed => unread(a),
         AbilityAST::Static(a) if installed => unread_entry_grant(&a.effects, true)
+            .or_else(|| super::rules::devotion_fault(a))
             .or_else(|| super::past_events::goaded_fault(a))
             .or_else(|| super::cast_facts::cast_fact_fault(a))
             .or_else(|| {

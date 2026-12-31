@@ -1050,19 +1050,21 @@ impl InterpEnv for StaticEnv<'_> {
             .into_iter()
             .filter_map(|id| self.object(id))
             .filter(|v| v.controller == Some(player))
-            .filter_map(|v| v.characteristics.mana_cost)
-            .flat_map(|cost| {
-                cost.symbols()
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
+            .map(|v| {
+                let symbols = v.characteristics.mana_cost.as_ref().map_or(0, |cost| {
+                    cost.symbols()
+                        .iter()
+                        .map(ToString::to_string)
+                        .filter(|symbol| {
+                            colors
+                                .iter()
+                                .any(|color| crate::interp::symbol_has_color(symbol, color))
+                        })
+                        .fold(0_i64, |n, _| n.saturating_add(1))
+                });
+                symbols.saturating_add(crate::interp::devotion_plus(&v))
             })
-            .filter(|symbol| {
-                colors
-                    .iter()
-                    .any(|color| crate::interp::symbol_has_color(symbol, color))
-            })
-            .fold(0_i64, |n, _| n.saturating_add(1))
+            .fold(0_i64, i64::saturating_add)
     }
     fn has_max_speed(&self, player: PlayerId) -> bool {
         self.board
@@ -1858,7 +1860,12 @@ struct Live<'a> {
     values: Option<&'a CountValues>,
 }
 
-fn collect_activations(id: ObjectId, abilities: &[AbilityAST], out: &mut Vec<LayerModification>) {
+/// The activated abilities among `abilities`, of the object `id`, as additions to another object.
+pub(crate) fn collect_activations(
+    id: ObjectId,
+    abilities: &[AbilityAST],
+    out: &mut Vec<LayerModification>,
+) {
     for ability in abilities {
         let expanded = match ability {
             AbilityAST::Activated(_) => vec![ability.clone()],
@@ -4737,6 +4744,25 @@ fn group_parts<'a>(
             };
             bound.modification.params =
                 [("subtypes".to_owned(), serde_json::json!(subtypes))].into();
+            current = &bound;
+        } else if m.op == "SET_NAME" && m.params.contains_key("chosenName") {
+            // CR 201.4, 607.2d. "Its name becomes the chosen name." Before the choice it does nothing.
+            if c.is_cda == Some(true)
+                || how.text_pass.is_none()
+                || m.params.len() != 1
+                || m.params["chosenName"] != true
+            {
+                return Err(unsupported("STATIC chosen name"));
+            }
+            bound = c.clone();
+            let name = match known.entry_choice("chosenName") {
+                Some(crate::memory::ChoiceValue::CardName(name)) => name.clone(),
+                _ => {
+                    affected = Affected::Objects(BTreeSet::new());
+                    "-".to_owned()
+                }
+            };
+            bound.modification.params = [("name".to_owned(), serde_json::json!(name))].into();
             current = &bound;
         } else if m.params.contains_key("ofChoice") || m.params.contains_key("chosenSubtype") {
             use crate::memory::ChoiceValue;
