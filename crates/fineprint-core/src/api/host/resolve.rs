@@ -2775,7 +2775,15 @@ impl ResolveState for World {
             .transpose()?
             .unwrap_or_default();
         let grant = history.as_ref().and_then(|h| self.kept_granted_cost(id, h));
-        let new = self.resolve_permanent_entry(&entry, controller, mode)?;
+        self.linked_spell_enters(id);
+        let entered = self.resolve_permanent_entry(&entry, controller, mode);
+        if let Ok(new) = &entered
+            && self.permanents.get(*new).is_some()
+        {
+            self.craft_returned(*new);
+        }
+        self.play.links.entry_ended();
+        let new = entered?;
         if self.zones.object(new).is_some_and(|o| o.face_down) {
             self.pop_entry(id);
             return Ok(true);

@@ -332,6 +332,7 @@ pub(super) fn supported(i: &Instruction) -> bool {
     unsupported_in(i).is_none()
 }
 
+use super::replacement::AfterMove;
 use super::work_limits::fault_in;
 
 impl World {
@@ -1798,8 +1799,12 @@ impl World {
         }
         // CR 701.24c. Shuffle after all simultaneous movers arrive and
         // after observation has recorded the previously visible cards.
-        for owner in shuffles {
-            self.shuffle_library(owner)?;
+        let mut more = Vec::new();
+        for after in shuffles {
+            match after {
+                AfterMove::Shuffle(owner) => self.shuffle_library(owner)?,
+                AfterMove::Do(done) => more.push(done),
+            }
         }
         self.place_entry_lore(choices)?;
         // A countered or moved spell no longer owns targets or a proposal.
@@ -1818,6 +1823,9 @@ impl World {
         }
         self.return_exiled(choices)?;
         self.follow_damage(&before, choices, consequences, handled)?;
+        for done in more {
+            self.after_move(choices, &done)?;
+        }
         Ok(report)
     }
 }
@@ -2036,6 +2044,12 @@ impl EffectHost for World {
     fn duration_already_ended(&self, d: &DurationAST, source: Option<ObjectId>) -> bool {
         matches!(d, DurationAST::WhileSourceOnBattlefield)
             && source.is_none_or(|o| self.permanents.get(o).is_none())
+    }
+    fn next_play_group(&self) -> u64 {
+        let used = self.play.hooks.grants.iter().filter_map(|(g, _)| g.limit);
+        used.map(|(group, _)| group)
+            .max()
+            .map_or(0, |n| n.saturating_add(1))
     }
     fn grant_play_permission(
         &mut self,

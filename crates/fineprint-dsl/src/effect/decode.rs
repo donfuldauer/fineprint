@@ -356,6 +356,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             choice: opt(o, "choice")?,
         },
         "SEARCH_LIBRARY" => I::SearchLibrary {
+            link_id: opt_string(o, "linkId")?,
             different_names: opt_bool(o, "differentNames")?,
             remainder_zone: opt(o, "remainderZone")?,
             split_chooser: opt(o, "splitChooser")?,
@@ -395,6 +396,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             face_down: opt_bool(o, "faceDown")?,
         },
         "PLAY_PERMISSION_GRANT" => I::PlayPermissionGrant {
+            limit: o.opt("limit")?.map(max_iter).transpose()?,
             objects: req(o, "objects")?,
             duration: req(o, "duration")?,
             who: req(o, "who")?,

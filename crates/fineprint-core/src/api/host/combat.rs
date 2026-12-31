@@ -357,6 +357,70 @@ impl World {
         })
     }
 
+    /// CR 115.1. A resolved TARGETING_RULE about a group stands for one rule about each member of
+    /// the group as it is now. Any other effect stays as it is.
+    fn targeting_parts(&self, origin: EffectId, effect: RuleEffect) -> Vec<RuleEffect> {
+        let params = &effect.modification.params;
+        if effect.modification.kind != RuleKind::TargetingRule {
+            return vec![effect];
+        }
+        let entry = crate::layers::RuleEntry {
+            id: origin,
+            players: BTreeSet::new(),
+            controller: effect.controller,
+            source: effect.source,
+            timestamp: effect.timestamp,
+            modification: effect.modification.clone(),
+        };
+        let (key, members): (_, Vec<u64>) = if let Some(raw) = params.get("objects") {
+            let named = match params.get("bound:objects") {
+                Some(serde_json::Value::Array(ids)) => {
+                    ids.iter().filter_map(serde_json::Value::as_u64).collect()
+                }
+                Some(one) => one.as_u64().into_iter().collect(),
+                None => serde_json::from_value::<ObjectSelectorAST>(raw.clone())
+                    .ok()
+                    .and_then(|s| select_objects(self, &Self::rule_context(&entry), &s).ok())
+                    .map_or(vec![], |set| set.items.iter().map(|id| id.get()).collect()),
+            };
+            ("target_object", named)
+        } else if let Some(raw) = params.get("target_player").filter(|v| !v.is_u64()) {
+            let named = match params.get("boundPlayers:target_player") {
+                Some(serde_json::Value::Array(ids)) => {
+                    ids.iter().filter_map(serde_json::Value::as_u64).collect()
+                }
+                _ => self.targeted_seats(raw, effect.controller, effect.source),
+            };
+            ("target_player", named)
+        } else {
+            return vec![effect];
+        };
+        let parts = members.into_iter().map(|id| {
+            let mut one = effect.clone();
+            one.modification.params.remove("objects");
+            one.modification.params.insert(key.into(), id.into());
+            one
+        });
+        parts.collect()
+    }
+
+    /// The players that the selector `raw` of a TARGETING_RULE names now.
+    fn targeted_seats(
+        &self,
+        raw: &serde_json::Value,
+        controller: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Vec<u64> {
+        let Ok(selector) = serde_json::from_value::<PlayerSelectorAST>(raw.clone()) else {
+            return vec![];
+        };
+        let seats = self.game.turn_order().iter();
+        seats
+            .filter(|&&p| self.matches_player(&selector, controller, source, p))
+            .map(|p| p.get())
+            .collect()
+    }
+
     /// Rebuild from the layer-evaluated board at every declaration and priority window.
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
         let mut effects = self.live_player_effects()?;
@@ -377,9 +441,11 @@ impl World {
                     .params
                     .insert("resolvedPriceId".into(), origin.get().into());
             }
-            effects
-                .register_rule(EffectId::new(effects.len() as u64), entry)
-                .map_err(|e| failure(format!("resolved rule: {e:?}")))?;
+            for entry in self.targeting_parts(origin, entry) {
+                effects
+                    .register_rule(EffectId::new(effects.len() as u64), entry)
+                    .map_err(|e| failure(format!("resolved rule: {e:?}")))?;
+            }
         }
         let board = Board::of(self);
         let layers = self.game.effects();
@@ -685,6 +751,14 @@ impl World {
                         {
                             m.params
                                 .insert("target_player".into(), controller.get().into());
+                        }
+                        if let Some(raw) = m.params.get("target_player").filter(|v| !v.is_u64()) {
+                            for seat in self.targeted_seats(raw, controller, Some(id)) {
+                                let mut single = m.clone();
+                                single.params.insert("target_player".into(), seat.into());
+                                bound.push(single);
+                            }
+                            continue;
                         }
                         if !m.params.contains_key("target_player")
                             && !m.params.contains_key("target_object")

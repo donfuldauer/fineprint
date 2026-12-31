@@ -10,7 +10,7 @@ use crate::casting::CostAction;
 use crate::interp::{ChosenValue, EvalContext, Referent, last_known_key};
 use crate::keywords::HAUNTED;
 use crate::resolve::{EntryKind, StackEntry};
-use fineprint_dsl::ability::AbilityBase;
+use fineprint_dsl::ability::{AbilityAST, AbilityBase, CostAST, RuleKind, StaticEffect};
 use fineprint_dsl::effect::{Instruction, MemoryStore};
 use fineprint_dsl::expr::{ReferenceAST, Zone};
 
@@ -200,6 +200,50 @@ impl World {
         }
     }
 
+    /// CR 607.2a, 607.2q. From now on the cards exiled to pay for the spell `entry` are noted, if
+    /// `item` is an additional cost that a printed ability with a link states.
+    pub(super) fn begin_linked_cost(&mut self, entry: ObjectId, item: &CostAST) {
+        let exiles = matches!(
+            item,
+            CostAST::Behold { exile: true, .. } | CostAST::ExileFromZone { .. }
+        );
+        if !exiles || self.play.links.crafting.contains_key(&entry) {
+            return;
+        }
+        let spell = self
+            .zones
+            .object(entry)
+            .is_some_and(|o| o.zone == ZoneId::Stack);
+        let names: Vec<String> = self
+            .face(entry)
+            .filter(|_| spell)
+            .into_iter()
+            .flat_map(|f| &f.abilities)
+            .filter(|a| {
+                matches!(a, AbilityAST::Static(s) if s.effects.iter().any(|e| {
+                    matches!(e, StaticEffect::Rule(r) if r.kind == RuleKind::AdditionalCostRequire
+                        && r.cost.iter().flatten().any(|c| c == item))
+                }))
+            })
+            .flat_map(|a| a.base().link_ids.clone().unwrap_or_default())
+            .collect();
+        if !names.is_empty() {
+            let cards = vec![];
+            let paid = Crafting { names, cards };
+            self.play.links.crafting.insert(entry, paid);
+        }
+    }
+
+    /// The permanent spell `entry` is about to enter: as [`World::craft_returns`], for its costs.
+    pub(super) fn linked_spell_enters(&mut self, entry: ObjectId) {
+        let links = &mut self.play.links;
+        if let Some(paid) = links.crafting.get(&entry)
+            && let Some(o) = self.zones.object(entry)
+        {
+            links.entering = Some((o.card, paid.clone()));
+        }
+    }
+
     /// The cards that `objects` are, before they are exiled to pay for the craft ability `entry`.
     /// Not the source itself, and no token or copy: only a card can be used.
     pub(super) fn craft_materials(
@@ -208,8 +252,10 @@ impl World {
         action: &CostAction,
         objects: &[ObjectId],
     ) -> Vec<(CardId, ObjectId)> {
-        if !matches!(action, CostAction::Exile { .. })
-            || !self.play.links.crafting.contains_key(&entry)
+        if !matches!(
+            action,
+            CostAction::Exile { .. } | CostAction::Behold { exile: true }
+        ) || !self.play.links.crafting.contains_key(&entry)
         {
             return vec![];
         }

@@ -3052,6 +3052,15 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification) -> Zone {
             return Zone::Graveyard;
         }
         "ADD_KEYWORD" => m.params.get("keyword"),
+        // CR 113.6. An activated ability that says that it is used from the graveyard.
+        "ADD_ABILITY"
+            if m.params.get("ability").is_some_and(|a| {
+                a.get("kind").is_some_and(|kind| kind == "ACTIVATED")
+                    && a.get("functionsIn") == Some(&serde_json::json!(["GRAVEYARD"]))
+            }) =>
+        {
+            return Zone::Graveyard;
+        }
         "ADD_ABILITY" => m
             .params
             .get("ability")
@@ -3061,7 +3070,8 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification) -> Zone {
     };
     match name.and_then(serde_json::Value::as_str) {
         Some(
-            "SCAVENGE" | "UNEARTH" | "FLASHBACK" | "DISTURB" | "ESCAPE" | "HARMONIZE" | "MAYHEM",
+            "SCAVENGE" | "UNEARTH" | "FLASHBACK" | "DISTURB" | "ESCAPE" | "HARMONIZE" | "MAYHEM"
+            | "ENCORE",
         ) => Zone::Graveyard,
         Some("CYCLING" | "MORPH" | "SUSPEND") => Zone::Hand,
         Some(keyword)

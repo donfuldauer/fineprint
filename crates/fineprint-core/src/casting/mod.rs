@@ -74,12 +74,14 @@
 //!
 //! The params of a `TARGETING_RULE` [`RuleEntry`](crate::layers::RuleEntry) are opaque,
 //! untrusted JSON of any shape (R12). A wrong type or an unknown value makes the entry match
-//! nothing. The entry's `players` set is not used for scope, except for `IGNORE_HEXPROOF`.
+//! nothing. The entry's `players` set is not used for scope, except for `IGNORE_HEXPROOF` and
+//! `IGNORE_SHROUD`.
 //!
 //! - `"keyword"` (string, required): `"HEXPROOF"` (CR 702.11), `"SHROUD"` (CR 702.18),
 //!   `"PROTECTION"` (CR 702.16) or `"OTHER"` ("can't be the target of").
 //! - `"effect"` (string, optional, default `"PROHIBIT"`): `"PROHIBIT"`, or `"IGNORE_HEXPROOF"`,
-//!   a permission to target "as though it didn't have hexproof" (CR 702.11e).
+//!   a permission to target "as though it didn't have hexproof" (CR 702.11e); `"IGNORE_SHROUD"`
+//!   is the same for the entries with the keyword `"SHROUD"`.
 //! - `"target_object"` / `"target_player"` (unsigned JSON integer, exactly one present): the
 //!   raw id of the protected object or player. Neither or both: the entry matches nothing.
 //! - `"sources"` (string, optional, default `"ANY"`): `"OPPONENTS"` applies only when the

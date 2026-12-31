@@ -684,6 +684,8 @@ pub enum ObjectAttr {
     ColorCount,
     /// `"BLOCKER_COUNT"`: creatures currently blocking this object.
     BlockerCount,
+    /// `"ZONE_POSITION"`: the place of a card in its library or graveyard, 0 for the top.
+    ZonePosition,
     /// `{"COUNTERS": kind}`: the number of counters of that kind.
     Counters(String),
 }
@@ -1609,6 +1611,7 @@ impl FromJson for ObjectAttr {
                 "DEFENSE" => Ok(ObjectAttr::Defense),
                 "COLOR_COUNT" => Ok(ObjectAttr::ColorCount),
                 "BLOCKER_COUNT" => Ok(ObjectAttr::BlockerCount),
+                "ZONE_POSITION" => Ok(ObjectAttr::ZonePosition),
                 other => Err(format!("unknown object attr {other:?}")),
             };
         }
@@ -1629,6 +1632,7 @@ impl Serialize for ObjectAttr {
             ObjectAttr::Defense => "DEFENSE",
             ObjectAttr::ColorCount => "COLOR_COUNT",
             ObjectAttr::BlockerCount => "BLOCKER_COUNT",
+            ObjectAttr::ZonePosition => "ZONE_POSITION",
             ObjectAttr::Counters(kind) => {
                 ser_check(check_free_str(kind, "COUNTERS"))?;
                 return tagged(s, "COUNTERS", kind);

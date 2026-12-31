@@ -64,6 +64,13 @@ impl Instruction {
                 Ok(())
             }
             I::SearchLibrary {
+                link_id: Some(link),
+                to_zone,
+                ..
+            } if *to_zone != crate::expr::Zone::Exile || link.trim().is_empty() => {
+                Err("linkId needs a name and the destination EXILE".into())
+            }
+            I::SearchLibrary {
                 under_control_of: Some(_),
                 to_zone,
                 ..
@@ -606,6 +613,7 @@ impl Instruction {
                                 count: Some(Literal(1)),
                                 ..
                             }
+                            | C::CollectEvidence { .. }
                             | C::RemoveCounters {
                                 amount: Literal(1),
                                 ..
@@ -915,6 +923,7 @@ impl Instruction {
                 put_opt(m, "choice", choice.as_ref())
             }
             I::SearchLibrary {
+                link_id,
                 different_names,
                 remainder_zone,
                 split_chooser,
@@ -931,6 +940,7 @@ impl Instruction {
                 position,
                 choice,
             } => {
+                put_opt(m, "linkId", link_id.as_ref())?;
                 put_opt(m, "differentNames", different_names.as_ref())?;
                 put_opt(m, "remainderZone", remainder_zone.as_ref())?;
                 put_opt(m, "splitChooser", split_chooser.as_ref())?;
@@ -985,11 +995,13 @@ impl Instruction {
                 who,
                 also_as,
                 exile_on_graveyard,
+                limit,
             } => {
                 m.serialize_entry("objects", objects)?;
                 m.serialize_entry("duration", duration)?;
                 m.serialize_entry("who", who)?;
                 put_opt(m, "exileOnGraveyard", exile_on_graveyard.as_ref())?;
+                put_opt(m, "limit", limit.as_ref())?;
                 put_opt(m, "alsoAs", also_as.as_ref())
             }
             I::DealDamage {

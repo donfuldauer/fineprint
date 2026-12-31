@@ -271,6 +271,7 @@ fn req_api_002_instructions_and_cleanup() {
         let exiled = w.zones.contents(ZoneId::Exile)[0];
         face_mut(w, exiled).card_types = vec!["Land".into()];
         let grant = Instruction::PlayPermissionGrant {
+            limit: None,
             exile_on_graveyard: None,
             objects: serde_json::from_value(json!({"zones":["EXILE"]})).expect("selector"),
             duration: DurationAST::UntilEndOfTurn,

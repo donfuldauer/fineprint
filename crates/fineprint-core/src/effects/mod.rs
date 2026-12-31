@@ -144,9 +144,12 @@ pub struct PlayPermission {
     pub source: Option<ObjectId>,
     /// The controller of the granting ability.
     pub granted_by: PlayerId,
+    /// CR 601.3. For a permission to play only some of several objects, the number of that
+    /// permission and how many of its objects may still be played.
+    pub limit: Option<(u64, u32)>,
 }
 
-crate::rename::rename_ids!(PlayPermission { object, source } keep { who, also_as, exile_on_graveyard, granted_by });
+crate::rename::rename_ids!(PlayPermission { object, source } keep { who, also_as, exile_on_graveyard, granted_by, limit });
 
 /// A return an `EXILE_UNTIL` instruction scheduled (REQ-DSL-010; CR 610.3, CR 610.3c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -316,6 +319,10 @@ pub trait EffectHost: InterpEnv {
     /// Whether the "until" event of `duration` already happened since the resolving spell or
     /// ability was put on the stack or triggered (CR 610.3a, CR 610.3b).
     fn duration_already_ended(&self, duration: &DurationAST, source: Option<ObjectId>) -> bool;
+    /// A number that no limited play permission in force has.
+    fn next_play_group(&self) -> u64 {
+        0
+    }
     /// Records a play permission that lasts for `duration` (CR 611.2a).
     ///
     /// # Errors

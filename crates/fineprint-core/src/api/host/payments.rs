@@ -2316,7 +2316,15 @@ impl World {
         if let Some(named) = Self::names_bound(entry, "objects", subject.id) {
             return named;
         }
-        let ctx = Self::rule_context(entry);
+        let mut ctx = Self::rule_context(entry);
+        // CR 607.2a. A static permission reads what its source has exiled until now.
+        if matches!(
+            entry.modification.kind,
+            RuleKind::CastPermission | RuleKind::PlayPermission
+        ) && raw.to_string().contains("\"LINKED\"")
+        {
+            self.install_links(&mut ctx);
+        }
         match serde_json::from_value(raw.clone()) {
             Ok(ObjectSelectorAST::Ref(r)) => resolve_reference(self, &ctx, &r)
                 .is_ok_and(|found| found.items.contains(&Referent::Object(subject.id))),
@@ -5687,6 +5695,13 @@ impl World {
                 (CostAction::Exile { .. } | CostAction::Behold { exile: true }, [obj]) => {
                     Some(("exiled", *obj))
                 }
+                (CostAction::Reveal, [obj])
+                    if ["power", "toughness", "manaValue"].iter().any(|stat| {
+                        self.uses_turn_fact(&format!("cost.object.revealed.{stat}"))
+                    }) =>
+                {
+                    Some(("revealed", *obj))
+                }
                 _ => None,
             }
             .and_then(|(verb, obj)| {
@@ -5697,6 +5712,7 @@ impl World {
                 Some((verb, view, self.zones.object(obj)?.card))
             });
             let before_payment = self.events.log().len();
+            self.begin_linked_cost(id, item);
             let materials = self.craft_materials(id, &action, &objects);
             let paid =
                 self.apply_with_replacements(p, source, &action, &objects, Some(&mut *ctx))?;

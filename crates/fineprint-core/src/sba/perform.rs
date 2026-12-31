@@ -596,6 +596,12 @@ pub(crate) trait PassReplacements {
     /// this trait plays a live match, so the pass goes on without such an effect
     /// (docs/DECISIONS.md "#409 — What a match does when a work limit is exceeded").
     fn left_out(&mut self, limits: &[WorkLimit]);
+
+    /// CR 614.6. Whether something else happens instead of `player` losing the game. The host
+    /// carries it out after the pass.
+    fn loss_replaced(&mut self, _player: PlayerId) -> bool {
+        false
+    }
 }
 
 /// [`perform_all_post_batch`] with the replacement effects `live` offered on its batch.
@@ -922,7 +928,7 @@ fn perform_findings(
         } else {
             process_batch(ctx, replacements, &batch, true, choices)?
         };
-        if let Some(live) = live {
+        if let Some(live) = live.as_deref_mut() {
             if moves_objects {
                 replaced = live.settle(replacements, &report);
             }
@@ -943,6 +949,14 @@ fn perform_findings(
             }
         }
     }
+
+    // CR 614.1a, CR 614.6: something else happens instead of the loss. A replaced action counts as
+    // performed, so the check is repeated (CR 704.3).
+    let losing = loss_reasons.len();
+    if let Some(live) = live {
+        loss_reasons.retain(|&p, _| !live.loss_replaced(p));
+    }
+    let loss_replaced = loss_reasons.len() != losing;
 
     // CR 704.5d, CR 704.5e: ceasing to exist is not a zone change (no ZoneChange event).
     // (id, moved by the batch, removed from the game by CR 704.5t)
@@ -1110,6 +1124,7 @@ fn perform_findings(
     // CR 704.3: performed means the state changed (perform_all adds a registry change).
     let performed = !executed.is_empty()
         || replaced
+        || loss_replaced
         || !ceased.is_empty()
         || !loss_reasons.is_empty()
         || !unattached.is_empty()

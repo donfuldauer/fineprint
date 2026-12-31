@@ -332,6 +332,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             choice: opt_choice(rng),
         },
         4 => I::SearchLibrary {
+            link_id: None,
             different_names: None,
             remainder_zone: None,
             split_chooser: None,
@@ -371,6 +372,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             face_down: flag(rng),
         },
         10 => I::PlayPermissionGrant {
+            limit: None,
             objects: sel(rng),
             duration: gen_duration(rng),
             who: gen_player(rng),

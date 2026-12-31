@@ -1624,6 +1624,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             except: Some(BTreeMap::new()),
         },
         Instruction::PlayPermissionGrant {
+            limit: None,
             exile_on_graveyard: None,
             objects: self_sel(),
             duration: DurationAST::Permanent,

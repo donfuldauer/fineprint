@@ -436,8 +436,10 @@ pub enum Instruction {
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
-    /// `SEARCH_LIBRARY{player, selector, count, toZone, position?, choice?, tapped?, reveal?, shuffleFirst?, includeGraveyard?, includeHand?}`.
+    /// `SEARCH_LIBRARY{player, selector, count, toZone, position?, choice?, tapped?, reveal?, shuffleFirst?, includeGraveyard?, includeHand?, linkId?}`.
     SearchLibrary {
+        /// The link that names the cards which the search exiled (JSON `linkId`, CR 607.2a).
+        link_id: Option<String>,
         /// Require pairwise disjoint nonempty names (CR 201.2b).
         different_names: Option<bool>,
         /// Move one found card to toZone, the other found cards here.
@@ -508,8 +510,10 @@ pub enum Instruction {
         /// Exiled face down (JSON `faceDown`).
         face_down: Option<bool>,
     },
-    /// `PLAY_PERMISSION_GRANT{objects, duration, who, alsoAs?, exileOnGraveyard?}`.
+    /// `PLAY_PERMISSION_GRANT{objects, duration, who, alsoAs?, exileOnGraveyard?, limit?}`.
     PlayPermissionGrant {
+        /// How many of the objects each player may play in all; without it, any number.
+        limit: Option<NonZeroU32>,
         /// Replace stack-to-graveyard moves only for spells cast using this permission.
         exile_on_graveyard: Option<bool>,
         /// What may be played.

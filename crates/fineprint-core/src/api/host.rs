@@ -713,8 +713,10 @@ impl World {
         let env = GameEnvironment::new(&snap.game, &board);
         let life_rule = |p, delta| snap.life_prohibited(p, delta);
         let loss_rule = |p, amount| snap.loss_from_damage(p, amount);
+        let floor_rule = |p| snap.life_rule(p, "DAMAGE_LEAVES_ONE");
         let provider = LayeredProvider::new(snap.game.effects(), &env)
             .with_life_rule(&life_rule)
+            .with_floor_rule(&floor_rule)
             .with_loss_rule(&loss_rule);
         // CR 120.4c. `apply_damage_results` puts these counters through the live replacements.
         self.events.defer_damage_counters();
@@ -1422,10 +1424,7 @@ impl World {
                 self.report_definition(&e);
             }
         }
-        let LiveRedirects {
-            followups, limits, ..
-        } = live;
-        for limit in &limits {
+        for limit in &live.limits {
             self.report_limit(limit);
         }
         self.report_saturation();
@@ -1448,8 +1447,9 @@ impl World {
         let mut out = out;
         if let Ok(result) = &mut out {
             result.performed |= returned;
-            self.command_losses(result);
+            self.command_losses(result, &mut live);
         }
+        let followups = live.followups;
         self.sba_env.cannot_lose.clear();
         self.sba_env.legend_exempt.clear();
         if out.is_ok() {
@@ -2170,6 +2170,8 @@ mod feat_3_tests;
 mod feat_1_tests;
 #[cfg(test)]
 mod feat_2_tests;
+#[cfg(test)]
+mod feat_4_tests;
 #[cfg(test)]
 mod shared_shapes_tests;
 

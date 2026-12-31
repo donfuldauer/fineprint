@@ -656,6 +656,7 @@ const fn discard_self() -> CostAST {
 fn search_to_hand(selector: ObjectSelectorAST) -> Vec<Instruction> {
     vec![
         Instruction::SearchLibrary {
+            link_id: None,
             different_names: None,
             remainder_zone: None,
             split_chooser: None,

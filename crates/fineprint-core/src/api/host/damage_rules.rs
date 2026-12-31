@@ -213,7 +213,128 @@ pub(super) fn damage_rule_fault(rule: &RuleModification) -> Option<String> {
         .then(|| "DAMAGE_RULE: this change can't be limited to an amount of damage".into())
 }
 
+/// REQ-ING-008. Why play would never apply the `DRAW_RULE` `rule` of a resolved effect, or would
+/// apply it too often. One with an `ability` replaces draws; `uses` is 1 for "the next time".
+pub(super) fn draw_rule_fault(rule: &RuleModification) -> Option<String> {
+    if rule.kind != RuleKind::DrawRule
+        || !(rule.params.contains_key(ABILITY) || rule.params.contains_key(USES))
+    {
+        return None;
+    }
+    let Some(a) = ability_of(rule) else {
+        return Some("DRAW_RULE needs a REPLACEMENT ability".into());
+    };
+    if a.matcher.event != fineprint_dsl::ability::EventKind::Drawn {
+        return Some("DRAW_RULE replaces draws only".into());
+    }
+    if !matches!(
+        a.replace_with.as_slice(),
+        [ReplacementOp::Skip | ReplacementOp::Instead { .. }]
+    ) || a.matcher.filters.as_ref().is_some_and(|f| !f.is_empty())
+    {
+        return Some("DRAW_RULE: this change isn't supported".into());
+    }
+    (rule.params.keys().any(|k| k != ABILITY && k != USES)
+        || rule.params.get(USES).is_some_and(|n| *n != 1))
+    .then(|| "DRAW_RULE has a limit that a match doesn't read".into())
+}
+
+/// CR 107.3. Writes the announced `x` for every X among the numbers of `v`. An ability inside `v`
+/// keeps its own.
+fn write_x(v: &mut Value, x: i64) {
+    match v {
+        Value::Array(items) => items.iter_mut().for_each(|v| write_x(v, x)),
+        Value::Object(map) if !map.contains_key("abilityId") => {
+            for (key, v) in map.iter_mut() {
+                if *v == "X" && !matches!(key.as_str(), "name" | "names" | "kind" | "id") {
+                    *v = json!({"LITERAL": x.clamp(-MAX_LITERAL, MAX_LITERAL)});
+                } else {
+                    write_x(v, x);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A replacement of draws that a resolved effect made: its effect, whether applying it uses it up,
+/// the context with what its references name, and the ability.
+pub(super) struct DrawRule {
+    pub(super) origin: EffectId,
+    pub(super) once: bool,
+    pub(super) ctx: EvalContext,
+    pub(super) ability: ReplacementAbilityAST,
+}
+
 impl World {
+    /// CR 608.2h, 611.2a. As [`World::fix_damage_rule`], for a `DRAW_RULE` with an ability.
+    pub(super) fn fix_draw_rule(&self, ctx: &EvalContext, rule: &mut RuleModification) -> bool {
+        if rule.kind != RuleKind::DrawRule {
+            return false;
+        }
+        let Some(ability) = rule.params.get_mut(ABILITY) else {
+            return false;
+        };
+        if let Some(x) = ctx.x
+            && let Some(ops) = ability.get_mut("replaceWith")
+        {
+            write_x(ops, x);
+        }
+        let mut fixer = Fixer {
+            world: self,
+            ctx,
+            lists: vec![],
+        };
+        fixer.fix(ability);
+        let lists = fixer.lists;
+        self.store_references(rule, &lists);
+        true
+    }
+
+    /// The replacements of draws of `player` that resolved effects made and that are in force.
+    /// CR 614.5. Each effect gets an ability id of its own, so two of them both apply.
+    pub(super) fn draw_rules(&self, player: PlayerId) -> Vec<DrawRule> {
+        let mut found = Vec::new();
+        for (origin, effect) in self.play.hooks.flow.post.rule_effects() {
+            if effect.modification.kind != RuleKind::DrawRule {
+                continue;
+            }
+            let Some(mut ability) = ability_of(&effect.modification) else {
+                continue;
+            };
+            let ctx = Self::rule_context(&RuleEntry {
+                id: origin,
+                players: BTreeSet::new(),
+                controller: effect.controller,
+                source: effect.source,
+                timestamp: effect.timestamp,
+                modification: effect.modification.clone(),
+            });
+            // CR 608.2h. Who a target or another reference names was fixed on resolution.
+            if let fineprint_dsl::ability::EventSubject::Object(
+                fineprint_dsl::expr::ObjectSelectorAST::Ref(r @ ReferenceAST::Linked { .. }),
+            ) = &ability.matcher.affected
+            {
+                if !resolve_reference(self, &ctx, r)
+                    .is_ok_and(|named| named.items.contains(&Referent::Player(player)))
+                {
+                    continue;
+                }
+                ability.matcher.affected = fineprint_dsl::ability::EventSubject::Players(
+                    fineprint_dsl::expr::PlayerGroup::AllPlayers,
+                );
+            }
+            ability.base.ability_id = format!("{}#{}", ability.base.ability_id, origin.get());
+            found.push(DrawRule {
+                origin,
+                once: effect.modification.params.contains_key(USES),
+                ctx,
+                ability,
+            });
+        }
+        found
+    }
+
     /// CR 608.2h, 611.2a. Fixes what the ability of a `DAMAGE_RULE` refers to, as the effect of
     /// `ctx` is applied. Its filters stay live (CR 611.2c). Returns whether `rule` is one.
     pub(super) fn fix_damage_rule(&self, ctx: &EvalContext, rule: &mut RuleModification) -> bool {

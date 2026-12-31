@@ -682,6 +682,7 @@ enum Keyword {
 enum TargetingEffect {
     Prohibit,
     IgnoreHexproof,
+    IgnoreShroud,
 }
 
 /// A parsed `TARGETING_RULE` entry: its keyword and effect; `None` from [`parse_targeting`]
@@ -721,6 +722,7 @@ fn parse_targeting(entry: &RuleEntry) -> Option<Targeting> {
     let effect = match opt_str(entry, "effect").ok()?.unwrap_or("PROHIBIT") {
         "PROHIBIT" => TargetingEffect::Prohibit,
         "IGNORE_HEXPROOF" => TargetingEffect::IgnoreHexproof,
+        "IGNORE_SHROUD" => TargetingEffect::IgnoreShroud,
         _ => return None,
     };
     Some(Targeting { keyword, effect })
@@ -809,13 +811,18 @@ pub(crate) fn targeting_allows<S: CastState>(
         .filter(|(e, _)| filter_admits(state, e, req, stack_object, target))
         .collect();
     // CR 702.11e: "as though it didn't have hexproof" (only for the caster it modifies).
-    let ignore_hexproof = applicable
-        .iter()
-        .any(|(e, t)| t.effect == TargetingEffect::IgnoreHexproof && e.applies_to(req.caster));
+    let ignored = |effect| {
+        let mut granted = applicable.iter();
+        granted.any(|(e, t)| t.effect == effect && e.applies_to(req.caster))
+    };
+    let ignore_hexproof = ignored(TargetingEffect::IgnoreHexproof);
+    // CR 702.18a. The same for shroud.
+    let ignore_shroud = ignored(TargetingEffect::IgnoreShroud);
     // CR 101.2: any remaining "can't" wins.
     !applicable.iter().any(|(_, t)| {
         t.effect == TargetingEffect::Prohibit
             && !(ignore_hexproof && t.keyword == Keyword::Hexproof)
+            && !(ignore_shroud && t.keyword == Keyword::Shroud)
     })
 }
 

@@ -314,6 +314,10 @@ fn matches(
             matches!(event.fields.get("to"), Some(EventField::Value(FilterValue::Zone(to)))
                 if !matches!(to, Zone::Battlefield | Zone::Graveyard))
         }
+        // CR 701.21a. A sacrifice is a cause of the move, known with the event.
+        FilterValue::Bool(true) if key == "notSacrificed" && matcher.kind == EventKind::Dies => {
+            !event.kinds.contains(&EventKind::Sacrificed)
+        }
         FilterValue::Int(n) if key == "threshold" && matches!(matcher.kind, EventKind::ManaExpended | EventKind::CountersPut) => {
             matches!(
                 (event.fields.get("before"), event.fields.get("after")),

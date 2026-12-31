@@ -1104,6 +1104,7 @@ fn expand_transfigure(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         value: Box::new(attr(ReferenceAST::SourceLki, ObjectAttr::ManaValue)),
     };
     let search = Instruction::SearchLibrary {
+        link_id: None,
         different_names: None,
         remainder_zone: None,
         split_chooser: None,

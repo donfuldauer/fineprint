@@ -66,6 +66,12 @@ impl World {
             std::cmp::Ordering::Less => "CANT_LOSE_LIFE",
             std::cmp::Ordering::Equal => return false,
         };
+        self.life_rule(p, action)
+    }
+
+    /// CR 119.3. Whether a LIFE_RULE with `action` applies to `p` or to a teammate, who shares the
+    /// life total.
+    pub(super) fn life_rule(&self, p: PlayerId, action: &str) -> bool {
         self.live_rules().is_ok_and(|rules| {
             std::iter::once(p)
                 .chain(crate::format::paired::partner(&self.game, p))

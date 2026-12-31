@@ -67,7 +67,7 @@ fn arrivals(key: &str, zone: &str, more: &[Value]) -> Value {
     all(&conditions, &[zone])
 }
 
-/// The cards exiled with the source, wherever `bind_shared_exile` finds their one producer.
+/// The cards exiled with the source, wherever `bind_shared_exile` finds their producers.
 pub(super) fn linked() -> Value {
     json!({"pred":"SAME_AS","ref":"LINKED","linkId":SHARED})
 }
@@ -1156,8 +1156,8 @@ fn retarget(node: &mut Value, object: &Value) {
     }
 }
 
-/// CR 607.2a. Links every reader of "exiled with" to the one ability of the face that exiles.
-/// Without exactly one such ability the readers are retained as residue.
+/// CR 607.2a, 607.4. Links every reader of "exiled with" to the abilities of the face that exile.
+/// If one of them can't have the link, or none exiles, the readers are retained as residue.
 pub(super) fn bind_shared_exile(
     face: &crate::tokenize::TokenizedFace,
     lines: &mut [super::ParsedAbility],
@@ -1195,9 +1195,9 @@ pub(super) fn bind_shared_exile(
         })
         .map(|(at, _)| at)
         .collect();
-    let [producer] = producers.as_slice() else {
+    if producers.is_empty() {
         return readers;
-    };
+    }
     let mut linked = Vec::new();
     for &at in &readers {
         let mut line = lines[at].clone();
@@ -1213,9 +1213,16 @@ pub(super) fn bind_shared_exile(
         }
         linked.push((at, line));
     }
-    if super::zones::link_producer(&mut lines[*producer], &link, true).is_none() {
-        return readers;
+    // Every line that exiles has to have a link, or a reader would miss some of the cards.
+    let mut linking = Vec::new();
+    for at in producers {
+        let mut line = lines[at].clone();
+        if super::zones::link_producer(&mut line, &link, true).is_none() {
+            return readers;
+        }
+        linking.push((at, line));
     }
+    linked.append(&mut linking);
     for (at, line) in linked {
         lines[at] = line;
     }

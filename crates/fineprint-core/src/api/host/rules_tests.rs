@@ -494,6 +494,7 @@ fn req_core_005_grant_digest_includes_expiry() {
     let before = w.state_hash();
     w.play.hooks.grants.push((
         PlayPermission {
+            limit: None,
             object,
             who: P1,
             source: Some(source),
