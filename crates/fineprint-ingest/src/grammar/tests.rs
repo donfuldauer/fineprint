@@ -5751,6 +5751,16 @@ fn req_ing_005_the_second_chosen_type_sets_a_land_type() {
     assert_eq!(lines, before);
     // Without a line that makes the choice.
     assert_eq!(super::chosen::link(&mut lines[1..]), [0]);
+    // CR 601.2b. A rule for the spell can have the type chosen as well.
+    let cast = json!([{"kind":"STATIC","abilityId":"test.cast","functionsIn":["STACK"],"effects":[
+        {"type":"RULE","kind":"ZONE_RULE","action":"CHOOSE_AT_CAST","choose":"CREATURE_TYPE"}]}]);
+    let counts = json!({"COUNT":{"zones":["BATTLEFIELD"],"pred":"HAS_SUBTYPE",
+        "value":{"textToken":"chosenType"}}});
+    let size = json!([{"kind":"STATIC","abilityId":"test.size","effects":[{"type":"CHAR",
+        "layer":"7a","isCDA":true,"affected":{"ref":"SELF"},
+        "modification":{"op":"SET_BASE_PT","power":counts,"toughness":counts}}]}]);
+    let mut lines = [written(cast, &[]), written(size, &[])];
+    assert!(super::chosen::link(&mut lines).is_empty());
 }
 
 /// REQ-ING-010. CR 107.3a. A line can have a mana ability and the least X of that ability.

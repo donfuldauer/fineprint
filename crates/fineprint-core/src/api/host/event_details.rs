@@ -645,11 +645,13 @@ pub(super) fn detail_fault(kind: EventKind, key: &str, value: &FilterValue) -> b
         "finalChapter" => {
             value != &FilterValue::Bool(true) || !matches!(kind, K::Resolved | K::Triggered)
         }
-        super::triggers::CAUSED_BY => {
-            !matches!(value, FilterValue::Name(cause)
-                if matches!(cause.as_str(), "ATTACKS" | "ENTERS"))
-                || kind != K::Triggered
-        }
+        // What the source did to make an ability trigger, or whose spell or ability moved the card.
+        super::triggers::CAUSED_BY => match kind {
+            K::Triggered => !matches!(value, FilterValue::Name(cause)
+                if matches!(cause.as_str(), "ATTACKS" | "ENTERS")),
+            K::ZoneChange | K::LeavesBattlefield | K::Dies | K::Exiled | K::Discarded => !test,
+            _ => true,
+        },
         "bySource" => !test || kind != K::BecameTarget,
         "byKeyword" => !matches!(value, FilterValue::Name(_)) || kind != K::BecameTarget,
         "formerObject" => !test || kind != K::Enters,

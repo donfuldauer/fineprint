@@ -495,7 +495,8 @@ fn req_dsl_015_shapes_of_list_six() {
     let top = |kind: &str, action: &str, objects: Value| {
         json!({"type":"RULE","kind":kind,"action":action,"zone":"LIBRARY","players":me(),
             "oncePerTurn":"EACH","objects":objects,
-            "then":[{"op":"REFLEXIVE_TRIGGER","ifActionTaken":[],"effect":[gain(1)]}]})
+            "then":[{"op":"REFLEXIVE_TRIGGER","ifActionTaken":[{"op":"REMEMBER",
+                "key":"clause.happened","into":"MEMORY","value":{"LITERAL":1}}],"effect":[gain(1)]}]})
     };
     let shared = json!([{"kind":"STATIC","abilityId":"test.top","effects":[
         top("PLAY_PERMISSION", "PLAY_LAND", json!({"zones":["LIBRARY"],"pred":"IS_LAND"})),

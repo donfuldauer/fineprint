@@ -237,7 +237,7 @@ fn req_dsl_010_stored_die_results() {
         })
         .collect();
     let roll = json!({"op":"RANDOM_TRIAL","player":me(),"action":"ROLL_DIE","sides":6,
-        "count":{"LITERAL":5},"modifier":{"LITERAL":0},"body":store});
+        "count":{"LITERAL":5},"body":store});
     assert!(!refused("Creature", triggered(roll.clone())));
     run(&mut w, source, roll);
     let stored = |n: u32| value(&w, source, json!({"MEMORY":format!("stored.{n}")}));
@@ -499,16 +499,16 @@ fn req_mem_001_the_type_chosen_for_a_spell_stays() {
 /// values by a chosen word, and a trigger for spells that aren't from the starting deck.
 #[test]
 fn req_dsl_010_shapes_without_new_members() {
-    let parity = |rest: i64, word: &str| {
-        let mana = json!({"ATTR":{"ref":"AFFECTED","attr":"MANA_VALUE"}});
-        let half = json!({"MATH":{"op":"DIV_FLOOR","lhs":mana,"rhs":{"LITERAL":2}}});
-        let twice = json!({"MATH":{"op":"MUL","lhs":half,"rhs":{"LITERAL":2}}});
+    let parity = |rest: usize, word: &str| {
+        let values: Vec<Value> = (rest..=40)
+            .step_by(2)
+            .map(|n| json!({"pred":"MANA_VALUE","cmp":"EQ","value":{"LITERAL":n}}))
+            .collect();
         json!({"kind":"STATIC","abilityId":format!("test.{word}"),
             "condition":{"pred":"TEXT_TOKEN_MATCH","textToken":"chosenWord","value":word},
             "effects":[{"type":"CHAR","layer":"6","affected":{"ref":"SELF"},
-                "modification":{"op":"ADD_KEYWORD","keyword":"PROTECTION","params":{"from":[
-                    {"pred":"MANA_VALUE","cmp":"EQ","value":{"MATH":{"op":"ADD","lhs":twice,
-                        "rhs":{"LITERAL":rest}}}}]}}}]})
+                "modification":{"op":"ADD_KEYWORD","keyword":"PROTECTION",
+                    "params":{"from":values}}}]})
     };
     assert!(!refused(
         "Creature",

@@ -4327,11 +4327,18 @@ pub(super) fn stores_choice(lines: &[super::ParsedAbility], key: &str) -> bool {
             || matches!(ability,AbilityAST::Triggered(a) if matches!(a.effect.as_slice(),[Instruction::NativeEffect(n)]
                 if n.id == "native.choice.store" && n.params.get("store").is_some_and(|s| s == key)))
             // CR 601.2b. So can a rule for the spell as it is cast.
-            || key=="chosenType" && matches!(ability,AbilityAST::Static(a) if a.effects.iter().any(|e|
-                matches!(e,fineprint_dsl::ability::StaticEffect::Rule(r)
-                    if r.params.get("action").is_some_and(|v|v=="CHOOSE_AT_CAST")
-                        && r.params.get("choose").is_some_and(|v|v=="CREATURE_TYPE"))))
+            || key=="chosenType" && chooses_type_at_cast(ability)
     }).count()==1
+}
+
+/// CR 601.2b. Whether a rule has a creature type chosen as the spell is cast.
+pub(super) fn chooses_type_at_cast(ability: &fineprint_dsl::ability::AbilityAST) -> bool {
+    use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+    matches!(ability, AbilityAST::Static(a) if a.effects.iter().any(|e| {
+        matches!(e, StaticEffect::Rule(r)
+            if r.params.get("action").is_some_and(|v| v == "CHOOSE_AT_CAST")
+                && r.params.get("choose").is_some_and(|v| v == "CREATURE_TYPE"))
+    }))
 }
 
 pub(super) fn orphan(line: &super::ParsedAbility, color: bool, ty: bool, name: bool) -> bool {

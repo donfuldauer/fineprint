@@ -259,7 +259,10 @@ pub(super) fn link(lines: &mut [ParsedAbility]) -> Vec<usize> {
         .map(|(_, kind)| kind)
         .chain(
             (lines.iter())
-                .filter(|line| pays_with_shared_type(line))
+                .filter(|line| {
+                    pays_with_shared_type(line)
+                        || line.ast.iter().any(super::statics::chooses_type_at_cast)
+                })
                 .map(|_| ChoiceKind::CreatureType),
         )
         .collect();
