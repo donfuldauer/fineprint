@@ -72,6 +72,9 @@ pub(super) const LAST_CAST: &str = "controller.spellsCastLastOwnTurn";
 /// their own.
 pub(super) const LAST_ENTERED: &str = "controller.nontokensEnteredLastOwnTurn";
 
+/// The designation of a creature that could have been declared as an attacker this turn.
+const ABLE_TO_ATTACK: &str = "ableToAttackThisTurn";
+
 fn truth(b: bool) -> EventField {
     EventField::Value(FilterValue::Bool(b))
 }
@@ -198,6 +201,14 @@ impl World {
                 }
             }
         }
+        if self.asks_for(&[crate::triggers::ATTACKED_BY]) {
+            for (&id, &target) in declaration {
+                if let (AttackTarget::Player(p), Some(view)) = (target, InterpEnv::object(self, id))
+                {
+                    self.play.assailants.push((p, view));
+                }
+            }
+        }
         let (defenders, led) = (
             self.asks_for(&["ATTACKED_THIS_TURN", "ATTACKED_BY"]),
             self.asks_for(&["controller.attackedWithLeader"]),
@@ -262,6 +273,42 @@ impl World {
                     .insert((id, by, (p, indirect)));
             }
         }
+    }
+
+    /// CR 508.1a. The creatures that can be declared as attackers now are able to attack this turn.
+    pub(super) fn record_able_attackers(&mut self, ids: impl Iterator<Item = ObjectId>) {
+        if self.asks_for(&[ABLE_TO_ATTACK]) {
+            let ids: Vec<_> = ids.collect();
+            let marks = &mut self.play.combat_declarations;
+            marks.entry(ABLE_TO_ATTACK.into()).or_default().extend(ids);
+        }
+    }
+
+    /// CR 508.1. The total power of the creatures that each player attacks with by `declaration`,
+    /// after the greatest such total of an earlier combat of this turn (0 without one).
+    pub(super) fn attack_powers(
+        &mut self,
+        declaration: &crate::combat::Declaration,
+    ) -> std::collections::BTreeMap<PlayerId, (i64, i64)> {
+        use crate::triggers::{FIRST_ATTACK_POWER, MIN_ATTACK_POWER};
+        let mut out = std::collections::BTreeMap::<PlayerId, (i64, i64)>::new();
+        if !self.asks_for(&[FIRST_ATTACK_POWER, MIN_ATTACK_POWER]) {
+            return out;
+        }
+        for &id in declaration.keys() {
+            if let Some(by) = self.live_controller(id) {
+                let power = InterpEnv::object(self, id).and_then(|view| view.power);
+                let total = &mut out.entry(by).or_default().1;
+                *total = total.saturating_add(power.unwrap_or_default());
+            }
+        }
+        for (by, (before, now)) in &mut out {
+            let key = (*by, crate::triggers::ATTACK_POWER.to_owned());
+            let kept = self.play.chronicle.deeds.entry(key).or_default();
+            *before = *kept;
+            *kept = (*kept).max(*now);
+        }
+        out
     }
 
     /// CR 119. The life total of `player` as this turn began. During the first turn it is the
@@ -1078,6 +1125,12 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         }
         "sourceZone" => !matches!(value, FilterValue::Zone(_)) || matcher.kind != K::Activated,
         "costHasX" => !truth(value) || matcher.kind != K::Activated,
+        crate::triggers::MIN_ATTACK_POWER | crate::triggers::FIRST_ATTACK_POWER => {
+            !matches!(value, FilterValue::Int(1..)) || matcher.kind != K::Attacks
+        }
+        crate::triggers::ATTACKED_BY => {
+            !matches!(value, FilterValue::Predicate(_)) || matcher.kind != K::PlayerLost
+        }
         "manaFrom" => {
             !matches!(value, FilterValue::Name(from) if activation_quality(from))
                 || matcher.kind != K::Activated

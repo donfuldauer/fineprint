@@ -40,6 +40,9 @@ pub(super) fn keeps(spec: &ChoiceSpec, store: &str) -> bool {
         (ChoiceKind::CardName, "chosenName") => {
             named_objects(spec).is_some() || spec.chooser != own
         }
+        (ChoiceKind::CardType, "chosenType") => {
+            matches!(spec.candidates, Some(ChoiceCandidates::Selector(_)))
+        }
         // CR 607.2d. The name that a second player chooses.
         (ChoiceKind::CardName, "chosenName2") => true,
         _ => false,
@@ -144,7 +147,13 @@ pub(super) fn fault(spec: &ChoiceSpec, store: &str) -> Option<&'static str> {
             listed && !random && how_many(spec).is_some()
         }
         (ChoiceKind::CreatureType, "chosenType") => words && !random && how_many(spec).is_some(),
-        (ChoiceKind::CardType, "chosenType") => words && !random && one,
+        (ChoiceKind::CardType, "chosenType") => {
+            let among = matches!(
+                spec.candidates,
+                Some(ChoiceCandidates::Selector(ObjectSelectorAST::Filter(_)))
+            );
+            (words || among) && !random && one
+        }
         (ChoiceKind::CardName, "chosenName" | "chosenName2") => {
             (named_objects(spec).is_some()
                 || spec.candidates.is_none()
@@ -357,6 +366,35 @@ impl World {
                 let names = names.into_iter().collect();
                 let name = super::replacement::text(c, chooser, source, "CARD_NAME", names)?;
                 vec![Stored::CardName(name)]
+            }
+            // CR 702.167c, 205.2a. A card type that at least two of the objects have.
+            ChoiceKind::CardType
+                if let Some(ChoiceCandidates::Selector(among)) = &spec.candidates =>
+            {
+                let env = before.unwrap_or(self);
+                let ids = interp::select_objects(env, ctx, among)
+                    .map_err(|e| failure(e.to_string()))?
+                    .items;
+                let mut found: std::collections::BTreeMap<String, usize> =
+                    std::collections::BTreeMap::new();
+                for id in ids.into_iter().filter(|id| Some(*id) != entering) {
+                    let Some(view) = InterpEnv::object(env, id).filter(|o| !o.face_down) else {
+                        continue;
+                    };
+                    for kind in view.characteristics.card_types {
+                        *found.entry(kind).or_default() += 1;
+                    }
+                }
+                let shared: Vec<String> = (found.into_iter())
+                    .filter(|(_, n)| *n > 1)
+                    .map(|(kind, _)| kind)
+                    .collect();
+                if shared.is_empty() {
+                    return Ok(vec![]);
+                }
+                let source = ctx.source.ok_or_else(|| failure("no source".into()))?;
+                let kind = super::replacement::text(c, chooser, source, "CARD_TYPE", shared)?;
+                vec![Stored::CardType(kind)]
             }
             ChoiceKind::Color if let Some(ChoiceCandidates::Selector(among)) = &spec.candidates => {
                 let (min, max) = among_colors(spec).unwrap_or((0, 1));

@@ -293,7 +293,7 @@ impl CanonicalEncode for AmountOp {
 /// A rewrite of an event (REQ-EVENT-001, CR 614.6).
 ///
 /// Canonical tags: `SetDestination` 0, `SetController` 1, `SetFaceDown` 2, `Amount` 3,
-/// `EntersAsCopyOf` 4, `SetDamageTarget` 5, then the operand.
+/// `EntersAsCopyOf` 4, `SetDamageTarget` 5, then the operand, and `ToLibraryBottom` 6 alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Modification {
     /// `ZoneChange`: the destination zone kind; the rest of the request is kept, except that
@@ -313,6 +313,8 @@ pub enum Modification {
     /// `Damage`: redirect to another player or damageable permanent (CR 614.9).
     /// The registering host must exclude players who have left the game.
     SetDamageTarget(DamageTarget),
+    /// `ZoneChange`: the bottom of the owner's library is the destination.
+    ToLibraryBottom,
 }
 
 impl crate::rename::Rename for Modification {
@@ -327,7 +329,8 @@ impl crate::rename::Rename for Modification {
             Self::SetDestination(_)
             | Self::SetController(_)
             | Self::SetFaceDown(_)
-            | Self::Amount(_) => (),
+            | Self::Amount(_)
+            | Self::ToLibraryBottom => (),
         }
     }
 }
@@ -360,6 +363,7 @@ impl CanonicalEncode for Modification {
                 put_variant(out, 4);
                 o.encode_canonical(out);
             }
+            Modification::ToLibraryBottom => put_variant(out, 6),
         }
     }
 }
@@ -685,9 +689,9 @@ impl ReplacementEffect {
             let zone_or_token =
                 matches!(kind, BusEventKind::ZoneChange | BusEventKind::CreateToken);
             let fits = match m {
-                Modification::SetDestination(_) | Modification::SetFaceDown(_) => {
-                    kind == BusEventKind::ZoneChange
-                }
+                Modification::SetDestination(_)
+                | Modification::SetFaceDown(_)
+                | Modification::ToLibraryBottom => kind == BusEventKind::ZoneChange,
                 Modification::SetDamageTarget(_) => kind == BusEventKind::Damage,
                 Modification::SetController(_) | Modification::EntersAsCopyOf(_) => zone_or_token,
                 Modification::Amount(op) => {

@@ -498,6 +498,7 @@ impl World {
             | "native.spell.gain_control"
             | "native.spell.give_ability"
             | "native.spell.random_targets"
+            | "native.spell.to_library_instead"
             | "native.zone.chosen_pile"
             | "native.trigger.unless_paid" => {
                 self.run_special_native(id, choices, &ctx, call.params)?;

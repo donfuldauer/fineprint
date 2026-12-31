@@ -1752,7 +1752,7 @@ impl World {
             let GameEvent::ZoneChange { object, cause, .. } = instance.event() else {
                 continue;
             };
-            let Some(record) = self.zones.object(*object) else {
+            let Some(record) = self.zones.object(*object).copied() else {
                 continue;
             };
             // CR 614.1a. A permission can send the spell to the bottom of the library instead.
@@ -1780,23 +1780,17 @@ impl World {
                     });
             let grave_only =
                 record.zone == ZoneId::Stack && self.play.stack_grave_exile.contains(object);
-            if to_bottom {
+            if to_bottom
+                || (record.zone == ZoneId::Stack && self.play.stack_grave_library.contains(object))
+            {
                 let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
                 matcher.affected_object = Some(*object);
                 matcher.from = Some(ZoneKind::Stack);
                 matcher.to = Some(ZoneKind::Graveyard);
-                let below = GameEvent::ZoneChange {
-                    object: *object,
-                    request: MoveRequest {
-                        position: crate::zones::Position::Bottom,
-                        ..MoveRequest::new(ZoneKind::Library)
-                    },
-                    cause: *cause,
-                };
                 let id = self.next_effect_id();
-                let effect = ReplacementEffect::new(id, matcher, Action::Instead(vec![below]));
+                let instead = Action::Modify(Modification::ToLibraryBottom);
                 registry
-                    .add(effect.with_source(*object))
+                    .add(ReplacementEffect::new(id, matcher, instead).with_source(*object))
                     .map_err(|e| failure(e.to_string()))?;
                 ids.push((id, *object, false));
             }
@@ -2962,6 +2956,14 @@ impl EffectHost for World {
     }
     fn can_put_counter(&self, object: ObjectId, kind: &str) -> bool {
         self.counter_placement_allowed(crate::events::CounterTarget::Object(object), kind)
+    }
+    fn replace_countering(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        spells: Vec<ObjectId>,
+    ) -> Result<Vec<ObjectId>, Interrupt> {
+        self.exile_instead_of_countering(choices, player, spells)
     }
     fn prohibited(&self, what: &Prohibited) -> bool {
         match *what {

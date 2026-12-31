@@ -832,6 +832,20 @@ impl TriggerEnv for Views<'_> {
     fn damaged_by_this_turn(&self, view: StateView, source: ObjectId, object: ObjectId) -> bool {
         self.at(view).source_damaged_this_turn(source, object)
     }
+    fn was_attacked_by(
+        &self,
+        view: StateView,
+        reg: &TriggerRegistration,
+        player: PlayerId,
+        pred: &PredicateAST,
+    ) -> bool {
+        let w = self.at(view);
+        let ctx = matcher_context(w, reg);
+        w.play.assailants.iter().any(|(attacked, creature)| {
+            *attacked == player
+                && interp::eval_predicate_object(w, &ctx, pred, creature) == Ok(true)
+        })
+    }
     fn predicate_holds(
         &self,
         v: StateView,

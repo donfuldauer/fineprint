@@ -2525,8 +2525,9 @@ fn req_dsl_007_printed_activators() {
     for who in ["ANY_PLAYER", "OPPONENTS", "OWNER", "ENCHANTED_CONTROLLER"] {
         accept_both::<ActivatedAbilityAST>(&with(paid, &format!(r#""activators":"{who}""#)));
     }
+    let made = r#""activators":"ANY_PLAYER","isManaAbility":true"#;
+    accept_both::<ActivatedAbilityAST>(&with(paid, made));
     for extra in [
-        r#""activators":"ANY_PLAYER","isManaAbility":true"#,
         r#""activators":"OPPONENTS","isLoyalty":true"#,
         r#""activators":"ANY_PLAYER","functionsIn":["HAND"]"#,
     ] {

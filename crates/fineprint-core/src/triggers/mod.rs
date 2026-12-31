@@ -105,6 +105,8 @@ pub(crate) const MAX_WAITING_TRIGGERS: usize = 4096;
 pub(crate) use place::{MODE_ROLL, TARGET_ROLL, TARGET_ROLLS, mode_rolls};
 
 pub(crate) use detect::{
-    COLOR_NUMBERS, EVENT_AMOUNT, GREATEST_VALUE, OTHER_CARDS, RESOLUTION_NUMBER, SPENT_MANA,
-    carry_limits, color_number_key, detect_in_scope, is_event, limited_counts, produced_key,
+    ATTACK_POWER, ATTACK_POWER_BEFORE, ATTACKED_BY, COLOR_NUMBERS, EVENT_AMOUNT,
+    FIRST_ATTACK_POWER, GREATEST_VALUE, MIN_ATTACK_POWER, OTHER_CARDS, RESOLUTION_NUMBER,
+    SPENT_MANA, carry_limits, color_number_key, detect_in_scope, is_event, limited_counts,
+    produced_key,
 };

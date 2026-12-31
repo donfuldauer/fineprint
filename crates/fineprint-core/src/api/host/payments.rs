@@ -45,6 +45,8 @@ use fineprint_dsl::expr::{
 };
 use fineprint_dsl::mana::{Color, ManaSymbol};
 
+/// The last step of a mana ability that makes no mana if a player pays.
+const UNLESS_PAID: &str = "native.mana.unless_paid";
 /// The variable for the card that was sacrificed for the cost of the spell or ability, as it is
 /// after that (CR 400.7, 608.2h).
 const COST_SACRIFICED: &str = "$costSacrificed";
@@ -1473,6 +1475,7 @@ impl World {
                                 | "nextCast"
                                 | "resolvedPriceId"
                                 | "timing"
+                                | super::cost_laws::AS_KEYWORD
                         )
                     })
                     || !r.params.contains_key("spells")
@@ -1493,7 +1496,9 @@ impl World {
                 let subject = view
                     .get_or_insert_with(|| self.proposed_view(player, object, index, "ALTERNATIVE"))
                     .as_ref()?;
-                if !self.matches_spell_view(entry, player, subject.clone()) {
+                if !self.matches_spell_view(entry, player, subject.clone())
+                    || !self.keyword_price_open(r, player, subject)
+                {
                     return None;
                 }
                 let mut grant = r.clone();
@@ -1658,6 +1663,47 @@ impl World {
         req: &CastRequest,
         choice: Option<u32>,
     ) -> Option<(ObjectId, String)> {
+        let (source, grant) = self.chosen_grant(req, choice)?;
+        Some((source?, grant.params.get("usageKey")?.as_str()?.to_owned()))
+    }
+
+    /// CR 702.76a, 702.173a. Whether `player` did what the keyword asks whose cost the grant `rule`
+    /// is, for the spell `subject`; true for a cost of no keyword.
+    fn keyword_price_open(
+        &self,
+        rule: &RuleModification,
+        player: PlayerId,
+        subject: &ObjectView,
+    ) -> bool {
+        let Some(keyword) = rule.params.get(super::cost_laws::AS_KEYWORD) else {
+            return true;
+        };
+        if keyword == "PROWL" {
+            let dealt = self.play.prowl.get(&player);
+            let mut types = subject.characteristics.subtypes.iter();
+            return dealt.is_some_and(|dealt| types.any(|t| dealt.contains(t)));
+        }
+        self.play.freerunning.contains(&player)
+    }
+
+    /// The keyword whose cost the granted alternative cost `choice` of `req` is.
+    pub(super) fn granted_price_keyword(
+        &self,
+        req: &CastRequest,
+        choice: Option<u32>,
+    ) -> Option<String> {
+        let (_, grant) = self.chosen_grant(req, choice)?;
+        let name = grant.params.get(super::cost_laws::AS_KEYWORD)?;
+        name.as_str().map(str::to_owned)
+    }
+
+    /// The grant of the alternative cost `choice` of `req`, if it isn't printed on the spell, with
+    /// its source.
+    fn chosen_grant(
+        &self,
+        req: &CastRequest,
+        choice: Option<u32>,
+    ) -> Option<(Option<ObjectId>, RuleModification)> {
         let CastKind::Spell {
             face_index,
             cast_mode,
@@ -1680,12 +1726,8 @@ impl World {
             })
             .count();
         let index = choice.checked_sub(printed)?;
-        let grants = self.alternative_grants(req.caster, req.object, *face_index);
-        let (source, grant) = grants.get(index)?;
-        Some((
-            (*source)?,
-            grant.params.get("usageKey")?.as_str()?.to_owned(),
-        ))
+        let mut grants = self.alternative_grants(req.caster, req.object, *face_index);
+        (index < grants.len()).then(|| grants.swap_remove(index))
     }
 
     // A choice of both modes already announces the payment. Keep the
@@ -4702,6 +4744,10 @@ impl ActivateState for World {
         };
         let (alt, additional) = self.chosen_costs(req, prop);
         keywords::record_spell_history(&mut h, alt.as_deref(), &additional);
+        // CR 607.2j. A price that an effect gives as the cost of a keyword was paid as that cost.
+        if let Some(name) = self.granted_price_keyword(req, prop.costs.alternative) {
+            h.costs_paid.push(name.to_ascii_lowercase());
+        }
         if let Some(i) = prop.costs.alternative
             && self.keyword_cost_spec(req).alternative_costs.len() > 1
         {
@@ -4923,6 +4969,11 @@ impl World {
                     && call.params.len() == 1
                     && call.params.get("objects") == Some(&serde_json::json!({"ref":"SELF"}))
             }
+            // CR 602.5d, 118.12a. Only with priority, never while another cost is paid.
+            Instruction::NativeEffect(call) if call.id == UNLESS_PAID => {
+                a.timing == Some(fineprint_dsl::ability::ActivationTiming::Instant)
+                    && Self::mana_ransom(call).is_some()
+            }
             // A roll or flip with nothing of its own after it.
             Instruction::RandomTrial { body, .. } => body.is_empty(),
             // CR 603.7a. Nothing is chosen as the ability is created, so it needs no announcement.
@@ -4964,6 +5015,48 @@ impl World {
         } else {
             (outputs, Some(tail))
         }
+    }
+
+    /// The players and the cost of the step [`UNLESS_PAID`] of a mana ability.
+    fn mana_ransom(
+        call: &fineprint_dsl::effect::NativeEffectAST,
+    ) -> Option<(fineprint_dsl::expr::PlayerSelectorAST, Vec<CostAST>)> {
+        let read = |key: &str| call.params.get(key).cloned();
+        let players: fineprint_dsl::expr::PlayerSelectorAST =
+            serde_json::from_value(read("players")?).ok()?;
+        let costs: Vec<CostAST> = serde_json::from_value(read("costs")?).ok()?;
+        (call.version == 1 && call.params.len() == 2 && !costs.is_empty())
+            .then_some((players, costs))
+    }
+
+    /// CR 118.12a, 101.4. Whether one of the players whom the step [`UNLESS_PAID`] of `tail` names
+    /// pays, so that no mana is made. The offer ends with the first payment.
+    fn mana_is_bought_off(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        tail: &[fineprint_dsl::effect::Instruction],
+    ) -> Result<bool, Interrupt> {
+        for step in tail {
+            let fineprint_dsl::effect::Instruction::NativeEffect(call) = step else {
+                continue;
+            };
+            let Some((players, costs)) = (call.id == UNLESS_PAID)
+                .then(|| Self::mana_ransom(call))
+                .flatten()
+            else {
+                continue;
+            };
+            for player in crate::effects::players_of(self, ctx, &players)? {
+                let mut paid = ctx.clone();
+                if crate::effects::EffectHost::pay_resolution_cost(
+                    self, choices, player, &costs, false, &mut paid,
+                )? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// CR 605.3b. What a mode does after its mana: a change of the source itself that asks nothing.
@@ -7759,6 +7852,11 @@ impl World {
     ) {
         use fineprint_dsl::effect::SpendAs;
         for rule in self.play.rules.applying(RuleKind::ManaRule, player) {
+            if rule.action() == Some(super::cost_laws::ONLY_COLORLESS) {
+                let tag = super::cost_laws::only_colorless_tag(&rule.modification.params);
+                purpose.tags.extend(tag);
+                continue;
+            }
             if rule.action() != Some("SPEND_AS")
                 || !self.spends_for(rule, source)
                 || !super::cost_laws::spends_on(rule, ability)
@@ -8986,6 +9084,10 @@ impl World {
             }
             None => {}
         }
+        let context = self.linked_context(p, id);
+        if self.mana_is_bought_off(ctx, &context, tail.unwrap_or_default())? {
+            units.clear();
+        }
         // CR 106.4. Who gets the mana: the controller, or whom the ability names.
         let receivers = match recipient {
             None => vec![chosen_receiver.unwrap_or(p)],
@@ -9040,7 +9142,11 @@ impl World {
         let follow_ups = executed
             .iter()
             .filter(|step| Self::is_mode_follow_up(step))
-            .chain(tail.unwrap_or_default());
+            .chain(tail.unwrap_or_default())
+            .filter(|step| {
+                !matches!(step, fineprint_dsl::effect::Instruction::NativeEffect(call)
+                    if call.id == UNLESS_PAID)
+            });
         for instruction in follow_ups {
             let context = self.linked_context(p, id);
             self.instruction(ctx, &context, instruction)?;

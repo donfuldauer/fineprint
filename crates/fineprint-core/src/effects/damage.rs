@@ -1549,6 +1549,10 @@ fn counter_spell<H: EffectHost>(
         }
         countered.push((id, ability));
     }
+    let spells = countered.iter().filter(|(_, ability)| !ability);
+    let spells: Vec<_> = spells.map(|(id, _)| *id).collect();
+    let left = host.replace_countering(choices, ctx.controller, spells)?;
+    countered.retain(|(id, ability)| *ability || left.contains(id));
     let mut events = Vec::new();
     for (id, ability) in countered {
         if ability {

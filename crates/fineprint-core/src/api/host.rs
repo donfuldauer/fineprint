@@ -1824,6 +1824,7 @@ impl TurnHost for World {
             !self.play.previous_casts.is_empty() && self.uses_turn_fact("turn.lastMaxSpells");
         self.end_chronicle_turn();
         self.play.attack_history.clear();
+        self.play.assailants.clear();
         self.play.block_pairs.clear();
         self.play.combat_power.clear();
         self.play.attacking_players.clear();
@@ -2632,6 +2633,8 @@ mod feat_72_tests;
 mod feat_73_tests;
 #[cfg(test)]
 mod feat_74_tests;
+#[cfg(test)]
+mod feat_75_tests;
 #[cfg(test)]
 mod feat_7_tests;
 #[cfg(test)]

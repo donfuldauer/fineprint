@@ -7,7 +7,7 @@
 
 use core::cmp::Reverse;
 
-use super::{ManaComponent, ManaPool, ManaRider, ManaUnit, SpendPurpose};
+use super::{ManaComponent, ManaPool, ManaRider, ManaType, ManaUnit, SpendPurpose};
 
 /// The units of a pool that pay a cost (REQ-CAST-001).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -35,6 +35,30 @@ const DISTINCT: &str = "distinct-colors:";
 /// The tag for `n` units of the generic part that colored mana pays, no two of the same color.
 pub(crate) fn distinct_colors_tag(n: u64) -> String {
     format!("{DISTINCT}{n}")
+}
+
+/// The purpose tag before the one type of mana, as a letter, that isn't spent only as though it were
+/// colorless.
+const AS_COLORLESS: &str = "spend-only:colorless:";
+
+/// The tag for mana that is spent only as though it were colorless, unless it is of the type
+/// `letter`.
+pub(crate) fn as_colorless_tag(letter: char) -> String {
+    format!("{AS_COLORLESS}{letter}")
+}
+
+/// CR 609.4b. The type as which a unit of the type `kind` is spent for `purpose`.
+fn spent_as(kind: ManaType, purpose: &SpendPurpose) -> ManaType {
+    let own = "WUBRGC".chars().nth(kind.index());
+    let mut rules = purpose
+        .tags
+        .iter()
+        .filter_map(|tag| tag.strip_prefix(AS_COLORLESS));
+    if rules.any(|exempt| exempt.chars().next() != own) {
+        ManaType::Colorless
+    } else {
+        kind
+    }
 }
 
 /// Per-type counts of the units still available: `[nonsnow, snow]` per mana type. The strict ones
@@ -265,6 +289,16 @@ pub(super) fn useful_demand(mut demand: [u64; 8], purpose: &SpendPurpose) -> [u6
             *x = x.saturating_add(extra);
         }
     }
+    // Mana that is spent as colorless is wanted where colorless mana is.
+    let colorless = ManaType::Colorless.index();
+    for kind in ManaType::ALL {
+        if kind != ManaType::Colorless && spent_as(kind, purpose) == ManaType::Colorless {
+            let extra = plain.get(colorless).copied().unwrap_or(0);
+            if let Some(x) = demand.get_mut(kind.index()) {
+                *x = x.saturating_add(extra);
+            }
+        }
+    }
     demand
 }
 
@@ -282,7 +316,10 @@ pub fn plan_payment(
     cost: &ManaComponent,
     purpose: &SpendPurpose,
 ) -> Option<PaymentPlan> {
-    let units = pool.units();
+    let mut units = pool.units().to_vec();
+    for unit in &mut units {
+        unit.mana_type = spent_as(unit.mana_type, purpose);
+    }
     let merged = payment_demand(cost, purpose)?;
     let mut demand = Demand::default();
     for (slot, n) in demand.iter_mut().zip(merged) {

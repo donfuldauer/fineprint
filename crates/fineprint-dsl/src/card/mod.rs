@@ -790,7 +790,7 @@ impl CardDefinitionDSL {
 
 // CR 201.5. Grant objects are incarnations, never identities from a card file.
 // Inspect the canonical, depth-checked tree including open modification parameters.
-// Only the direct L6 grant of a printed attachment can introduce this binding.
+// Only the direct L6 grant of a static ability, to its host or to a group, can introduce this binding.
 fn validate_grant_sources(value: &Value) -> Result<(), String> {
     fn count(v: &Value) -> Result<usize, String> {
         match v {
@@ -821,10 +821,10 @@ fn validate_grant_sources(value: &Value) -> Result<(), String> {
                 let grant = &modification["ability"];
                 if part["type"] == "CHAR"
                     && part["layer"] == "6"
-                    && matches!(
+                    && (matches!(
                         part["affected"]["ref"].as_str(),
                         Some("EQUIPPED" | "ENCHANTED")
-                    )
+                    ) || part["affected"].get("zones").is_some())
                     && modification["op"] == "ADD_ABILITY"
                     && matches!(grant["kind"].as_str(), Some("ACTIVATED" | "TRIGGERED"))
                 {
@@ -836,7 +836,7 @@ fn validate_grant_sources(value: &Value) -> Result<(), String> {
     if total == allowed {
         Ok(())
     } else {
-        Err("GRANT_SOURCE requires an attachment grant".into())
+        Err("GRANT_SOURCE requires a grant by a static ability".into())
     }
 }
 
