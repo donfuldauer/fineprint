@@ -731,8 +731,8 @@ fn req_cast_002_instead_body_leaves_out_one_instruction() {
     }
 }
 
-// REQ-API-002. A live match replaces only the untapping of an untap step, so this replacement of
-// any untapping is reported as left out: the permanent untaps and the turn goes on.
+// REQ-API-002, CR 614.6. The untapping of the untap step is replaced, only the broken instruction
+// is left out, and the turn goes on.
 #[test]
 fn req_api_002_replaced_untapping_never_stops_the_match() {
     let odd = json!({"op":"INSTEAD","instructions":[gain(&unknown()[0]), gain(&lit(2))]});
@@ -743,11 +743,11 @@ fn req_api_002_replaced_untapping_never_stops_the_match() {
     let card = thing("test.maker", abilities);
     let (m, faults) = play(&[card], &["test.maker", "!test.maker"], 3);
     assert_eq!(faults, [["DEFINITION_ERROR"]]);
-    assert_eq!(m.life(0), 21);
-    // It was tapped in turn 1.
+    // One life for tapping in turn 1, and two instead of untapping in turn 3.
+    assert_eq!(m.life(0), 23);
     let maker = m.permanents("test.maker");
     assert_eq!(maker.len(), 1);
-    assert_eq!(maker[0]["status"]["tapped"], json!(false));
+    assert_eq!(maker[0]["status"]["tapped"], json!(true));
 }
 
 // REQ-CAST-002, REQ-EVENT-001, REQ-NET-004. CR 614.1c. One entry rule that can't be carried out is
