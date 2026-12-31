@@ -196,7 +196,7 @@ fn aura(w: &mut World, zone: ZoneKind) -> ObjectId {
         w,
         id,
         json!([{"kind":"KEYWORD","abilityId":"test.enchant","keyword":"ENCHANT",
-            "params":{"selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}}]),
+            "params":{"object":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}}]),
     );
     id
 }
@@ -352,7 +352,10 @@ fn req_dsl_010_auras_return_to_hosts() {
         json!({"objects":bound("$auras"),"store":"back",
             "hosts":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}),
     );
-    assert!(!refused("Artifact", effect(step.clone())));
+    let mut whole = step.clone();
+    whole["params"]["objects"] = json!({"zones":["GRAVEYARD"],
+        "pred":"HAS_CARD_TYPE","value":{"name":"Enchantment"}});
+    assert!(!refused("Artifact", effect(whole)));
     let (mut w, source) = main_phase();
     let host = put(&mut w, P1, ZoneKind::Battlefield, "Creature");
     let auras = [
@@ -469,8 +472,9 @@ fn req_cast_001_one_play_each_turn_with_a_follow_up() {
     };
     let both = json!([{"kind":"STATIC","abilityId":"test.rule","effects":[
         permission("PLAY_PERMISSION", "PLAY_LAND",
-            json!({"pred":"HAS_CARD_TYPE","value":{"name":"Land"}})),
-        permission("CAST_PERMISSION", "CAST", json!({"pred":"IS_CREATURE"}))]}]);
+            json!({"zones":["GRAVEYARD"],"pred":"HAS_CARD_TYPE","value":{"name":"Land"}})),
+        permission("CAST_PERMISSION", "CAST",
+            json!({"zones":["GRAVEYARD"],"pred":"IS_CREATURE"}))]}]);
     assert!(!refused("Enchantment", both.clone()), "{both}");
     let (mut w, source) = main_phase();
     set(&mut w, source, both);
@@ -658,7 +662,7 @@ fn req_ing_008_malformed_shapes_of_these_procedures() {
     for bad in [
         json!({"then":[{"op":"SHUFFLE","player":me()}]}),
         json!({"onceOnYourTurn":true,"then":[]}),
-        json!({"kind":"PLAY_PERMISSION","action":"PLAY_LAND","zone":"LIBRARY",
+        json!({"kind":"PLAY_PERMISSION","action":"PLAY_LAND","zone":"HAND",
             "onceOnYourTurn":true}),
     ] {
         assert!(refused("Enchantment", permission(bad.clone())), "{bad}");

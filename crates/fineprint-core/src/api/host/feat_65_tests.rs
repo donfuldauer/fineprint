@@ -205,10 +205,22 @@ fn req_event_001_instead_of_a_destruction() {
         json!({}),
         json!([{"op":"INSTEAD","instructions":[gain(one())]}]),
     );
-    accept("Enchantment", &[rule(law.clone()), ability.clone()], &[]);
-    for abilities in [rule(law), ability] {
+    // A printed ability is a REPLACEMENT ability. The rule is for the effect of a spell or ability.
+    let turn = json!({"kind":"UNTIL_END_OF_TURN"});
+    let cast = |law: &Value| spell(json!([resolved(&turn, law)]));
+    accept("Sorcery", &[cast(&law)], &[]);
+    accept(
+        "Enchantment",
+        std::slice::from_ref(&ability),
+        &[rule(law.clone())],
+    );
+    for resolves in [true, false] {
         let (mut w, source) = main_phase();
-        set(&mut w, source, abilities);
+        if resolves {
+            run(&mut w, source, resolved(&turn, &law));
+        } else {
+            set(&mut w, source, ability.clone());
+        }
         let bear = put(&mut w, P2, ZoneKind::Battlefield, "Creature");
         let before = life(&w, P1);
         let ctx = named(bear)(source);
@@ -216,19 +228,12 @@ fn req_event_001_instead_of_a_destruction() {
         assert!(on_battlefield(&w, bear));
         assert_eq!(life(&w, P1), before + 1);
     }
-    let exile = |then: Value| {
-        rule(zone_rule(
-            "DIES_TO_EXILE",
-            json!({"objects":creatures(),"then":then}),
-        ))
-    };
-    accept(
-        "Enchantment",
-        &[exile(json!([gain(one())]))],
-        &[exile(json!([]))],
-    );
+    let exile =
+        |then: Value| zone_rule("DIES_TO_EXILE", json!({"objects":creatures(),"then":then}));
+    let more = exile(json!([gain(one())]));
+    accept("Sorcery", &[cast(&more)], &[cast(&exile(json!([])))]);
     let (mut w, source) = main_phase();
-    set(&mut w, source, exile(json!([gain(one())])));
+    run(&mut w, source, resolved(&turn, &more));
     let bear = put(&mut w, P2, ZoneKind::Battlefield, "Creature");
     let before = life(&w, P1);
     let ctx = named(bear)(source);

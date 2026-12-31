@@ -30,8 +30,14 @@ pub(super) fn invalid() -> Interrupt {
     broken("invalid parameter of a native effect")
 }
 
+/// REQ-ING-008. A parameter that is missing, unknown or unreadable in every state of a match, so a
+/// trial blames the definition for it.
+fn malformed() -> Interrupt {
+    broken("malformed parameter of a native effect")
+}
+
 pub(super) fn read<T: DeserializeOwned>(params: &Params, key: &str) -> Result<T, Interrupt> {
-    serde_json::from_value(params.get(key).ok_or_else(invalid)?.clone()).map_err(|_| invalid())
+    serde_json::from_value(params.get(key).ok_or_else(malformed)?.clone()).map_err(|_| malformed())
 }
 
 /// The value of an optional member.
@@ -46,7 +52,7 @@ pub(super) fn only(params: &Params, allowed: &[&str]) -> Result<(), Interrupt> {
     if params.keys().all(|k| allowed.contains(&k.as_str())) {
         Ok(())
     } else {
-        Err(invalid())
+        Err(malformed())
     }
 }
 
@@ -116,6 +122,7 @@ impl World {
                 self.note_division();
                 Ok(())
             }
+            "native.choice.divided" => Err(malformed()),
             _ => Err(invalid()),
         }
     }
