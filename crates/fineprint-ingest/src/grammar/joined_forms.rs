@@ -288,9 +288,25 @@ fn names_no_object(sentence: &str) -> bool {
 }
 
 /// Words that bring another object into a sentence, after which "it" could mean that one.
-const RIVALS: [&str; 13] = [
-    "a", "an", "another", "target", "each", "all", "that", "those", "token", "tokens", "choose",
-    "any", "of",
+const RIVALS: [&str; 18] = [
+    "a",
+    "an",
+    "another",
+    "target",
+    "each",
+    "all",
+    "that",
+    "those",
+    "token",
+    "tokens",
+    "choose",
+    "any",
+    "of",
+    "one",
+    "up",
+    "the",
+    "enchanted",
+    "equipped",
 ];
 
 /// CR 608.2c. "[Event], you gain 1 life. If it's a Bear, ...": nothing before "it" names another
@@ -373,6 +389,8 @@ pub(super) fn event_pronouns(text: &str) -> Option<String> {
         if clear
             && (RIVALS.contains(&word) || !own && word == "~")
             && !(matches!(word, "a" | "an") && (counter || matches!(thing, "card" | "player")))
+            && !(word == "one" && counter)
+            && !(word == "the" && matches!(thing, "battlefield" | "monarch" | "initiative"))
         {
             // "If it's a Bear" and "each opponent" name nothing new either.
             let test = matches!(word, "a" | "an")
