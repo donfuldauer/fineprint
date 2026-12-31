@@ -7,8 +7,8 @@
 //! cards only (R5).
 use super::super::test_support::{P1, P2, defs};
 use super::host_tests::world;
-use super::silent_shapes::silent;
 use super::*;
+use crate::api::IRulesEngine;
 use crate::casting::{ActivateState, CastKind, CastRequest, CastState, PayState, Proposal};
 use crate::choice::{ChoicePayload, ChoiceSession, ChoiceTarget, PendingChoiceRequest, Status};
 use crate::interp::InterpEnv;
@@ -134,6 +134,22 @@ fn on_life(more: Value) -> Value {
         ability[key] = value.clone();
     }
     ability
+}
+
+/// The definition with `ability` is refused, when it is read or when it is registered.
+fn refused(ability: Value) -> bool {
+    let mut def = serde_json::to_value(defs().remove(0)).unwrap();
+    def["cardDefId"] = json!("test.refused");
+    def["faces"][0]["abilities"] = json!([ability]);
+    let Ok(def) = serde_json::from_value::<CardDefinitionDSL>(def) else {
+        return true;
+    };
+    let Ok(def) = def.seal() else {
+        return true;
+    };
+    let mut engine = crate::api::RulesEngine::new();
+    let report = engine.register_card_definitions(vec![def]);
+    !report.rejected.is_empty() || !engine.get_card_support_report().remove(0).faults.is_empty()
 }
 
 /// A creature of the player who chooses.
@@ -272,6 +288,17 @@ fn req_dsl_014_next_spell_has_a_keyword() {
         common(json!({"kind":"ZONE_RULE","action":"GRANT_CAST_TRIGGER","keyword":"CASCADE"})),
     );
     assert!(super::host_tests::faults(&w).is_empty());
+    // A printed rule has no next spell to end with.
+    let printed = |more: Value| {
+        let mut rule = json!({"type":"RULE","kind":"ZONE_RULE","action":"GRANT_CAST_TRIGGER",
+            "keyword":"CASCADE","players":me(),"spells":{"zones":["STACK"]}});
+        for (key, value) in more.as_object().unwrap() {
+            rule[key] = value.clone();
+        }
+        json!({"kind":"STATIC","abilityId":"test.printed","effects":[rule]})
+    };
+    assert!(!refused(printed(json!({}))));
+    assert!(refused(printed(json!({"nextCast":true}))));
     for (held, first) in held.into_iter().zip([true, false]) {
         let req = request(held);
         let proposal = Proposal::default();
@@ -331,13 +358,15 @@ fn req_layer_003_activated_abilities_of_other_permanents() {
         .unwrap();
     refresh(&mut w);
     assert_eq!(activated(&w), 0);
-    let refused = |cards| {
-        let ability = borrow(cards);
-        serde_json::from_value::<AbilityAST>(ability.clone()).is_err()
-            || silent(&ability, false).is_some()
-    };
-    assert!(refused(json!({"zones":["HAND"],"pred":"IS_CREATURE"})));
-    assert!(refused(json!({"zones":["LIBRARY"],"pred":"IS_CREATURE"})));
+    assert!(!refused(borrow(
+        json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"})
+    )));
+    assert!(refused(borrow(
+        json!({"zones":["HAND"],"pred":"IS_CREATURE"})
+    )));
+    assert!(refused(borrow(
+        json!({"zones":["LIBRARY"],"pred":"IS_CREATURE"})
+    )));
 }
 
 /// REQ-EVENT-002. CR 115.1, 603.2c. A player becomes a target as an object does; a trigger without a
