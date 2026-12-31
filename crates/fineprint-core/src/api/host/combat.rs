@@ -77,12 +77,14 @@ pub(super) struct Combat {
     assign_none: BTreeSet<ObjectId>,
     /// Those that assign damage as though their power were positive.
     assign_positive: BTreeSet<ObjectId>,
+    /// The creature to which each of these unblocked attackers assigns its damage.
+    assign_to: BTreeMap<ObjectId, ObjectId>,
     /// The link id of the optional attack cost being paid by tapping and its attacker, set only
     /// during that payment: never encoded or hashed.
     pub(super) paying: Option<(String, ObjectId)>,
 }
 
-crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, assign_positive, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
+crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, assign_positive, assign_to, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
 
 fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
     card.characteristics
@@ -2260,6 +2262,9 @@ impl World {
             }
         }
         for id in DamageHost::attackers(self) {
+            if participants.contains(&id) && !self.is_blocked(id) {
+                self.aim_unblocked(choices, entries, id)?;
+            }
             if !participants.contains(&id) || !self.is_blocked(id) {
                 continue;
             }
@@ -2288,6 +2293,54 @@ impl World {
             if mandatory || crate::effects::ask_yes_no(choices, &ctx, f.controller, "CR 510.1b")? {
                 self.play.combat.as_unblocked.insert(id);
             }
+        }
+        Ok(())
+    }
+
+    /// CR 510.1b. The controller of the unblocked attacker `id` may have it assign its damage to a
+    /// creature of the defending player, if a rule says so.
+    fn aim_unblocked(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        entries: &[RuleEntry],
+        id: ObjectId,
+    ) -> Result<(), Interrupt> {
+        let (Some(f), Some(defender)) = (DamageHost::facts(self, id), self.combat_defender(id))
+        else {
+            return Ok(());
+        };
+        let applies = entries.iter().any(|e| {
+            let assignment = e.modification.params.get("assignment");
+            e.applies_to(f.controller)
+                && assignment.is_some_and(|s| s == "MAY_TO_CREATURE")
+                && self.combat_selects(e, "objects", id)
+        });
+        if !applies || f.power <= 0 {
+            return Ok(());
+        }
+        let mut candidates = self.permanents.ids();
+        candidates.retain(|&c| {
+            self.combat_object(c).is_some_and(|o| {
+                o.controller == Some(defender) && o.characteristics.card_types.contains("Creature")
+            })
+        });
+        let mut ctx = EvalContext::new(f.controller);
+        ctx.source = Some(id);
+        let picked = crate::effects::choose_objects(
+            self,
+            choices,
+            &ctx,
+            crate::effects::ObjectChoice {
+                spec: None,
+                default_chooser: f.controller,
+                candidates,
+                min: 0,
+                max: 1,
+                cr: "CR 510.1b",
+            },
+        )?;
+        if let Some(&creature) = picked.first() {
+            self.play.combat.assign_to.insert(id, creature);
         }
         Ok(())
     }
@@ -2587,6 +2640,81 @@ impl World {
                 ChoiceTarget::Object(o) => AttackTarget::Permanent(o),
             },
         );
+        Ok(())
+    }
+
+    /// CR 508.4. The creature `id` of the attacking player, which neither attacks nor blocks, is
+    /// attacking from now on, without having been declared. `chooser` says whom or what it attacks;
+    /// with `attacked` only what another creature attacks can be named.
+    pub(super) fn become_attacking(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        chooser: PlayerId,
+        id: ObjectId,
+        attacked: bool,
+    ) -> Result<(), Interrupt> {
+        let attackers = DamageHost::attackers(self);
+        let own = self.live_controller(id);
+        let fits = self.combat_object(id).is_some_and(|card| {
+            let types = &card.characteristics.card_types;
+            types.contains("Creature") && !types.contains("Battle")
+        }) && crate::format::paired::members(&self.game, self.attacking_player())
+            .any(|p| Some(p) == own)
+            && !attackers.contains(&id)
+            && self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.combat().blocking.is_empty());
+        if self.events.phase() != Some(crate::events::Phase::Combat) || !fits {
+            return Ok(());
+        }
+        let targets: BTreeSet<_> = attackers
+            .iter()
+            .filter_map(|&a| self.permanents.attack_target(a))
+            .collect();
+        let defenders = AttackHost::defending_players(self);
+        let mut permanents = AttackHost::luminaries(self);
+        permanents.extend(self.battles());
+        permanents.sort_unstable();
+        let mut legal: Vec<ChoiceTarget> = defenders
+            .iter()
+            .copied()
+            .filter(|&p| !self.has_lost(p) && Some(p) != own)
+            .filter(|&p| !attacked || targets.contains(&AttackTarget::Player(p)))
+            .map(ChoiceTarget::Player)
+            .collect();
+        legal.extend(
+            permanents
+                .into_iter()
+                .filter(|(o, p)| defenders.contains(p) && self.live_controller(*o) != own)
+                .filter(|(o, _)| !attacked || targets.contains(&AttackTarget::Permanent(*o)))
+                .map(|(o, _)| ChoiceTarget::Object(o)),
+        );
+        let target = match legal.as_slice() {
+            [] => return Ok(()),
+            &[only] => only,
+            _ => Self::ask_attacked(choices, chooser, id, "CR 508.4", legal)?,
+        };
+        self.set_attacking(
+            id,
+            match target {
+                ChoiceTarget::Player(p) => AttackTarget::Player(p),
+                ChoiceTarget::Object(o) => AttackTarget::Permanent(o),
+            },
+        );
+        if matches!(
+            self.events.step(),
+            Some(
+                Step::DeclareBlockers
+                    | Step::FirstStrikeDamage
+                    | Step::CombatDamage
+                    | Step::EndOfCombat
+            )
+        ) {
+            self.permanents
+                .set_blocked(id, false)
+                .map_err(|e| failure(e.to_string()))?;
+        }
         Ok(())
     }
 
@@ -3175,6 +3303,16 @@ impl AttackHost for World {
         if let Some(store) = entry.modification.params.get(combat::attack::ONLY_NEAREST) {
             return !self.nearest_attack(entry, store.as_str(), creature, target);
         }
+        // Only an attack on such a player, not one on a permanent.
+        if let Some(predicate) = entry
+            .modification
+            .params
+            .get("attackTarget")
+            .and_then(|raw| raw.get("attackedPlayer"))
+        {
+            return matches!(target, AttackTarget::Player(p)
+                if self.defender_matches(entry, predicate, p));
+        }
         if let Some(predicate) = entry
             .modification
             .params
@@ -3662,7 +3800,9 @@ impl BlockState for World {
         // Each pair has its own "by" binding. The detector groups ONE_OR_MORE
         // registrations across the simultaneous declaration, including multiple blockers.
         let previous = self.play.combat.seen_blocked.clone();
-        if !events.blocked_by.is_empty() && self.uses_turn_fact("BLOCK_PAIR_THIS_TURN") {
+        if !events.blocked_by.is_empty()
+            && (self.uses_turn_fact("BLOCK_PAIR_THIS_TURN") || self.uses_text(&["\"blockedByIt\""]))
+        {
             for &(attacker, blocker) in &events.blocked_by {
                 let view = |id| crate::interp::InterpEnv::object(self, id);
                 if let (Some(attacker), Some(blocker)) = (view(attacker), view(blocker)) {
@@ -3761,6 +3901,10 @@ impl DamageHost for World {
         })
     }
     fn attacked(&self, attacker: ObjectId) -> Attacked {
+        if let Some(&id) = self.play.combat.assign_to.get(&attacker) {
+            // All of its damage is assigned to that permanent, as to an attacked battle.
+            return Attacked::Battle { id };
+        }
         match self.permanents.get(attacker).map(|p| p.combat().attack) {
             Some(Attacking::Attacking(Some(AttackTarget::Player(player)))) => {
                 // CR 800.4e. The attacker remains attacking but assigns no player damage.

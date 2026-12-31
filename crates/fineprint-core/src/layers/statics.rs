@@ -205,7 +205,10 @@ fn asks_for_ability_kind(sel: &ObjectSelectorAST) -> bool {
         match p {
             PredicateAST::And(ps) | PredicateAST::Or(ps) => ps.iter().any(asks),
             PredicateAST::Not(p) => asks(p),
-            p => matches!(p, PredicateAST::HasAbility { .. }),
+            p => matches!(
+                p,
+                PredicateAST::HasAbility { .. } | PredicateAST::HasAbilityId { .. }
+            ),
         }
     }
     matches!(sel, ObjectSelectorAST::Filter(f) if f.predicate.as_deref().is_some_and(asks))
@@ -3997,7 +4000,7 @@ fn chosen_words(
         id: key.to_owned(),
         category: match key {
             "chosenColor" | "chosenColor2" => Category::ColorWord,
-            "chosenName" | "chosenName2" => Category::CardName,
+            "chosenName" | "chosenName2" | "chosenName3" => Category::CardName,
             _ => Category::CreatureType,
         },
         value: (chosen(key).filter(|w| !w.is_empty()))
@@ -4641,7 +4644,26 @@ fn group_parts<'a>(
             if c.is_cda == Some(true) || how.text_pass.is_none() || m.params.len() != 1 {
                 return Err(invalid());
             }
-            let color = if fixed {
+            let kind = m.params.get("cardType").filter(|_| fixed);
+            let color = if let Some(kind) = kind {
+                Some(
+                    kind.as_str()
+                        .filter(|s| {
+                            matches!(
+                                *s,
+                                "Artifact"
+                                    | "Battle"
+                                    | "Creature"
+                                    | "Enchantment"
+                                    | "Instant"
+                                    | "Land"
+                                    | "Luminary"
+                                    | "Sorcery"
+                            )
+                        })
+                        .ok_or_else(invalid)?,
+                )
+            } else if fixed {
                 Some(
                     m.params
                         .get("color")
@@ -4675,6 +4697,7 @@ fn group_parts<'a>(
             } else if fixed || m.op == "PROTECTION_FROM_CHOSEN_COLOR" {
                 let keep = if fixed {
                     params.remove("color");
+                    params.remove("cardType");
                     true
                 } else {
                     params
@@ -4698,6 +4721,9 @@ fn group_parts<'a>(
                     _ => "grant.chosenColor".to_owned(),
                 };
                 let quality = match color {
+                    Some(name) if kind.is_some() => {
+                        serde_json::json!({"pred":"HAS_CARD_TYPE","value":{"name":name}})
+                    }
                     Some("colorless") => serde_json::json!({"pred":"IS_COLORLESS"}),
                     Some(name) => serde_json::json!({"pred":"HAS_COLOR","value":{"name":name}}),
                     None => {

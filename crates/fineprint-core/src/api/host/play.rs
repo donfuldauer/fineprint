@@ -5370,6 +5370,7 @@ impl World {
         );
         if action_kind == "FORETELL" {
             self.note_foretold(p, new);
+            self.record_foretold(new);
             return self.special_action_taken(p, id, new, action_kind);
         }
         Ok(())

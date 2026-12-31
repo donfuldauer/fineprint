@@ -953,10 +953,15 @@ impl World {
                     });
                     common == (what == S::CreatureType)
                 }
+                S::ArtifactOrCreature => ["Artifact", "Creature"]
+                    .into_iter()
+                    .any(|t| c.card_types.contains(t) && d.card_types.contains(t)),
                 S::Color => c.colors.bits() & d.colors.bits() != 0,
                 S::Name => c.names.iter().any(|n| d.names.contains(n)),
             },
             PreviousTest::AttachedTo => self.attached_to(id) == Some(Referent::Object(first)),
+            PreviousTest::BlockedByIt => (self.play.block_pairs.iter())
+                .any(|(attacker, blocker)| attacker.id == id && blocker.id == first),
             PreviousTest::SameController => {
                 a.controller.is_some() && a.controller == self.live_controller(id)
             }

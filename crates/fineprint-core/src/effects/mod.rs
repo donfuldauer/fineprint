@@ -254,6 +254,11 @@ pub trait EffectHost: InterpEnv {
     fn referenced_damage_sources(&self) -> Vec<ObjectId> {
         Vec::new()
     }
+    /// Whether it is `player`'s turn, before its first combat phase.
+    fn combat_ahead(&self, _player: PlayerId) -> bool {
+        false
+    }
+
     /// Whether the damage bus checks live prevention groups before each batch.
     fn supports_live_prevention(&self) -> bool {
         false

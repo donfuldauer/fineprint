@@ -1258,6 +1258,7 @@ fn values(p: &crate::keywords::ParamSpec) -> Vec<Value> {
         K::Selector => vec![json!({"ref":"SELF"}), creature],
         K::Flag => vec![json!(true)],
         K::Count => vec![json!(1)],
+        K::Value => vec![json!({"LITERAL":1})],
         K::ActivationPrice => vec![json!({"op":"REDUCE","amount":{"LITERAL":1}})],
         K::Player => vec![json!({"ref":"CONTROLLER"})],
         K::Name => vec![json!("x"), json!("LIFE"), json!("POWER")],

@@ -317,6 +317,10 @@ pub trait InterpEnv {
     fn block_pairs_this_turn(&self) -> &[(ObjectView, ObjectView)] {
         &[]
     }
+    /// How many of these blocks are older than the present combat phase; all of them outside one.
+    fn block_pairs_before_combat(&self) -> usize {
+        0
+    }
     /// A player's numeric property; `None` for an unknown player.
     fn player_stat(&self, player: PlayerId, stat: &PlayerStat) -> Option<i64>;
     /// A player's devotion to the given colors.
@@ -336,6 +340,10 @@ pub trait InterpEnv {
     /// `None` for an object that is still there. The default knows no such host.
     fn last_attached_to(&self, _object: ObjectId) -> Option<Referent> {
         None
+    }
+    /// What was attached to an object that has gone as it left the battlefield (CR 608.2h).
+    fn last_attachments(&self, _object: ObjectId) -> Vec<ObjectId> {
+        Vec::new()
     }
     /// The defending player `attacker`'s abilities refer to (CR 508.5): the player `attacker`
     /// is attacking, the controller of the luminary it is attacking, or the protector of

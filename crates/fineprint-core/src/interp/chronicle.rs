@@ -76,13 +76,21 @@ pub struct Chronicle {
     pub(crate) loyalty_uses: BTreeMap<ObjectId, i64>,
     /// The past facts that hold for everything, in a trial of a card only.
     pub(crate) deemed: BTreeSet<String>,
+    /// CR 508.1. The attackers of the last combat in which each player declared attackers.
+    pub(crate) last_combat: BTreeMap<PlayerId, Attacks>,
+    /// CR 601.2i. The spells cast lately: the turn, who cast it, and the spell.
+    pub(crate) casts: BTreeSet<(u64, PlayerId, ObjectId)>,
+    /// How many of this turn's blocks are older than the present combat phase.
+    pub(crate) old_blocks: usize,
+    /// CR 702.143. The turn in which each foretold card, as the object in exile, was foretold.
+    pub(crate) foretold: BTreeMap<ObjectId, u64>,
 
     /// CR 115.1. This turn's announced targets: the spell or activated ability, who announced it,
     /// whether it is a spell, and the object.
     pub(crate) aims: BTreeSet<(ObjectId, (PlayerId, bool), ObjectId)>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, activations, loyalty_uses, attacked_battle, attacks_ever, aims } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, activations, loyalty_uses, attacked_battle, attacks_ever, aims, last_combat, casts, foretold } keep { old_blocks, looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -112,6 +120,7 @@ impl Chronicle {
         self.activations.clear();
         self.loyalty_uses.clear();
         self.aims.clear();
+        self.old_blocks = 0;
     }
 
     /// Whether `object` attacked or blocked between the last two upkeep steps of `player`.
@@ -269,6 +278,22 @@ impl CanonicalEncode for Chronicle {
         if !self.deemed.is_empty() {
             out.extend_from_slice(b"DEEMED");
             self.deemed.encode_canonical(out);
+        }
+        if !self.last_combat.is_empty() {
+            out.extend_from_slice(b"LAST-COMBAT");
+            self.last_combat.encode_canonical(out);
+        }
+        if !self.casts.is_empty() {
+            out.extend_from_slice(b"CASTS");
+            self.casts.encode_canonical(out);
+        }
+        if self.old_blocks > 0 {
+            out.extend_from_slice(b"OLD-BLOCKS");
+            fineprint_base::encode::put_len(out, self.old_blocks);
+        }
+        if !self.foretold.is_empty() {
+            out.extend_from_slice(b"FORETOLD");
+            self.foretold.encode_canonical(out);
         }
         if !self.aims.is_empty() {
             out.extend_from_slice(b"AIMS");

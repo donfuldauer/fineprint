@@ -678,6 +678,9 @@ impl InterpEnv for World {
     fn last_attached_to(&self, id: ObjectId) -> Option<Referent> {
         self.interp_env().last_attached_to(id)
     }
+    fn last_attachments(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.interp_env().last_attachments(id)
+    }
     fn attack_target(&self, attacker: ObjectId) -> Option<Referent> {
         self.interp_env().attack_target(attacker)
     }
@@ -860,6 +863,13 @@ impl InterpEnv for World {
     }
     fn block_pairs_this_turn(&self) -> &[(ObjectView, ObjectView)] {
         &self.play.block_pairs
+    }
+    fn block_pairs_before_combat(&self) -> usize {
+        if self.events.phase() == Some(crate::events::Phase::Combat) {
+            self.play.chronicle.old_blocks
+        } else {
+            self.play.block_pairs.len()
+        }
     }
     fn left_during_effect(&self, id: ObjectId) -> bool {
         self.effect_moves().any(|m| m.old == id)

@@ -288,6 +288,10 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
         // CR 608.2h, 113.7a.
         Some(referent(self.lki.get(id)?.permanent()?.attached_to()?))
     }
+    fn last_attachments(&self, id: ObjectId) -> Vec<ObjectId> {
+        let record = self.lki.get(id);
+        record.map_or_else(Vec::new, |record| record.attached_here().to_vec())
+    }
     fn attack_target(&self, attacker: ObjectId) -> Option<Referent> {
         use crate::permanent::AttackTarget;
         match self.permanents.attack_target(attacker)? {

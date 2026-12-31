@@ -1794,6 +1794,9 @@ impl TurnHost for World {
         {
             self.play.first_combat_finished = true;
         }
+        if phase == Phase::Combat {
+            self.play.chronicle.old_blocks = self.play.block_pairs.len();
+        }
         self.execute_one(GameEvent::PhaseBegins { phase })?;
         self.refresh_turn_windows()?;
         self.scheme_phase(phase)?;
@@ -2407,6 +2410,8 @@ mod feat_47_tests;
 mod feat_48_tests;
 #[cfg(test)]
 mod feat_4_tests;
+#[cfg(test)]
+mod feat_57_tests;
 #[cfg(test)]
 mod feat_5_tests;
 #[cfg(test)]

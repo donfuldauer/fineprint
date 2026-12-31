@@ -5178,6 +5178,7 @@ impl PayState for World {
                 self.play.cast.push((p, o));
             }
             self.record_cast_facts(p, id);
+            self.record_late_cast(p, id);
         }
     }
     fn queue_cast_triggers(&mut self, p: PlayerId, id: ObjectId) {

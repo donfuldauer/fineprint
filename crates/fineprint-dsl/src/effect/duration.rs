@@ -61,6 +61,9 @@ pub enum DurationAST {
         /// The effect ends with the first combat phase of that turn, or with the turn if it has
         /// none (JSON `endsWithCombat`, `true` when given).
         ends_with_combat: bool,
+        /// With `ends_with_combat`: the turn in progress counts too, if it is that player's and its
+        /// combat phase is still to come (JSON `orThisTurn`, `true` when given).
+        or_this_turn: bool,
     },
 }
 
@@ -145,6 +148,19 @@ impl FromJson for DurationAST {
                     Some(Value::Bool(true)) => true,
                     Some(_) => return Err("endsWithCombat must be true".to_owned()),
                 },
+                or_this_turn: match o.opt("orThisTurn")? {
+                    None => false,
+                    Some(Value::Bool(true))
+                        if o.has("endsWithCombat") && !o.has("fromTurnStart") =>
+                    {
+                        true
+                    }
+                    Some(_) => {
+                        return Err(
+                            "orThisTurn must be true, beside endsWithCombat only".to_owned()
+                        );
+                    }
+                },
             },
             other => return Err(format!("unknown duration kind {other:?}")),
         };
@@ -167,6 +183,7 @@ impl Members for DurationAST {
                 player,
                 from_turn_start,
                 ends_with_combat,
+                or_this_turn,
             } => {
                 m.serialize_entry("player", player)?;
                 if *ends_with_combat {
@@ -174,6 +191,9 @@ impl Members for DurationAST {
                 }
                 if *from_turn_start {
                     m.serialize_entry("fromTurnStart", from_turn_start)?;
+                }
+                if *or_this_turn {
+                    m.serialize_entry("orThisTurn", or_this_turn)?;
                 }
                 Ok(())
             }

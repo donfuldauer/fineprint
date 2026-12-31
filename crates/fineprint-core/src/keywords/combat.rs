@@ -111,6 +111,8 @@ const ASSIGNMENT: &str = "assignment";
 const QUALITY: &str = "quality";
 /// The count parameter of rampage, bushido and afflict.
 const N: &str = "n";
+/// The expression that stands for `n`.
+const VALUE: &str = "value";
 /// The banding parameter "bands with other [quality]".
 const BANDS_WITH_OTHER: &str = "bandsWithOther";
 /// The landwalk parameter: the type words of the landwalk.
@@ -861,15 +863,33 @@ const BUSHIDO: KeywordMacro = KeywordMacro {
     name: "Bushido",
     cr_ref: "702.45",
     cr_rules: &["702.45a", "702.45b"],
-    params: N_PARAM,
+    params: BUSHIDO_PARAMS,
     multiplicity: Multiplicity::Independent,
     expand: expand_bushido,
 };
 
+/// `n`, or the expression `value` in its place ("bushido X, where X is ...").
+const BUSHIDO_PARAMS: &[ParamSpec] = &[
+    ParamSpec {
+        name: N,
+        kind: ParamKind::Count,
+        required: false,
+    },
+    ParamSpec {
+        name: VALUE,
+        kind: ParamKind::Value,
+        required: false,
+    },
+];
+
 /// CR 702.45a.
 fn expand_bushido(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
-    let n = count_n(a)?;
-    let pump = || pump_until_end_of_turn(self_ref(), PtValue::Int(n), PtValue::Int(n));
+    let n = match a.value(VALUE)? {
+        Some(value) if a.raw(N).is_none() => PtValue::Expr(value),
+        Some(_) => return Err(a.bad(VALUE, "can't stand beside n")),
+        None => PtValue::Int(count_n(a)?),
+    };
+    let pump = || pump_until_end_of_turn(self_ref(), n.clone(), n.clone());
     let blocks = event(
         EventKind::Blocks,
         self_ref(),

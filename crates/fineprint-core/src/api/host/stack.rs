@@ -1638,11 +1638,16 @@ impl World {
             } else {
                 serde_json::from_value(v.clone()).ok()?
             };
+            // CR 115.1. Only the choice has to meet it, not the target on resolution.
+            let only_as_chosen = match k.params.as_ref()?.get("onlyAsChosen") {
+                None => None,
+                Some(also) => Some(serde_json::from_value(also.clone()).ok()?),
+            };
             slots.push(TargetSlotAST {
                 x_bound: None,
                 single_graveyard: None,
                 per_opponent: None,
-                only_as_chosen: None,
+                only_as_chosen,
                 group: None,
                 total: None,
                 previous: None,

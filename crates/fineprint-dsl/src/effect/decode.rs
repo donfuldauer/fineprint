@@ -510,6 +510,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             to: req(o, "to")?,
             duration: req(o, "duration")?,
             amount: opt(o, "amount")?,
+            live_group: only_true(o, "liveGroup")?,
         },
         "EXCHANGE_LIFE" => I::ExchangeLife {
             first: req(o, "first")?,

@@ -828,6 +828,10 @@ pub(crate) fn detect_in_scope(
                         Some(EventField::Player(player)) => Some(*player),
                         _ => continue,
                     },
+                    Some(BatchBy::DefendingPlayer) => match event.fields.get("defendingPlayer") {
+                        Some(EventField::Player(player)) => Some(*player),
+                        _ => continue,
+                    },
                     Some(BatchBy::Player) => match event.affected_player() {
                         Some(p) => Some(p),
                         None => continue,

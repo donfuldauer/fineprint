@@ -46,14 +46,15 @@ fn unmatched(
         | R::DesignatedPlayer { .. }
         | R::DefendingPlayer
         | R::EachOpponent => (!named).then_some("a player is not its subject"),
-        R::OwnerOf { of } | R::ControllerOf { of } | R::AttackTargetOf { of } => {
-            match of.as_ref() {
-                R::Target { .. } => Some("it names nothing before the ability triggers"),
-                R::Bound { var } if !captured(var) => Some("the variable is not captured"),
-                _ if matches!(reference, R::AttackTargetOf { .. }) => None,
-                _ => (!named).then_some("a player is not its subject"),
-            }
-        }
+        R::OwnerOf { of }
+        | R::ControllerOf { of }
+        | R::DefendingPlayerOf { of }
+        | R::AttackTargetOf { of } => match of.as_ref() {
+            R::Target { .. } => Some("it names nothing before the ability triggers"),
+            R::Bound { var } if !captured(var) => Some("the variable is not captured"),
+            _ if matches!(reference, R::AttackTargetOf { .. }) => None,
+            _ => (!named).then_some("a player is not its subject"),
+        },
         R::ThatPlayer => Some("no player is named before the event"),
         R::Affected => Some("no effect applies to it"),
         // Nothing is targeted for an ability that has yet to trigger.
@@ -489,6 +490,7 @@ mod tests {
             }
             ParamKind::Flag => vec![json!(true)],
             ParamKind::Count => vec![json!(1)],
+            ParamKind::Value => vec![json!({"LITERAL":1})],
             ParamKind::ActivationPrice => vec![json!({"op":"REDUCE","amount":{"LITERAL":1}})],
             ParamKind::Player => {
                 let mut all = refs(&["CONTROLLER", "TARGET", "THAT_PLAYER", "EACH_OPPONENT"]);

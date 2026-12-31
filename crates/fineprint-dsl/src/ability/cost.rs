@@ -235,6 +235,8 @@ wire_enum! {
         DifferentNames => "DIFFERENT_NAMES",
         /// All of them are in the graveyard of one player.
         SameGraveyard => "SAME_GRAVEYARD",
+        /// All of them have one creature type in common (CR 205.3m).
+        SharedCreatureType => "SHARED_CREATURE_TYPE",
     }
 }
 

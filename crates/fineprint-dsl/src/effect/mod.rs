@@ -721,6 +721,9 @@ pub enum Instruction {
         duration: DurationAST,
         /// Total amount that can be redirected over its lifetime.
         amount: Option<ValueExpressionAST>,
+        /// `from` is a filter of permanents, read again for each damage (JSON `liveGroup`, `true`
+        /// when given).
+        live_group: bool,
     },
     /// CR 506.4. Remove attackers or blockers without clearing damage.
     RemoveFromCombat {

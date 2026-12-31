@@ -238,8 +238,13 @@ pub fn resolve_predicate_words(
             lhs: value(lhs)?,
             rhs: value(rhs)?,
         },
-        PredicateAST::BlockPairThisTurn { role, with } => PredicateAST::BlockPairThisTurn {
+        PredicateAST::BlockPairThisTurn {
+            role,
+            with,
+            this_combat,
+        } => PredicateAST::BlockPairThisTurn {
             role: *role,
+            this_combat: *this_combat,
             with: match with {
                 Some(p) => Some(Box::new(resolve_predicate_words(p, stream)?)),
                 None => None,
@@ -266,6 +271,13 @@ pub fn resolve_predicate_words(
         },
         PredicateAST::HasMost { value: v } => PredicateAST::HasMost { value: value(v)? },
         PredicateAST::Enchants { value: w } => PredicateAST::Enchants { value: word(w)? },
+        PredicateAST::HadAttached { matches } => PredicateAST::HadAttached {
+            matches: Box::new(resolve_predicate_words(matches, stream)?),
+        },
+        PredicateAST::DamagedThisGame { by, combat } => PredicateAST::DamagedThisGame {
+            by: Box::new(resolve_predicate_words(by, stream)?),
+            combat: *combat,
+        },
         PredicateAST::Targets { matches } => PredicateAST::Targets {
             matches: Box::new(resolve_predicate_words(matches, stream)?),
         },
@@ -378,6 +390,12 @@ pub fn resolve_value_words(
         ValueExpressionAST::History(q) => ValueExpressionAST::History(Box::new(match &**q {
             HistoryQuery::SpellsCastThisTurn { player, condition } => {
                 HistoryQuery::SpellsCastThisTurn {
+                    player: player.clone(),
+                    condition: pred(condition)?,
+                }
+            }
+            HistoryQuery::SpellsCastSinceYourLastTurn { player, condition } => {
+                HistoryQuery::SpellsCastSinceYourLastTurn {
                     player: player.clone(),
                     condition: pred(condition)?,
                 }

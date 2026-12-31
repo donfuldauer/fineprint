@@ -535,6 +535,11 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::AttackingLuminary { .. }
         | PredicateAST::DamageThisTurn { .. }
         | PredicateAST::BlockPairThisTurn { .. }
+        | PredicateAST::AttackedBy { .. }
+        | PredicateAST::WasAttachedTo { .. }
+        | PredicateAST::HadAttached { .. }
+        | PredicateAST::DamagedThisGame { .. }
+        | PredicateAST::HasAbilityId { .. }
         | PredicateAST::CrewedThisTurn { .. }
         | PredicateAST::CountersPutThisTurn { .. }
         | PredicateAST::AttackedLastTurn { .. }

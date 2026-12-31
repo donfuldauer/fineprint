@@ -192,11 +192,12 @@ impl CanonicalEncode for SpellHistory {
 
 /// The keys of the words that a permanent keeps from a choice (CR 607.2d, CR 614.12c). A text token
 /// with one of these names reads the choice.
-pub(crate) const CHOSEN_WORDS: [&str; 7] = [
+pub(crate) const CHOSEN_WORDS: [&str; 8] = [
     "chosenColor",
     "chosenColor2",
     "chosenName",
     "chosenName2",
+    "chosenName3",
     "chosenType",
     "chosenType2",
     "chosenWord",

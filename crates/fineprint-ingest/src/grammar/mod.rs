@@ -262,6 +262,7 @@ impl ParsedAbility {
                     | "native.permanent.unattach"
                     | "native.spell.double_x"
                     | "native.turn.end_combat"
+                    | "native.combat.become_attacking"
                     | "native.combat.reselect_attack"
                     | "native.turn.control_player"
                     | "native.outside.cast"
