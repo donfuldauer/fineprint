@@ -667,6 +667,8 @@ export interface IRulesEngine {
   registerCardOverrides(overrides: CardOverrideSubmission[]): OverrideRegistrationReport;
   /** Cards that need an override, with status, knownGaps and parser residue (REQ-ING-016). */
   getCardSupportReport(filter?: CardSupportFilter): CardSupportReport;
+  /** Status and format legality of every registered card in a compact table, for card browsers. */
+  getCardCatalog(): CardCatalog;
   /** Size, copies, color identity, banlist, partner validity, AND card support policy (REQ-ING-008). */
   validateDeck(deck: DeckSubmission, format: FormatConfig): DeckValidationResult;
   createMatch(config: MatchConfig, seed: uint64): MatchSessionId;

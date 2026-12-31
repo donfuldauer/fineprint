@@ -31,7 +31,7 @@ export function connect(): Remote & { close(): void; readonly dead: boolean } {
       worker.postMessage({ id: last, method, args } as Call);
     });
   const methods: (keyof HostApi)[] = [
-    "begin", "work", "load", "gaps", "valid", "checkDeck", "create", "next", "answer", "cancel", "passTurn", "reveal", "concede", "legal", "preferences", "replay",
+    "begin", "work", "load", "gaps", "catalog", "valid", "checkDeck", "create", "next", "answer", "cancel", "passTurn", "reveal", "concede", "legal", "preferences", "replay",
   ];
   const remote = Object.fromEntries(methods.map((m) => [m, (...args: unknown[]) => call(m, args)]));
   const link = { close: () => { worker.terminate(); stop("The rules engine was closed."); }, get dead() { return stopped !== null; } };

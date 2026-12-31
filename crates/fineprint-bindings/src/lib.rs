@@ -23,10 +23,10 @@ use fineprint_core::{
     format::{ALL_PRESET_IDS, DeckSubmission, FormatConfig, preset},
     replay::{ReplayLog, ReplayRecorder},
 };
-use fineprint_dsl::card::{CardDefinitionDSL, CardDefinitionError};
+use fineprint_dsl::card::{CardDefinitionDSL, CardDefinitionError, Legality, SupportStatus};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Runs `work` on up to `count` threads at once: the engine starts none itself.
 fn crew(count: usize, work: &(dyn Fn() + Sync)) {
@@ -269,6 +269,32 @@ fn progress(database: &DatabaseImport) -> Value {
     step
 }
 
+/// One short word per card: a letter for each format, then one for the support status. A database
+/// has tens of thousands of cards, so their definitions are too much to hand over for a list.
+fn catalog<'a>(cards: impl Iterator<Item = &'a CardDefinitionDSL>) -> Value {
+    let cards: Vec<_> = cards.collect();
+    let formats: BTreeSet<_> = cards.iter().flat_map(|d| d.legalities.keys()).collect();
+    let rows: serde_json::Map<_, _> = cards
+        .iter()
+        .map(|d| {
+            let legal = formats.iter().map(|f| match d.legalities.get(*f) {
+                Some(Legality::Legal) => 'L',
+                Some(Legality::Banned) => 'B',
+                Some(Legality::Restricted) => 'R',
+                Some(Legality::NotLegal) | None => 'N',
+            });
+            let status = match d.support_status {
+                SupportStatus::Unsupported => 'U',
+                SupportStatus::Partial => 'P',
+                _ => 'F',
+            };
+            let row: String = legal.chain([status]).collect();
+            (d.card_def_id.clone(), row.into())
+        })
+        .collect();
+    json!({ "formats": formats, "cards": rows })
+}
+
 impl Default for Engine {
     fn default() -> Self {
         Self::new()
@@ -495,6 +521,7 @@ impl Engine {
                 Ok(Value::Null)
             }
             ("getCardDefinition", [Value::String(id)]) => Ok(json!(e.engine().card_definition(id))),
+            ("getCardCatalog", []) => Ok(catalog(e.engine().card_definitions())),
             ("registerCardOverrides", [changes]) => e
                 .register_card_overrides(decode(changes.clone())?)
                 .map(|r| json!(r))

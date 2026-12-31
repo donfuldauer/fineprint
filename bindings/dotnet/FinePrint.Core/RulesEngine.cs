@@ -32,6 +32,8 @@ public interface IRulesEngine : IDisposable
     JsonObject? GetCardDefinition(string cardDefId);
     /// <summary>Validate definition overrides and their supporting tests.</summary>
     RegistrationReport RegisterCardOverrides(JsonElement[] changes);
+    /// <summary>Status and format legality of every registered card in a compact table.</summary>
+    JsonObject GetCardCatalog();
     /// <summary>Filter definition support by identifier or status.</summary>
     SupportEntry[] GetCardSupportReport(JsonObject? filter = null);
     /// <summary>Validate one seat's deck against a format.</summary>
@@ -164,6 +166,8 @@ public sealed class RulesEngine : IRulesEngine
     public JsonObject? GetCardDefinition(string cardDefId) => Call<JsonObject?>("getCardDefinition", cardDefId);
     /// <inheritdoc/>
     public RegistrationReport RegisterCardOverrides(JsonElement[] changes) => Call<RegistrationReport>("registerCardOverrides", changes);
+    /// <inheritdoc/>
+    public JsonObject GetCardCatalog() => Call<JsonObject>("getCardCatalog");
     /// <inheritdoc/>
     public SupportEntry[] GetCardSupportReport(JsonObject? filter = null) => Call<SupportEntry[]>("getCardSupportReport", filter);
     /// <inheritdoc/>

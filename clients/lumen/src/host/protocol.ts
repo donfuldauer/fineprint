@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { Answer, CardView, ChoiceAdvice, Deck, DemoStackEntry, GameOver, ImportStepName, PendingChoice, View } from "@fineprint/wasm";
+import type { Answer, CardCatalog, CardView, ChoiceAdvice, Deck, DemoStackEntry, GameOver, ImportStepName, PendingChoice, View } from "@fineprint/wasm";
 import type { Difficulty } from "../ui/contract";
 
 export type DomainEvent = Record<string, unknown> & { type: string };
@@ -55,7 +55,8 @@ export interface Verdict {
   redacted: boolean;
   invalidChoice: boolean;
 }
-export interface HostFormat { id: string; min: number; max: number }
+/** `size` is the smallest main deck. */
+export interface HostFormat { id: string; min: number; max: number; size: number }
 /** Where an import stands. */
 export interface LoadStep {
   step: ImportStepName;
@@ -109,6 +110,8 @@ export interface HostApi {
   load(database: Uint8Array): { formats: HostFormat[] };
   /** What the engine cannot do yet for these cards. Cards that it can play in full are left out. */
   gaps(ids: string[]): Record<string, CardGaps>;
+  /** Legality and status of every card of the database. */
+  catalog(): CardCatalog;
   /** Would the engine accept these decks, one per seat? */
   valid(format: string, decks: Deck[]): boolean;
   create(request: MatchRequest): Frame;

@@ -106,6 +106,8 @@ pub enum Request {
     Work(Duration),
     /// What the engine doesn't know yet about these cards.
     Gaps(Vec<String>),
+    /// Legality and status of every card.
+    Catalog,
     Valid {
         format: String,
         decks: Vec<Value>,
@@ -457,6 +459,7 @@ impl MatchHost {
             Request::Gaps(ids) => self
                 .gaps(ids.iter().map(String::as_str))
                 .map(|gaps| Reply::Data(gaps.into())),
+            Request::Catalog => self.call("getCardCatalog", json!([])).map(Reply::Data),
             Request::Valid { format, decks } => self.valid(&format, &decks).map(Reply::Flag),
             Request::InspectDeck { format, deck } => {
                 self.inspect_deck(&format, &deck).map(Reply::Data)
@@ -542,7 +545,12 @@ impl MatchHost {
         let formats: Vec<_> = list(&engine.call("getFormats", json!([]))?)
             .iter()
             .map(|f| {
-                json!({ "id": f["formatId"], "min": f["players"]["min"], "max": f["players"]["max"] })
+                json!({
+                    "id": f["formatId"],
+                    "min": f["players"]["min"],
+                    "max": f["players"]["max"],
+                    "size": f["deck"]["minMain"],
+                })
             })
             .collect();
         // Sessions belong to the engine that made them.

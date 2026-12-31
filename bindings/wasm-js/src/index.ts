@@ -329,6 +329,14 @@ export interface SupportEntry {
   faults: string[];
   stale: boolean;
 }
+/**
+ * `cards` has one letter per format of `formats`, `L` legal, `B` banned, `R` restricted, `N` not
+ * legal or not named, and then the status: `F` works, `P` partial, `U` unsupported.
+ */
+export interface CardCatalog {
+  formats: string[];
+  cards: Record<string, string>;
+}
 export interface ReplayResult {
   session: SessionId | null;
   stateHash: string | null;
@@ -555,6 +563,10 @@ export class RulesEngine {
   }
   getCardDefinition(cardDefId: string): Data | null {
     return this.#call("getCardDefinition", cardDefId);
+  }
+  /** Status and legality of every registered card, small enough to keep in a client. */
+  getCardCatalog(): CardCatalog {
+    return this.#call("getCardCatalog");
   }
   registerCardOverrides(changes: CardOverride[]): RegistrationReport {
     return this.#call("registerCardOverrides", changes);

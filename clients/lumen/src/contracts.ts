@@ -160,6 +160,8 @@ export interface CardFace {
   /** Every kind of mana a land makes, in a fixed order. Empty when it makes none. */
   landColors?: (ManaColor | "C")[];
   token?: boolean;
+  /** Code of the set that the picture comes from. */
+  set?: string;
 }
 
 export type Halo = "none" | "playable" | "target" | "selected" | "attacking" | "blocking" | "source" | "danger";

@@ -36,6 +36,7 @@ export async function exercise({ cards, bytes, hashes }) {
     );
     check(e.registerCardOverrides([]).rejected.length === 0, "overrides");
     check(Array.isArray(e.getCardSupportReport()), "support");
+    check(e.getCardCatalog().cards[cards[0].cardDefId].length === e.getCardCatalog().formats.length + 1, "catalog");
     const wire = Uint8Array.from(bytes);
     const loaded = e.loadReplayLog(wire);
     check(

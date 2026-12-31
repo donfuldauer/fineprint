@@ -24,6 +24,9 @@ export const layoutOf = (f: CardFace): Layout =>
 export const RARITY: Record<Rarity, string> = { common: "#aeb8c4", uncommon: "#8fd0e8", rare: "#f3c65a", mythic: "#ff7a3c" };
 
 /** Rounded rectangle with cut or ogee corners. */
+/** The title line has room for the front of a card with two sides, or for the first half of a split one. */
+const titleOf = (face: CardFace) => face.name.split(" // ")[0];
+
 function plate(x: number, y: number, w: number, h: number, r: number, kind: "round" | "cut" | "ogee" = "round"): Path2D {
   const p = new Path2D();
   if (kind === "round") p.roundRect(x, y, w, h, r);
@@ -252,7 +255,7 @@ function standard(s: Sheet, face: CardFace, layout: Layout) {
     c.textBaseline = "alphabetic";
     shadowed(c, 5);
     c.fillStyle = "#fff6e2";
-    drawFit(c, face.name, Math.max(left, 44), 73, 598 - Math.max(left, 44), 37, 18, (px) => `700 ${px}px ${TITLE}`);
+    drawFit(c, titleOf(face), Math.max(left, 44), 73, 598 - Math.max(left, 44), 37, 18, (px) => `700 ${px}px ${TITLE}`);
     c.fillStyle = "#efe6d2";
     drawFit(c, face.typeLine, 44, typeY + 33, 490, 26, 15, (px) => `600 ${px}px ${BODY}`);
     c.restore();
@@ -340,7 +343,7 @@ function borderless(s: Sheet, face: CardFace, layout: Layout) {
     c.save();
     shadowed(c, 9);
     c.fillStyle = "#ffffff";
-    drawFit(c, face.name, left, 76, 606 - left, 44, 20, (px) => `700 ${px}px ${TITLE}`);
+    drawFit(c, titleOf(face), left, 76, 606 - left, 44, 20, (px) => `700 ${px}px ${TITLE}`);
     c.fillStyle = "#f3ecdd";
     drawFit(c, face.typeLine, 36, y + 34, layout === "land" ? 550 - (face.landColors?.length ?? 0) * 48 : 520, 27, 15, (px) => `600 ${px}px ${BODY}`);
     if (layout !== "land") drawRules(c, face.text, face.flavor, { family: BODY, color: "#ffffff", strong: mix(METAL[set[0]], "#ffffff", 0.45), weight: 600 },
@@ -416,7 +419,7 @@ function comic(s: Sheet, face: CardFace, layout: Layout) {
   c.translate(Math.max(left, 38), 76);
   c.transform(1, -0.012, -0.14, 1, 0, 0);
   c.fillStyle = "#fffdf4";
-  drawFit(c, face.name.toUpperCase(), 6, 0, 592 - Math.max(left, 38), 42, 17, (px) => `800 ${px}px ${UI}`, 1);
+  drawFit(c, titleOf(face).toUpperCase(), 6, 0, 592 - Math.max(left, 38), 42, 17, (px) => `800 ${px}px ${UI}`, 1);
   c.restore();
   c.save();
   c.translate(42, type + 38);
@@ -539,7 +542,7 @@ function glass(s: Sheet, face: CardFace, layout: Layout) {
     c.save();
     shadowed(c, 6, alpha(MANA[set[0]], 0.8), 0);
     c.fillStyle = "#fff3d2";
-    drawFit(c, face.name, Math.max(left, 48), 72, 594 - Math.max(left, 48), 37, 18, (px) => `700 ${px}px ${TITLE}`);
+    drawFit(c, titleOf(face), Math.max(left, 48), 72, 594 - Math.max(left, 48), 37, 18, (px) => `700 ${px}px ${TITLE}`);
     c.restore();
     c.fillStyle = "#e9dfc8";
     drawFit(c, face.typeLine, 48, foot + 33, 480, 25, 14, (px) => `600 ${px}px ${BODY}`);
@@ -615,7 +618,7 @@ function retro(s: Sheet, face: CardFace, layout: Layout) {
   }
   const right = cost(c, face, 588, 65, 19.5);
   c.fillStyle = ink;
-  drawFit(c, face.name, 54, 78, right - 60, 38, 20, (px) => `600 ${px}px ${BODY}`);
+  drawFit(c, titleOf(face), 54, 78, right - 60, 38, 20, (px) => `600 ${px}px ${BODY}`);
   const type = wy + wh + 48;
   drawFit(c, face.typeLine, 60, type, 440, 28, 15, (px) => `600 ${px}px ${BODY}`);
   const gem = new Path2D(`M566 ${type - 20}l11 11l-11 11l-11 -11Z`);

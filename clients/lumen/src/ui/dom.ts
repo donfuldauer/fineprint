@@ -105,8 +105,9 @@ export function artwork(url: string, cls: string, colors: readonly string[] = []
 export type Portrait = (face: CardFace, width: number) => Promise<HTMLCanvasElement>;
 
 /**
- * A card picture that keeps its shape while it is painted. The factory may hand the same
- * cached canvas to several callers, so this draws a copy.
+ * A card picture that keeps its shape while it is painted. `width` is what the caller expects. When
+ * the picture turns out larger on screen, it is painted again at that size, so it stays sharp. The
+ * factory may hand the same cached canvas to several callers, so this draws a copy.
  */
 export function picture(portrait: Portrait, face: CardFace | null, width: number, cls = "") {
   const box = el("span", "lx-card " + cls);
@@ -120,16 +121,30 @@ export function picture(portrait: Portrait, face: CardFace | null, width: number
   const canvas = el("canvas");
   canvas.setAttribute("aria-hidden", "true");
   box.append(canvas, el("span", "lx-glare"));
-  const pixels = Math.round(width * Math.min(devicePixelRatio || 1, 2));
-  portrait(face, pixels).then((source) => {
-    canvas.width = source.width;
-    canvas.height = source.height;
-    canvas.getContext("2d")?.drawImage(source, 0, 0);
-    box.classList.add("ready");
-  }, () => {
-    box.classList.add("ready", "failed");
-    box.append(el("b", "", face.name));
-  });
+  let asked = 0, shown = 0;
+  const paint = (size: number) => {
+    const pixels = Math.round(size * Math.min(devicePixelRatio || 1, 2));
+    if (pixels <= asked * 1.05) return;
+    asked = pixels;
+    portrait(face, pixels).then((source) => {
+      if (pixels < shown) return;
+      shown = pixels;
+      canvas.width = source.width;
+      canvas.height = source.height;
+      canvas.getContext("2d")?.drawImage(source, 0, 0);
+      box.classList.add("ready");
+    }, () => {
+      if (shown || box.classList.contains("failed")) return;
+      box.classList.add("ready", "failed");
+      box.append(el("b", "", face.name));
+    });
+  };
+  paint(width);
+  let wait: ReturnType<typeof setTimeout> | undefined;
+  new ResizeObserver(([{ contentRect }]) => {
+    clearTimeout(wait);
+    wait = setTimeout(() => { if (box.isConnected) paint(contentRect.width); }, 120);
+  }).observe(box);
   return box;
 }
 
