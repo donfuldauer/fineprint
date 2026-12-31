@@ -949,6 +949,7 @@ pub(crate) fn activate_with<S: ActivateState>(
         default,
         additional: None,
         symbols,
+        payable: None,
     };
     let (stack_object, proposal) =
         match announce_with(&mut txn.state_mut().inner, ctx, request, &hints)? {

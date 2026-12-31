@@ -20711,3 +20711,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** CR 731.3a. One permanent leaves, but an effect that follows it finds each of its cards, as FOLLOW_MOVE already does.
 
 **Alternatives:** a second trigger for the other card (the permanent died only once).
+
+## Additional costs that can't be paid aren't asked for
+
+**Decision:** the question for the costs of a spell lists only the additional costs that the player could pay together with the rest of the price, a repeatable one as often as it can be paid. If nothing is left to ask, there is no question. The answer names a cost by its place in the list that was asked. Mana the player can still make counts, also from abilities that cost {T} and life. The question stays complete if a mana ability is available that only the player can decide on, if the search reaches its limit, or if not even the plain price looks payable. A cost with a fallback whose first branch can't be paid takes the fallback.
+
+**Rationale:** REQ-CAST-001, CR 601.2b, 601.2h. Announcing a cost that can't be paid only reverses the cast. One rule in the engine serves every client.
+
+**Alternatives:** hiding the question in each client (they don't know what is payable); marking unpayable costs in the payload (still a question with one answer).
