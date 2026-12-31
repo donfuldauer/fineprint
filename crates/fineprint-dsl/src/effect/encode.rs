@@ -205,6 +205,9 @@ impl Instruction {
             }
             I::CreateCopyToken {
                 except: Some(e), ..
+            }
+            | I::CopySpellOrAbility {
+                except: Some(e), ..
             } => check_opaque_map(e, true, "except"),
             I::CastFrom {
                 alt_cost: Some(c), ..
@@ -1196,10 +1199,12 @@ impl Instruction {
                 objects,
                 new_targets,
                 copier,
+                except,
             } => {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "newTargets", new_targets.as_ref())?;
-                put_opt(m, "copier", copier.as_ref())
+                put_opt(m, "copier", copier.as_ref())?;
+                put_opt(m, "except", except.as_ref())
             }
             I::ChangeTargets { objects, choice } => {
                 m.serialize_entry("objects", objects)?;

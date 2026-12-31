@@ -29,6 +29,8 @@ pub const BATCH_PLAYER: &str = "$batch.player";
 
 /// Numeric amount of an event, independent of the source's X.
 pub(crate) const EVENT_AMOUNT: &str = "$eventAmount";
+/// The start of the names of the numbers that a resolution notes for its own instructions.
+pub(crate) const RESOLUTION_NUMBER: &str = "resolution.";
 
 /// A triggered ability as registered on an object (REQ-EVENT-002). Only abilities with a
 /// [`Trigger::Event`] trigger are considered by [`detect`]; others are ignored.

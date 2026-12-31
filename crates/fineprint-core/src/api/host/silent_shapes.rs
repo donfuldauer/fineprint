@@ -59,7 +59,8 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
             let effects = map.get("effects")?.clone();
             let effects: Vec<StaticEffect> = serde_json::from_value(effects).ok()?;
             let rule = effects.iter().find_map(|e| match e {
-                StaticEffect::Rule(rule) => super::damage_rules::damage_rule_fault(rule),
+                StaticEffect::Rule(rule) => super::damage_rules::damage_rule_fault(rule)
+                    .or_else(|| super::cast_grants::cast_grant_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
             });
             rule.or_else(|| unread_entry_grant(&effects, false))
@@ -118,7 +119,8 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::payments::land_output::output_law_fault(rule))
                         .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))
                         .or_else(|| super::entry_ban::entry_ban_fault(rule))
-                        .or_else(|| super::extra_turns::skipped_turn_fault(rule)),
+                        .or_else(|| super::extra_turns::skipped_turn_fault(rule))
+                        .or_else(|| super::cast_grants::cast_grant_fault(rule)),
                     StaticEffect::Char(_) | StaticEffect::Player(_) => None,
                 })
             }),

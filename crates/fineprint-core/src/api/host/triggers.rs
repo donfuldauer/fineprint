@@ -74,6 +74,14 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                     .insert(k.clone(), interp::ChosenValue::Number(*n));
                 continue;
             }
+            // CR 603.12. A number of the resolution that created a reflexive trigger.
+            EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))
+                if k.starts_with(RESOLUTION_NUMBER) =>
+            {
+                ctx.chosen
+                    .insert(k.clone(), interp::ChosenValue::Number(*n));
+                continue;
+            }
             // CR 702.121a. Melee's own X, read after any X of its source.
             EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))
                 if k == "$entryX" || k == "$meleeOpponents" =>

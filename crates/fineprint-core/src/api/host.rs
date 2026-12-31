@@ -38,6 +38,7 @@ pub(crate) use payments::check_cost_sizes;
 pub(crate) use silent_shapes::check_mode_counts;
 mod awaken;
 mod carnival;
+mod cast_grants;
 mod casual;
 #[cfg(test)]
 mod checkpoint_tests;
@@ -2161,6 +2162,8 @@ mod transformed_tests;
 mod back_face_entry_tests;
 #[cfg(test)]
 mod feat_3_tests;
+#[cfg(test)]
+mod feat_1_tests;
 #[cfg(test)]
 mod shared_shapes_tests;
 

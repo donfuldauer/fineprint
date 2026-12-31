@@ -1628,6 +1628,7 @@ fn expand_epic(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             }),
             new_targets: Some(true),
             copier: None,
+            except: None,
         }],
         captures: Some(BTreeMap::from([(EPIC_VAR.to_owned(), self_ref())])),
         one_shot: false,

@@ -512,6 +512,7 @@ impl Reads<'_> {
                 CopyException::SetNames(_)
                 | CopyException::SetManaCost(_)
                 | CopyException::SetColors(_)
+                | CopyException::AddColors(_)
                 | CopyException::SetSupertypes(_)
                 | CopyException::SetCardTypes(_)
                 | CopyException::SetSubtypes(_)

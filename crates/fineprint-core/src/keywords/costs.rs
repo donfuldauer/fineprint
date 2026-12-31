@@ -861,6 +861,7 @@ fn expand_casualty(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         objects: self_ref(),
         new_targets: Some(true),
         copier: None,
+        except: None,
     };
     let k1 = triggered(
         a,

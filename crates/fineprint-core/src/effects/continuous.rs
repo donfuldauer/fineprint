@@ -809,6 +809,67 @@ pub(crate) fn reflexive_on(
     reflexive_triggers(source, controller, &ability, captured, 1, false)
 }
 
+/// CR 603.12, 608.2h. Captures every other variable and every number of this resolution that the
+/// reflexive `ability` names: "target creature card exiled this way", "the number of cards discarded
+/// this way". A group is kept whole, also when it is empty.
+fn capture_named(
+    ctx: &EvalContext,
+    ability: &fineprint_dsl::ability::TriggeredAbilityAST,
+    captured: &mut BTreeMap<String, EventField>,
+) {
+    let Ok(text) = serde_json::to_string(ability) else {
+        return;
+    };
+    let names = |key: &str| text.contains(&format!("\"{key}\""));
+    for (key, items) in &ctx.bindings {
+        if captured.contains_key(key) || !names(key) {
+            continue;
+        }
+        let objects: Option<Vec<ObjectId>> = items
+            .iter()
+            .map(|item| match item {
+                Referent::Object(o) => Some(*o),
+                Referent::Player(_) => None,
+            })
+            .collect();
+        match (objects, items.as_slice()) {
+            (Some(ids), [Referent::Object(o)]) if ids.len() == 1 => {
+                captured.insert(key.clone(), EventField::Object(*o));
+            }
+            (Some(ids), _) => {
+                captured.insert(key.clone(), EventField::Objects(ids));
+            }
+            // The later ones of a group with players have names of their own, as in a delayed
+            // trigger.
+            (None, _) => {
+                for (k, item) in items.iter().enumerate() {
+                    let name = if k == 0 {
+                        key.clone()
+                    } else {
+                        format!("{key}#{k}")
+                    };
+                    let field = match item {
+                        Referent::Object(o) => EventField::Object(*o),
+                        Referent::Player(p) => EventField::Player(*p),
+                    };
+                    captured.insert(name, field);
+                }
+            }
+        }
+    }
+    for (key, value) in &ctx.chosen {
+        if let crate::interp::ChosenValue::Number(n) = value
+            && key.starts_with(crate::triggers::RESOLUTION_NUMBER)
+            && names(key)
+        {
+            captured.insert(
+                key.clone(),
+                EventField::Value(fineprint_dsl::ability::FilterValue::Int(*n)),
+            );
+        }
+    }
+}
+
 /// REFLEXIVE_TRIGGER (CR 603.12, CR 603.12a): runs `ifActionTaken` in order through
 /// [`FlowHost::execute_nested`], counts how many times the
 /// action happened, and queues one reflexive trigger per occurrence (`repeated_payment` is
@@ -883,6 +944,7 @@ fn reflexive<H: FlowHost>(
                 captured.insert(key.to_owned(), field);
             }
         }
+        capture_named(ctx, &ability, &mut captured);
     }
     let pending = reflexive_triggers(source, ctx.controller, &ability, captured, n, false);
     if !pending.is_empty() {

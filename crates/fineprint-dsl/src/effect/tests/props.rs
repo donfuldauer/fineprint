@@ -491,6 +491,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             objects: sel(rng),
             new_targets: flag(rng),
             copier: maybe(rng, gen_player),
+            except: None,
         },
         33 => I::ChangeTargets {
             objects: sel(rng),

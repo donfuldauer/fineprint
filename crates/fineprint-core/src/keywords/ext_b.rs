@@ -1650,6 +1650,7 @@ fn expand_conspire(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: self_ref(),
             new_targets: Some(true),
             copier: None,
+            except: None,
         }],
     );
     k1.intervening_if = Some(paid(&key));

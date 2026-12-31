@@ -1240,7 +1240,8 @@ impl World {
         let mut repeatable = Vec::new();
         let mut capacity = 0;
         let mut mana_repeat = false;
-        let rules = self.announcement_rules(req, *face_index, cast_mode);
+        let mut rules = self.announcement_rules(req, *face_index, cast_mode);
+        rules.extend(self.granted_cast_costs(req));
         let paired = rules.iter().filter_map(kicker_fee).nth(1).is_some();
         for r in rules {
             let Some(name) = r.params.get("keyword").and_then(|v| v.as_str()) else {
@@ -1337,6 +1338,7 @@ impl World {
                     && own_cost(r)
             });
             self.mark_modal_teamwork(req, &mut out);
+            out.extend(self.granted_cast_costs(req));
         }
         out.extend(self.imposed_costs(req));
         out

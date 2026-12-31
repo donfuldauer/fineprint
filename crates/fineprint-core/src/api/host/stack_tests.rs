@@ -145,6 +145,7 @@ fn req_cast_003_copy_choices_and_division_are_independent() {
                 objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                 new_targets: None,
                 copier: None,
+                except: None,
             },
         )
         .expect("copy");
@@ -1080,6 +1081,7 @@ fn req_cast_002_grave_cast_destination_tracks_one_spell() {
                         objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
                         new_targets: None,
                         copier: None,
+                        except: None,
                     },
                 )
                 .unwrap();

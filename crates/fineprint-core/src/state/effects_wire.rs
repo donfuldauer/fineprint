@@ -272,6 +272,7 @@ pub(super) enum CopyExceptionWire {
     SetToughness(ValueExpressionAST),
     NotCopied(CopiedWire),
     RemoveSupertypes(BTreeSet<String>),
+    AddColors(ColorBitmask),
 }
 
 /// A [`CopiedCharacteristic`].
@@ -444,6 +445,7 @@ impl From<&CopyException> for CopyExceptionWire {
             CopyException::SetNames(s) => CopyExceptionWire::SetNames(s.clone()),
             CopyException::SetManaCost(c) => CopyExceptionWire::SetManaCost(c.clone()),
             CopyException::SetColors(c) => CopyExceptionWire::SetColors(*c),
+            CopyException::AddColors(c) => CopyExceptionWire::AddColors(*c),
             CopyException::SetSupertypes(s) => CopyExceptionWire::SetSupertypes(s.clone()),
             CopyException::SetCardTypes(s) => CopyExceptionWire::SetCardTypes(s.clone()),
             CopyException::SetSubtypes(s) => CopyExceptionWire::SetSubtypes(s.clone()),
@@ -465,6 +467,7 @@ impl From<CopyExceptionWire> for CopyException {
             CopyExceptionWire::SetNames(s) => CopyException::SetNames(s),
             CopyExceptionWire::SetManaCost(c) => CopyException::SetManaCost(c),
             CopyExceptionWire::SetColors(c) => CopyException::SetColors(c),
+            CopyExceptionWire::AddColors(c) => CopyException::AddColors(c),
             CopyExceptionWire::SetSupertypes(s) => CopyException::SetSupertypes(s),
             CopyExceptionWire::SetCardTypes(s) => CopyException::SetCardTypes(s),
             CopyExceptionWire::SetSubtypes(s) => CopyException::SetSubtypes(s),

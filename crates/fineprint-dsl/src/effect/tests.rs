@@ -289,7 +289,11 @@ fn catalogue() -> Vec<Case> {
         case(
             "COPY_SPELL_OR_ABILITY",
             vec![("objects", obj())],
-            vec![("newTargets", json!(true)), ("copier", plr())],
+            vec![
+                ("newTargets", json!(true)),
+                ("copier", plr()),
+                ("except", json!({"": true})),
+            ],
         ),
         case(
             "CHANGE_TARGETS",
