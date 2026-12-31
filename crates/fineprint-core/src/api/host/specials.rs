@@ -62,7 +62,6 @@ impl Route {
 pub(super) const IGNORE_COST: &str = "ignoreCost";
 /// The member of a live rule that names the ability which is ignored.
 pub(super) const IGNORED_KEY: &str = "ignoredKey";
-/// The special action of ignoring the effect of a static ability (CR 116.2d).
 
 /// The costs of [`IGNORE_COST`], if they can be paid for a special action.
 pub(super) fn ignore_cost(rule: &fineprint_dsl::ability::RuleModification) -> Option<Vec<CostAST>> {

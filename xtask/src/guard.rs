@@ -822,7 +822,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             "controls_searches" | "note_bottom_draws" | "token_taker" | "more_villainous_choices",
         ) => kind == "ZoneRule",
         // The bans that a player can pay to ignore (CR 116.2d).
-        ("api/host/specials.rs", "ignore_routes") => kind == "Prohibition",
+        ("api/host/specials.rs", "ban_routes") => kind == "Prohibition",
         // Checks the parameters of a definition; it reads no RuleSet.
         ("api/host/open_zones.rs", "top_card_test") => {
             matches!(kind, "CastPermission" | "PlayPermission" | "ZoneRule")
@@ -1107,7 +1107,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             kind == "Prohibition"
         }
         // The offer to pay to ignore a static ability, by its action.
-        ("api/host/specials.rs", "ignore_rule_fault" | "ignore_routes") => kind == "ZoneRule",
+        ("api/host/specials.rs", "ignore_rule_fault" | "named_routes") => kind == "ZoneRule",
         // Rules about how mana is made, spent or lost, by the action or the member that they name.
         ("api/host/payments/own_mana.rs", "own_mana_fault") => {
             matches!(kind, "CostIncrease" | "ManaRule")
