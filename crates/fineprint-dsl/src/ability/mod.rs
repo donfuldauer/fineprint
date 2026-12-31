@@ -552,12 +552,15 @@ impl ActivatedAbilityAST {
                         && f.count.is_none()
                         && f.ordering.is_none()
                 }
+                // CR 118.3. Counters come off the source, whoever activates the ability.
+                CostAST::RemoveCounters { from, .. } => {
+                    *from == crate::expr::ObjectSelectorAST::Ref(crate::expr::ReferenceAST::SelfRef)
+                }
                 _ => false,
             }
         };
         if self.activators.is_some()
             && (self.is_loyalty == Some(true)
-                || self.base.is_mana_ability == Some(true)
                 || !matches!(
                     self.base.functions_in.as_deref(),
                     None | Some([Zone::Battlefield])
@@ -567,9 +570,7 @@ impl ActivatedAbilityAST {
                     _ => !personal(c),
                 }))
         {
-            return Err(
-                "activators requires a nonmana battlefield ability with personal costs".into(),
-            );
+            return Err("activators requires a battlefield ability with personal costs".into());
         }
         if let Some(l) = &self.limits {
             check_non_empty(l, "limits")?;

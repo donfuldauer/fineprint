@@ -55,11 +55,34 @@ fn name_fault(rule: &RuleModification) -> Option<String> {
     (!sound).then(|| "COUNTS_AS_NAMED: a ZONE_RULE with a name only".into())
 }
 
+/// The action of a `ZONE_RULE` by which its own source can't be beamed up (CR 702.196b).
+pub(super) const NO_BEAM: &str = "CANT_BE_BEAMED_UP";
+
+/// The action of a `ZONE_RULE` whose player exiles the spells that their effects would counter, and
+/// may play those cards without paying their mana costs.
+const EXILE_NOT_COUNTER: &str = "EXILE_INSTEAD_OF_COUNTERING";
+
 /// REQ-ING-008. What keeps an offered payment from being made.
 pub(super) fn offer_fault(rule: &RuleModification) -> Option<String> {
     let action = rule.params.get("action")?.as_str()?;
     if action == COUNTS_AS_NAMED {
         return name_fault(rule);
+    }
+    if action == NO_BEAM {
+        let sound = rule.kind == RuleKind::ZoneRule
+            && rule.cost.is_none()
+            && rule.params.len() == 2
+            && rule.params.get("objects") == Some(&serde_json::json!({"ref":"SELF"}));
+        return (!sound).then(|| "CANT_BE_BEAMED_UP: a ZONE_RULE with objects SELF only".into());
+    }
+    if action == EXILE_NOT_COUNTER {
+        let sound = rule.kind == RuleKind::ZoneRule
+            && rule.cost.is_none()
+            && rule.params.len() == 2
+            && rule.params.get("players") == Some(&serde_json::json!({"ref":"CONTROLLER"}));
+        return (!sound).then(|| {
+            "EXILE_INSTEAD_OF_COUNTERING: a ZONE_RULE with players CONTROLLER only".into()
+        });
     }
     let named = action == MAY_PAY;
     if !named && !matches!(action, REROLL_DICE | CHANGE_ROLL) {
@@ -79,6 +102,38 @@ pub(super) fn offer_fault(rule: &RuleModification) -> Option<String> {
 }
 
 impl World {
+    /// CR 614.1a, 614.6. The spells of `spells` that an effect of `player` still counters. The others
+    /// are exiled, which counters nothing, and the player may play those cards.
+    pub(super) fn exile_instead_of_countering(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        spells: Vec<ObjectId>,
+    ) -> Result<Vec<ObjectId>, Interrupt> {
+        let own = |e: &&crate::layers::RuleEntry| e.action() == Some(EXILE_NOT_COUNTER);
+        let source = (self.play.rules)
+            .applying(RuleKind::ZoneRule, player)
+            .find(own)
+            .and_then(|e| e.source);
+        let Some(source) = source else {
+            return Ok(spells);
+        };
+        let step: Instruction = serde_json::from_value(serde_json::json!({
+            "op":"FOLLOW_MOVE","bind":"$exiled","body":[
+                {"op":"MOVE","objects":{"ref":"BOUND","var":"$spell"},"toZone":"EXILE"},
+                {"op":"PLAY_PERMISSION_GRANT","objects":{"ref":"BOUND","var":"$exiled"},
+                    "duration":{"kind":"PERMANENT"},"who":{"ref":"CONTROLLER"},
+                    "alsoAs":"PLAY_WITHOUT_PAYING"}]}))
+        .map_err(|_| invalid())?;
+        let mut ctx = super::environment::context(player, source);
+        let named = spells.into_iter().map(crate::interp::Referent::Object);
+        ctx.bindings.insert("$spell".into(), named.collect());
+        if !ctx.bindings["$spell"].is_empty() {
+            self.instruction(choices, &ctx, &step)?;
+        }
+        Ok(Vec::new())
+    }
+
     /// CR 201.2. Whether the card `card` in a graveyard counts as one named `name` for the effects
     /// from the spell `source`.
     pub(super) fn counts_as_named_for(&self, source: ObjectId, card: ObjectId, name: &str) -> bool {

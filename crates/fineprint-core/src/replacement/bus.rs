@@ -2294,6 +2294,11 @@ fn modify(event: &mut GameEvent, m: Modification) -> bool {
                 request.controller = None;
             }
         }
+        (GameEvent::ZoneChange { request, .. }, Modification::ToLibraryBottom) => {
+            request.to = ZoneKind::Library;
+            request.position = crate::zones::Position::Bottom;
+            request.controller = None;
+        }
         (GameEvent::ZoneChange { request, .. }, Modification::SetController(p)) => {
             request.controller = Some(p);
         }

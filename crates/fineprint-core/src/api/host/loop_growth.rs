@@ -315,6 +315,7 @@ impl World {
             track_previous_casts,
             cleanup_spells,
             stack_grave_exile,
+            stack_grave_library,
             stack_enters_tapped,
             attack_history,
             block_pairs,
@@ -350,6 +351,7 @@ impl World {
             died,
             entered,
             entered_last,
+            assailants,
             turns,
             lands,
             pools,
@@ -439,10 +441,15 @@ impl World {
                 (
                     cast,
                     died,
-                    (entered, entered_last, sacrificed),
+                    (entered, entered_last, assailants, sacrificed),
                     (
                         attacked,
-                        (cleanup_spells, stack_grave_exile, stack_enters_tapped),
+                        (
+                            cleanup_spells,
+                            stack_grave_exile,
+                            stack_grave_library,
+                            stack_enters_tapped,
+                        ),
                         attack_history,
                         combat_declarations,
                         combat_power,

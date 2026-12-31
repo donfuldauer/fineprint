@@ -597,6 +597,22 @@ impl World {
                 })
             })
     }
+    /// The effect that counts the use of the resolved permission `entry` for one land: that of the
+    /// permission to cast which the same instruction made.
+    fn shared_permission(&self, entry: &crate::layers::RuleEffect) -> Option<EffectId> {
+        if entry.modification.kind != RuleKind::PlayPermission {
+            return None;
+        }
+        let mut rules = self.play.hooks.flow.post.rule_effects();
+        rules.find_map(|(id, rule)| {
+            let same = rule.modification.kind == RuleKind::CastPermission
+                && rule.modification.params.contains_key("limit")
+                && rule.source == entry.source
+                && rule.timestamp == entry.timestamp
+                && rule.controller == entry.controller;
+            same.then_some(id)
+        })
+    }
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
         let mut effects = self.live_player_effects()?;
         for (origin, rule) in self.play.hooks.flow.post.rule_effects() {
@@ -628,10 +644,14 @@ impl World {
                     .insert("resolvedPriceId".into(), origin.get().into());
             }
             // CR 601.3. One cast in all: the use belongs to this effect.
-            if entry.modification.kind == RuleKind::CastPermission
-                && let Some(limit) = entry.modification.params.remove("limit")
+            // A permission to play lands that the same instruction gave shares it.
+            if matches!(
+                entry.modification.kind,
+                RuleKind::CastPermission | RuleKind::PlayPermission
+            ) && let Some(limit) = entry.modification.params.remove("limit")
                 && let Some(source) = entry.source
             {
+                let origin = self.shared_permission(&entry).unwrap_or(origin);
                 let key = format!("{}{}", super::play::ONE_CAST_IN_ALL, origin.get());
                 if limit != 1 || self.play.used_game.contains_key(&(source, key.clone())) {
                     continue;
@@ -2737,6 +2757,7 @@ impl World {
             return Ok(true);
         }
         let options = combat::attack_options(self);
+        self.record_able_attackers(options.attackers.iter().map(|(id, _)| *id));
         let answer = ask_declaration(
             choices,
             self.declaring_player(true),
@@ -4003,6 +4024,7 @@ impl AttackState for World {
         self.record_attacked(declaration);
         self.record_attacks_now(declaration);
         self.record_struggles(declaration.keys().copied());
+        let powers = self.attack_powers(declaration);
         // CR 508.3. Compare object identities before recording this batch.
         // A new controller does not grant another first attack.
         let first_attacks = self.uses_turn_fact("firstAttack").then(|| {
@@ -4046,6 +4068,13 @@ impl AttackState for World {
             );
             if let Some(controller) = self.live_controller(id) {
                 event = event.with_field("attackingPlayer", EventField::Player(controller));
+                if let Some((before, now)) = powers.get(&controller) {
+                    let number =
+                        |n: i64| EventField::Value(fineprint_dsl::ability::FilterValue::Int(n));
+                    event = event
+                        .with_field(crate::triggers::ATTACK_POWER, number(*now))
+                        .with_field(crate::triggers::ATTACK_POWER_BEFORE, number(*before));
+                }
             }
             if let Some(first) = &first_attacks {
                 event = event.with_field(

@@ -170,6 +170,7 @@ pub use ext_b::{EXT_B_IDS, register_ext_b};
 pub use ext_c::{EXT_C_IDS, register_ext_c};
 pub(crate) use ext_d::AT_LEAST;
 pub use ext_d::{EXT_D_IDS, register_ext_d};
+pub(crate) use ext_e::CANT_BE_BEAMED_UP;
 pub use ext_e::{EXT_E_IDS, register_ext_e};
 pub(crate) use instance::{ALL_KEYWORDS, check_instance, normalized};
 pub(crate) use mana_cost::{check_granted, mana_cost_param, with_card_cost};

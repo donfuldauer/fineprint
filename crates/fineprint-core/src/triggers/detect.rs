@@ -124,6 +124,18 @@ pub trait TriggerEnv {
         false
     }
 
+    /// CR 508.1b, 608.2i. Whether a creature that `pred` described as it was declared as an attacker
+    /// attacked `player` directly this turn.
+    fn was_attacked_by(
+        &self,
+        _view: StateView,
+        _reg: &TriggerRegistration,
+        _player: PlayerId,
+        _pred: &PredicateAST,
+    ) -> bool {
+        false
+    }
+
     /// CR 603.10a. The permanent that `source` was attached to just before the event.
     fn former_host(&self, _source: ObjectId) -> Option<ObjectId> {
         None
@@ -315,6 +327,16 @@ fn names_player(
         && env.player_reference_matches(view, reg, player, reference)
 }
 
+/// The event fields with the total power of all creatures that the attacking player attacks with, now
+/// and at most in an earlier combat of the turn.
+pub(crate) const ATTACK_POWER: &str = "attackPower";
+pub(crate) const ATTACK_POWER_BEFORE: &str = "attackPowerBefore";
+/// The filters of ATTACKS for at least so much power, and for the first time in the turn.
+pub(crate) const MIN_ATTACK_POWER: &str = "minAttackPower";
+pub(crate) const FIRST_ATTACK_POWER: &str = "firstMinAttackPower";
+/// The filter of PLAYER_LOST for a creature that attacked the player this turn.
+pub(crate) const ATTACKED_BY: &str = "attackedThisTurnBy";
+
 /// Whether `event` is one that `matcher` names for an effect of `source` and `controller`, read as
 /// for a triggered ability (CR 603.2, 611.2a).
 pub(crate) fn is_event(
@@ -484,6 +506,29 @@ fn matches(
             if key == "minAttackers" && matcher.kind == EventKind::Attacks =>
         {
             usize::try_from(*minimum).is_ok_and(|n| attackers >= n)
+        }
+        // CR 508.3, 603.2. The total power of a player's attackers, as they were declared.
+        FilterValue::Int(least)
+            if key == MIN_ATTACK_POWER && matcher.kind == EventKind::Attacks =>
+        {
+            matches!(event.fields.get(ATTACK_POWER),
+                Some(EventField::Value(FilterValue::Int(n))) if n >= least)
+        }
+        FilterValue::Int(least)
+            if key == FIRST_ATTACK_POWER && matcher.kind == EventKind::Attacks =>
+        {
+            matches!((event.fields.get(ATTACK_POWER_BEFORE), event.fields.get(ATTACK_POWER)),
+                (Some(EventField::Value(FilterValue::Int(before))),
+                 Some(EventField::Value(FilterValue::Int(now))))
+                if before < least && now >= least)
+        }
+        // CR 608.2i. The creatures that attacked the player, as they were then.
+        FilterValue::Predicate(p)
+            if key == ATTACKED_BY && matcher.kind == EventKind::PlayerLost =>
+        {
+            event
+                .subject_player
+                .is_some_and(|player| env.was_attacked_by(view, reg, player, p))
         }
         FilterValue::Bool(true)
             if key == "damagedBySourceThisTurn" && matcher.kind == EventKind::Dies =>

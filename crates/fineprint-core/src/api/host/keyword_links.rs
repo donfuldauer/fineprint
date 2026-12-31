@@ -146,6 +146,12 @@ fn names(base: &AbilityBase) -> Vec<String> {
     base.link_ids.clone().unwrap_or_default()
 }
 
+/// CR 701.59a. Whether the activated ability `a` with a link collects evidence as a cost.
+fn collects_evidence(a: &fineprint_dsl::ability::ActivatedAbilityAST) -> bool {
+    a.base.link_ids.is_some()
+        && (a.cost.iter()).any(|item| matches!(item, CostAST::CollectEvidence { .. }))
+}
+
 /// The trigger filter for a permanent sacrificed for the emerge cost of a spell (CR 702.119a).
 pub(super) const EMERGE_COST: &str = "emergeCost";
 
@@ -220,14 +226,17 @@ impl World {
     /// CR 702.167c. From now on the cards exiled to pay for the ability `entry` are noted, if it
     /// is a craft ability that names a link.
     pub(super) fn begin_craft(&mut self, entry: ObjectId, source: ObjectId, ability_id: &str) {
-        if !self.is_keyword_activation(source, ability_id, "CRAFT") {
+        let evidence = self
+            .activation(source, ability_id)
+            .is_some_and(|a| collects_evidence(&a));
+        if !evidence && !self.is_keyword_activation(source, ability_id, "CRAFT") {
             return;
         }
         let names = self
             .activation(source, ability_id)
             .map(|a| names(&a.base))
             .unwrap_or_default();
-        if !names.is_empty() || self.uses_turn_fact(CRAFT_COST) {
+        if !names.is_empty() || !evidence && self.uses_turn_fact(CRAFT_COST) {
             let craft = Crafting {
                 names,
                 cards: vec![],
@@ -238,7 +247,10 @@ impl World {
 
     /// CR 702.167a. Whether the costs of a craft ability on top of the stack are being paid.
     pub(super) fn pays_for_craft(&self) -> bool {
-        self.play.activating.is_some()
+        self.play
+            .activating
+            .as_ref()
+            .is_some_and(|(_, a, _)| !collects_evidence(a))
             && self
                 .play
                 .stack
@@ -360,7 +372,17 @@ impl World {
             .filter(|&id| self.in_exile(id))
             .collect();
         if let Some(craft) = self.play.links.crafting.get_mut(&entry) {
-            craft.cards.extend(exiled);
+            craft.cards.extend(&exiled);
+            // CR 607.2a. What an ability exiles as its evidence is exiled with the source itself.
+            if let Some((source, ability, _)) = &self.play.activating
+                && collects_evidence(ability)
+                && !exiled.is_empty()
+            {
+                let links = self.play.links.crafted.entry(*source).or_default();
+                for name in &craft.names {
+                    links.entry(name.clone()).or_default().extend(&exiled);
+                }
+            }
         }
     }
 

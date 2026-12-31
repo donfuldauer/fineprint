@@ -358,6 +358,8 @@ pub(crate) struct Play {
     pub(super) cleanup_spells: BTreeSet<ObjectId>,
     /// CR 614.1a. The cast spell only, never copies or another incarnation.
     pub(super) stack_grave_exile: BTreeSet<ObjectId>,
+    /// CR 614.1a. The spells that go to the bottom of their owner's library instead.
+    pub(super) stack_grave_library: BTreeSet<ObjectId>,
     /// CR 614.1c. The spells whose permission to cast says that they enter tapped.
     pub(super) stack_enters_tapped: BTreeSet<ObjectId>,
     /// CR 608.2i. The unique declarations relevant to turn counts.
@@ -424,6 +426,9 @@ pub(crate) struct Play {
     pub(super) entered: Vec<crate::interp::ObjectView>,
     /// The same for the turn before, only while a card in the match asks for it.
     pub(super) entered_last: Vec<crate::interp::ObjectView>,
+    /// CR 508.1b, 608.2i. This turn's attackers as they were declared, each with the player that it
+    /// attacked directly, only while a card in the match asks for them.
+    pub(super) assailants: Vec<(PlayerId, crate::interp::ObjectView)>,
     pub(super) turns: BTreeMap<PlayerId, u64>,
     pub(crate) lands: BTreeMap<PlayerId, i64>,
     pub(crate) pools: BTreeMap<PlayerId, ManaPool>,
@@ -482,7 +487,7 @@ pub(crate) struct Play {
     pub(super) links: super::keyword_links::KeywordLinks,
 }
 
-crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, paying_alternative, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, entered_last, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, permission_price, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error, child_losers });
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, paying_alternative, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_grave_library, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, entered_last, assailants, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, permission_price, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error, child_losers });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -623,6 +628,10 @@ impl Play {
             out.extend_from_slice(b"stack-grave-exile");
             self.stack_grave_exile.encode_canonical(out);
         }
+        if !self.stack_grave_library.is_empty() {
+            out.extend_from_slice(b"stack-grave-library");
+            self.stack_grave_library.encode_canonical(out);
+        }
         if !self.stack_enters_tapped.is_empty() {
             out.extend_from_slice(b"stack-enters-tapped");
             self.stack_enters_tapped.encode_canonical(out);
@@ -674,6 +683,14 @@ impl Play {
             out.extend_from_slice(b"permanents-entered-this-turn");
             fineprint_base::encode::put_len(out, self.entered.len());
             for view in &self.entered {
+                encode_entrant(view, out);
+            }
+        }
+        if !self.assailants.is_empty() {
+            out.extend_from_slice(b"assailants");
+            fineprint_base::encode::put_len(out, self.assailants.len());
+            for (attacked, view) in &self.assailants {
+                attacked.encode_canonical(out);
                 encode_entrant(view, out);
             }
         }
@@ -2350,12 +2367,23 @@ impl World {
             );
             // CR 605.3a. A rule can let a player tap what others control for mana.
             let anothers = controller != Some(p);
-            if anothers && !self.may_tap_anothers(p, id) {
+            let tapping = !anothers || self.may_tap_anothers(p, id);
+            // CR 602.2. An ability can say itself that other players may activate it.
+            let open = |a: &ActivatedAbilityAST| {
+                a.base.is_mana_ability == Some(true) && a.activators.is_some()
+            };
+            if !tapping
+                && !face
+                    .abilities
+                    .iter()
+                    .any(|a| matches!(a, AbilityAST::Activated(a) if open(a)))
+            {
                 continue;
             }
             for s in self.intrinsic_types(id, live.as_ref()) {
                 let name = format!("intrinsic:{s}");
-                if !perm.status().tapped
+                if tapping
+                    && !perm.status().tapped
                     && self.mana_input_available(p, id, &name, None)
                     && (!creature
                         || self.activation_haste(p, id)
@@ -2368,7 +2396,7 @@ impl World {
             }
             for a in self.activated_abilities(id, live.as_ref()) {
                 let name = &a.base.ability_id;
-                if anothers && !Self::only_taps(&a) {
+                if anothers && !open(&a) && !(tapping && Self::only_taps(&a)) {
                     continue;
                 }
                 // CR 107.6. A {Q} can untap the source for its {T}.
@@ -2907,6 +2935,7 @@ impl World {
     /// next card stays unknown until that is finished (CR 401.5).
     pub(super) fn refresh_rules(&mut self) -> Result<(), Interrupt> {
         self.settle_emblem_makers();
+        self.end_grants_off_the_top();
         self.play.rules = self.live_rules()?;
         self.note_wither();
         self.note_bottom_draws();
@@ -3921,7 +3950,10 @@ pub(super) fn use_limit_fault(
     resolved: bool,
 ) -> Option<String> {
     let limit = rule.params.get("limit")?;
-    if rule.kind != RuleKind::CastPermission {
+    if !matches!(
+        rule.kind,
+        RuleKind::CastPermission | RuleKind::PlayPermission
+    ) {
         return None;
     }
     let zone = rule.params.get("zone").and_then(serde_json::Value::as_str);
@@ -3932,7 +3964,7 @@ pub(super) fn use_limit_fault(
         && !rule.params.contains_key("onlyMode")
         && rule.cost.is_none();
     (!read).then(|| {
-        "CAST_PERMISSION: limit is 1, in a resolved effect with a zone and objects".to_owned()
+        "limit of a permission is 1, in a resolved effect with a zone and objects".to_owned()
     })
 }
 
@@ -4058,6 +4090,9 @@ const UNDAUNTED: &str = "UNDAUNTED";
 const AFFINITY_FOR_ARTIFACTS: &str = "AFFINITY_ARTIFACT";
 /// After the colon of an `alsoAs`: the permission is for a creature spell only.
 const IF_CREATURE: &str = "IF_CREATURE";
+/// After the colon of an `alsoAs`: the permission lasts only while the card stays on top of its
+/// library.
+const WHILE_ON_TOP: &str = "WHILE_ON_TOP";
 
 /// The generic mana by which `LESS_n` after the colon of an `alsoAs` reduces the cost.
 fn lessened(terms: &str) -> Option<u64> {
@@ -4095,6 +4130,7 @@ pub(super) fn grant_mode_fault(mode: &str) -> Option<String> {
                 || matches!(base, "PLAY" | "CAST_ONLY")
                     && (lessened(spending).is_some() || surcharge(spending).is_some()))
                 && (base, spending) != ("PLAY", IF_CREATURE)
+                || (base, spending) == ("PLAY_WITHOUT_PAYING", WHILE_ON_TOP)
         }
         None => {
             matches!(
@@ -4178,7 +4214,11 @@ impl World {
         if let Some((base, permission)) = mode.and_then(|m| m.split_once(':'))
             && matches!(
                 base,
-                "PLAY" | "CAST_ONLY" | "PLAY_DURING_NEXT_TURN" | "CAST_DURING_NEXT_TURN"
+                "PLAY"
+                    | "CAST_ONLY"
+                    | "PLAY_DURING_NEXT_TURN"
+                    | "CAST_DURING_NEXT_TURN"
+                    | "PLAY_WITHOUT_PAYING"
             )
         {
             let spending = match permission {
@@ -4330,6 +4370,19 @@ impl World {
             Some("CAST_PAYING_LIFE" | "PLAY_PAYING_LIFE")
         )
         .then_some(super::payments::PAYING_LIFE)
+    }
+
+    /// CR 611.2b. A permission for a card that stays on top of its library ends once another is there.
+    fn end_grants_off_the_top(&mut self) {
+        let bound = |g: &crate::effects::PlayPermission| grant_suffix(g) == Some(WHILE_ON_TOP);
+        if !self.play.hooks.grants.iter().any(|(g, _)| bound(g)) {
+            return;
+        }
+        let players = self.zones.players().into_iter();
+        let tops: Vec<_> = players
+            .filter_map(|p| self.library(p).first().copied())
+            .collect();
+        (self.play.hooks.grants).retain(|(g, _)| !bound(g) || tops.contains(&g.object));
     }
 
     fn free_grant(grant: &crate::effects::PlayPermission) -> bool {

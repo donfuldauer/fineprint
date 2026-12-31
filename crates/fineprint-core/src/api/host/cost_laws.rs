@@ -80,6 +80,25 @@ const TOP_ONLY: &str = "topOnly";
 /// The member of a ban on costs that leaves the costs of mana abilities alone.
 const EXCEPT_MANA: &str = "exceptManaAbilities";
 
+/// The member of an ALT_COST_GRANT for `spells` with the keyword whose cost it is.
+pub(super) const AS_KEYWORD: &str = "asKeyword";
+
+/// The action of a MANA_RULE by which mana is spent only as though it were colorless, unless it is of
+/// the type that `except` names.
+pub(super) const ONLY_COLORLESS: &str = "SPEND_ONLY_AS_COLORLESS";
+/// The member of that rule with the symbol of the other mana.
+const EXCEPT: &str = "except";
+
+/// CR 609.4b. The spending tag of the rule `params` with the action [`ONLY_COLORLESS`].
+pub(super) fn only_colorless_tag(
+    params: &std::collections::BTreeMap<String, Value>,
+) -> Option<String> {
+    let symbol = params.get(EXCEPT)?;
+    mana_type(symbol)?;
+    let letter = symbol.as_str()?.chars().nth(1)?;
+    Some(crate::mana::as_colorless_tag(letter))
+}
+
 /// The member of a SPEND_AS rule that is about activated abilities gained from other objects alone.
 const BORROWED: &str = "borrowedOnly";
 /// The member of a permission with how often its `additionalCost` is paid.
@@ -291,10 +310,30 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
             );
         }
     }
+    if let Some(value) = param(AS_KEYWORD)
+        && (rule.kind != RuleKind::AltCostGrant
+            || !matches!(value.as_str(), Some("PROWL" | "FREERUNNING"))
+            || param("spells").is_none()
+            || param("keyword").is_none_or(|k| k != "ALTERNATIVE"))
+    {
+        return why(
+            "asKeyword is PROWL or FREERUNNING, in an ALT_COST_GRANT ALTERNATIVE for spells",
+        );
+    }
     if rule.kind == RuleKind::ManaRule {
         let action = param("action").and_then(Value::as_str);
         if action == Some("LOST_BECOMES") && param("mana").and_then(mana_type).is_none() {
             return why("MANA_RULE LOST_BECOMES needs `mana` with one symbol like {C}");
+        }
+        if action == Some(ONLY_COLORLESS)
+            && (only_colorless_tag(&rule.params).is_none()
+                || rule.cost.is_some()
+                || rule
+                    .params
+                    .keys()
+                    .any(|k| !["action", "players", EXCEPT].contains(&k.as_str())))
+        {
+            return why("MANA_RULE SPEND_ONLY_AS_COLORLESS: players and `except` with one symbol");
         }
         if action == Some("SPEND_AS") && param("sources").is_some_and(|s| !is_filter(s)) {
             return why("MANA_RULE SPEND_AS: `sources` is a filter of objects");

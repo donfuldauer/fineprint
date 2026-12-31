@@ -987,7 +987,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             | "name_fault"
             | "offered_payments"
             | "paid_roll_offers"
-            | "counts_as_named_for",
+            | "counts_as_named_for"
+            | "exile_instead_of_countering",
         )
         | ("api/host/rules.rs", "granted_cast_triggers") => kind == "ZoneRule",
         ("api/host/resolve.rs", "filtered_candidates") => kind == "TargetingRule",
@@ -1052,7 +1053,9 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         }
         ("api/host/cast_grants.rs", "is_own_grant") => kind == "ZoneRule",
         ("api/host/leader.rs", "tax_fault" | "tax_life") => kind == "ZoneRule",
-        ("api/host/play.rs", "use_limit_fault") => kind == "CastPermission",
+        ("api/host/play.rs", "use_limit_fault") => {
+            matches!(kind, "CastPermission" | "PlayPermission")
+        }
         ("api/host/play.rs", "look_permission_fault") => {
             matches!(kind, "CastPermission" | "PlayPermission")
         }
@@ -1126,6 +1129,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/cost_laws.rs", "cost_law_fault") => matches!(
             kind,
             "PlayPermission"
+                | "AltCostGrant"
                 | "CostReduction"
                 | "CostIncrease"
                 | "ManaRule"
@@ -1158,6 +1162,12 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/payments.rs", "tribute") => kind == "AdditionalCostRequire",
         ("api/host/play.rs", "counts_as_own_grave") => kind == "CastPermission",
         ("api/host/play.rs", "limited_land_route") => kind == "PlayPermission",
+        // A permanent that says of itself that it can't be beamed up (CR 702.196b).
+        ("api/host/environment.rs", "combat_designations") => kind == "ZoneRule",
+        // The one use that a permission for lands shares with the one for spells.
+        ("api/host/combat.rs", "shared_permission") => {
+            matches!(kind, "CastPermission" | "PlayPermission")
+        }
         ("api/inspect.rs", "rules") => kind == "ALL",
         _ => false,
     }

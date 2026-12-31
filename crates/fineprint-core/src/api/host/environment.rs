@@ -153,6 +153,16 @@ impl World {
         for key in crate::layers::statics::StaticFacts::marks(self, view.id) {
             view.designations.insert(key.into());
         }
+        // CR 702.196b.
+        if view.zone == Zone::Battlefield
+            && (self.play.rules)
+                .entries(fineprint_dsl::ability::RuleKind::ZoneRule)
+                .iter()
+                .any(|e| e.source == Some(view.id) && e.action() == Some(super::offers::NO_BEAM))
+        {
+            view.designations
+                .insert(crate::keywords::CANT_BE_BEAMED_UP.into());
+        }
         if view.zone == Zone::Hand
             && self.uses_turn_fact(LAST_DRAWN)
             && self.last_drawn_this_turn(view.owner) == Some(view.id)
@@ -368,6 +378,7 @@ impl InterpEnv for World {
                 };
                 Some(i64::from(active && window))
             }
+            "turn.number" => i64::try_from(self.game.turn().turn_number()).ok(),
             "turn.controllerMain" => Some(i64::from(
                 matches!(
                     self.events.phase(),

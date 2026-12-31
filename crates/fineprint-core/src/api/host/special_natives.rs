@@ -18,6 +18,9 @@ use fineprint_dsl::effect::{DurationAST, Instruction};
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, PredicateAST};
 use std::collections::BTreeSet;
 
+/// What `native.choice.word` chooses instead of a subtype.
+const CARD_NAME: &str = "CARD_NAME";
+
 /// `value` with `word` in every place where the text `var` stands.
 fn put_word(value: &mut serde_json::Value, var: &str, word: &str) {
     match value {
@@ -84,6 +87,7 @@ impl World {
             "native.spell.exchange_control" => self.exchange_with_spell(choices, ctx, params),
             "native.spell.random_targets" => self.reselect_at_random(choices, ctx, params),
             "native.spell.give_ability" => self.ability_for_spells(ctx, params),
+            "native.spell.to_library_instead" => self.send_spells_to_library(ctx, params),
             // CR 101.2. `copy_banned` reads it from the instructions of the ability on the stack.
             // CR 608.2b. `resolve_instant_or_ability` reads the other one there.
             "native.ability.uncopyable" | "native.ability.resolves_anyway" => only(params, &[]),
@@ -289,6 +293,23 @@ impl World {
         Ok(())
     }
 
+    // CR 614.1a. A spell that would be put into a graveyard goes to the bottom of its owner's
+    // library instead, however it leaves the stack.
+    fn send_spells_to_library(
+        &mut self,
+        ctx: &EvalContext,
+        params: &Params,
+    ) -> Result<(), Interrupt> {
+        only(params, &["objects"])?;
+        let selector: ObjectSelectorAST = read(params, "objects")?;
+        for id in self.stack_entries_of(ctx, &selector)? {
+            if self.zones.object(id).is_some() {
+                self.play.stack_grave_library.insert(id);
+            }
+        }
+        Ok(())
+    }
+
     // CR 608.2h, 611.2c. Every ability with one of these keywords, each kind of it once, is given
     // to all of the objects.
     fn share_abilities(&mut self, ctx: &EvalContext, params: &Params) -> Result<(), Interrupt> {
@@ -476,6 +497,19 @@ impl World {
         let basic: Option<bool> = read_opt(params, "basic")?;
         let mut body: Vec<serde_json::Value> = read(params, "body")?;
         let source = ctx.source.ok_or_else(invalid)?;
+        if body.is_empty() || of == CARD_NAME && basic.is_some() {
+            return Err(invalid());
+        }
+        // CR 201.4. Any registered name; what follows knows this one, whatever is chosen later.
+        if of == CARD_NAME {
+            let spec = fineprint_dsl::choice::ChoiceSpec::new(
+                PlayerSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Controller),
+                fineprint_dsl::choice::ChoiceKind::CardName,
+            );
+            let name = effects::choose_word(self, choices, ctx, &spec, ctx.controller)?;
+            body.iter_mut().for_each(|v| put_word(v, &var, &name));
+            return self.run_steps(choices, ctx, body);
+        }
         let words: Vec<String> = if basic == Some(true) && of == "Land" {
             BASIC_LAND_TYPES.map(str::to_owned).into()
         } else if basic.is_some() {

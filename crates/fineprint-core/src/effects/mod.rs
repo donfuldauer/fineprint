@@ -392,6 +392,19 @@ pub trait EffectHost: InterpEnv {
             "cannot exclude found cards from shuffle".into(),
         ))
     }
+    /// CR 614.1a. Which of `_spells` an effect controlled by `_player` still counters, after the
+    /// rules that make something else happen to them.
+    ///
+    /// # Errors
+    /// A pending choice, or a rule that can't be carried out.
+    fn replace_countering(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _player: PlayerId,
+        spells: Vec<ObjectId>,
+    ) -> Result<Vec<ObjectId>, Interrupt> {
+        Ok(spells)
+    }
     /// Whether a static "can't" effect forbids `what` (CR 101.2).
     fn prohibited(&self, what: &Prohibited) -> bool;
 

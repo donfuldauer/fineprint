@@ -279,6 +279,9 @@ impl World {
                     if self.play.stack_enters_tapped.contains(&entry.id) {
                         data.push(4);
                     }
+                    if self.play.stack_grave_library.contains(&entry.id) {
+                        data.push(5);
+                    }
                     facts.is_copy.encode_canonical(&mut data);
                     facts.adventure.encode_canonical(&mut data);
                     facts.omen.encode_canonical(&mut data);

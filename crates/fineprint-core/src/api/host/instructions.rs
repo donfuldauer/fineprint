@@ -1736,7 +1736,7 @@ impl World {
             let GameEvent::ZoneChange { object, cause, .. } = instance.event() else {
                 continue;
             };
-            let Some(record) = self.zones.object(*object) else {
+            let Some(record) = self.zones.object(*object).copied() else {
                 continue;
             };
             let madness = matches!(record.zone, ZoneId::Hand(_))
@@ -1757,6 +1757,18 @@ impl World {
                     });
             let grave_only =
                 record.zone == ZoneId::Stack && self.play.stack_grave_exile.contains(object);
+            if record.zone == ZoneId::Stack && self.play.stack_grave_library.contains(object) {
+                let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
+                matcher.affected_object = Some(*object);
+                matcher.from = Some(ZoneKind::Stack);
+                matcher.to = Some(ZoneKind::Graveyard);
+                let id = self.next_effect_id();
+                let instead = Action::Modify(Modification::ToLibraryBottom);
+                registry
+                    .add(ReplacementEffect::new(id, matcher, instead).with_source(*object))
+                    .map_err(|e| failure(e.to_string()))?;
+                ids.push((id, *object, false));
+            }
             if !madness && !leaves && !grave_only {
                 continue;
             }
@@ -2919,6 +2931,14 @@ impl EffectHost for World {
     }
     fn can_put_counter(&self, object: ObjectId, kind: &str) -> bool {
         self.counter_placement_allowed(crate::events::CounterTarget::Object(object), kind)
+    }
+    fn replace_countering(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        spells: Vec<ObjectId>,
+    ) -> Result<Vec<ObjectId>, Interrupt> {
+        self.exile_instead_of_countering(choices, player, spells)
     }
     fn prohibited(&self, what: &Prohibited) -> bool {
         match *what {

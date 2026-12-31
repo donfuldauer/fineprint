@@ -2258,6 +2258,7 @@ pub fn eval_value(
                     | "controller.landsPlayed"
                     | "turn.firstCombat"
                     | "turn.controllerMain"
+                    | "turn.number"
                     | "turn.controllerUpkeep"
                     | "turn.controllerDraw"
                     | "turn.controllerEnd"
