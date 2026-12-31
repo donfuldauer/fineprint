@@ -113,6 +113,7 @@ test("a match of three games stops for sideboarding and ends with two wins", asy
   await concede(page);
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("leads 1–0");
+  await expect(page.locator(".lx-hud")).toContainText("Games won 1");
   await button(page, /Next game/).click();
   await expect(dialog).toContainText("Before game 2");
   // The engine checks every change. A main deck that is one card short cannot start.
@@ -135,7 +136,9 @@ test("a match of three games stops for sideboarding and ends with two wins", asy
   await expect(page.locator(".lx-hud")).toContainText("Game 2, best of 3");
   await concede(page);
   await expect(dialog).toContainText("wins the match 2–0");
-  await expect(button(page, /Play again/)).toBeVisible();
+  await button(page, /Play again/).click();
+  await expect(page.locator(".lx-hud")).toContainText("Game 1, best of 3");
+  await expect(page.locator(".lx-hud")).not.toContainText("Games won 1");
 });
 
 test("REQ-CORE-004: sideboarding on a shared device covers each deck", async ({ page }) => {

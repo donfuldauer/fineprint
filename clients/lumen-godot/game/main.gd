@@ -605,7 +605,7 @@ func _next_game() -> void:
 		ask.check = func(deck: Dictionary) -> Dictionary: return await collection.inspect_deck(state.setup.format, deck)
 		if series.chooser == i: ask.opponent = other
 		elif series.chooser < 0: ask.starts = "Chance decides who starts."
-		else: ask.starts = "%s lost the last game and %s." % [other, "chooses who starts" if ask.cover else "goes first"]
+		else: ask.starts = "%s lost last and %s." % [other, "chooses who starts" if ask.cover else "goes first"]
 		var answer := await hud.sideboard(ask)
 		if flow != match_flow: return
 		if answer.is_empty(): return leave()

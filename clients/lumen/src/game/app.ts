@@ -787,6 +787,7 @@ export class App {
     const spectator = match.viewer === null;
     const { series } = match, seats = frame.view.players.map((p) => p.playerId);
     record(series, problem ? [] : winners.map((w) => seats.indexOf(w)));
+    this.refresh();
     this.react({ type: "gameover", won });
     this.vfx.victory(won);
     this.sound.sfx(won ? "victory" : won === false ? "defeat" : "draw.game");
@@ -825,7 +826,7 @@ export class App {
         deck: decks[i], original: series.original[i], face: (id) => printed(id, pack, people.length === 1 ? this.loadout : undefined),
         check: (deck) => match.host.checkDeck(setup.format, deck), opponent: chooses ? names[other] : null,
         starts: series.chooser === null ? "Chance decides who starts."
-          : people.includes(other) ? `${names[other]} lost the last game and chooses who starts.` : `${names[other]} lost the last game and goes first.`,
+          : people.includes(other) ? `${names[other]} lost last and chooses who starts.` : `${names[other]} lost last and goes first.`,
         done: (deck, starts) => done({ deck, first: starts }), leave: () => done(null),
       }));
       if (this.match !== match) return;

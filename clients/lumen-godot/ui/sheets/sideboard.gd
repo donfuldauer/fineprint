@@ -26,7 +26,7 @@ func fill(ask: UiTypes.SideboardRequest) -> void:
 	(%Title as Label).text = ask.title
 	(%Score as Label).text = ask.score
 	(%Start as PrimaryButton).title = ask.action
-	(%Starts as Label).text = "You lost the last game, so you choose who starts." if ask.opponent else ask.starts
+	(%Starts as Label).text = "You lost last, so you choose who starts." if ask.opponent else ask.starts
 	(%Who as Control).visible = ask.opponent != ""
 	if ask.opponent:
 		(%Who as Segments).setup("Who starts", ["I go first", ask.opponent + " goes first"], [true, false], true).chosen.connect(func(v: Variant) -> void: _first = v)

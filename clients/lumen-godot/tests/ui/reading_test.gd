@@ -24,6 +24,7 @@ func _initialize() -> void:
 	UiKit.still = true
 	_lands()
 	_abilities()
+	_series()
 	_labels()
 	_hidden()
 	_piles()
@@ -88,6 +89,24 @@ func _state(zones := {}) -> MatchState:
 	out.viewer = "PLAYER_1"
 	out.view = TableView.new({"viewerId": "PLAYER_1", "players": [], "turnInfo": {}, "zones": {"battlefield": [], "stack": [], "command": [], "exile": [], "graveyards": {}, "hands": {}, "libraries": {}}.merged(zones, true)})
 	return out
+
+## The same steps as in clients/lumen/tests/host.spec.mjs.
+func _series() -> void:
+	var names := PackedStringArray(["Wren", "Tamsin"])
+	var match_setup := UiTypes.MatchSetup.new()
+	match_setup.best_of = 3
+	var series := MatchSeries.create(match_setup, [], [{}, {}])
+	series.record([])
+	_check("a draw counts for nobody", [series.wins, series.chooser, series.goes_on()], [PackedInt32Array([0, 0]), -1, true])
+	series.record([0])
+	_check("one win", [series.score(names, 0), series.chooser], ["You lead 1–0", 1])
+	series.record([])
+	_check("the last loser still chooses", series.chooser, 1)
+	series.record([1])
+	_check("a tie", [series.score(names, -1), series.chooser, series.goes_on()], ["The match is tied 1–1", 0, true])
+	series.record([1])
+	_check("two wins", [series.score(names, 0), series.goes_on()], ["Tamsin wins the match 2–1", false])
+	_check("three players", MatchSeries.create(match_setup, [], [{}, {}, {}]).best_of, 1)
 
 func _abilities() -> void:
 	var modal := "Choose one or both:\n• Draw a card.\n• Gain 2 life."

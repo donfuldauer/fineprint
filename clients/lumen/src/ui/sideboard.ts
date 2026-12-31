@@ -116,7 +116,7 @@ export function showSideboard(host: HTMLElement, deps: UiDeps, ask: SideboardReq
       el("header", "db-top", heading, el("p", "lx-hint", ask.score), reset),
       el("div", "db-body", ...(["main", "sideboard"] as const).map((pile) => el("section", "db-draft", heads[pile], lists[pile]))),
       el("footer", "db-foot", report,
-        ask.opponent === null ? el("p", "lx-hint", ask.starts) : el("div", "field", el("span", "", "You lost the last game, so you choose who starts."),
+        ask.opponent === null ? el("p", "lx-hint", ask.starts) : el("div", "field", el("span", "", "You lost last, so you choose who starts."),
           segmented("Who starts", [{ value: true, text: "I go first" }, { value: false, text: ask.opponent + " goes first" }], first, (v) => { first = v; })),
         el("div", "actions", button("lx-button", () => { dismiss(sheet); ask.leave(); }, "Leave the match"), start))));
     draw("main");
