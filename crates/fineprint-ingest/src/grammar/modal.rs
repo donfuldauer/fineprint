@@ -70,8 +70,8 @@ pub(super) fn lasting_test(test: Value, own: bool) -> Value {
 }
 
 /// CR 113.7a. Whether an instruction does something to a targeted ability on the stack that is only
-/// possible with its source, as in "Counter target activated ability from an artifact source.
-/// Destroy that artifact." The slot names the ability, so the instruction would do nothing.
+/// possible with its source, as when an ability of an artifact is countered and "that artifact" is
+/// destroyed. The slot names the ability, so the instruction would do nothing.
 fn treats_ability_as_permanent(node: &Value) -> bool {
     fn used(node: &Value, slot: &Value) -> bool {
         let here = matches!(
