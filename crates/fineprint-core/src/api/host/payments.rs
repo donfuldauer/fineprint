@@ -6322,7 +6322,11 @@ impl CostHost for World {
                                 Some(ObjectSelectorAST::Ref(ReferenceAST::GrantSource { .. }))
                             )
                             && InterpEnv::attached_to(self, *id) == Some(Referent::Object(source));
-                        (attached || grantor || self.live_controller(*id) == Some(p))
+                        // CR 605.3a. The {T} of a permanent that the rules let `p` tap for mana.
+                        let borrowed = matches!(action, CostAction::Tap)
+                            && selector.is_none()
+                            && self.may_tap_anothers(p, *id);
+                        (attached || grantor || borrowed || self.live_controller(*id) == Some(p))
                             && obj.zone == Zone::Battlefield
                             && obj.tapped == matches!(action, CostAction::Untap)
                     }

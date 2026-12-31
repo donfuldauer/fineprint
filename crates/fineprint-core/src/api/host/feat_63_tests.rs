@@ -286,6 +286,8 @@ fn req_dsl_010_all_counters_removed() {
 #[test]
 fn req_dsl_010_top_cards_named() {
     let (mut w, source) = main_phase();
+    // The names that can be chosen are those of the registered cards.
+    Arc::make_mut(&mut w.catalog).insert("test.named".into(), defs().remove(0));
     put(&mut w, P1, ZoneKind::Library, "Creature");
     let hand = |w: &World| w.zones.contents(ZoneId::Hand(P1)).len();
     let before = (hand(&w), w.library(P1).len(), w.library(P1)[0]);
@@ -400,7 +402,7 @@ fn req_dsl_010_until_an_event() {
     end_turn(&mut w);
     assert_eq!(power(&w, source), Some(base + 3));
     let roll = json!({"op":"RANDOM_TRIAL","player":me(),"action":"ROLL_DIE","sides":6,
-        "count":{"LITERAL":1},"body":[]});
+        "count":{"LITERAL":1},"body":[{"op":"GAIN_LIFE","player":me(),"amount":{"LITERAL":1}}]});
     run(&mut w, source, roll);
     assert_eq!(power(&w, source), Some(base));
 }
@@ -428,7 +430,8 @@ fn req_dsl_010_until_the_end_of_the_next_turn() {
         let target = crate::choice::ChoiceTarget::Player(P2);
         !crate::casting::targeting_allows(&w, &req, source, target)
     };
-    for (turn, after) in [(1, true), (2, false)] {
+    let now = w.game.turn().turn_number();
+    for (turn, after) in [(now, true), (now + 1, false)] {
         assert!(banned(&w));
         let active = [P2].into();
         w.fire_hooks(crate::effects::TurnEvent::PlayerCleanup { active, turn })
@@ -483,8 +486,7 @@ fn req_dsl_010_cards_in_an_open_zone() {
     let (mut w, source) = main_phase();
     let free = fineprint_dsl::mana::ManaCostDSL::parse("{0}").ok();
     let held = put(&mut w, P2, ZoneKind::Hand, "Sorcery");
-    let below = put(&mut w, P2, ZoneKind::Library, "Sorcery");
-    let top = w.library(P2)[0];
+    let [top, below] = [0, 1].map(|n| w.library(P2)[n]);
     for id in [held, below, top] {
         face(&mut w, id).mana_cost = free.clone();
         face(&mut w, id).card_types = vec!["Sorcery".into()];
@@ -677,11 +679,9 @@ fn req_ing_008_malformed_shapes_are_refused() {
     ] {
         let mut w = w.clone();
         let step = op(native(id, params));
-        let mut choices = ChoiceContext::auto_default();
-        assert!(
-            w.instruction(&mut choices, &context(source), &step)
-                .is_err(),
-            "{id}"
-        );
+        let left_out = super::host_tests::left_out(&mut w, |w| {
+            w.instruction(&mut ChoiceContext::auto_default(), &context(source), &step)
+        });
+        assert!(left_out, "{id}");
     }
 }

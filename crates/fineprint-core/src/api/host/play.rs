@@ -3143,9 +3143,7 @@ impl World {
         }
         let registry = crate::keywords::KeywordRegistry::with_all();
         let top = self.library_top_seen(p);
-        let every = rules
-            .applying(kind, p)
-            .any(super::cost_laws::any_graveyard);
+        let every = rules.applying(kind, p).any(super::cost_laws::any_graveyard);
         let others = self.zones.players().into_iter();
         let others = others.filter(|&o| every && o != p).map(ZoneId::Graveyard);
         [ZoneId::Graveyard(p), ZoneId::Exile]
@@ -3836,6 +3834,11 @@ impl World {
                 .or_default()
                 .targets
                 .clone_from(&proposal.targets);
+        }
+        // CR 107.3a, 601.2b. What the payment may be spent on can depend on the announced X.
+        if let Some(x) = proposal.costs.x {
+            let proposals = &mut txn.state_mut().play.proposals;
+            proposals.entry(stack_object).or_default().costs.x = Some(x);
         }
         txn.state_mut()
             .note_announcement(req, stack_object, &proposal);
