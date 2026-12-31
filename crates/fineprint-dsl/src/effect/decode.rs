@@ -396,6 +396,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             link_id: opt_string(o, "linkId")?,
             different_names: opt_bool(o, "differentNames")?,
             shares: opt_string(o, "shares")?,
+            max_total_mana_value: opt(o, "maxTotalManaValue")?,
             remainder_zone: opt(o, "remainderZone")?,
             split_chooser: opt(o, "splitChooser")?,
             split_count: o

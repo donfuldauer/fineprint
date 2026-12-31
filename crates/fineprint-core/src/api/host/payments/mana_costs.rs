@@ -160,6 +160,9 @@ fn payable_item(cost: &CostAST, zone: Zone) -> bool {
             ..
         } => finds_in(from, Battlefield) && amount(n),
         CostAST::ExileFromZone { .. }
+        | CostAST::Grouped { .. }
+        | CostAST::TapPower { .. }
+        | CostAST::BeholdMany { .. }
         | CostAST::PutInLibrary { .. }
         | CostAST::ExileToGraveyard { .. }
         | CostAST::Mill { .. }

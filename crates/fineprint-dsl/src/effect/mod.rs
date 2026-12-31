@@ -502,6 +502,8 @@ pub enum Instruction {
         different_names: Option<bool>,
         /// The found cards have a subtype of this kind in common: `LAND_TYPE` or `CREATURE_TYPE`.
         shares: Option<String>,
+        /// The most that the mana values of the found cards add up to (JSON `maxTotalManaValue`).
+        max_total_mana_value: Option<ValueExpressionAST>,
         /// Move one found card to toZone, the other found cards here.
         remainder_zone: Option<Zone>,
         /// Who decides which single card goes to toZone after revealing.

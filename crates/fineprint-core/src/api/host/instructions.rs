@@ -51,6 +51,8 @@ pub(super) struct Hooks {
     pub(super) counter_actor: Option<PlayerId>,
     /// Who taps permanents now to pay a cost or, with `true`, to declare attackers.
     pub(super) tap_actor: Option<(PlayerId, bool)>,
+    /// Whether the permanents tapped now pay a teamwork cost.
+    pub(super) teamwork: bool,
     /// Who controlled the objects of the control changes that are being observed. Only on the
     /// view before them, so never encoded or hashed.
     pub(super) former_controllers: BTreeMap<ObjectId, PlayerId>,
@@ -122,7 +124,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
 
 pub(super) use crate::interp::moved_key;
 
@@ -136,6 +138,7 @@ impl Hooks {
         out.entering = None;
         out.counter_actor = None;
         out.tap_actor = None;
+        out.teamwork = false;
         out.counter_cost = false;
         out.discard_actor = None;
         out.paid_attributes = None;

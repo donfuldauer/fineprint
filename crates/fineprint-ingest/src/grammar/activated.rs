@@ -724,6 +724,7 @@ fn apply_restrictions<'a>(
                         "YOUR_TURN_BEFORE_ATTACKERS"
                     }
                     "only before attackers are declared" => "BEFORE_ATTACKERS",
+                    "only during your turn before the end step" => "YOUR_TURN_BEFORE_END",
                     "only during an opponent's turn, before attackers are declared" => {
                         "OPPONENT_BEFORE_ATTACKERS"
                     }

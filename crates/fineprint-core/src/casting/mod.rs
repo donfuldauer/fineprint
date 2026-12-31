@@ -143,7 +143,7 @@ mod copies_tests;
 
 pub use crate::mana::PaymentMethodOffer;
 pub(crate) use activate::{
-    activate_with, cost_candidates, pay_composite_with_choices, still_payable,
+    activate_with, cost_candidates, group_action, pay_composite_with_choices, still_payable,
 };
 pub use announce::{
     AnnounceOutcome, CastKind, CastRequest, CastState, CastStep, CostChoice, CostSpec, ModeSpec,

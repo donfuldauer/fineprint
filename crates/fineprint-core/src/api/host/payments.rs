@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Payment and activation interfaces over the same world as priority and resolution.
+mod cost_groups;
 mod cost_ways;
 mod counter_costs;
 mod durable;
@@ -73,6 +74,15 @@ pub(super) const EXILED_CARD: &str = "cost.object.exiled.card";
 
 /// The variable for the one permanent that was tapped by a TAP_OBJECTS cost.
 const COST_TAPPED: &str = "$costTapped";
+/// The variables for the permanent that was sacrificed or exiled for the cost, as it last was on
+/// the battlefield (CR 608.2h).
+const SACRIFICED_BEFORE: &str = "$costSacrificedBefore";
+const EXILED_BEFORE: &str = "$costExiledBefore";
+/// Where the payment stores the ids of those permanents.
+pub(super) const SACRIFICED_PERMANENT: &str = "cost.object.sacrificed.permanent";
+pub(super) const EXILED_PERMANENT: &str = "cost.object.exiled.permanent";
+/// The total mana value of the cards discarded for the cost.
+pub(super) const DISCARDED_VALUE: &str = "cost.object.discarded.totalManaValue";
 /// Where the payment stores the id of that permanent.
 pub(super) const TAPPED_PERMANENT: &str = "cost.object.tapped.card";
 
@@ -83,6 +93,8 @@ pub(super) fn bind_sacrificed(ctx: &mut EvalContext) {
         (COST_SACRIFICED, SACRIFICED_CARD),
         (COST_EXILED, EXILED_CARD),
         (COST_TAPPED, TAPPED_PERMANENT),
+        (SACRIFICED_BEFORE, SACRIFICED_PERMANENT),
+        (EXILED_BEFORE, EXILED_PERMANENT),
     ] {
         let Some(crate::interp::ChosenValue::Number(n)) = ctx.chosen.get(key) else {
             continue;
@@ -2780,8 +2792,12 @@ impl World {
         if amount <= 0 {
             return Ok(None);
         }
-        let mana =
-            fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{amount}}}")).map_err(|_| ())?;
+        let mana = match &adjustment.mana {
+            Some(mana) => mana.clone(),
+            None => {
+                fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{amount}}}")).map_err(|_| ())?
+            }
+        };
         let mut change = RuleModification::new(match adjustment.op {
             PriceOperation::Increase => RuleKind::CostIncrease,
             PriceOperation::Reduce => RuleKind::CostReduction,
@@ -3468,6 +3484,8 @@ impl World {
                     item,
                     CostAST::Discard { .. }
                         | CostAST::Behold { .. }
+                        | CostAST::BeholdMany { .. }
+                        | CostAST::Grouped { .. }
                         | CostAST::Reveal { .. }
                         | CostAST::RevealMany { .. }
                         | CostAST::ExileFromZone { .. }
@@ -6039,7 +6057,7 @@ impl World {
             } => {
                 *n > 0
                     && !self.life_prohibited(p, -*n)
-                    && !self.cost_banned(p, "PAY_LIFE", None)
+                    && !self.cost_banned_for(p, "PAY_LIFE", None, true)
                     && self.game.player(p).is_some_and(|s| s.life() >= *n)
             }
             _ => true,
@@ -6335,6 +6353,9 @@ impl World {
                 library_touching: true,
             }));
         }
+        if matches!(item, CostAST::Grouped { .. } | CostAST::TapPower { .. }) {
+            return self.pay_group(ctx, p, id, item);
+        }
         let blight_selector;
         let one = ValueExpressionAST::Literal(1);
         let (action, selector, count) = match item {
@@ -6436,6 +6457,9 @@ impl World {
             }
             CostAST::Behold { selector, exile } => {
                 (CostAction::Behold { exile: *exile }, selector, &one)
+            }
+            CostAST::BeholdMany { selector, count } => {
+                (CostAction::Behold { exile: false }, selector, count)
             }
             CostAST::Reveal { selector } => (CostAction::Reveal, selector, &one),
             CostAST::RevealMany { selector, count } => (CostAction::Reveal, selector, count),
@@ -6654,6 +6678,11 @@ impl World {
                 (CostAction::Exile { .. } | CostAction::Behold { exile: true }, [obj]) => {
                     Some(("exiled", *obj))
                 }
+                (CostAction::ReturnToHand, [obj])
+                    if self.uses_fact_prefix("cost.object.returned.") =>
+                {
+                    Some(("returned", *obj))
+                }
                 (CostAction::Reveal, [obj])
                     if ["power", "toughness", "manaValue"].iter().any(|stat| {
                         self.uses_turn_fact(&format!("cost.object.revealed.{stat}"))
@@ -6681,9 +6710,18 @@ impl World {
                 }
                 Some((verb, view, self.zones.object(obj)?.card))
             });
-            let totals = matches!(action, CostAction::Sacrifice)
-                .then(|| self.sacrifice_totals(source, &objects))
-                .unwrap_or_default();
+            let totals = match action {
+                CostAction::Sacrifice => self.sacrifice_totals(source, &objects),
+                // CR 608.2h. Every card is seen as it is discarded into a public zone.
+                CostAction::Discard { .. } if self.uses_turn_fact(DISCARDED_VALUE) => {
+                    let values = objects.iter().filter_map(|&id| self.object(id));
+                    let sum = values
+                        .map(|view| view.mana_value)
+                        .fold(0i64, i64::saturating_add);
+                    vec![(DISCARDED_VALUE, sum)]
+                }
+                _ => vec![],
+            };
             let before_payment = self.events.log().len();
             self.begin_linked_cost(id, item);
             let materials = self.craft_materials(id, &action, &objects);
@@ -6724,6 +6762,8 @@ impl World {
                     "sacrificed" => actually_sacrificed,
                     "tapped" | "beheld" => true,
                     "discarded" | "exiled" => self
+                    "tapped" | "beheld" | "returned" => true,
+                    "discarded" => self
                         .zones
                         .object_of_card(card)
                         .and_then(|now| self.zones.object(now))
@@ -6806,6 +6846,33 @@ impl World {
                     }
                 }
             }
+            // CR 608.2h. The permanent as it last was.
+            if paid.is_ok()
+                && let Some((var, key)) = match (&action, item) {
+                    (CostAction::Sacrifice, _) => Some((SACRIFICED_BEFORE, SACRIFICED_PERMANENT)),
+                    (
+                        CostAction::Exile { .. },
+                        CostAST::ExileFromZone {
+                            zone: Zone::Battlefield,
+                            ..
+                        },
+                    ) => Some((EXILED_BEFORE, EXILED_PERMANENT)),
+                    _ => None,
+                }
+                && let [object] = objects.as_slice()
+                && self.uses_text(&[&format!("\"{var}\"")])
+            {
+                let n = i64::try_from(object.get()).unwrap_or_default();
+                if local_payment {
+                    if let Some((_, attrs)) = &mut self.play.hooks.paid_attributes {
+                        attrs.insert(key.into(), n);
+                    }
+                } else {
+                    self.memories
+                        .get_mut_or_default(id)
+                        .set_choice(key, crate::memory::ChoiceValue::Number(n));
+                }
+            }
             if paid.is_ok() {
                 for (key, n) in totals {
                     self.add_paid_number(id, key, n);
@@ -6814,9 +6881,8 @@ impl World {
             if paid.is_ok()
                 && let Some((var, card_key)) = match (&action, item) {
                     (CostAction::Sacrifice, _) => Some((COST_SACRIFICED, SACRIFICED_CARD)),
-                    (CostAction::Exile { .. }, CostAST::ExileFromZone { .. }) => {
-                        Some((COST_EXILED, EXILED_CARD))
-                    }
+                    (CostAction::Exile { .. }, CostAST::ExileFromZone { .. })
+                    | (CostAction::ExileToGraveyard, _) => Some((COST_EXILED, EXILED_CARD)),
                     (CostAction::Tap, CostAST::TapObjects { .. }) => {
                         Some((COST_TAPPED, TAPPED_PERMANENT))
                     }

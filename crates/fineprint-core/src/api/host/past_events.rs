@@ -271,6 +271,12 @@ impl World {
         event
             .fields
             .insert("declaringAttack".into(), truth(declaring));
+        if hooks.teamwork {
+            let keyword = FilterValue::Name(TEAMWORK.into());
+            event
+                .fields
+                .insert("forCost".into(), EventField::Value(keyword));
+        }
         let actor = hooks.tap_actor.map(|(p, _)| p);
         if let Some(p) = actor.or_else(|| Some(hooks.current.as_ref()?.controller)) {
             event
@@ -527,6 +533,9 @@ pub(super) fn step_named(step: &str) -> Option<Step> {
     })
 }
 
+/// The cost that the filter `forCost` of TAPPED names (CR 702.194a).
+const TEAMWORK: &str = "TEAMWORK";
+
 /// REQ-ING-008. Why a filter of `matcher` could never hold.
 pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
     use EventKind as K;
@@ -546,6 +555,12 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         "paid" => value != &FilterValue::Bool(true) || matcher.kind != K::LifeLost,
         "gained" => value != &FilterValue::Bool(true) || matcher.kind != K::ControlChanged,
         "declaringAttack" => !truth(value) || matcher.kind != K::Tapped,
+        "forCost" => {
+            !matches!(value, FilterValue::Name(cost) if cost == TEAMWORK)
+                || matcher.kind != K::Tapped
+        }
+        "sourceZone" => !matches!(value, FilterValue::Zone(_)) || matcher.kind != K::Activated,
+        "costHasX" => !truth(value) || matcher.kind != K::Activated,
         "damagedBySourceThisTurn" => {
             matches!(value, FilterValue::Name(name) if name != "ATTACHED") // guard-allow: card-branch (a role)
                 || matcher.kind != K::Dies

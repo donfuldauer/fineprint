@@ -244,6 +244,7 @@ fn oracle(req: &CastRequest, f: &ActivationFacts) -> Option<ActivationRefusal> {
         ActivationTiming::Instant => true,
         ActivationTiming::Sorcery => sorcery,
         ActivationTiming::YourTurn => own,
+        ActivationTiming::YourTurnBeforeEnd => own && ctx.phase != Some(Phase::Ending),
         ActivationTiming::OpponentTurn => !own,
         ActivationTiming::CombatOnly => ctx.phase == Some(Phase::Combat),
         // This generator's beginning and combat samples are upkeep and declare attackers.

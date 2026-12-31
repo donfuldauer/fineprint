@@ -1125,6 +1125,7 @@ pub(super) fn check_paid_references(
                         Some("tapped") => "TAP_OBJECTS",
                         Some("exiled") => "EXILE_FROM_ZONE",
                         Some("revealed") => "REVEAL",
+                        Some("returned") => "RETURN_TO_HAND",
                         Some("countersRemoved") => "REMOVE_COUNTERS",
                         _ => return false,
                     };
@@ -1145,7 +1146,9 @@ pub(super) fn check_paid_references(
                     };
                     if items.next().is_some()
                         || cost["count"] != json!({"LITERAL":1})
-                            && (kind != "REVEAL" || cost.get("count").is_some())
+                            && (!matches!(kind, "REVEAL" | "RETURN_TO_HAND")
+                                || cost.get("count").is_some())
+                            && suffix != "discarded.totalManaValue"
                             && kind != "REMOVE_COUNTERS"
                         || costs
                             .iter()

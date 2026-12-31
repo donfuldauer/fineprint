@@ -821,7 +821,14 @@ impl World {
         };
         let id = req.object;
         for cost in self.extra_nodes(req, modes, &Default::default()) {
+            if matches!(cost.ungrouped(), CostAST::Discard { .. }) {
+                self.memories.get_mut_or_default(id).set_choice(
+                    super::payments::DISCARDED_VALUE,
+                    crate::memory::ChoiceValue::Number(1),
+                );
+            }
             let (verb, kind, selector) = match &cost {
+                CostAST::ReturnToHand { selector } => ("returned", ZoneKind::Battlefield, selector),
                 CostAST::Sacrifice {
                     count: Literal(1),
                     selector,
@@ -906,7 +913,9 @@ impl World {
             }
             for (paid, key) in [
                 ("sacrificed", super::payments::SACRIFICED_CARD),
+                ("sacrificed", super::payments::SACRIFICED_PERMANENT),
                 ("exiled", super::payments::EXILED_CARD),
+                ("exiled", super::payments::EXILED_PERMANENT),
                 ("tapped", super::payments::TAPPED_PERMANENT),
             ] {
                 if verb == paid {

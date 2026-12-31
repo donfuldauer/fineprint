@@ -1227,6 +1227,11 @@ impl World {
         };
         event = event.with_field("tapInCost", EventField::Value(FilterValue::Bool(taps)));
         if !mana && let Some((life, sacrificed, removed)) = self.play.hooks.activation_paid {
+        // CR 107.3. The basic land types' own abilities have no {X}.
+        let has_x = matches!(&self.play.activating, Some((source, a, _))
+            if *source == id && super::symbols::has_x(&a.cost));
+        event = event.with_field("costHasX", EventField::Value(FilterValue::Bool(has_x)));
+        if !mana && let Some((life, sacrificed)) = self.play.hooks.activation_paid {
             event = event
                 .with_field(
                     "loyaltyRemoved",
@@ -1261,7 +1266,9 @@ impl World {
         }
         if let Some(o) = self.object(id).or_else(|| self.lki(id)) {
             let permanent = o.zone == fineprint_dsl::expr::Zone::Battlefield;
+            // CR 602.2b, 608.2h. Where the source was, also after a cost moved it.
             event = event
+                .with_field("sourceZone", EventField::Value(FilterValue::Zone(o.zone)))
                 .with_field(
                     "sourcePermanent",
                     EventField::Value(FilterValue::Bool(permanent)),

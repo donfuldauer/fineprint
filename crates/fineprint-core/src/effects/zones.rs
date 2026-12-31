@@ -116,6 +116,7 @@ fn dispatch<H: EffectHost>(
         Instruction::SearchLibrary {
             different_names,
             shares,
+            max_total_mana_value,
             remainder_zone,
             split_chooser,
             split_count,
@@ -140,6 +141,7 @@ fn dispatch<H: EffectHost>(
                 face_down: *face_down == Some(true),
                 different_names: *different_names == Some(true),
                 shares: shares.as_deref(),
+                most: max_total_mana_value.as_ref(),
                 remainder: *remainder_zone,
                 split_chooser: split_chooser.as_ref(),
                 split_count: split_count.map_or(1, |n| n as usize),
@@ -798,6 +800,7 @@ struct SearchSpec<'a> {
     face_down: bool,
     different_names: bool,
     shares: Option<&'a str>,
+    most: Option<&'a ValueExpressionAST>,
     remainder: Option<Zone>,
     split_chooser: Option<&'a PlayerSelectorAST>,
     split_count: usize,
@@ -855,6 +858,52 @@ fn find_different<H: EffectHost>(
         found.push(id);
     }
     Ok(found)
+}
+
+/// CR 202.3, 701.23b. One card at a time, so that the mana values of the found cards never add up
+/// to more than `most`.
+fn find_within<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    pick: ObjectChoice<'_>,
+    most: i64,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let mut left = most;
+    let mut open: BTreeMap<ObjectId, i64> = BTreeMap::new();
+    for id in pick.candidates {
+        if let Some(view) = super::env(host).object(id) {
+            open.insert(id, view.mana_value);
+        }
+    }
+    let mut found = Vec::new();
+    loop {
+        open.retain(|_, value| *value <= left);
+        if found.len() >= pick.max || open.is_empty() {
+            return Ok(found);
+        }
+        let choice = choose_objects(
+            host,
+            choices,
+            ctx,
+            ObjectChoice {
+                candidates: open.keys().copied().collect(),
+                spec: pick.spec,
+                default_chooser: pick.default_chooser,
+                cr: pick.cr,
+                min: 0,
+                max: 1,
+            },
+        )?;
+        let Some(&id) = choice.first() else {
+            return Ok(found);
+        };
+        let value = open
+            .remove(&id)
+            .ok_or_else(|| failure("unknown search pick"))?;
+        left -= value;
+        found.push(id);
+    }
 }
 
 /// CR 205.3, 701.23b. One card at a time, so that every found card still has a land type or a
@@ -1038,6 +1087,9 @@ fn search_library<H: EffectHost>(
         };
         let mut found = if let Some(kind) = s.shares {
             find_sharing(host, choices, ctx, pick, kind)?
+        } else if let Some(most) = s.most {
+            let most = value_of(host, ctx, most)?;
+            find_within(host, choices, ctx, pick, most)?
         } else if s.different_names {
             find_different(host, choices, ctx, pick)?
         } else {

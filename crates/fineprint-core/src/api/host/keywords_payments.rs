@@ -263,6 +263,8 @@ impl World {
                     Err(_) => PickRule::Met(false),
                 }
             }
+            CostAST::Grouped { group, cost } => self.grouped_rule(p, source, *group, cost),
+            CostAST::TapPower { .. } => self.power_rule(p, source, item),
             CostAST::Reveal {
                 selector: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
             } => {

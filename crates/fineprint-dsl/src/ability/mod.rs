@@ -54,7 +54,7 @@ pub use self::common::{
     TargetTotal, XBound,
 };
 pub use self::cost::{
-    ActivationLimit, ActivationPermission, ActivationPrice, ActivationTiming, CostAST,
+    ActivationLimit, ActivationPermission, ActivationPrice, ActivationTiming, CostAST, CostGroup,
     PriceOperation,
 };
 pub use self::event::{

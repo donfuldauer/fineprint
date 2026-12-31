@@ -1444,9 +1444,10 @@ pub fn eval_value(
             }
         }
         ValueExpressionAST::Memory(key)
-            if key
-                .strip_prefix("activation.")
-                .is_some_and(|k| crate::mana::MANA_FROM.contains(&k)) =>
+            if key == crate::mana::COLORS_SPENT
+                || key
+                    .strip_prefix("activation.")
+                    .is_some_and(|k| crate::mana::MANA_FROM.contains(&k)) =>
         {
             Ok(match ctx.chosen.get(key) {
                 Some(super::ChosenValue::Number(n)) => *n,
@@ -2510,6 +2511,7 @@ fn paid_type_verb(key: &str) -> Option<&str> {
             "color.white" | "color.blue" | "color.black" | "color.red" | "color.green"
         );
     (quality && matches!(verb, "sacrificed" | "discarded" | "tapped" | "exiled")).then_some(verb)
+    (quality && matches!(verb, "sacrificed" | "discarded" | "tapped" | "returned")).then_some(verb)
 }
 
 /// `HISTORY(query)`, answered from the history ledger for the current turn and from the
