@@ -401,10 +401,27 @@ impl Instruction {
                 if duration.starts_later()
                     && !effects.iter().all(|e| {
                         matches!(e, crate::ability::StaticEffect::Rule(rule)
-                            if rule.kind == crate::ability::RuleKind::Prohibition)
+                        if matches!(
+                            rule.kind,
+                            crate::ability::RuleKind::Prohibition
+                                | crate::ability::RuleKind::AttackRequirement
+                                | crate::ability::RuleKind::AttackRestriction
+                        ))
                     })
                 {
-                    return Err("fromTurnStart is for prohibitions only".to_owned());
+                    return Err(
+                        "fromTurnStart is for prohibitions and rules about attacks only".to_owned(),
+                    );
+                }
+                let other = |rule: &crate::ability::RuleModification| {
+                    let who = rule.params.get("declaredBy");
+                    who.is_some_and(|who| *who != serde_json::json!({"ref":"CONTROLLER"}))
+                };
+                if effects
+                    .iter()
+                    .any(|e| matches!(e, crate::ability::StaticEffect::Rule(rule) if other(rule)))
+                {
+                    return Err("declaredBy names the CONTROLLER".to_owned());
                 }
                 super::check_lock_in(effects, *lock_affected_set)
             }
@@ -1652,9 +1669,14 @@ impl Instruction {
                 put_opt(m, "except", except.as_ref())?;
                 put_opt(m, "grants", grants.as_ref())
             }
-            I::ChangeTargets { objects, choice } => {
+            I::ChangeTargets {
+                objects,
+                choice,
+                new_target,
+            } => {
                 m.serialize_entry("objects", objects)?;
-                put_opt(m, "choice", choice.as_ref())
+                put_opt(m, "choice", choice.as_ref())?;
+                put_opt(m, "newTarget", new_target.as_ref())
             }
             I::CastFrom {
                 max_spells,

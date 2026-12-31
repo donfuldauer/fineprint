@@ -546,7 +546,7 @@ impl EventContext<'_> {
             {
                 gone = gone.saturating_add(amount);
                 let facts = keywords(source);
-                if facts.infect || facts.wither {
+                if facts.infect || self.events.withers(&facts) {
                     unmarked = unmarked.saturating_add(amount);
                 }
             }
@@ -914,7 +914,7 @@ impl EventContext<'_> {
                     .is_none_or(|c| c.card_types.contains("Creature"))
                 {
                     // CR 120.3d: a single result even if both keywords apply.
-                    if facts.infect || facts.wither {
+                    if facts.infect || self.events.withers(&facts) {
                         if !self.events.damage_counters_deferred() {
                             self.add_counters(CounterTarget::Object(o), "-1/-1", amount)?;
                         }

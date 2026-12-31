@@ -164,6 +164,7 @@ impl SpellTrial {
                     })
                     .map_err(|e| e.to_string())?;
             }
+            world.trial_deeds(id);
             if let Some(hit) = helper.prior_hit(id) {
                 world.execute_one(hit).map_err(|e| e.to_string())?;
             }
@@ -656,6 +657,7 @@ impl World {
             instructions: vec![],
             has_intervening_if: false,
         });
+        self.trial_cast_order(id);
         Ok(())
     }
 

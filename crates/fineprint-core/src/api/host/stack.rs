@@ -490,7 +490,7 @@ impl World {
     }
 }
 
-use crate::interp::{self, EvalContext};
+use crate::interp::{self, EvalContext, InterpEnv, Referent};
 use fineprint_dsl::ability::CostAST;
 use fineprint_dsl::effect::Instruction;
 
@@ -1246,7 +1246,9 @@ impl World {
                     }
                     self.check_action()?;
                 }
-                Instruction::ChangeTargets { choice, .. } => {
+                Instruction::ChangeTargets {
+                    choice, new_target, ..
+                } => {
                     let (chooser, mode) = if let Some(choice) = choice {
                         let players =
                             interp::resolve_players(self, ctx, &choice.chooser).map_err(broken)?;
@@ -1275,7 +1277,7 @@ impl World {
                             .as_ref()
                             .and_then(|c| c.min.as_ref())
                             .is_some_and(|min| interp::eval_value(self, ctx, min) == Ok(1));
-                    crate::casting::change_targets_with_requirement(
+                    crate::casting::change_targets_among(
                         self,
                         choices,
                         &ChangeRequest {
@@ -1284,6 +1286,11 @@ impl World {
                             mode,
                         },
                         required,
+                        &|w: &World, target| {
+                            new_target
+                                .as_deref()
+                                .is_none_or(|p| w.target_fits(ctx, p, target))
+                        },
                     )?;
                     self.check_action()?;
                 }
@@ -1312,6 +1319,23 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// CR 115.7a. Whether `target` is what the effect that changes targets asks for.
+    fn target_fits(
+        &self,
+        ctx: &EvalContext,
+        wanted: &fineprint_dsl::expr::PredicateAST,
+        target: ChoiceTarget,
+    ) -> bool {
+        match target {
+            ChoiceTarget::Player(p) => interp::eval_predicate_player(self, ctx, wanted, p),
+            ChoiceTarget::Object(o) => match InterpEnv::object(self, o) {
+                Some(view) => interp::eval_predicate_object(self, ctx, wanted, &view),
+                None => Ok(false),
+            },
+        }
+        .unwrap_or(false)
     }
 
     /// Gives `id` abilities for as long as it is this object. They are no copiable values of it.
@@ -1608,6 +1632,38 @@ impl World {
                 }
         }) && self.attachment_rules_allow(card, *host)
             && self.sba_env.aura_can_enchant(card, *host)
+    }
+
+    /// CR 303.4, 702.5. Whether the Aura `aura`, a permanent or a card, could be attached to
+    /// `candidate`. A card is asked as if its owner put it onto the battlefield.
+    pub(super) fn aura_could_enchant(&self, aura: ObjectId, candidate: Referent) -> bool {
+        let (host, choice) = match candidate {
+            Referent::Object(o) => (AttachTarget::Permanent(o), ChoiceTarget::Object(o)),
+            Referent::Player(p) => (AttachTarget::Player(p), ChoiceTarget::Player(p)),
+        };
+        if self.permanents.get(aura).is_some() {
+            return match candidate {
+                Referent::Object(o) => {
+                    self.permanents.get(o).is_some() && self.attachable_to(aura, o)
+                }
+                Referent::Player(_) => {
+                    self.attachment_rules_allow(aura, host)
+                        && self.sba_env.aura_can_enchant(aura, host)
+                }
+            } && InterpEnv::object(self, aura)
+                .is_some_and(|o| o.characteristics.subtypes.contains("Aura"));
+        }
+        let (Some(record), Some(face)) = (self.zones.object(aura), self.face(aura)) else {
+            return false;
+        };
+        if !face.subtypes.iter().any(|s| s == "Aura") {
+            return false;
+        }
+        let mut ctx = EvalContext::new(record.owner);
+        ctx.source = Some(aura);
+        self.enchant_candidates(&ctx, face).contains(&choice)
+            && self.attachment_rules_allow(aura, host)
+            && self.sba_env.aura_can_enchant(aura, host)
     }
 
     pub(super) fn enchant_candidates(

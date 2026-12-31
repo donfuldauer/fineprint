@@ -561,6 +561,9 @@ impl<'h> Model<'h> {
         let mut by_quality = Vec::new();
         for entry in rules.applying(RuleKind::BlockRequirement, defender) {
             let params = &entry.modification.params;
+            if params.contains_key(super::attack::DECLARED_BY) {
+                continue;
+            }
             match params.get("perAttacker") {
                 None => requirements.push(entry),
                 Some(Value::Bool(true))

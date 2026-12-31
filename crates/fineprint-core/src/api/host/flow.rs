@@ -686,7 +686,11 @@ impl FlowHost for World {
         self.nested_cast_offered(ctx, cast)
     }
 
-    fn record_trial(&mut self, occurrence: crate::triggers::TriggerEvent) -> Result<(), Interrupt> {
+    fn record_trial(
+        &mut self,
+        mut occurrence: crate::triggers::TriggerEvent,
+    ) -> Result<(), Interrupt> {
+        self.count_die(&mut occurrence);
         self.publish_chance(&occurrence);
         self.detect_events(&[occurrence])
     }

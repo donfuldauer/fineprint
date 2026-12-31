@@ -183,6 +183,9 @@ impl Fixing<'_> {
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player }
             | PredicateAST::AttackedLastTurn { defender: player }
+            | PredicateAST::AttackedThisTurn {
+                defender: player, ..
+            }
             | PredicateAST::CountersPutThisTurn {
                 by: Some(player), ..
             } => self.players(player),
@@ -196,6 +199,7 @@ impl Fixing<'_> {
             } => self.players(player),
             PredicateAST::SameAs { reference }
             | PredicateAST::CouldBeTargetOf { reference }
+            | PredicateAST::CouldBeEnchantedBy { reference }
             | PredicateAST::CrewedThisTurn { reference } => self.reference(reference),
             PredicateAST::Shares {
                 with: reference, ..
@@ -254,6 +258,7 @@ impl Fixing<'_> {
                 | HistoryQuery::LifeGainedThisTurn { player }
                 | HistoryQuery::CardsDrawnThisTurn { player }
                 | HistoryQuery::SearchedLibraryThisTurn { player, .. }
+                | HistoryQuery::CardsDiscardedThisTurn { player }
                 | HistoryQuery::ScriedOrSurveilledThisTurn { player, .. } => of_players(player),
                 HistoryQuery::CountersPutThisTurn { by, condition, .. } => {
                     if let Some(by) = by {

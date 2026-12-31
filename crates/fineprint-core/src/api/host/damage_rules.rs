@@ -260,7 +260,19 @@ pub(super) fn keeps_damage(rule: &RuleModification) -> bool {
             .is_some_and(|v| v == "KEEP_DAMAGE")
 }
 
+/// Whether `rule` lets every source deal its damage as though it had wither (CR 702.80).
+pub(super) fn withers(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::DamageRule && rule.params.get("action").is_some_and(|v| v == "AS_WITHER")
+}
+
 impl World {
+    /// CR 702.80, 609.4. Tells the events whether all damage withers now.
+    pub(super) fn note_wither(&mut self) {
+        let rules = self.play.rules.entries(RuleKind::DamageRule);
+        let all = rules.iter().any(|e| withers(&e.modification));
+        self.events.set_all_wither(all);
+    }
+
     /// CR 514.2. The permanents from which this cleanup step removes no damage.
     pub(super) fn damage_kept(&self) -> BTreeSet<ObjectId> {
         let rules: Vec<_> = self
@@ -283,6 +295,9 @@ impl World {
 pub(super) fn damage_rule_fault(rule: &RuleModification) -> Option<String> {
     if rule.kind != RuleKind::DamageRule {
         return None;
+    }
+    if withers(rule) {
+        return (rule.params.len() != 1).then(|| "AS_WITHER takes nothing else".into());
     }
     if keeps_damage(rule) {
         let objects = rule.params.get("objects").cloned().unwrap_or_default();

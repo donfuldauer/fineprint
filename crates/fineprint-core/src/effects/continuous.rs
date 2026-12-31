@@ -574,9 +574,11 @@ fn create_continuous<H: ContinuousHost>(
                         let Some(view) = host.object(object) else {
                             continue;
                         };
-                        let one =
-                            crate::layers::statics::for_affected(&c.modification, Some(&view))
-                                .map_err(broken)?;
+                        let one = crate::layers::statics::for_affected(
+                            &c.modification,
+                            Some((&*host, &view)),
+                        )
+                        .map_err(broken)?;
                         let mut own = ctx.clone();
                         own.bindings.insert(
                             crate::interp::AFFECTED_PLAYER.into(),

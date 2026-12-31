@@ -7,6 +7,7 @@
 use super::*;
 use crate::effects::VoteChoice;
 use crate::events::GameEvent;
+use crate::interp::InterpEnv;
 use crate::triggers::{EventField, TriggerEvent};
 use fineprint_dsl::ability::{EventKind, EventMatcher, FilterValue, RuleKind};
 use std::collections::BTreeSet;
@@ -51,6 +52,99 @@ impl World {
         }
     }
 
+    /// CR 508.1. Who attacks whom by `declaration`, and who attacks with a leader.
+    pub(super) fn record_attacks_now(&mut self, declaration: &crate::combat::Declaration) {
+        use crate::permanent::AttackTarget;
+        let (defenders, led) = (
+            self.asks_for(&["ATTACKED_THIS_TURN"]),
+            self.asks_for(&["controller.attackedWithLeader"]),
+        );
+        if !defenders && !led {
+            return;
+        }
+        for (&id, &target) in declaration {
+            let Some(by) = self.live_controller(id) else {
+                continue;
+            };
+            if led {
+                let leaders = &self.play.command.leaders;
+                if self.parts(id).iter().any(|c| leaders.contains_key(c)) {
+                    self.play.chronicle.led.insert(by);
+                }
+            }
+            let to = match target {
+                AttackTarget::Player(p) => Some((p, false)),
+                AttackTarget::Permanent(o) => self
+                    .combat_object(o)
+                    .filter(|e| e.characteristics.card_types.contains("Luminary"))
+                    .and_then(|e| Some((e.controller?, true))),
+            };
+            if let Some((p, indirect)) = to.filter(|_| defenders) {
+                self.play
+                    .chronicle
+                    .attacks_now
+                    .insert((id, by, (p, indirect)));
+            }
+        }
+    }
+
+    /// Lets the helper `id` of a trial have done this turn what the card on trial may ask for.
+    pub(super) fn trial_deeds(&mut self, id: ObjectId) {
+        if self.asks_for(&["foughtThisTurn"]) {
+            self.play.chronicle.fought.insert(id);
+        }
+        if self.asks_for(&["loyaltyActivatedThisTurn"]) {
+            self.play.loyalty.insert(id);
+        }
+        if let Some(by) = self.live_controller(id)
+            && self.asks_for(&["ATTACKED_THIS_TURN"])
+        {
+            for p in self.zones.players() {
+                self.play.chronicle.attacks_now.insert((id, by, (p, false)));
+            }
+        }
+    }
+
+    /// Makes the trial's spell `id` the turn's spell of the number that the card on trial asks for.
+    pub(super) fn trial_cast_order(&mut self, id: ObjectId) {
+        let asked = (1..=9_usize).find(|n| self.asks_for(&[&format!("spellOfTurn.{n}")]));
+        let (Some(n), Some(spell)) = (asked, InterpEnv::object(self, id)) else {
+            return;
+        };
+        let other = self.zones.contents(ZoneId::Battlefield).into_iter().next();
+        let Some(other) = other.and_then(|o| InterpEnv::object(self, o)) else {
+            return;
+        };
+        self.play.cast.clear();
+        let others = std::iter::repeat_n((spell.controller.unwrap_or(spell.owner), other), n - 1);
+        self.play.cast.extend(others);
+        self.play
+            .cast
+            .push((spell.controller.unwrap_or(spell.owner), spell));
+    }
+
+    /// CR 706.3. The number of the die that `event` rolls among those its player rolled this turn.
+    pub(super) fn count_die(&mut self, event: &mut TriggerEvent) {
+        let Some(p) = event.subject_player else {
+            return;
+        };
+        let numbered = self.asks_for(&["turnOrdinal"]);
+        if !event.kinds.contains(&EventKind::RolledDie) || !(numbered || self.reads_dice()) {
+            return;
+        }
+        let n = self.play.chronicle.dice.entry(p).or_default();
+        *n = n.saturating_add(1);
+        let n = EventField::Value(FilterValue::Int(*n));
+        if numbered {
+            event.fields.insert("turnOrdinal".into(), n);
+        }
+    }
+
+    /// Whether a card of the match asks how many dice its controller has rolled this turn.
+    fn reads_dice(&self) -> bool {
+        self.asks_for(&["controller.diceRolledThisTurn"])
+    }
+
     /// CR 500.9. Counts the upkeep and end steps of the turn as they begin.
     pub(super) fn count_step(&mut self, step: crate::events::Step) {
         use crate::events::Step;
@@ -61,18 +155,13 @@ impl World {
         }
     }
 
-    /// CR 706.1. One die that a player rolls. Several objects can watch the same roll.
-    pub(super) fn record_die(&mut self, events: &[TriggerEvent]) -> Result<(), Interrupt> {
-        let die = |e: &&TriggerEvent| e.kinds.contains(&EventKind::RolledDie);
-        let Some(player) = events.iter().find(die).and_then(|e| e.subject_player) else {
-            return Ok(());
-        };
-        if !self.asks_for(&["controller.diceRolledThisTurn"]) {
-            return Ok(());
+    /// CR 706.1. Works out again what depends on the number of dice, after [`World::count_die`].
+    pub(super) fn refresh_dice(&mut self, events: &[TriggerEvent]) -> Result<(), Interrupt> {
+        let rolled = |e: &TriggerEvent| e.kinds.contains(&EventKind::RolledDie);
+        if events.iter().any(rolled) && self.reads_dice() {
+            self.refresh_counts()?;
         }
-        let n = self.play.chronicle.dice.entry(player).or_default();
-        *n = n.saturating_add(1);
-        self.refresh_counts()
+        Ok(())
     }
 
     /// CR 107.14. The energy counters that `player` paid or lost this turn.

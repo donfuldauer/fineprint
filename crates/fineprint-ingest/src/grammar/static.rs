@@ -1127,6 +1127,13 @@ pub(crate) fn defined_stats<'a>(
     (power, toughness)
 }
 
+/// The memory key that a value of a static ability reads, unless it asks for the declared attackers.
+fn plain_memory(fields: &serde_json::Map<String, Value>) -> Option<&Value> {
+    let attackers = |key: &str| key.starts_with("controller.attackedWith");
+    let key = fields.get("MEMORY")?;
+    (!key.as_str().is_some_and(attackers)).then_some(key)
+}
+
 // CR 613.1, 613.5. Static counts can read characteristics through layer
 // six. A gate must not depend on a grant it can turn on or off.
 fn layer_input(value: &Value, before_grants: bool) -> bool {
@@ -1148,7 +1155,7 @@ fn layer_input(value: &Value, before_grants: bool) -> bool {
             fields.get("HISTORY").is_none_or(|history| {
                 history.get("CREATURES_DIED_THIS_TURN").is_none()
                     && history["SPELLS_CAST_THIS_TURN"].get("where").is_none()
-            }) && fields.get("MEMORY").is_none_or(|key| {
+            }) && plain_memory(fields).is_none_or(|key| {
                 matches!(
                     key.as_str(),
                     Some(
@@ -1214,6 +1221,7 @@ fn layer_input(value: &Value, before_grants: bool) -> bool {
                             | "opponent.minGraveyard"
                             | "opponent.maxHand"
                             | "opponent.maxGraveyard"
+                            | "game.minLibrary"
                             | "source.counters"
                             | "attachment.counters"
                             | "source.auras"
