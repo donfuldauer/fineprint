@@ -32,6 +32,13 @@ func test() -> void:
 	var last := await count()
 	check(last[2] <= after[2] + 40 and last[4] <= after[4] + 3e6, "sounds of a place that was left again are gone")
 
+	# As when the program closes, which waits for the mixer.
+	Sound.close()
+	check(not Sound.is_silent(), "the mixer still holds sounds that just stopped")
+	if await until(Sound.is_silent, "silence"): check(true, "and lets go of them")
+	Sound.scene("neon")
+	check(Sound._asked.is_empty() and Sound._scene_players().is_empty(), "no music after that")
+
 func one(i: int) -> void:
 	var setup := setup("core-duel", 20 + i, [i % 4, (i + 1) % 4])
 	setup.battlefield = PLACES[i % 4]

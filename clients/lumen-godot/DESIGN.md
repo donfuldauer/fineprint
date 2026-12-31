@@ -66,6 +66,8 @@ rules engine (Rust) ── rust/ GDExtension: match host, computer players, reda
 - A coroutine that never goes on keeps its variables until its object is gone. One that may be left
   waiting runs in a node that is freed with what it waits for, and never holds its own object.
 - Everything asked for with `load_threaded_request` is collected, at the latest in `_exit_tree`.
+- After `Main.quit()` nothing new begins. The program ends when the mixer has let go of every sound
+  (`Sound.is_silent()`), because what it still holds then is never freed.
 - `_init` of a script in a scene leaves properties alone that a scene sets. The editor saves them
   before the script.
 - A new kind of material on the table or in the interface is drawn once in

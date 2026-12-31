@@ -63,8 +63,13 @@ func stop() -> void:
 	set_process(true)
 	get_tree().create_timer(gone_after).timeout.connect(queue_free)
 
+func players() -> Array[AudioStreamPlayer]:
+	var all: Array[AudioStreamPlayer] = [_music, _bed]
+	all.append_array(_sides)
+	return all
+
 func pause(paused: bool) -> void:
-	for player: AudioStreamPlayer in [_music, _bed] + _sides: player.stream_paused = paused
+	for player in players(): player.stream_paused = paused
 	process_mode = PROCESS_MODE_DISABLED if paused else PROCESS_MODE_INHERIT
 
 ## The whole orchestra leans in a little: about 3 dB from calm to climax.
