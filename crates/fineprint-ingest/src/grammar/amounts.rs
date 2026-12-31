@@ -1148,6 +1148,7 @@ pub(super) fn check_paid_references(
                         Some("exiled") => "EXILE_FROM_ZONE",
                         Some("revealed") => "REVEAL",
                         Some("milled") => "MILL",
+                        Some("rolled") => "ROLL_DIE",
                         Some("returned") => "RETURN_TO_HAND",
                         Some("countersRemoved") => "REMOVE_COUNTERS",
                         _ => return false,
@@ -1167,6 +1168,13 @@ pub(super) fn check_paid_references(
                     let Some(cost) = items.next() else {
                         return false;
                     };
+                    // CR 706.3. The result of the one die that the cost rolls.
+                    if kind == "ROLL_DIE" && suffix == "rolled.result" {
+                        match items.next() {
+                            None => continue,
+                            Some(_) => return false,
+                        }
+                    }
                     // A cost that says what its objects have together is read as a whole.
                     if kind == "MILL" && cost["amount"] == json!({"LITERAL":1})
                         || matches!(

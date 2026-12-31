@@ -248,6 +248,19 @@ pub trait TurnHost: HeartbeatHost + AsDynTurnHost {
     /// Whatever the host returns.
     fn check_day_night(&mut self, previous_active: Option<PlayerId>) -> Result<(), Interrupt>;
 
+    /// [`TurnHost::check_day_night`] with the choices that a permanent asks for as it turns to
+    /// its other face (CR 614.1e).
+    ///
+    /// # Errors
+    /// As the check, and what the choices raise.
+    fn check_day_night_asking(
+        &mut self,
+        previous_active: Option<PlayerId>,
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        self.check_day_night(previous_active)
+    }
+
     /// CR 502.3: which permanents `active` may untap.
     fn untap_options(&self, active: PlayerId) -> UntapOptions;
 
@@ -862,7 +875,7 @@ fn run_untap<H: TurnHost + ?Sized>(
         host.apply_phasing(p)?;
     }
     // CR 502.2, CR 732.2: second, the day/night check against the previous turn.
-    host.check_day_night(state.previous_active)?;
+    host.check_day_night_asking(state.previous_active, choices)?;
     // CR 502.3: third, the active player determines which permanents untap, then untaps them
     // all simultaneously.
     for p in crate::format::paired::members(host.game(), active) {

@@ -1906,7 +1906,9 @@ trait Known {
 enum Donors {
     /// The cards that the source exiled by this link, or that were used to craft it.
     Linked(String),
-    /// Permanents.
+    /// Those of them that have this card type.
+    LinkedOfType(String, String),
+    /// Permanents, or face-up cards in exile.
     Among(ObjectSelectorAST),
 }
 
@@ -2166,12 +2168,18 @@ impl Known for Live<'_> {
         let mut out = Vec::new();
         match from {
             // CR 406.3, 607.2a. `linked_exiles` leaves out what is face down.
-            Donors::Linked(link) => {
+            Donors::Linked(link) | Donors::LinkedOfType(link, _) => {
+                let ty = match from {
+                    Donors::LinkedOfType(_, ty) => Some(ty),
+                    _ => None,
+                };
                 let (Some(host), Some(source)) = (self.board.starting, self.ctx.source) else {
                     return Ok(out);
                 };
                 for id in host.linked_exiles(source, link) {
-                    if let Some(base) = self.board.world.base(id) {
+                    if let Some(base) = self.board.world.base(id)
+                        && ty.is_none_or(|ty| base.characteristics.card_types.contains(ty))
+                    {
                         out.push((id, base.characteristics.abilities));
                     }
                 }
@@ -2191,6 +2199,12 @@ impl Known for Live<'_> {
                 for id in ids.items {
                     if let Some(value) = values.get(&id) {
                         out.push((id, value.characteristics.abilities.clone()));
+                    } else if crate::interp::InterpEnv::object(&env, id)
+                        .is_some_and(|v| v.zone == Zone::Exile && !v.face_down)
+                        && let Some(base) = self.board.world.base(id)
+                    {
+                        // CR 406.3. A face-up card in exile has its own abilities.
+                        out.push((id, base.characteristics.abilities));
                     }
                 }
             }
@@ -2529,19 +2543,31 @@ fn gained_keywords(
 ) -> Result<Vec<LayerModification>, String> {
     let m = &part.modification;
     let invalid = || unsupported("STATIC GAIN_KEYWORDS");
+    let vocab = fineprint_dsl::vocab::RulesVocabulary::bundled().map_err(|_| invalid())?;
+    let ty = m.params.get("cardType");
     let from = match (m.params.get("linkId"), m.params.get("cards")) {
-        (Some(link), None) => Donors::Linked(
-            link.as_str()
+        (Some(link), None) => {
+            let link = link
+                .as_str()
                 .filter(|l| !l.trim().is_empty())
                 .ok_or_else(invalid)?
-                .to_owned(),
-        ),
+                .to_owned();
+            match ty {
+                None => Donors::Linked(link),
+                Some(ty) => {
+                    let known = |t: &&str| vocab.card_types.iter().any(|one| one == t);
+                    let ty = ty.as_str().filter(known).ok_or_else(invalid)?;
+                    Donors::LinkedOfType(link, ty.to_owned())
+                }
+            }
+        }
+        (None, Some(_)) if ty.is_some() => return Err(invalid()),
         (None, Some(cards)) => {
             let cards = serde_json::from_value(cards.clone()).map_err(|_| invalid())?;
-            if !matches!(&cards, ObjectSelectorAST::Filter(f)
+            let permanents = matches!(&cards, ObjectSelectorAST::Filter(f)
                 if f.zones.as_deref() == Some(&[Zone::Battlefield]))
-                || !gate_selector(&cards)
-            {
+                && gate_selector(&cards);
+            if !permanents && !exile_facts(&cards) {
                 return Err(invalid());
             }
             Donors::Among(cards)
@@ -2549,13 +2575,12 @@ fn gained_keywords(
         _ => return Err(invalid()),
     };
     let names = words(m, "keywords")?.ok_or_else(invalid)?;
-    let vocab = fineprint_dsl::vocab::RulesVocabulary::bundled().map_err(|_| invalid())?;
     let known_name = |name: &String| vocab.keyword_abilities.iter().any(|k| k.id == *name);
     let colors_only = m.params.get("onlyFromColors");
     if names.is_empty()
         || !names.iter().all(known_name)
         || colors_only.is_some_and(|v| v != true)
-        || m.params.len() != 2 + usize::from(colors_only.is_some())
+        || m.params.len() != 2 + usize::from(colors_only.is_some()) + usize::from(ty.is_some())
         || m.power.is_some()
         || m.toughness.is_some()
         || part.layer != Layer::L6
@@ -3867,6 +3892,8 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
         ValueExpressionAST::Memory(key) if key.starts_with("costPaid.") => true,
         // CR 607.2d. What was chosen for the source.
         ValueExpressionAST::Memory(key) if key == "chosenNumber" => true,
+        // CR 702.82b. What the source devoured is settled as it enters.
+        ValueExpressionAST::Memory(key) if key == "devour.devoured" => true,
         ValueExpressionAST::PlayerAttr {
             reference,
             attr:

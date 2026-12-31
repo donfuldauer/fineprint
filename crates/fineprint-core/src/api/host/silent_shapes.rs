@@ -678,6 +678,13 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                     {
                         Some("GRANT_CAST_TRIGGER for SELF needs functionsIn STACK".into())
                     }
+                    StaticEffect::Rule(rule)
+                        if super::rules::hand_exchange(rule)
+                            && a.base.functions_in.as_deref()
+                                != Some(&[fineprint_dsl::expr::Zone::Hand]) =>
+                    {
+                        Some("EXILE_HAND_TO_REDRAW needs functionsIn HAND".into())
+                    }
                     StaticEffect::Rule(rule) => super::payments::library_price_fault(rule)
                         .or_else(|| super::symbols::x_law_fault(rule))
                         .or_else(|| super::play::use_limit_fault(rule, false))

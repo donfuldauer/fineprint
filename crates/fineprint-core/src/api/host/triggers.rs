@@ -2530,11 +2530,8 @@ impl World {
                     let mut shifted = vec![];
                     // CR 701.20a. Everyone sees which card leaves a revealed hand.
                     let revealed_hand = m.from != m.to
-                        && matches!(m.from, ZoneId::Hand(p) if before
-                            .play
-                            .rules
-                            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, p)
-                            .any(|r| r.action() == Some("REVEAL_HAND")));
+                        && matches!(m.from, ZoneId::Hand(p)
+                            if super::reveal_windows::shows_hand(&before.play.rules, p));
                     if self.play.hooks.revealed_shuffles.remove(&m.old) || revealed_hand {
                         observers = self.zones.players();
                     } else if self.play.hooks.revealed_draws.remove(&m.old) {
@@ -2813,7 +2810,9 @@ impl World {
                         .or_insert_with(|| before.turn_stat(player, HistoryStat::CardsDrawn));
                     *total = total.saturating_add(1);
                     // CR 701.20a, 603.2. "Whenever you reveal a card this way."
-                    if *total == 1 && self.shows_first_draw(player) {
+                    let chosen = (e.subject_post)
+                        .is_some_and(|id| self.play.hooks.shown_on_draw.remove(&id));
+                    if chosen || *total == 1 && self.shows_first_draw(player, false) {
                         let shown = EventField::Value(FilterValue::Bool(true));
                         e.fields.insert("revealed".into(), shown);
                     }

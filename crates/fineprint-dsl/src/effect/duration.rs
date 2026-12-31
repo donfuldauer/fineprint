@@ -22,6 +22,11 @@ use crate::expr::{PlayerSelectorAST, PredicateAST};
 pub enum DurationAST {
     /// `UNTIL_END_OF_TURN`.
     UntilEndOfTurn,
+    /// `UNTIL_YOUR_NEXT_TURN{player}`: until the next turn of that player.
+    UntilNextTurnOf {
+        /// The player whose next turn ends it.
+        player: PlayerSelectorAST,
+    },
     /// `UNTIL_YOUR_NEXT_TURN`.
     UntilYourNextTurn,
     /// `UNTIL_END_OF_COMBAT`.
@@ -115,7 +120,9 @@ impl DurationAST {
     pub const fn kind(&self) -> &'static str {
         match self {
             DurationAST::UntilEndOfTurn => "UNTIL_END_OF_TURN",
-            DurationAST::UntilYourNextTurn => "UNTIL_YOUR_NEXT_TURN",
+            DurationAST::UntilYourNextTurn | DurationAST::UntilNextTurnOf { .. } => {
+                "UNTIL_YOUR_NEXT_TURN"
+            }
             DurationAST::UntilEndOfCombat => "UNTIL_END_OF_COMBAT",
             DurationAST::Until { .. } | DurationAST::UntilLater { .. } => "UNTIL",
             DurationAST::ForAsLongAs { .. } => "FOR_AS_LONG_AS",
@@ -149,6 +156,9 @@ impl FromJson for DurationAST {
         let mut o = Obj::new(v, "duration")?;
         let out = match str_of(o.req("kind")?, "duration kind")? {
             "UNTIL_END_OF_TURN" => DurationAST::UntilEndOfTurn,
+            "UNTIL_YOUR_NEXT_TURN" if o.has("player") => DurationAST::UntilNextTurnOf {
+                player: req(&mut o, "player")?,
+            },
             "UNTIL_YOUR_NEXT_TURN" => DurationAST::UntilYourNextTurn,
             "UNTIL_END_OF_COMBAT" => DurationAST::UntilEndOfCombat,
             "UNTIL" => {
@@ -246,6 +256,7 @@ impl Members for DurationAST {
                 Ok(())
             }
             DurationAST::WhileControlledBy { player }
+            | DurationAST::UntilNextTurnOf { player }
             | DurationAST::UntilBecomesMonarch { player } => m.serialize_entry("player", player),
             DurationAST::UntilEndOfNextTurnOf {
                 player,

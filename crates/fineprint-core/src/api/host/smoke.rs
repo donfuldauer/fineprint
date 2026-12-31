@@ -890,6 +890,13 @@ impl World {
                     };
                     ("exiled", from, selector)
                 }
+                CostAST::RollDie { .. } => {
+                    self.memories.get_mut_or_default(id).set_choice(
+                        super::payments::ROLLED,
+                        crate::memory::ChoiceValue::Number(1),
+                    );
+                    continue;
+                }
                 CostAST::RemoveCounters { .. } => {
                     self.memories.get_mut_or_default(id).set_choice(
                         super::payments::COUNTERS_REMOVED,
@@ -969,6 +976,7 @@ impl World {
                 ("exiled", super::payments::EXILED_CARD),
                 ("exiled", super::payments::EXILED_PERMANENT),
                 ("tapped", super::payments::TAPPED_PERMANENT),
+                ("beheld", super::payments::BEHELD_OBJECT),
             ] {
                 if verb == paid {
                     record.set_choice(key, crate::memory::ChoiceValue::Number(0));

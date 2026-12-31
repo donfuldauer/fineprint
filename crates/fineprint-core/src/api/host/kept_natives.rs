@@ -14,6 +14,9 @@ use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ReferenceAST, Zo
 
 type Params = std::collections::BTreeMap<String, serde_json::Value>;
 
+/// The member that names the players whose libraries are counted.
+const LIBRARY_OF: &str = "libraryOf";
+
 fn invalid() -> Interrupt {
     broken("invalid parameter of a native effect")
 }
@@ -29,13 +32,18 @@ struct NewOwner {
 
 impl World {
     /// `{objects}`: for each of the objects the controller notes one of its creature types that
-    /// hasn't been noted for the source.
+    /// hasn't been noted for the source. `{libraryOf}`: for each of the players the creature type
+    /// is noted that the most cards in their library have.
     pub(super) fn note_creature_type(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         ctx: &EvalContext,
         params: &Params,
     ) -> Result<(), Interrupt> {
+        if let Some(players) = params.get(LIBRARY_OF).filter(|_| params.len() == 1) {
+            let players = serde_json::from_value(players.clone()).map_err(|_| invalid())?;
+            return self.note_prevalent_types(ctx, &players);
+        }
         let selector: ObjectSelectorAST = match params.get("objects") {
             Some(v) if params.len() == 1 => {
                 serde_json::from_value(v.clone()).map_err(|_| invalid())?
@@ -76,6 +84,61 @@ impl World {
                 .set_choice(&key, Stored::CreatureType(name));
         }
         self.refresh_statics(&[source])
+    }
+
+    /// Chance decides between types that equally many cards have, as only the owner of the library
+    /// could tell them apart. The source may still be entering.
+    fn note_prevalent_types(
+        &mut self,
+        ctx: &EvalContext,
+        players: &PlayerSelectorAST,
+    ) -> Result<(), Interrupt> {
+        let players = effects::players_of(self, ctx, players)?;
+        let Some(source) = ctx.source.filter(|id| self.zones.object(*id).is_some()) else {
+            return Ok(());
+        };
+        let vocab = RulesVocabulary::bundled().map_err(|_| invalid())?;
+        for player in players {
+            let mut counts = std::collections::BTreeMap::<String, usize>::new();
+            for id in self.zones.contents(ZoneId::Library(player)) {
+                let view = InterpEnv::object(self, id);
+                for name in view.iter().flat_map(|v| &v.characteristics.subtypes) {
+                    if vocab.is_subtype_of("Creature", name) {
+                        *counts.entry(name.clone()).or_default() += 1;
+                    }
+                }
+            }
+            let most = counts.values().copied().max();
+            let mut tied: Vec<String> = counts
+                .into_iter()
+                .filter(|(_, n)| Some(*n) == most)
+                .map(|(name, _)| name)
+                .collect();
+            let at = match tied.len() {
+                0 => continue,
+                1 => 0,
+                n => usize::try_from(EffectHost::random_below(self, n as u64)).unwrap_or(0),
+            };
+            let name = tied.swap_remove(at);
+            let key = format!("{NOTED_TYPE}{name}");
+            self.memories
+                .get_mut_or_default(source)
+                .set_choice(&key, Stored::CreatureType(name));
+        }
+        if self.permanents.get(source).is_none() {
+            return Ok(());
+        }
+        self.refresh_statics(&[source])
+    }
+
+    /// The types noted for `object` while it is entering, which the permanent keeps (CR 614.12).
+    pub(super) fn entry_notes(&self, object: ObjectId) -> Vec<(String, Stored, Option<PlayerId>)> {
+        let choices = self.memories.get(object).into_iter();
+        let choices = choices.flat_map(crate::memory::Memory::choices);
+        choices
+            .filter(|(key, _)| key.starts_with(NOTED_TYPE))
+            .map(|(key, value)| (key.to_owned(), value.clone(), None))
+            .collect()
     }
 
     /// CR 108.3. `{cards:[{card, owner, to?}]}`: players become the owners of cards for good, all

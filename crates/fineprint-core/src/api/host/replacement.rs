@@ -1049,6 +1049,24 @@ pub(super) fn counter_modes(
     Some((choice, labels, *n as u64))
 }
 
+/// The kinds in `counterForEachPaid`, for example `+2/+0,+0/+2`: the permanent enters with one
+/// counter of one of them, chosen anew, for each object that the entry price took. Empty without
+/// that member, and nothing if it is malformed.
+fn entry_price_counters(set: &BTreeMap<String, Field>) -> Option<Vec<String>> {
+    let Some(raw) = set.get("counterForEachPaid") else {
+        return Some(vec![]);
+    };
+    let Field::Name(raw) = raw else {
+        return None;
+    };
+    let kinds: Vec<String> = raw.split(',').map(str::to_owned).collect();
+    let distinct: std::collections::BTreeSet<_> = kinds.iter().collect();
+    (kinds.len() > 1
+        && distinct.len() == kinds.len()
+        && kinds.iter().all(|k| !k.is_empty() && k.trim() == k))
+    .then_some(kinds)
+}
+
 /// The total of the dice that the controller rolled as the object enters (CR 706.3).
 pub(super) const ENTRY_ROLLED: &str = "entry.rolled";
 
@@ -3785,6 +3803,22 @@ impl World {
         Ok(EventBatch::new(events))
     }
 
+    /// How many objects an entry price takes: a number, or `"X"` for the X of the spell that
+    /// becomes `object`, which is 0 without such a spell (CR 107.3m).
+    fn entry_price_count(&self, object: Option<ObjectId>, number: &Field) -> Option<usize> {
+        match number {
+            Field::Int(n) => usize::try_from(*n).ok().filter(|&n| n > 0),
+            Field::Name(name) if name == "X" => {
+                let x = object
+                    .and_then(|id| self.memories.get(id))
+                    .and_then(|m| m.spell_history())
+                    .and_then(|h| h.x_value);
+                usize::try_from(x.unwrap_or(0)).ok()
+            }
+            _ => None,
+        }
+    }
+
     // CR 118.12, 614.12a, 614.13a. Determine all eligible objects
     // before asking. Never sacrifice a partial group or choose a card
     // that is changing zones in the simultaneous batch.
@@ -3803,7 +3837,7 @@ impl World {
         };
         let (
             Some(Field::Name(action)),
-            Some(Field::Int(n)),
+            Some(number),
             Some(Field::Predicate(test)),
             Some(Field::Bool(optional)),
         ) = (
@@ -3815,15 +3849,24 @@ impl World {
         else {
             return Err(unsupported("invalid entry price"));
         };
-        let count = usize::try_from(*n)
-            .ok()
-            .filter(|&n| n > 0)
+        let count = self
+            .entry_price_count(object, number)
             .ok_or_else(|| unsupported("invalid entry price count"))?;
+        if entry_price_counters(fields).is_none() {
+            return Err(unsupported("invalid entry price counters"));
+        }
         let (action, zone) = match action.as_str() {
+            "EXILE_FROM_GRAVEYARD" => {
+                let zone = Zone::Graveyard;
+                (CostAction::Exile { zone }, zone)
+            }
             "SACRIFICE" => (CostAction::Sacrifice, Zone::Battlefield),
             "DISCARD" => (CostAction::Discard { random: false }, Zone::Hand),
             _ => return Err(unsupported("unknown entry payment")),
         };
+        if count == 0 {
+            return Ok(true);
+        }
         let selector = ObjectSelectorAST::Filter(SelectorFilter {
             zones: Some(vec![zone]),
             count: None,
@@ -4765,6 +4808,18 @@ impl World {
                         plan.unpaid = true;
                         break true;
                     }
+                    // CR 614.12a. One counter of a chosen kind for each object paid.
+                    let kinds = entry_price_counters(set).unwrap_or_default();
+                    let number = set.get("paymentCount");
+                    let paid = number.and_then(|n| self.entry_price_count(Some(object), n));
+                    for _ in 0..if kinds.is_empty() {
+                        0
+                    } else {
+                        paid.unwrap_or(0)
+                    } {
+                        let kind = text(c, controller, rule.source, "COUNTER", kinds.clone())?;
+                        plan.counters.push((kind, 1));
+                    }
                     // Remove departed sources before recomputing the remaining offers.
                     rules.retain(|r| {
                         r.source == object
@@ -4861,6 +4916,7 @@ impl World {
                                 .and_then(|h| h.x_value);
                             let id = &rule.ability.base.ability_id;
                             self.perform_replacement(c, ctx, id, instructions)?;
+                            plan.values.extend(self.entry_notes(object));
                             if let Some(base) = base.as_deref_mut() {
                                 base.mirror_departures(self, &held)?;
                             }
@@ -4886,9 +4942,20 @@ impl World {
                             chosen.extend(tallies.iter().zip(done));
                         }
                         // CR 614.12a. The form is chosen before the permanent enters.
-                        ReplacementOp::EnterAs { forms, random } => {
+                        ReplacementOp::EnterAs {
+                            forms,
+                            random,
+                            flip_coin,
+                        } => {
                             let ids: Vec<String> = forms.iter().map(|f| f.id.clone()).collect();
-                            let id = if *random == Some(true) {
+                            let id = if *flip_coin == Some(true) {
+                                // CR 705.1. Only the side that comes up matters.
+                                let ctx = self.linked_context(controller, object);
+                                let heads = crate::effects::coin_side(self, c, &ctx, controller)?;
+                                ids.get(usize::from(!heads))
+                                    .cloned()
+                                    .ok_or_else(|| broken("no entry form"))?
+                            } else if *random == Some(true) {
                                 // Each form is as likely as the others.
                                 let drawn = crate::effects::EffectHost::random_below(
                                     self,

@@ -96,9 +96,11 @@ pub(crate) fn repeated_cost(cost: &[CostAST], times: u64) -> Option<Vec<CostAST>
             | CostAST::Blight { .. }
             | CostAST::CollectEvidence { .. }
             | CostAST::Forage
+            | CostAST::RollDie { .. }
             | CostAST::TapPower { .. }
             | CostAST::Grouped { .. }
             | CostAST::PutInLibrary { .. }
+            | CostAST::PutManyInLibrary { .. }
             | CostAST::ExileToGraveyard { .. }
             | CostAST::Reveal { .. }
             | CostAST::Behold { .. }
