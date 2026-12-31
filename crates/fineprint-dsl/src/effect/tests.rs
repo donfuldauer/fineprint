@@ -2570,7 +2570,7 @@ fn req_dsl_010_search_different_names_and_remainder() {
     for (key, value) in [
         ("reveal", json!(false)),
         ("remainderZone", json!("HAND")),
-        ("remainderZone", json!("BATTLEFIELD")),
+        ("remainderZone", json!("LIBRARY")),
         ("includeGraveyard", json!(true)),
         ("includeHand", json!(true)),
         ("shuffleFirst", json!(true)),
@@ -2581,6 +2581,9 @@ fn req_dsl_010_search_different_names_and_remainder() {
         bad[key] = value;
         assert!(serde_json::from_value::<Instruction>(bad).is_err(), "{key}");
     }
+    let mut entering = valid.clone();
+    entering["remainderZone"] = json!("BATTLEFIELD");
+    assert!(serde_json::from_value::<Instruction>(entering).is_ok());
     let mut bad = valid;
     bad.as_object_mut().unwrap().remove("remainderZone");
     assert!(serde_json::from_value::<Instruction>(bad).is_err());

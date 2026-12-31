@@ -881,16 +881,20 @@ fn check_params(id: &str) {
     let m = r.get(id).unwrap_or_else(|| panic!("{id} registered"));
     let t = row(id);
     let got: BTreeSet<(&str, bool)> = m.params.iter().map(|p| (p.name, p.required)).collect();
-    let want: BTreeSet<(&str, bool)> = t.params.iter().copied().collect();
+    let mut want: BTreeSet<(&str, bool)> = t.params.iter().copied().collect();
+    if id == "SUSPEND" {
+        // Excludes the others, so it isn't one of the parameters that the table combines.
+        want.insert(("countersOnly", false));
+    }
     assert_eq!(got, want, "{id}: declared params and required flags");
-    assert_eq!(m.params.len(), t.params.len(), "{id}: no duplicate param");
+    assert_eq!(m.params.len(), want.len(), "{id}: no duplicate param");
     // The parameter name convention of the brief fixes these kinds.
     for p in m.params {
         let param = p.name;
         let want_kind = match param {
             "n" => Some(ParamKind::Count),
             "cost" => Some(ParamKind::Cost),
-            "megamorph" | "leader" | "counterCountFromX" => Some(ParamKind::Flag),
+            "megamorph" | "leader" | "counterCountFromX" | "countersOnly" => Some(ParamKind::Flag),
             _ => None,
         };
         if let Some(k) = want_kind {

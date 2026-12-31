@@ -85,6 +85,9 @@ fn aura(w: &mut World, owner: PlayerId, name: &str, enchant: Value) -> ObjectId 
 /// A world in the first main phase of P1's turn, and P1's permanent, a 2/2 creature.
 fn main_phase() -> (World, ObjectId) {
     let (mut w, source) = world(4, 1);
+    w.game
+        .stamp_object(source, crate::layers::StampReason::EntersZone)
+        .unwrap();
     w.game.set_active_player(Some(P1)).unwrap();
     w.game.set_turn_number(1);
     w.begin_turn(P1).unwrap();
@@ -202,16 +205,22 @@ fn req_dsl_010_search_says_how_the_card_enters() {
 
     let creature = json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"});
     let land = json!({"zones":["BATTLEFIELD"],"pred":"IS_LAND"});
-    for (name, enchant, host, found) in [
-        ("Test Wrap", creature.clone(), json!({"ref":"SELF"}), true),
-        ("Test Moss", land, json!({"ref":"SELF"}), false),
+    let on_source = AttachTarget::Permanent(source);
+    for (name, enchant, host, want) in [
+        (
+            "Test Wrap",
+            creature.clone(),
+            json!({"ref":"SELF"}),
+            Some(on_source),
+        ),
+        ("Test Moss", land, json!({"ref":"SELF"}), None),
         (
             "Test Hex",
             json!({"player":true}),
             json!({"ref":"EACH_OPPONENT"}),
-            true,
+            Some(AttachTarget::Player(P2)),
         ),
-        ("Test Bind", creature, json!({"ref":"EACH_OPPONENT"}), false),
+        ("Test Bind", creature, json!({"ref":"EACH_OPPONENT"}), None),
     ] {
         let mut w = w.clone();
         aura(&mut w, P1, name, enchant);
@@ -223,15 +232,9 @@ fn req_dsl_010_search_says_how_the_card_enters() {
             .last()
             .copied()
             .filter(|&n| n != source);
-        assert_eq!(new.is_some(), found, "{name}");
-        if let Some(new) = new {
-            let want = if name == "Test Hex" {
-                AttachTarget::Player(P2)
-            } else {
-                AttachTarget::Permanent(source)
-            };
-            assert_eq!(after.permanents.get(new).unwrap().attached_to(), Some(want));
-        }
+        assert_eq!(new.is_some(), want.is_some(), "{name}");
+        let host = new.and_then(|id| after.permanents.get(id).unwrap().attached_to());
+        assert_eq!(host, want, "{name}");
     }
     let charge = json!({"charge":{"LITERAL":1}});
     refused(with(search("HAND", "A"), "entryCounters", charge));

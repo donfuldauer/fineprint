@@ -990,6 +990,7 @@ const SHAPES: [Shape; 87] = [
         "CAST_FROM",
         &["objects"],
         &[
+            "caster",
             "withoutPaying",
             "altCost",
             "transformed",

@@ -508,7 +508,10 @@ impl Views<'_> {
                                             .any(|t| matches!(t.as_str(), "Persona" | "Intrigue"))
                                     })
                                 || zone == ZoneId::Stack
-                                    && scan.trigger_keywords.contains_key(&ability.base.ability_id)
+                                    && (scan
+                                        .trigger_keywords
+                                        .contains_key(&ability.base.ability_id)
+                                        || on_own_cast(&ability))
                         },
                         |zones| {
                             zones
@@ -557,6 +560,19 @@ impl Views<'_> {
         regs.retain_mut(|r| trigger_choice(w, r));
         regs
     }
+}
+
+/// CR 601.2i. "When you cast this spell": without other zones, such an ability functions on the
+/// stack, like the triggered abilities of casualty and demonstrate.
+fn on_own_cast(a: &TriggeredAbilityAST) -> bool {
+    use fineprint_dsl::ability::{EventKind, EventSubject};
+    matches!(&a.trigger, Trigger::Event(m) if m.kind == EventKind::Cast
+    && matches!(
+        m.subject,
+        Some(EventSubject::Object(ObjectSelectorAST::Ref(
+            fineprint_dsl::expr::ReferenceAST::SelfRef
+        )))
+    ))
 }
 
 impl TriggerEnv for Views<'_> {

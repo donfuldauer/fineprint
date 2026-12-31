@@ -1679,14 +1679,8 @@ const SUSPEND: KeywordMacro = KeywordMacro {
     cr_ref: "702.62",
     cr_rules: &["702.62a", "702.62b", "702.62c", "702.62d"],
     params: &[
-        ParamSpec {
-            required: false,
-            ..N_PARAM
-        },
-        ParamSpec {
-            required: false,
-            ..COST_PARAM
-        },
+        N_PARAM,
+        COST_PARAM,
         ParamSpec {
             name: "counterCountFromX",
             kind: ParamKind::Flag,
@@ -1702,8 +1696,8 @@ const SUSPEND: KeywordMacro = KeywordMacro {
     expand: expand_suspend,
 };
 
-/// The flag of [`SUSPEND`] without its special action.
-const COUNTERS_ONLY: &str = "countersOnly";
+/// The flag of [`SUSPEND`] without its special action. It stands in for the required parameters.
+pub(super) const COUNTERS_ONLY: &str = "countersOnly";
 
 /// CR 702.62a, 702.62b, 702.62d.
 fn expand_suspend(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {

@@ -47,6 +47,9 @@ fn live(w: &mut World) {
 /// A world in the first main phase of P1's turn, and P1's permanent.
 fn main_phase() -> (World, ObjectId) {
     let (mut w, source) = world(3, 1);
+    w.game
+        .stamp_object(source, crate::layers::StampReason::EntersZone)
+        .unwrap();
     w.game.set_active_player(Some(P1)).unwrap();
     w.game.set_turn_number(1);
     w.begin_turn(P1).unwrap();
@@ -476,7 +479,7 @@ fn req_cast_001_early_cast_depends_on_the_target() {
         json!([{"kind":"SPELL","abilityId":"test.spell",
             "targets":[{"slot":0,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"],
                 "pred":"IS_CREATURE"}}],
-            "effect":[{"op":"TAP","objects":{"ref":"TARGET","slot":0}}]},
+            "effect":[{"op":"TAP_OR_UNTAP","action":"TAP","objects":{"ref":"TARGET","slot":0}}]},
         {"kind":"STATIC","abilityId":"test.early","functionsIn":["STACK"],"effects":[
             {"type":"RULE","kind":"TIMING_PERMISSION","action":"CAST","timing":"INSTANT",
                 "objects":{"ref":"SELF"},"player":{"ref":"CONTROLLER"},

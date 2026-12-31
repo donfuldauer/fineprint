@@ -67,6 +67,9 @@ fn put(w: &mut World, owner: PlayerId, zone: ZoneKind) -> ObjectId {
 /// A world in the first main phase of P1's turn, and P1's permanent, a 2/2 creature.
 fn main_phase() -> (World, ObjectId) {
     let (mut w, source) = world(6, 1);
+    w.game
+        .stamp_object(source, crate::layers::StampReason::EntersZone)
+        .unwrap();
     w.game.set_active_player(Some(P1)).unwrap();
     w.game.set_turn_number(1);
     w.begin_turn(P1).unwrap();

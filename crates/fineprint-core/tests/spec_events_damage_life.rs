@@ -102,7 +102,8 @@ fn player_damage_lowers_life_and_ledgers() {
     assert_eq!(q(&w, HistoryStat::LifeLost, P1), 0);
 }
 
-// REQ-EVENT-001, CR 120.3e: damage to a permanent is marked on it; Outcome::Applied.
+// REQ-EVENT-001, CR 120.3e, 120.6: damage to a permanent is marked on it. The outcome is Applied, or
+// the damage beyond what was lethal.
 #[test]
 fn object_damage_is_marked() {
     let mut w = World::new();
@@ -110,10 +111,13 @@ fn object_damage_is_marked() {
     let b = creature(&mut w);
     assert_eq!(w.events.markers().damage(a), 0);
     assert_eq!(
-        w.ok(dmg(DamageTarget::Object(a), 2)).outcome,
+        w.ok(dmg(DamageTarget::Object(a), 1)).outcome,
         Outcome::Applied
     );
-    w.ok(dmg(DamageTarget::Object(a), 3));
+    assert_eq!(
+        w.ok(dmg(DamageTarget::Object(a), 4)).outcome,
+        Outcome::ExcessDamage { excess: 4 }
+    );
     assert_eq!(w.events.markers().damage(a), 5);
     assert_eq!(w.events.markers().damage(b), 0);
     assert_eq!(w.life(P1), STARTING_LIFE);

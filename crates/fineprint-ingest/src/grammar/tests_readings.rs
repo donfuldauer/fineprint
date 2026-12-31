@@ -142,10 +142,10 @@ fn a_reading_covers_the_keywords_of_its_line() {
     let text = format!("{FIRST}\n{odd}");
     let read = [line(1, odd, ("words", json!(PLAIN)))];
     let word = ["Flying", "Brightword"];
-    assert_eq!(status(&text, &[], &word), SupportStatus::Partial);
+    assert_eq!(status(&text, &[], &word), SupportStatus::Unsupported);
     assert_eq!(status(&text, &read, &word), SupportStatus::AutoParsed);
     let more = ["Flying", "Brightword", "Otherword"];
-    assert_eq!(status(&text, &read, &more), SupportStatus::Partial);
+    assert_eq!(status(&text, &read, &more), SupportStatus::Unsupported);
     let twice = format!("{text}\nBrightword");
     assert_eq!(status(&twice, &read, &word), SupportStatus::Partial);
 }

@@ -293,7 +293,7 @@ pub enum Modification {
     /// `ZoneChange`: whether it enters face down.
     SetFaceDown(bool),
     /// `Damage`/`AddCounters`/`RemoveCounters`: the amount; `LifeChange`: the magnitude (sign
-    /// kept). A result of 0 drops the event.
+    /// kept, except that a factor of -1 turns it). A result of 0 drops the event.
     Amount(AmountOp),
     /// `ZoneChange` to the battlefield or `CreateToken` (CR 614.1c): the new object becomes a
     /// copy as part of its entry; the `BecomeCopy` is executed right after the entry, as its
@@ -680,8 +680,10 @@ impl ReplacementEffect {
                 Modification::SetDamageTarget(_) => kind == BusEventKind::Damage,
                 Modification::SetController(_) | Modification::EntersAsCopyOf(_) => zone_or_token,
                 Modification::Amount(op) => {
+                    // CR 614.1a. -1 turns a gain of life into a loss, and has no other use.
                     if let AmountOp::Mul(n) = op
                         && n < 0
+                        && !(n == -1 && kind == BusEventKind::LifeChange)
                     {
                         return Some(format!("effect {id}: a negative factor {n}"));
                     }

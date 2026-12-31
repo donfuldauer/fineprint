@@ -198,7 +198,7 @@ fn req_dsl_010_attached_objects_and_their_hosts() {
     assert_eq!((count(&w, &host), count(&w, &held)), (0, 0));
     assert_eq!(size(&w, other), (2, 2));
     w.permanents
-        .attach(aura, AttachTarget::Card(other))
+        .attach(aura, AttachTarget::Permanent(other))
         .unwrap();
     refresh(&mut w);
     assert_eq!((count(&w, &host), count(&w, &held)), (1, 1));

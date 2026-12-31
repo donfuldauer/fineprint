@@ -253,6 +253,11 @@ fn req_dsl_011_exact_number_of_targets_of_one_controller() {
     let mixed = pick(&[source, theirs[0]]);
     assert!(session.submit(q.request_id, mixed).is_err());
     session.submit(q.request_id, pick(&theirs)).unwrap();
+    // CR 404.3. The order of the two cards in the graveyard.
+    while let Some(q) = session.pending().cloned() {
+        assert!(matches!(q.payload, ChoicePayload::OrderCards { .. }));
+        session.submit_default(q.request_id).unwrap();
+    }
     let Status::Done { state, .. } = session.status() else {
         panic!("unfinished");
     };
@@ -628,6 +633,10 @@ fn req_dsl_010_objects_with_the_most_votes() {
             w.instruction(c, &ctx, &destroy)
         };
         let w = answered(&w, step, |q| {
+            // CR 404.3. The order of the cards that go to one graveyard together.
+            if matches!(q.payload, ChoicePayload::OrderCards { .. }) {
+                return None;
+            }
             assert_eq!(q.min, 0);
             let objects = match (q.chooser == P1, pass) {
                 (true, _) => vec![a],

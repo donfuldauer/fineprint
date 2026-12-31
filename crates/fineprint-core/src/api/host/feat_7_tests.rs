@@ -68,6 +68,9 @@ fn live(w: &mut World) {
 /// A world in the first main phase of P1's turn, and P1's permanent.
 fn main_phase() -> (World, ObjectId) {
     let (mut w, source) = world(3, 1);
+    w.game
+        .stamp_object(source, crate::layers::StampReason::EntersZone)
+        .unwrap();
     w.game.set_active_player(Some(P1)).unwrap();
     w.game.set_turn_number(1);
     w.begin_turn(P1).unwrap();
@@ -212,7 +215,10 @@ fn req_cast_001_effect_plots_an_exiled_card() {
         "params":{"objects":{"ref":"BOUND","var":"$card"}}});
     run_as(&mut w, &ctx, plot.clone());
     run_as(&mut w, &ctx, plot);
-    assert_eq!(w.play.exiled.get(&card), Some(&(P1, 1, "PLOT".to_owned())));
+    assert_eq!(
+        w.play.exiled.get(&card),
+        Some(&(P1, w.turn_number(), "PLOT".to_owned()))
+    );
     assert_eq!(w.play.waiting.len(), 1);
     w.play.waiting.clear();
     let offered = |w: &World| {
