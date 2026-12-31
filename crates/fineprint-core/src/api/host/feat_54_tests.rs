@@ -23,13 +23,14 @@ fn op(v: Value) -> Instruction {
     serde_json::from_value(v).unwrap()
 }
 
-/// Whether a card of this type with `abilities` is refused, when it is read, registered or tried out.
-fn refused(card_type: &str, abilities: Value) -> bool {
+/// Why a card of this type with `abilities` is refused, when it is read, registered or tried out.
+fn fault(card_type: &str, abilities: Value) -> Option<String> {
     let mut def = serde_json::to_value(defs().remove(0)).unwrap();
     def["cardDefId"] = json!("test.refused");
     def["faces"][0]["abilities"] = abilities;
-    let Ok(mut def) = serde_json::from_value::<CardDefinitionDSL>(def) else {
-        return true;
+    let mut def = match serde_json::from_value::<CardDefinitionDSL>(def) {
+        Ok(def) => def,
+        Err(e) => return Some(e.to_string()),
     };
     if card_type != "Creature" {
         let f = &mut def.faces[0];
@@ -37,12 +38,22 @@ fn refused(card_type: &str, abilities: Value) -> bool {
         f.subtypes = vec![];
         (f.power, f.toughness) = (None, None);
     }
-    let Ok(def) = def.seal() else {
-        return true;
+    let def = match def.seal() {
+        Ok(def) => def,
+        Err(e) => return Some(format!("{e:?}")),
     };
     let mut engine = crate::api::RulesEngine::new();
     let report = engine.register_card_definitions(vec![def]);
-    !report.rejected.is_empty() || !engine.get_card_support_report().remove(0).faults.is_empty()
+    if !report.rejected.is_empty() {
+        return Some(format!("{:?}", report.rejected));
+    }
+    let faults = engine.get_card_support_report().remove(0).faults;
+    (!faults.is_empty()).then(|| format!("{faults:?}"))
+}
+
+/// Whether a card of this type with `abilities` is refused.
+fn refused(card_type: &str, abilities: Value) -> bool {
+    fault(card_type, abilities).is_some()
 }
 
 fn face(w: &mut World, id: ObjectId) -> &mut fineprint_dsl::card::CardFaceDSL {
@@ -323,7 +334,7 @@ fn req_event_001_one_poison_counter_and_no_more() {
     assert!(refused("Enchantment", ability(-1)));
     let (mut w, source) = main_phase();
     set(&mut w, source, ability(1));
-    let dose = json!({"op":"PUT_COUNTERS","player":me(),"kind":"poison","count":{"LITERAL":3}});
+    let dose = json!({"op":"PUT_COUNTERS","objects":me(),"kind":"poison","count":{"LITERAL":3}});
     run(&mut w, source, dose.clone());
     assert_eq!(poison(&w, P1), 1);
     run(&mut w, source, dose);
@@ -463,7 +474,7 @@ fn req_layer_001_abilities_gained_from_a_target() {
             "modification":{"op":"GAIN_ACTIVATIONS","cards":{"ref":"TARGET","slot":0}}}]}]);
     let mut ability = activated(gain.clone());
     ability[0]["targets"] = json!([{"slot":0,"min":1,"max":1,"selector":creatures()}]);
-    assert!(!refused("Creature", ability));
+    assert_eq!(fault("Creature", ability), None);
     let (mut w, source) = main_phase();
     let donor = put(&mut w, P2, ZoneKind::Battlefield, "Creature");
     let given = json!([{"op":"GAIN_LIFE","player":me(),"amount":{"LITERAL":1}}]);

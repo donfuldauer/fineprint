@@ -24,6 +24,7 @@ fn movement(step: &Instruction) -> Option<&Instruction> {
         | I::Destroy { .. }
         | I::Manifest { .. }
         | I::Cloak { .. }
+        | I::ExileUntil { .. }
         | I::CounterSpell {
             abilities: None, ..
         }

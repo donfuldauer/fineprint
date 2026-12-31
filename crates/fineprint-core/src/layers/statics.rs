@@ -6032,6 +6032,19 @@ pub(crate) fn cast_linked_grant(c: &CharacteristicEffect) -> Result<Option<Modif
     Ok(Some(grant))
 }
 
+/// Whether `c` is a GAIN_ACTIVATIONS from objects that a resolving effect names one by one.
+fn names_donors(c: &fineprint_dsl::ability::CharacteristicEffect) -> bool {
+    let params = &c.modification.params;
+    c.modification.op == "GAIN_ACTIVATIONS"
+        && params.len() == 1
+        && params.get("cards").is_some_and(|cards| {
+            matches!(
+                serde_json::from_value(cards.clone()),
+                Ok(ObjectSelectorAST::Ref(_))
+            )
+        })
+}
+
 /// REQ-ING-007, REQ-ING-008, REQ-LAYER-003. Why play could never carry out the characteristic
 /// effects of a CREATE_CONTINUOUS_EFFECT, as far as the definition alone tells. It reads them with
 /// the functions of play. Values, selectors and the text are known only there, so none of them is
@@ -6072,6 +6085,17 @@ pub(crate) fn check_resolved(effects: &[StaticEffect]) -> Result<(), String> {
             modification.power = Some(PtValue::Int(0));
             modification.toughness = Some(PtValue::Int(0));
             resolved.modification = modification;
+            concrete.to_mut()[index] = StaticEffect::Char(resolved);
+        } else if let StaticEffect::Char(c) = part
+            && names_donors(c)
+        {
+            // CR 608.2h. Play gives the abilities one by one, as this one stands for them.
+            let mut resolved = c.clone();
+            let given = KeywordInstanceAST::new(AbilityBase::new("given"), "FLYING");
+            let given = serde_json::to_value(AbilityAST::Keyword(given));
+            resolved.modification = Modification::new("ADD_ABILITY");
+            (resolved.modification.params)
+                .insert("ability".into(), given.map_err(|e| e.to_string())?);
             concrete.to_mut()[index] = StaticEffect::Char(resolved);
         }
     }

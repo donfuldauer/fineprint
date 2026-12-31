@@ -1074,7 +1074,8 @@ impl FlowHost for World {
             Instruction::Move {
                 to_zone: fineprint_dsl::expr::Zone::Exile,
                 ..
-            } => ZoneChangeCause::Exile,
+            }
+            | Instruction::ExileUntil { .. } => ZoneChangeCause::Exile,
             Instruction::Move { .. } | Instruction::Manifest { .. } | Instruction::Cloak { .. } => {
                 ZoneChangeCause::Other
             }
@@ -1104,6 +1105,7 @@ impl FlowHost for World {
                 destination: Some(fineprint_dsl::effect::CounterDestination::Exile),
                 ..
             } => to == ZoneId::Exile,
+            Instruction::ExileUntil { .. } => to == ZoneId::Exile,
             Instruction::Manifest { .. } | Instruction::Cloak { .. } => to == ZoneId::Battlefield,
             Instruction::Move { to_zone, .. } | Instruction::SearchLibrary { to_zone, .. } => {
                 use fineprint_dsl::expr::Zone;
