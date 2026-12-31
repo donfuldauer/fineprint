@@ -485,6 +485,9 @@ struct Bus<'r, 'c, 'h> {
     /// `(pool effect, chooser, source)` to the damage of that source the shield may still
     /// prevent.
     allotments: BTreeMap<(EffectId, PlayerId, ObjectId), i64>,
+    /// CR 615.8: the damage sources for which the current batch spent a use of a prevention
+    /// effect. That use covers all the damage the source deals at this time.
+    used_on: BTreeSet<(EffectId, ObjectId)>,
     /// The old ids of the objects an executed batch of this call moved to another zone
     /// (CR 400.7); see [`Bus::impossible`].
     retired: BTreeSet<ObjectId>,
@@ -519,6 +522,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             planned_objects: 0,
             creator: None,
             allotments: BTreeMap::new(),
+            used_on: BTreeSet::new(),
             retired: BTreeSet::new(),
             refresh,
             fresh: None,
@@ -777,6 +781,12 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
             }
             // The members taken up here are scheduled by phase A on the next round.
             self.absorb(&mut members, &mut queue)?;
+        }
+        // CR 615.8: a used-up prevention effect ends with the damage that it covered.
+        for (id, _) in std::mem::take(&mut self.used_on) {
+            if self.registry.get(id).map(|e| e.shield) == Some(Some(Shield::Uses(0))) {
+                self.registry.remove(id);
+            }
         }
         let events = reconcile(&members, submitted, sba, &queue.copies);
         Ok(Plan {
@@ -1149,7 +1159,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 true
             })
             .filter(|e| match e.shield {
-                Some(Shield::Uses(n)) => n > 0,
+                Some(Shield::Uses(n)) => n > 0 || self.covers(e.id, event),
                 Some(Shield::Pool(n)) => {
                     n > 0
                         && !member.declined.contains(&e.id)
@@ -1362,7 +1372,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 // CR 704.7: one application; its child events are queued once.
                 self.apply(&mut members[i], i, &effect, &mut pool, queue, n == 0)?;
             }
-            self.consume(&effect, pool);
+            self.consume(&effect, pool, None);
             self.report.applications.push(chosen);
         }
     }
@@ -1742,9 +1752,22 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         // instructions but does not spend a use or reduce the shield.
         let preserve = matches!(effect.action, Action::Prevent { .. })
             && member.event.as_ref().is_some_and(|e| self.unpreventable(e));
-        self.apply(member, index, effect, &mut pool, queue, true)?;
+        let source = match member.event {
+            Some(GameEvent::Damage { source, .. })
+                if matches!(effect.action, Action::Prevent { .. }) =>
+            {
+                source
+            }
+            _ => None,
+        };
+        // CR 615.5, 615.8: one use has one follow-up, however much damage it covers.
+        let again = member
+            .event
+            .as_ref()
+            .is_some_and(|e| self.covers(effect.id, e));
+        self.apply(member, index, effect, &mut pool, queue, !again)?;
         if !preserve {
-            self.consume(effect, pool);
+            self.consume(effect, pool, source);
         }
         self.report.applications.push(effect.id);
         Ok(())
@@ -1985,16 +2008,31 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
         Ok(())
     }
 
+    /// Whether the current batch already spent a use of `effect` on the source of `event`.
+    fn covers(&self, effect: EffectId, event: &GameEvent) -> bool {
+        matches!(event, GameEvent::Damage { source: Some(source), .. }
+            if self.used_on.contains(&(effect, *source)))
+    }
+
     /// Consumes one use of `effect`'s shield, or sets its pool to `pool`; removes it when
     /// exhausted (CR 615.7, CR 615.8).
-    fn consume(&mut self, effect: &ReplacementEffect, pool: Option<i64>) {
+    fn consume(&mut self, effect: &ReplacementEffect, pool: Option<i64>, source: Option<ObjectId>) {
         let exhausted = match self.registry.get_mut(effect.id) {
             Some(e) => match e.shield {
-                Some(Shield::Uses(n)) => {
-                    let left = n.saturating_sub(1);
-                    e.shield = Some(Shield::Uses(left));
-                    left == 0
-                }
+                Some(Shield::Uses(n)) => match source {
+                    // Kept until the batch ends, for the rest of this source's damage.
+                    Some(source) => {
+                        if self.used_on.insert((effect.id, source)) {
+                            e.shield = Some(Shield::Uses(n.saturating_sub(1)));
+                        }
+                        false
+                    }
+                    None => {
+                        let left = n.saturating_sub(1);
+                        e.shield = Some(Shield::Uses(left));
+                        left == 0
+                    }
+                },
                 Some(Shield::Pool(_)) => {
                     let left = pool.unwrap_or(0).max(0);
                     e.shield = Some(Shield::Pool(left));

@@ -452,12 +452,27 @@ impl World {
         // Share the immutable scan, retaining per-object fallback for unlisted IDs.
         let ids = self.permanents.ids();
         let mut evaluated = (!layers.is_empty()).then(|| self.evaluated_permanents(&ids));
-        for id in ids {
-            if self
-                .permanents
-                .get(id)
-                .is_none_or(|p| p.status().phased_out)
-            {
+        // CR 113.6p, 114.4. Emblems and face-up supplementary cards have rules too.
+        let commands: Vec<_> = self
+            .zones
+            .contents(crate::zones::ZoneId::Command)
+            .into_iter()
+            .filter(|&id| self.zones.object(id).is_some_and(|o| !o.face_down))
+            .filter(|&id| {
+                crate::state::ObjectWorld::base(&board, id).is_some_and(|b| {
+                    b.characteristics.emblem_profile()
+                        || b.characteristics.card_types.iter().any(|ty| {
+                            matches!(
+                                ty.as_str(),
+                                "Plane" | "Phenomenon" | "Scheme" | "Persona" | "Intrigue"
+                            )
+                        })
+                })
+            })
+            .collect();
+        for id in ids.into_iter().chain(commands) {
+            let permanent = self.permanents.get(id);
+            if permanent.is_some_and(|p| p.status().phased_out) {
                 continue;
             }
             let Some(card) = evaluated
@@ -506,7 +521,15 @@ impl World {
                 }
             }
             for ability in &card.characteristics.abilities {
-                let rules = self.functioning_rules(ability, id, controller, Zone::Battlefield);
+                // A supplementary card's ability that names no zone functions in this one.
+                let zone = if permanent.is_some()
+                    || matches!(ability, AbilityAST::Static(s) if s.base.functions_in.is_none())
+                {
+                    Zone::Battlefield
+                } else {
+                    Zone::Command
+                };
+                let rules = self.functioning_rules(ability, id, controller, zone);
                 // CR 702.11, 702.16, 702.18: bind the protected object
                 // and expand the current player set into concrete caster ids.
                 let mut bound = Vec::new();
@@ -1993,6 +2016,19 @@ impl World {
             choices,
             self.attacking_player(),
             combat::declare_attackers_payload(&options),
+            // REQ-CHOICE-001. A timeout obeys the requirements too.
+            ChoiceResponse::SubmitAttackers {
+                attacks: combat::attack_witness(self)
+                    .into_iter()
+                    .map(|(a, t)| {
+                        let t = match t {
+                            AttackTarget::Player(p) => ChoiceTarget::Player(p),
+                            AttackTarget::Permanent(o) => ChoiceTarget::Object(o),
+                        };
+                        (a, t)
+                    })
+                    .collect(),
+            },
         )?;
         let ChoiceResponse::SubmitAttackers { attacks } = answer else {
             return Err(failure("expected attacks".into()));
@@ -2076,7 +2112,8 @@ impl World {
                 None => defenders.iter().copied().collect(),
             }
             .into_iter()
-            .filter(|&p| !self.has_lost(p))
+            // CR 508.4a. A player named for the entrant has to be an opponent.
+            .filter(|&p| !self.has_lost(p) && crate::interp::InterpEnv::opponents(self, chooser, p))
             .map(ChoiceTarget::Player)
             .collect();
             let mut permanents = AttackHost::luminaries(self);
@@ -2399,6 +2436,13 @@ impl World {
                 choices,
                 self.defending_player(),
                 combat::declare_blockers_payload(&options),
+                // REQ-CHOICE-001. A timeout obeys the requirements too.
+                ChoiceResponse::SubmitBlockers {
+                    blocks: combat::block_witness(self)
+                        .into_iter()
+                        .map(|(b, set)| (b, set.into_iter().collect()))
+                        .collect(),
+                },
             )?;
             let ChoiceResponse::SubmitBlockers { blocks } = answer else {
                 return Err(failure("expected blocks".into()));
@@ -2447,22 +2491,15 @@ fn ask_declaration(
     choices: &mut ChoiceContext<'_>,
     chooser: PlayerId,
     payload: ChoicePayload,
+    default_on_timeout: ChoiceResponse,
 ) -> Result<ChoiceResponse, Interrupt> {
-    let (choice_type, cr, max, default_on_timeout) = match &payload {
-        ChoicePayload::DeclareAttackers { attackers, .. } => (
-            ChoiceType::DeclareAttackers,
-            "CR 508.1",
-            attackers.len(),
-            ChoiceResponse::SubmitAttackers {
-                attacks: Vec::new(),
-            },
-        ),
-        ChoicePayload::DeclareBlockers { blockers } => (
-            ChoiceType::DeclareBlockers,
-            "CR 509.1",
-            blockers.len(),
-            ChoiceResponse::SubmitBlockers { blocks: Vec::new() },
-        ),
+    let (choice_type, cr, max) = match &payload {
+        ChoicePayload::DeclareAttackers { attackers, .. } => {
+            (ChoiceType::DeclareAttackers, "CR 508.1", attackers.len())
+        }
+        ChoicePayload::DeclareBlockers { blockers } => {
+            (ChoiceType::DeclareBlockers, "CR 509.1", blockers.len())
+        }
         _ => return Err(failure("unexpected combat payload".into())),
     };
     let max = max as u64;
@@ -3405,6 +3442,12 @@ impl World {
                                 .lki
                                 .get(id)
                                 .map(|r| crate::events::damage_keywords(r.characteristics()))
+                        })
+                        .or_else(|| {
+                            // CR 608.2h. A spell has what it was given on the stack.
+                            provider
+                                .characteristics(id)
+                                .map(|c| crate::events::damage_keywords(&c))
                         })
                         .or_else(|| {
                             before.face(id).map(|f| {

@@ -749,12 +749,12 @@ fn popcount(mask: &[bool]) -> u64 {
 }
 
 /// The options of one blocker: `(constrained attackers it blocks, whether it is declared)` with
-/// the best score.
+/// the best score and attackers that give it.
 fn blocker_options(
     model: &Model<'_>,
     blocker: ObjectId,
     constrained: &BTreeMap<ObjectId, usize>,
-) -> BTreeMap<(Vec<usize>, bool), u64> {
+) -> BTreeMap<(Vec<usize>, bool), (u64, BTreeSet<ObjectId>)> {
     let host = model.host;
     let reqs: Vec<&RuleEntry> = model
         .requirements
@@ -773,50 +773,58 @@ fn blocker_options(
         .into_iter()
         .filter(|&a| !model.cost_gated(blocker, a))
         .collect();
-    let mut constrained_here: Vec<(usize, Vec<bool>)> = Vec::new();
-    let mut profiles: BTreeSet<Vec<bool>> = BTreeSet::new();
+    let mut constrained_here: Vec<(usize, ObjectId, Vec<bool>)> = Vec::new();
+    let mut profiles: BTreeMap<Vec<bool>, ObjectId> = BTreeMap::new();
     for &a in &usable {
         match constrained.get(&a) {
-            Some(&k) => constrained_here.push((k, mask(a))),
+            Some(&k) => constrained_here.push((k, a, mask(a))),
             None => {
-                profiles.insert(mask(a));
+                profiles.entry(mask(a)).or_insert(a);
             }
         }
     }
     let empty = vec![false; reqs.len()];
-    // Subsets of profiles, merged by (union mask, non-empty) keeping the smallest size.
-    let mut psubs: BTreeMap<(Vec<bool>, bool), usize> = BTreeMap::new();
-    psubs.insert((empty.clone(), false), 0);
-    for prof in &profiles {
+    // Subsets of profiles, merged by (union mask, non-empty) keeping the smallest one.
+    let mut psubs: BTreeMap<(Vec<bool>, bool), Vec<ObjectId>> = BTreeMap::new();
+    psubs.insert((empty.clone(), false), Vec::new());
+    for (prof, &a) in &profiles {
         let mut next = psubs.clone();
-        for ((m, _), &size) in &psubs {
-            if size >= cap {
+        for ((m, _), set) in &psubs {
+            if set.len() >= cap {
                 continue;
             }
-            let key = (union(m, prof), true);
-            let slot = next.entry(key).or_insert(usize::MAX);
-            *slot = (*slot).min(size + 1);
+            let mut grown = set.clone();
+            grown.push(a);
+            let slot = next
+                .entry((union(m, prof), true))
+                .or_insert_with(|| grown.clone());
+            if grown.len() < slot.len() {
+                *slot = grown;
+            }
         }
         psubs = next;
     }
     // Subsets of the constrained attackers within capacity.
-    let mut csubs: Vec<(Vec<usize>, Vec<bool>)> = vec![(Vec::new(), empty)];
-    for (k, m) in &constrained_here {
+    type Sub = (Vec<usize>, Vec<ObjectId>, Vec<bool>);
+    let mut csubs: Vec<Sub> = vec![(Vec::new(), Vec::new(), empty)];
+    for (k, a, m) in &constrained_here {
         let mut grown = Vec::new();
-        for (set, um) in &csubs {
+        for (set, ids, um) in &csubs {
             if set.len() < cap {
                 let mut s = set.clone();
                 s.push(*k);
-                grown.push((s, union(um, m)));
+                let mut ids = ids.clone();
+                ids.push(*a);
+                grown.push((s, ids, union(um, m)));
             }
         }
         csubs.extend(grown);
     }
-    let mut options: BTreeMap<(Vec<usize>, bool), u64> = BTreeMap::new();
-    for (set, tmask) in csubs {
+    let mut options: BTreeMap<(Vec<usize>, bool), (u64, BTreeSet<ObjectId>)> = BTreeMap::new();
+    for (set, ids, tmask) in csubs {
         let room = cap.saturating_sub(set.len());
-        for ((pmask, nonempty), &size) in &psubs {
-            if size > room {
+        for ((pmask, nonempty), rest) in &psubs {
+            if rest.len() > room {
                 continue;
             }
             let is_declared = !set.is_empty() || *nonempty;
@@ -827,8 +835,13 @@ fn blocker_options(
             };
             let mut key_set = set.clone();
             key_set.sort_unstable();
-            let best = options.entry((key_set, is_declared)).or_insert(0);
-            *best = (*best).max(score);
+            let attacked = || ids.iter().chain(rest).copied().collect();
+            let best = options
+                .entry((key_set, is_declared))
+                .or_insert_with(|| (score, attacked()));
+            if score > best.0 {
+                *best = (score, attacked());
+            }
         }
     }
     options
@@ -837,6 +850,11 @@ fn blocker_options(
 /// CR 509.1c: the exact maximum of the requirements obeyed over every declaration that
 /// satisfies CR 509.1a-b and needs no cost (dynamic programme, see the module doc).
 fn solve_max(model: &Model<'_>) -> u64 {
+    solve(model, false).0
+}
+
+/// [`solve_max`], and with `trace` a declaration that reaches it.
+fn solve(model: &Model<'_>, trace: bool) -> (u64, BlockDeclaration) {
     let host = model.host;
     let blockers: Vec<ObjectId> = model.eligible.iter().copied().collect();
     let blocker_count = len64(blockers.len());
@@ -884,6 +902,8 @@ fn solve_max(model: &Model<'_>) -> u64 {
 
     let mut states: BTreeMap<(Vec<u64>, Alone), u64> = BTreeMap::new();
     states.insert((vec![0; bounds.len()], Alone::None), 0);
+    // With `trace`, for each blocker: how each state after it was reached.
+    let mut trail = Vec::new();
     for &b in &blockers {
         let options = blocker_options(model, b, &constrained);
         let fulfils: Vec<(usize, usize)> = qualities
@@ -892,8 +912,10 @@ fn solve_max(model: &Model<'_>) -> u64 {
             .map(|&(attacker, place, _)| (attacker, place))
             .collect();
         let mut next: BTreeMap<(Vec<u64>, Alone), u64> = BTreeMap::new();
-        for ((counts, alone), &value) in &states {
-            'option: for ((set, is_declared), &score) in &options {
+        let mut back = BTreeMap::new();
+        for (state, &value) in &states {
+            let (counts, alone) = state;
+            'option: for ((set, is_declared), (score, attacked)) in &options {
                 let mut c = counts.clone();
                 for &k in set {
                     let (_, hi, cap) = bounds[k];
@@ -917,37 +939,58 @@ fn solve_max(model: &Model<'_>) -> u64 {
                 } else {
                     *alone
                 };
-                let total = value.saturating_add(score);
-                let best = next.entry((c, al)).or_insert(0);
+                let total = value.saturating_add(*score);
+                let key = (c, al);
+                if trace && next.get(&key).is_none_or(|&best| total > best) {
+                    back.insert(key.clone(), (state.clone(), attacked.clone()));
+                }
+                let best = next.entry(key).or_insert(0);
                 *best = (*best).max(total);
             }
         }
         states = next;
+        if trace {
+            trail.push((b, back));
+        }
     }
-    states
-        .iter()
-        .filter(|((counts, alone), _)| {
-            // CR 702.111b and the like: zero blockers, or at least the minimum.
-            let counts_ok = counts
-                .iter()
-                .zip(&bounds)
-                .all(|(&k, &(lo, _, _))| k == 0 || k >= lo);
-            // CR 506.5.
-            let alone_ok = match alone {
-                Alone::One(b) => !model.alones.iter().any(|e| selects_blocker(host, e, *b)),
-                _ => true,
-            };
-            counts_ok && alone_ok
-        })
-        .map(|((counts, _), &v)| {
-            counts
-                .iter()
-                .zip(&bonuses)
-                .filter_map(|(&blocked, &score)| (blocked > 0).then_some(score))
-                .fold(v, u64::saturating_add)
-        })
-        .max()
-        .unwrap_or(0)
+    let mut max = 0;
+    let mut end = None;
+    for (state, &value) in &states {
+        let (counts, alone) = state;
+        // CR 702.111b and the like: zero blockers, or at least the minimum.
+        let counts_ok = counts
+            .iter()
+            .zip(&bounds)
+            .all(|(&k, &(lo, _, _))| k == 0 || k >= lo);
+        // CR 506.5.
+        let alone_ok = match alone {
+            Alone::One(b) => !model.alones.iter().any(|e| selects_blocker(host, e, *b)),
+            _ => true,
+        };
+        if !(counts_ok && alone_ok) {
+            continue;
+        }
+        let total = counts
+            .iter()
+            .zip(&bonuses)
+            .filter_map(|(&blocked, &score)| (blocked > 0).then_some(score))
+            .fold(value, u64::saturating_add);
+        if total > max {
+            (max, end) = (total, Some(state));
+        }
+    }
+    let mut witness = BlockDeclaration::new();
+    let mut at = end.cloned();
+    for (b, back) in trail.iter().rev() {
+        let Some((from, attacked)) = at.and_then(|s| back.get(&s)) else {
+            break;
+        };
+        if !attacked.is_empty() {
+            witness.insert(*b, attacked.clone());
+        }
+        at = Some(from.clone());
+    }
+    (max, witness)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -999,6 +1042,13 @@ pub fn declare_blockers_payload(options: &BlockOptions) -> ChoicePayload {
 #[must_use]
 pub fn max_block_requirements(host: &dyn BlockHost) -> u64 {
     solve_max(&Model::new(host))
+}
+
+/// A declaration that obeys [`max_block_requirements`], satisfies CR 509.1a-b and needs no
+/// block cost; empty when the maximum is 0. The same host gives the same one (R3).
+#[must_use]
+pub fn block_witness(host: &dyn BlockHost) -> BlockDeclaration {
+    solve(&Model::new(host), true).1
 }
 
 /// The number of requirements `declaration` obeys (REQ-TURN-002; CR 509.1c): for each declared

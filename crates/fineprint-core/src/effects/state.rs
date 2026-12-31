@@ -151,6 +151,17 @@ pub trait StateHost: TokenHost {
     /// # Errors
     /// A host failure.
     fn phase_out(&mut self, object: ObjectId, indirect: bool) -> Result<(), ChoiceError>;
+    /// CR 702.26d: phases the `(object, indirect)` pairs out as one event, so that each of them
+    /// sees all of them go. The default phases them out one at a time.
+    ///
+    /// # Errors
+    /// A host failure.
+    fn phase_out_together(&mut self, objects: &[(ObjectId, bool)]) -> Result<(), ChoiceError> {
+        for &(object, indirect) in objects {
+            self.phase_out(object, indirect)?;
+        }
+        Ok(())
+    }
     /// One simultaneous layer-2 control change (CR 613.1b, CR 611.2c: the affected set is fixed now): each `(object, new controller)`; removes each from combat (CR 506.4); restarts each one's continuous-control turn number at the current turn (CR 302.6, REQ-ZONE-001); records the ControlChanged events for triggers.
     ///
     /// # Errors
@@ -627,14 +638,14 @@ fn phase_out<H: StateHost>(
             }
         }
     }
-    for id in &indirect {
-        host.phase_out(*id, true).map_err(host_err)?;
-    }
     // CR 702.26h: an object that would phase out directly and indirectly does so indirectly.
-    for id in selected.into_iter().filter(|id| !indirect.contains(id)) {
-        host.phase_out(id, false).map_err(host_err)?;
-    }
-    Ok(())
+    let direct = selected.into_iter().filter(|id| !indirect.contains(id));
+    let objects: Vec<_> = indirect
+        .iter()
+        .map(|&id| (id, true))
+        .chain(direct.map(|id| (id, false)))
+        .collect();
+    host.phase_out_together(&objects).map_err(host_err)
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -400,6 +400,24 @@ impl StateHost for World {
         )
         .map_err(unasked)
     }
+    fn phase_out_together(&mut self, objects: &[(ObjectId, bool)]) -> Result<(), ChoiceError> {
+        if objects.is_empty() {
+            return Ok(());
+        }
+        // CR 702.26d. One event, with one pre-event board for lookback.
+        let before = self.clone();
+        let mut ids = Vec::new();
+        let mut events = Vec::new();
+        for &(id, indirect) in objects {
+            self.apply_phase_out(id, indirect, before.live_controller(id))?;
+            ids.push(id);
+            events.push(
+                TriggerEvent::new(vec![EventKind::PhasedOut]).with_object(Some(id), Some(id)),
+            );
+        }
+        self.refresh_statics(&ids).map_err(unasked)?;
+        self.observe(&before, &events).map_err(unasked)
+    }
     fn change_control(
         &mut self,
         changes: &[(ObjectId, PlayerId)],
