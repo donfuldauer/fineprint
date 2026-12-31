@@ -316,7 +316,7 @@ fn req_event_002_entered_attacking_and_investigated() {
 fn req_event_002_a_condition_of_the_trigger() {
     let mut ability = trigger(json!({"kind":"TAPPED","subject":itself()}), gain(1));
     ability[0]["condition"] = json!({"pred":"COMPARE","cmp":"GE",
-        "lhs":{"PLAYER_STAT":{"player":me(),"stat":"LIFE"}},"rhs":{"LITERAL":20}});
+        "lhs":{"PLAYER_ATTR":{"ref":"CONTROLLER","attr":"LIFE"}},"rhs":{"LITERAL":20}});
     accept("Creature", &ability);
     let tapped = |life: i64| {
         let (mut w, source) = main_phase();
@@ -514,7 +514,8 @@ fn req_event_001_dice_as_it_enters() {
             itself(),
             json!([
             {"op":"INSTEAD","instructions":[{"op":"RANDOM_TRIAL","player":me(),
-                "action":"ROLL_DIE","sides":6,"count":count,"body":[]}]},
+                "action":"ROLL_DIE","sides":6,"count":count,"body":[{"op":"REMEMBER",
+                    "key":"test.rolled","into":"MEMORY","value":{"MEMORY":"trial.total"}}]}]},
             {"op":"MODIFY_EVENT","set":{"counterKind":"+1/+1","counterCount":1,
                 "counterMultiplier":"entry.rolled"}}])
         )])
@@ -581,7 +582,7 @@ fn req_ing_008_malformed_shapes() {
             "{event}"
         );
     }
-    for step in [
+    let steps = [
         native("native.copy.abilities", json!({"newTargets":true})),
         native("native.stack.choose_new_targets", json!({"players":me()})),
         native(
@@ -596,9 +597,12 @@ fn req_ing_008_malformed_shapes() {
             json!({"ability":replaces("PLAYER_LOST", me(),
                 json!([{"op":"INSTEAD","instructions":[gain(7)]}])),"uses":2}),
         ),
-    ] {
-        assert!(refused("Creature", at_entry(step.clone())), "{step}");
-    }
+    ];
+    let accepted: Vec<_> = steps
+        .into_iter()
+        .filter(|step| !refused("Creature", at_entry(step.clone())))
+        .collect();
+    assert!(accepted.is_empty(), "{accepted:?}");
     let top = json!({"type":"RULE","kind":"ZONE_RULE","action":"SEARCH_TOP",
         "players":me(),"count":0});
     assert!(refused("Creature", rule(top)));

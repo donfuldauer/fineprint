@@ -328,7 +328,8 @@ impl Judge {
     /// Whether the definition error `why` would also stop the ability in play.
     fn blames(&self, why: &str) -> bool {
         /// Errors about the form of the definition, which no state changes.
-        const FORM: [&str; 5] = [
+        const FORM: [&str; 6] = [
+            "malformed parameter of a native effect",
             "unknown text token",
             "UnknownTextToken(",
             "` must be ",

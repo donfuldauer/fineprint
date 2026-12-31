@@ -122,7 +122,8 @@ struct ExileNoted {
 #[serde(deny_unknown_fields)]
 struct ReturnNoted {
     objects: ObjectSelectorAST,
-    attached: ObjectSelectorAST,
+    /// Absent if nothing was attached.
+    attached: Option<ObjectSelectorAST>,
     counters: BTreeMap<String, i64>,
 }
 
@@ -581,17 +582,27 @@ impl World {
         let Some(main) = cards.first().and_then(|card| exiled(self, card)) else {
             return Ok(());
         };
-        let rest = cards[1..].iter().filter_map(|card| exiled(self, card));
+        let rest: Vec<Referent> = (cards[1..].iter())
+            .filter_map(|card| exiled(self, card))
+            .collect();
+        let bound = |name: &str| json!({"ref":"BOUND","var":name});
+        let mut params = json!({"objects":bound("$noted"),"counters":counters});
+        // CR 603.7c. A delayed trigger knows only what it captures.
+        let mut captures = json!({"$noted":bound("$noted")});
         let mut own = ctx.clone();
-        own.bindings.insert("$notedAuras".into(), rest.collect());
         own.bindings.insert("$noted".into(), vec![main]);
+        if !rest.is_empty() {
+            params["attached"] = bound("$notedAuras");
+            captures["$notedAuras"] = bound("$notedAuras");
+            own.bindings.insert("$notedAuras".into(), rest);
+        }
         // CR 603.7c. The source may have left or become untapped before this ability resolved.
         for kind in ["LEAVES_BATTLEFIELD", "UNTAPPED"] {
             let step = json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":true,
+                "captures":captures,
                 "trigger":{"mode":"EVENT","event":{"kind":kind,"subject":{"ref":"SELF"}}},
                 "effect":[{"op":"NATIVE_EFFECT","id":"native.zone.return_noted","version":1,
-                    "params":{"objects":{"ref":"BOUND","var":"$noted"},
-                        "attached":{"ref":"BOUND","var":"$notedAuras"},"counters":counters}}]});
+                    "params":params}]});
             let step = serde_json::from_value(step).map_err(broken)?;
             self.instruction(choices, &own, &step)?;
         }
@@ -632,7 +643,10 @@ impl World {
         let Some(host) = host else {
             return Ok(());
         };
-        let mut auras = self.found(ctx, &noted.attached)?;
+        let Some(attached) = &noted.attached else {
+            return Ok(());
+        };
+        let mut auras = self.found(ctx, attached)?;
         auras.retain(|id| in_exile(self, id));
         auras.retain(|&id| self.aura_could_enchant(id, Referent::Object(host)));
         let all: Vec<_> = auras.into_iter().map(|id| (id, host)).collect();

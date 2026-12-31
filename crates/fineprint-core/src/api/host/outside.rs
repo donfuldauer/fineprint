@@ -802,7 +802,14 @@ impl World {
             ExpiryHook::Never,
         ));
         self.refresh_rules()?;
-        Ok(crate::actions::priority_actions(self, player)
+        // A lasting permission would look for its uses in the same way, without end.
+        let mut alone = self.clone();
+        let lasting = |e: &crate::layers::RuleEntry| plays_outside(&e.modification);
+        alone
+            .play
+            .rules
+            .retain(RuleKind::PlayPermission, |e| !lasting(e));
+        Ok(crate::actions::priority_actions(&alone, player)
             .into_iter()
             .filter(|a| {
                 matches!(a, ChoiceResponse::PlayLand { object, .. }

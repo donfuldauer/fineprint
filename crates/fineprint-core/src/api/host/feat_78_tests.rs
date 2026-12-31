@@ -457,6 +457,54 @@ fn req_core_004_one_card_stays_revealed() {
     }
 }
 
+/// REQ-EVENT-001. CR 614.1a, 701.20a. A creature that would die goes to the hand of its owner, who
+/// plays with it revealed and can't play it until their next turn.
+#[test]
+fn req_event_001_returned_card_stays_revealed_and_unplayable() {
+    let gone = json!({"ref":"BOUND","var":"$replacedObject"});
+    let owner = json!({"ref":"OWNER_OF","of":gone});
+    let law = |kind: &str, action: &str| json!({"type":"RULE","kind":kind,"action":action,"players":owner,"objects":gone});
+    let step = json!({"op":"CREATE_CONTINUOUS_EFFECT",
+        "duration":{"kind":"UNTIL_YOUR_NEXT_TURN","player":owner},
+        "effects":[law("ZONE_RULE", "REVEAL_HAND"), law("PROHIBITION", "CAST"),
+            law("PROHIBITION", "PLAY_LAND")]});
+    let abilities = json!([{"kind":"REPLACEMENT","abilityId":"test.back","match":{
+        "event":"ZONE_CHANGE","affected":{"ref":"SELF"},
+        "filters":{"from":"BATTLEFIELD","to":"GRAVEYARD"}},"replaceWith":[
+        {"op":"MODIFY_EVENT","set":{"to":"HAND"}},{"op":"INSTEAD","instructions":[step]}]}]);
+    assert!(!refused("Creature", abilities.clone()));
+    let (mut w, _) = main_phase();
+    let bird = put(&mut w, P1, ZoneKind::Battlefield, "Creature");
+    face(&mut w, bird).mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{0}").unwrap());
+    set(&mut w, bird, abilities);
+    let card = w.zones.object(bird).unwrap().card;
+    run(
+        &mut w,
+        bird,
+        json!({"op":"DESTROY","objects":{"ref":"SELF"}}),
+    );
+    live(&mut w);
+    let back = w.zones.object_of_card(card).unwrap();
+    assert_eq!(w.zones.object(back).unwrap().zone, ZoneId::Hand(P1));
+    let shown = |w: &World| {
+        let until = crate::knowledge::RevealedUntil::Ruled;
+        w.play.knowledge.is_revealed_until(&w.zones, back, until)
+    };
+    let cast = ChoiceResponse::InitiateCast {
+        object: back,
+        face_index: 0,
+        cast_mode: "NORMAL".into(),
+    };
+    assert!(shown(&w));
+    assert!(!w.priority_actions(P1).contains(&cast));
+    w.game.set_turn_number(3);
+    w.begin_turn(P1).unwrap();
+    w.begin_phase(Phase::PrecombatMain).unwrap();
+    live(&mut w);
+    assert!(!shown(&w));
+    assert!(w.priority_actions(P1).contains(&cast));
+}
+
 /// REQ-EVENT-001. CR 701.20a. A player may reveal the first card they draw each turn, which
 /// triggers.
 #[test]
@@ -555,14 +603,18 @@ fn req_cast_001_creatures_tapped_for_abilities() {
         paid,
         json!({"op":"PUT_COUNTERS","objects":{"ref":"SELF"},"kind":"test","count":exactly(1)}),
     );
-    set(
-        &mut w,
-        source,
-        activated("test.crew", price, gain(exactly(1))),
-    );
-    let mut w = act(&w, use_of(source, "test.crew"));
     let destroy = json!({"op":"DESTROY",
         "objects":{"ref":"REMEMBERED","key":"cost.tappedThisTurn"}});
+    // What was tapped is noted only if a card of the match asks for it.
+    let mut abilities = activated("test.crew", price, gain(exactly(1)));
+    let asks = activated(
+        "test.asks",
+        json!([{"cost":"TAP_SOURCE"}]),
+        json!([destroy]),
+    );
+    abilities.as_array_mut().unwrap().push(asks[0].clone());
+    set(&mut w, source, abilities);
+    let mut w = act(&w, use_of(source, "test.crew"));
     let mut later = w.clone();
     run(&mut w, source, destroy.clone());
     assert!(w.permanents.get(paid).is_none() && w.permanents.get(idle).is_some());
@@ -671,7 +723,7 @@ fn req_dsl_004_shapes_are_accepted() {
     assert!(!refused("Creature", entering(price(&json!("X")))));
     let total = json!({"MEMORY":"cost.object.sacrificed.totalPower"});
     let many = json!([{"kind":"STATIC","abilityId":"test.cost","functionsIn":["STACK"],"effects":[
-        {"type":"RULE","kind":"ADDITIONAL_COST_REQUIRE","keyword":"ADDITIONAL.test",
+        {"type":"RULE","kind":"ADDITIONAL_COST_REQUIRE","keyword":"ADDITIONAL.test.cost",
             "optional":false,"cost":[{"cost":"SACRIFICE","count":"X",
                 "selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}]}]},
         {"kind":"SPELL","abilityId":"test.spell","effect":gain(total)}]);
