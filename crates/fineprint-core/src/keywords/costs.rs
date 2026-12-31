@@ -1333,6 +1333,7 @@ fn expand_madness(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                     without_paying: None,
                     alt_cost: Some(cost),
                     alt_cost_keyword: None,
+                    additional_cost: None,
                     transformed: None,
                 }],
             },

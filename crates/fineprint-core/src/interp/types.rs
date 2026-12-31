@@ -405,6 +405,10 @@ pub trait InterpEnv {
     fn could_target(&self, _spell: ObjectId, _candidate: ObjectId) -> bool {
         false
     }
+    /// The sources of the abilities on the stack that target `object`.
+    fn abilities_targeting(&self, _object: ObjectId) -> Vec<ObjectId> {
+        Vec::new()
+    }
     /// The kinds of the counters that `player` has (CR 122.1).
     fn player_counter_kinds(&self, _player: PlayerId) -> Vec<String> {
         Vec::new()

@@ -155,7 +155,7 @@ pub use actions::{
 };
 pub(crate) use actions::{AIRBEND_KEY, EARTHBEND_VAR};
 pub(crate) use actions::{VILLAINOUS_A, is_forage};
-pub(crate) use combat::is_training;
+pub(crate) use combat::{BANDS_WITH_OTHER, is_training};
 pub use combat::{COMBAT_IDS, register_combat};
 pub use costs::{
     AdditionalPayment, COST_IDS, CostChoiceError, CostKind, check_cost_choice, cost_kind,

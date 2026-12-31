@@ -108,6 +108,18 @@ fn targeting_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<St
     if rule.kind != RuleKind::TargetingRule {
         return None;
     }
+    if let Some(word) = rule.params.get(crate::casting::ONLY_TARGETS) {
+        let known = |w: &str| {
+            fineprint_dsl::vocab::RulesVocabulary::bundled().is_ok_and(|v| {
+                v.subtype_groups
+                    .iter()
+                    .any(|g| g.subtypes.iter().any(|s| s == w))
+            })
+        };
+        if !word.as_str().is_some_and(known) || rule.params.contains_key("effect") {
+            return Some("TARGETING_RULE: onlyTargets is a subtype, for a prohibition".into());
+        }
+    }
     let keyword = match rule.params.get("effect")?.as_str() {
         Some("PROHIBIT") => return None,
         Some("IGNORE_HEXPROOF") => "HEXPROOF",

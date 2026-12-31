@@ -13,6 +13,7 @@ use crate::mana::{ManaSource, SpendPurpose, preview_auto_tap_with};
 use crate::state::DesignationValue;
 use crate::txn::Transactions;
 use fineprint_dsl::ability::{AbilityAST, CostAST, KeywordInstanceAST};
+use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::mana::ManaCostDSL;
 
 pub(super) struct Route {
@@ -29,6 +30,10 @@ pub(super) struct Route {
 pub(super) struct Offer {
     pub(super) name: String,
     pub(super) delayed: Option<u64>,
+    /// The source of the rule, also if it is gone.
+    pub(super) source: ObjectId,
+    /// What the payment does at once, and what the rule knew.
+    pub(super) then: Option<Box<(Vec<Instruction>, crate::interp::EvalContext)>>,
 }
 
 impl Route {

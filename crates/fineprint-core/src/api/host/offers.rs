@@ -22,6 +22,10 @@ const MAY_PAY: &str = "MAY_PAY";
 /// dice: to roll some of them again, and to change one result by 1.
 const REROLL_DICE: &str = "REROLL_DICE";
 const CHANGE_ROLL: &str = "CHANGE_ROLL";
+/// The member of a `MAY_PAY` with what is done right after a payment, without the stack.
+const THEN: &str = "then";
+/// The member of a `MAY_PAY` that can be paid any number of times.
+const AGAIN: &str = "again";
 /// The delayed trigger that a payment ends. Only the engine writes it.
 const DELAYED: &str = "delayedTrigger";
 
@@ -33,6 +37,12 @@ fn paid_key(name: &str, player: PlayerId) -> String {
 fn costs_of(rule: &RuleModification) -> Option<Vec<CostAST>> {
     let costs: Vec<CostAST> = serde_json::from_value(rule.params.get("costs")?.clone()).ok()?;
     (!costs.is_empty()).then_some(costs)
+}
+
+/// The instructions that a payment carries out at once.
+fn steps_of(rule: &RuleModification) -> Option<Vec<Instruction>> {
+    let steps: Vec<Instruction> = serde_json::from_value(rule.params.get(THEN)?.clone()).ok()?;
+    (!steps.is_empty()).then_some(steps)
 }
 
 fn name_of(rule: &RuleModification) -> Option<&str> {
@@ -65,16 +75,23 @@ pub(super) fn offer_fault(rule: &RuleModification) -> Option<String> {
     if !named && !matches!(action, REROLL_DICE | CHANGE_ROLL) {
         return None;
     }
-    let known =
-        |k: &String| matches!(k.as_str(), "action" | "players" | "costs") || named && k == "name";
+    let known = |k: &String| {
+        matches!(k.as_str(), "action" | "players" | "costs")
+            || named && matches!(k.as_str(), "name" | THEN | AGAIN)
+    };
     let sound = rule.kind == RuleKind::ZoneRule
         && rule.cost.is_none()
         && rule.params.contains_key("players")
         && costs_of(rule).is_some()
         && (!named || name_of(rule).is_some())
+        && rule.params.get(AGAIN).is_none_or(|v| *v == true)
+        && (!rule.params.contains_key(THEN) || steps_of(rule).is_some())
         && rule.params.keys().all(known);
     (!sound).then(|| {
-        format!("{action}: a ZONE_RULE with players and costs, and MAY_PAY with a one-word name")
+        format!(
+            "{action}: a ZONE_RULE with players and costs, and MAY_PAY with a one-word name and \
+             perhaps then (instructions) and again (true)"
+        )
     })
 }
 
@@ -109,20 +126,47 @@ impl World {
     /// CR 116.2. The payments that rules offer `p` now, each with the object that it is about.
     pub(super) fn offered_payments(&self, p: PlayerId) -> Vec<(ObjectId, Route)> {
         let mut out = Vec::new();
-        let mut offer = |source: ObjectId, rule: &RuleModification| {
+        let mut offer = |source: ObjectId, rule: &RuleModification, effect: Option<_>| {
             let (Some(name), Some(costs)) = (name_of(rule), costs_of(rule)) else {
                 return;
             };
             let delayed = rule.params.get(DELAYED).and_then(|v| v.as_u64());
             let open = match delayed {
                 Some(id) => self.play.hooks.flow.delayed.holds(id),
-                None => self.payments_this_turn(source, name, p) == 0,
+                None => {
+                    rule.params.contains_key(AGAIN) || self.payments_this_turn(source, name, p) == 0
+                }
             };
             if open {
                 let name = name.to_owned();
-                out.push((
+                // CR 400.7. The spell that made the offer is gone: its card stands for it.
+                let shown = match self.zones.object(source) {
+                    Some(_) => Some(source),
+                    None => (self.lki.get(source))
+                        .and_then(|old| self.zones.object_of_card(old.card()))
+                        .filter(|id| {
+                            (self.zones.object(*id)).is_some_and(|o| {
+                                !o.face_down
+                                    && !matches!(o.zone, ZoneId::Hand(_) | ZoneId::Library(_))
+                            })
+                        }),
+                };
+                // CR 608.2h. What the effect knew as it was made: its targets, its controller.
+                let then = steps_of(rule).map(|steps| {
+                    let known = effect.and_then(|id| self.play.hooks.flow.context_of(id));
+                    let ctx = known.cloned();
+                    let ctx = ctx.unwrap_or_else(|| super::environment::context(p, source));
+                    Box::new((steps, ctx))
+                });
+                let offer = Offer {
+                    name,
+                    delayed,
                     source,
-                    Route::offered(PAY_COST, costs, Offer { name, delayed }),
+                    then,
+                };
+                out.push((
+                    shown.unwrap_or(source),
+                    Route::offered(PAY_COST, costs, offer),
                 ));
             }
         };
@@ -134,7 +178,7 @@ impl World {
                     Some(ZoneId::Hand(_) | ZoneId::Library(_))
                 )
             {
-                offer(source, &entry.modification);
+                offer(source, &entry.modification, Some(entry.id));
             }
         }
         // CR 113.6. A card in the player's hand can offer it too.
@@ -147,7 +191,7 @@ impl World {
                 for rule in self.functioning_rules(ability, id, p, Zone::Hand) {
                     let action = rule.params.get("action");
                     if rule.kind == RuleKind::ZoneRule && action.is_some_and(|a| a == MAY_PAY) {
-                        offer(id, &rule);
+                        offer(id, &rule, None);
                     }
                 }
             }
@@ -164,10 +208,11 @@ impl World {
     /// The payment `offer` of `source` has been made.
     pub(super) fn payment_made(
         &mut self,
+        choices: &mut ChoiceContext<'_>,
         p: PlayerId,
-        source: ObjectId,
         offer: &Offer,
     ) -> Result<(), Interrupt> {
+        let source = offer.source;
         if let Some(id) = offer.delayed {
             self.play.hooks.flow.delayed.cancel_number(id);
             return self.drop_spent_offers();
@@ -179,7 +224,15 @@ impl World {
         let uses = uses.or_default();
         *uses = uses.saturating_add(1);
         self.refresh_rules()?;
-        self.refresh_statics(&[source])
+        self.refresh_statics(&[source])?;
+        // CR 116.3. The payment and what it does are one special action.
+        if let Some(then) = &offer.then {
+            let (steps, ctx) = then.as_ref();
+            for step in steps {
+                self.instruction(choices, ctx, step)?;
+            }
+        }
+        Ok(())
     }
 
     /// Ends the offers about delayed triggers that are no longer waiting.

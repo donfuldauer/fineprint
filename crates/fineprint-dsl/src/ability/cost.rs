@@ -778,10 +778,7 @@ impl CostAST {
                 {
                     Ok(())
                 } else {
-                    Err(
-                        "BEHOLD requires a quality in hand and on the battlefield (and in exile)"
-                            .into(),
-                    )
+                    Err("BEHOLD requires a quality on the battlefield and in hand or exile".into())
                 }
             }
             CostAST::Composite { costs } => check_non_empty(costs, "COMPOSITE costs"),
@@ -825,7 +822,7 @@ impl CostAST {
 /// Whether an object for BEHOLD is looked for in the hand and on the battlefield, or also in exile.
 fn behold_zones(zones: &[Zone]) -> bool {
     let known = [Zone::Hand, Zone::Battlefield, Zone::Exile];
-    zones.contains(&Zone::Hand)
+    zones.len() > 1
         && zones.contains(&Zone::Battlefield)
         && (zones.iter().enumerate()).all(|(i, z)| known.contains(z) && !zones[..i].contains(z))
 }

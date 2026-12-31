@@ -90,6 +90,8 @@
 //! - `"quality"` (string, optional): applies only when the spell, or the ability's source, has
 //!   the quality ([`CastState::source_has_quality`]; CR 702.11d, 702.16a-b). Protection from
 //!   everything omits it (CR 702.16j).
+//! - `"onlyTargets"` (string, optional): applies only to a spell or ability all of whose targets
+//!   have to have that subtype ([`CastState::targets_only`]).
 //! - `"source_player"` (unsigned JSON integer, optional): applies only when that player is the
 //!   caster (protection from a player, CR 702.16k).
 //!
@@ -111,7 +113,7 @@
 mod activate;
 mod announce;
 mod assign;
-pub(crate) use announce::{PROBE_BUDGET, legal_candidates, targeting_allows};
+pub(crate) use announce::{ONLY_TARGETS, PROBE_BUDGET, legal_candidates, targeting_allows};
 mod copies;
 mod cost;
 mod pay;
@@ -153,7 +155,8 @@ pub(crate) use announce::{CostHints, announce_with};
 #[cfg(test)]
 pub(crate) use assign::BOARDS;
 pub(crate) use assign::{
-    Budget, Mana, Outlook, Usable, outlook, payable, reads, reads_status, take_turn, usable,
+    Budget, Mana, Outlook, Usable, outlook, payable, reads, reads_status, shown_choice, take_turn,
+    usable,
 };
 pub use assign::{ItemsAhead, PickRule};
 pub use copies::{

@@ -913,7 +913,7 @@ pub enum Instruction {
         /// One target changes to this object, if that is legal (CR 115.7b).
         to: Option<ObjectSelectorAST>,
     },
-    /// `CAST_FROM{objects, withoutPaying?, altCost?, altCostKeyword?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?, caster?}`.
+    /// `CAST_FROM{objects, withoutPaying?, altCost?, altCostKeyword?, additionalCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?, caster?}`.
     CastFrom {
         /// Who casts, if it isn't the controller of the effect.
         caster: Option<PlayerSelectorAST>,
@@ -940,6 +940,9 @@ pub enum Instruction {
         /// The cost of this keyword of the spell, rather than its mana cost (JSON
         /// `altCostKeyword`). A spell without that keyword can't be cast this way.
         alt_cost_keyword: Option<String>,
+        /// What is paid in addition to the other costs (JSON `additionalCost`, non-empty when
+        /// present).
+        additional_cost: Option<Vec<CostAST>>,
         /// Cast "transformed" or "converted", with the back face up (CR 712.8a). Absent means
         /// the front face, the default of CR 712.8.
         transformed: Option<bool>,
@@ -985,6 +988,9 @@ pub enum Instruction {
         until_source_leaves: bool,
         /// `"until":"SOURCE_LEAVES_OR_UNTAPS"`: they phase in also when the source becomes untapped.
         until_source_untaps: bool,
+        /// `"untilVisitRoll":n`, not with `until`: they phase in only when the controller rolls n or
+        /// less while rolling to visit venues.
+        until_visit_roll: Option<i64>,
         /// `"tapOnPhaseIn":true`, only with `until`: they phase in tapped.
         tap_on_phase_in: bool,
     },

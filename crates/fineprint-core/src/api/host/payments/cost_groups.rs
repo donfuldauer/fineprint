@@ -420,7 +420,40 @@ impl World {
             Some(own) => own.pay_early(&action, &objects),
             None => vec![],
         };
+        let beheld = match (&action, item) {
+            (CostAction::Behold { .. }, CostAST::Grouped { group, .. })
+                if *group == CostGroup::SharedCreatureType =>
+            {
+                self.shared_creature_types(&objects)
+            }
+            _ => vec![],
+        };
         steps.push((action, objects));
-        self.perform_steps(ctx, p, id, source, item.ungrouped(), steps)
+        let paid = self.perform_steps(ctx, p, id, source, item.ungrouped(), steps)?;
+        // CR 601.2b, 607.2d. The type that was meant is kept with the spell.
+        if paid.is_ok() && !beheld.is_empty() && self.uses_text(&["\"chosenType\""]) {
+            let name = match beheld.as_slice() {
+                [only] => only.clone(),
+                _ => super::super::replacement::text(ctx, p, id, "CREATURE_TYPE", beheld)?,
+            };
+            self.memories
+                .get_mut_or_default(id)
+                .set_choice("chosenType", crate::memory::ChoiceValue::CreatureType(name));
+        }
+        Ok(paid)
+    }
+
+    /// The creature types that all of `objects` have.
+    fn shared_creature_types(&self, objects: &[ObjectId]) -> Vec<String> {
+        let mut views = objects.iter().filter_map(|id| self.object(*id));
+        let Some(first) = views.next() else {
+            return vec![];
+        };
+        let mut shared = first.characteristics.subtypes;
+        shared.retain(|t| self.vocabulary.is_subtype_of("Creature", t));
+        for view in views {
+            shared.retain(|t| view.characteristics.subtypes.contains(t));
+        }
+        shared.into_iter().collect()
     }
 }

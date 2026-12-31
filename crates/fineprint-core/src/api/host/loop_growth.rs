@@ -363,6 +363,7 @@ impl World {
             cycling,
             stack,
             nested_cost,
+            nested_price,
             nested_x_limit,
             spending,
             permission_price,
@@ -496,6 +497,9 @@ impl World {
         }
         if !block_pairs.is_empty() {
             put("block_pairs", block_pairs);
+        }
+        if nested_price.is_some() {
+            put("nested_price", nested_price);
         }
         if nested_x_limit.is_some() {
             put("nested_x_limit", nested_x_limit);

@@ -167,6 +167,11 @@ pub trait CastState: Transactional {
         true
     }
 
+    /// Whether every target of the spell or ability has to have the subtype `word`, and there is one.
+    fn targets_only(&self, _req: &CastRequest, _word: &str) -> bool {
+        false
+    }
+
     /// The controller of a target candidate; for a player target, that player.
     fn target_controller(&self, t: ChoiceTarget) -> PlayerId;
 
@@ -772,6 +777,9 @@ fn action_prohibitions<'a>(
 // Targeting rules (CR 115, 702.11, 702.16, 702.18, 101.2)
 // ---------------------------------------------------------------------------------------------
 
+/// The parameter of a `TARGETING_RULE` about spells and abilities that can target only one subtype.
+pub(crate) const ONLY_TARGETS: &str = "onlyTargets";
+
 /// A `TARGETING_RULE` keyword.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Keyword {
@@ -885,6 +893,12 @@ fn filter_admits<S: CastState>(
             }
         }
         Err(()) => return false,
+    }
+    // CR 115.1. Only what can target nothing but objects of the subtype.
+    match opt_str(entry, ONLY_TARGETS) {
+        Ok(None) => {}
+        Ok(Some(word)) if state.targets_only(req, word) => {}
+        _ => return false,
     }
     // CR 702.16k: protection from a player.
     match opt_u64(entry, "source_player") {

@@ -33,7 +33,8 @@ fn movement(step: &Instruction) -> Option<&Instruction> {
             shuffle_first: None | Some(false),
             ..
         } => Some(step),
-        I::Move { .. } => Some(step),
+        // CR 601.2a. A card that is cast moves to the stack.
+        I::Move { .. } | I::CastFrom { .. } => Some(step),
         // docs/EXT-DIGITAL.md. The cards that these actions find or make.
         I::NativeEffect(n)
             if n.id == "native.digital"
@@ -465,6 +466,22 @@ impl Instruction {
             | I::CopySpellOrAbility {
                 except: Some(e), ..
             } => check_opaque_map(e, true, "except"),
+            I::CastFrom {
+                additional_cost: Some(c),
+                alt_cost,
+                alt_cost_keyword: None,
+                ..
+            } => {
+                crate::ability::CostAST::ordinary(c, "additionalCost")?;
+                match alt_cost {
+                    Some(c) => crate::ability::CostAST::ordinary(c, "altCost"),
+                    None => Ok(()),
+                }
+            }
+            I::CastFrom {
+                additional_cost: Some(_),
+                ..
+            } => Err("additionalCost excludes altCostKeyword".into()),
             I::CastFrom {
                 alt_cost_keyword: Some(k),
                 alt_cost,
@@ -910,6 +927,7 @@ impl Instruction {
                                 | I::Draw { .. }
                                 | I::SearchLibrary { .. }
                                 | I::NativeEffect(_)
+                                | I::CastFrom { .. }
                                 | I::Move {
                                     to_zone: crate::expr::Zone::Battlefield,
                                     ..
@@ -1688,6 +1706,7 @@ impl Instruction {
             }
             I::PhaseOut {
                 objects,
+                until_visit_roll,
                 until_source_leaves,
                 until_source_untaps,
                 tap_on_phase_in,
@@ -1699,6 +1718,7 @@ impl Instruction {
                     "SOURCE_LEAVES"
                 };
                 put_opt(m, "until", until_source_leaves.then_some(&until))?;
+                put_opt(m, "untilVisitRoll", until_visit_roll.as_ref())?;
                 put_opt(m, "tapOnPhaseIn", tap_on_phase_in.then_some(&true))
             }
             I::Goad { objects, ends } => {
@@ -1889,6 +1909,7 @@ impl Instruction {
                 without_paying,
                 alt_cost,
                 alt_cost_keyword,
+                additional_cost,
                 transformed,
                 lands,
                 caster,
@@ -1905,6 +1926,7 @@ impl Instruction {
                 put_opt(m, "withoutPaying", without_paying.as_ref())?;
                 put_opt(m, "altCost", alt_cost.as_ref())?;
                 put_opt(m, "altCostKeyword", alt_cost_keyword.as_ref())?;
+                put_opt(m, "additionalCost", additional_cost.as_ref())?;
                 put_opt(m, "transformed", transformed.as_ref())
             }
             I::TapOrUntap { objects, action } => {

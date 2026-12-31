@@ -27,6 +27,10 @@ const PHASED_UNTIL: &str = "phasedUntil";
 const TAPS_ON_PHASE_IN: &str = "tapsOnPhaseIn";
 /// The designation of a permanent that phases in also when that object becomes untapped.
 const PHASED_WHILE_TAPPED: &str = "phasedWhileTapped";
+/// The designation of a permanent that phases in once its player rolls this or less to visit venues.
+const PHASED_UNTIL_ROLL: &str = "phasedUntilRoll";
+/// The designation that names that player.
+const PHASED_UNTIL_ROLLER: &str = "phasedUntilRoller";
 
 impl World {
     pub(super) fn live_controller(&self, id: ObjectId) -> Option<PlayerId> {
@@ -215,18 +219,35 @@ impl World {
     /// phased out attached to it, and tapped if the effect says so.
     pub(super) fn phase_in_freed(&mut self, source: ObjectId) -> Result<(), Interrupt> {
         let until = i64::try_from(source.get()).map(DesignationValue::Int).ok();
-        let direct: Vec<_> = self
-            .permanents
-            .ids()
-            .into_iter()
-            .filter(|&id| {
-                self.permanents.get(id).is_some_and(|p| {
-                    p.status().phased_out
-                        && until.is_some()
-                        && p.designation(PHASED_UNTIL) == until.as_ref()
-                })
-            })
-            .collect();
+        let direct = self
+            .phased_out_with(|p| until.is_some() && p.designation(PHASED_UNTIL) == until.as_ref());
+        self.phase_in_held(direct)
+    }
+
+    /// CR 702.26. What was phased out until `p` rolls such a number to visit venues phases in.
+    pub(super) fn phase_in_rolled(&mut self, p: PlayerId, roll: i64) -> Result<(), Interrupt> {
+        let roller = i64::try_from(p.get()).map(DesignationValue::Int).ok();
+        let direct = self.phased_out_with(|o| {
+            roller.is_some()
+                && o.designation(PHASED_UNTIL_ROLLER) == roller.as_ref()
+                && matches!(o.designation(PHASED_UNTIL_ROLL),
+                    Some(DesignationValue::Int(most)) if roll <= *most)
+        });
+        self.phase_in_held(direct)
+    }
+
+    fn phased_out_with(
+        &self,
+        held: impl Fn(&crate::permanent::Permanent) -> bool,
+    ) -> Vec<ObjectId> {
+        let ids = self.permanents.ids().into_iter();
+        ids.filter(|&id| {
+            (self.permanents.get(id)).is_some_and(|p| p.status().phased_out && held(p))
+        })
+        .collect()
+    }
+
+    fn phase_in_held(&mut self, direct: Vec<ObjectId>) -> Result<(), Interrupt> {
         if direct.is_empty() {
             return Ok(());
         }
@@ -256,6 +277,8 @@ impl World {
                 PHASED_UNTIL,
                 TAPS_ON_PHASE_IN,
                 PHASED_WHILE_TAPPED,
+                PHASED_UNTIL_ROLL,
+                PHASED_UNTIL_ROLLER,
             ] {
                 self.permanents.clear_designation(id, label).map_err(err)?;
             }
@@ -574,6 +597,29 @@ impl StateHost for World {
     fn phasing_out_prohibited(&self, id: ObjectId) -> bool {
         self.live_rules()
             .is_ok_and(|rules| self.banned_for(&rules, "PHASE_OUT", id))
+    }
+    fn hold_until_visit_roll(
+        &mut self,
+        id: ObjectId,
+        player: PlayerId,
+        most: i64,
+    ) -> Result<(), ChoiceError> {
+        let gone = |p: &crate::permanent::Permanent| p.status().phased_out;
+        if !self.permanents.get(id).is_some_and(gone) {
+            return Ok(());
+        }
+        let player = i64::try_from(player.get()).map_err(|e| err(e.to_string()))?;
+        // No permanent has this number, so nothing else ends it.
+        for (label, n) in [
+            (PHASED_UNTIL, -1),
+            (PHASED_UNTIL_ROLL, most),
+            (PHASED_UNTIL_ROLLER, player),
+        ] {
+            self.permanents
+                .set_designation(id, label, DesignationValue::Int(n))
+                .map_err(err)?;
+        }
+        Ok(())
     }
     fn hold_phased_out(
         &mut self,

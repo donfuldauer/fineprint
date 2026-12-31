@@ -452,6 +452,9 @@ pub(crate) struct Play {
     // Zones stores card-backed spells. This list orders both spells and cardless abilities.
     pub(super) stack: Vec<StackEntry>,
     pub(super) nested_cost: Option<(ObjectId, Vec<CostAST>)>,
+    /// CR 601.2f. What the instruction that lets a player cast the object adds to its cost, scoped
+    /// like `nested_cost`.
+    pub(super) nested_price: Option<(ObjectId, Vec<CostAST>)>,
     // CR 107.3, 202.3e. Exists only while announcing this specific spell.
     pub(super) nested_x_limit: Option<(ObjectId, u64)>,
     /// CR 118.14. Scoped to one in-progress announcement or payment.
@@ -482,7 +485,7 @@ pub(crate) struct Play {
     pub(super) links: super::keyword_links::KeywordLinks,
 }
 
-crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, paying_alternative, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, entered_last, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, permission_price, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error, child_losers });
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, paying_alternative, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, entered_last, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_price, nested_x_limit, spending, permission_price, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error, child_losers });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -4031,10 +4034,14 @@ const THEN: &str = "then";
 /// being read.
 pub(super) fn follow_up_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
     let once = rule.params.get("onceOnYourTurn").is_some_and(|v| v == true);
+    // The limit of each turn, whoever's it is.
+    let each = rule.params.get("oncePerTurn").is_some_and(|v| v == "EACH");
     let limited = match rule.kind {
-        RuleKind::CastPermission => once,
+        RuleKind::CastPermission => once || each,
         RuleKind::PlayPermission => {
-            once && rule.params.get("zone").is_some_and(|z| z == "GRAVEYARD")
+            let zone = rule.params.get("zone").and_then(|z| z.as_str());
+            (once || each)
+                && matches!(zone, Some("GRAVEYARD" | "EXILE"))
                 && rule.params.contains_key("objects")
         }
         _ => return None,
@@ -4043,13 +4050,19 @@ pub(super) fn follow_up_fault(rule: &fineprint_dsl::ability::RuleModification) -
         let steps =
             serde_json::from_value::<Vec<fineprint_dsl::effect::Instruction>>(steps.clone());
         if !limited || !steps.is_ok_and(|steps| !steps.is_empty()) {
-            return Some("then: instructions, in a permission with onceOnYourTurn".into());
+            return Some(
+                "then: instructions, in a permission with onceOnYourTurn or oncePerTurn EACH"
+                    .into(),
+            );
         }
     }
     (rule.kind == RuleKind::PlayPermission
         && rule.params.contains_key("onceOnYourTurn")
         && !limited)
-        .then(|| "PLAY_PERMISSION: onceOnYourTurn needs the zone GRAVEYARD and objects".to_owned())
+        .then(|| {
+            "PLAY_PERMISSION: onceOnYourTurn needs the zone GRAVEYARD or EXILE and objects"
+                .to_owned()
+        })
 }
 
 /// After the colon of an `alsoAs`: the spell has undaunted (CR 702.125a).
@@ -4258,6 +4271,10 @@ impl World {
             price.extend(self.grant_surcharge(req));
         }
         price.extend(self.command_tax_in_life(req.object));
+        if let Some((_, more)) = (self.play.nested_price.as_ref()).filter(|(o, _)| *o == req.object)
+        {
+            price.extend(more.iter().cloned());
+        }
         (price, less)
     }
 
@@ -5811,7 +5828,7 @@ impl World {
             return self.ignore_named(p, id, route);
         }
         if let Some(offer) = &route.offer {
-            return self.payment_made(p, id, offer);
+            return self.payment_made(choices, p, offer);
         }
         if action_kind == "COMPANION" {
             return self.take_companion(p, id);

@@ -280,6 +280,7 @@ impl Judge {
         if paid.contains("sacrificed") {
             bound.insert("$costSacrificed".into());
             bound.insert("$costSacrificedBefore".into());
+            bound.insert("$costSacrificedAll".into());
         }
         if paid.contains("tapped") {
             bound.insert("$costTapped".into());

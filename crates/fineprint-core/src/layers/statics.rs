@@ -3433,6 +3433,18 @@ fn compile_with(
                 super::pipeline::PROTECTION_FROM
             )))
         }
+        // CR 702.22b. Every "bands with other" ability; plain banding stays.
+        "REMOVE_KEYWORD"
+            if only(&["keyword", "param"])
+                && m.params.get("keyword").is_some_and(|k| k == "BANDING")
+                && m.params
+                    .get("param")
+                    .is_some_and(|k| k == crate::keywords::BANDS_WITH_OTHER) =>
+        {
+            Ok(LayerModification::RemoveKeyword(
+                super::pipeline::BANDS_WITH_OTHERS.into(),
+            ))
+        }
         "REMOVE_ABILITY" if part.layer == Layer::L6 && only(&["abilityId", "endCost"]) => {
             let ability_id = m
                 .params

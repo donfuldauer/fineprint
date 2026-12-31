@@ -992,6 +992,20 @@ fn eval_pred(
             }
             false
         }
+        // CR 115.1, 113.7a. The source of an ability that has left keeps its last information.
+        PredicateAST::TargetedBy { matches } => {
+            let Subject::Object(target) = subject else {
+                return Ok(false);
+            };
+            for source in env.abilities_targeting(target.id) {
+                if let Some(view) = view_of(env, source)
+                    && eval_predicate_object(env, ctx, matches, &view)?
+                {
+                    return Ok(true);
+                }
+            }
+            false
+        }
         // CR 109.5. A card without a controller has none to test.
         PredicateAST::ControllerMatches { matches } => match subject {
             // CR 108.4a. A card that has no controller is asked for its owner instead.

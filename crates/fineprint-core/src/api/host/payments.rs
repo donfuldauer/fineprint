@@ -100,10 +100,11 @@ pub(super) const TAPPED_PERMANENT: &str = "cost.object.tapped.card";
 
 /// The variables for all permanents that a TAP_OBJECTS cost tapped and for all cards that an
 /// EXILE_FROM_ZONE cost exiled, as they are in exile, each with the start of the keys that store
-/// their ids.
-pub(crate) const COST_GROUPS: [(&str, &str); 2] = [
+/// their ids. Also for all cards that the SACRIFICE costs of one payment put into graveyards.
+pub(crate) const COST_GROUPS: [(&str, &str); 3] = [
     ("$costTappedAll", "cost.object.tapped.all."),
     ("$costExiledAll", "cost.object.exiled.all."),
+    ("$costSacrificedAll", "cost.object.sacrificed.all."),
 ];
 
 /// The variables for the first and the second permanent that a TAP_OBJECTS cost tapped.
@@ -6816,6 +6817,16 @@ impl World {
         {
             return self.pay_contributors(ctx, p, id, source, item, selector);
         }
+        // CR 601.2h, 607.2d. What was chosen in secret becomes public. The choice stays.
+        if let Some(key) = crate::casting::shown_choice(item) {
+            let kept = self.memories.get(source).is_some()
+                && self.memories.get_mut_or_default(source).reveal_choice(key);
+            return Ok(if kept {
+                Ok(ManaActivation::default())
+            } else {
+                Err(PayError::Unpayable)
+            });
+        }
         // CR 702.49b. The source was already revealed on announcement.
         let ninja = self.play.sneak.contains_key(&id) && source != id;
         if ninja
@@ -7497,6 +7508,7 @@ impl World {
                     (CostAction::Exile { .. }, CostAST::ExileFromZone { .. }) => {
                         Some(COST_GROUPS[1])
                     }
+                    (CostAction::Sacrifice, _) => Some(COST_GROUPS[2]),
                     _ => None,
                 }
                 && (self.uses_text(&[&format!("\"{var}\"")])
@@ -7505,11 +7517,19 @@ impl World {
                             .iter()
                             .any(|one| self.uses_text(&[&format!("\"{one}\"")])))
             {
-                for (i, &object) in objects.iter().enumerate() {
+                // CR 601.2h. A cost can have several items that sacrifice something.
+                let sacrifice = prefix == COST_GROUPS[2].1;
+                let first = if sacrifice {
+                    self.paid_group_size(id, prefix, local_payment)
+                } else {
+                    0
+                };
+                for (i, &object) in (first..).zip(&objects) {
                     let n = if matches!(action, CostAction::Tap) {
                         i64::try_from(object.get()).unwrap_or_default()
                     } else {
-                        self.card_after_payment(object, before_payment as u64, None)
+                        let why = sacrifice.then_some(ZoneChangeCause::Sacrifice);
+                        self.card_after_payment(object, before_payment as u64, why)
                     };
                     let key = format!("{prefix}{i}");
                     if local_payment {
@@ -7592,6 +7612,21 @@ impl World {
                 (key, sum)
             })
             .collect()
+    }
+    /// How many objects the payment for `id` has stored under `prefix` so far.
+    fn paid_group_size(&self, id: ObjectId, prefix: &str, local: bool) -> usize {
+        let stored = |key: &str| {
+            if local {
+                let paid = self.play.hooks.paid_attributes.as_ref();
+                paid.is_some_and(|(_, attrs)| attrs.contains_key(key))
+            } else {
+                let memory = self.memories.get(id);
+                memory.is_some_and(|m| m.choice(key).is_some())
+            }
+        };
+        (0..)
+            .take_while(|i| stored(&format!("{prefix}{i}")))
+            .count()
     }
     /// Adds `n` to the number `key` that the payment for `id` fixes.
     fn add_paid_number(&mut self, id: ObjectId, key: &str, n: i64) {

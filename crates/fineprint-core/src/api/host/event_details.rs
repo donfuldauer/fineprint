@@ -176,9 +176,15 @@ impl World {
         }
         // CR 603.10a, 608.2h. Its size as it last existed, for a total over several.
         if has(EventKind::ZoneChange)
-            && self.asks_for(&["totalPower", "totalToughness"])
+            && self.asks_for(&[
+                "totalPower",
+                "totalToughness",
+                crate::triggers::GREATEST_VALUE,
+            ])
             && let Some(view) = e.subject_pre.and_then(|id| InterpEnv::object(before, id))
         {
+            let value = FilterValue::Int(view.mana_value);
+            found.push(("lastManaValue", EventField::Value(value)));
             for (key, n) in [("lastPower", view.power), ("lastToughness", view.toughness)] {
                 let n = n.map(|n| (key, EventField::Value(FilterValue::Int(n))));
                 found.extend(n);

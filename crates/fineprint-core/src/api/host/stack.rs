@@ -764,6 +764,7 @@ impl World {
             transformed,
             spend_as,
             lands,
+            additional_cost,
             ..
         } = i
         else {
@@ -801,6 +802,7 @@ impl World {
             };
             probe.play.nested_cost = cost.map(|cost| (id, cost));
             probe.play.spending = Some((id, *spend_as));
+            probe.play.nested_price = additional_cost.clone().map(|cost| (id, cost));
             for (label, req) in probe.nested_options(ctx.controller, id, faces) {
                 if spell_filter.is_some() || budget.is_some() {
                     let CastKind::Spell {
@@ -893,6 +895,7 @@ impl World {
             alt_cost_keyword,
             spend_as,
             exile_on_graveyard,
+            additional_cost,
             ..
         } = i
         else {
@@ -956,9 +959,12 @@ impl World {
             });
             let keyword = alt_cost_keyword.as_deref();
             let cost = self.cast_from_cost(id, *without_paying, alt_cost, keyword);
+            let price = additional_cost.clone().map(|cost| (id, cost));
+            let previous_price = std::mem::replace(&mut self.play.nested_price, price);
             let result = self.with_cast_cost(id, cost.flatten(), *spend_as, |world| {
                 world.cast_with_timing(req, choices, true)
             });
+            self.play.nested_price = previous_price;
             self.play.nested_x_limit = previous_limit;
             result?;
             let Some(spell) = card
@@ -1411,6 +1417,10 @@ impl World {
                 ..
             } | Instruction::CastFrom { offer: Some(_), .. }
                 | Instruction::CastFrom {
+                    additional_cost: Some(_),
+                    ..
+                }
+                | Instruction::CastFrom {
                     lands: Some(true),
                     ..
                 }
@@ -1825,6 +1835,7 @@ impl World {
                     without_paying: Some(free),
                     alt_cost: alt_cost.clone(),
                     alt_cost_keyword: None,
+                    additional_cost: None,
                     transformed: None,
                     exile_on_graveyard: None,
                     spend_as: None,
@@ -1852,6 +1863,7 @@ impl World {
                 without_paying: Some(free),
                 alt_cost: alt_cost.clone(),
                 alt_cost_keyword: None,
+                additional_cost: None,
                 transformed: None,
                 exile_on_graveyard: None,
                 spend_as: None,
