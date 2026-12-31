@@ -270,9 +270,8 @@ impl World {
 }
 
 /// The step that the filter `duringStep` calls `name`.
-pub(super) fn step_named(name: &str) -> Option<Step> {
-    Some(match name {
-        // guard-allow: card-branch (a step)
+pub(super) fn step_named(step: &str) -> Option<Step> {
+    Some(match step {
         "UPKEEP" => Step::Upkeep,
         "DRAW" => Step::Draw,
         "BEGINNING_OF_COMBAT" => Step::BeginningOfCombat,
