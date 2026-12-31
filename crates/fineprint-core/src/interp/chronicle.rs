@@ -42,6 +42,8 @@ pub struct Chronicle {
     /// CR 508.1. This turn's declared attackers with who declared each and which player it
     /// attacked: directly, or (`true`) a planeswalker of that player.
     pub(crate) attacks_now: BTreeSet<(ObjectId, PlayerId, (PlayerId, bool))>,
+    /// Every creature declared as an attacker this turn, whatever it attacked, and its controller.
+    pub(crate) attacked_for: BTreeSet<(ObjectId, PlayerId)>,
     /// CR 508.1. The creatures declared as attackers of a battle this turn.
     pub(crate) attacked_battle: BTreeSet<ObjectId>,
     /// CR 508.1. How often each object was declared as an attacker in the whole match.
@@ -97,7 +99,7 @@ pub struct Chronicle {
     pub(crate) aims: BTreeSet<(ObjectId, (PlayerId, bool), ObjectId)>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims, regenerated, last_combat, casts, foretold } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed, old_blocks });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, attacked_for, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims, regenerated, last_combat, casts, foretold } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed, old_blocks });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -115,6 +117,7 @@ impl Chronicle {
         self.steps.clear();
         self.venues.clear();
         self.attacks_now.clear();
+        self.attacked_for.clear();
         self.attacked_battle.clear();
         self.fought.clear();
         self.led.clear();
@@ -225,6 +228,10 @@ impl CanonicalEncode for Chronicle {
         if !self.searches.is_empty() {
             out.extend_from_slice(b"SEARCHES");
             self.searches.encode_canonical(out);
+        }
+        if !self.attacked_for.is_empty() {
+            out.extend_from_slice(b"attacked-for");
+            self.attacked_for.encode_canonical(out);
         }
         if !self.attacks_now.is_empty() {
             out.extend_from_slice(b"ATTACKS-NOW");

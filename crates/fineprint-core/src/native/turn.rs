@@ -210,6 +210,34 @@ fn only_attackers(
     }))
 }
 
+/// The member of `native.turn.extra_phase` with creatures that attack in the phase if able, but not
+/// the controller of the effect or a luminary of theirs. The effect fixes the objects.
+pub(crate) const ATTACK_OTHERS: &str = "attackOthers";
+
+/// CR 508.1c, 508.1d, 611.2c. The requirement and the restriction for the objects of
+/// [`ATTACK_OTHERS`], for one combat.
+fn attack_others(
+    raw: &serde_json::Value,
+    context: &mut crate::interp::EvalContext,
+) -> Option<fineprint_dsl::effect::Instruction> {
+    use crate::interp::Referent;
+    let ids: Vec<u64> = serde_json::from_value(raw.get("ids")?.clone()).ok()?;
+    let ids = ids
+        .into_iter()
+        .map(|id| Referent::Object(fineprint_base::ids::ObjectId::new(id)));
+    context.bindings.insert("$again".into(), ids.collect());
+    let these = serde_json::json!({"ref":"BOUND","var":"$again"});
+    serde_json::from_value(serde_json::json!({
+        "op":"CREATE_CONTINUOUS_EFFECT",
+        "duration":{"kind":"UNTIL_END_OF_COMBAT"},
+        "effects":[
+            {"type":"RULE","kind":"ATTACK_REQUIREMENT","attackers":these},
+            {"type":"RULE","kind":"ATTACK_RESTRICTION","attackers":these,
+                "attackTarget":{"defendingPlayer":{"pred":"SAME_AS","ref":"CONTROLLER"}}}]
+    }))
+    .ok()
+}
+
 /// The parameter of `native.turn.extra_phase` with what happens as the phase begins.
 const AT_BEGINNING: &str = "atBeginning";
 
@@ -241,6 +269,15 @@ pub(crate) fn phase_opening_fault(
         return None;
     }
     let params = call.get("params")?.as_object()?;
+    if let Some(these) = params.get(ATTACK_OTHERS) {
+        let is = |key: &str, value: &str| params.get(key).is_some_and(|v| v == value);
+        let objects: Result<fineprint_dsl::expr::ObjectSelectorAST, _> =
+            serde_json::from_value(these.clone());
+        let sound =
+            params.len() == 3 && is("after", "CURRENT") && is("phase", "Combat") && objects.is_ok();
+        return (!sound)
+            .then(|| "attackOthers needs objects, `after` CURRENT and `phase` Combat".into());
+    }
     let begin = params.get(AT_BEGINNING)?;
     let known = |key: &str| {
         params.get(key).is_some_and(|raw| {
@@ -401,6 +438,22 @@ pub(super) fn drive_native(
                     }
                 {
                     plan.add_extra_phase_with(current, phase, context, vec![effect]);
+                }
+                Ok(())
+            })?;
+        }
+        // CR 500.8, 508.1d. "Each of those creatures attacks that combat if able."
+        "native.turn.extra_phase" if has(&["after", "phase", ATTACK_OTHERS]) => {
+            use crate::events::Phase;
+            if params["after"] != "CURRENT" || params["phase"] != "Combat" {
+                return Err(invalid());
+            }
+            let mut context = crate::interp::EvalContext::new(call.controller);
+            context.source = call.source;
+            let effect = attack_others(&params[ATTACK_OTHERS], &mut context).ok_or_else(invalid)?;
+            choices.edit_turn(|plan, _| {
+                if let Some(current) = plan.current_phase() {
+                    plan.add_extra_phase_with(current, Phase::Combat, context, vec![effect]);
                 }
                 Ok(())
             })?;

@@ -59,11 +59,18 @@ fn each_choice(
     sound.then(|| (players, spec, store.to_owned()))
 }
 
-/// The name of the high bid of `native.choice.bid`, if it is sound.
-fn bid_store(params: &std::collections::BTreeMap<String, serde_json::Value>) -> Option<String> {
+/// The name of the high bid of `native.choice.bid`, if it is sound, and whether the first bidder
+/// starts with a bid of any number.
+fn bid_store(
+    params: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Option<(String, bool)> {
     let store = params.get("store")?.as_str()?;
     let word = !store.is_empty() && store.chars().all(|c| c.is_ascii_alphanumeric());
-    (params.len() == 1 && word).then(|| store.to_owned())
+    let any = match params.get("start") {
+        None => false,
+        Some(start) => (start == "ANY").then_some(true)?,
+    };
+    (params.len() == 1 + usize::from(any) && word).then(|| (store.to_owned(), any))
 }
 
 /// REQ-ING-008. Why play can't let each player choose, or bid, as the call says.
@@ -78,7 +85,9 @@ pub(super) fn each_choice_fault(
     let params = params.map(|p| p.clone().into_iter().collect());
     if id == "native.choice.bid" {
         let sound = params.and_then(|p| bid_store(&p)).is_some();
-        return (!sound).then(|| "native.choice.bid: needs a `store` word and nothing else".into());
+        return (!sound).then(|| {
+            "native.choice.bid: needs a `store` word, and `start` can only be ANY".into()
+        });
     }
     params.and_then(|p| each_choice(&p)).is_none().then(|| {
         "native.choice.each: needs `players`, a NUMBER or MODE `choice` and a `store` word".into()
@@ -194,7 +203,7 @@ impl World {
         params: &std::collections::BTreeMap<String, serde_json::Value>,
     ) -> Result<(), Interrupt> {
         use crate::memory::ChoiceValue as Stored;
-        let store = bid_store(params).ok_or_else(invalid)?;
+        let (store, any) = bid_store(params).ok_or_else(invalid)?;
         let mut seats = self.game.turn_order().to_vec();
         seats.retain(|p| !self.has_lost(*p));
         let mut at = seats
@@ -202,6 +211,9 @@ impl World {
             .position(|p| *p == ctx.controller)
             .ok_or_else(invalid)?;
         let (mut leader, mut high, mut passed) = (ctx.controller, 0i64, 1usize);
+        if any {
+            high = self.bid_of(choices, ctx, 0)?;
+        }
         while passed < seats.len() && high < i64::MAX && !self.work_spent() {
             at = (at + 1) % seats.len();
             let player = seats[at];
@@ -211,19 +223,8 @@ impl World {
                 passed += 1;
                 continue;
             }
-            let raw = serde_json::json!({"chooser":{"ref":"CONTROLLER"},"kind":"NUMBER",
-                "min":{"LITERAL":high + 1}});
-            let spec = serde_json::from_value(raw).map_err(|_| invalid())?;
-            let kept = self.kept_choice(choices, &own, (&spec, "chosenNumber"), None, None)?;
-            if let Some((_, Stored::Number(n), _)) = kept.first() {
-                (leader, high, passed) = (player, *n, 1);
-                self.publish(Domain::VoteCast {
-                    player,
-                    target: None,
-                    label: Some(n.to_string()),
-                    known_to: None,
-                });
-            }
+            high = self.bid_of(choices, &own, high + 1)?;
+            (leader, passed) = (player, 1);
         }
         if let Some(source) = ctx.source {
             let memory = self.memories.get_mut_or_default(source);
@@ -231,6 +232,29 @@ impl World {
             memory.set_choice(&store, Stored::Number(high));
         }
         Ok(())
+    }
+
+    /// The public bid of the controller of `ctx`, `least` or more.
+    fn bid_of(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        least: i64,
+    ) -> Result<i64, Interrupt> {
+        let raw = serde_json::json!({"chooser":{"ref":"CONTROLLER"},"kind":"NUMBER",
+            "min":{"LITERAL":least}});
+        let spec = serde_json::from_value(raw).map_err(|_| invalid())?;
+        let kept = self.kept_choice(choices, ctx, (&spec, "chosenNumber"), None, None)?;
+        let Some((_, ChoiceValue::Number(n), _)) = kept.first() else {
+            return Err(invalid());
+        };
+        self.publish(Domain::VoteCast {
+            player: ctx.controller,
+            target: None,
+            label: Some(n.to_string()),
+            known_to: None,
+        });
+        Ok(*n)
     }
 
     /// CR 101.4, 608.2d. Each of several players chooses a number or a word in secret. When they all
@@ -420,6 +444,16 @@ impl World {
             | "native.text.change"
             | "native.zone.random_pile" => {
                 self.run_shared_native(id, choices, &ctx, call.params)?;
+            }
+            "native.attach.return_auras"
+            | "native.choice.guess"
+            | "native.choice.offer"
+            | "native.combat.exchange_blocks"
+            | "native.control.spell"
+            | "native.zone.exile_noted"
+            | "native.zone.return_noted"
+            | "native.zone.split_piles" => {
+                self.run_procedure(id, choices, &ctx, call.params)?;
             }
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
             "native.choice.store" if call.params.len() == 2 => {

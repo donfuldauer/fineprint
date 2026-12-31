@@ -89,6 +89,7 @@ mod payments;
 mod play;
 mod player_subjects;
 mod prevention;
+mod procedures;
 pub(super) use play::Intervention;
 pub(crate) use player_subjects::check_event_subjects;
 mod puzzle;
@@ -2515,6 +2516,8 @@ mod feat_57_tests;
 mod feat_58_tests;
 #[cfg(test)]
 mod feat_5_tests;
+#[cfg(test)]
+mod feat_66_tests;
 #[cfg(test)]
 mod feat_6_tests;
 #[cfg(test)]

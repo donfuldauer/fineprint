@@ -755,6 +755,20 @@ impl World {
                         }
                         m.params.insert("usageKey".into(), key.into());
                     }
+                    // CR 305.1, 601.3. The same for a land. The two permissions of one ability
+                    // share its use.
+                    if m.kind == RuleKind::PlayPermission && m.params.contains_key("onceOnYourTurn")
+                    {
+                        let key = format!("turn.accepted.cast.{}.grant", ability.base().ability_id);
+                        if super::play::follow_up_fault(&m).is_some()
+                            || !crate::interp::InterpEnv::is_active(self, controller)
+                            || self.play.used_turn.contains_key(&(id, key.clone()))
+                        {
+                            continue;
+                        }
+                        m.params.remove("onceOnYourTurn");
+                        m.params.insert("usageKey".into(), key.into());
+                    }
                     // CR 601.3, 400.7. The grant belongs to this ability
                     // on this permanent, independently of the chosen card.
                     if m.kind == RuleKind::CastPermission && m.params.contains_key("onceOnYourTurn")
@@ -2950,6 +2964,104 @@ impl World {
         self.detect_events(&events)
     }
 
+    /// CR 510.1c. Whether a rule of `defender` says that they, and not the attacking player, divide
+    /// the combat damage of `attacker`, which attacks them directly, among its blockers.
+    fn assigned_by_defender(&self, attacker: ObjectId, defender: PlayerId) -> bool {
+        self.permanents.attack_target(attacker) == Some(AttackTarget::Player(defender))
+            && self.live_rules().is_ok_and(|rules| {
+                rules
+                    .entries(RuleKind::DamageAssignment)
+                    .iter()
+                    .any(|entry| {
+                        let params = &entry.modification.params;
+                        params.get("assignment").is_some_and(|v| v == "BY_DEFENDER")
+                            && entry.applies_to(defender)
+                            && self.combat_selects(entry, "objects", attacker)
+                    })
+            })
+    }
+
+    /// Whether each of `blockers` could block all of `attackers` (CR 509.1a, 509.1b), by the rules
+    /// that hold now.
+    fn could_all_block(
+        &self,
+        blockers: &BTreeSet<ObjectId>,
+        attackers: &BTreeSet<ObjectId>,
+    ) -> Result<bool, Interrupt> {
+        let mut probe = self.clone();
+        probe.play.combat.rules = self.live_rules()?;
+        Ok(blockers.iter().all(|&blocker| {
+            probe.play.combat.defender = self.live_controller(blocker);
+            combat::could_block_all(&probe, blocker, attackers)
+        }))
+    }
+
+    /// CR 509.1, 509.3. Two creatures of one player that block, or two that are blocked, change
+    /// places, if that would be a legal block for each creature. Nothing becomes unblocked.
+    pub(super) fn exchange_blocks(&mut self, a: ObjectId, b: ObjectId) -> Result<(), Interrupt> {
+        let attacking = DamageHost::attackers(self);
+        let (one, two) = (DamageHost::blocking(self, a), DamageHost::blocking(self, b));
+        let mut changes: Vec<(ObjectId, BTreeSet<ObjectId>)> = Vec::new();
+        let mut events = Vec::new();
+        if !one.is_empty() && !two.is_empty() {
+            let (left, right) = (BTreeSet::from([a]), BTreeSet::from([b]));
+            if self.live_controller(a) != self.live_controller(b)
+                || !self.could_all_block(&left, &two)?
+                || !self.could_all_block(&right, &one)?
+            {
+                return Ok(());
+            }
+            // CR 509.3a. Both were removed from combat, so both block anew.
+            events.extend([a, b].map(|id| combat_event(EventKind::Blocks, id)));
+            changes.extend([(a, two), (b, one)]);
+        } else if attacking.contains(&a) && attacking.contains(&b) {
+            let (by_a, by_b) = (
+                DamageHost::blockers_of(self, a),
+                DamageHost::blockers_of(self, b),
+            );
+            let blocked = self.permanents.blocked(a) && self.permanents.blocked(b);
+            if !blocked
+                || !self.could_all_block(&by_b, &BTreeSet::from([a]))?
+                || !self.could_all_block(&by_a, &BTreeSet::from([b]))?
+            {
+                return Ok(());
+            }
+            for (from, to, by) in [(a, b, by_a), (b, a, by_b)] {
+                for blocker in by {
+                    let mut blocks = DamageHost::blocking(self, blocker);
+                    if !blocks.contains(&to) {
+                        blocks.remove(&from);
+                        blocks.insert(to);
+                        changes.push((blocker, blocks));
+                    }
+                }
+            }
+        }
+        for (blocker, blocks) in changes {
+            let before = DamageHost::blocking(self, blocker);
+            for &attacker in blocks.difference(&before) {
+                self.note_blocker(attacker, blocker);
+                // CR 509.3c, 509.3d. The attacker was blocked before.
+                events.push(
+                    combat_event(EventKind::BecomesBlocked, attacker)
+                        .with_field(
+                            "alreadyBlocked",
+                            EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true)),
+                        )
+                        .with_field("by", EventField::Object(blocker)),
+                );
+            }
+            let blocks: Vec<_> = blocks.into_iter().collect();
+            self.permanents
+                .set_blocking(blocker, &blocks)
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        if events.is_empty() {
+            return Ok(());
+        }
+        self.detect_events(&events)
+    }
+
     // CR 702.22c-k. The same "bands with other" quality selector is
     // applied to the holder and to each other creature in the group.
     fn banding_right(&self, group: &BTreeSet<ObjectId>, declaration: bool) -> bool {
@@ -4088,10 +4200,12 @@ impl DamageHost for World {
     }
     fn banding_chooser(&self, attacker: ObjectId) -> Option<PlayerId> {
         let blockers = self.blockers_of(attacker);
-        if blockers.is_empty() || !self.banding_right(&blockers, false) {
+        if blockers.is_empty() {
             return None;
         }
-        self.combat_defender(attacker)
+        let defender = self.combat_defender(attacker)?;
+        (self.assigned_by_defender(attacker, defender) || self.banding_right(&blockers, false))
+            .then_some(defender)
     }
     fn blocks_banding(&self, blocker: ObjectId) -> bool {
         let attackers = self.blocking(blocker);

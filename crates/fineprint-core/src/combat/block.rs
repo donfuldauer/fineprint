@@ -1139,6 +1139,22 @@ pub fn block_options(host: &dyn BlockHost) -> BlockOptions {
     }
 }
 
+/// Whether `blocker` could block all of `attackers` at once by CR 509.1a and 509.1b, apart from
+/// restrictions that depend on the other blocking creatures.
+pub(crate) fn could_block_all(
+    host: &dyn BlockHost,
+    blocker: ObjectId,
+    attackers: &BTreeSet<ObjectId>,
+) -> bool {
+    let model = Model::new(host);
+    let allowed = model.allowed(blocker);
+    model.eligible.contains(&blocker)
+        && attackers.iter().all(|a| allowed.contains(a))
+        && model
+            .capacity(blocker)
+            .is_none_or(|most| len64(attackers.len()) <= most)
+}
+
 /// The `DECLARE_BLOCKERS` payload of `options` (REQ-TURN-002, SRS 15.3; CR 509.1). The payload
 /// has no field for [`BlockOptions::max_requirements`]; there is no damage-assignment-order
 /// payload (SRS 5.2 step 4).

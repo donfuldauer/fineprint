@@ -70,6 +70,6 @@ pub use host::{NativeCall, NativeFn, NativeHost, NativeOutput};
 pub use key::{NativeError, NativeKey};
 pub use record::NativeRecord;
 pub use registry::{NativeRegistry, NativeReport, NativeSpec};
+pub(crate) use turn::{ATTACK_OTHERS, ONLY_ATTACKERS, phase_opening_fault};
 pub use turn::{CONTROL_PLAYER_ID, RESTART_GAME_ID, run_control_player, run_restart_game};
-pub(crate) use turn::{ONLY_ATTACKERS, phase_opening_fault};
 pub use usage::{NativeUsage, NativeUsageSummary};
