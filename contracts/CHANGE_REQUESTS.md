@@ -5925,3 +5925,4 @@ Corrections of these shapes:
 - `previous` OWNED_BY, CONTROLLED_BY and SAME_CONTROLLER allow `xBound` EXACT.
 - SET_NAME in a static ability takes a condition that is settled before layer 4. `intensity` is one of those for the layers 3 to 5.
 - `gainThisAbility` and `loseThisAbility` mean the ability that resolves, also under a spell cast meanwhile.
+- CREATE_DELAYED_TRIGGER: `uses` stands in place of `oneShot`; both together are refused. An empty `cost` of ALT_COST_GRANT is valid only with `costFromManaValue`. `entryCounters` is also valid on ZONE_RULE EXILE_AS_RESOLVES.

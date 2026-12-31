@@ -693,8 +693,8 @@ fn req_core_004_default_of_the_costs_does_not_leak() {
 
 /// REQ-DSL-014, REQ-ING-008; CR 702.6a, 702.6e: a granted equip ability is offered and resolves in
 /// both forms. So are the special actions of cards in hand (#496; CR 116.2, 113.1a). The grant ends
-/// when the card is exiled (CR 400.7), so a suspended card stays there and a foretold one has no cost
-/// to be cast for; morph and disguise stay with the spell that they allowed (CR 400.7a, 400.7g).
+/// when the card is exiled (CR 400.7), so a suspended card stays there; a foretold one keeps the
+/// ability it was foretold with, and with it a cost to be cast for; morph and disguise stay with the spell that they allowed (CR 400.7a, 400.7g).
 #[test]
 fn req_dsl_014_granted_short_costs_play_like_long_ones() {
     for (kw, others, long, shorts) in cost_forms() {
@@ -705,6 +705,7 @@ fn req_dsl_014_granted_short_costs_play_like_long_ones() {
             "MORPH" | "DISGUISE" => json!({"cast":true,"early":false,"up":true,"left":3,
                 "counters":if others.get("megamorph").is_some() { json!({"+1/+1":1}) } else { json!({}) }}),
             "PLOT" => json!({"action":true,"left":3,"cast":true,"after":5,"on":true}),
+            "FORETELL" => json!({"action":true,"left":3,"cast":true,"after":3,"on":true}),
             _ => json!({"action":true,"left":3,"cast":false,"after":5,"on":false}),
         };
         assert_eq!(expected.0, seen, "{kw} {others}");

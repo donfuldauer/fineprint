@@ -311,7 +311,7 @@ pub(super) fn misplaced(
                 && map
                     .get("objects")
                     .is_some_and(|o| o.get("zones") == Some(&serde_json::json!(["LIBRARY"])));
-            return (!plain).then(|| "MOVE to ANTE needs only cards of a LIBRARY".into());
+            return (!plain).then(|| "MOVE to ANTE: only cards of a LIBRARY can go there".into());
         }
         "MOVE" | "SEARCH_LIBRARY" => map.get("toZone")?,
         "MODIFY_EVENT" => map.get("set")?.get("to")?,

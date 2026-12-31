@@ -578,7 +578,8 @@ fn compile_modes(
             _ => return None,
         };
         let choice = count.as_str().strip_prefix("choose ")?;
-        match choice.strip_suffix(" —").unwrap_or(choice) {
+        let choice = choice.strip_suffix(" —").unwrap_or(choice);
+        match choice {
             "one at random" if targets.event => {
                 random = true;
                 (1, 1)

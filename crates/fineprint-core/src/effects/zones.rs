@@ -609,6 +609,11 @@ fn move_objects<H: EffectHost>(
     }
     if m.to_zone == fineprint_dsl::expr::Zone::Ante {
         for id in objects_of(host, ctx, objects)? {
+            // CR 407.2. As at registration, only a card of a library can be anted.
+            let zone = host.zones().object(id).map(|o| o.zone);
+            if zone.is_some_and(|zone| !matches!(zone, ZoneId::Library(_))) {
+                return Err(unsupported("MOVE to ANTE from outside a library"));
+            }
             host.ante_card(id)?;
         }
         return Ok(());

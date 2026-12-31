@@ -439,20 +439,17 @@ fn req_cast_002_bans_on_described_players() {
 /// REQ-DSL-015. CR 111.3, 607.2d. A token has the color and the type chosen for its source.
 #[test]
 fn req_dsl_015_token_of_the_chosen_color_and_type() {
-    let make = json!({"op":"CREATE_TOKEN","token":{"inline":{"cardTypes":["Creature"],
-        "chosenColor":true,"chosenSubtype":true,"power":2,"toughness":2}},"count":{"LITERAL":1}});
+    let make = json!({"op":"CREATE_TOKEN","inline":{"cardTypes":["Creature"],
+        "chosenColor":true,"chosenSubtype":true,"power":2,"toughness":2},"count":{"LITERAL":1}});
     round_trip(&make);
     let ability = |step: &Value| json!([{"kind":"SPELL","abilityId":"test.make","effect":[step]}]);
     assert!(!refused("Sorcery", ability(&make)));
     let mut wrong = make.clone();
-    wrong["token"]["inline"]["colors"] = json!(["R"]);
+    wrong["inline"]["colors"] = json!(["R"]);
     assert!(refused("Sorcery", ability(&wrong)));
     let (mut w, source) = main_phase();
     let memory = w.memories.get_mut_or_default(source);
-    memory.set_choice(
-        "chosenColor",
-        crate::memory::ChoiceValue::Color("green".into()),
-    );
+    memory.set_choice("chosenColor", crate::memory::ChoiceValue::Color("G".into()));
     memory.set_choice(
         "chosenType",
         crate::memory::ChoiceValue::CreatureType("Elf".into()),
@@ -532,15 +529,15 @@ fn req_event_001_entry_abilities_given_by_a_static_ability() {
         &mut after,
         &ctx,
         json!({"op":"MOVE","objects":it(),"toZone":"BATTLEFIELD",
-            "controller":{"ref":"CONTROLLER"}}),
+            "underControlOf":{"ref":"CONTROLLER"}}),
     );
     assert_eq!(counters(&after, theirs, "+1/+1"), 0);
     let before = w.permanents.ids();
     run(
         &mut w,
         source,
-        json!({"op":"CREATE_TOKEN","token":{"inline":{"cardTypes":["Creature"],"power":1,
-            "toughness":1}},"count":{"LITERAL":1}}),
+        json!({"op":"CREATE_TOKEN","inline":{"cardTypes":["Creature"],"power":1,
+            "toughness":1},"count":{"LITERAL":1}}),
     );
     let token = w
         .permanents
@@ -608,7 +605,7 @@ fn req_dsl_010_names_and_players_described() {
         {"pred":"IS_LAND"},{"pred":"CONTROLLED_BY","player":{"ref":"AFFECTED"}}]))},
         "rhs":{"LITERAL":1}});
     let step = json!({"op":"CHOOSE_FROM","choice":{"kind":"PLAYER","chooser":me(),
-        "min":{"LITERAL":1},"max":{"LITERAL":1},"candidates":{"SELECTOR":holders}},"bindAs":"$p",
+        "min":{"LITERAL":1},"max":{"LITERAL":1},"candidates":{"SELECTOR":holders}},"bind":"$p",
         "body":[{"op":"LOSE_LIFE","player":{"ref":"BOUND","var":"$p"},"amount":{"LITERAL":1}}]});
     round_trip(&step);
     let mut zoned = step.clone();

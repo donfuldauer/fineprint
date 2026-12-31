@@ -116,7 +116,8 @@ fn take_delayed_trigger(o: &mut Obj<'_>) -> JResult<Instruction> {
         trigger: req(o, "trigger")?,
         effect: instrs(o, "effect")?,
         captures: o.opt("captures")?.map(captures).transpose()?,
-        one_shot: bool_of(o.req("oneShot")?, "oneShot")?,
+        // `uses` stands in place of `oneShot`: strict decoding refuses both together.
+        one_shot: !o.has("uses") && bool_of(o.req("oneShot")?, "oneShot")?,
         this_turn: opt_bool(o, "thisTurn")?,
         duration: opt(o, "duration")?,
         terms: {

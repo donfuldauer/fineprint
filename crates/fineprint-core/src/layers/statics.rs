@@ -942,6 +942,10 @@ impl InterpEnv for StaticEnv<'_> {
             || result.characteristics.mana_value(context),
             |live| live.mana_value(context),
         );
+        // The values end after layer 7b (`count_values`).
+        let number = |v: &Option<ValueExpressionAST>| v.as_ref().and_then(super::literal_of);
+        result.power = number(&result.characteristics.power);
+        result.toughness = number(&result.characteristics.toughness);
         result.counters = self.board.world.counters(id);
         populate(self.board, &mut result);
         if zone == Zone::Library {

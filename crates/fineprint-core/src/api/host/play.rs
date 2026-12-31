@@ -3655,11 +3655,12 @@ pub(super) fn exile_look_fault(rule: &fineprint_dsl::ability::RuleModification) 
     if !looks_at_exiled(rule) {
         return None;
     }
+    // A filter with this reference isn't read.
     let linked = rule
         .params
         .get("objects")
-        .and_then(|o| o.get("ref"))
-        .is_some_and(|r| r == "LINKED");
+        .and_then(|o| serde_json::from_value(o.clone()).ok())
+        .is_some_and(|r| matches!(r, fineprint_dsl::expr::ReferenceAST::Linked { .. }));
     let read = linked
         && rule.params.contains_key("players")
         && rule.cost.is_none()

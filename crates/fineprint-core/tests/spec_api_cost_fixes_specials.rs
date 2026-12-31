@@ -226,8 +226,8 @@ fn elf() -> CardDefinitionDSL {
 }
 
 /// REQ-DSL-014, REQ-ING-008, CR 116.2, 113.1a, 400.7 (#496): plot, foretell and suspend that an
-/// effect grants are offered, only while the grant lasts, and exile the card. The grant doesn't
-/// follow the card, so a foretold one has no cost to be cast for and a suspended one no trigger.
+/// effect grants are offered, only while the grant lasts, and exile the card. A foretold card keeps
+/// the ability it was foretold with, so it can be cast for that cost; a suspended one has no trigger.
 #[test]
 fn req_dsl_014_granted_special_actions_of_hand_cards_work() {
     for (granted, mana_cost) in [("PLOT", 1), ("FORETELL", 2), ("SUSPEND", 1)] {
@@ -253,8 +253,12 @@ fn req_dsl_014_granted_special_actions_of_hand_cards_work() {
         until(&mut t, 3, "PRECOMBAT_MAIN", None, P1);
         let exiled = found(&t, "exile", CARD);
         pool(&mut t, units(9, &[]));
-        // Plotting makes the card plotted; the others need the keyword in exile.
-        let expected: &[&str] = if granted == "PLOT" { &["PLOT"] } else { &[] };
+        // Plotting makes the card plotted, and a foretold one keeps its cost; suspend needs the
+        // keyword in exile.
+        let expected: &[&str] = match granted {
+            "SUSPEND" => &[],
+            other => &[other],
+        };
         assert_eq!(modes(&t, exiled), expected, "{granted}");
 
         t.session = t.engine.deserialize_state(&later).unwrap();

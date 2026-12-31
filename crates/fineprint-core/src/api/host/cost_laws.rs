@@ -238,10 +238,15 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
             );
         }
     }
+    let exiles = rule.kind == RuleKind::ZoneRule
+        && param("action").is_some_and(|a| a == "EXILE_AS_RESOLVES");
     if let Some(value) = param(ENTRY_COUNTERS)
-        && (!permission || entry_counters(value).is_none())
+        && (!(permission || exiles) || entry_counters(value).is_none())
     {
-        return why("entryCounters: numbers of counters by kind, in a CAST_PERMISSION");
+        return why(
+            "entryCounters: numbers of counters by kind, in a CAST_PERMISSION or a ZONE_RULE \
+             EXILE_AS_RESOLVES",
+        );
     }
     None
 }

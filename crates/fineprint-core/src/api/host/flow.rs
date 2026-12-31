@@ -835,9 +835,11 @@ impl FlowHost for World {
                 // requires actual arrival in exile. Only this incarnation
                 // can be seen, even if the card has already moved again.
                 if *cause == expected && (m.old != m.new || stays) && arrival(m.to) {
-                    let public =
-                        (stays || hidden || self.zones.is_public_info(m.new) == Some(true))
-                            && self.object(m.new).is_some_and(|o| !o.is_token);
+                    // CR 708.2. A face-down permanent is an object that everyone sees.
+                    let seen = m.to == ZoneId::Battlefield
+                        || self.zones.is_public_info(m.new) == Some(true);
+                    let public = (stays || hidden || seen)
+                        && self.object(m.new).is_some_and(|o| !o.is_token);
                     ids.insert(m.old, public.then_some(m.new));
                 }
             }
