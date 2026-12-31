@@ -492,6 +492,7 @@ fn target0(predicate: PredicateAST) -> Option<Vec<TargetSlotAST>> {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        per_player: None,
         only_as_chosen: None,
         group: None,
         total: None,
@@ -595,6 +596,7 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
 fn put_counters(objects: ObjectSelectorAST, kind: &str, count: ValueExpressionAST) -> Instruction {
     Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects,
         kind: kind.to_owned(),
@@ -883,6 +885,7 @@ fn expand_devour(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             hidden: None,
             random: None,
             reveal_to: None,
+            total: None,
         }),
         store: DEVOUR_KEY.to_owned(),
     };
@@ -1132,6 +1135,9 @@ fn expand_transfigure(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         different_names: None,
         shares: None,
         max_total_mana_value: None,
+        one_of_each: None,
+        named_as_each: None,
+        aura_for: None,
         remainder_zone: None,
         split_chooser: None,
         split_count: None,
@@ -1746,6 +1752,8 @@ fn expand_rebound(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                 objects: card,
                 without_paying: Some(true),
                 alt_cost: None,
+                alt_cost_keyword: None,
+                additional_cost: None,
                 transformed: None,
             }])
         },
@@ -1902,6 +1910,8 @@ fn expand_miracle(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: self_ref(),
             without_paying: None,
             alt_cost: Some(cost),
+            alt_cost_keyword: None,
+            additional_cost: None,
             transformed: None,
         }])],
     );

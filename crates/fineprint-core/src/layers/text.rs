@@ -238,8 +238,13 @@ pub fn resolve_predicate_words(
             lhs: value(lhs)?,
             rhs: value(rhs)?,
         },
-        PredicateAST::BlockPairThisTurn { role, with } => PredicateAST::BlockPairThisTurn {
+        PredicateAST::BlockPairThisTurn {
+            role,
+            with,
+            this_combat,
+        } => PredicateAST::BlockPairThisTurn {
             role: *role,
+            this_combat: *this_combat,
             with: match with {
                 Some(p) => Some(Box::new(resolve_predicate_words(p, stream)?)),
                 None => None,
@@ -261,12 +266,29 @@ pub fn resolve_predicate_words(
             most_common: *most_common,
             with_any: Box::new(resolve_selector_words(with_any, stream)?),
         },
+        PredicateAST::TargetedBy { matches } => PredicateAST::TargetedBy {
+            matches: Box::new(resolve_predicate_words(matches, stream)?),
+        },
         PredicateAST::ControllerMatches { matches } => PredicateAST::ControllerMatches {
             matches: Box::new(resolve_predicate_words(matches, stream)?),
         },
         PredicateAST::HasMost { value: v } => PredicateAST::HasMost { value: value(v)? },
         PredicateAST::Enchants { value: w } => PredicateAST::Enchants { value: word(w)? },
-        PredicateAST::Targets { matches } => PredicateAST::Targets {
+        PredicateAST::HadAttached { matches } => PredicateAST::HadAttached {
+            matches: Box::new(resolve_predicate_words(matches, stream)?),
+        },
+        PredicateAST::DamagedThisGame {
+            by,
+            combat,
+            this_turn,
+        } => PredicateAST::DamagedThisGame {
+            by: Box::new(resolve_predicate_words(by, stream)?),
+            combat: *combat,
+            this_turn: *this_turn,
+        },
+        PredicateAST::Targets { matches, only, of } => PredicateAST::Targets {
+            only: *only,
+            of: of.clone(),
             matches: Box::new(resolve_predicate_words(matches, stream)?),
         },
         PredicateAST::HasAttached { selector } => PredicateAST::HasAttached {
@@ -382,6 +404,12 @@ pub fn resolve_value_words(
                     condition: pred(condition)?,
                 }
             }
+            HistoryQuery::SpellsCastSinceYourLastTurn { player, condition } => {
+                HistoryQuery::SpellsCastSinceYourLastTurn {
+                    player: player.clone(),
+                    condition: pred(condition)?,
+                }
+            }
             HistoryQuery::PermanentsSacrificedThisTurn { condition } => {
                 HistoryQuery::PermanentsSacrificedThisTurn {
                     condition: pred(condition)?,
@@ -456,7 +484,9 @@ pub fn resolve_value_words(
 /// category `CARD_NAME`, or an empty or noncharacter word, is [`LayerError::Unsupported`]; every
 /// other modification passes.
 pub(super) fn validate_modification(m: &LayerModification) -> Result<(), LayerError> {
-    let LayerModification::ReplaceTextWord { category, from, to } = m else {
+    let (LayerModification::ReplaceTextWord { category, from, to }
+    | LayerModification::RewriteText { category, from, to }) = m
+    else {
         return Ok(());
     };
     check_replacement(*category, from, to).map_err(|e| match e {
@@ -512,4 +542,80 @@ pub(super) fn replace_targets(
             _ => None,
         })
         .collect()
+}
+
+/// The words of one text change (CR 612.2): the category, the old word and the new one.
+pub(crate) type Words<'a> = (RewritableCategory, &'a str, &'a str);
+
+/// The letter that stands for a color word in a list of colors.
+fn color_letter(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "white" => "W",
+        "blue" => "U",
+        "black" => "B",
+        "red" => "R",
+        "green" => "G",
+        _ => return None,
+    })
+}
+
+/// CR 612.2. Replaces the plain words of a definition: names of colors, and names of land or
+/// creature types. Names of cards, ids and mana symbols are no such words.
+pub(crate) fn reword_json(value: &mut serde_json::Value, words: Words<'_>) {
+    use serde_json::Value;
+    let (category, from, to) = words;
+    match value {
+        Value::String(text) if text == from => to.clone_into(text),
+        Value::Array(items) => items.iter_mut().for_each(|v| reword_json(v, words)),
+        Value::Object(map) => {
+            // CR 612.2. A proper name keeps its words.
+            if map.get("pred").is_some_and(|p| p == "HAS_NAME") {
+                return;
+            }
+            let adds_mana = map.get("op").is_some_and(|op| op == "ADD_MANA");
+            let token = map.contains_key("cardTypes") || map.contains_key("power");
+            for (key, member) in map.iter_mut() {
+                match key.as_str() {
+                    "abilityId" | "linkId" | "linkIds" | "names" => {}
+                    "name" if token => {}
+                    "colors" if category == RewritableCategory::ColorWord => {
+                        if adds_mana {
+                            continue;
+                        }
+                        let letters = color_letter(from).zip(color_letter(to));
+                        reword_json(member, words);
+                        if let (Some((old, new)), Value::Array(list)) = (letters, member) {
+                            for color in list.iter_mut().filter(|c| **c == *old) {
+                                *color = new.into();
+                            }
+                        }
+                    }
+                    _ => reword_json(member, words),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// [`reword_json`] in an item of a definition, which stays as it was if the result can't be read.
+pub(crate) fn reword<T>(item: &mut T, words: Words<'_>)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+{
+    let Ok(mut json) = serde_json::to_value(&*item) else {
+        return;
+    };
+    let before = json.clone();
+    reword_json(&mut json, words);
+    if json != before
+        && let Ok(new) = serde_json::from_value(json)
+    {
+        *item = new;
+    }
+}
+
+/// [`reword`] in one ability.
+pub(crate) fn reword_ability(ability: &mut fineprint_dsl::ability::AbilityAST, words: Words<'_>) {
+    reword(ability, words);
 }

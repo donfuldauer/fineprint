@@ -226,6 +226,7 @@ fn req_api_002_instructions_and_cleanup() {
             (
                 Instruction::PutCounters {
                     maximum_total: None,
+                    up_to: false,
                     divided: None,
                     objects: objects.clone(),
                     kind: "charge".into(),
@@ -266,6 +267,7 @@ fn req_api_002_instructions_and_cleanup() {
             objects,
             duration: DurationAST::UntilEndOfTurn,
             face_down: None,
+            host: None,
         };
         w.instruction(c, &ctx, &exile).expect("exile");
         assert!(w.zones.object(id).is_none());
@@ -874,6 +876,7 @@ fn req_sub_002_live_move_and_proliferate() {
                 &ctx,
                 &Instruction::PutCounters {
                     maximum_total: None,
+                    up_to: false,
                     divided: None,
                     objects: from,
                     kind: "charge".into(),

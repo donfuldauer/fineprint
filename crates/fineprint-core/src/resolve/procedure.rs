@@ -322,7 +322,12 @@ fn resolve_instant_or_ability<S: ResolveState>(
     }
     // CR 608.2b: the target recheck.
     let check = recheck_targets(state, entry);
-    if check.all_illegal() {
+    // An ability can say that it resolves all the same.
+    let resolves_anyway = entry.instructions.iter().any(|i| {
+        matches!(i, fineprint_dsl::effect::Instruction::NativeEffect(n)
+            if n.id == "native.ability.resolves_anyway")
+    });
+    if check.all_illegal() && !resolves_anyway {
         return not_resolved(state, ctx, entry, NoResolveReason::AllTargetsIllegal);
     }
     // CR 603.5: the "may" of an optional triggered ability is chosen as it resolves.

@@ -313,6 +313,10 @@ pub trait InterpEnv {
     fn banded_with(&self, _attacker: ObjectId) -> Vec<ObjectId> {
         Vec::new()
     }
+    /// The creature that `creature` is paired with (CR 702.95b).
+    fn partner_of(&self, _creature: ObjectId) -> Option<ObjectId> {
+        None
+    }
     /// The number of the turn in which the permanent entered.
     fn entered_turn(&self, _object: ObjectId) -> Option<u64> {
         None
@@ -328,6 +332,10 @@ pub trait InterpEnv {
     /// Each attacker and creature that blocked it this turn, as they were then.
     fn block_pairs_this_turn(&self) -> &[(ObjectView, ObjectView)] {
         &[]
+    }
+    /// How many of these blocks are older than the present combat phase; all of them outside one.
+    fn block_pairs_before_combat(&self) -> usize {
+        0
     }
     /// A player's numeric property; `None` for an unknown player.
     fn player_stat(&self, player: PlayerId, stat: &PlayerStat) -> Option<i64>;
@@ -358,6 +366,10 @@ pub trait InterpEnv {
     /// being carried out (CR 113.7a, 608.2h). The default knows no abilities on the stack.
     fn ability_controller(&self, _id: ObjectId) -> Option<PlayerId> {
         None
+    }
+    /// What was attached to an object that has gone as it left the battlefield (CR 608.2h).
+    fn last_attachments(&self, _object: ObjectId) -> Vec<ObjectId> {
+        Vec::new()
     }
     /// The defending player `attacker`'s abilities refer to (CR 508.5): the player `attacker`
     /// is attacking, the controller of the luminary it is attacking, or the protector of
@@ -393,6 +405,10 @@ pub trait InterpEnv {
     fn could_target(&self, _spell: ObjectId, _candidate: ObjectId) -> bool {
         false
     }
+    /// The sources of the abilities on the stack that target `object`.
+    fn abilities_targeting(&self, _object: ObjectId) -> Vec<ObjectId> {
+        Vec::new()
+    }
     /// The kinds of the counters that `player` has (CR 122.1).
     fn player_counter_kinds(&self, _player: PlayerId) -> Vec<String> {
         Vec::new()
@@ -401,8 +417,26 @@ pub trait InterpEnv {
     fn could_enchant(&self, _aura: ObjectId, _candidate: Referent) -> bool {
         false
     }
+    /// CR 608.2c, 608.2h. How many counters of `_kind` the effect being carried out has put on
+    /// `_object`.
+    fn counters_put_by_effect(&self, _object: ObjectId, _kind: &str) -> i64 {
+        0
+    }
     /// How often the ability of `source` with this id has been activated this turn.
     fn activations_this_turn(&self, _source: ObjectId, _ability_id: &str) -> i64 {
+        0
+    }
+    /// Whether a rule makes the permanent or spell `view` a colorless source of damage.
+    fn colorless_source(&self, _view: &ObjectView) -> bool {
+        false
+    }
+    /// Whether a rule makes the card `card` count as one named `name` for effects from `source`.
+    fn counts_as_named(&self, _source: ObjectId, _card: ObjectId, _name: &str) -> bool {
+        false
+    }
+    /// How often the controller of the ability, or with `host` the controller of the permanent that
+    /// `source` is attached to, made the offered payment `name` of `source` this turn.
+    fn offers_paid(&self, _ctx: &EvalContext, _name: &str, _host: bool) -> i64 {
         0
     }
     /// True once the attacker becomes unblocked (CR 509.1h).

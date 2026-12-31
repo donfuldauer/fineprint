@@ -10,6 +10,9 @@ use crate::choice::{WorkLimit, WorkLimitKind};
 use fineprint_dsl::effect::{Instruction, TokenSource};
 use fineprint_dsl::expr::ValueExpressionAST::Literal;
 
+/// The filter for the first time in a turn that a player would create tokens.
+const FIRST_THIS_TURN: &str = "firstThisTurn";
+
 /// The token kinds of a replacement, each with its number. Only a replacement of the original
 /// tokens states more than one kind ("instead create one of each"), and one token of each.
 fn templates(a: &ReplacementAbilityAST) -> Option<Vec<(&Instruction, u64)>> {
@@ -29,6 +32,12 @@ fn templates(a: &ReplacementAbilityAST) -> Option<Vec<(&Instruction, u64)>> {
         .then_some(read)
 }
 
+/// Whether the player chooses one of the permanents of `of` as the replacement is applied.
+fn chosen(of: &ObjectSelectorAST) -> bool {
+    matches!(of, ObjectSelectorAST::Filter(f) if f.count.is_none()
+        && f.zones.as_deref().is_none_or(|z| z == [fineprint_dsl::expr::Zone::Battlefield]))
+}
+
 fn template(instruction: &Instruction) -> Option<(&Instruction, u64)> {
     let n = match instruction {
         Instruction::CreatePredefinedToken { count: None, .. } => 1,
@@ -36,15 +45,33 @@ fn template(instruction: &Instruction) -> Option<(&Instruction, u64)> {
             count: Some(Literal(n)),
             ..
         }
+        | Instruction::CreateCopyToken {
+            of: ObjectSelectorAST::Ref(ReferenceAST::Equipped | ReferenceAST::Enchanted),
+            count: Some(Literal(n @ 1)),
+            except: None,
+        }
         | Instruction::CreateToken {
             token: TokenSource::Inline(_),
             count: Literal(n),
             controller: None,
             modifiers: None,
         } if *n > 0 => *n as u64,
+        Instruction::CreateCopyToken {
+            of,
+            count: Some(Literal(1)),
+            except: None,
+        } if chosen(of) => 1,
         _ => return None,
     };
     Some((instruction, n))
+}
+
+/// What the tokens become copies of, if `a` replaces tokens by copies of what it is attached to.
+fn copied(a: &ReplacementAbilityAST) -> Option<&ObjectSelectorAST> {
+    match templates(a)?.as_slice() {
+        [(Instruction::CreateCopyToken { of, .. }, _)] => Some(of),
+        _ => None,
+    }
 }
 
 impl Rule {
@@ -62,8 +89,14 @@ pub(in crate::api::host) fn valid_extra_tokens(a: &ReplacementAbilityAST) -> boo
     if !extra && !replace {
         return true;
     }
+    let copies = templates(a).is_some_and(|t| {
+        t.iter()
+            .any(|(made, _)| matches!(made, Instruction::CreateCopyToken { .. }))
+    });
     extra != replace
         && (!replace || !fields.contains_key("perToken"))
+        && (!copies || replace && copied(a).is_some() && !fields.contains_key("templateSubtype"))
+        && (replace || !fields.contains_key(FIRST_THIS_TURN))
         && a.matcher.event == EventKind::TokenCreated
         && fields.iter().all(|(k, v)| {
             matches!(
@@ -74,7 +107,8 @@ pub(in crate::api::host) fn valid_extra_tokens(a: &ReplacementAbilityAST) -> boo
                         | "perToken"
                         | "creature"
                         | "artifact"
-                        | "templateSubtype",
+                        | "templateSubtype"
+                        | FIRST_THIS_TURN,
                     Field::Bool(true)
                 )
             ) || matches!((k.as_str(),v),("tokenSubtype",Field::Name(s)) if !s.is_empty())
@@ -106,6 +140,19 @@ fn applies(w: &World, rule: &Rule, p: PlayerId, ev: &EventInstance) -> bool {
             && w.play.hooks.current.is_none()
             && ev.applied_effects().is_empty())
     {
+        return false;
+    }
+    // Whatever the player did with it, only the first creation of tokens in the turn counts.
+    if rule.filter(FIRST_THIS_TURN).is_some()
+        && w.events.history().query(&crate::events::HistoryQuery {
+            stat: crate::events::HistoryStat::TokensCreated,
+            player: Some(p),
+            scope: crate::events::HistoryScope::Turn(w.game.turn().turn_number()),
+        }) > 0
+    {
+        return false;
+    }
+    if copied(&rule.ability).is_some() && w.copied_host(rule).is_none() {
         return false;
     }
     let back = w
@@ -141,6 +188,45 @@ fn applies(w: &World, rule: &Rule, p: PlayerId, ev: &EventInstance) -> bool {
 }
 
 impl World {
+    /// The permanent that the tokens of `rule` are copies of, if there is one now.
+    fn copied_host(&self, rule: &Rule) -> Option<ObjectId> {
+        let ctx = self.linked_context(rule.controller, rule.source);
+        let of = copied(&rule.ability)?;
+        let found = crate::interp::select_objects(self, &ctx, of).ok()?;
+        match found.items[..] {
+            [host] => Some(host),
+            [host, ..] if chosen(of) => Some(host),
+            _ => None,
+        }
+    }
+
+    /// The permanent that the tokens of `rule` become copies of: `p` chooses it if the rule names
+    /// more than one.
+    fn choose_host(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        rule: &Rule,
+        p: PlayerId,
+    ) -> Result<Option<ObjectId>, Interrupt> {
+        let Some(of) = copied(&rule.ability).filter(|of| chosen(of)) else {
+            return Ok(self.copied_host(rule));
+        };
+        let ctx = self.linked_context(rule.controller, rule.source);
+        let candidates = crate::interp::select_objects(self, &ctx, of)
+            .map_err(|e| failure(format!("copied permanent: {e:?}")))?
+            .items;
+        let choice = crate::effects::ObjectChoice {
+            spec: None,
+            default_chooser: p,
+            candidates,
+            min: 1,
+            max: 1,
+            cr: "CR 614.1",
+        };
+        let picked = crate::effects::choose_objects(self, choices, &ctx, choice)?;
+        Ok(picked.first().copied())
+    }
+
     fn template_card(
         &self,
         instruction: &Instruction,
@@ -245,6 +331,24 @@ impl World {
                 total = total.saturating_add(n);
                 limit(total)?;
                 self.check_objects(total as usize)?;
+                if let Some(host) = self.choose_host(choices, rule, p)? {
+                    for event in &mut events {
+                        if !applies(self, rule, p, event) {
+                            continue;
+                        }
+                        // CR 707.2. Each token is a copy as the permanent is now.
+                        let made = crate::effects::TokenHost::copy_token_card(self, host, &[])?;
+                        let Some(card) = made else { continue };
+                        let applied = event.applied_effects().clone();
+                        *event = EventInstance::new(GameEvent::CreateToken {
+                            owner: p,
+                            controller: None,
+                            card,
+                        })
+                        .with_applied(applied);
+                    }
+                    continue;
+                }
                 let defs = kinds
                     .iter()
                     .map(|(instruction, _)| self.template_card(instruction))

@@ -23,6 +23,25 @@ struct Bonus {
     units: Vec<ManaType>,
     /// How many times the units are made, when that is counted as the trigger resolves.
     amount: Option<ValueExpressionAST>,
+    /// What the mana can be spent on, if not on everything (CR 106.6).
+    limit: Option<crate::mana::ManaRestriction>,
+}
+
+impl Bonus {
+    /// CR 605.1b. "Its controller may add": nothing.
+    fn nothing() -> Self {
+        Self {
+            mode: InstructionMode {
+                id: "none".into(),
+                condition: None,
+                targets: None,
+                effect: vec![],
+            },
+            units: vec![],
+            amount: None,
+            limit: None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -45,6 +64,16 @@ fn follows_mana(instruction: &Instruction) -> bool {
             divided, choice, ..
         } => divided.is_none() && choice.is_none(),
         Instruction::GainLife { .. } | Instruction::LoseLife { .. } => true,
+        // "That land doesn't untap during its controller's next untap step."
+        Instruction::CreateContinuousEffect {
+            effects,
+            duration: fineprint_dsl::effect::DurationAST::Permanent,
+            lock_affected_set: None,
+        } => matches!(effects.as_slice(), [StaticEffect::Rule(rule)]
+            if stays_tapped(rule, &serde_json::json!({"ref":"BOUND","var":"$triggerSubject"}))),
+        Instruction::NativeEffect(call) => {
+            call.id == "native.digital" && call.params.get("kind").is_some_and(|v| v == "INTENSIFY")
+        }
         _ => false,
     }
 }
@@ -74,7 +103,8 @@ impl TapTrigger {
             || a.limit.is_some()
             || a.intervening_if.is_some()
             || a.modes.is_some()
-            || a.optional == Some(true)
+            // The matching type is chosen by what was produced, which "nothing" never is.
+            || a.optional == Some(true) && (match_type || own)
             || event.kind != EventKind::Activated
             || event.bind.is_some()
             || event.batch.is_some()
@@ -91,7 +121,7 @@ impl TapTrigger {
             return None;
         }
         let (first, tail) = a.effect.split_first()?;
-        if !tail.iter().all(follows_mana) {
+        if !tail.iter().all(follows_mana) || a.optional == Some(true) && !tail.is_empty() {
             return None;
         }
         let options = match first {
@@ -112,7 +142,7 @@ impl TapTrigger {
             }],
             _ => return None,
         };
-        let options = options
+        let mut options = options
             .into_iter()
             .map(|mode| {
                 if mode.targets.is_some() {
@@ -120,12 +150,20 @@ impl TapTrigger {
                 }
                 let mut normalized = mode.effect.clone();
                 let mut amount = None;
+                let mut limit = None;
                 let single = normalized.len() == 1;
                 for instruction in &mut normalized {
                     let Instruction::NativeEffect(call) = instruction else {
                         return None;
                     };
                     let player = call.params.remove("player");
+                    if call.params.contains_key("spendOnly") {
+                        limit = World::mana_restriction(call, true).ok()?;
+                        call.params.remove("spendOnly");
+                        if !single || limit.is_none() {
+                            return None;
+                        }
+                    }
                     let pays_activator = if own {
                         player.is_none() || player == Some(serde_json::json!({"ref":"CONTROLLER"}))
                     } else {
@@ -145,7 +183,7 @@ impl TapTrigger {
                     }
                     // CR 605.4a. A counted amount is read when the trigger resolves.
                     if call.params.get("amount").is_some_and(|n| !n.is_number()) {
-                        if !single || match_type {
+                        if !single || match_type && (!tail.is_empty() || a.optional == Some(true)) {
                             return None;
                         }
                         let raw = call.params.remove("amount")?;
@@ -160,9 +198,13 @@ impl TapTrigger {
                     mode,
                     units,
                     amount,
+                    limit,
                 })
             })
             .collect::<Option<Vec<_>>>()?;
+        if a.optional == Some(true) {
+            options.push(Bonus::nothing());
+        }
         if match_type
             && options.len() != 1
             && ManaType::ALL.iter().any(|mana| {
@@ -173,19 +215,24 @@ impl TapTrigger {
         {
             return None;
         }
+        // One count for all types: the type of each unit is chosen by itself.
+        if match_type && options.iter().any(|o| o.amount != options[0].amount) {
+            return None;
+        }
         Some((subject, match_type, options, tail))
     }
 
     fn eligible(&self, produced: &[ManaType]) -> impl Iterator<Item = &Bonus> {
-        self.options
-            .iter()
-            .filter(move |option| !self.match_type || produced.contains(&option.units[0]))
+        self.options.iter().filter(move |option| {
+            !self.match_type || option.units.first().is_some_and(|t| produced.contains(t))
+        })
     }
 
     fn credited(&self, bonus: &Bonus) -> impl Iterator<Item = ManaUnit> {
         bonus.units.iter().map(|&kind| {
             let mut unit = ManaUnit::new(kind, self.source);
             unit.riders.extend(self.origins.iter().cloned());
+            unit.restrictions.extend(bonus.limit.iter().cloned());
             if self.snow { unit.snow() } else { unit }
         })
     }
@@ -244,8 +291,9 @@ impl World {
                     self,rules.get_or_insert_with(|| self.live_rules()).as_ref().ok()?,
                     &reg,&TriggerEvent::new(Vec::new()),None,
                 )?.len();
-                let context = self.linked_context(reg.controller, reg.source);
-                for option in &mut options {
+                let mut context = self.linked_context(reg.controller, reg.source);
+                let each = options.first().and_then(|o| o.amount.clone());
+                for option in options.iter_mut().filter(|_| !match_type) {
                     if let Some(amount) = &option.amount {
                         option.units = self
                             .counted_units(reg.controller, reg.source, amount, &option.units)?
@@ -253,9 +301,7 @@ impl World {
                     }
                 }
                 let ids = select_objects(self, &context, sel).ok()?.items;
-                Some((
-                    ids,
-                    TapTrigger {
+                let trigger = TapTrigger {
                         source: reg.source,
                         snow: self.is_snow(reg.source),
                         origins: self.mana_origins(reg.source),
@@ -264,10 +310,26 @@ impl World {
                         options,
                         controller: reg.controller,
                         tail: tail.to_vec(),
-                    },
-                    copies + 1,
-                ))
+                };
+                let Some(each) = each.filter(|_| match_type) else {
+                    return Some(vec![(ids, trigger, copies + 1)]);
+                };
+                // CR 605.4a. The count can be about the permanent that is tapped.
+                let mut counted = vec![];
+                for id in ids {
+                    context
+                        .bindings
+                        .insert("$triggerSubject".into(), vec![Referent::Object(id)]);
+                    let n = eval_value(self, &context, &each).ok()?.max(0);
+                    let n = usize::try_from(n).ok()?.checked_mul(copies + 1)?;
+                    if n > super::super::play::MAX_MANA_UNITS {
+                        return None;
+                    }
+                    counted.push((vec![id], trigger.clone(), n));
+                }
+                Some(counted)
             })
+            .flatten()
             .flat_map(|(ids,trigger,n)| std::iter::repeat_n((ids,trigger),n))
             .collect()
     }

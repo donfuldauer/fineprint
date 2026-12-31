@@ -513,7 +513,9 @@ impl Reads<'_> {
     /// or toughness that it copies, can read.
     fn layer(&self, m: &LayerModification) -> bool {
         match m {
-            LayerModification::CopyValues(c) | LayerModification::FaceDown(c) => {
+            LayerModification::CopyValues(c)
+            | LayerModification::SetFullText(c)
+            | LayerModification::FaceDown(c) => {
                 self.size(c) || c.abilities.iter().any(|a| self.ability(a))
             }
             LayerModification::CopyValuesWithProvenance {
@@ -542,9 +544,13 @@ impl Reads<'_> {
                 | CopyException::NotCopied(_) => false,
             }),
             LayerModification::AddAbility(a) => self.ability(a),
+            LayerModification::SetTextBox { abilities, .. } => {
+                abilities.iter().any(|a| self.ability(a))
+            }
             LayerModification::SetController(_)
             | LayerModification::SetText(_)
             | LayerModification::ReplaceTextWord { .. }
+            | LayerModification::RewriteText { .. }
             | LayerModification::AddTypes { .. }
             | LayerModification::SetTypes { .. }
             | LayerModification::RemoveCardTypes(_)
@@ -558,6 +564,7 @@ impl Reads<'_> {
             | LayerModification::RemoveAbility { .. }
             | LayerModification::SetPt { .. }
             | LayerModification::ModifyPt { .. }
+            | LayerModification::ShrinkPt { .. }
             | LayerModification::PtByObject { .. }
             | LayerModification::GrantScavengeAtManaCost
             | LayerModification::SetName(_)
@@ -570,14 +577,20 @@ impl Reads<'_> {
     fn expiry(&self, hook: &ExpiryHook) -> bool {
         match hook {
             ExpiryHook::WhilePredicateHolds(p) => self.predicate(p),
+            ExpiryHook::EventHappens { event, .. } => {
+                event.subject.as_ref().is_some_and(|s| self.subject(s))
+            }
             ExpiryHook::EndOfTurnCleanup
             | ExpiryHook::EndOfCombatPhase
             | ExpiryHook::BeginningOfStep { .. }
+            | ExpiryHook::BeginningOfLaterStep { .. }
             | ExpiryHook::BeginningOfNextTurnOf { .. }
             | ExpiryHook::CleanupOfNextTurnOf { .. }
+            | ExpiryHook::CleanupOfNextTurn { .. }
             | ExpiryHook::CombatOfNextTurnOf { .. }
             | ExpiryHook::SourceLeavesBattlefield(_)
             | ExpiryHook::PlayerStopsControlling { .. }
+            | ExpiryHook::BecomesMonarch { .. }
             | ExpiryHook::Never => false,
         }
     }
@@ -644,6 +657,7 @@ impl Reads<'_> {
             | ReferenceAST::Linked { link_id: _ }
             | ReferenceAST::ControllerOf { .. }
             | ReferenceAST::AttackTargetOf { .. }
+            | ReferenceAST::DefendingPlayerOf { .. }
             | ReferenceAST::GrantSource { .. }
             | ReferenceAST::OwnerOf { .. }
             | ReferenceAST::Remembered { key: _ } => true,
@@ -694,6 +708,11 @@ impl Reads<'_> {
             PredicateAST::DamageThisTurn { .. }
             | PredicateAST::PutIntoZoneThisTurn { .. }
             | PredicateAST::BlockPairThisTurn { .. }
+            | PredicateAST::AttackedBy { .. }
+            | PredicateAST::WasAttachedTo { .. }
+            | PredicateAST::HadAttached { .. }
+            | PredicateAST::DamagedThisGame { .. }
+            | PredicateAST::HasAbilityId { .. }
             | PredicateAST::CrewedThisTurn { .. }
             | PredicateAST::CountersPutThisTurn { .. }
             | PredicateAST::AttackedLastTurn { .. }
@@ -705,12 +724,15 @@ impl Reads<'_> {
             | PredicateAST::HasMost { .. }
             | PredicateAST::Enchants { .. }
             | PredicateAST::BandedWith { .. }
+            | PredicateAST::PairedWith { .. }
             | PredicateAST::ExploitedBy { .. }
+            | PredicateAST::ExiledBy { .. }
             | PredicateAST::DrawnThisTurn { .. }
             | PredicateAST::EnteredSinceYourLastTurn
             | PredicateAST::CastFromZone { .. }
             | PredicateAST::CouldBeTargetOf { .. }
             | PredicateAST::Targets { .. }
+            | PredicateAST::TargetedBy { .. }
             | PredicateAST::WasCast => true,
             PredicateAST::HasCounter { kind, compare } => {
                 self.kind(kind) || compare.as_ref().is_some_and(|(_, v)| self.value(v))
@@ -767,6 +789,7 @@ impl Reads<'_> {
                         | ObjectAttr::BlockerCount
                         | ObjectAttr::AttacksThisTurn
                         | ObjectAttr::ColorCount
+                        | ObjectAttr::NotedTypes
                         | ObjectAttr::Loyalty
                         | ObjectAttr::Defense => false,
                         ObjectAttr::Counters(kind) => self.kind(kind),
@@ -837,13 +860,15 @@ impl Reads<'_> {
             | CostAST::TapSource
             | CostAST::UntapSource
             | CostAST::ExertSource
+            | CostAST::RevealChoice { .. }
             | CostAST::Forage => false,
-            CostAST::Detach { object } => self.reference(object),
+            CostAST::Detach { object } => self.objects(object),
             CostAST::TapObjects { selector, count }
             | CostAST::UntapObjects { selector, count }
             | CostAST::ReturnManyToHand { selector, count }
             | CostAST::Sacrifice { selector, count } => self.objects(selector) || self.value(count),
             CostAST::PutInLibrary { selector, .. }
+            | CostAST::PutManyInLibrary { selector, .. }
             | CostAST::ExileToGraveyard { selector }
             | CostAST::ReturnToHand { selector } => self.objects(selector),
             // CR 119.4, 122.1. Whether they can be paid depends on a life total or on counters.
@@ -857,6 +882,7 @@ impl Reads<'_> {
             | CostAST::RemoveSelectedCounters { .. }
             | CostAST::Blight { .. }
             | CostAST::Mill { .. }
+            | CostAST::RollDie { .. }
             | CostAST::PutCounters { .. }
             | CostAST::Behold { .. }
             | CostAST::Reveal { .. }
@@ -885,6 +911,7 @@ impl Reads<'_> {
             }
             Instruction::PutCounters {
                 maximum_total: _,
+                up_to: _,
                 divided: _,
                 objects,
                 kind: _,

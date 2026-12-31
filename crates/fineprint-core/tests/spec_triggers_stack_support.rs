@@ -134,6 +134,7 @@ pub fn slot(n: u32, min: u32, max: u32) -> TargetSlotAST {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        per_player: None,
         only_as_chosen: None,
         group: None,
         total: None,
@@ -167,7 +168,10 @@ pub fn mode(id: &str, targets: Vec<TargetSlotAST>) -> ModeAST {
 /// A mode set.
 pub fn modeset(min: u32, max: u32, modes: Vec<ModeAST>) -> ModeSetAST {
     ModeSetAST {
+        max_value: None,
         different_targets: None,
+        or_none: None,
+        once_group: None,
         min,
         max,
         once_per: None,

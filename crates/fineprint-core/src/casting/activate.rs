@@ -517,6 +517,23 @@ pub trait CostHost {
         Err(PayError::Unpayable)
     }
 
+    /// Whether something is chosen for `source` under `store`.
+    fn has_kept_choice(&self, _source: ObjectId, _store: &str) -> bool {
+        false
+    }
+
+    /// Makes what is chosen for `source` under `store` public (CR 701.20a).
+    ///
+    /// # Errors
+    /// Refuse if there is no such choice.
+    fn reveal_kept_choice(
+        &mut self,
+        _source: ObjectId,
+        _store: &str,
+    ) -> Result<ManaActivation, PayError> {
+        Err(PayError::Unpayable)
+    }
+
     /// Remove a chosen combination of counters as one cost (CR 122.1).
     ///
     /// # Errors
@@ -1310,6 +1327,10 @@ impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
         self.inner.record_cast(player, stack_object, history);
     }
 
+    fn mana_spent_otherwise(&mut self, spent: &[crate::mana::ManaUnit]) {
+        self.inner.mana_spent_otherwise(spent);
+    }
+
     fn mana_spent_on_cast(
         &mut self,
         player: PlayerId,
@@ -1317,6 +1338,10 @@ impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
         spent: &[ManaUnit],
     ) -> Result<(), Interrupt> {
         self.inner.mana_spent_on_cast(player, stack_object, spent)
+    }
+
+    fn notes_mana_makers(&self) -> bool {
+        self.inner.notes_mana_makers()
     }
 
     fn queue_cast_triggers(&mut self, player: PlayerId, stack_object: ObjectId) {
@@ -1392,7 +1417,7 @@ impl<S: PayState + CostHost> LoyaltyMerge<S> {
 pub fn cost_node_is_late(node: &CostAST) -> bool {
     match node {
         CostAST::Discard { random, .. } => *random == Some(true),
-        CostAST::Mill { .. } => true,
+        CostAST::Mill { .. } | CostAST::RollDie { .. } => true,
         CostAST::ExileFromZone { zone, .. } => *zone == Zone::Library,
         CostAST::Composite { costs } => costs.iter().any(cost_node_is_late),
         _ => false,
@@ -1463,6 +1488,19 @@ pub(crate) fn group_action(
             count: Some(count),
             ..
         } => (CostAction::Exile { zone: *zone }, selector, count),
+        CostAST::RevealMany { selector, count } => (CostAction::Reveal, selector, count),
+        CostAST::BeholdMany { selector, count } => {
+            (CostAction::Behold { exile: false }, selector, count)
+        }
+        CostAST::PutManyInLibrary {
+            zone,
+            selector,
+            bottom,
+            count,
+        } => {
+            let (zone, bottom) = (*zone, *bottom);
+            (CostAction::PutInLibrary { zone, bottom }, selector, count)
+        }
         _ => return None,
     };
     let ValueExpressionAST::Literal(n) = count else {
@@ -1746,6 +1784,27 @@ pub(super) fn pay_node<S: CostHost + PayState>(
             let from = Some(selector);
             act_on_picked(state, player, source, &CostAction::Tap, from, &picked, own)
         }
+        CostAST::Grouped { group, cost } if group.is_total() => {
+            let CostAST::ExileFromZone { zone, selector, .. } = cost.as_ref() else {
+                return Err(PayError::Unpayable);
+            };
+            let rule = state.pick_rule(player, source, source, node, &|| 0);
+            let PickRule::Total { values, .. } = rule else {
+                return Err(PayError::Unpayable);
+            };
+            let picked: Vec<_> = values
+                .iter()
+                .filter(|(_, n)| *n > 0)
+                .map(|(id, _)| *id)
+                .collect();
+            let action = CostAction::Exile { zone: *zone };
+            act_on_picked(state, player, source, &action, Some(selector), &picked, own)
+        }
+        // Without a question, none of up to so many is used.
+        CostAST::Grouped {
+            group: fineprint_dsl::ability::CostGroup::UpTo,
+            ..
+        } => Ok(done),
         CostAST::Grouped { cost, .. } => {
             let (action, selector, n) = group_action(cost).ok_or(PayError::Unpayable)?;
             let rule = state.pick_rule(player, source, source, node, &|| 0);
@@ -1768,6 +1827,7 @@ pub(super) fn pay_node<S: CostHost + PayState>(
                 own,
             )
         }
+        shown if super::assign::shown_choice(shown).is_some() => Ok(ManaActivation::default()),
         CostAST::Reveal { selector } => {
             let action = CostAction::Reveal;
             pick_and_apply(state, player, source, &action, selector, 1, planned, own)
@@ -1791,18 +1851,23 @@ pub(super) fn pay_node<S: CostHost + PayState>(
         }
         // CR 701.61a: exile three cards from the graveyard or sacrifice a Food.
         CostAST::ExertSource => state.exert_source(player, source),
+        CostAST::RevealChoice { store } => state.reveal_kept_choice(source, store),
         CostAST::Detach { object } => pick_and_apply(
             state,
             player,
             source,
             &CostAction::Detach,
-            &ObjectSelectorAST::Ref(object.clone()),
+            object,
             1,
             planned,
             own,
         ),
         // CR 601.2b. Only the announced branch may enter payment.
         CostAST::PayOneOf { .. } => Err(PayError::Unpayable),
+        // Only as part of a group, which picks the graveyard.
+        CostAST::PutManyInLibrary { .. } => Err(PayError::Unpayable),
+        // CR 706. Always possible. The host rolls it as it pays the real cost.
+        CostAST::RollDie { .. } => Ok(done),
         CostAST::Forage => {
             if let Some(picked) = planned {
                 let action = foraged(picked.len());

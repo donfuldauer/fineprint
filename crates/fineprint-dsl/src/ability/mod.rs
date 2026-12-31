@@ -410,6 +410,9 @@ fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
     if set.is_some_and(|m| m.random.is_some()) {
         return Err("random modes require a triggered ability".into());
     }
+    if set.is_some_and(|m| m.max_value.is_some()) {
+        return Err("maxValue of modes requires a triggered ability".into());
+    }
     if set.is_some_and(|m| m.different_targets.is_some()) {
         return Err("differentTargets requires a triggered ability".into());
     }
@@ -481,7 +484,7 @@ impl ActivatedAbilityAST {
                 .map(ActivationPermission::from_json)
                 .transpose()?,
             is_loyalty: opt_bool(o, "isLoyalty")?,
-            targets: opt_targets(o)?,
+            targets: opt_trigger_targets(o)?,
             modes: {
                 let set = ordinary_modes(o)?;
                 check_mode_memory(set.as_ref())?;
@@ -497,6 +500,10 @@ impl ActivatedAbilityAST {
     /// Checks non-empty arrays and the supported scope of printed permissions.
     fn check(&self) -> JResult<()> {
         check_non_empty(&self.cost, "cost")?;
+        let mut slots = self.targets.iter().flatten();
+        if self.modes.is_some() && slots.any(|slot| slot.random.is_some()) {
+            return Err("random targets need an ability without modes".into());
+        }
         if self
             .activation_price
             .as_ref()
@@ -545,12 +552,15 @@ impl ActivatedAbilityAST {
                         && f.count.is_none()
                         && f.ordering.is_none()
                 }
+                // CR 118.3. Counters come off the source, whoever activates the ability.
+                CostAST::RemoveCounters { from, .. } => {
+                    *from == crate::expr::ObjectSelectorAST::Ref(crate::expr::ReferenceAST::SelfRef)
+                }
                 _ => false,
             }
         };
         if self.activators.is_some()
             && (self.is_loyalty == Some(true)
-                || self.base.is_mana_ability == Some(true)
                 || !matches!(
                     self.base.functions_in.as_deref(),
                     None | Some([Zone::Battlefield])
@@ -560,12 +570,13 @@ impl ActivatedAbilityAST {
                     _ => !personal(c),
                 }))
         {
-            return Err(
-                "activators requires a nonmana battlefield ability with personal costs".into(),
-            );
+            return Err("activators requires a battlefield ability with personal costs".into());
         }
         if let Some(l) = &self.limits {
             check_non_empty(l, "limits")?;
+            if l.iter().any(|limit| limit.group.is_some()) {
+                return Err("a limit has a group in triggered abilities only".into());
+            }
         }
         Ok(())
     }
@@ -664,7 +675,19 @@ impl ReplacementAbilityAST {
             .any(|o| matches!(o, ReplacementOp::CopyEntry { .. }))
         {
             use crate::expr::{ObjectSelectorAST, ReferenceAST};
-            if self.replace_with.len() != 1
+            // Instructions can set apart what is copied, and entry counters can depend on the rest.
+            let alone = matches!(
+                self.replace_with.as_slice(),
+                [_] | [
+                    ReplacementOp::Instead { .. },
+                    ReplacementOp::CopyEntry { .. }
+                ] | [
+                    ReplacementOp::Instead { .. },
+                    ReplacementOp::CopyEntry { .. },
+                    ReplacementOp::ModifyEvent { .. },
+                ]
+            );
+            if !alone
                 || self.matcher.event != EventKind::Enters
                 || !matches!(
                     self.matcher.affected,

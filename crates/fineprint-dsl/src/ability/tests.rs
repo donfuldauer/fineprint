@@ -166,6 +166,7 @@ fn req_dsl_007_srs_example_3_activated() {
     assert_eq!(
         t.limits,
         Some(vec![ActivationLimit {
+            group: None,
             per_turn: Some(1),
             per_game: None
         }])
@@ -373,7 +374,7 @@ fn req_dsl_005_kind_selects_variant() {
 /// REQ-DSL-006: EventKind is closed with exactly the 70 names, in order.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
-    const NAMES: [&str; 81] = [
+    const NAMES: [&str; 93] = [
         "ZONE_CHANGE",
         "ENTERS",
         "DIES",
@@ -455,8 +456,20 @@ fn req_dsl_006_event_kind_closed_set() {
         "EVOLVED",
         "DISCOVERED",
         "MANIFESTED_DREAD",
+        "ECHO_PAID",
+        "GIFT_GIVEN",
+        "CUMULATIVE_UPKEEP_PAID",
+        "DAMAGE_PREVENTED",
+        "EARTHBEND",
+        "FIREBEND",
+        "AIRBEND",
+        "ENTERED_ATTACKING",
+        "INVESTIGATED",
+        "EMPOWERED_ALLY",
+        "LEARNED",
+        "CHANCE_DECIDED",
     ];
-    assert_eq!(EventKind::ALL.len(), 81);
+    assert_eq!(EventKind::ALL.len(), 93);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);
@@ -573,7 +586,7 @@ fn req_dsl_006_007_009_small_closed_sets() {
         ["EACH", "ONE_OR_MORE"]
     );
     check_wire_enum(EventBatch::ALL, EventBatch::as_str, EventBatch::from_wire);
-    assert_eq!(BatchBy::ALL.len(), 2);
+    assert_eq!(BatchBy::ALL.len(), 4);
     check_wire_enum(BatchBy::ALL, BatchBy::as_str, BatchBy::from_wire);
     assert_eq!(ActivationTiming::ALL.len(), 21);
     assert_eq!(
@@ -681,7 +694,10 @@ fn req_dsl_007_every_cost_node() {
         );
         assert!(serde_json::from_str::<CostAST>(&text).is_err());
     }
-    assert_eq!(CostAST::NAMES.len(), 29);
+    let shown: CostAST = accept(r#"{"cost":"REVEAL_CHOICE","store":"chosenPlayer"}"#);
+    assert_eq!(shown.name(), "REVEAL_CHOICE");
+    reject::<CostAST>(r#"{"cost":"REVEAL_CHOICE"}"#);
+    assert_eq!(CostAST::NAMES.len(), 30);
     reject::<CostAST>(r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"ref":"SELF"}}"#);
     reject::<CostAST>(r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"zones":["GRAVEYARD"]}}"#);
     reject::<CostAST>(r#"{"cost":"DETACH","object":{"ref":"EQUIPPED"}}"#);
@@ -771,6 +787,7 @@ fn req_dsl_007_timing_and_limits() {
     assert_eq!(
         both,
         ActivationLimit {
+            group: None,
             per_turn: Some(2),
             per_game: Some(3)
         }
@@ -1882,6 +1899,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        per_player: None,
         only_as_chosen: None,
         group: None,
         total: None,
@@ -1916,7 +1934,10 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         effect: Vec::new(),
     };
     s.modes = Some(ModeSetAST {
+        max_value: None,
         different_targets: None,
+        or_none: None,
+        once_group: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1928,7 +1949,10 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        max_value: None,
         different_targets: None,
+        or_none: None,
+        once_group: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1940,7 +1964,10 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        max_value: None,
         different_targets: None,
+        or_none: None,
+        once_group: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1952,7 +1979,10 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        max_value: None,
         different_targets: None,
+        or_none: None,
+        once_group: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1989,16 +2019,19 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     act.limits = Some(Vec::new());
     no_encode(&act);
     act.limits = Some(vec![ActivationLimit {
+        group: None,
         per_turn: None,
         per_game: None,
     }]);
     no_encode(&act);
     act.limits = Some(vec![ActivationLimit {
+        group: None,
         per_turn: Some(0),
         per_game: None,
     }]);
     no_encode(&act);
     act.limits = Some(vec![ActivationLimit {
+        group: None,
         per_turn: Some(1),
         per_game: Some(0),
     }]);
@@ -2496,8 +2529,9 @@ fn req_dsl_007_printed_activators() {
     for who in ["ANY_PLAYER", "OPPONENTS", "OWNER", "ENCHANTED_CONTROLLER"] {
         accept_both::<ActivatedAbilityAST>(&with(paid, &format!(r#""activators":"{who}""#)));
     }
+    let made = r#""activators":"ANY_PLAYER","isManaAbility":true"#;
+    accept_both::<ActivatedAbilityAST>(&with(paid, made));
     for extra in [
-        r#""activators":"ANY_PLAYER","isManaAbility":true"#,
         r#""activators":"OPPONENTS","isLoyalty":true"#,
         r#""activators":"ANY_PLAYER","functionsIn":["HAND"]"#,
     ] {

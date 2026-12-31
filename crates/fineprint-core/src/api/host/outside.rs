@@ -16,6 +16,7 @@ use crate::choice::{
 use crate::effects::{EffectHost, ExpiryHook, PlayPermission};
 use crate::interp::{self, EvalContext, InterpEnv, Referent};
 use crate::zones::{OutsidePool, Position};
+use fineprint_dsl::ability::{RuleKind, RuleModification};
 use fineprint_dsl::effect::{DurationAST, Instruction};
 use fineprint_dsl::expr::{ValueExpressionAST, Zone};
 use serde::Deserialize;
@@ -27,11 +28,37 @@ use std::collections::BTreeSet;
 const OUTSIDE: &str = "OUTSIDE_GAME";
 /// The special action that uses such a permission.
 pub(super) const PLAY_KIND: &str = "PLAY_FROM_OUTSIDE";
+/// The action of a permission of a permanent for one such card on each of its controller's turns.
+const PLAY_OUTSIDE: &str = "PLAY_OUTSIDE";
 /// The variable that names a card brought into the game to be cast.
 const BROUGHT: &str = "$outside";
 
 fn invalid() -> Interrupt {
     broken("invalid parameter of an effect about cards outside the game")
+}
+
+/// Whether `rule` lets its players play cards from outside the game.
+pub(super) fn plays_outside(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::PlayPermission
+        && (rule.params.get("action")).is_some_and(|v| v == PLAY_OUTSIDE)
+}
+
+/// REQ-ING-008. What keeps such a permission from being carried out.
+pub(super) fn outside_fault(rule: &RuleModification) -> Option<String> {
+    let me = json!({"ref":"CONTROLLER"});
+    let sound = || {
+        rule.cost.is_none()
+            && rule.params.len() == 4
+            && rule.params.get("players") == Some(&me)
+            && rule.params.get("onceOnYourTurn") == Some(&Value::Bool(true))
+            && (rule.params.get("objects").and_then(Value::as_object))
+                .is_some_and(|o| !o.contains_key("zones") && !o.contains_key("ref"))
+    };
+    (plays_outside(rule) && !sound()).then(|| {
+        "PLAY_PERMISSION PLAY_OUTSIDE: the players CONTROLLER, onceOnYourTurn true and objects \
+         without zones, and nothing else"
+            .into()
+    })
 }
 
 /// Where a chosen card goes.
@@ -388,6 +415,26 @@ impl World {
         Ok(at.checked_sub(usize::from(may_decline)))
     }
 
+    /// CR 400.11a. The definition of the card outside the game that matches `filter` and that the
+    /// controller of `ctx` chooses. The card stays where it is.
+    pub(super) fn choose_outside(
+        &self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        filter: &Map<String, Value>,
+    ) -> Result<Option<String>, Interrupt> {
+        let player = ctx.controller;
+        let all = self.outside_candidates(player);
+        let fitting = self.matching(ctx, Some(filter), all)?;
+        if fitting.is_empty() {
+            return Ok(None);
+        }
+        let asked = ("OUTSIDE_CARD", "CR 400.11a");
+        // Whether the player owns such a card is secret, so declining is always possible.
+        let at = Self::ask_outside(choices, ctx, player, &fitting, asked, (true, true))?;
+        Ok(at.map(|at| fitting[at].def.clone()))
+    }
+
     /// `native.outside.take`: a player puts cards they own from outside the game into their hand
     /// or library (CR 400.11a, 608.2d).
     pub(super) fn take_outside(
@@ -673,16 +720,51 @@ impl World {
 
     /// The handles of the permissions that `player` can use now.
     pub(super) fn outside_offers(&self, player: PlayerId) -> Vec<ObjectId> {
-        let handles: Vec<_> = self.outside_permits(player).map(|g| g.object).collect();
-        if handles.is_empty()
-            || !self
-                .outside_candidates(player)
-                .iter()
-                .any(|c| !self.outside_plays(player, c).is_empty())
-        {
-            return Vec::new();
+        let mut handles: Vec<_> = self.outside_permits(player).map(|g| g.object).collect();
+        let playable = |c: &Candidate| !self.outside_plays(player, c).is_empty();
+        if !handles.is_empty() && !self.outside_candidates(player).iter().any(playable) {
+            handles.clear();
+        }
+        for (source, _, filter) in self.lasting_outside_permits(player) {
+            let open = self.outside_matches(player, source, &filter);
+            if !handles.contains(&source) && open.iter().any(playable) {
+                handles.push(source);
+            }
         }
         handles
+    }
+
+    /// CR 601.3. The permanents that let `player` play one card from outside the game this turn,
+    /// with the key that counts the use and what the card must be.
+    fn lasting_outside_permits(
+        &self,
+        player: PlayerId,
+    ) -> Vec<(ObjectId, String, Map<String, Value>)> {
+        let rules = self.play.rules.applying(RuleKind::PlayPermission, player);
+        rules
+            .filter(|e| plays_outside(&e.modification))
+            .filter_map(|e| {
+                let params = &e.modification.params;
+                Some((
+                    e.source?,
+                    params.get("usageKey")?.as_str()?.to_owned(),
+                    params.get("objects")?.as_object()?.clone(),
+                ))
+            })
+            .collect()
+    }
+
+    /// The candidates that the permission of `source` is about.
+    fn outside_matches(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        filter: &Map<String, Value>,
+    ) -> Vec<Candidate> {
+        let mut ctx = EvalContext::new(player);
+        ctx.source = Some(source);
+        self.matching(&ctx, Some(filter), self.outside_candidates(player))
+            .unwrap_or_default()
     }
 
     /// The ways to play `c` now if it is in exile and may be played from there.
@@ -720,7 +802,14 @@ impl World {
             ExpiryHook::Never,
         ));
         self.refresh_rules()?;
-        Ok(crate::actions::priority_actions(self, player)
+        // A lasting permission would look for its uses in the same way, without end.
+        let mut alone = self.clone();
+        let lasting = |e: &crate::layers::RuleEntry| plays_outside(&e.modification);
+        alone
+            .play
+            .rules
+            .retain(RuleKind::PlayPermission, |e| !lasting(e));
+        Ok(crate::actions::priority_actions(&alone, player)
             .into_iter()
             .filter(|a| {
                 matches!(a, ChoiceResponse::PlayLand { object, .. }
@@ -739,12 +828,21 @@ impl World {
     ) -> Result<(), Interrupt> {
         let before = self.clone();
         let mut ctx = EvalContext::new(player);
-        ctx.source = self
-            .outside_permits(player)
-            .find(|g| g.object == handle)
-            .ok_or_else(|| failure("no permission for a card outside the game".into()))?
-            .source;
-        let mut open = self.outside_candidates(player);
+        let lasting = self.lasting_outside_permits(player);
+        let lasting = lasting.into_iter().find(|(source, ..)| *source == handle);
+        ctx.source = match &lasting {
+            Some((source, ..)) => Some(*source),
+            None => {
+                self.outside_permits(player)
+                    .find(|g| g.object == handle)
+                    .ok_or_else(|| failure("no permission for a card outside the game".into()))?
+                    .source
+            }
+        };
+        let mut open = match &lasting {
+            Some((source, _, filter)) => self.outside_matches(player, *source, filter),
+            None => self.outside_candidates(player),
+        };
         open.retain(|c| !self.outside_plays(player, c).is_empty());
         let asked = ("Outside", "CR 601.2");
         let picked = Self::ask_outside(choices, &ctx, player, &open, asked, (true, true))?;
@@ -805,6 +903,9 @@ impl World {
         }
         self.play.hooks.grants.retain(|(g, _)| g.object != id);
         self.play.hooks.grants.append(&mut others);
+        if let Some((source, key, _)) = lasting {
+            self.play.use_cast_permission(&(source, key));
+        }
         self.refresh_rules()
     }
 }

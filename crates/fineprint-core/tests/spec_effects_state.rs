@@ -48,6 +48,7 @@ fn face_up_i(profile: Option<&str>) -> Instruction {
 
 fn phase_out() -> Instruction {
     Instruction::PhaseOut {
+        until_visit_roll: None,
         objects: x(),
         until_source_leaves: false,
         until_source_untaps: false,

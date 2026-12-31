@@ -29,8 +29,6 @@ fn to_graveyard(with: Value) -> Value {
 /// REQ-ING-007, REQ-ING-008, REQ-ING-010a: replacements that nothing reads.
 #[test]
 fn req_ing_007_008_010a_unread_replacements_are_refused() {
-    let mut choice = replacing("r", "DAMAGE_DEALT", itself(), json!([{"op": "PREVENT"}]));
-    choice["optional"] = json!(true);
     let mut filtered = doubled("LIFE_GAINED", you());
     filtered["match"]["filters"] = json!({"unheardOf": true});
     let rows = [
@@ -43,7 +41,6 @@ fn req_ing_007_008_010a_unread_replacements_are_refused() {
             "LIFE_GAINED",
             replacing("r", "LIFE_GAINED", you(), instead(json!([gain(1)]))),
         ),
-        ("DAMAGE_DEALT", choice),
         ("LIFE_GAINED", filtered),
     ];
     each_case(
@@ -60,6 +57,8 @@ fn req_ing_007_008_010a_unread_replacements_are_refused() {
 /// REQ-ING-008: control. The shapes that a match reads.
 #[test]
 fn req_ing_008_control_read_replacements_are_accepted() {
+    let mut choice = replacing("r", "DAMAGE_DEALT", itself(), json!([{"op": "PREVENT"}]));
+    choice["optional"] = json!(true);
     let rows = [
         doubled("LIFE_GAINED", you()),
         doubled("LIFE_LOST", you()),
@@ -70,6 +69,7 @@ fn req_ing_008_control_read_replacements_are_accepted() {
         replacing("r", "DAMAGE_DEALT", itself(), json!([{"op": "PREVENT"}])),
         doubled("DAMAGE_DEALT", itself()),
         doubled("COUNTERS_PUT", itself()),
+        choice,
     ];
     each_case(rows.map(|a| (a.to_string(), a)), |a| {
         accepted(&thing(json!([a])));

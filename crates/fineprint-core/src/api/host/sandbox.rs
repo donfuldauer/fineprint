@@ -52,7 +52,9 @@ impl World {
             let unfinished = self.play.unfinished.take();
             let child_checkpoint = self.play.child_checkpoint.take();
             let returned_children = std::mem::take(&mut self.play.returned_children);
+            let child_losers = std::mem::take(&mut self.play.child_losers);
             *self = snapshot.as_ref().clone();
+            self.play.child_losers = child_losers;
             // CR 730.1a, 730.5. These belong to the run, not to the snapshot: a later child game
             // starts from the checkpoint and resumes with the children still to be returned.
             self.play.unfinished = unfinished;
@@ -644,7 +646,7 @@ impl World {
                                     )
                             }
                             ("tapped", FilterValue::Bool(_)) => true,
-                            ("prepared", FilterValue::Bool(flag)) => *flag,
+                            ("prepared" | "attacking", FilterValue::Bool(flag)) => *flag,
                             (super::event_clauses::LOOK_AT_HAND, FilterValue::Name(whose)) => {
                                 whose == "AN_OPPONENT" && set.len() == 1
                             }

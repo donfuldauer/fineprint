@@ -140,6 +140,8 @@ pub(super) enum AffectedWire {
 /// A [`LayerModification`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+// One value at a time is read or written, so its size does not matter.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum ModificationWire {
     CopyValues(CharacteristicsWire),
     CopyValuesWithProvenance {
@@ -174,6 +176,21 @@ pub(super) enum ModificationWire {
     AddAbility(AbilityAST),
     RemoveAllAbilities,
     RemoveNonmanaAbilities,
+    RewriteText {
+        category: RewritableCategory,
+        from: String,
+        to: String,
+    },
+    SetTextBox {
+        rules_text: TextTokenStream,
+        abilities: Vec<AbilityAST>,
+    },
+    SetFullText(CharacteristicsWire),
+    ShrinkPt {
+        power: i64,
+        toughness: i64,
+        least: i64,
+    },
     RemoveKeyword(String),
     ForbidKeyword(String),
     RemoveAbility {
@@ -496,6 +513,23 @@ impl From<CopyExceptionWire> for CopyException {
 fn modification_to_wire(m: &LayerModification) -> ModificationWire {
     match m {
         LayerModification::CopyValues(c) => ModificationWire::CopyValues((&**c).into()),
+        LayerModification::SetTextBox {
+            rules_text,
+            abilities,
+        } => ModificationWire::SetTextBox {
+            rules_text: rules_text.clone(),
+            abilities: abilities.clone(),
+        },
+        LayerModification::SetFullText(c) => ModificationWire::SetFullText((&**c).into()),
+        LayerModification::ShrinkPt {
+            power,
+            toughness,
+            least,
+        } => ModificationWire::ShrinkPt {
+            power: *power,
+            toughness: *toughness,
+            least: *least,
+        },
         LayerModification::CopyValuesWithProvenance {
             characteristics,
             provenance,
@@ -554,6 +588,11 @@ fn modification_to_wire(m: &LayerModification) -> ModificationWire {
         LayerModification::AddAbility(a) => ModificationWire::AddAbility(a.clone()),
         LayerModification::RemoveAllAbilities => ModificationWire::RemoveAllAbilities,
         LayerModification::RemoveNonmanaAbilities => ModificationWire::RemoveNonmanaAbilities,
+        LayerModification::RewriteText { category, from, to } => ModificationWire::RewriteText {
+            category: *category,
+            from: from.clone(),
+            to: to.clone(),
+        },
         LayerModification::RemoveAbility {
             ability_id,
             end_cost,
@@ -748,6 +787,23 @@ fn strictly_ascending<K: Ord>(
 fn modification_from_wire(m: ModificationWire) -> Result<LayerModification, StateError> {
     Ok(match m {
         ModificationWire::CopyValues(c) => LayerModification::CopyValues(Box::new(c.into())),
+        ModificationWire::SetTextBox {
+            rules_text,
+            abilities,
+        } => LayerModification::SetTextBox {
+            rules_text,
+            abilities,
+        },
+        ModificationWire::SetFullText(c) => LayerModification::SetFullText(Box::new(c.into())),
+        ModificationWire::ShrinkPt {
+            power,
+            toughness,
+            least,
+        } => LayerModification::ShrinkPt {
+            power,
+            toughness,
+            least,
+        },
         ModificationWire::CopyValuesWithProvenance {
             characteristics,
             provenance,
@@ -802,6 +858,9 @@ fn modification_from_wire(m: ModificationWire) -> Result<LayerModification, Stat
         ModificationWire::AddAbility(a) => LayerModification::AddAbility(a),
         ModificationWire::RemoveAllAbilities => LayerModification::RemoveAllAbilities,
         ModificationWire::RemoveNonmanaAbilities => LayerModification::RemoveNonmanaAbilities,
+        ModificationWire::RewriteText { category, from, to } => {
+            LayerModification::RewriteText { category, from, to }
+        }
         ModificationWire::RemoveAbility {
             ability_id,
             end_cost,

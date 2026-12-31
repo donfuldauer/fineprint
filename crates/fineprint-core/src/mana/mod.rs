@@ -113,10 +113,15 @@ pub use autotap::{
 };
 pub(crate) use autotap::{output_max, preview_auto_tap_with};
 pub use plan::{PaymentPlan, plan_payment, spend};
+pub(crate) use plan::{as_colorless_tag, distinct_colors_tag};
 pub use pool::ManaPool;
 
 /// The purpose tag of a spell that no mana can be spent to cast (CR 106.6, 118.3).
 pub(crate) const NO_MANA: &str = "spell:no-mana";
+
+/// The rider of mana that can't be spent to pay generic mana costs (CR 106.6), and the parameter
+/// that asks for it.
+pub(crate) const NOT_GENERIC: &str = "notGeneric";
 
 /// One of the six types of mana (CR 106.1b).
 #[derive(
@@ -406,6 +411,16 @@ pub(crate) const MANA_FROM: [&str; 5] = [
 
 /// The memory key for how many colors of mana paid for the resolving activation (CR 602.2b).
 pub(crate) const COLORS_SPENT: &str = "activation.colorsSpent";
+
+/// The start of the memory keys for how much mana of one type paid for the resolving activation;
+/// the letter of the type follows, C for colorless (CR 106.1b, 602.2b).
+pub(crate) const TYPE_SPENT: &str = "activation.manaSpent.";
+
+/// Whether `key` is [`TYPE_SPENT`] with the letter of a type of mana.
+pub(crate) fn is_type_spent(key: &str) -> bool {
+    key.strip_prefix(TYPE_SPENT)
+        .is_some_and(|letter| matches!(letter, "W" | "U" | "B" | "R" | "G" | "C"))
+}
 
 /// What mana is being spent on, as a set of opaque generic tags (CR 106.6).
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -513,6 +513,7 @@ fn remember(key: &str, objects: ObjectSelectorAST) -> Instruction {
 fn put_counters(objects: ObjectSelectorAST, kind: &str, count: ValueExpressionAST) -> Instruction {
     Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects,
         kind: kind.to_owned(),
@@ -1918,7 +1919,7 @@ const AIRBEND: ActionMacro = ActionMacro {
 };
 
 /// The memory key of the airbent objects.
-const AIRBEND_KEY: &str = "action.airbend.exiled";
+pub(crate) const AIRBEND_KEY: &str = "action.airbend.exiled";
 
 /// CR 701.65a: exile the objects; for each card exiled this way, for as long as it remains
 /// exiled, its owner may cast it by paying {2} rather than its mana cost.
@@ -1981,7 +1982,7 @@ const EARTHBEND: ActionMacro = ActionMacro {
 };
 
 /// The capture variable of the earthbent land.
-const EARTHBEND_VAR: &str = "$earthbent";
+pub(crate) const EARTHBEND_VAR: &str = "$earthbent";
 
 /// CR 701.66a: the land becomes a 0/0 land creature with haste, gets N +1/+1 counters, and
 /// "when that land dies or is put into exile, return it to the battlefield tapped under your
@@ -2135,6 +2136,37 @@ pub(crate) fn is_forage(i: &Instruction) -> bool {
     matches!(forage().as_slice(), [whole] if whole == i)
 }
 
+/// Whether `i` is the whole of the keyword action adapt (CR 701.46a), which has no instruction of
+/// its own.
+pub(crate) fn is_adapt(i: &Instruction) -> bool {
+    let Instruction::If {
+        cond:
+            PredicateAST::Compare {
+                lhs,
+                cmp: Cmp::Eq,
+                rhs,
+            },
+        then,
+        otherwise: None,
+    } = i
+    else {
+        return false;
+    };
+    let own = matches!(
+        lhs.as_ref(),
+        ValueExpressionAST::Attr {
+            reference: ReferenceAST::SelfRef,
+            attr: ObjectAttr::Counters(kind),
+        } if kind == PLUS_ONE
+    );
+    let puts = matches!(
+        then.as_slice(),
+        [Instruction::PutCounters { objects, kind, divided: None, .. }]
+            if *objects == self_ref() && kind == PLUS_ONE
+    );
+    own && puts && **rhs == literal(0)
+}
+
 /// CR 701.61a: "Exile three cards from your graveyard or sacrifice a Food."
 fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
     Ok(forage())
@@ -2213,6 +2245,9 @@ fn forage() -> Vec<Instruction> {
 // CR 701.55
 // CR 701.55a
 // CR 701.55b
+/// The id of the first mode of a villainous choice, by which play knows one.
+pub(crate) const VILLAINOUS_A: &str = "villainous.A";
+
 /// FACE_A_VILLAINOUS_CHOICE (CR 701.55a, 701.55b): `optionA`, `optionB` (non-empty instruction
 /// arrays), `player` (default CONTROLLER): `CHOOSE_MODE{chooser: player, min:1, max:1, modes:
 /// [A, B]}`. 701.55b (an impossible option may be chosen) is the interpreter's
@@ -2255,7 +2290,8 @@ fn expand_villainous_choice(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Key
     } else {
         p
     };
-    let mut body = vec![choose_one(chooser, vec![("A", option_a), ("B", option_b)])];
+    let options = vec![(VILLAINOUS_A, option_a), ("B", option_b)];
+    let mut body = vec![choose_one(chooser, options)];
     if a.raw(N).is_some() {
         body = vec![Instruction::Repeat {
             with_x: None,

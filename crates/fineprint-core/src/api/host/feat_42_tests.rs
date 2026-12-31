@@ -432,7 +432,7 @@ fn req_dsl_015_filters_of_activations() {
     assert!(!w.play.waiting.is_empty());
 }
 
-/// REQ-CAST-001. CR 605.1a, 119.1. The ability adds as much mana as its controller has life.
+/// REQ-CAST-001. CR 605.1a, 119. The ability adds as much mana as its controller has life.
 #[test]
 fn req_cast_001_mana_for_each_point_of_life() {
     let mut ability = activated(

@@ -140,6 +140,21 @@ pub trait StateHost: TokenHost {
             "this host can't hold a phased-out permanent".into(),
         ))
     }
+    /// The phased-out `object` phases in only when `player` rolls `most` or less while rolling to
+    /// visit venues. A host without this says so.
+    ///
+    /// # Errors
+    /// A host that can't hold it.
+    fn hold_until_visit_roll(
+        &mut self,
+        _object: ObjectId,
+        _player: PlayerId,
+        _most: i64,
+    ) -> Result<(), ChoiceError> {
+        Err(ChoiceError::Procedure(
+            "this host can't hold a phased-out permanent".into(),
+        ))
+    }
     /// Whether an effect says that `object` can't be turned face up (CR 101.2). The default is no.
     fn face_up_prohibited(&self, _object: ObjectId) -> bool {
         false
@@ -224,6 +239,11 @@ pub trait StateHost: TokenHost {
     }
     /// Whether an effect says that `object` can't phase out (CR 101.2). The default is no.
     fn phasing_out_prohibited(&self, _object: ObjectId) -> bool {
+        false
+    }
+    /// Whether an effect says that `player` can't gain control of `object` (CR 101.2). The default
+    /// is no.
+    fn control_prohibited(&self, _object: ObjectId, _player: PlayerId) -> bool {
         false
     }
     /// One simultaneous layer-2 control change (CR 613.1b, CR 611.2c: the affected set is fixed now): each `(object, new controller)`; removes each from combat (CR 506.4); restarts each one's continuous-control turn number at the current turn (CR 302.6, REQ-ZONE-001); records the ControlChanged events for triggers.
@@ -389,6 +409,18 @@ fn dispatch<H: StateHost>(
         }
         Instruction::PhaseOut {
             objects,
+            until_visit_roll: Some(most),
+            ..
+        } => {
+            for id in phase_out(host, ctx, objects, None, false)? {
+                host.hold_until_visit_roll(id, ctx.controller, *most)
+                    .map_err(host_err)?;
+            }
+            Ok(())
+        }
+        Instruction::PhaseOut {
+            objects,
+            until_visit_roll: None,
             until_source_leaves,
             until_source_untaps,
             tap_on_phase_in,
@@ -398,7 +430,8 @@ fn dispatch<H: StateHost>(
             objects,
             until_source_leaves.then_some(*until_source_untaps),
             *tap_on_phase_in,
-        ),
+        )
+        .map(|_| ()),
         Instruction::Attach { objects, to } => attach(host, choices, ctx, objects, to),
         Instruction::GainControl {
             objects,
@@ -795,14 +828,14 @@ fn turn_face_up<H: StateHost>(
 /// PHASE_OUT (CR 702.26b, CR 702.26d, CR 702.26g, CR 702.26h, CR 702.26j): the selected
 /// permanents phase out directly, everything attached to them (transitively) indirectly; an
 /// object in both sets phases out only indirectly. Indirect ones first, then direct ones, each
-/// ascending. No bus event.
+/// ascending. No bus event. The permanents that phased out directly.
 fn phase_out<H: StateHost>(
     host: &mut H,
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
     until: Option<bool>,
     tap_on_phase_in: bool,
-) -> Result<(), Interrupt> {
+) -> Result<Vec<ObjectId>, Interrupt> {
     // CR 611.2b. The duration is over before it starts if the source has left, or is untapped.
     // Without "can't phase in for as long as it remains tapped" they still phase out.
     let untaps = until == Some(true);
@@ -810,7 +843,7 @@ fn phase_out<H: StateHost>(
         on_battlefield(host, *id) && (!untaps || host.object(*id).is_some_and(|v| v.tapped))
     });
     if until == Some(false) && source.is_none() {
-        return Ok(());
+        return Ok(vec![]);
     }
     let mut selected = permanents_of(host, ctx, objects)?;
     selected.retain(|id| !host.phasing_out_prohibited(*id));
@@ -834,12 +867,12 @@ fn phase_out<H: StateHost>(
         .collect();
     host.phase_out_together(&objects).map_err(host_err)?;
     if let Some(source) = source.filter(|_| until.is_some()) {
-        for id in selected {
+        for &id in &selected {
             host.hold_phased_out(id, source, tap_on_phase_in, untaps)
                 .map_err(host_err)?;
         }
     }
-    Ok(())
+    Ok(selected)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -946,7 +979,7 @@ fn exchange_control<H: StateHost>(
         return Ok(());
     };
     // CR 701.12b: the same controller: the exchange does nothing.
-    if ca == cb {
+    if ca == cb || host.control_prohibited(*a, cb) || host.control_prohibited(*b, ca) {
         return Ok(());
     }
     host.change_control(&[(*a, cb), (*b, ca)], &DurationAST::Permanent, ctx.source)
@@ -1344,7 +1377,8 @@ fn connive_one<H: StateHost>(
     // stops the draw, as for DRAW.
     // CR 121.2: one draw at a time.
     if !host.prohibited(&Prohibited::Draw(controller)) {
-        for _ in 0..host.cards_to_draw(controller, n) {
+        let draws = super::zones::draws_left(host, choices, controller, n)?;
+        for _ in 0..draws.unwrap_or(0) {
             emit_events(host, choices, vec![GameEvent::Draw { player: controller }])?;
         }
     }

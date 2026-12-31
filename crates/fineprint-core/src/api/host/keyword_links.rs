@@ -16,7 +16,7 @@ use fineprint_dsl::expr::{ReferenceAST, Zone};
 
 /// A craft ability on the stack: its link names and the cards exiled to pay its cost.
 #[derive(Clone, Debug)]
-struct Crafting {
+pub(super) struct Crafting {
     names: Vec<String>,
     cards: Vec<ObjectId>,
 }
@@ -31,7 +31,7 @@ pub(super) const CRAFT_COST: &str = "craftCost";
 #[derive(Clone, Debug, Default)]
 pub(super) struct KeywordLinks {
     /// By craft ability on the stack.
-    crafting: BTreeMap<ObjectId, Crafting>,
+    pub(super) crafting: BTreeMap<ObjectId, Crafting>,
     /// The card a craft ability is returning now, with the link it will have. Set only while it
     /// enters: never encoded.
     entering: Option<(CardId, Crafting)>,
@@ -146,6 +146,37 @@ fn names(base: &AbilityBase) -> Vec<String> {
     base.link_ids.clone().unwrap_or_default()
 }
 
+/// CR 701.59a. Whether the activated ability `a` with a link collects evidence as a cost.
+fn collects_evidence(a: &fineprint_dsl::ability::ActivatedAbilityAST) -> bool {
+    a.base.link_ids.is_some()
+        && (a.cost.iter()).any(|item| matches!(item, CostAST::CollectEvidence { .. }))
+}
+
+/// The trigger filter for a permanent sacrificed for the emerge cost of a spell (CR 702.119a).
+pub(super) const EMERGE_COST: &str = "emergeCost";
+
+/// CR 702.138a. Whether `ability` is an escape ability whose cost has the part `item`.
+fn escapes_for(ability: &AbilityAST, item: &CostAST) -> bool {
+    let AbilityAST::Keyword(k) = ability else {
+        return false;
+    };
+    let cost = k.params.as_ref().and_then(|p| p.get("cost"));
+    let parts = match cost {
+        Some(serde_json::Value::Array(parts)) => parts.as_slice(),
+        Some(one) => std::slice::from_ref(one),
+        None => &[],
+    };
+    k.keyword == "ESCAPE"
+        && serde_json::to_value(item).is_ok_and(|item| {
+            parts.iter().any(|part| {
+                *part == item
+                    || part["costs"]
+                        .as_array()
+                        .is_some_and(|all| all.contains(&item))
+            })
+        })
+}
+
 impl World {
     /// The context of an ability of `source`, with what its links name (CR 607.1).
     pub(super) fn linked_context(&self, controller: PlayerId, source: ObjectId) -> EvalContext {
@@ -195,14 +226,17 @@ impl World {
     /// CR 702.167c. From now on the cards exiled to pay for the ability `entry` are noted, if it
     /// is a craft ability that names a link.
     pub(super) fn begin_craft(&mut self, entry: ObjectId, source: ObjectId, ability_id: &str) {
-        if !self.is_keyword_activation(source, ability_id, "CRAFT") {
+        let evidence = self
+            .activation(source, ability_id)
+            .is_some_and(|a| collects_evidence(&a));
+        if !evidence && !self.is_keyword_activation(source, ability_id, "CRAFT") {
             return;
         }
         let names = self
             .activation(source, ability_id)
             .map(|a| names(&a.base))
             .unwrap_or_default();
-        if !names.is_empty() || self.uses_turn_fact(CRAFT_COST) {
+        if !names.is_empty() || !evidence && self.uses_turn_fact(CRAFT_COST) {
             let craft = Crafting {
                 names,
                 cards: vec![],
@@ -213,7 +247,10 @@ impl World {
 
     /// CR 702.167a. Whether the costs of a craft ability on top of the stack are being paid.
     pub(super) fn pays_for_craft(&self) -> bool {
-        self.play.activating.is_some()
+        self.play
+            .activating
+            .as_ref()
+            .is_some_and(|(_, a, _)| !collects_evidence(a))
             && self
                 .play
                 .stack
@@ -241,7 +278,8 @@ impl World {
             .into_iter()
             .flat_map(|f| &f.abilities)
             .filter(|a| {
-                matches!(a, AbilityAST::Static(s) if s.effects.iter().any(|e| {
+                escapes_for(a, item)
+                    || matches!(a, AbilityAST::Static(s) if s.effects.iter().any(|e| {
                     matches!(e, StaticEffect::Rule(r) if r.kind == RuleKind::AdditionalCostRequire
                         && r.cost.iter().flatten().any(|c| c == item))
                 }))
@@ -334,7 +372,17 @@ impl World {
             .filter(|&id| self.in_exile(id))
             .collect();
         if let Some(craft) = self.play.links.crafting.get_mut(&entry) {
-            craft.cards.extend(exiled);
+            craft.cards.extend(&exiled);
+            // CR 607.2a. What an ability exiles as its evidence is exiled with the source itself.
+            if let Some((source, ability, _)) = &self.play.activating
+                && collects_evidence(ability)
+                && !exiled.is_empty()
+            {
+                let links = self.play.links.crafted.entry(*source).or_default();
+                for name in &craft.names {
+                    links.entry(name.clone()).or_default().extend(&exiled);
+                }
+            }
         }
     }
 

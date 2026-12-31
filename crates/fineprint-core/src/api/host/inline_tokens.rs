@@ -445,11 +445,16 @@ fn unrunnable(v: &Value) -> Option<String> {
                         super::entry_choices::fault(choice, store)
                     }
                     ReplacementOp::Choose { choice, store }
+                        if store == super::replacement::ENTERS_ATTACHED =>
+                    {
+                        super::replacement::attached_choice_fault(choice)
+                    }
+                    ReplacementOp::Choose { choice, store }
                         if choice.kind == ChoiceKind::CreatureType
                             && super::event_clauses::land_type_domain(choice).is_none()
                             && !matches!(
                                 store.as_str(),
-                                "amplify.revealed" | "devour.devoured"
+                                "amplify.revealed" | "devour.devoured" | "entry.revealed"
                             ) =>
                     {
                         super::replacement::entry_type_fault(choice)

@@ -76,7 +76,7 @@ impl RestartHost for World {
             .map_err(|e| failure(e.to_string()))
     }
     fn restart_exempt_cards(&self) -> BTreeSet<ObjectId> {
-        BTreeSet::new()
+        self.play.hooks.restart_keeps.clone()
     }
     // CR 728.2. The new game keeps seat order, shuffle stream and card
     // ownership. It discards tokens, abilities, designations and old memory.
@@ -116,6 +116,7 @@ impl RestartHost for World {
         let shared_command = carnival
             || crate::format::world_tour::enabled(&self.format)
             || crate::format::raid_boss::enabled(&self.format);
+        let mut kept = BTreeSet::new();
         for old in self.zones.all_object_ids() {
             let obj = self
                 .zones
@@ -181,6 +182,9 @@ impl RestartHost for World {
                 .map_err(|e| failure(e.to_string()))?;
             game.stamp_object(id, crate::layers::StampReason::EntersZone)
                 .map_err(|e| failure(e.to_string()))?;
+            if destination == ZoneKind::Exile {
+                kept.insert(id);
+            }
         }
         // CR 400.11a. The cards outside the game stay there.
         let mut companion_options = std::mem::take(&mut self.play.companion_options);
@@ -293,6 +297,7 @@ impl RestartHost for World {
             ..Play::default()
         };
         self.play.variants.decks = supplements;
+        self.play.hooks.restart_keeps = kept;
         Ok(())
     }
     // CR 728.4. Further instructions continue on this world before untap.

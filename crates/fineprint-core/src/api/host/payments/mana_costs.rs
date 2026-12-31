@@ -37,6 +37,7 @@ fn moves_itself(cost: &CostAST) -> bool {
         | CostAST::ReturnToHand { selector }
         | CostAST::ReturnManyToHand { selector, .. }
         | CostAST::PutInLibrary { selector, .. }
+        | CostAST::PutManyInLibrary { selector, .. }
         | CostAST::ExileToGraveyard { selector }
         | CostAST::ExileFromZone { selector, .. }
         | CostAST::Behold {
@@ -109,7 +110,7 @@ fn payable_item(cost: &CostAST, zone: Zone) -> bool {
         CostAST::Detach { object } => {
             return matches!(
                 object,
-                ReferenceAST::SelfRef | ReferenceAST::GrantSource { .. }
+                ObjectSelectorAST::Ref(ReferenceAST::SelfRef | ReferenceAST::GrantSource { .. })
             );
         }
         CostAST::TapObjects { selector, count }
@@ -159,13 +160,20 @@ fn payable_item(cost: &CostAST, zone: Zone) -> bool {
             amount: n,
             ..
         } => finds_in(from, Battlefield) && amount(n),
+        CostAST::Grouped {
+            group: fineprint_dsl::ability::CostGroup::UpTo,
+            cost,
+        } => return payable_item(cost, zone),
         CostAST::ExileFromZone { .. }
+        | CostAST::RevealChoice { .. }
         | CostAST::Grouped { .. }
         | CostAST::TapPower { .. }
         | CostAST::BeholdMany { .. }
         | CostAST::PutInLibrary { .. }
+        | CostAST::PutManyInLibrary { .. }
         | CostAST::ExileToGraveyard { .. }
         | CostAST::Mill { .. }
+        | CostAST::RollDie { .. }
         | CostAST::Waterbend { .. }
         | CostAST::PlayersGainLife { .. }
         | CostAST::Loyalty { .. }
@@ -217,11 +225,17 @@ impl World {
         // {T} alone is by far the most frequent.
         let zone = match a.base.functions_in.as_deref() {
             None | Some([Zone::Battlefield]) => Zone::Battlefield,
-            Some([zone @ (Zone::Hand | Zone::Graveyard)]) => *zone,
+            Some([zone @ (Zone::Hand | Zone::Graveyard | Zone::Command)]) => *zone,
             Some(_) => return Some(CostFault::Zone),
         };
         if counters || zone == Zone::Battlefield && a.cost == [CostAST::TapSource] {
             return None;
+        }
+        // CR 107.3a. The one X that is announced for such an ability: any number stands for it.
+        if Self::announces_paid_x(a) {
+            let mut one = a.clone();
+            one.cost = crate::api::host::play::with_paid_x(&a.cost, 1)?;
+            return Self::mana_cost_fault(&one, false).map(|_| CostFault::Item(None));
         }
         let items = items(&a.cost);
         if let Some(item) = items.iter().find(|item| !payable_item(item, zone)) {
@@ -241,6 +255,16 @@ impl World {
             return Some(CostFault::Item(None));
         }
         // CR 113.6b, 602.2. Outside the battlefield the card itself has to pay.
+        // An emblem never moves, so its owner pays with something that is no part of it.
+        if zone == Zone::Command {
+            let own = |c: &&CostAST| {
+                !matches!(
+                    c,
+                    CostAST::PayLife { .. } | CostAST::PayMana { .. } | CostAST::PayEnergy { .. }
+                )
+            };
+            return items.iter().any(own).then_some(CostFault::Zone);
+        }
         if zone != Zone::Battlefield && !items.iter().any(|c| leaves(c, zone)) {
             return Some(CostFault::Zone);
         }
@@ -287,11 +311,11 @@ impl World {
     ) -> bool {
         let costs = ability.map_or(&[CostAST::TapSource][..], |a| a.cost.as_slice());
         let with_life = |c: &CostAST| matches!(c, CostAST::TapSource | CostAST::PayLife { .. });
-        if !Self::pays_itself(costs)
-            && !(self.play.life_for_mana
+        let alone = Self::pays_itself(costs)
+            || (self.play.life_for_mana
                 && costs.contains(&CostAST::TapSource)
-                && costs.iter().all(with_life))
-        {
+                && costs.iter().all(with_life));
+        if !alone || !self.mana_ability_surcharge(p, id, name).is_empty() {
             return false;
         }
         // CR 601.2f. A production with a price can't count its own payment toward the next cost.

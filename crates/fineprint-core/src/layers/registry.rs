@@ -241,6 +241,26 @@ pub enum LayerModification {
         /// The word it becomes.
         to: String,
     },
+    /// Layer 3 (CR 612.1, 612.2, 613.1c): as [`LayerModification::ReplaceTextWord`], and also in
+    /// the abilities and the type line, whose words are plain .
+    RewriteText {
+        /// The word category (`COLOR_WORD`, `BASIC_LAND_TYPE` or `CREATURE_TYPE`).
+        category: RewritableCategory,
+        /// The word replaced.
+        from: String,
+        /// The word it becomes.
+        to: String,
+    },
+    /// Layer 3 (CR 612.1, 613.1c): the object has this text box in place of its own.
+    SetTextBox {
+        /// The rules text.
+        rules_text: TextTokenStream,
+        /// The abilities that the text gives.
+        abilities: Vec<AbilityAST>,
+    },
+    /// Layer 3 (CR 612.1, 613.1c): the object has the full text of a card: every characteristic
+    /// that is printed on it.
+    SetFullText(Box<Characteristics>),
     /// Layer 4 (CR 613.1d): adds the given supertypes, card types and subtypes (union).
     AddTypes {
         /// Supertypes to add.
@@ -304,6 +324,16 @@ pub enum LayerModification {
         /// Added to toughness.
         toughness: i64,
     },
+    /// Layer 7c (CR 613.4c): as [`LayerModification::ModifyPt`], but it never brings the toughness
+    /// below `least`.
+    ShrinkPt {
+        /// Added to power.
+        power: i64,
+        /// Added to toughness, not above 0.
+        toughness: i64,
+        /// Where the change of the toughness stops.
+        least: i64,
+    },
     /// Layer 7b or 7c (CR 613.4b-c): a number of its own for each object, worked out from facts
     /// about that object when the static abilities are installed. An object without one is
     /// unchanged.
@@ -338,7 +368,10 @@ impl LayerModification {
             LayerModification::SetText(_)
             | LayerModification::SetName(_)
             | LayerModification::InsertNameSticker { .. }
-            | LayerModification::ReplaceTextWord { .. } => &[Layer::L3],
+            | LayerModification::ReplaceTextWord { .. }
+            | LayerModification::RewriteText { .. }
+            | LayerModification::SetTextBox { .. }
+            | LayerModification::SetFullText(_) => &[Layer::L3],
             LayerModification::AddTypes { .. }
             | LayerModification::SetTypes { .. }
             | LayerModification::RemoveCardTypes(_)
@@ -352,7 +385,9 @@ impl LayerModification {
             | LayerModification::ForbidKeyword(_)
             | LayerModification::RemoveKeyword(_) => &[Layer::L6],
             LayerModification::SetPt { .. } => &[Layer::L7a, Layer::L7b],
-            LayerModification::ModifyPt { .. } => &[Layer::L7c],
+            LayerModification::ModifyPt { .. } | LayerModification::ShrinkPt { .. } => {
+                &[Layer::L7c]
+            }
             LayerModification::PtByObject { set: true, .. } => &[Layer::L7b],
             LayerModification::PtByObject { set: false, .. } => &[Layer::L7c],
             LayerModification::SwitchPt => &[Layer::L7d],

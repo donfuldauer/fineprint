@@ -247,6 +247,7 @@ impl ParsedAbility {
                     | "native.action.time_travel"
                     | "native.action.heal"
                     | "native.turn.extra_phase"
+                    | "native.turn.restart_game"
                     | "native.turn.extra_step"
                     | "native.turn.extra_turn"
                     | "native.turn.skip"
@@ -254,13 +255,70 @@ impl ParsedAbility {
                     | "native.game.result"
                     | "native.game.reverse_turn_order"
                     | "native.mana.lose"
+                    | "native.action.sacrifice_unless_paid"
+                    | "native.mana.add_cost_of"
+                    | "native.mana.note_spent"
                     | "native.permanent.become_copy"
                     | "native.permanent.flip"
+                    | "native.counters.ignore_to_adapt"
                     | "native.counters.move"
                     | "native.zone.reorder_graveyard"
                     | "native.link.give"
+                    | "native.ability.gain"
+                    | "native.ability.resolves_anyway"
+                    | "native.ability.share"
+                    | "native.ability.uncopyable"
+                    | "native.action.sacrifice_each"
+                    | "native.choice.cast_spell"
+                    | "native.choice.word"
+                    | "native.combat.destroy_blocked"
+                    | "native.damage.last_source"
+                    | "native.spell.exchange_control"
+                    | "native.spell.gain_control"
+                    | "native.spell.give_ability"
+                    | "native.spell.random_targets"
+                    | "native.zone.chosen_pile"
+                    | "native.trigger.unless_paid"
+                    | "native.action.discard_or_sacrifice"
+                    | "native.card.change_owner"
+                    | "native.choice.numbers"
+                    | "native.attach.return_auras"
+                    | "native.choice.bid"
+                    | "native.choice.each"
+                    | "native.choice.guess"
+                    | "native.choice.offer"
+                    | "native.combat.exchange_blocks"
+                    | "native.control.spell"
+                    | "native.zone.exile_noted"
+                    | "native.zone.return_noted"
+                    | "native.zone.split_piles"
+                    | "native.note.creature_type"
+                    | "native.control.pass"
+                    | "native.life.redistribute"
+                    | "native.permanent.reveal_face_down"
+                    | "native.player.keep"
+                    | "native.text.change"
+                    | "native.zone.random_pile"
+                    | "native.choice.note_type"
+                    | "native.combat.block_piles"
+                    | "native.copy.each_other_opponent"
+                    | "native.counters.remove_all"
+                    | "native.library.name_top"
+                    | "native.library.search_split"
+                    | "native.play.open_zone"
+                    | "native.text.exchange"
+                    | "native.subgame.start"
+                    | "native.choice.divided"
+                    | "native.copy.abilities"
+                    | "native.stack.choose_new_targets"
+                    | "native.zone.return_in_untap_step"
+                    | "native.zone.sacrifice_and_return"
                     | "native.permanent.unattach"
                     | "native.spell.double_x"
+                    | "native.spell.set_x"
+                    | "native.spell.to_library_instead"
+                    | "native.combat.become_attacking"
+                    | "native.counters.each_kind"
                     | "native.turn.end_combat"
                     | "native.combat.reselect_attack"
                     | "native.turn.control_player"
@@ -273,7 +331,7 @@ impl ParsedAbility {
         }) || (self
             .required_native
             .iter()
-            .all(|id| matches!(id.as_str(), "native.choice.store" | "native.choice.reveal"))
+            .all(|id| matches!(id.as_str(), "native.choice.store" | "native.choice.reveal" | "native.choice.each" | "native.choice.bid"))
             // CR 607.2d. Only an ability of a permanent has a place to keep its choice.
             && self.ast.iter().all(|node| {
                 matches!(node, AbilityAST::Triggered(_) | AbilityAST::Activated(_))
@@ -281,7 +339,7 @@ impl ParsedAbility {
             || (self
             .required_native
             .iter()
-            .all(|id| matches!(id.as_str(), "native.mana.add" | "native.digital"))
+            .all(|id| matches!(id.as_str(), "native.mana.add" | "native.mana.unless_paid" | "native.digital" | "native.zone.return_in_untap_step"))
             && self.ast.iter().all(|node| match node {
                 // CR 605.1a. A disqualifying cost, effect or target means
                 // production resolves like the same instruction on a spell.
@@ -445,7 +503,9 @@ impl<'a> Grammar<'a> {
         self.names.link_books(atomic)
     }
 
-    pub(crate) fn with_catalog(&self, records: &[NormalizedCardRecord]) -> Self {
+    /// This parser with the names of `records`, which conjured and specialized cards are found by.
+    #[must_use]
+    pub fn with_catalog(&self, records: &[NormalizedCardRecord]) -> Self {
         Self {
             names: digital::Names::index(records).with_pools(&self.names),
             readings: self.readings.clone(),
