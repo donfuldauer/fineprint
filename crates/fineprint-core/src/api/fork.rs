@@ -1559,7 +1559,8 @@ fn sampled_prefix(anchor: &mut World, run: &Rerun<'_>) -> Result<Prefix, ApiErro
 /// viewer knows that it applies. For the menu of another player it applies only if the action is
 /// on the menu, which can depend on hidden cards (REQ-API-004). Passing always is.
 fn known_exclusion(session: &Session, viewer: PlayerId) -> Option<&ChoiceResponse> {
-    let chooser = session.chunk.as_ref()?.pending()?.chooser;
+    // An open action can ask another player.
+    let chooser = session.live.game.turn().priority_player()?;
     let subjects = session.live.play.control.viewing_players(viewer);
     session
         .excluded
