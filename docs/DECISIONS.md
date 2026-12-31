@@ -20518,3 +20518,27 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** the order that `RuleSet::cost_stages` already uses.
 
 **Alternatives:** the spell's own effects last (a second order for the same effects).
+
+## Bug hunt B031/B032 — what a restarted game keeps of cards outside the game
+
+**Decision:** A restart puts leaders and signature spells into the command zone, keeps every outside-the-game pool, returns dungeons and persona/intrigue cards to their pools and supplementary command-zone cards to a reshuffled supplementary deck, and drops emblems. A companion that was revealed and not taken can be revealed again. A player who revealed none, or already took theirs, is not asked again.
+
+**Rationale:** REQ-TURN-003, CR 728.2, 903.3, 400.11a. The match keeps no deck list, so the companion candidates a player declined are gone after the pregame.
+
+**Alternatives:** keep the candidates in the match state for the whole game (more hidden state that forks would have to resample).
+
+## Bug hunt B035 — who proposes a shortcut under player control
+
+**Decision:** The player who decides calls the proposal; its proposer and first step are the seat that has priority.
+
+**Rationale:** CR 724.5, 733.2a. Steps are matched against the original chooser when the shortcut is applied.
+
+**Alternatives:** not offering shortcuts under player control.
+
+## Bug hunt B038 — a target selector that names a target
+
+**Decision:** Registration refuses it (the card is UNSUPPORTED).
+
+**Rationale:** REQ-ING-008. Targets are offered and rechecked without the other slots bound, so the restriction was ignored or nothing was legal.
+
+**Alternatives:** binding earlier targets in the announcement and the recheck (a feature of its own).
