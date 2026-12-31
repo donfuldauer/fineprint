@@ -2880,6 +2880,7 @@ impl ResolveState for World {
         };
         let card = self.zones.object(id).map(|o| o.card);
         let entry = self.stack_entry(id);
+        let resolved = self.play.hooks.resolved_spell == Some(id);
         // CR 702.27a. Buyback is only operative on successful resolution.
         // Any-time leave replacements are gathered by emit on the same batch.
         let mut temporary = None;
@@ -2922,7 +2923,7 @@ impl ResolveState for World {
         if let Some(entry) = entry
             && let Some(new) = card.and_then(|card| self.zones.object_of_card(card))
         {
-            self.after_spell_move(&entry, to, new)?;
+            self.after_spell_move(&entry, to, new, resolved)?;
         }
         self.check_action()
     }
@@ -2941,11 +2942,12 @@ impl ResolveState for World {
             _ => zone,
         };
         let entry = self.stack_entry(id);
+        let resolved = self.play.hooks.resolved_spell == Some(id);
         match self.move_card(id, zone, None, ZoneChangeCause::Other) {
             Err(err) => self.play.error = Some(err),
             Ok(new) => {
                 if let Some(entry) = entry
-                    && let Err(err) = self.after_spell_move(&entry, to, new)
+                    && let Err(err) = self.after_spell_move(&entry, to, new, resolved)
                 {
                     self.play.error = Some(err);
                 }
@@ -3060,9 +3062,11 @@ impl World {
         entry: &StackEntry,
         to: SpellDestination,
         new: ObjectId,
+        resolved: bool,
     ) -> Result<(), Interrupt> {
         let zone = self.zones.object(new).map(|r| r.zone);
-        if to == SpellDestination::Exile
+        if resolved
+            && to == SpellDestination::Exile
             && matches!(entry.kind,EntryKind::Spell(ref s) if s.adventure)
             && zone == Some(ZoneId::Exile)
         {

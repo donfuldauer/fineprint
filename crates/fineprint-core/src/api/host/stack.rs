@@ -398,6 +398,10 @@ impl World {
             self.play.awaken.insert(id, chosen);
         }
         self.play.links.entry_copied(original, id);
+        // CR 707.10, 702.6e. A copy of an "equip luminary" ability attaches to a luminary too.
+        if self.play.equip_luminaries.contains(&original) {
+            self.play.equip_luminaries.insert(id);
+        }
         // CR 707.10. What the creature returned to pay the original's cost was attacking.
         let sneak = self.play.sneak.get(&original).copied();
         if let Some(target) = sneak.or_else(|| self.storm_snapshot(original).and_then(|s| s.sneak))
