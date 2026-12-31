@@ -251,6 +251,7 @@ impl Fixing<'_> {
                 HistoryQuery::LifeLostThisTurn { player }
                 | HistoryQuery::LifeGainedThisTurn { player }
                 | HistoryQuery::CardsDrawnThisTurn { player }
+                | HistoryQuery::SearchedLibraryThisTurn { player, .. }
                 | HistoryQuery::ScriedOrSurveilledThisTurn { player, .. } => of_players(player),
                 HistoryQuery::CountersPutThisTurn { by, condition, .. } => {
                     if let Some(by) = by {

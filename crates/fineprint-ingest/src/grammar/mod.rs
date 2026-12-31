@@ -250,6 +250,7 @@ impl ParsedAbility {
                     | "native.turn.skip"
                     | "native.turn.end_turn"
                     | "native.game.result"
+                    | "native.mana.lose"
                     | "native.permanent.become_copy"
                     | "native.permanent.flip"
                     | "native.permanent.unattach"

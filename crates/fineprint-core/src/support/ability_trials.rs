@@ -225,6 +225,7 @@ fn paid_verb(cost: &CostAST) -> Option<&'static str> {
         CostAST::Discard { .. } => Some("discarded"),
         CostAST::TapObjects { .. } => Some("tapped"),
         CostAST::ExileFromZone { .. } => Some("exiled"),
+        CostAST::Behold { exile: false, .. } => Some("beheld"),
         CostAST::RemoveCounters { .. } => Some("countersRemoved"),
         _ => None,
     }
@@ -271,6 +272,9 @@ impl Judge {
         };
         if paid.contains("sacrificed") {
             bound.insert("$costSacrificed".into());
+        }
+        if paid.contains("tapped") {
+            bound.insert("$costTapped".into());
         }
         if paid.contains("exiled") {
             bound.insert("$costExiled".into());

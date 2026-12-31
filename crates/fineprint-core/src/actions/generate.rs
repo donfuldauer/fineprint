@@ -747,7 +747,12 @@ fn check_special_kind(
     match registry.get(kind) {
         None => reasons.push(Reason::UnknownSpecialKind),
         Some(k) => {
-            if let Some(req) = special_timing_failure(k.timing, &ctx.timing, could_begin_to_cast) {
+            // CR 101.1, 116.2h. An effect can allow foretelling on the turns of other players.
+            let timing = match ctx.first(RuleKind::TimingPermission, kind, |_| true) {
+                Some(_) if k.timing == SpecialTiming::OwnTurn => SpecialTiming::AnyPriority,
+                _ => k.timing,
+            };
+            if let Some(req) = special_timing_failure(timing, &ctx.timing, could_begin_to_cast) {
                 reasons.push(Reason::Timing(req));
             }
             basis.push(Allowance::Rule { cr: k.cr });

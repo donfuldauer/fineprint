@@ -594,7 +594,7 @@ for_each_target: None,
         54 => I::Explore { objects: sel(rng) },
         55 => I::Connive { n: None, objects: sel(rng) },
         56 => I::Discover { n: val(rng) },
-        57 => I::Blight { n: val(rng) },
+        57 => I::Blight { n: val(rng), player: None },
         58 => I::Waterbend {
             cost: gen_costs(rng),
         },

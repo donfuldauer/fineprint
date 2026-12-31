@@ -511,7 +511,7 @@ pub(crate) fn matches(
                     .designations
                     .insert(crate::interp::HAS_ABILITIES.into());
                 use fineprint_dsl::expr::AbilityKindWanted as Kind;
-                for kind in [Kind::Mana, Kind::NonmanaActivated, Kind::Exhaust] {
+                for &kind in Kind::ALL {
                     let of_kind = |a: &AbilityAST| crate::interp::is_of_kind(a, kind);
                     let abilities = &ctx.candidate_view.characteristics.abilities;
                     if abilities.iter().any(of_kind) {
@@ -1887,8 +1887,12 @@ fn compile_parts(
             serde_json::from_value(m.params.get("cards").ok_or_else(invalid)?.clone())
                 .map_err(|_| invalid())?;
         let once = m.params.get("oncePerTurn");
-        if m.params.len() != 1 + usize::from(once.is_some())
-            || once.is_some_and(|v| *v != serde_json::Value::Bool(true))
+        let no_mana = m.params.get("exceptManaAbilities");
+        if m.params.len() != 1 + usize::from(once.is_some()) + usize::from(no_mana.is_some())
+            || [once, no_mana]
+                .into_iter()
+                .flatten()
+                .any(|v| *v != serde_json::Value::Bool(true))
             || m.power.is_some()
             || m.toughness.is_some()
             || part.layer != Layer::L6
@@ -1898,6 +1902,12 @@ fn compile_parts(
             return Err(invalid());
         }
         let mut given = known.donated_activations(&filter)?;
+        if no_mana.is_some() {
+            given.retain(|one| {
+                !matches!(one, LayerModification::AddAbility(a)
+                    if a.base().is_mana_ability == Some(true))
+            });
+        }
         // CR 602.5b. The limit is one of each ability that is gained.
         if once.is_some() {
             for one in &mut given {
@@ -2443,6 +2453,14 @@ fn compile_with(
             })
         }
         "REMOVE_ALL_ABILITIES" if m.params.is_empty() => Ok(LayerModification::RemoveAllAbilities),
+        "REMOVE_ALL_ABILITIES"
+            if m.params.len() == 1
+                && m.params
+                    .get("exceptManaAbilities")
+                    .is_some_and(|v| *v == serde_json::Value::Bool(true)) =>
+        {
+            Ok(LayerModification::RemoveNonmanaAbilities)
+        }
         "SWITCH_PT"
             if part.layer == Layer::L7d
                 && m.params.is_empty()
@@ -2724,6 +2742,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | HistoryQuery::PermanentsEnteredThisTurn { .. }
                 | HistoryQuery::CardsDrawnThisTurn { .. }
                 | HistoryQuery::ScriedOrSurveilledThisTurn { .. }
+                | HistoryQuery::SearchedLibraryThisTurn { .. }
                 // What left the battlefield is frozen, and no layer changes a card in a graveyard.
                 | HistoryQuery::ZoneChangesThisTurn {
                     from: Some(Zone::Battlefield),
@@ -2884,6 +2903,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | PlayerAttr::HandSize
                 | PlayerAttr::GraveyardSize
                 | PlayerAttr::Counters(_)
+                | PlayerAttr::UnspentMana(_)
                 | PlayerAttr::LibrarySize,
         } => true,
         _ => false,

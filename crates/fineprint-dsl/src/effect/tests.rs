@@ -369,7 +369,7 @@ fn catalogue() -> Vec<Case> {
         case("EXPLORE", vec![("objects", obj())], vec![]),
         case("CONNIVE", vec![("objects", obj())], vec![]),
         case("DISCOVER", vec![("n", val())], vec![]),
-        case("BLIGHT", vec![("n", val())], vec![]),
+        case("BLIGHT", vec![("n", val())], vec![("player", plr())]),
         case("WATERBEND", vec![("cost", costs())], vec![]),
         case(
             "CREATE_CONTINUOUS_EFFECT",

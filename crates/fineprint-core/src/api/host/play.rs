@@ -447,6 +447,9 @@ pub(crate) struct Play {
     /// CR 118.14. Scoped to one in-progress announcement or payment.
     /// A nested cast without a spending grant suppresses other routes.
     pub(super) spending: Option<(ObjectId, Option<fineprint_dsl::effect::SpendAs>)>,
+    /// CR 601.2f. What a permission adds to the cost of the spell being announced, scoped like
+    /// `spending`.
+    pub(super) permission_price: Option<Vec<CostAST>>,
     pub(super) proposals: BTreeMap<ObjectId, casting::Proposal>,
     pub(super) slots: BTreeMap<ObjectId, Vec<TargetSlotAST>>,
     pub(super) target_controllers: BTreeMap<ObjectId, BTreeMap<ObjectId, PlayerId>>,
@@ -468,7 +471,7 @@ pub(crate) struct Play {
     pub(super) links: super::keyword_links::KeywordLinks,
 }
 
-crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, permission_price, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -1241,6 +1244,7 @@ impl World {
                     M::AddAbility(AbilityAST::Activated(_))
                     | M::GrantScavengeAtManaCost
                     | M::RemoveAllAbilities
+                    | M::RemoveNonmanaAbilities
                     | M::RemoveAbility { .. } => true,
                     M::AddAbility(AbilityAST::Keyword(k)) => {
                         activated_keywords::names_activated_keyword(&k.keyword)
@@ -2536,6 +2540,16 @@ impl World {
         })
     }
 
+    /// CR 107.3a. The greatest X for which the timing permission `rule` of the spell applies.
+    fn flash_x(&self, req: &CastRequest, rule: &RuleModification) -> Option<u64> {
+        let value = serde_json::from_value(rule.params.get("xMax")?.clone()).ok();
+        let ctx = super::environment::context(req.caster, req.object);
+        let n = value.and_then(|v: fineprint_dsl::expr::ValueExpressionAST| {
+            crate::interp::eval_value(self, &ctx, &v).ok()
+        });
+        Some(n.and_then(|n| u64::try_from(n).ok()).unwrap_or(0))
+    }
+
     // CR 601.3b-d. Re-read the conditional permission on the face being
     // proposed. This confers timing, never permission to cast from a zone.
     fn own_flash(&self, req: &CastRequest) -> Vec<RuleModification> {
@@ -3177,6 +3191,12 @@ impl World {
         let cp = txn.checkpoint();
         let spending = txn.state().play.spending;
         txn.state_mut().play.spending = Some((req.object, spend_as));
+        let price = if during_resolution {
+            vec![]
+        } else {
+            self.permission_price(req)
+        };
+        let previous_price = txn.state_mut().play.permission_price.replace(price);
         let hints = casting::CostHints {
             entwine: self.entwine_cost(req),
             default: Some(World::default_cost),
@@ -3235,9 +3255,12 @@ impl World {
         let outside = during_resolution || !self.timing(req.caster).sorcery_timing();
         let timing = if outside { self.own_flash(req) } else { vec![] };
         let supplied = timing.iter().any(|rule| {
-            rule.params
-                .get("ifAdditional")
-                .is_none_or(|key| additional.iter().any(|p| key == &p.keyword))
+            self.flash_x(req, rule)
+                .is_none_or(|most| proposal.costs.x.unwrap_or(0) <= most)
+                && rule
+                    .params
+                    .get("ifAdditional")
+                    .is_none_or(|key| additional.iter().any(|p| key == &p.keyword))
                 && rule.params.get("ifTargetMatches").is_none_or(|raw| {
                     // CR 601.3e. The announced targets decide whether the permission applies.
                     let ctx = super::environment::context(req.caster, stack_object);
@@ -3417,6 +3440,7 @@ impl World {
         let result =
             casting::pay_total_cost(&mut txn, cp, ctx, req.caster, stack_object, &cost, history)?;
         txn.state_mut().play.spending = spending;
+        txn.state_mut().play.permission_price = previous_price;
         txn.state_mut().play.paying_kicker = previous_kicker;
         txn.state_mut()
             .play

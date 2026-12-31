@@ -742,7 +742,10 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             n: opt(o, "n")?,
         },
         "DISCOVER" => I::Discover { n: req(o, "n")? },
-        "BLIGHT" => I::Blight { n: req(o, "n")? },
+        "BLIGHT" => I::Blight {
+            n: req(o, "n")?,
+            player: opt(o, "player")?,
+        },
         "WATERBEND" => I::Waterbend {
             cost: costs(o, "cost")?,
         },

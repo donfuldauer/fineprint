@@ -22,6 +22,8 @@ pub struct Chronicle {
     pub(crate) counters: BTreeMap<(ObjectId, String, Option<PlayerId>), i64>,
     /// How often each player scried (`false`) or surveilled (`true`) this turn.
     pub(crate) looks: BTreeMap<(PlayerId, bool), i64>,
+    /// CR 701.23. How often each player searched a library this turn, and whether it was their own.
+    pub(crate) searches: BTreeMap<(PlayerId, bool), i64>,
     /// CR 115.1. The objects that became targets this turn.
     pub(crate) targeted: BTreeSet<ObjectId>,
     /// CR 508.1. The declared attacks of each player's last ended turn.
@@ -36,7 +38,7 @@ pub struct Chronicle {
     pub(crate) venues: BTreeMap<PlayerId, i64>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt } keep { looks, steps, venues });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt } keep { looks, searches, steps, venues });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -49,6 +51,7 @@ impl Chronicle {
         self.crews_resolved.clear();
         self.counters.clear();
         self.looks.clear();
+        self.searches.clear();
         self.targeted.clear();
         self.steps.clear();
         self.venues.clear();
@@ -116,6 +119,10 @@ impl CanonicalEncode for Chronicle {
         if !self.venues.is_empty() {
             out.extend_from_slice(b"VENUES");
             self.venues.encode_canonical(out);
+        }
+        if !self.searches.is_empty() {
+            out.extend_from_slice(b"SEARCHES");
+            self.searches.encode_canonical(out);
         }
     }
 }

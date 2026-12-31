@@ -154,7 +154,10 @@ fn c3_objects_choice_replays_identically_req_dsl_011_req_core_006() {
     let mut h = SHost::new();
     let xx = h.creature(P1);
     let y = h.creature(P1);
-    let i = Instruction::Blight { n: lit(2) };
+    let i = Instruction::Blight {
+        n: lit(2),
+        player: None,
+    };
     let r = sreplay_check(h, &ctx(P1), &i, &[pick(&[y])]);
     assert_eq!(r.requests[0].chooser, P1);
     assert_eq!(candidates(&r.requests[0]), vec![xx, y]);

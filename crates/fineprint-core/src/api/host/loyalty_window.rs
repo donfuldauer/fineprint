@@ -32,6 +32,30 @@ pub(super) fn loyalty_timing_fault(rule: &RuleModification) -> Option<String> {
         return (!sound)
             .then(|| "TIMING_PERMISSION LOYALTY_TWICE: it needs objects, and nothing else".into());
     }
+    if rule.kind == RuleKind::TimingPermission
+        && rule.params.get("action").is_some_and(|v| v == "FORETELL")
+    {
+        let sound = rule.cost.is_none()
+            && rule
+                .params
+                .keys()
+                .all(|k| matches!(k.as_str(), "action" | "players"));
+        return (!sound)
+            .then(|| "TIMING_PERMISSION FORETELL: it has players, and nothing else".into());
+    }
+    if let Some(most) = rule.params.get("xMax")
+        && rule.kind == RuleKind::TimingPermission
+    {
+        let sound = rule.params.get("action").is_some_and(|v| v == "CAST")
+            && rule.params.get("timing").is_some_and(|v| v == "INSTANT")
+            && rule.params.get("objects") == Some(&serde_json::json!({"ref":"SELF"}))
+            && serde_json::from_value::<fineprint_dsl::expr::ValueExpressionAST>(most.clone())
+                .is_ok();
+        return (!sound).then(|| {
+            "TIMING_PERMISSION xMax: a value, with the action CAST and timing INSTANT for SELF"
+                .into()
+        });
+    }
     let ours = rule.kind == RuleKind::TimingPermission
         && rule.params.get("action").is_some_and(|v| v == LOYALTY);
     let sound = || {

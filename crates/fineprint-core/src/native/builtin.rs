@@ -63,6 +63,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.digital",
             "native.game.result",
             "native.mana.add",
+            "native.mana.lose",
             "native.outside.cast",
             "native.outside.permit",
             "native.outside.take",

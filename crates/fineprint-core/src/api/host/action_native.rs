@@ -637,6 +637,30 @@ impl World {
                 }
             }
             "native.mana.add" => self.add_native_mana(call, &ctx)?,
+            // CR 106.4. The player loses all unspent mana.
+            "native.mana.lose" if call.params.len() == 1 => {
+                let raw = call.params.get("player").ok_or_else(invalid)?;
+                let sel: PlayerSelectorAST =
+                    serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+                let players = interp::resolve_players(self, &ctx, &sel)
+                    .map_err(|_| invalid())?
+                    .items;
+                let rules = self.live_rules()?;
+                for p in players {
+                    let becomes = super::cost_laws::lost_becomes(&rules, p);
+                    let Some(pool) = self.play.pools.get_mut(&p) else {
+                        continue;
+                    };
+                    let lost = pool.empty();
+                    if let Some(mana) = becomes {
+                        for mut unit in lost {
+                            unit.mana_type = mana;
+                            pool.add(unit);
+                        }
+                    }
+                }
+                self.refresh_unspent()?;
+            }
             _ => return Err(invalid()),
         }
         if !batch.is_empty() {

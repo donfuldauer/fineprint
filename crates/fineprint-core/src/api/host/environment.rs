@@ -550,6 +550,10 @@ impl InterpEnv for World {
                     .is_some_and(|d| super::two_sided(d.layout))
             })
     }
+    fn could_produce(&self, land: ObjectId, symbol: &str) -> bool {
+        super::cost_laws::mana_type(&symbol.into())
+            .is_some_and(|mana| self.land_could_produce(land, mana))
+    }
     fn could_target(&self, spell: ObjectId, candidate: ObjectId) -> bool {
         let target = crate::choice::ChoiceTarget::Object(candidate);
         self.play.stack.iter().any(|entry| {

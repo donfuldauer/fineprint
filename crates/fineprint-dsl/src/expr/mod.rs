@@ -377,6 +377,8 @@ wire_enum! {
         NonmanaActivated => "NONMANA_ACTIVATED",
         /// An exhaust ability.
         Exhaust => "EXHAUST",
+        /// An activated ability with {T} in its cost, mana abilities included (CR 602.1).
+        TapCost => "TAP_COST",
     }
 }
 
@@ -546,6 +548,11 @@ pub enum PredicateAST {
     HasAbility {
         /// The kind.
         kind: AbilityKindWanted,
+    },
+    /// `COULD_PRODUCE` with `mana`: the land could produce mana of that type (CR 106.7).
+    CouldProduce {
+        /// One of {W}, {U}, {B}, {R}, {G} and {C}.
+        mana: crate::mana::ManaSymbol,
     },
     /// `COULD_BE_TARGET_OF` with a reference written flat: the spell or ability that the reference
     /// names could have this object as the target of each of its slots, and doesn't target it.
@@ -961,6 +968,13 @@ pub enum HistoryQuery {
         player: PlayerSelectorAST,
         /// Only one of the two.
         action: Option<LibraryLook>,
+    },
+    /// `SEARCHED_LIBRARY_THIS_TURN` with required `player` and optional `ownLibrary`: how often.
+    SearchedLibraryThisTurn {
+        /// Who searched.
+        player: PlayerSelectorAST,
+        /// Only searches of the player's own library (`true`) or of another one (`false`).
+        own_library: Option<bool>,
     },
     /// `CREATURES_DIED_THIS_TURN` with optional `where`.
     CreaturesDiedThisTurn {
@@ -1448,6 +1462,7 @@ impl PredicateAST {
             PredicateAST::IsColorless => "IS_COLORLESS",
             PredicateAST::HasAdventure => "HAS_ADVENTURE",
             PredicateAST::IsDoubleFaced => "IS_DOUBLE_FACED",
+            PredicateAST::CouldProduce { .. } => "COULD_PRODUCE",
             PredicateAST::HasAbility { .. } => "HAS_ABILITY",
             PredicateAST::CouldBeTargetOf { .. } => "COULD_BE_TARGET_OF",
             PredicateAST::IsMulticolored => "IS_MULTICOLORED",
@@ -1536,6 +1551,15 @@ impl PredicateAST {
             "HAS_ABILITY" => PredicateAST::HasAbility {
                 kind: AbilityKindWanted::from_json(o.req("kind")?)?,
             },
+            "COULD_PRODUCE" => {
+                let mana = str_of(o.req("mana")?, "mana")?;
+                let mana = crate::mana::ManaCostDSL::parse(mana).map_err(|e| e.to_string())?;
+                let [mana] = mana.symbols() else {
+                    return Err("COULD_PRODUCE needs exactly one mana symbol".into());
+                };
+                check_mana_type(*mana)?;
+                PredicateAST::CouldProduce { mana: *mana }
+            }
             "COULD_BE_TARGET_OF" => {
                 let reference = ReferenceAST::take_from(o)?;
                 ReferenceAST::object_name(reference.name())?;
@@ -1779,6 +1803,10 @@ impl Members for PredicateAST {
         }
         m.serialize_entry("pred", self.name())?;
         match self {
+            PredicateAST::CouldProduce { mana } => {
+                ser_check(check_mana_type(*mana))?;
+                m.serialize_entry("mana", &mana.to_string())
+            }
             PredicateAST::HasManaSymbol { symbol } => {
                 if !symbol.is_valid() {
                     return Err(ser::Error::custom("invalid mana symbol"));
@@ -2048,11 +2076,22 @@ impl HistoryQuery {
             HistoryQuery::PermanentsEnteredThisTurn { .. } => "PERMANENTS_ENTERED_THIS_TURN",
             HistoryQuery::CountersPutThisTurn { .. } => "COUNTERS_PUT_THIS_TURN",
             HistoryQuery::ScriedOrSurveilledThisTurn { .. } => "SCRIED_OR_SURVEILLED_THIS_TURN",
+            HistoryQuery::SearchedLibraryThisTurn { .. } => "SEARCHED_LIBRARY_THIS_TURN",
             HistoryQuery::CreaturesDiedThisTurn { .. } => "CREATURES_DIED_THIS_TURN",
             HistoryQuery::ZoneChangesThisTurn { .. } => "ZONE_CHANGES_THIS_TURN",
             HistoryQuery::DamageThisTurn(_) => "DAMAGE_THIS_TURN",
             HistoryQuery::ManaSpentToCast { .. } => "MANA_SPENT_TO_CAST",
         }
+    }
+}
+
+/// `COULD_PRODUCE` asks for a type of mana, not for a symbol that can be paid in several ways.
+fn check_mana_type(symbol: crate::mana::ManaSymbol) -> JResult<()> {
+    use crate::mana::ManaSymbol;
+    if matches!(symbol, ManaSymbol::Colored(_) | ManaSymbol::Colorless) {
+        Ok(())
+    } else {
+        Err("COULD_PRODUCE needs one of {W}, {U}, {B}, {R}, {G} and {C}".into())
     }
 }
 
@@ -2103,6 +2142,13 @@ impl FromJson for HistoryQuery {
             "SCRIED_OR_SURVEILLED_THIS_TURN" => HistoryQuery::ScriedOrSurveilledThisTurn {
                 player: player(&mut o)?,
                 action: o.opt("action")?.map(LibraryLook::from_json).transpose()?,
+            },
+            "SEARCHED_LIBRARY_THIS_TURN" => HistoryQuery::SearchedLibraryThisTurn {
+                player: player(&mut o)?,
+                own_library: match o.opt("ownLibrary")? {
+                    None => None,
+                    Some(v) => Some(v.as_bool().ok_or("ownLibrary is true or false")?),
+                },
             },
             "CREATURES_DIED_THIS_TURN" => HistoryQuery::CreaturesDiedThisTurn {
                 condition: condition(&mut o)?,
@@ -2230,6 +2276,16 @@ impl Members for HistoryBody<'_> {
                 m.serialize_entry("player", player)?;
                 if let Some(action) = action {
                     m.serialize_entry("action", action)?;
+                }
+                Ok(())
+            }
+            HistoryQuery::SearchedLibraryThisTurn {
+                player,
+                own_library,
+            } => {
+                m.serialize_entry("player", player)?;
+                if let Some(own) = own_library {
+                    m.serialize_entry("ownLibrary", own)?;
                 }
                 Ok(())
             }

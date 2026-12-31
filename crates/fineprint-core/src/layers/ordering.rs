@@ -289,6 +289,7 @@ fn save<'a>(s: &mut Scratch, step: Step<'a>) -> Saved<'a> {
             LayerModification::RemoveAllAbilities => {
                 Saved::Cleared(std::mem::take(&mut c.abilities))
             }
+            LayerModification::RemoveNonmanaAbilities => Saved::Cleared(c.abilities.clone()),
             LayerModification::AddAbility(_) | LayerModification::GrantScavengeAtManaCost => {
                 Saved::Abilities(c.abilities.len())
             }

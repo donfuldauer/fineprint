@@ -343,7 +343,25 @@ impl ManaUnit {
     /// Whether the unit may be spent for `purpose`: every restriction allows it (CR 106.6).
     #[must_use]
     pub fn allowed_for(&self, purpose: &SpendPurpose) -> bool {
+        let named = |prefix: &'static str| {
+            purpose
+                .tags
+                .range(prefix.to_owned()..)
+                .map_while(move |tag| tag.strip_prefix(prefix))
+        };
         self.restrictions.iter().all(|r| r.allows(purpose))
+            && named(ONLY_FROM).all(|quality| match quality {
+                "snow" => self.source_is_snow,
+                _ => self
+                    .riders
+                    .iter()
+                    .any(|r| r.id.strip_prefix("manaFrom.") == Some(quality)),
+            })
+            && named(ONLY_COLOR).all(|color| {
+                self.mana_type
+                    .color()
+                    .is_some_and(|c| color.chars().eq([c.letter()]))
+            })
     }
 
     /// The spell-history source-type key of the unit: `"snow"` or `"nonsnow"`.
@@ -364,6 +382,11 @@ fineprint_base::impl_canonical_struct!(ManaUnit {
     restrictions,
     riders,
 });
+
+/// The tag of a cost that only mana from sources of the quality that follows can pay (CR 106.6).
+pub(crate) const ONLY_FROM: &str = "only-from:";
+/// The tag of a cost that only mana of the color that follows can pay (CR 106.6).
+pub(crate) const ONLY_COLOR: &str = "only-color:";
 
 /// The riders that note a quality of the source of a unit of mana (CR 106.3).
 pub(crate) const MANA_FROM: [&str; 5] = [

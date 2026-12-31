@@ -537,6 +537,7 @@ impl Reads<'_> {
             | LayerModification::SetColors(_)
             | LayerModification::AddColors(_)
             | LayerModification::RemoveAllAbilities
+            | LayerModification::RemoveNonmanaAbilities
             | LayerModification::RemoveKeyword(_)
             | LayerModification::ForbidKeyword(_)
             | LayerModification::RemoveAbility { .. }
@@ -658,6 +659,7 @@ impl Reads<'_> {
             | PredicateAST::Unblocked
             | PredicateAST::EnteredThisTurn
             | PredicateAST::HasManaSymbol { .. }
+            | PredicateAST::CouldProduce { .. }
             | PredicateAST::HasName { value: _ }
             | PredicateAST::HasCardType { value: _ }
             | PredicateAST::HasSubtype { value: _ }

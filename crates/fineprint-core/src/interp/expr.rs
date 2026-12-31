@@ -600,6 +600,7 @@ pub(crate) fn ability_mark(kind: AbilityKindWanted) -> &'static str {
         AbilityKindWanted::Mana => "HAS_MANA_ABILITY",
         AbilityKindWanted::NonmanaActivated => "HAS_NONMANA_ACTIVATED_ABILITY",
         AbilityKindWanted::Exhaust => "HAS_EXHAUST_ABILITY",
+        AbilityKindWanted::TapCost => "HAS_TAP_COST_ABILITY",
     }
 }
 
@@ -620,6 +621,17 @@ pub(crate) fn is_of_kind(a: &AbilityAST, kind: AbilityKindWanted) -> bool {
                 AbilityKindWanted::NonmanaActivated => activated && !mana,
                 AbilityKindWanted::Exhaust => {
                     activated && a.base().ability_word.as_deref() == Some("Exhaust")
+                }
+                AbilityKindWanted::TapCost => {
+                    use fineprint_dsl::ability::CostAST;
+                    fn taps(cost: &[CostAST]) -> bool {
+                        cost.iter().any(|c| match c {
+                            CostAST::TapSource => true,
+                            CostAST::Composite { costs } => taps(costs),
+                            _ => false,
+                        })
+                    }
+                    matches!(a, AbilityAST::Activated(a) if taps(&a.cost))
                 }
             }
         }
@@ -712,6 +724,10 @@ fn eval_pred(
                     .iter()
                     .any(|a| is_of_kind(a, *kind))
         }),
+        // CR 106.7.
+        PredicateAST::CouldProduce { mana } => {
+            obj(&|s| s.zone == Zone::Battlefield && env.could_produce(s.id, &mana.to_string()))
+        }
         // CR 115.10. The spell or ability is one of the stack, so nothing else names a target.
         PredicateAST::CouldBeTargetOf { reference } => {
             let Subject::Object(candidate) = subject else {
@@ -1202,7 +1218,11 @@ pub fn eval_value(
                         v.characteristics.mana_cost.as_ref().map_or(0, |cost| {
                             cost.symbols()
                                 .iter()
-                                .filter(|symbol| symbol_has_color(&symbol.to_string(), color))
+                                .filter(|symbol| {
+                                    let symbol = symbol.to_string();
+                                    // A color written as a symbol counts that very symbol.
+                                    symbol == *color || symbol_has_color(&symbol, color)
+                                })
                                 .fold(0_i64, |n, _| n.saturating_add(1))
                         })
                     }),
@@ -2392,6 +2412,23 @@ fn eval_history(
                     count.saturating_add(record.counters_on(id, kind.as_deref(), by.as_deref()));
             }
             Ok(count)
+        }
+        HistoryAST::SearchedLibraryThisTurn {
+            player,
+            own_library,
+        } => {
+            let who = players_of(env, ctx, player)?;
+            Ok(env.chronicle().map_or(0, |record| {
+                sat_sum(
+                    record
+                        .searches
+                        .iter()
+                        .filter(|((p, own), _)| {
+                            who.contains(p) && own_library.is_none_or(|wanted| wanted == *own)
+                        })
+                        .map(|(_, n)| *n),
+                )
+            }))
         }
         HistoryAST::ScriedOrSurveilledThisTurn { player, action } => {
             use fineprint_dsl::expr::LibraryLook;

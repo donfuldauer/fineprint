@@ -429,7 +429,13 @@ fn dispatch<H: StateHost>(
             keyword_actors(host, choices, ctx, objects, Some(n))
         }
         Instruction::Discover { n } => discover(host, choices, ctx, n),
-        Instruction::Blight { n } => blight(host, choices, ctx, n),
+        Instruction::Blight { n, player: None } => blight(host, choices, ctx, ctx.controller, n),
+        Instruction::Blight {
+            n,
+            player: Some(who),
+        } => super::players_of(host, ctx, who)?
+            .into_iter()
+            .try_for_each(|p| blight(host, choices, ctx, p, n)),
         Instruction::Waterbend { cost } => waterbend(host, choices, ctx, cost),
         other => Err(wrong_family("state", other.name())),
     }
@@ -1459,9 +1465,9 @@ fn blight<H: StateHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
+    player: PlayerId,
     n: &ValueExpressionAST,
 ) -> Result<(), Interrupt> {
-    let player = ctx.controller;
     let n = value_of(host, ctx, n)?;
     let candidates = controlled_by(host, player, |v| has_type(v, "Creature"));
     // CR 701.68b: unable to put N -1/-1 counters on a creature they control: can't blight.

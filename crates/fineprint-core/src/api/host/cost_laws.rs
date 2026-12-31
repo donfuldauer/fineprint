@@ -21,6 +21,20 @@ use serde_json::Value;
 const COSTS: &str = "COSTS";
 /// The parameter of a CAST_PERMISSION with the counters that a permanent enters with.
 const ENTRY_COUNTERS: &str = "entryCounters";
+/// What a CAST_PERMISSION adds to the costs of the spells that it allows.
+const ADDITIONAL_PRICE: &str = "additionalCost";
+
+/// The payments of an `additionalCost` value.
+fn additional_price(value: &Value) -> Option<Vec<CostAST>> {
+    let cost: Vec<CostAST> = serde_json::from_value(value.clone()).ok()?;
+    let plain = |c: &CostAST| {
+        !matches!(
+            c,
+            CostAST::PayOneOf { .. } | CostAST::Loyalty { .. } | CostAST::TapSource
+        )
+    };
+    (!cost.is_empty() && cost.iter().all(plain) && !super::symbols::has_x(&cost)).then_some(cost)
+}
 
 fn spend_as(value: &Value) -> Option<SpendAs> {
     match value.as_str()? {
@@ -31,7 +45,7 @@ fn spend_as(value: &Value) -> Option<SpendAs> {
 }
 
 /// The mana type that a symbol like `{C}` names.
-fn mana_type(value: &Value) -> Option<ManaType> {
+pub(super) fn mana_type(value: &Value) -> Option<ManaType> {
     Some(match value.as_str()? {
         "{W}" => ManaType::White,
         "{U}" => ManaType::Blue,
@@ -111,12 +125,17 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
         && price
     {
         let named = origins(from);
-        let known = named
-            .iter()
-            .all(|o| matches!(*o, "YOUR_GRAVEYARD" | "EXILE" | "OUTSIDE_YOUR_HAND"));
+        let known = named.iter().all(|o| {
+            matches!(
+                *o,
+                "YOUR_GRAVEYARD" | "ANY_GRAVEYARD" | "EXILE" | "OUTSIDE_YOUR_HAND"
+            )
+        });
         let whole = from.as_array().is_none_or(|l| l.len() == named.len());
         if named.is_empty() || !known || !whole {
-            return why("castFrom names YOUR_GRAVEYARD, EXILE or OUTSIDE_YOUR_HAND, or a list");
+            return why(
+                "castFrom names YOUR_GRAVEYARD, ANY_GRAVEYARD, EXILE or OUTSIDE_YOUR_HAND, or a list",
+            );
         }
     }
     if rule.kind == RuleKind::ManaRule {
@@ -134,6 +153,19 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
         && (spend_as(value).is_none() || param("onlyMode").is_some())
     {
         return why("CAST_PERMISSION: spendAs is ANY_COLOR or ANY_TYPE, without onlyMode");
+    }
+    if let Some(value) = param(ADDITIONAL_PRICE) {
+        let clash = ["onlyMode", "spells", "limit"];
+        if !permission
+            || additional_price(value).is_none()
+            || rule.cost.is_some()
+            || clash.iter().any(|k| param(k).is_some())
+        {
+            return why(
+                "additionalCost: a list of payments that name no X, in a CAST_PERMISSION without \
+                 a cost, onlyMode or limit",
+            );
+        }
     }
     if let Some(value) = param(ENTRY_COUNTERS)
         && (!permission || entry_counters(value).is_none())
@@ -188,6 +220,7 @@ pub(super) fn cast_from(raw: &Value, from: Option<ZoneId>, caster: PlayerId) -> 
     from.is_some_and(|zone| {
         origins(raw).into_iter().any(|origin| match origin {
             "YOUR_GRAVEYARD" => zone == ZoneId::Graveyard(caster),
+            "ANY_GRAVEYARD" => matches!(zone, ZoneId::Graveyard(_)),
             "EXILE" => zone == ZoneId::Exile,
             "OUTSIDE_YOUR_HAND" => zone != ZoneId::Hand(caster),
             _ => false,
@@ -329,6 +362,24 @@ impl World {
         let any = kinds.contains(&SpendAs::AnyType);
         any.then_some(SpendAs::AnyType)
             .or_else(|| kinds.first().copied())
+    }
+
+    /// CR 601.2f, 118.8. What the permission that `req` is cast with adds to its cost: nothing, if
+    /// it could be cast without a permission that adds something.
+    pub(super) fn permission_price(&self, req: &CastRequest) -> Vec<CostAST> {
+        let read = |e: &RuleEntry| additional_price(e.modification.params.get(ADDITIONAL_PRICE)?);
+        let found = self.permissions_with(req, ADDITIONAL_PRICE).find_map(read);
+        let Some(found) = found else {
+            return vec![];
+        };
+        let mut other = self.clone();
+        other.play.rules.retain(RuleKind::CastPermission, |e| {
+            !e.modification.params.contains_key(ADDITIONAL_PRICE)
+        });
+        if other.play_allowed(req.caster, req.object, Some(req)) {
+            return vec![];
+        }
+        found
     }
 
     /// CR 614.1c, 601.3. The counters that the permanent of `req` enters with, by the permission it

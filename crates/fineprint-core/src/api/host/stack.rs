@@ -343,6 +343,9 @@ fn changed_face(
                 }
             }
             M::RemoveAllAbilities => face.abilities.clear(),
+            M::RemoveNonmanaAbilities => face.abilities.retain(|a| {
+                crate::interp::is_of_kind(a, fineprint_dsl::expr::AbilityKindWanted::Mana)
+            }),
             M::AddAbility(a) => face.abilities.push(a.clone()),
             _ => {}
         }

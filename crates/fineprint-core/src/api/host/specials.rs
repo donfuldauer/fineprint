@@ -246,7 +246,7 @@ impl World {
                 if fault_in(&costs, false).is_none()
                     && let Ok(m) = ManaCostDSL::parse("{2}")
                 {
-                    routes.push(Route::mana(kind, m));
+                    routes.push(Route::mana(kind, self.reduced_special(p, "FORETELL", m)));
                 }
                 continue;
             }

@@ -834,6 +834,10 @@ impl World {
                     selector,
                 } => ("tapped", ZoneKind::Battlefield, selector),
                 CostAST::Reveal { selector } => ("revealed", ZoneKind::Hand, selector),
+                CostAST::Behold {
+                    selector,
+                    exile: false,
+                } => ("beheld", ZoneKind::Battlefield, selector),
                 CostAST::ExileFromZone {
                     zone,
                     count: Some(Literal(1)),
@@ -896,6 +900,7 @@ impl World {
             for (paid, key) in [
                 ("sacrificed", super::payments::SACRIFICED_CARD),
                 ("exiled", super::payments::EXILED_CARD),
+                ("tapped", super::payments::TAPPED_PERMANENT),
             ] {
                 if verb == paid {
                     record.set_choice(key, crate::memory::ChoiceValue::Number(0));

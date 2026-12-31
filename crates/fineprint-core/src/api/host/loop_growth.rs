@@ -362,6 +362,7 @@ impl World {
             nested_cost,
             nested_x_limit,
             spending,
+            permission_price,
             proposals,
             slots,
             target_controllers,
@@ -470,7 +471,14 @@ impl World {
         put(
             "costs",
             &(
-                (own_symbols, cost_actions, activating, nested_cost, spending),
+                (
+                    own_symbols,
+                    cost_actions,
+                    activating,
+                    nested_cost,
+                    spending,
+                    permission_price,
+                ),
                 (items_ahead, previewed),
                 (
                     paying_on_resolution,

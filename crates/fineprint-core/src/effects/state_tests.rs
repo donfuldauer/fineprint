@@ -1869,7 +1869,10 @@ fn blight_cannot() {
     let out = run(
         &h,
         &cx(1, &[], &[]),
-        &Instruction::Blight { n: lit(2) },
+        &Instruction::Blight {
+            n: lit(2),
+            player: None,
+        },
         &[],
     )
     .done();
@@ -1880,7 +1883,10 @@ fn blight_cannot() {
         let out = run(
             &h,
             &cx(1, &[], &[]),
-            &Instruction::Blight { n: lit(n) },
+            &Instruction::Blight {
+                n: lit(n),
+                player: None,
+            },
             &[],
         )
         .done();
@@ -1899,7 +1905,10 @@ fn blight_chosen() {
     let c2 = h.creature(1);
     let _ = h.creature(2);
     let _ = h.perm(1, &["Artifact"]);
-    let ins = Instruction::Blight { n: lit(2) };
+    let ins = Instruction::Blight {
+        n: lit(2),
+        player: None,
+    };
     let req = run(&h, &cx(1, &[], &[]), &ins, &[]).pending();
     assert_eq!(req.choice_type, ChoiceType::SelectObjectsFromZone);
     assert_eq!((req.min, req.max), (1, 1));

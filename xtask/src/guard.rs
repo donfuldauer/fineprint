@@ -741,10 +741,12 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("actions/generate.rs", "check_cast") => {
             matches!(kind, "CastPermission" | "TimingPermission")
         }
-        (
-            "actions/generate.rs",
-            "cast_prohibition" | "activation_prohibition" | "check_special_kind",
-        ) => kind == "Prohibition",
+        ("actions/generate.rs", "cast_prohibition" | "activation_prohibition") => {
+            kind == "Prohibition"
+        }
+        ("actions/generate.rs", "check_special_kind") => {
+            matches!(kind, "Prohibition" | "TimingPermission")
+        }
         ("layers/post/rules.rs", "cost_stages") => matches!(
             kind,
             "AltCostGrant"
@@ -1001,9 +1003,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             kind == "Prohibition"
         }
         ("api/host/cost_laws.rs", "lost_becomes") => kind == "ManaRule",
-        ("api/host/cost_laws.rs", "permissions_with" | "permission_counters") => {
-            kind == "CastPermission"
-        }
+        (
+            "api/host/cost_laws.rs",
+            "permissions_with" | "permission_counters" | "permission_price",
+        ) => kind == "CastPermission",
         ("api/inspect.rs", "rules") => kind == "ALL",
         _ => false,
     }

@@ -2331,6 +2331,12 @@ impl EffectHost for World {
     fn searched_library(&mut self, searcher: PlayerId, owner: PlayerId) -> Result<(), Interrupt> {
         use crate::triggers::{EventField, TriggerEvent};
         use fineprint_dsl::ability::{EventKind, FilterValue};
+        if self.uses_turn_fact("SEARCHED_LIBRARY_THIS_TURN") {
+            let key = (searcher, searcher == owner);
+            let n = self.play.chronicle.searches.entry(key).or_default();
+            *n = n.saturating_add(1);
+            self.refresh_counts()?;
+        }
         self.detect_events(&[TriggerEvent::new(vec![EventKind::SearchedLibrary])
             .with_player(searcher)
             .with_field("owner", EventField::Player(owner))

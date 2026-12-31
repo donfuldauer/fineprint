@@ -1046,8 +1046,10 @@ pub enum Instruction {
         /// The amount.
         n: ValueExpressionAST,
     },
-    /// `BLIGHT{n}`.
+    /// `BLIGHT{n,player?}`.
     Blight {
+        /// Who blights; the controller if absent.
+        player: Option<PlayerSelectorAST>,
         /// The amount.
         n: ValueExpressionAST,
     },

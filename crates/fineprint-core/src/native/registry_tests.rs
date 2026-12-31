@@ -110,6 +110,7 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
             NativeKey::new("native.digital", 1),
             NativeKey::new("native.game.result", 1),
             NativeKey::new("native.mana.add", 1),
+            NativeKey::new("native.mana.lose", 1),
             NativeKey::new("native.outside.cast", 1),
             NativeKey::new("native.outside.permit", 1),
             NativeKey::new("native.outside.take", 1),

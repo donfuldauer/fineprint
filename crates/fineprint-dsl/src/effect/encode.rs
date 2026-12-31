@@ -1619,7 +1619,11 @@ impl Instruction {
                 put_opt(m, "subtype", subtype.as_ref())?;
                 put_opt(m, "rememberAs", remember_as.as_ref())
             }
-            I::Incubate { n } | I::EmpowerAlly { n } | I::Discover { n } | I::Blight { n } => {
+            I::Blight { n, player } => {
+                m.serialize_entry("n", n)?;
+                put_opt(m, "player", player.as_ref())
+            }
+            I::Incubate { n } | I::EmpowerAlly { n } | I::Discover { n } => {
                 m.serialize_entry("n", n)
             }
             I::CopySpellOrAbility {

@@ -1190,6 +1190,9 @@ pub(super) fn apply_effect(
         }
         // CR 613.1f
         LayerModification::RemoveAllAbilities => c.abilities.clear(),
+        LayerModification::RemoveNonmanaAbilities => c
+            .abilities
+            .retain(|a| crate::interp::is_of_kind(a, fineprint_dsl::expr::AbilityKindWanted::Mana)),
         // CR 613.1f, 702.11e
         LayerModification::RemoveAbility { ability_id, .. } => {
             c.abilities.retain(|a| &a.base().ability_id != ability_id);

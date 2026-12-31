@@ -338,6 +338,10 @@ pub trait InterpEnv {
     fn is_double_faced(&self, _object: ObjectId) -> bool {
         false
     }
+    /// Whether the land could produce mana of the type with this symbol (CR 106.7).
+    fn could_produce(&self, _land: ObjectId, _symbol: &str) -> bool {
+        false
+    }
     /// Whether the spell or ability `spell` on the stack doesn't target `candidate` and could have
     /// it as the target of each of its slots (CR 707.10e).
     fn could_target(&self, _spell: ObjectId, _candidate: ObjectId) -> bool {

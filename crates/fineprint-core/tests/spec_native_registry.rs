@@ -311,6 +311,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.digital", 1),
             key("native.game.result", 1),
             key("native.mana.add", 1),
+            key("native.mana.lose", 1),
             key("native.outside.cast", 1),
             key("native.outside.permit", 1),
             key("native.outside.take", 1),

@@ -464,12 +464,24 @@ pub(super) struct XLaw {
     only: Option<fineprint_dsl::mana::Color>,
 }
 
+/// What a rule can say about the payment of the spell or ability that states it.
+const X_LAWS: [&str; 5] = ["xMin", "xMax", "xOnly", "manaOnlyFrom", "manaOnlyColor"];
+
+/// The qualities of a source of mana that `manaOnlyFrom` can name.
+const ONLY_FROM: [&str; 7] = [
+    "snow",
+    "treasure",
+    "creature",
+    "artifact",
+    "desert",
+    "cave",
+    "basicLand",
+];
+
 /// Whether `rule` is about the X of the spell or ability that states it, and prohibits nothing.
 pub(super) fn states_x(rule: &RuleModification) -> bool {
     rule.kind == fineprint_dsl::ability::RuleKind::Prohibition
-        && ["xMin", "xMax", "xOnly"]
-            .iter()
-            .any(|key| rule.params.contains_key(*key))
+        && X_LAWS.iter().any(|key| rule.params.contains_key(*key))
 }
 
 fn only_color(letter: &str) -> Option<fineprint_dsl::mana::Color> {
@@ -486,10 +498,7 @@ fn only_color(letter: &str) -> Option<fineprint_dsl::mana::Color> {
 
 /// REQ-ING-008. Why play would never read the rule about X that `rule` is.
 pub(super) fn x_law_fault(rule: &RuleModification) -> Option<String> {
-    if !["xMin", "xMax", "xOnly"]
-        .iter()
-        .any(|key| rule.params.contains_key(*key))
-    {
+    if !X_LAWS.iter().any(|key| rule.params.contains_key(*key)) {
         return None;
     }
     let text = |key: &str| rule.params.get(key).and_then(serde_json::Value::as_str);
@@ -515,15 +524,21 @@ pub(super) fn x_law_fault(rule: &RuleModification) -> Option<String> {
             .get("xOnly")
             .is_none_or(|v| v.as_str().is_some_and(|c| only_color(c).is_some()))
         && rule.params.get("castMode").is_none_or(|v| v.is_string())
+        && rule.params.get("manaOnlyFrom").is_none_or(|v| {
+            v.as_str().is_some_and(|q| ONLY_FROM.contains(&q))
+                && !rule.params.contains_key("castMode")
+        })
+        && rule
+            .params
+            .get("manaOnlyColor")
+            .is_none_or(|v| v == "CHOSEN" && !rule.params.contains_key("castMode"))
         && rule.params.keys().all(|key| {
-            matches!(
-                key.as_str(),
-                "action" | "objects" | "ability" | "castMode" | "xMin" | "xMax" | "xOnly"
-            )
+            matches!(key.as_str(), "action" | "objects" | "ability" | "castMode")
+                || X_LAWS.contains(&key.as_str())
         });
     (!sound).then(|| {
-        "PROHIBITION xMin, xMax, xOnly: they need the action CAST, or ACTIVATE with `ability`, \
-         and the objects SELF"
+        "PROHIBITION xMin, xMax, xOnly, manaOnlyFrom, manaOnlyColor: they need the action CAST, \
+         or ACTIVATE with `ability`, and the objects SELF"
             .into()
     })
 }
@@ -858,6 +873,42 @@ impl World {
             }
         }
         law
+    }
+
+    /// CR 106.6, 601.2h. The tags for a payment that takes only certain mana, by the rules among
+    /// `abilities` about the spell, or about its activated ability `ability`.
+    pub(super) fn source_laws(
+        &self,
+        abilities: &[fineprint_dsl::ability::AbilityAST],
+        ability: Option<&str>,
+        id: ObjectId,
+    ) -> Vec<String> {
+        use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+        let rules = abilities.iter().flat_map(|a| match a {
+            AbilityAST::Static(a) => a.effects.as_slice(),
+            _ => &[],
+        });
+        let mut tags = vec![];
+        for effect in rules {
+            let StaticEffect::Rule(rule) = effect else {
+                continue;
+            };
+            let text = |key: &str| rule.params.get(key).and_then(serde_json::Value::as_str);
+            if !states_x(rule) || text("ability") != ability {
+                continue;
+            }
+            tags.extend(text("manaOnlyFrom").map(|q| format!("{}{q}", crate::mana::ONLY_FROM)));
+            if text("manaOnlyColor").is_some() {
+                // CR 607.2d. Without a chosen color no mana fits.
+                let chosen = self.memories.get(id).and_then(|m| m.choice("chosenColor"));
+                let color = match chosen {
+                    Some(crate::memory::ChoiceValue::Color(c)) => c.as_str(),
+                    _ => "NONE",
+                };
+                tags.push(format!("{}{color}", crate::mana::ONLY_COLOR));
+            }
+        }
+        tags
     }
 
     fn payment_values(&self, player: PlayerId, zone: Zone) -> impl Iterator<Item = u64> + '_ {

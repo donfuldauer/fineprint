@@ -61,12 +61,18 @@ const COST_EXILED: &str = "$costExiled";
 /// Where the payment stores the id of that card.
 pub(super) const EXILED_CARD: &str = "cost.object.exiled.card";
 
-/// Binds [`COST_SACRIFICED`] and [`COST_EXILED`] if the payment behind `ctx` recorded one such
+/// The variable for the one permanent that was tapped by a TAP_OBJECTS cost.
+const COST_TAPPED: &str = "$costTapped";
+/// Where the payment stores the id of that permanent.
+pub(super) const TAPPED_PERMANENT: &str = "cost.object.tapped.card";
+
+/// Binds [`COST_SACRIFICED`], [`COST_EXILED`] and [`COST_TAPPED`] if the payment behind `ctx` recorded one such
 /// object.
 pub(super) fn bind_sacrificed(ctx: &mut EvalContext) {
     for (var, key) in [
         (COST_SACRIFICED, SACRIFICED_CARD),
         (COST_EXILED, EXILED_CARD),
+        (COST_TAPPED, TAPPED_PERMANENT),
     ] {
         let Some(crate::interp::ChosenValue::Number(n)) = ctx.chosen.get(key) else {
             continue;
@@ -166,6 +172,24 @@ fn price_targets(stages: &mut CostStages, count: usize, distinct: usize) {
     };
     stages.increases.retain_mut(priced);
     stages.reductions.retain_mut(priced);
+}
+
+/// Whether the selector of an EXILE_FROM_ZONE cost says that the cards can be any player's: it has
+/// OWNED_BY with ALL_PLAYERS as one of its conditions.
+fn of_every_graveyard(selector: &ObjectSelectorAST) -> bool {
+    fn states(p: &PredicateAST) -> bool {
+        match p {
+            PredicateAST::And(all) => all.iter().any(states),
+            PredicateAST::OwnedBy {
+                player:
+                    fineprint_dsl::expr::PlayerSelectorAST::Players(
+                        fineprint_dsl::expr::PlayerGroup::AllPlayers,
+                    ),
+            } => true,
+            _ => false,
+        }
+    }
+    matches!(selector, ObjectSelectorAST::Filter(f) if f.predicate.as_deref().is_some_and(states))
 }
 
 fn payment_dependent(entry: &RuleEntry) -> bool {
@@ -584,7 +608,10 @@ pub(super) fn keyword_price_fault(rule: &RuleModification) -> Option<String> {
         name.as_str(),
         Some("BLITZ" | "FLASHBACK" | "ESCAPE" | "WARP")
     );
-    let reduced = matches!(name.as_str(), Some("DASH" | "BUYBACK" | "UNLOCK" | "PLOT"));
+    let reduced = matches!(
+        name.as_str(),
+        Some("DASH" | "BUYBACK" | "UNLOCK" | "PLOT" | "FORETELL")
+    );
     let read = (whole && rule.kind == RuleKind::CostIncrease
         || rule.kind == RuleKind::CostReduction && (whole || reduced))
         && rule.params.contains_key("genericAmount")
@@ -595,7 +622,7 @@ pub(super) fn keyword_price_fault(rule: &RuleModification) -> Option<String> {
             .all(|k| matches!(k.as_str(), "costKeyword" | "genericAmount" | "players"));
     (!read).then(|| {
         "costKeyword: a change with genericAmount for BLITZ, FLASHBACK, ESCAPE or WARP, or a \
-         COST_REDUCTION for DASH, BUYBACK, UNLOCK or PLOT"
+         COST_REDUCTION for DASH, BUYBACK, UNLOCK, PLOT or FORETELL"
             .into()
     })
 }
@@ -2254,13 +2281,29 @@ impl World {
     }
 
     fn target_matches_price(&self, entry: &RuleEntry, target: ChoiceTarget) -> bool {
-        let ChoiceTarget::Object(id) = target else {
+        let Some(raw) = entry.modification.params.get("ifTargetMatches") else {
             return false;
+        };
+        let id = match target {
+            ChoiceTarget::Object(id) => id,
+            // CR 115.1. A predicate that asks for players describes those who are targets.
+            ChoiceTarget::Player(p) => {
+                let Ok(ObjectSelectorAST::Filter(f)) = serde_json::from_value(raw.clone()) else {
+                    return false;
+                };
+                return raw.to_string().contains("\"IS_PLAYER\"")
+                    && f.predicate.is_some_and(|test| {
+                        crate::interp::eval_predicate_player(
+                            self,
+                            &Self::rule_context(entry),
+                            &test,
+                            p,
+                        )
+                        .unwrap_or(false)
+                    });
+            }
         };
         let Some(view) = self.object(id) else {
-            return false;
-        };
-        let Some(raw) = entry.modification.params.get("ifTargetMatches") else {
             return false;
         };
         self.view_matches(&Self::rule_context(entry), raw, &view)
@@ -2761,7 +2804,7 @@ impl World {
                 }
                 // CR 709.5f. The cost of a special action is no cost of a spell or an ability.
                 if let Some(name) = entry.modification.params.get("costKeyword") {
-                    let special = name == "UNLOCK" || name == "PLOT"; // guard-allow: card-branch (a keyword)
+                    let special = name == "UNLOCK" || name == "PLOT" || name == "FORETELL"; // guard-allow: card-branch (a keyword)
                     if special || !matches!(req.kind, CastKind::Spell { .. }) {
                         return false;
                     }
@@ -2879,7 +2922,21 @@ impl World {
                         .cast
                         .iter()
                         .filter(|(caster, spell)| {
-                            *caster == req.caster && self.covers(entry, spell)
+                            // CR 702.33d. A price for kicked spells counts only those.
+                            let paid = entry.modification.params.get("ifAdditional");
+                            *caster == req.caster
+                                && self.covers(entry, spell)
+                                && paid.and_then(|k| k.as_str()).is_none_or(|k| {
+                                    self.memories
+                                        .get(spell.id)
+                                        .and_then(|m| m.spell_history())
+                                        .is_some_and(|h| {
+                                            crate::keywords::was_cast_with(
+                                                h,
+                                                &k.to_ascii_lowercase(),
+                                            )
+                                        })
+                                })
                         })
                         .take(ordinal as usize)
                         .count();
@@ -2988,6 +3045,9 @@ impl World {
             return as_it_is();
         }
         let mut board = self.clone();
+        if board.play.permission_price.is_none() {
+            board.play.permission_price = Some(self.permission_price(req));
+        }
         let mut source = req.object;
         if board
             .zones
@@ -3060,6 +3120,17 @@ impl World {
     pub(super) fn spell_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
         use fineprint_base::ids::{EffectId, Timestamp};
         let mut stages = self.applicable_stages(req, source);
+        // CR 601.2f. Before the announcement the permission is looked up, then it is known.
+        let price = match &self.play.permission_price {
+            Some(price) => price.clone(),
+            None if matches!(req.kind, CastKind::Spell { .. }) => self.permission_price(req),
+            None => vec![],
+        };
+        if !price.is_empty() && matches!(req.kind, CastKind::Spell { .. }) {
+            let mut added = RuleModification::new(RuleKind::CostIncrease);
+            added.cost = Some(price);
+            Self::add_intrinsic_price(req, source, &mut stages, added);
+        }
         if super::resolve::face_down_cast(req).is_some() {
             return stages;
         }
@@ -4065,6 +4136,10 @@ impl World {
             ("artifact", face.card_types.contains("Artifact")),
             ("desert", face.subtypes.contains("Desert")),
             ("cave", face.subtypes.contains("Cave")),
+            (
+                "basicLand",
+                face.card_types.contains("Land") && face.supertypes.contains("Basic"),
+            ),
         ] {
             if !present {
                 continue;
@@ -4076,6 +4151,7 @@ impl World {
                 &format!("\"activation.{rider}\""),
                 &format!("\"source\":\"{quality}\""),
                 &format!("\"{source}\":\"{quality}\""),
+                &format!("\"manaOnlyFrom\":\"{quality}\""),
             ]) {
                 tags.push(crate::mana::ManaRider::new(&rider));
             }
@@ -5361,7 +5437,10 @@ impl CostHost for World {
                             && if obj.zone == Zone::Battlefield {
                                 self.live_controller(*id) == Some(p)
                             } else {
+                                // CR 118.3. A cost can name cards in the graveyards of all players.
                                 obj.owner == p
+                                    || obj.zone == Zone::Graveyard
+                                        && selector.is_some_and(of_every_graveyard)
                             }
                     }
                     CostAction::PutCounters { kind, amount } => {
@@ -6373,6 +6452,11 @@ impl World {
                 {
                     Some(("tapped", *obj))
                 }
+                (CostAction::Behold { exile: false }, [obj])
+                    if self.uses_fact_prefix("cost.object.beheld.") =>
+                {
+                    Some(("beheld", *obj))
+                }
                 (CostAction::Exile { .. } | CostAction::Behold { exile: true }, [obj]) => {
                     Some(("exiled", *obj))
                 }
@@ -6430,7 +6514,7 @@ impl World {
                 // The type of a discarded card is known only where every player can see the card.
                 let seen = match verb {
                     "sacrificed" => actually_sacrificed,
-                    "tapped" => true,
+                    "tapped" | "beheld" => true,
                     "discarded" => self
                         .zones
                         .object_of_card(card)
@@ -6510,16 +6594,23 @@ impl World {
                     (CostAction::Exile { .. }, CostAST::ExileFromZone { .. }) => {
                         Some((COST_EXILED, EXILED_CARD))
                     }
+                    (CostAction::Tap, CostAST::TapObjects { .. }) => {
+                        Some((COST_TAPPED, TAPPED_PERMANENT))
+                    }
                     _ => None,
                 }
                 && let [object] = objects.as_slice()
                 && self.uses_text(&[&format!("\"{var}\"")])
             {
-                let n = self.card_after_payment(
-                    *object,
-                    before_payment as u64,
-                    (card_key == SACRIFICED_CARD).then_some(ZoneChangeCause::Sacrifice),
-                );
+                let n = if card_key == TAPPED_PERMANENT {
+                    i64::try_from(object.get()).unwrap_or_default()
+                } else {
+                    self.card_after_payment(
+                        *object,
+                        before_payment as u64,
+                        (card_key == SACRIFICED_CARD).then_some(ZoneChangeCause::Sacrifice),
+                    )
+                };
                 if local_payment {
                     if let Some((_, attrs)) = &mut self.play.hooks.paid_attributes {
                         attrs.insert(card_key.into(), n);
@@ -6649,6 +6740,12 @@ impl World {
             purpose.tags.insert("cost:has-c".into());
         }
         self.spending_permissions(player, &mut purpose, Some(source));
+        if let Some(view) = self.object(source).or_else(|| self.lki(source)) {
+            let abilities = &view.characteristics.abilities;
+            purpose
+                .tags
+                .extend(self.source_laws(abilities, Some(name), source));
+        }
         purpose
     }
 
@@ -6774,6 +6871,9 @@ impl World {
             purpose.tags.insert("spell:permanent".into());
             purpose.tags.insert("spell:creature".into());
         } else if let Some(face) = face {
+            purpose
+                .tags
+                .extend(self.source_laws(&face.abilities, None, id));
             if !has_type(face, "Creature") {
                 purpose.tags.insert("spell:noncreature".into());
             }

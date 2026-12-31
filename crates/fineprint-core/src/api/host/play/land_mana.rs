@@ -124,6 +124,12 @@ impl World {
         i64::try_from(n).unwrap_or(i64::MAX)
     }
 
+    /// CR 106.7. Whether the land `id` could produce mana of that type.
+    pub(in crate::api::host) fn land_could_produce(&self, id: ObjectId, mana: ManaType) -> bool {
+        self.live_controller(id)
+            .is_some_and(|p| self.land_types(p, Lands::Only(id), false).contains(&mana))
+    }
+
     // Costs, timing restrictions and existing tap status are deliberately
     // ignored. The live layer result accounts for gains, losses, type and
     // control changes. Every player/scope/color-mask tuple is visited once.
