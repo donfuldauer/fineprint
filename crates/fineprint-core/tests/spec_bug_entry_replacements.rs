@@ -6,6 +6,9 @@
 //! (REQ-EVENT-001; CR 122.6a, 614.12, 616.1, 702.136b, 708.2a, 708.3), driven through the public
 //! API.
 
+// Both support files include the shared helpers.
+#![allow(clippy::duplicate_mod)]
+
 #[path = "spec_api_support.rs"]
 mod base;
 #[path = "spec_api_siege_defeat_support.rs"]

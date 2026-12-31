@@ -139,6 +139,8 @@ impl<'de> Visitor<'de> for UniqueVisitor {
     fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
         Ok(v.into())
     }
+    // Passed on as it is. The typed decoder refuses it where the rules allow no fraction.
+    #[allow(clippy::disallowed_types)]
     fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
         Ok(v.into())
     }

@@ -5,6 +5,9 @@
 //! REQ-EVENT-002: a state trigger triggers as soon as its state is there, also in the middle of a
 //! resolution (CR 603.8), and a spell that ward counters is a countered spell (CR 702.21a, 701.6a).
 
+// Both support files include the shared helpers.
+#![allow(clippy::duplicate_mod)]
+
 #[path = "spec_api_384_support.rs"]
 mod board;
 #[path = "spec_api_casting_leads_support.rs"]

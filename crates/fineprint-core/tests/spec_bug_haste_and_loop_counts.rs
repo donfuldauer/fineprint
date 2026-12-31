@@ -41,12 +41,8 @@ fn abilities(t: &Table, o: ObjectId) -> String {
         .to_string()
 }
 
-fn quick(name: &str) -> (Table, ObjectId) {
-    let k = if name == "HASTE" {
-        keyword("k", name, Value::Null)
-    } else {
-        keyword("k", name, json!({"cost":[mana("{1}")]}))
-    };
+fn quick(name: &str, params: Value, mode: &str) -> (Table, ObjectId) {
+    let k = keyword("k", name, params);
     let mut t = game(vec![card(
         C,
         "Creature",
@@ -56,19 +52,19 @@ fn quick(name: &str) -> (Table, ObjectId) {
     )]);
     let c = in_hand(&mut t, C);
     pool(&mut t, units(1, &[]));
-    cast(&mut t, c, if name == "HASTE" { "NORMAL" } else { name });
+    cast(&mut t, c, mode);
     complete(&mut t);
     let c = found(&t, "battlefield", C);
     (t, c)
 }
 #[test]
 fn req_dsl_014_haste_lets_a_new_creature_use_a_tap_ability() {
-    let (t, c) = quick("HASTE");
+    let (t, c) = quick("HASTE", Value::Null, "NORMAL");
     assert!(ability_offered(&t, c, "tapgain"));
     assert!(abilities(&t, c).contains("HASTE\""));
 }
 fn check_haste(name: &str) {
-    let (mut t, c) = quick(name);
+    let (mut t, c) = quick(name, json!({"cost":[mana("{1}")]}), name);
     let offered = ability_offered(&t, c, "tapgain");
     let haste = abilities(&t, c).contains("HASTE\"");
     let attacks = to_attack(&mut t).contains(&c);

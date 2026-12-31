@@ -145,8 +145,7 @@ fn dead_creature(which: &str, pred: Value) -> i64 {
         use_(&mut t, c, "scrap");
     }
     assert!(find(&t, "graveyards", "test.body").is_some());
-    let n = use_(&mut t, c, "ask");
-    n
+    use_(&mut t, c, "ask")
 }
 fn is(kind: &str) -> Value {
     json!({"pred":"HAS_DESIGNATION","kind":kind})

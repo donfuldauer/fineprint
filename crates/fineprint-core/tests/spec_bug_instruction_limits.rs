@@ -37,13 +37,8 @@ fn run(
     let mut seen = vec![];
     for _ in 0..100 {
         let req = pending(&g.e, g.s).unwrap();
-        if matches!(
-            req.payload,
-            ChoicePayload::PriorityAction {
-                can_propose_shortcut: _,
-                ..
-            }
-        ) && !format!("{:?}", req.reason).contains("701.57a")
+        if matches!(req.payload, ChoicePayload::PriorityAction { .. })
+            && !format!("{:?}", req.reason).contains("701.57a")
         {
             let empty = g.view()["zones"]["stack"].as_array().unwrap().is_empty();
             if empty && req.chooser == P1 {

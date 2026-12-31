@@ -749,6 +749,7 @@ impl StateHost for World {
     ) -> Result<(), ChoiceError> {
         use crate::triggers::EventField;
         use fineprint_dsl::ability::FilterValue;
+        self.play.hooks.flow.noted = true;
         let mut event = TriggerEvent::new(vec![EventKind::Explore])
             .with_player(controller)
             .with_object(Some(object), Some(object));

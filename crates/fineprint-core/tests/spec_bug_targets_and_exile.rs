@@ -5,11 +5,11 @@
 //! A target selector that names a target is refused at registration, and a card face down in exile
 //! can be turned face up (REQ-ING-008, REQ-ZONE-001; CR 601.2c, 406.3).
 #[path = "spec_api_board_support.rs"]
-mod support;
+mod board;
+use board::*;
 use fineprint_core::api::{IRulesEngine, RulesEngine};
 use fineprint_dsl::card::SupportStatus;
 use serde_json::{Value, json};
-use support::*;
 
 fn status(d: fineprint_dsl::card::CardDefinitionDSL) -> SupportStatus {
     let mut e = RulesEngine::new();
