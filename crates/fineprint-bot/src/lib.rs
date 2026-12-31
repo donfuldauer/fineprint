@@ -377,6 +377,21 @@ impl RandomLegal {
         Some(answer)
     }
 
+    /// As [`RandomLegal::answer`], for a request of which the engine has refused `refusals`
+    /// answers. Few answers of a domain can be legal: an X that a target has to match, or a
+    /// declaration of many creatures that all have to attack or block. The request's own default
+    /// is then given from time to time, so that the refusals come to an end.
+    pub fn retry(&mut self, q: &PendingChoiceRequest, refusals: usize) -> Option<R> {
+        let period = match q.payload {
+            P::ChooseOptionOrValue { .. } => 2,
+            _ => 16,
+        };
+        if refusals % period == period - 1 {
+            return Some(q.default_on_timeout.clone());
+        }
+        self.answer(q)
+    }
+
     /// Play all seats in a live session through the public API until game over.
     /// Retry proposals rejected by procedure-level validators, counting each against
     /// the submission budget. Unsupported host actions and engine faults surface directly.
@@ -389,18 +404,12 @@ impl RandomLegal {
         let mut pending = engine
             .get_pending_choice(session)
             .map_err(PlayError::Engine)?;
-        let mut refused = None;
+        let mut refusals = 0;
         for _ in 0..budget {
             let q = pending.as_ref().ok_or(PlayError::NoDecision)?;
-            // Few numbers of a range can be legal, for example an X that a target has to match.
-            let response = if refused == Some(q.request_id)
-                && matches!(q.payload, P::ChooseOptionOrValue { .. })
-            {
-                q.default_on_timeout.clone()
-            } else {
-                self.answer(q)
-                    .ok_or(PlayError::Unanswerable(q.request_id.get()))?
-            };
+            let response = self
+                .retry(q, refusals)
+                .ok_or(PlayError::Unanswerable(q.request_id.get()))?;
             let action = PlayerAction::Respond {
                 request_id: q.request_id,
                 response,
@@ -411,11 +420,12 @@ impl RandomLegal {
                         return Ok(over);
                     }
                     pending = step.pending;
+                    refusals = 0;
                 }
                 Err(ApiError::IllegalResponse(reason))
                     if !reason.starts_with(fineprint_core::api::UNSUPPORTED) =>
                 {
-                    refused = Some(q.request_id);
+                    refusals += 1;
                 }
                 Err(e) => return Err(PlayError::Engine(e)),
             }
