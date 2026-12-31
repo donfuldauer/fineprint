@@ -20702,3 +20702,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** REQ-ING-008. Only those two are carried out. Any other step registered without a fault and did nothing.
 
 **Alternatives:** carrying out every step (new behaviour that no parsed text asks for); leaving the definition silent (the bug).
+
+## Bug hunt D039/D040 — both cards of a melded permanent that left
+
+**Decision:** `objectAfter` of a leaves-the-battlefield event names every card of a melded or merged permanent that went to the same zone. A history query counts one permanent when it asks what moved from the battlefield, and every card when it asks what was put into a zone (`from` missing or `as: "ARRIVED"`).
+
+**Rationale:** CR 731.3a. One permanent leaves, but an effect that follows it finds each of its cards, as FOLLOW_MOVE already does.
+
+**Alternatives:** a second trigger for the other card (the permanent died only once).

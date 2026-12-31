@@ -317,6 +317,11 @@ pub trait InterpEnv {
     fn event_log(&self) -> Option<&crate::events::EventLog> {
         None
     }
+    /// The new objects of the other cards of the melded or merged permanent that became `id`
+    /// (CR 731.3a).
+    fn cards_moved_with(&self, _id: ObjectId) -> &[ObjectId] {
+        &[]
+    }
     /// The object or player `object` is attached to, if any (an Aura or similar can be
     /// attached to a player). `ENCHANTED`, `EQUIPPED` and `ATTACHED_TO` all read this.
     fn attached_to(&self, object: ObjectId) -> Option<Referent>;

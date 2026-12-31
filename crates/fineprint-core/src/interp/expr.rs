@@ -315,7 +315,8 @@ fn turn_records<'a>(
         .flat_map(|batch| batch.events.iter().rev()))
 }
 
-// CR 400.7. The object is new in its zone, so exactly one move names it.
+// CR 400.7. The object is new in its zone, so exactly one move names it, or names the first card
+// of the permanent that it was a part of.
 fn put_this_turn(
     env: &dyn InterpEnv,
     id: ObjectId,
@@ -329,7 +330,7 @@ fn put_this_turn(
         let Outcome::ZoneChange(m) = record.outcome else {
             continue;
         };
-        if m.new != id || m.old == m.new {
+        if m.old == m.new || m.new != id && !env.cards_moved_with(m.new).contains(&id) {
             continue;
         }
         let origin = crate::triggers::dsl_zone(m.from.kind());
@@ -362,23 +363,39 @@ fn zone_changes_this_turn(
     use crate::zones::ZoneKind;
     let mut count = 0_i64;
     let mut players = BTreeMap::new();
-    for record in turn_records(env, "turn.moves")? {
-        let crate::events::Outcome::ZoneChange(m) = record.outcome else {
-            continue;
+    // CR 731.3a. One permanent leaves the battlefield, but each of its cards is put somewhere.
+    let cards = arrived || from != Some(Zone::Battlefield);
+    let moves = turn_records(env, "turn.moves")?.filter_map(|record| match record.outcome {
+        crate::events::Outcome::ZoneChange(m) => Some(m),
+        _ => None,
+    });
+    let moves = moves.flat_map(|m| {
+        let others = if cards {
+            env.cards_moved_with(m.new)
+        } else {
+            &[]
         };
+        let to = crate::triggers::dsl_zone(m.to.kind());
+        std::iter::once((m, to)).chain(others.iter().map(move |&new| {
+            // A commander among the cards can have gone to another zone than the others.
+            let to = known_view(env, new).map_or(to, |v| v.zone);
+            (crate::zones::Moved { new, ..m }, to)
+        }))
+    });
+    for (m, there) in moves {
         if m.old == m.new
             || from.is_some_and(|z| z != crate::triggers::dsl_zone(m.from.kind()))
-            || to.is_some_and(|z| z != crate::triggers::dsl_zone(m.to.kind()))
+            || to.is_some_and(|z| z != there)
         {
             continue;
         }
         if let Some(pred) = condition {
-            let hidden = |kind| matches!(kind, ZoneKind::Library | ZoneKind::Hand);
+            let hidden = |zone| matches!(zone, Zone::Library | Zone::Hand);
             let view = if m.from.kind() == ZoneKind::Battlefield && !arrived {
                 env.departed(m.old)
-            } else if !hidden(m.to.kind()) {
+            } else if !hidden(there) {
                 known_view(env, m.new)
-            } else if !hidden(m.from.kind()) && !arrived {
+            } else if !hidden(crate::triggers::dsl_zone(m.from.kind())) && !arrived {
                 env.departed(m.old)
             } else {
                 None

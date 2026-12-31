@@ -213,9 +213,10 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
         // CR 111.6. Token marks are per card and outlive the object. A spell copy only
         // became a token after it left the stack.
         v.is_token = r.zone().kind() != ZoneKind::Stack && self.events.markers().is_token(r.card());
-        v.mana_value = r
-            .characteristics()
-            .mana_value(mana_context(r.zone().kind(), Some(r.memory())));
+        v.mana_value = r.fixed_mana_value().unwrap_or_else(|| {
+            r.characteristics()
+                .mana_value(mana_context(r.zone().kind(), Some(r.memory())))
+        });
         if let Some(p) = r.permanent() {
             v.tapped = p.status().tapped;
             v.attacking = matches!(p.combat().attack, AttackState::Attacking(_));
@@ -277,6 +278,9 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
     }
     fn history(&self) -> &History {
         self.events.history()
+    }
+    fn cards_moved_with(&self, id: ObjectId) -> &[ObjectId] {
+        self.events.other_cards(id)
     }
     fn attached_to(&self, id: ObjectId) -> Option<Referent> {
         Some(referent(self.permanents.get(id)?.attached_to()?))

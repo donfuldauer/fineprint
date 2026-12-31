@@ -251,6 +251,9 @@ impl crate::layers::statics::StaticFacts for World {
     fn departed(&self, id: ObjectId) -> Option<crate::interp::ObjectView> {
         crate::interp::InterpEnv::lki(self, id)
     }
+    fn cards_moved_with(&self, id: ObjectId) -> &[ObjectId] {
+        self.events.other_cards(id)
+    }
     fn revealed_top(&self, player: PlayerId) -> Option<ObjectId> {
         self.revealed_library_top(player)
     }

@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use super::error::MemoryError;
 use super::record::{Memory, MemoryTable};
-use crate::objects::Characteristics;
+use crate::objects::{Characteristics, ManaValueContext};
 use crate::permanent::{Permanent, Permanents};
 use crate::zones::{MoveRequest, ObjectRecord, ZoneId, ZoneKind, Zones};
 
@@ -46,6 +46,13 @@ pub trait CharacteristicsProvider {
     /// The base power and toughness of `id`, if they can differ from its power and toughness
     /// (CR 613.4b, 608.2h). Default: none.
     fn base_size(&self, id: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
+        let _ = id;
+        None
+    }
+
+    /// The mana value of `id` if it does not come from its own mana cost: a back face or a melded
+    /// permanent (CR 202.3b, 202.3c). Default: none.
+    fn fixed_mana_value(&self, id: ObjectId) -> Option<i64> {
         let _ = id;
         None
     }
@@ -97,9 +104,10 @@ pub struct LkiRecord {
     permanent: Option<Permanent>,
     memory: Memory,
     base_size: Option<(Option<i64>, Option<i64>)>,
+    fixed_mana_value: Option<i64>,
 }
 
-crate::rename::rename_ids!(LkiRecord { object, card, attached_here, permanent, memory } keep { attached_as, base_size, owner, controller, zone, face_down, characteristics, counters });
+crate::rename::rename_ids!(LkiRecord { object, card, attached_here, permanent, memory } keep { attached_as, base_size, fixed_mana_value, owner, controller, zone, face_down, characteristics, counters });
 
 impl LkiRecord {
     /// Each object that was attached to it, with what that object was then (CR 608.2h).
@@ -111,6 +119,11 @@ impl LkiRecord {
     /// The base power and toughness it had, if they were not its power and toughness.
     pub(crate) fn base_size(&self) -> Option<(Option<i64>, Option<i64>)> {
         self.base_size
+    }
+
+    /// The mana value it had, if that was not the one of its mana cost (CR 202.3b, 202.3c).
+    pub(crate) fn fixed_mana_value(&self) -> Option<i64> {
+        self.fixed_mana_value
     }
 
     /// The id the object had in the zone it left (CR 400.7).
@@ -257,6 +270,10 @@ impl CanonicalEncode for LkiRecord {
         if self.attached_as.iter().any(|a| a.0 || a.1) {
             out.extend_from_slice(b"attached-as");
             self.attached_as.encode_canonical(out);
+        }
+        if let Some(n) = self.fixed_mana_value {
+            out.extend_from_slice(b"mana-value");
+            n.encode_canonical(out);
         }
     }
 }
@@ -419,6 +436,9 @@ pub fn capture_lki_on_move(
                         _ => None,
                     })
         });
+    let fixed_mana_value = provider
+        .fixed_mana_value(id)
+        .filter(|n| *n != characteristics.mana_value(ManaValueContext::OffStack));
     let counters = provider
         .counters(id)
         .into_iter()
@@ -467,6 +487,7 @@ pub fn capture_lki_on_move(
         permanent,
         memory: memories.get(id).cloned().unwrap_or_default(),
         base_size,
+        fixed_mana_value,
     };
     Arc::make_mut(&mut lki.records).insert(id, Arc::new(lki_record));
     Ok(true)

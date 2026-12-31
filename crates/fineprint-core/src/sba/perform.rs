@@ -1572,6 +1572,11 @@ impl CharacteristicsProvider for EvaluatedSnapshot {
             .map(|o| o.evaluated.characteristics.clone())
     }
 
+    fn fixed_mana_value(&self, id: ObjectId) -> Option<i64> {
+        let object = self.objects.get(&id)?;
+        object.evaluated.mana_value_provenance.fixed_mana_value()
+    }
+
     fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
         self.objects
             .get(&id)
@@ -1616,6 +1621,10 @@ impl CharacteristicsProvider for CeasingLki<'_> {
     // CR 613.4b, 608.2h: and its base power and toughness.
     fn base_size(&self, id: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
         self.inner.base_size(id)
+    }
+
+    fn fixed_mana_value(&self, id: ObjectId) -> Option<i64> {
+        self.inner.fixed_mana_value(id)
     }
 
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {

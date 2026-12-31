@@ -683,16 +683,16 @@ impl StateHost for World {
         limit: i64,
     ) -> Result<bool, Interrupt> {
         use crate::choice::*;
-        if !self.object(card).is_some_and(|o| o.mana_value <= limit)
-            || !self.face(card).is_some_and(|f| {
-                !play::has_type(f, "Land") && self.free_spell_supported(p, card, f)
-            })
-        {
+        let options = self.free_options(p, card, limit)?;
+        let Some((_, first)) = options.first() else {
             return Ok(false);
-        }
+        };
+        let crate::casting::CastKind::Spell { face_index, .. } = first.kind else {
+            return Ok(false);
+        };
         let action = ChoiceResponse::InitiateCast {
             object: card,
-            face_index: 0,
+            face_index,
             cast_mode: "DISCOVER".into(),
         };
         let request = PendingChoiceRequest {
@@ -724,7 +724,7 @@ impl StateHost for World {
         if response != action {
             return Ok(false);
         }
-        self.cast_nested(c, p, card, Some(vec![]))?;
+        self.cast_free_option(c, p, card, &options)?;
         Ok(!self.play.reversed && self.zones.object(card).is_none())
     }
 }
