@@ -2142,6 +2142,12 @@ fn players_of(
         PlayerSelectorAST::Ref(ReferenceAST::EachOpponent) => env.opponents(p, ctx.controller),
         PlayerSelectorAST::Players(PlayerGroup::AllPlayers) => true,
         PlayerSelectorAST::Players(PlayerGroup::OtherPlayers) => p != ctx.controller,
+        PlayerSelectorAST::Players(PlayerGroup::YourTeam) => {
+            p == ctx.controller || !env.opponents(p, ctx.controller)
+        }
+        PlayerSelectorAST::Players(PlayerGroup::Teammates) => {
+            p != ctx.controller && !env.opponents(p, ctx.controller)
+        }
         _ => ignored.contains(&Ignored::Gone(Referent::Player(p))),
     });
     let mut seen = BTreeSet::new();
