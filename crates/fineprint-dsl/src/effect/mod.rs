@@ -431,6 +431,9 @@ pub struct DelayedTerms {
     pub not_this_turn: Option<bool>,
     /// If true, it is a boon of its controller (docs/EXT-DIGITAL.md).
     pub boon: Option<bool>,
+    /// Other events that trigger it as well (JSON `orTriggers`): "when A or B happens". One with
+    /// `oneShot` triggers for the first of all of them only (CR 603.7b).
+    pub or_triggers: Option<Vec<crate::ability::Trigger>>,
 }
 
 /// One effect instruction (REQ-DSL-010, SRS §14.4.5): a closed set of 87 operations, one

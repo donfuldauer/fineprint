@@ -260,12 +260,10 @@ fn permutations<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
 #[test]
 fn req_dsl_015_registry_keys_ascending_for_every_order() {
     let items = [
-        key("native.ability.gain", 1),
         key("native.b", 1),
         key("native.a", 10),
         key("native.a", 2),
         key("native.c.d", 1),
-        key("native.choice.numbers", 1),
     ];
     let mut want = items.to_vec();
     want.sort();
@@ -288,6 +286,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
     assert_eq!(
         r.keys().cloned().collect::<Vec<_>>(),
         vec![
+            key("native.ability.gain", 1),
             key("native.action.abandon", 1),
             key("native.action.assemble", 1),
             key("native.action.assemble_a_device", 1),
@@ -310,11 +309,14 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.action.travel", 1),
             key("native.choice.bid", 1),
             key("native.choice.each", 1),
+            key("native.choice.guess", 1),
+            key("native.choice.numbers", 1),
             key("native.choice.reveal", 1),
             key("native.choice.store", 1),
             key("native.combat.become_attacking", 1),
             key("native.combat.reselect_attack", 1),
             key("native.control.pass", 1),
+            key("native.copy.abilities", 1),
             key("native.copy.cast_copy_of_card", 1),
             key("native.counters.each_kind", 1),
             key("native.counters.move", 1),
@@ -336,6 +338,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.player.keep", 1),
             key("native.spell.double_x", 1),
             key("native.spell.set_x", 1),
+            key("native.stack.choose_new_targets", 1),
             key("native.subgame.start", 1),
             key("native.text.change", 1),
             key("native.turn.control_player", 1),
@@ -348,6 +351,8 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.turn.skip", 1),
             key("native.zone.random_pile", 1),
             key("native.zone.reorder_graveyard", 1),
+            key("native.zone.return_in_untap_step", 1),
+            key("native.zone.sacrifice_and_return", 1),
         ]
     );
     for id in [RESTART_GAME_ID, CONTROL_PLAYER_ID] {

@@ -105,6 +105,14 @@ impl World {
             "native.player.keep" => self.keep_player(ctx, params),
             "native.ability.gain" => self.gain_activations(ctx, params),
             "native.action.discard_or_sacrifice" => self.discard_or_sacrifice(choices, ctx, params),
+            "native.copy.abilities" => self.copy_abilities(choices, ctx, params),
+            "native.stack.choose_new_targets" => self.retarget_stack(choices, ctx, params),
+            "native.zone.sacrifice_and_return" => self.sacrifice_and_return(choices, ctx, params),
+            "native.zone.return_in_untap_step" => self.return_in_untap_step(ctx, params),
+            "native.choice.guess" if params.is_empty() => {
+                self.note_division();
+                Ok(())
+            }
             _ => Err(invalid()),
         }
     }
@@ -285,6 +293,7 @@ impl World {
         params: &Params,
     ) -> Result<(), Interrupt> {
         only(params, &["players", "objects", "piles"])?;
+        self.note_division();
         let number: u8 = read(params, "piles")?;
         if !(2..=10).contains(&number) {
             return Err(invalid());
@@ -619,4 +628,150 @@ impl World {
         }
         Ok(())
     }
+
+    /// The other objects on the stack that `wanted` accepts, the oldest first.
+    fn others_on_stack(
+        &self,
+        wanted: impl Fn(&crate::resolve::StackEntry) -> bool,
+    ) -> Vec<Referent> {
+        (self.play.stack.iter())
+            .filter(|e| Some(e.id) != self.play.hooks.resolving && wanted(e))
+            .map(|e| Referent::Object(e.id))
+            .collect()
+    }
+
+    /// Carries out the stack instruction `step`, which names `$stack`, for `objects`.
+    fn for_stack_objects(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        objects: Vec<Referent>,
+        step: serde_json::Value,
+    ) -> Result<(), Interrupt> {
+        let step = serde_json::from_value(step).map_err(|_| invalid())?;
+        for object in objects {
+            let mut inner = ctx.clone();
+            inner.bindings.insert("$stack".into(), vec![object]);
+            self.stack_instruction(choices, &inner, &step)?;
+        }
+        Ok(())
+    }
+
+    // CR 707.10. All other activated and triggered abilities on the stack that the players control.
+    // Mana abilities are never there.
+    fn copy_abilities(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        params: &Params,
+    ) -> Result<(), Interrupt> {
+        only(params, &["players", "newTargets"])?;
+        let new_targets: bool = read_opt(params, "newTargets")?.unwrap_or(false);
+        let players = self.native_players(ctx, params)?;
+        let abilities = self.others_on_stack(|e| {
+            !matches!(e.kind, crate::resolve::EntryKind::Spell(_))
+                && players.contains(&e.controller)
+        });
+        let mut step = serde_json::json!({"op":"COPY_SPELL_OR_ABILITY",
+            "objects":{"ref":"BOUND","var":"$stack"}});
+        if new_targets {
+            step["newTargets"] = true.into();
+        }
+        self.for_stack_objects(choices, ctx, abilities, step)
+    }
+
+    // CR 115.7d. The controller may choose new targets for any of the other spells and abilities
+    // on the stack, or leave them as they are.
+    fn retarget_stack(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        params: &Params,
+    ) -> Result<(), Interrupt> {
+        only(params, &[])?;
+        let objects = self.others_on_stack(|e| !e.targets.is_empty());
+        let step = serde_json::json!({"op":"CHANGE_TARGETS",
+            "objects":{"ref":"BOUND","var":"$stack"},
+            "choice":{"chooser":{"ref":"CONTROLLER"},"kind":"TARGET","upTo":true}});
+        self.for_stack_objects(choices, ctx, objects, step)
+    }
+
+    // CR 608.2c, 701.21a. The controller of the one permanent sacrifices it, and in the same event
+    // the one card comes back from their graveyard. Without both nothing happens.
+    fn sacrifice_and_return(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        params: &Params,
+    ) -> Result<(), Interrupt> {
+        only(params, &["sacrifice", "return"])?;
+        let given = self.native_objects(ctx, params, "sacrifice")?;
+        let back = self.native_objects(ctx, params, "return")?;
+        let (&[given], &[back]) = (given.as_slice(), back.as_slice()) else {
+            return Ok(());
+        };
+        let Some(player) = self.live_controller(given) else {
+            return Ok(());
+        };
+        if self.zones.object(back).map(|o| o.zone) != Some(ZoneId::Graveyard(player)) {
+            return Ok(());
+        }
+        let mut events = Vec::new();
+        if !self.prohibited(&Prohibited::Sacrifice(given)) {
+            events.push(GameEvent::ZoneChange {
+                object: given,
+                request: MoveRequest::new(ZoneKind::Graveyard),
+                cause: ZoneChangeCause::Sacrifice,
+            });
+        }
+        events.push(GameEvent::ZoneChange {
+            object: back,
+            request: MoveRequest::new(ZoneKind::Battlefield),
+            cause: ZoneChangeCause::Other,
+        });
+        self.emit_all(choices, events)
+    }
+
+    // CR 502.3. Marks the permanents: [`World::untap_returns`] finds them in that step.
+    fn return_in_untap_step(
+        &mut self,
+        ctx: &EvalContext,
+        params: &Params,
+    ) -> Result<(), Interrupt> {
+        only(params, &["objects"])?;
+        let label = untap_return(ctx.controller);
+        for id in self.native_objects(ctx, params, "objects")? {
+            if self.permanents.get(id).is_some() {
+                self.permanents
+                    .set_designation(id, &label, crate::state::DesignationValue::Flag)
+                    .map_err(|e| failure(format!("{e:?}")))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// CR 502.3. The permanents that go to their owners' hands as `player` untaps.
+    pub(super) fn untap_returns(&self, player: PlayerId) -> Vec<ObjectId> {
+        let label = untap_return(player);
+        let mut ids = self.permanents.ids();
+        ids.retain(|&id| {
+            (self.permanents.get(id))
+                .is_some_and(|p| p.designation(&label).is_some() && !p.status().phased_out)
+        });
+        ids
+    }
+
+    /// CR 608.2. The spell or ability that is resolving made a player guess or make piles.
+    pub(super) fn note_division(&mut self) {
+        if self.asks_for(&[crate::interp::PILES_AND_GUESSES])
+            && let Some(id) = self.play.hooks.resolving
+        {
+            self.play.chronicle.divisions.insert(id);
+        }
+    }
+}
+
+/// The mark on a permanent that is returned during the next untap step of `player`.
+fn untap_return(player: PlayerId) -> String {
+    format!("returnInUntap:{}", player.get())
 }

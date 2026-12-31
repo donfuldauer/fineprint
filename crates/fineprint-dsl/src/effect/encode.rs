@@ -481,6 +481,7 @@ impl Instruction {
                 super::check_lock_in(effects, *lock_affected_set)
             }
             I::CreateDelayedTrigger {
+                trigger,
                 effect,
                 captures,
                 this_turn,
@@ -499,6 +500,19 @@ impl Instruction {
                     }
                     if [terms.not_this_turn, terms.boon].contains(&Some(false)) {
                         return Err("`notThisTurn` and `boon` are true or absent".to_owned());
+                    }
+                    let of_event = |t: &crate::ability::Trigger| {
+                        matches!(t, crate::ability::Trigger::Event(_))
+                    };
+                    if terms.or_triggers.as_ref().is_some_and(|others| {
+                        others.is_empty()
+                            || terms.uses.is_some()
+                            || !of_event(trigger)
+                            || !others.iter().all(of_event)
+                    }) {
+                        return Err("`orTriggers` are EVENT triggers, as the first one is, \
+                                    without `uses`"
+                            .to_owned());
                     }
                     if terms.not_this_turn.is_some() && *this_turn == Some(true) {
                         return Err("`notThisTurn` contradicts `thisTurn`".to_owned());
@@ -1142,6 +1156,7 @@ impl Instruction {
                     put_opt(m, "interveningIf", terms.intervening_if.as_ref())?;
                     put_opt(m, "notThisTurn", terms.not_this_turn.as_ref())?;
                     put_opt(m, "boon", terms.boon.as_ref())?;
+                    put_opt(m, "orTriggers", terms.or_triggers.as_ref())?;
                 }
                 if terms.as_ref().is_some_and(|t| t.uses.is_some()) {
                     return Ok(());

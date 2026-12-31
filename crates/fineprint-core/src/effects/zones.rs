@@ -1088,12 +1088,17 @@ fn search_library<H: EffectHost>(
     let mut plans: Vec<(PlayerId, Vec<ObjectId>, Vec<ObjectId>)> = Vec::new();
     for p in players_of(host, ctx, s.player)? {
         // CR 101.2, 101.3. A player who can't search does only the rest of the effect.
-        if host.cant_search(super::chooser_of(host, ctx, s.choice, p)?) {
+        let searcher = super::chooser_of(host, ctx, s.choice, p)?;
+        if host.cant_search(searcher) {
             continue;
         }
         // CR 701.23a–b. Every card in each searched hidden zone
         // is seen, even when no matching card is found.
         let mut looked_at = host.zones().contents(ZoneId::Library(p));
+        if let Some(depth) = host.search_depth(searcher) {
+            looked_at.truncate(depth);
+        }
+        let searched: BTreeSet<_> = looked_at.iter().copied().collect();
         if s.include_hand {
             looked_at.extend(host.zones().contents(ZoneId::Hand(p)));
         }
@@ -1105,7 +1110,7 @@ fn search_library<H: EffectHost>(
             .copied()
             .filter(|id| host.may_be_found(*id))
             .filter(|id| match host.zones().object(*id).map(|card| card.zone) {
-                Some(ZoneId::Library(owner)) => owner == p,
+                Some(ZoneId::Library(owner)) => owner == p && searched.contains(id),
                 Some(ZoneId::Hand(owner)) if s.include_hand => owner == p,
                 Some(ZoneId::Graveyard(owner)) if s.include_graveyard && owner == p => {
                     public.insert(*id);
@@ -1124,7 +1129,6 @@ fn search_library<H: EffectHost>(
         };
         // CR 701.23. Somebody else may make the choices of the player who searches. Both see the
         // cards.
-        let searcher = super::chooser_of(host, ctx, s.choice, p)?;
         let master = host.search_master(searcher);
         if let Some(master) = master {
             let zones = host.zones().clone();

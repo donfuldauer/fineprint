@@ -462,8 +462,10 @@ fn req_dsl_006_event_kind_closed_set() {
         "EARTHBEND",
         "FIREBEND",
         "AIRBEND",
+        "ENTERED_ATTACKING",
+        "INVESTIGATED",
     ];
-    assert_eq!(EventKind::ALL.len(), 88);
+    assert_eq!(EventKind::ALL.len(), 90);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);
@@ -1926,6 +1928,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     s.modes = Some(ModeSetAST {
         max_value: None,
         different_targets: None,
+        or_none: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1939,6 +1942,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     s.modes = Some(ModeSetAST {
         max_value: None,
         different_targets: None,
+        or_none: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1952,6 +1956,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     s.modes = Some(ModeSetAST {
         max_value: None,
         different_targets: None,
+        or_none: None,
         once_per: None,
         conditional: None,
         x_bound: None,
@@ -1965,6 +1970,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     s.modes = Some(ModeSetAST {
         max_value: None,
         different_targets: None,
+        or_none: None,
         once_per: None,
         conditional: None,
         x_bound: None,

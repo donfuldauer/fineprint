@@ -2013,11 +2013,18 @@ impl TurnHost for World {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
         let permanents = self.limit_untaps(active, permanents, choices)?;
+        let back = self.untap_returns(active);
         self.return_exiled(choices)?;
         self.clear_untap_restrictions(active)?;
         let events = permanents
             .iter()
+            .filter(|id| !back.contains(id))
             .map(|&object| GameEvent::Untap { object })
+            .chain(back.iter().map(|&object| GameEvent::ZoneChange {
+                object,
+                request: MoveRequest::new(ZoneKind::Hand),
+                cause: ZoneChangeCause::Other,
+            }))
             .collect::<Vec<_>>();
         if events.is_empty() {
             return Ok(());
@@ -2515,6 +2522,8 @@ mod feat_57_tests;
 mod feat_58_tests;
 #[cfg(test)]
 mod feat_5_tests;
+#[cfg(test)]
+mod feat_64_tests;
 #[cfg(test)]
 mod feat_6_tests;
 #[cfg(test)]

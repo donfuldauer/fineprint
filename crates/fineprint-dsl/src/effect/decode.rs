@@ -15,7 +15,7 @@ use super::{Instruction, NativeEffectAST, RememberSource, TokenSource, instr_lis
 use crate::ability::CostAST;
 use crate::expr::ObjectSelectorAST;
 use crate::expr::json::{
-    FromJson, JResult, Obj, bool_of, check_bound_var, free_str, int_of, str_of, u32_of,
+    FromJson, JResult, Obj, array_of, bool_of, check_bound_var, free_str, int_of, str_of, u32_of,
 };
 
 /// Decodes the required non-empty instruction list `key` (rule A4).
@@ -127,6 +127,14 @@ fn take_delayed_trigger(o: &mut Obj<'_>) -> JResult<Instruction> {
                 intervening_if: opt(o, "interveningIf")?,
                 not_this_turn: opt_bool(o, "notThisTurn")?,
                 boon: opt_bool(o, "boon")?,
+                or_triggers: (o.opt("orTriggers")?)
+                    .map(|v| {
+                        array_of(v, "orTriggers")?
+                            .iter()
+                            .map(crate::ability::Trigger::from_json)
+                            .collect::<JResult<Vec<_>>>()
+                    })
+                    .transpose()?,
             };
             (terms != super::DelayedTerms::default()).then(|| Box::new(terms))
         },

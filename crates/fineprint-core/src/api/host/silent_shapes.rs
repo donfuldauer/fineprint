@@ -192,6 +192,16 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
                 .all(|k| matches!(k.as_str(), "action" | "players"));
         return (!sound).then(|| "CONTROL_SEARCHES: a ZONE_RULE with players only".into());
     }
+    if param("action").is_some_and(|a| a == super::rules::SEARCH_TOP) {
+        let sound = rule.kind == RuleKind::ZoneRule
+            && param("players").is_some()
+            && param("count")
+                .and_then(|n| n.as_u64())
+                .is_some_and(|n| n > 0)
+            && rule.cost.is_none()
+            && rule.params.len() == 3;
+        return (!sound).then(|| "SEARCH_TOP: a ZONE_RULE with players and a count only".into());
+    }
     if let Some(fault) = object_law_fault(rule).or_else(|| super::rules::action_only_fault(rule)) {
         return Some(fault);
     }

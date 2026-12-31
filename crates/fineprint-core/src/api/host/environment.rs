@@ -400,6 +400,10 @@ impl InterpEnv for World {
                     && self.play.combat.attacked_this_step.contains(&player),
             )),
             _ if key.starts_with("controller.attackedWith.") => self.attack_fact(player, key),
+            _ if key.starts_with(crate::interp::COUNTERS_REMOVED) => self.deed_count(player, key),
+            crate::interp::PILES_AND_GUESSES => {
+                i64::try_from(self.play.chronicle.divisions.len()).ok()
+            }
             _ if key.starts_with(crate::interp::ROLLED) => {
                 crate::layers::statics::StaticFacts::noted_fact(self, player, key)
             }

@@ -135,11 +135,12 @@ fn first_fault(root: Value) -> Option<String> {
         let keyword = is("kind", "KEYWORD");
         let fault = if is("op", "CREATE_DELAYED_TRIGGER") {
             let trigger = node.remove("trigger");
+            let others = node.remove("orTriggers");
             let captures = node.get("captures").and_then(Value::as_object);
-            trigger
-                .as_ref()
-                .and_then(Value::as_object)
-                .and_then(|t| check_trigger(t, captures.unwrap_or(&none)))
+            (trigger.iter())
+                .chain(others.iter().filter_map(Value::as_array).flatten())
+                .filter_map(Value::as_object)
+                .find_map(|t| check_trigger(t, captures.unwrap_or(&none)))
         } else {
             check_trigger(&node, &none)
         };

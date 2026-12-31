@@ -472,6 +472,8 @@ wire_enum! {
         Source => "SOURCE",
         /// Each recipient.
         Recipient => "RECIPIENT",
+        /// Each source with each recipient: what one source dealt to one recipient.
+        Pair => "PAIR",
     }
 }
 

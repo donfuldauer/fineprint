@@ -377,6 +377,7 @@ fn only_an_effect_specific_spell_scenario_promotes() {
     ability.modes = Some(fineprint_dsl::ability::ModeSetAST {
         max_value: None,
         different_targets: None,
+        or_none: None,
         once_per: None,
         conditional: None,
         x_bound: None,

@@ -817,7 +817,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             kind == "ZoneRule"
         }
         ("api/host/rules.rs", "action_only_fault") => matches!(kind, "DrawRule" | "ZoneRule"),
-        ("api/host/rules.rs", "controls_searches" | "note_bottom_draws" | "token_taker") => {
+        ("api/host/rules.rs", "controls_searches" | "note_bottom_draws" | "searched_top" | "token_taker") => {
             kind == "ZoneRule"
         }
         ("api/host/trigger_keywords.rs", "cascade_lands") => kind == "ZoneRule",

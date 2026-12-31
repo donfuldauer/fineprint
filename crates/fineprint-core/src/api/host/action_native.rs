@@ -412,8 +412,13 @@ impl World {
         match id {
             "native.ability.gain"
             | "native.action.discard_or_sacrifice"
+            | "native.choice.guess"
             | "native.choice.numbers"
             | "native.control.pass"
+            | "native.copy.abilities"
+            | "native.stack.choose_new_targets"
+            | "native.zone.return_in_untap_step"
+            | "native.zone.sacrifice_and_return"
             | "native.life.redistribute"
             | "native.permanent.reveal_face_down"
             | "native.player.keep"

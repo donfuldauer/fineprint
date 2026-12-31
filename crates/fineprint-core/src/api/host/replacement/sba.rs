@@ -391,6 +391,7 @@ impl World {
             if self.has_lost(rule.controller) {
                 continue;
             }
+            self.use_up_rule(&rule)?;
             // CR 614.5. As in `run_instead`, the ability can't replace its own body.
             self.play
                 .hooks

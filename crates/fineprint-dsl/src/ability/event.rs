@@ -201,6 +201,10 @@ wire_enum! {
         Firebend => "FIREBEND",
         /// A player airbent.
         Airbend => "AIRBEND",
+        /// CR 508.4. The subject was put onto the battlefield attacking, by no declaration.
+        EnteredAttacking => "ENTERED_ATTACKING",
+        /// CR 701.16a. The subject investigated.
+        Investigated => "INVESTIGATED",
     }
 }
 
@@ -516,7 +520,8 @@ impl EventMatcher {
         if let Some(others) = &self.or_kinds {
             use EventKind as K;
             // Events of a player, with nothing but the player and an amount to tell.
-            const GROUPS: [&[EventKind]; 3] = [
+            const GROUPS: [&[EventKind]; 4] = [
+                &[K::Attacks, K::EnteredAttacking],
                 &[K::LifeGained, K::LifeLost],
                 &[K::Scry, K::Surveil],
                 &[K::Waterbend, K::Earthbend, K::Firebend, K::Airbend],

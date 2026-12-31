@@ -402,6 +402,18 @@ fn matches(
                 });
             cast == *test
         }
+        // CR 608.2. Whether the resolution of this very ability put it onto the battlefield.
+        FilterValue::Bool(test) if key == "putByThisAbility" && matcher.kind == EventKind::Enters => {
+            let own = event.fields.get("putBy") == Some(&EventField::Object(reg.source))
+                && matches!(event.fields.get("putByAbility"),
+                    Some(EventField::Value(FilterValue::Name(name)))
+                        if *name == reg.ability.base.ability_id);
+            own == *test
+        }
+        // CR 603.10d. "When you lose control of it."
+        FilterValue::Bool(true) if key == "lost" && matcher.kind == EventKind::ControlChanged => {
+            event.fields.get("formerController") == Some(&EventField::Player(reg.controller))
+        }
         FilterValue::Bool(true) if key == "hasSource" && matcher.kind == EventKind::DamageDealt => {
             event.subject_post.is_some()
         }
@@ -1074,6 +1086,26 @@ pub(crate) fn detect_in_scope(
                 }
             }
         }
+        // CR 122.6, 603.2c. The same with how many counters of each kind were put.
+        if cand.reg.matcher.kind == EventKind::CountersPut
+            && let Some(var) = (cand.reg.matcher.bind.as_ref()).and_then(|b| b.get("kindNumbers"))
+        {
+            for &index in &cand.indices {
+                let fields = &events[index].fields;
+                if let (
+                    Some(EventField::Value(FilterValue::Name(kind))),
+                    Some(EventField::Value(FilterValue::Int(n))),
+                ) = (fields.get("kind"), fields.get("amount"))
+                {
+                    let sum = binds
+                        .entry(super::event_kind_key(var, kind))
+                        .or_insert(EventField::Value(FilterValue::Int(0)));
+                    if let EventField::Value(FilterValue::Int(sum)) = sum {
+                        *sum = sum.saturating_add(*n);
+                    }
+                }
+            }
+        }
         // Simultaneous damage from several sources can be a single
         // occurrence for one recipient. Other named captures retain their
         // existing first-match or list semantics.
@@ -1129,6 +1161,12 @@ pub(crate) fn detect_in_scope(
         };
         if let Some(p) = cand.player {
             binds.insert(BATCH_PLAYER.to_owned(), EventField::Player(p));
+        }
+        // "This ability triggers only if": no intervening "if", so it isn't read again later.
+        if let Some(pred) = &ability.base.condition
+            && !env.condition_holds(cand.view, reg, pred, &binds)
+        {
+            continue;
         }
         // CR 603.4: the intervening "if" condition is checked when the event occurs.
         if let Some(pred) = &ability.intervening_if
