@@ -441,6 +441,19 @@ impl World {
             payer,
             spell,
         ));
+        // CR 118.9, 601.2i. An alternative cost for the next spell was there for this one.
+        if let Some(view) = interp::InterpEnv::object(self, spell) {
+            let costs = self
+                .play
+                .rules
+                .applying(fineprint_dsl::ability::RuleKind::AltCostGrant, payer);
+            forced.extend(costs.filter_map(|entry| {
+                let params = &entry.modification.params;
+                (params.get("nextCast").is_some_and(|v| *v == true)
+                    && self.matches_spell_view(entry, payer, view.clone()))
+                .then(|| params.get("resolvedPriceId")?.as_u64().map(EffectId::new))?
+            }));
+        }
         // CR 601.3b. The next spell uses the timing up, whenever it is cast.
         for entry in self
             .play
@@ -819,7 +832,11 @@ impl FlowHost for World {
         self.nested_cast_offered(ctx, cast)
     }
 
-    fn record_trial(&mut self, occurrence: crate::triggers::TriggerEvent) -> Result<(), Interrupt> {
+    fn record_trial(
+        &mut self,
+        mut occurrence: crate::triggers::TriggerEvent,
+    ) -> Result<(), Interrupt> {
+        self.count_die(&mut occurrence);
         self.publish_chance(&occurrence);
         self.detect_events(&[occurrence])
     }
@@ -834,6 +851,15 @@ impl FlowHost for World {
                 (rule.source, optional.is_some_and(|v| v == true))
             })
             .collect())
+    }
+
+    fn vote_chooser(&self, voter: PlayerId) -> PlayerId {
+        // The latest of several such effects counts.
+        (self.play.rules)
+            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, voter)
+            .filter(|rule| rule.action() == Some(super::rules::CHOOSE_VOTES))
+            .last()
+            .map_or(voter, |rule| rule.controller)
     }
 
     fn vote_finished(&mut self, votes: &[(PlayerId, VoteChoice)]) -> Result<(), Interrupt> {
@@ -870,6 +896,14 @@ impl FlowHost for World {
 
     fn extra_dice(&self, player: PlayerId) -> usize {
         self.dice_added(player)
+    }
+
+    fn extra_coins(&self, player: PlayerId) -> usize {
+        self.coins_added(player)
+    }
+
+    fn coins_are_heads(&mut self, player: PlayerId) -> bool {
+        self.first_flip_is_heads(player)
     }
 
     fn departures(
@@ -985,6 +1019,22 @@ impl FlowHost for World {
         }
         let each = |(old, found): (ObjectId, Vec<_>)| found.into_iter().map(move |new| (old, new));
         Some(ids.into_iter().flat_map(each).collect())
+    }
+    fn damaged_players(&self, mark: u64) -> Vec<PlayerId> {
+        use crate::events::DamageTarget;
+        let events = self.events.log().batches_since(mark).iter();
+        let events = events.flat_map(|batch| &batch.events);
+        let hit: std::collections::BTreeSet<_> = events
+            .filter_map(|incident| match incident.instance.event() {
+                GameEvent::Damage {
+                    target: DamageTarget::Player(p),
+                    amount,
+                    ..
+                } if *amount > 0 => Some(*p),
+                _ => None,
+            })
+            .collect();
+        hit.into_iter().collect()
     }
     fn damage_recipients(&self, mark: u64) -> Option<Vec<ObjectId>> {
         use crate::events::DamageTarget;
@@ -1317,6 +1367,7 @@ impl ContinuousHost for World {
                 .insert("target_player".into(), player.into());
         }
         self.bind_rule_references(ctx, &mut effect.modification);
+        self.fix_further_spells(effect.controller, &mut effect.modification);
         self.play
             .hooks
             .flow

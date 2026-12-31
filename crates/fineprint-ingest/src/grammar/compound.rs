@@ -1156,6 +1156,33 @@ fn retarget(node: &mut Value, object: &Value) {
     }
 }
 
+/// Whether `node` has a rule that exiles a spell as it resolves and files it under [`SHARED`]. The
+/// rule names the link itself, so it is renamed like the link of a reader.
+fn files_resolving(node: &Value) -> bool {
+    match node {
+        Value::Object(fields) => {
+            fields
+                .get("action")
+                .is_some_and(|v| v == "EXILE_AS_RESOLVES")
+                && fields.get("linkId").is_some_and(|v| v == SHARED)
+                || fields.values().any(files_resolving)
+        }
+        Value::Array(items) => items.iter().any(files_resolving),
+        _ => false,
+    }
+}
+
+/// Whether the text of a line, in lower case, tells someone to exile something. "From exile" and
+/// "in exile" only name the zone.
+fn tells_to_exile(text: &str) -> bool {
+    text.starts_with("exile ")
+        || text.contains(" exiles ")
+        || text.match_indices(" exile ").any(|(at, _)| {
+            let before = text[..at].rsplit([' ', '\n']).next();
+            !matches!(before, Some("from" | "in"))
+        })
+}
+
 /// CR 607.2a, 607.4. Links every reader of "exiled with" to the abilities of the face that exile.
 /// If one of them can't have the link, or none exiles, the readers are retained as residue.
 pub(super) fn bind_shared_exile(
@@ -1191,25 +1218,31 @@ pub(super) fn bind_shared_exile(
         .enumerate()
         .filter(|(at, line)| {
             let text = crate::tokenize::render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
-            !readers.contains(at)
-                && (text.starts_with("exile ")
-                    || text.contains(" exile ")
-                    || text.contains(" exiles "))
+            !readers.contains(at) && tells_to_exile(&text)
         })
         .map(|(at, _)| at)
         .collect();
-    if producers.is_empty() {
+    let filed = readers.iter().any(|&at| {
+        lines[at]
+            .ast
+            .iter()
+            .any(|a| serde_json::to_value(a).is_ok_and(|node| files_resolving(&node)))
+    });
+    if producers.is_empty() && !filed {
         return readers;
     }
     let mut linked = Vec::new();
     for &at in &readers {
         let mut line = lines[at].clone();
         if edit_line(&mut line, |fields| {
-            if fields.get("linkId").is_some_and(|v| v == SHARED) {
-                fields.insert("linkId".into(), json!(link));
+            for key in ["linkId", "ofLinkedName", "exiledWith"] {
+                if fields.get(key).is_some_and(|v| v == SHARED) {
+                    fields.insert(key.into(), json!(link));
+                }
             }
-            if fields.get("ofLinkedName").is_some_and(|v| v == SHARED) {
-                fields.insert("ofLinkedName".into(), json!(link));
+            // A written reading can declare the link itself.
+            if fields.get("linkIds").is_some_and(|v| *v == json!([SHARED])) {
+                fields.remove("linkIds");
             }
         })
         .and_then(|()| add_ability_link(&mut line, &link))

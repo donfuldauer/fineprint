@@ -264,6 +264,7 @@ pub(crate) fn gen_history(rng: &mut Pcg64Dxsm, depth: u32) -> HistoryQuery {
         5 => HistoryQuery::PermanentsEnteredThisTurn {
             condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, d)),
             per: None,
+            turns: None,
         },
         6 => HistoryQuery::PermanentsSacrificedThisTurn {
             condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, d)),
@@ -530,7 +531,7 @@ fn req_dsl_003_string_enums_exact() {
     assert_eq!(Zone::OutsideGame.as_str(), "OUTSIDE_GAME");
     assert_eq!(Cmp::ALL.len(), 6);
     assert_eq!(MathOp::ALL.len(), 7);
-    assert_eq!(DistinctAttr::ALL.len(), 10);
+    assert_eq!(DistinctAttr::ALL.len(), 11);
     assert_eq!(OrderKey::ALL.len(), 5);
 }
 
@@ -1766,7 +1767,8 @@ fn req_dsl_003_mana_symbol_filters_keep_qualifiers_typed() {
         reject::<PredicateAST>(&json!({"pred":"HAS_MANA_SYMBOL","symbol":bad}).to_string());
     }
     let mut doc = json!({"AGGREGATE":{"op":"SUM","attr":"MANA_SYMBOLS","selector":{"zones":["BATTLEFIELD"]}}});
-    reject::<ValueExpressionAST>(&doc.to_string());
+    // Without a color it counts the symbols of any color.
+    accept::<ValueExpressionAST>(&doc.to_string());
     doc["AGGREGATE"]["color"] = json!({"name":"red"});
     accept::<ValueExpressionAST>(&doc.to_string());
     doc["AGGREGATE"]["attr"] = json!("MANA_VALUE");

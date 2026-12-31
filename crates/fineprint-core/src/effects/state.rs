@@ -125,7 +125,7 @@ pub trait StateHost: TokenHost {
     /// CR 701.27g / 701.28f: true when the instruction's ability is an activated or triggered ability of `object` itself (ctx.source == Some(object)) and `object` has transformed or converted since that ability was put on the stack (since the delayed trigger was created, for a delayed trigger of the permanent). The host owns the stack record; this unit only applies the rule.
     fn flip_blocked_by_once_rule(&self, object: ObjectId, ctx: &EvalContext) -> bool;
     /// The phased-out `object` phases in only when `source` leaves the battlefield, and tapped if
-    /// `taps`. A host without this says so.
+    /// `taps`; with `untaps` also when `source` becomes untapped. A host without this says so.
     ///
     /// # Errors
     /// A host that can't hold it.
@@ -134,10 +134,15 @@ pub trait StateHost: TokenHost {
         _object: ObjectId,
         _source: ObjectId,
         _taps: bool,
+        _untaps: bool,
     ) -> Result<(), ChoiceError> {
         Err(ChoiceError::Procedure(
             "this host can't hold a phased-out permanent".into(),
         ))
+    }
+    /// Whether an effect says that `object` can't be turned face up (CR 101.2). The default is no.
+    fn face_up_prohibited(&self, _object: ObjectId) -> bool {
+        false
     }
     /// Whether an effect says that `object` can't transform (CR 101.2, CR 701.28g). The default is no.
     fn flip_prohibited(&self, _object: ObjectId) -> bool {
@@ -203,15 +208,16 @@ pub trait StateHost: TokenHost {
     ) -> Result<(), Interrupt> {
         Ok(())
     }
-    /// CR 614.6. Does what an effect puts in the place of an explore of `explorer`, and says
-    /// whether there was one. The default is none.
+    /// CR 614.6. Does what an effect puts in the place of an explore or a connive (`kind`) of
+    /// `actor`, and says whether there was one. The default is none.
     ///
     /// # Errors
     /// A host failure, or an open choice.
-    fn replace_explore(
+    fn replace_action(
         &mut self,
         _choices: &mut ChoiceContext<'_>,
-        _explorer: ObjectId,
+        _kind: fineprint_dsl::ability::EventKind,
+        _actor: ObjectId,
         _controller: PlayerId,
     ) -> Result<bool, Interrupt> {
         Ok(false)
@@ -384,8 +390,15 @@ fn dispatch<H: StateHost>(
         Instruction::PhaseOut {
             objects,
             until_source_leaves,
+            until_source_untaps,
             tap_on_phase_in,
-        } => phase_out(host, ctx, objects, *until_source_leaves, *tap_on_phase_in),
+        } => phase_out(
+            host,
+            ctx,
+            objects,
+            until_source_leaves.then_some(*until_source_untaps),
+            *tap_on_phase_in,
+        ),
         Instruction::Attach { objects, to } => attach(host, choices, ctx, objects, to),
         Instruction::GainControl {
             objects,
@@ -395,7 +408,7 @@ fn dispatch<H: StateHost>(
         Instruction::ExchangeControl { first, second } => {
             exchange_control(host, ctx, first, second)
         }
-        Instruction::Goad { objects } => goad(host, ctx, objects),
+        Instruction::Goad { objects, .. } => goad(host, ctx, objects),
         Instruction::Meld { objects } => meld(host, ctx, objects),
         Instruction::MutateMerge { objects, onto } => {
             mutate_merge(host, choices, ctx, objects, onto)
@@ -422,16 +435,23 @@ fn dispatch<H: StateHost>(
         }
         Instruction::Cloak {
             objects,
+            player,
             shuffled,
             tapped,
         } => {
-            let pile = Pile {
-                player: ctx.controller,
-                cloak: true,
-                shuffled: *shuffled,
-                tapped: *tapped,
+            let player = match player {
+                Some(selector) => first_player(host, ctx, selector)?,
+                None => Some(ctx.controller),
             };
-            manifest(host, choices, ctx, objects, pile)
+            player.map_or(Ok(()), |player| {
+                let pile = Pile {
+                    player,
+                    cloak: true,
+                    shuffled: *shuffled,
+                    tapped: *tapped,
+                };
+                manifest(host, choices, ctx, objects, pile)
+            })
         }
         Instruction::Explore { objects } => keyword_actors(host, choices, ctx, objects, None),
         Instruction::Connive { objects, n } => {
@@ -440,7 +460,13 @@ fn dispatch<H: StateHost>(
             keyword_actors(host, choices, ctx, objects, Some(n))
         }
         Instruction::Discover { n } => discover(host, choices, ctx, n),
-        Instruction::Blight { n } => blight(host, choices, ctx, n),
+        Instruction::Blight { n, player: None } => blight(host, choices, ctx, ctx.controller, n),
+        Instruction::Blight {
+            n,
+            player: Some(who),
+        } => super::players_of(host, ctx, who)?
+            .into_iter()
+            .try_for_each(|p| blight(host, choices, ctx, p, n)),
         Instruction::Waterbend { cost } => waterbend(host, choices, ctx, cost),
         other => Err(wrong_family("state", other.name())),
     }
@@ -749,6 +775,7 @@ fn turn_face_up<H: StateHost>(
         .filter(|id| host.object(*id).is_some_and(|v| v.face_down))
         // CR 701.40g, CR 701.58g: an instant or sorcery card is left face down.
         .filter(|id| !host.face_down_is_instant_or_sorcery(*id))
+        .filter(|id| !host.face_up_prohibited(*id))
         .map(|object| GameEvent::TurnFaceUp { object })
         .collect();
     let turned: Vec<ObjectId> = events
@@ -773,12 +800,16 @@ fn phase_out<H: StateHost>(
     host: &mut H,
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
-    until_source_leaves: bool,
+    until: Option<bool>,
     tap_on_phase_in: bool,
 ) -> Result<(), Interrupt> {
-    // CR 611.2b. The duration is over before it starts if the source has left.
-    let source = ctx.source.filter(|id| on_battlefield(host, *id));
-    if until_source_leaves && source.is_none() {
+    // CR 611.2b. The duration is over before it starts if the source has left, or is untapped.
+    // Without "can't phase in for as long as it remains tapped" they still phase out.
+    let untaps = until == Some(true);
+    let source = ctx.source.filter(|id| {
+        on_battlefield(host, *id) && (!untaps || host.object(*id).is_some_and(|v| v.tapped))
+    });
+    if until == Some(false) && source.is_none() {
         return Ok(());
     }
     let mut selected = permanents_of(host, ctx, objects)?;
@@ -802,9 +833,9 @@ fn phase_out<H: StateHost>(
         .chain(direct.map(|id| (id, false)))
         .collect();
     host.phase_out_together(&objects).map_err(host_err)?;
-    if let Some(source) = source.filter(|_| until_source_leaves) {
+    if let Some(source) = source.filter(|_| until.is_some()) {
         for id in selected {
-            host.hold_phased_out(id, source, tap_on_phase_in)
+            host.hold_phased_out(id, source, tap_on_phase_in, untaps)
                 .map_err(host_err)?;
         }
     }
@@ -1228,7 +1259,8 @@ fn explore_one<H: StateHost>(
     explorer: ObjectId,
     controller: PlayerId,
 ) -> Result<(), Interrupt> {
-    if host.replace_explore(choices, explorer, controller)? {
+    let kind = fineprint_dsl::ability::EventKind::Explore;
+    if host.replace_action(choices, kind, explorer, controller)? {
         return Ok(());
     }
     let top = host
@@ -1299,6 +1331,10 @@ fn connive_one<H: StateHost>(
     (conniver, n): (ObjectId, i64),
     controller: PlayerId,
 ) -> Result<(), Interrupt> {
+    let kind = fineprint_dsl::ability::EventKind::Connived;
+    if host.replace_action(choices, kind, conniver, controller)? {
+        return Ok(());
+    }
     if n > MAX_REPEATED_EVENTS {
         let kind = crate::choice::WorkLimitKind::DrawCount;
         return Err(super::above_limit(kind, "CONNIVE", n));
@@ -1478,9 +1514,9 @@ fn blight<H: StateHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
+    player: PlayerId,
     n: &ValueExpressionAST,
 ) -> Result<(), Interrupt> {
-    let player = ctx.controller;
     let n = value_of(host, ctx, n)?;
     let mut candidates = controlled_by(host, player, |v| has_type(v, "Creature"));
     candidates.retain(|id| host.can_put_counter(*id, MINUS_ONE));

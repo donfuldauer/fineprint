@@ -347,6 +347,7 @@ impl World {
             sacrificed,
             died,
             entered,
+            entered_last,
             turns,
             lands,
             pools,
@@ -362,6 +363,7 @@ impl World {
             nested_cost,
             nested_x_limit,
             spending,
+            permission_price,
             proposals,
             slots,
             target_controllers,
@@ -435,7 +437,7 @@ impl World {
                 (
                     cast,
                     died,
-                    (entered, sacrificed),
+                    (entered, entered_last, sacrificed),
                     (
                         attacked,
                         (cleanup_spells, stack_grave_exile, stack_enters_tapped),
@@ -470,7 +472,14 @@ impl World {
         put(
             "costs",
             &(
-                (own_symbols, cost_actions, activating, nested_cost, spending),
+                (
+                    own_symbols,
+                    cost_actions,
+                    activating,
+                    nested_cost,
+                    spending,
+                    permission_price,
+                ),
                 (items_ahead, previewed),
                 (
                     paying_on_resolution,

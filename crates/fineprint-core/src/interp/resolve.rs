@@ -102,7 +102,8 @@ pub fn resolve_reference(
     Ok(out)
 }
 
-/// The binding of the player that a comparison tests, for `AFFECTED`.
+/// The binding of the player that a comparison tests, or of the object whose number is worked out,
+/// for `AFFECTED`.
 pub(crate) const AFFECTED_PLAYER: &str = "$affected";
 
 /// The referents of a reference in input order, each resolved or ignored (REQ-DSL-003,
@@ -137,7 +138,7 @@ fn resolve_slots(
         // Its number is worked out for each object before the interpreter sees it.
         // A comparison that tests a player binds that player.
         ReferenceAST::Affected => match ctx.bindings.get(AFFECTED_PLAYER).map(Vec::as_slice) {
-            Some([Referent::Player(p)]) => push_player(env, &mut out, *p),
+            Some([one]) => push_referent(env, &mut out, *one),
             _ => unresolved(&mut out),
         },
         ReferenceAST::Controller => push_player(env, &mut out, ctx.controller),
@@ -187,6 +188,17 @@ fn resolve_slots(
         ReferenceAST::DesignatedPlayer { kind } => {
             let holds = |p: &PlayerId| super::expr::holds_designation(env, *p, kind);
             match env.players().into_iter().find(holds) {
+                Some(p) => push_player(env, &mut out, p),
+                None => unresolved(&mut out),
+            }
+        }
+        ReferenceAST::LeftOpponent => {
+            // CR 102.1. The players are listed in turn order, which goes to the left.
+            let seats = env.players();
+            let own = seats.iter().position(|p| *p == ctx.controller);
+            let (before, after) = seats.split_at(own.map_or(0, |n| n + 1));
+            let mut others = after.iter().chain(before).copied();
+            match others.find(|p| env.opponents(ctx.controller, *p)) {
                 Some(p) => push_player(env, &mut out, p),
                 None => unresolved(&mut out),
             }

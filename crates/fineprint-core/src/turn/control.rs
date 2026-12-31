@@ -224,6 +224,8 @@ pub struct TurnScheduler {
     next_skip: u64,
     /// Pending phase skips, oldest first.
     phase_skips: Vec<(TurnSkip, Phase)>,
+    /// The players who skip every such phase of their next turn, and whether that turn is this one.
+    whole_turn_skips: Vec<(PlayerId, Phase, bool)>,
     /// Pending step skips, oldest first.
     step_skips: Vec<(TurnSkip, Step)>,
     /// The current turn's active player.
@@ -264,7 +266,7 @@ pub struct TurnScheduler {
     plan_serial: u64,
 }
 
-crate::rename::rename_ids!(TurnScheduler { effects } keep { starting_player, teams, interrupted, last_normal, extra_turns, after_next, turn_skips, next_skip, phase_skips, step_skips, active, first_strike, damage_begun, attack_steps_begun, follow_ups, deferred, plan, last_item, turn_over, main_seen, plan_serial });
+crate::rename::rename_ids!(TurnScheduler { effects } keep { starting_player, teams, interrupted, last_normal, extra_turns, after_next, turn_skips, next_skip, phase_skips, whole_turn_skips, step_skips, active, first_strike, damage_begun, attack_steps_begun, follow_ups, deferred, plan, last_item, turn_over, main_seen, plan_serial });
 
 /// Whether `phase` is a main phase.
 fn is_main(phase: Phase) -> bool {
@@ -354,6 +356,10 @@ impl TurnScheduler {
         if !self.phase_skips.is_empty() {
             out.extend_from_slice(b"phase-skips");
             self.phase_skips.encode_canonical(out);
+        }
+        if !self.whole_turn_skips.is_empty() {
+            out.extend_from_slice(b"whole-turn-skips");
+            self.whole_turn_skips.encode_canonical(out);
         }
         if !self.step_skips.is_empty() {
             out.extend_from_slice(b"step-skips");
@@ -457,6 +463,7 @@ impl TurnScheduler {
             turn_skips: Vec::new(),
             next_skip: 0,
             phase_skips: Vec::new(),
+            whole_turn_skips: Vec::new(),
             step_skips: Vec::new(),
             active: None,
             first_strike: false,
@@ -589,6 +596,14 @@ impl TurnScheduler {
     /// CR 614.10: "skip `player`'s next `step`", consumed like [`TurnScheduler::add_phase_skip`].
     pub fn add_step_skip(&mut self, player: PlayerId, step: Step) {
         self.register_skip(player, SkipWindow::Step(step), None);
+    }
+
+    /// CR 614.10: "`player` skips each `phase` of their next turn", however many it has.
+    pub fn add_whole_turn_skip(&mut self, player: PlayerId, phase: Phase) {
+        let skip = (player, phase, false);
+        if !self.whole_turn_skips.contains(&skip) {
+            self.whole_turn_skips.push(skip);
+        }
     }
 
     /// The number of pending skips of the `phase` of `player` or their team.
@@ -782,6 +797,17 @@ impl TurnScheduler {
         }
     }
 
+    /// CR 614.10: "`player` skips each `phase` this turn", if it is a turn of theirs.
+    pub fn add_present_turn_skip(&mut self, player: PlayerId, phase: Phase) {
+        let mine = self
+            .active
+            .is_some_and(|active| self.shares_turns(player, active));
+        let skip = (player, phase, true);
+        if mine && !self.whole_turn_skips.contains(&skip) {
+            self.whole_turn_skips.push(skip);
+        }
+    }
+
     /// An extra turn that does not occur takes with it what would happen in it.
     fn forget(&mut self, turn: Option<ExtraTurn>) {
         if let Some(id) = turn.and_then(|t| t.then) {
@@ -791,6 +817,12 @@ impl TurnScheduler {
 
     /// Installs the normal plan of a new turn of `active`.
     fn install_plan(&mut self, active: PlayerId, first_strike: bool) {
+        self.whole_turn_skips.retain(|(_, _, begun)| !begun);
+        let mut skips = std::mem::take(&mut self.whole_turn_skips);
+        for (player, _, begun) in &mut skips {
+            *begun = self.shares_turns(*player, active);
+        }
+        self.whole_turn_skips = skips;
         self.active = Some(active);
         self.first_strike = first_strike;
         self.plan = NORMAL_PHASES
@@ -848,6 +880,14 @@ impl TurnScheduler {
         let Some(player) = self.active else {
             return Ok(false);
         };
+        if let SkipWindow::Phase(phase) = window
+            && self
+                .whole_turn_skips
+                .iter()
+                .any(|(_, skipped, begun)| *begun && *skipped == phase)
+        {
+            return Ok(true);
+        }
         let skip = match window {
             SkipWindow::Phase(phase) => select_skip(
                 choices,

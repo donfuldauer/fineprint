@@ -25,6 +25,8 @@ fn err(e: impl std::fmt::Debug) -> ChoiceError {
 const PHASED_UNTIL: &str = "phasedUntil";
 /// The designation of a permanent that will phase in tapped.
 const TAPS_ON_PHASE_IN: &str = "tapsOnPhaseIn";
+/// The designation of a permanent that phases in also when that object becomes untapped.
+const PHASED_WHILE_TAPPED: &str = "phasedWhileTapped";
 
 impl World {
     pub(super) fn live_controller(&self, id: ObjectId) -> Option<PlayerId> {
@@ -52,7 +54,6 @@ impl World {
     pub(super) fn phasing_step(&mut self, active: PlayerId) -> Result<(), Interrupt> {
         let mut returning = BTreeSet::new();
         let mut leaving = BTreeSet::new();
-        let mut indirect = BTreeSet::new();
         let rules = self.live_rules()?;
         for id in self.permanents.ids() {
             if let Some(p) = self.permanents.get(id) {
@@ -78,6 +79,56 @@ impl World {
                 }
             }
         }
+        self.phase_together(&rules, &leaving, returning)
+    }
+
+    /// CR 702.26. An effect phases in what `coming` selects among the phased-out permanents, as they
+    /// would be, and phases out what `going` selects, in one event.
+    pub(super) fn phase_by_effect(
+        &mut self,
+        ctx: &crate::interp::EvalContext,
+        coming: &fineprint_dsl::expr::ObjectSelectorAST,
+        going: &fineprint_dsl::expr::ObjectSelectorAST,
+    ) -> Result<(), Interrupt> {
+        let rules = self.live_rules()?;
+        let away: Vec<_> = (self.permanents.ids().into_iter())
+            .filter(|&id| self.is_phased_out(id))
+            .collect();
+        let mut present = self.clone();
+        for &id in &away {
+            present.permanents.set_phased_out(id, false).map_err(err)?;
+        }
+        let found = |w: &World, selector| {
+            crate::interp::select_objects(w, ctx, selector)
+                .map(|r| r.items)
+                .map_err(|e| super::failure(e.to_string()))
+        };
+        let returning = (found(&present, coming)?.into_iter())
+            .filter(|id| {
+                away.contains(id)
+                    && !self.stays_phased_out(&rules, *id)
+                    && self.permanents.get(*id).is_some_and(|p| {
+                        p.designation("indirectPhasing").is_none()
+                            && p.designation(PHASED_UNTIL).is_none()
+                    })
+            })
+            .collect();
+        let leaving = (found(self, going)?.into_iter())
+            .filter(|&id| {
+                self.combat_object(id).is_some() && !self.banned_for(&rules, "PHASE_OUT", id)
+            })
+            .collect();
+        self.phase_together(&rules, &leaving, returning)
+    }
+
+    /// CR 702.26a, 702.26g. Everything phases in and out at the same time, with what is attached.
+    fn phase_together(
+        &mut self,
+        rules: &crate::layers::RuleSet,
+        leaving: &BTreeSet<ObjectId>,
+        mut returning: BTreeSet<ObjectId>,
+    ) -> Result<(), Interrupt> {
+        let mut indirect = BTreeSet::new();
         let mut queue = returning.iter().copied().collect::<Vec<_>>();
         while let Some(id) = queue.pop() {
             for a in self.attachments_of(id) {
@@ -91,11 +142,12 @@ impl World {
                 }
             }
         }
-        queue.extend(&leaving);
+        queue.extend(leaving);
         while let Some(id) = queue.pop() {
             for a in self.attachments_of(id) {
                 if !self.is_phased_out(a)
-                    && !self.banned_for(&rules, "PHASE_OUT", a)
+                    && !self.banned_for(rules, "PHASE_OUT", a)
+                    && !leaving.contains(&a)
                     && indirect.insert(a)
                 {
                     queue.push(a);
@@ -138,6 +190,27 @@ impl World {
         self.observe(&before, &events)
     }
 
+    /// CR 611.2b, 702.26. What can't phase in as long as an object remains tapped phases in once
+    /// that object is untapped.
+    pub(super) fn phase_in_untapped(&mut self) -> Result<(), Interrupt> {
+        let sources: BTreeSet<ObjectId> = self
+            .permanents
+            .ids()
+            .into_iter()
+            .filter_map(|id| self.permanents.get(id))
+            .filter(|p| p.designation(PHASED_WHILE_TAPPED).is_some())
+            .filter_map(|p| match p.designation(PHASED_UNTIL) {
+                Some(DesignationValue::Int(n)) => u64::try_from(*n).ok().map(ObjectId::new),
+                _ => None,
+            })
+            .filter(|&id| self.permanents.get(id).is_some_and(|p| !p.status().tapped))
+            .collect();
+        for source in sources {
+            self.phase_in_freed(source)?;
+        }
+        Ok(())
+    }
+
     /// CR 702.26. What was phased out until `source` leaves the battlefield phases in, with what
     /// phased out attached to it, and tapped if the effect says so.
     pub(super) fn phase_in_freed(&mut self, source: ObjectId) -> Result<(), Interrupt> {
@@ -178,7 +251,12 @@ impl World {
                 .get(id)
                 .is_some_and(|p| p.designation(TAPS_ON_PHASE_IN).is_some());
             self.permanents.set_phased_out(id, false).map_err(err)?;
-            for label in ["indirectPhasing", PHASED_UNTIL, TAPS_ON_PHASE_IN] {
+            for label in [
+                "indirectPhasing",
+                PHASED_UNTIL,
+                TAPS_ON_PHASE_IN,
+                PHASED_WHILE_TAPPED,
+            ] {
                 self.permanents.clear_designation(id, label).map_err(err)?;
             }
             if taps {
@@ -337,6 +415,9 @@ impl World {
 }
 
 impl StateHost for World {
+    fn face_up_prohibited(&self, object: ObjectId) -> bool {
+        self.banned_for(&self.play.rules, "TURN_FACE_UP", object)
+    }
     fn as_turned_face_up(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -357,13 +438,14 @@ impl StateHost for World {
         };
         self.as_becomes(choices, object, event)
     }
-    fn replace_explore(
+    fn replace_action(
         &mut self,
         choices: &mut ChoiceContext<'_>,
-        explorer: ObjectId,
+        kind: EventKind,
+        actor: ObjectId,
         controller: PlayerId,
     ) -> Result<bool, Interrupt> {
-        self.explore_instead(choices, explorer, controller)
+        self.action_instead(choices, kind, Some(actor), controller)
     }
     fn is_phased_out(&self, id: ObjectId) -> bool {
         self.permanents
@@ -498,6 +580,7 @@ impl StateHost for World {
         id: ObjectId,
         source: ObjectId,
         taps: bool,
+        untaps: bool,
     ) -> Result<(), ChoiceError> {
         if self
             .permanents
@@ -510,9 +593,12 @@ impl StateHost for World {
         self.permanents
             .set_designation(id, PHASED_UNTIL, DesignationValue::Int(source))
             .map_err(err)?;
-        if taps {
+        for (label, _) in [(TAPS_ON_PHASE_IN, taps), (PHASED_WHILE_TAPPED, untaps)]
+            .into_iter()
+            .filter(|(_, set)| *set)
+        {
             self.permanents
-                .set_designation(id, TAPS_ON_PHASE_IN, DesignationValue::Flag)
+                .set_designation(id, label, DesignationValue::Flag)
                 .map_err(err)?;
         }
         Ok(())
@@ -686,6 +772,19 @@ impl StateHost for World {
             !matches!(action, KeywordAction::Blighted { creature: None, .. });
         if let KeywordAction::Mutated { object } = action {
             self.record_mutation(object);
+        }
+        // CR 608.2h, 701.57c. The mana value of the discovered card, as it was in exile.
+        if let KeywordAction::Discovered {
+            discovered: Some(card),
+            ..
+        } = action
+            && self.uses_turn_fact(crate::interp::DISCOVERED)
+            && let Some(source) = self.play.hooks.current.as_ref().and_then(|ctx| ctx.source)
+            && let Some(view) = InterpEnv::object(self, card).or_else(|| InterpEnv::lki(self, card))
+        {
+            let n = crate::memory::ChoiceValue::Number(view.mana_value);
+            let record = self.memories.get_mut_or_default(source);
+            record.set_choice(crate::interp::DISCOVERED, n);
         }
         let event = match action {
             // CR 702.140d: observe the resulting creature after the merge.

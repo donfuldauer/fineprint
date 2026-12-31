@@ -743,6 +743,7 @@ fn malformed_selector_is_interpreter_failure() {
     for ins in [
         Instruction::Goad {
             objects: unbound.clone(),
+            ends: false,
         },
         Instruction::Explore { objects: unbound },
     ] {
@@ -992,6 +993,7 @@ fn phase_out_direct_and_nested_indirect() {
         &Instruction::PhaseOut {
             objects: objs(),
             until_source_leaves: false,
+            until_source_untaps: false,
             tap_on_phase_in: false,
         },
         &[],
@@ -1222,7 +1224,10 @@ fn goad_by_one_and_two_players() {
     let y = h.creature(2);
     let art = h.perm(2, &["Artifact"]);
     h.goads.insert(y, BTreeSet::from([p(2)]));
-    let ins = Instruction::Goad { objects: objs() };
+    let ins = Instruction::Goad {
+        objects: objs(),
+        ends: false,
+    };
     let out = run(&h, &cx(1, &[art, y, x], &[]), &ins, &[]).done();
     assert_eq!(out.goad_calls, vec![(x, p(1)), (y, p(1))]);
     assert_eq!(out.goaded_by(y), BTreeSet::from([p(1), p(2)]));
@@ -1385,6 +1390,7 @@ fn cloak_and_prohibited_and_empty() {
     let card = h.card(2, ZoneKind::Graveyard, &["Creature"], 0);
     let cid = h.card_of(card);
     let ins = Instruction::Cloak {
+        player: None,
         shuffled: false,
         tapped: false,
         objects: objs(),
@@ -1869,7 +1875,10 @@ fn blight_cannot() {
     let out = run(
         &h,
         &cx(1, &[], &[]),
-        &Instruction::Blight { n: lit(2) },
+        &Instruction::Blight {
+            n: lit(2),
+            player: None,
+        },
         &[],
     )
     .done();
@@ -1880,7 +1889,10 @@ fn blight_cannot() {
         let out = run(
             &h,
             &cx(1, &[], &[]),
-            &Instruction::Blight { n: lit(n) },
+            &Instruction::Blight {
+                n: lit(n),
+                player: None,
+            },
             &[],
         )
         .done();
@@ -1899,7 +1911,10 @@ fn blight_chosen() {
     let c2 = h.creature(1);
     let _ = h.creature(2);
     let _ = h.perm(1, &["Artifact"]);
-    let ins = Instruction::Blight { n: lit(2) };
+    let ins = Instruction::Blight {
+        n: lit(2),
+        player: None,
+    };
     let req = run(&h, &cx(1, &[], &[]), &ins, &[]).pending();
     assert_eq!(req.choice_type, ChoiceType::SelectObjectsFromZone);
     assert_eq!((req.min, req.max), (1, 1));

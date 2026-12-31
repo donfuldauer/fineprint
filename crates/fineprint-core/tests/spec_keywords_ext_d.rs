@@ -247,7 +247,11 @@ const TABLE: &[Row] = &[
     Row {
         id: "CRAFT",
         cr: "702.167",
-        params: &[COST, ("materials", true, P::Materials)],
+        params: &[
+            COST,
+            ("materials", true, P::Materials),
+            ("atLeast", false, P::N),
+        ],
         kinds: &[A],
         redundant: false,
     },

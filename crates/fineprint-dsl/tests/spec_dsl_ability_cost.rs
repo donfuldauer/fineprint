@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-const TIMINGS: [&str; 18] = [
+const TIMINGS: [&str; 21] = [
     "INSTANT",
     "SORCERY",
     "YOUR_TURN",
@@ -35,6 +35,9 @@ const TIMINGS: [&str; 18] = [
     "OPPONENT_BEFORE_COMBAT",
     "BEFORE_BLOCKERS",
     "BEFORE_END_OF_COMBAT",
+    "NOT_DURING_COMBAT",
+    "BEFORE_COMBAT_DAMAGE",
+    "YOUR_TURN_BEFORE_END",
 ];
 
 /// Mana strings used below; each is checked with `ManaCostDSL::parse` before use.

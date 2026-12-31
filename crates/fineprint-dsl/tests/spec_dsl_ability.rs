@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 // ---------------------------------------------------------------- vocabulary from the contract
 
-const EVENT_KINDS: [&str; 78] = [
+const EVENT_KINDS: [&str; 81] = [
     "ZONE_CHANGE",
     "ENTERS",
     "DIES",
@@ -104,6 +104,9 @@ const EVENT_KINDS: [&str; 78] = [
     "FORAGED",
     "TRAINED",
     "FOUGHT",
+    "EVOLVED",
+    "DISCOVERED",
+    "MANIFESTED_DREAD",
 ];
 
 const RULE_KINDS: [&str; 36] = [
@@ -164,7 +167,7 @@ const STEPS: [&str; 14] = [
     "MAIN",
 ];
 
-const TIMINGS: [&str; 18] = [
+const TIMINGS: [&str; 21] = [
     "INSTANT",
     "SORCERY",
     "YOUR_TURN",
@@ -183,6 +186,9 @@ const TIMINGS: [&str; 18] = [
     "OPPONENT_BEFORE_COMBAT",
     "BEFORE_BLOCKERS",
     "BEFORE_END_OF_COMBAT",
+    "NOT_DURING_COMBAT",
+    "BEFORE_COMBAT_DAMAGE",
+    "YOUR_TURN_BEFORE_END",
 ];
 
 const TIER_HINTS: [&str; 3] = ["CONTROL_ETB", "COPY_ETB", "BACK_FACE_ETB"];

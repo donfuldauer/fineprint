@@ -1559,7 +1559,15 @@ fn node_put_counters() {
     let (s, r) = pay(&fake, &node(self_sel(), 0));
     assert!(r.is_ok());
     assert_eq!(s.counter(SOURCE, "charge"), 0);
-    assert_unpayable(&fake, &node(none_sel(), 1));
+    let nobody = ObjectSelectorAST::Ref(ReferenceAST::Owner);
+    assert_unpayable(&fake, &node(nobody, 1));
+    // CR 122.1. On the CONTROLLER they are counters of the player who pays.
+    let (s, r) = pay(
+        &fake,
+        &node(ObjectSelectorAST::Ref(ReferenceAST::Controller), 1),
+    );
+    assert!(r.is_ok());
+    assert_eq!(s.counter(SOURCE, "charge"), 0);
     assert_unpayable(&fake, &node(self_sel(), -1));
 }
 

@@ -263,6 +263,7 @@ fn gen_choose_mode(rng: &mut Pcg64Dxsm, depth: u32) -> Instruction {
     let modes: Vec<InstructionMode> = (0..n)
         .map(|i| InstructionMode {
             id: format!("m{i}"),
+            condition: None,
             targets: maybe(rng, |rng| {
                 (0..1 + pick(rng, 2))
                     .map(|j| TargetSlotAST {
@@ -291,6 +292,7 @@ fn gen_choose_mode(rng: &mut Pcg64Dxsm, depth: u32) -> Instruction {
     let max = pick(rng, n + 1);
     let min = pick(rng, max + 1);
     Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser: gen_player(rng),
         min: u32::try_from(min).expect("small"),
@@ -343,6 +345,8 @@ enter_as: None,
             face_down: None,
             link_id: None,
             different_names: None,
+            shares: None,
+            max_total_mana_value: None,
             remainder_zone: None,
             split_chooser: None,
             split_count: None,
@@ -501,7 +505,7 @@ enter_as: None,
             except: maybe(rng, |rng| gen_opaque_map(rng, 1)),
         },
         29 => I::Populate,
-        30 => I::Amass { remember_as: None,
+        30 => I::Amass { player: None, remember_as: None,
             n: val(rng),
             subtype: None,
         },
@@ -517,6 +521,8 @@ for_each_target: None,
         33 => I::ChangeTargets {
             objects: sel(rng),
             choice: opt_choice(rng),
+            new_target: None,
+            to: None,
         },
         34 => I::CastFrom {
             caster: maybe(rng, gen_player),
@@ -549,6 +555,7 @@ for_each_target: None,
         40 => I::PhaseOut {
             objects: sel(rng),
             until_source_leaves: false,
+            until_source_untaps: false,
             tap_on_phase_in: false,
         },
         41 => I::Attach {
@@ -564,7 +571,10 @@ for_each_target: None,
             first: sel(rng),
             second: sel(rng),
         },
-        44 => I::Goad { objects: sel(rng) },
+        44 => I::Goad {
+            objects: sel(rng),
+            ends: false,
+        },
         45 => I::SetDesignation {
             kind: s(rng),
             value: match pick(rng, 3) {
@@ -590,11 +600,11 @@ for_each_target: None,
             objects: sel(rng),
             player: maybe(rng, gen_player),
         },
-        53 => I::Cloak { shuffled: false, tapped: false, objects: sel(rng) },
+        53 => I::Cloak { player: None, shuffled: false, tapped: false, objects: sel(rng) },
         54 => I::Explore { objects: sel(rng) },
         55 => I::Connive { n: None, objects: sel(rng) },
         56 => I::Discover { n: val(rng) },
-        57 => I::Blight { n: val(rng) },
+        57 => I::Blight { n: val(rng), player: None },
         58 => I::Waterbend {
             cost: gen_costs(rng),
         },
@@ -673,6 +683,7 @@ for_each_target: None,
             cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
+            mana_cost_less: None,
             if_paid: None,
             payer: gen_player(rng),
             cost: gen_costs(rng),
@@ -783,7 +794,7 @@ for_each_target: None,
             objects: sel(rng),
             kind: maybe(rng, |rng| StickerKind::ALL[pick(rng, 4)]),
         },
-        84 => I::FollowDamage {
+        84 => I::FollowDamage { players: false,
             bind: var(rng),
             body: vec![I::Fight { first: sel(rng), second: sel(rng) },I::Draw { player: gen_player(rng),count: val(rng) }],
         },

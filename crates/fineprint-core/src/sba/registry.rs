@@ -739,7 +739,12 @@ fn toughness_zero_or_less(view: &SbaView<'_>) -> Vec<SbaSubject> {
 fn lethal_damage(view: &SbaView<'_>) -> Vec<SbaSubject> {
     let markers = view.events.markers();
     view.destructible_creatures()
-        .filter(|&(id, t)| markers.damage(id) >= t)
+        .filter(|&(id, t)| {
+            let marked = view.env.lethal_marked(id);
+            let marked = marked.unwrap_or_else(|| markers.damage(id));
+            // CR 120.6. No damage at all isn't lethal, whatever it is compared with.
+            markers.damage(id) > 0 && marked >= view.env.lethal_size(id).unwrap_or(t)
+        })
         .map(|(id, _)| SbaSubject::Object(id))
         .collect()
 }
@@ -757,7 +762,7 @@ fn deathtouch_damage(view: &SbaView<'_>) -> Vec<SbaSubject> {
 fn zero_loyalty(view: &SbaView<'_>) -> Vec<SbaSubject> {
     view.permanents
         .iter()
-        .filter(|(_, f)| f.luminary && f.loyalty == 0)
+        .filter(|(id, f)| f.luminary && f.loyalty == 0 && !view.env.loyalty_exempt(**id))
         .map(|(&id, _)| SbaSubject::Object(id))
         .collect()
 }

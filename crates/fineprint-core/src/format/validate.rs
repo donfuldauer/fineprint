@@ -65,6 +65,39 @@ pub(crate) fn required_variants(
     variants
 }
 
+/// CR 100.2a, 113.6n. How many copies of its card the rule `rule` allows in a deck, if it is one
+/// about that: a `ZONE_RULE` with the action `DECK_LIMIT` and `max`, a number or `ANY`
+/// (`u64::MAX`). No match reads it.
+pub(crate) fn stated_copy_limit(rule: &fineprint_dsl::ability::RuleModification) -> Option<u64> {
+    let max = rule.params.get("max")?;
+    let sound = rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
+        && rule.params.get("action")? == "DECK_LIMIT"
+        && rule.cost.is_none()
+        && rule.params.len() == 2;
+    let limit = if max == "ANY" {
+        u64::MAX
+    } else {
+        max.as_u64().filter(|n| *n > 0)?
+    };
+    sound.then_some(limit)
+}
+
+/// What the card says about the number of its copies in a deck. It never lowers the limit of the
+/// format.
+fn own_copy_limit(card: &fineprint_dsl::card::CardDefinitionDSL) -> Option<u64> {
+    use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+    let abilities = card.faces.iter().flat_map(|f| &f.abilities);
+    let effects = abilities.filter_map(|a| match a {
+        AbilityAST::Static(a) => Some(&a.effects),
+        _ => None,
+    });
+    let limits = effects.flatten().filter_map(|e| match e {
+        StaticEffect::Rule(rule) => stated_copy_limit(rule),
+        _ => None,
+    });
+    limits.max()
+}
+
 /// One line of a deck list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -481,7 +514,11 @@ pub fn validate_deck(
         let limit = if restricted {
             1
         } else {
-            u64::from(format.deck.max_copies)
+            catalog
+                .definition(id)
+                .and_then(own_copy_limit)
+                .unwrap_or(0)
+                .max(u64::from(format.deck.max_copies))
         };
         // CR 100.2a, CR 205.4c (basic land = basic supertype). Restricted cards are never exempt.
         let exempt =

@@ -167,6 +167,11 @@ pub trait CastState: Transactional {
     /// The modes of the spell or ability; `None` when it is not modal (CR 601.2b, 700.2).
     fn mode_spec(&self, req: &CastRequest) -> Option<ModeSpec>;
 
+    /// Whether the mode was chosen before and can't be chosen again (CR 700.2).
+    fn mode_spent(&self, _req: &CastRequest, _mode: u32) -> bool {
+        false
+    }
+
     /// The cost options once `modes` (original indices) are chosen (CR 601.2b).
     fn cost_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec;
 
@@ -1051,6 +1056,9 @@ fn mode_legal<S: CastState>(
     stack_object: ObjectId,
     mode: u32,
 ) -> bool {
+    if state.mode_spent(req, mode) {
+        return false;
+    }
     let spec = state.cost_spec(req, &[mode]);
     let n = spec.additional_costs.len();
     let within_budget =

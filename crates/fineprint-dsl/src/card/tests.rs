@@ -2368,3 +2368,37 @@ fn req_dsl_004_affected_names_the_tested_player_of_a_comparison() {
         assert!(sealed(test).verify_for_registration().is_err());
     }
 }
+
+/// REQ-DSL-004 (CR 613.4c): a size change can read these numbers of each changed object. A test of
+/// power can't.
+#[test]
+fn req_dsl_004_affected_has_attacks_attachments_and_keyword_sums() {
+    let sealed = |effect: Value| {
+        let mut def = definition();
+        def.faces[0].abilities = vec![ability_of(json!({
+            "kind":"STATIC","abilityId":"test.s","effects":[effect]
+        }))];
+        def.seal().expect("a definition")
+    };
+    let change = |affected: Value, power: Value| {
+        json!({"type":"CHAR","layer":"7c","affected":affected,
+            "modification":{"op":"MODIFY_PT","power":power,"toughness":0}})
+    };
+    let all = json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"});
+    for attr in [
+        json!("ATTACKS_THIS_TURN"),
+        json!({"ATTACHED":"Equipment"}),
+        json!({"KEYWORD_SUM":"BUSHIDO"}),
+    ] {
+        let read = json!({"ATTR":{"ref":"AFFECTED","attr":attr}});
+        let twice = json!({"MATH":{"op":"MUL","lhs":{"LITERAL":2},"rhs":read}});
+        for power in [read.clone(), twice] {
+            let def = sealed(change(all.clone(), power));
+            let json = def.to_canonical_json().unwrap();
+            assert_eq!(CardDefinitionDSL::from_json(&json), Ok(def));
+        }
+        let tested = json!({"zones":["BATTLEFIELD"],"pred":"POWER","cmp":"GT","value":read});
+        let def = sealed(change(tested, json!(1)));
+        assert!(def.verify_for_registration().is_err());
+    }
+}

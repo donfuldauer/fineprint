@@ -253,7 +253,7 @@ impl Names {
                     EventKind::Conjured => "conjure",
                     _ => continue,
                 };
-                if !record.digital_only {
+                if !record.digital_only && event.kind != EventKind::Conjured {
                     return None;
                 }
                 linked.insert(keyword);
@@ -279,11 +279,16 @@ impl Names {
                         work.extend(fields.values_mut());
                         continue;
                     }
-                    if !record.digital_only {
+                    let params = fields.get_mut("params")?;
+                    // Conjuring is also printed on cards that the card data doesn't flag.
+                    let conjures = matches!(
+                        params["kind"].as_str(),
+                        Some("CONJURE" | "CONJURE_FROM_BOOK" | "CONJURE_RANDOM" | "DUPLICATE")
+                    );
+                    if !record.digital_only && (!conjures || params.get("thenEdit").is_some()) {
                         return None;
                     }
                     found = true;
-                    let params = fields.get_mut("params")?;
                     if params.get("thenEdit").is_some() {
                         linked.insert("perpetual");
                     }
@@ -1305,8 +1310,11 @@ mod tests {
             if kind == "CONJURE" {
                 assert_eq!(params["definition"], input.card_def_id);
             }
+            // Conjuring is also read on a card that the data doesn't flag; a perpetual change isn't.
             input.digital_only = false;
-            assert!(!parser.parse(&input).fully_parsed());
+            let conjures = matches!(kind, "CONJURE" | "DUPLICATE" | "CONJURE_RANDOM")
+                && params.get("thenEdit").is_none();
+            assert_eq!(parser.parse(&input).fully_parsed(), conjures, "{text}");
         }
         assert!(
             !parser
@@ -1510,7 +1518,7 @@ mod tests {
     }
 
     /// REQ-ING-006, REQ-FMT-004. The book belongs to the granting card.
-    /// A quoted grant must pass the same catalog and digital-only guards.
+    /// A quoted grant must pass the same catalog guards.
     #[test]
     fn req_ing_006_granted_spellbook_is_linked_before_registration() {
         use crate::import::mtgjson::Atomic;
@@ -1553,7 +1561,8 @@ mod tests {
         assert_eq!(params["spellbook"], input.card_def_id);
         input.digital_only = false;
         input.keywords.clear();
-        assert!(!linked.parse(&input).fully_parsed());
+        // The card data doesn't flag every card that conjures.
+        assert!(linked.parse(&input).fully_parsed());
     }
 
     #[test]
@@ -1810,7 +1819,7 @@ mod tests {
             assert_eq!(ast["trigger"]["event"]["kind"], event);
             assert_eq!(ast["trigger"]["event"]["batch"], "ONE_OR_MORE");
             input.digital_only = false;
-            assert!(!parser.parse(&input).fully_parsed());
+            assert_eq!(parser.parse(&input).fully_parsed(), verb == "conjure");
         }
     }
 }

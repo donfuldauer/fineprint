@@ -101,7 +101,7 @@ fn operation(m: &LayerModification) -> &'static str {
         M::SetColors(_) => "SET_COLORS",
         M::AddColors(_) => "ADD_COLORS",
         M::AddAbility(_) => "ADD_ABILITY",
-        M::RemoveAllAbilities => "REMOVE_ALL_ABILITIES",
+        M::RemoveAllAbilities | M::RemoveNonmanaAbilities => "REMOVE_ALL_ABILITIES",
         M::RemoveKeyword(_) => "REMOVE_KEYWORD",
         M::ForbidKeyword(_) => "FORBID_KEYWORD",
         M::RemoveAbility { .. } => "REMOVE_ABILITY",

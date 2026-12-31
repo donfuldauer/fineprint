@@ -49,11 +49,12 @@ mod statics;
 mod tests;
 
 pub use self::common::{
-    ModeAST, ModeBounds, ModePeriod, ModeSetAST, PreviousTarget, StackTargetKind, StackTargets,
-    TargetCostCondition, TargetGroup, TargetMetric, TargetSlotAST, TargetTotal, XBound,
+    ModeAST, ModeBounds, ModePeriod, ModeSetAST, PreviousShare, PreviousTarget, PreviousTest,
+    StackTargetKind, StackTargets, TargetCostCondition, TargetGroup, TargetMetric, TargetSlotAST,
+    TargetTotal, XBound,
 };
 pub use self::cost::{
-    ActivationLimit, ActivationPermission, ActivationPrice, ActivationTiming, CostAST,
+    ActivationLimit, ActivationPermission, ActivationPrice, ActivationTiming, CostAST, CostGroup,
     PriceOperation,
 };
 pub use self::event::{
@@ -397,10 +398,15 @@ fn check_activated_modes(set: Option<&ModeSetAST>) -> JResult<()> {
     check_unrepeated_modes(set)
 }
 
-fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
-    if set.is_some_and(|m| m.once_per.is_some()) {
-        return Err("oncePer requires a triggered ability".into());
+/// An activated ability remembers its modes for a turn or for good, not from combat to combat.
+fn check_mode_memory(set: Option<&ModeSetAST>) -> JResult<()> {
+    if set.is_some_and(|m| m.once_per == Some(ModePeriod::LastCombat)) {
+        return Err("oncePer LAST_COMBAT requires a triggered ability".into());
     }
+    Ok(())
+}
+
+fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
     if set.is_some_and(|m| m.random.is_some()) {
         return Err("random modes require a triggered ability".into());
     }
@@ -408,6 +414,14 @@ fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
         return Err("differentTargets requires a triggered ability".into());
     }
     Ok(())
+}
+
+/// A spell resolves once, so it has no earlier choice to compare with.
+fn check_spell_modes(set: Option<&ModeSetAST>) -> JResult<()> {
+    if set.is_some_and(|m| m.once_per.is_some()) {
+        return Err("oncePer requires an activated or triggered ability".into());
+    }
+    check_ordinary_modes(set)
 }
 
 fn ordinary_modes(o: &mut Obj<'_>) -> JResult<Option<ModeSetAST>> {
@@ -432,7 +446,11 @@ impl SpellAbilityAST {
         Ok(SpellAbilityAST {
             base,
             targets: opt_targets(o)?,
-            modes: ordinary_modes(o)?,
+            modes: {
+                let set = opt_modes(o)?;
+                check_spell_modes(set.as_ref())?;
+                set
+            },
             effect: effect_req(o)?,
         })
     }
@@ -466,6 +484,7 @@ impl ActivatedAbilityAST {
             targets: opt_targets(o)?,
             modes: {
                 let set = ordinary_modes(o)?;
+                check_mode_memory(set.as_ref())?;
                 check_activated_modes(set.as_ref())?;
                 set
             },
@@ -758,7 +777,7 @@ fn put_head<M: SerializeMap>(m: &mut M, kind: &str, base: &AbilityBase) -> Resul
 
 impl Members for SpellAbilityAST {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
-        ser_check(check_ordinary_modes(self.modes.as_ref()))?;
+        ser_check(check_spell_modes(self.modes.as_ref()))?;
         put_head(m, "SPELL", &self.base)?;
         put_targets(m, self.targets.as_ref())?;
         put_opt(m, "modes", self.modes.as_ref())?;
@@ -770,6 +789,7 @@ impl Members for ActivatedAbilityAST {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         ser_check(self.check())?;
         ser_check(check_ordinary_modes(self.modes.as_ref()))?;
+        ser_check(check_mode_memory(self.modes.as_ref()))?;
         ser_check(check_activated_modes(self.modes.as_ref()))?;
         put_head(m, "ACTIVATED", &self.base)?;
         m.serialize_entry("cost", &self.cost)?;

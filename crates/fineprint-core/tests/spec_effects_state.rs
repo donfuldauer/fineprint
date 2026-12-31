@@ -50,6 +50,7 @@ fn phase_out() -> Instruction {
     Instruction::PhaseOut {
         objects: x(),
         until_source_leaves: false,
+        until_source_untaps: false,
         tap_on_phase_in: false,
     }
 }
@@ -154,7 +155,10 @@ fn c3_objects_choice_replays_identically_req_dsl_011_req_core_006() {
     let mut h = SHost::new();
     let xx = h.creature(P1);
     let y = h.creature(P1);
-    let i = Instruction::Blight { n: lit(2) };
+    let i = Instruction::Blight {
+        n: lit(2),
+        player: None,
+    };
     let r = sreplay_check(h, &ctx(P1), &i, &[pick(&[y])]);
     assert_eq!(r.requests[0].chooser, P1);
     assert_eq!(candidates(&r.requests[0]), vec![xx, y]);
@@ -912,7 +916,10 @@ fn s10_goad_req_dsl_010_req_zone_001_cr_701_15a_cr_701_15c_cr_701_15d() {
     let r = srun(
         h,
         &cx(P1, &[e, d, c, b, a]),
-        &Instruction::Goad { objects: x() },
+        &Instruction::Goad {
+            objects: x(),
+            ends: false,
+        },
     )
     .ok();
     assert_eq!(r.calls(), vec![Call::Goad(a, P1), Call::Goad(c, P1)]);

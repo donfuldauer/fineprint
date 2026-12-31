@@ -255,6 +255,7 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
         | CostAST::Sacrifice { count, .. }
         | CostAST::ReturnManyToHand { count, .. }
         | CostAST::RevealMany { count, .. }
+        | CostAST::BeholdMany { count, .. }
         | CostAST::ExileFromZone {
             count: Some(count),
             min_total_mv: None,
@@ -284,7 +285,10 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
 fn only_shows(node: &CostAST) -> bool {
     matches!(
         node,
-        CostAST::Reveal { .. } | CostAST::RevealMany { .. } | CostAST::Behold { exile: false, .. }
+        CostAST::Reveal { .. }
+            | CostAST::RevealMany { .. }
+            | CostAST::BeholdMany { .. }
+            | CostAST::Behold { exile: false, .. }
     )
 }
 
@@ -520,6 +524,9 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::BaseToughness { value, .. } => fixed(value).then_some(Layer::L7d),
         PredicateAST::SameAs { .. }
         | PredicateAST::CouldBeTargetOf { .. }
+        | PredicateAST::CouldProduce { .. }
+        | PredicateAST::Targets { .. }
+        | PredicateAST::ControllerMatches { .. }
         | PredicateAST::AttachedTo { .. }
         | PredicateAST::HasAttached { .. }
         | PredicateAST::Blocks { .. }
@@ -531,7 +538,17 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::CrewedThisTurn { .. }
         | PredicateAST::CountersPutThisTurn { .. }
         | PredicateAST::AttackedLastTurn { .. }
+        | PredicateAST::AttackedThisTurn { .. }
+        | PredicateAST::CouldBeEnchantedBy { .. }
         | PredicateAST::ControlledSinceTurnBegan
+        | PredicateAST::ControlledSinceYourTurnBegan
+        | PredicateAST::ProtectedBy { .. }
+        | PredicateAST::HasMost { .. }
+        | PredicateAST::Enchants { .. }
+        | PredicateAST::BandedWith { .. }
+        | PredicateAST::ExploitedBy { .. }
+        | PredicateAST::DrawnThisTurn { .. }
+        | PredicateAST::EnteredSinceYourLastTurn
         | PredicateAST::CastFromZone { .. }
         | PredicateAST::ZonePosition { .. }
         | PredicateAST::Shares { .. }
@@ -565,7 +582,8 @@ pub(crate) fn reads_status(selector: &ObjectSelectorAST) -> bool {
 }
 
 fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
-    match node {
+    match node.ungrouped() {
+        CostAST::TapPower { selector, .. } | CostAST::BeholdMany { selector, .. } => Some(selector),
         CostAST::TapObjects { selector, .. }
         | CostAST::UntapObjects { selector, .. }
         | CostAST::Sacrifice { selector, .. }
@@ -586,7 +604,8 @@ fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
 }
 
 fn amount_of(node: &CostAST) -> Option<&ValueExpressionAST> {
-    match node {
+    match node.ungrouped() {
+        CostAST::TapPower { least: v, .. } | CostAST::BeholdMany { count: v, .. } => Some(v),
         CostAST::PayLife { amount: v }
         | CostAST::PayEnergy { amount: v }
         | CostAST::PlayersGainLife { amount: v, .. }
@@ -617,14 +636,14 @@ fn zones_of(node: &CostAST) -> (Vec<Zone>, &'static [Zone]) {
         Some(ObjectSelectorAST::Filter(f)) => f.zones.clone().unwrap_or_default(),
         _ => vec![],
     };
-    let to: &[Zone] = match node {
+    let to: &[Zone] = match node.ungrouped() {
         CostAST::Sacrifice { .. } => &[Zone::Graveyard],
         CostAST::ReturnToHand { .. } | CostAST::ReturnManyToHand { .. } => &[Zone::Hand],
         CostAST::Discard { .. } => {
             from.push(Zone::Hand);
             &[Zone::Graveyard]
         }
-        CostAST::Reveal { .. } | CostAST::RevealMany { .. } => {
+        CostAST::Reveal { .. } | CostAST::RevealMany { .. } | CostAST::BeholdMany { .. } => {
             from.push(Zone::Hand);
             &[]
         }
@@ -837,7 +856,14 @@ fn try_evaluate<'a, S: CostHost>(
             rule,
         },
     };
-    Ok(match &leaf.node {
+    Ok(match leaf.node.ungrouped() {
+        // The host's rule gives the total.
+        CostAST::TapPower { .. } | CostAST::Grouped { .. } => Item::Unpayable,
+        CostAST::BeholdMany { selector, count: k } => pick(
+            CostAction::Behold { exile: false },
+            Some(selector),
+            Goal::Count(count(k)?),
+        ),
         CostAST::TapSource => Item::Symbol(CostAction::Tap),
         CostAST::UntapSource => Item::Symbol(CostAction::Untap),
         CostAST::TapObjects { selector, count: k } => {
@@ -889,6 +915,7 @@ fn try_evaluate<'a, S: CostHost>(
                 pick(action, Some(from), Goal::Count(1))
             }
         },
+        node if super::payer_counters(node).is_some() => Item::Nothing,
         CostAST::PutCounters { on, kind, amount } => match count(amount)? {
             0 => Item::Nothing,
             amount => {

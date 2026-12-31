@@ -197,8 +197,10 @@ fn stands_alone(script: &Value) -> bool {
 }
 
 /// The variables that the engine itself gives to an effect.
-const GIVEN: [&str; 18] = [
+const GIVEN: [&str; 20] = [
     "$cascade",
+    "$champion",
+    "$cumulative",
     "$echoController",
     "$effectRecipient",
     "$entryX",
@@ -225,6 +227,10 @@ fn paid_verb(cost: &CostAST) -> Option<&'static str> {
         CostAST::Discard { .. } => Some("discarded"),
         CostAST::TapObjects { .. } => Some("tapped"),
         CostAST::ExileFromZone { .. } => Some("exiled"),
+        CostAST::ExileToGraveyard { .. } => Some("exiled"),
+        CostAST::ReturnToHand { .. } => Some("returned"),
+        CostAST::Grouped { cost, .. } => paid_verb(cost),
+        CostAST::Behold { exile: false, .. } => Some("beheld"),
         CostAST::RemoveCounters { .. } => Some("countersRemoved"),
         _ => None,
     }
@@ -271,9 +277,14 @@ impl Judge {
         };
         if paid.contains("sacrificed") {
             bound.insert("$costSacrificed".into());
+            bound.insert("$costSacrificedBefore".into());
+        }
+        if paid.contains("tapped") {
+            bound.insert("$costTapped".into());
         }
         if paid.contains("exiled") {
             bound.insert("$costExiled".into());
+            bound.insert("$costExiledBefore".into());
         }
         Judge {
             lenient,

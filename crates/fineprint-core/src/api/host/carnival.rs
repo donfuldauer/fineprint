@@ -236,8 +236,19 @@ impl World {
         if visited > 0 && self.uses_turn_fact("controller.venuesVisitedThisTurn") {
             let n = self.play.chronicle.venues.entry(p).or_default();
             *n = n.saturating_add(visited);
+            self.refresh_counts()?;
         }
         // One roll, however many venues it visits.
+        if let Some(roll) = events.first_mut() {
+            self.count_die(roll);
+            let ordinal = roll.fields.get("turnOrdinal").cloned();
+            for event in &mut events {
+                let ordinal = ordinal.clone().into_iter();
+                event
+                    .fields
+                    .extend(ordinal.map(|n| ("turnOrdinal".to_owned(), n)));
+            }
+        }
         if let Some(roll) = events.first() {
             self.publish_chance(roll);
         }

@@ -651,6 +651,10 @@ impl World {
                             ("tapUnlessReveal" | "tapUnlessBehold", FilterValue::Predicate(_)) => {
                                 set.len() == 1
                             }
+                            (
+                                super::replacement::COUNTER_IF_REVEAL,
+                                FilterValue::Predicate(_),
+                            ) => amount && !set.contains_key("counterMultiplier"),
                             ("counterFilter", FilterValue::Predicate(_)) => {
                                 filtered || named("CREATURES_DIED")
                             }

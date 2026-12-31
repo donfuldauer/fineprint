@@ -260,7 +260,50 @@ pub(super) fn keeps_damage(rule: &RuleModification) -> bool {
             .is_some_and(|v| v == "KEEP_DAMAGE")
 }
 
+/// Whether `rule` lets every source deal its damage as though it had wither (CR 702.80).
+pub(super) fn withers(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::DamageRule && rule.params.get("action").is_some_and(|v| v == "AS_WITHER")
+}
+
+/// Whether `rule` lets all damage to its players be dealt as though the source had infect
+/// (CR 702.90b).
+pub(super) fn infects(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::DamageRule && rule.params.get("action").is_some_and(|v| v == "AS_INFECT")
+}
+
+/// Whether damage that would take every loyalty counter of an object of `rule` leaves one.
+pub(super) fn leaves_one(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::DamageRule
+        && (rule.params.get("action")).is_some_and(|v| v == "LEAVE_ONE_LOYALTY")
+}
+
 impl World {
+    /// CR 120.3c, 614.1. How many loyalty counters damage of `amount` takes from `id`, of which
+    /// `left` remain.
+    pub(super) fn loyalty_loss(&self, id: ObjectId, left: i64, amount: i64) -> i64 {
+        let rules = self.play.rules.entries(RuleKind::DamageRule);
+        let kept = amount >= left
+            && (rules.iter())
+                .any(|e| leaves_one(&e.modification) && self.combat_selects(e, "objects", id));
+        if kept { (left - 1).max(0) } else { amount }
+    }
+
+    /// CR 702.80, 702.90b, 609.4. Tells the events whether all damage withers now, and to which
+    /// players it is dealt as though its source had infect.
+    pub(super) fn note_wither(&mut self) {
+        let rules = &self.play.rules;
+        let mut entries = rules.entries(RuleKind::DamageRule).iter();
+        let all = entries.any(|e| withers(&e.modification));
+        let infected = (self.zones.players().into_iter())
+            .filter(|&p| {
+                let mut own = rules.applying(RuleKind::DamageRule, p);
+                own.any(|e| infects(&e.modification))
+            })
+            .collect();
+        self.events.set_all_wither(all);
+        self.events.set_infected(infected);
+    }
+
     /// CR 514.2. The permanents from which this cleanup step removes no damage.
     pub(super) fn damage_kept(&self) -> BTreeSet<ObjectId> {
         let rules: Vec<_> = self
@@ -284,14 +327,23 @@ pub(super) fn damage_rule_fault(rule: &RuleModification) -> Option<String> {
     if rule.kind != RuleKind::DamageRule {
         return None;
     }
-    if keeps_damage(rule) {
+    if withers(rule) {
+        return (rule.params.len() != 1).then(|| "AS_WITHER takes nothing else".into());
+    }
+    if infects(rule) {
+        let known = |k: &String| matches!(k.as_str(), "action" | "players");
+        let sound = rule.params.contains_key("players") && rule.params.keys().all(known);
+        return (!sound).then(|| "AS_INFECT needs `players` and nothing else".into());
+    }
+    if keeps_damage(rule) || leaves_one(rule) {
         let objects = rule.params.get("objects").cloned().unwrap_or_default();
         let sound = rule
             .params
             .keys()
             .all(|k| k == "action" || k.trim_start_matches("bound:") == "objects")
             && serde_json::from_value::<fineprint_dsl::expr::ObjectSelectorAST>(objects).is_ok();
-        return (!sound).then(|| "KEEP_DAMAGE needs `objects` and nothing else".into());
+        return (!sound)
+            .then(|| "DAMAGE_RULE: this action needs `objects` and nothing else".into());
     }
     let Some(a) = ability_of(rule) else {
         return Some("DAMAGE_RULE needs a REPLACEMENT ability".into());

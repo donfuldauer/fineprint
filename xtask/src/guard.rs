@@ -710,14 +710,36 @@ fn allowed_by_marker(raw: &str) -> bool {
 fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
     match (path, function) {
         ("layers/post/rules.rs", "procedure") => true,
-        ("api/host.rs", "skip_draw_step") => kind == "Skip",
+        ("api/host/extra_turns.rs", "skips_step") => kind == "Skip",
+        // Deck construction (CR 100.2a), which no match reads.
+        ("format/validate.rs", "stated_copy_limit") => kind == "ZoneRule",
+        ("api/host/rules.rs", "night_banned") => kind == "Prohibition",
+        // Only refuses definitions.
+        ("api/host/silent_shapes.rs", "combat_number_fault") => matches!(
+            kind,
+            "AttackAsThough"
+                | "BlockCapacity"
+                | "BlockRestriction"
+                | "BlockRequirement"
+                | "AttackRequirement"
+                | "DamageAssignment"
+                | "TriggerRule"
+        ),
+        ("api/host/symbols.rs", "x_law_fault") => kind == "TimingPermission",
+        ("api/host/past_events.rs", "goaded_fault") => kind == "BlockRestriction",
         // The permanents that the legend rule doesn't apply to (CR 704.5j).
         ("api/host.rs", "run_sba_pass") => kind == "SbaRule",
         // A land played while an instruction resolves (CR 305.2, 608.2g).
         ("api/host/stack.rs", "nested_land") => kind == "PlayPermission",
         ("api/host/rules.rs", "keep_mana") => kind == "ManaRule",
         ("api/host/rules.rs", "life_prohibited") => kind == "LifeRule",
-        ("api/host/rules.rs", "search_prohibited") => kind == "Prohibition",
+        (
+            "api/host/rules.rs",
+            "search_prohibited"
+            | "monarchy_prohibited"
+            | "venture_prohibited"
+            | "further_spells_fault",
+        ) => kind == "Prohibition",
         ("api/host/rules.rs", "draw_prohibited" | "offers_reveal") => kind == "DrawRule",
         ("api/host/state.rs", "flip_prohibited") => kind == "Prohibition",
         ("api/host/instructions.rs", "prohibited") => kind == "Prohibition",
@@ -726,6 +748,22 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // Produces the requirement of an encore token (CR 702.141a).
         ("api/host/activated_keywords.rs", "attack_requirement") => kind == "AttackRequirement",
         ("api/host/rules.rs", "loss_immunity") => kind == "WinLoseRule",
+        ("api/host/rules.rs", "damage_floor" | "life_floor_fault") => kind == "LifeRule",
+        ("api/host/event_details.rs", "ward_silenced" | "extra_rooms") => kind == "TriggerRule",
+        ("api/host/loyalty_window.rs", "boasts_twice" | "exhausts_again" | "power_up_extras") => {
+            kind == "TimingPermission"
+        }
+        // What lethal damage is measured by (CR 120.6), attacking without tapping, whether a
+        // requirement asks a creature to attack, and the cards that a surveil looks at.
+        ("api/host/combat.rs", "lethal_by_power") => kind == "SbaRule",
+        ("api/host/combat.rs", "attacks_untapped") => kind == "AttackAsThough",
+        ("api/host/past_events.rs", "had_to_attack") => kind == "AttackRequirement",
+        ("api/host/action_native.rs", "surveil_extras") => kind == "ZoneRule",
+        // Prices a spell by what targets it (CR 113.6b).
+        ("api/host/cost_laws.rs", "prices_targeting_itself") => {
+            matches!(kind, "CostReduction" | "CostIncrease")
+        }
+        ("api/host/play.rs", "exile_look_fault") => kind == "ZoneRule",
         ("api/host/rules.rs", "graveyard_abilities_lost")
         | ("layers/post/rules.rs", "removes_graveyard_abilities") => kind == "ZoneRule",
         ("api/host/rules.rs", "station_count") => kind == "StationSubstitute",
@@ -741,10 +779,12 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("actions/generate.rs", "check_cast") => {
             matches!(kind, "CastPermission" | "TimingPermission")
         }
-        (
-            "actions/generate.rs",
-            "cast_prohibition" | "activation_prohibition" | "check_special_kind",
-        ) => kind == "Prohibition",
+        ("actions/generate.rs", "cast_prohibition" | "activation_prohibition") => {
+            kind == "Prohibition"
+        }
+        ("actions/generate.rs", "check_special_kind") => {
+            matches!(kind, "Prohibition" | "TimingPermission")
+        }
         ("layers/post/rules.rs", "cost_stages") => matches!(
             kind,
             "AltCostGrant"
@@ -760,7 +800,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("casting/announce.rs", "targeting_allows") | ("api/host/resolve.rs", "candidates") => {
             kind == "TargetingRule"
         }
-        ("combat/attack.rs", "new" | "restricted") => matches!(
+        ("combat/attack.rs", "new" | "restricted" | "barred_from") => matches!(
             kind,
             "AttackAsThough"
                 | "AttackRestriction"
@@ -769,7 +809,18 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "HasteAsThough"
         ),
         // The additional votes of a player (CR 701.38d).
-        ("api/host/flow.rs", "extra_votes") => kind == "ZoneRule",
+        ("api/host/flow.rs", "extra_votes" | "vote_chooser") => kind == "ZoneRule",
+        ("api/host/rules.rs", "draw_along" | "along") => kind == "DrawRule",
+        ("api/host/rules.rs", "show_draw") => kind == "ZoneRule",
+        ("api/host/rules.rs", "action_only_fault") => matches!(kind, "DrawRule" | "ZoneRule"),
+        ("api/host/rules.rs", "controls_searches") => kind == "ZoneRule",
+        // The number of copies that a card allows in a deck; it reads no RuleSet.
+        // A limit on counters is read by the checks themselves (CR 704.5r).
+        ("api/host/loop_reads.rs", "growth_is_read") => kind == "SbaRule",
+        // Only refuses definitions.
+        ("api/host/silent_shapes.rs", "object_law_fault") => {
+            matches!(kind, "Prohibition" | "SbaRule" | "ZoneRule")
+        }
         // Checks the parameters of a definition; it reads no RuleSet.
         ("combat/attack.rs", "company_fault") => {
             matches!(kind, "AttackRestriction" | "BlockRestriction")
@@ -794,6 +845,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/combat.rs", "live_rules") => matches!(
             kind,
             "AttackCost"
+                | "AttackRestriction"
                 | "BlockCost"
                 | "CostIncrease"
                 | "Prohibition"
@@ -807,6 +859,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "TimingPermission"
                 | "AdditionalLandPlay"
                 | "MaxHandSize"
+                | "BlockCapacity"
                 | "AltCostGrant"
                 | "PaymentMethod"
                 | "CostReduction"
@@ -875,7 +928,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             matches!(kind, "AdditionalCostRequire" | "CastPermission")
         }
         ("api/host/payments.rs", "face_rules" | "alternative_grants" | "alternative_usage")
-        | ("api/host/play.rs", "printed_alternative") => kind == "AltCostGrant",
+        | (
+            "api/host/play.rs",
+            "printed_alternative" | "times_itself" | "prices_mode" | "alternative_timing_fault",
+        ) => kind == "AltCostGrant",
         (
             "api/host/payments.rs",
             "intrinsic_price" | "applicable_stages" | "keyword_price_fault",
@@ -909,10 +965,16 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // Readers and load checks of members that any effect of the kind can have. Each decides by
         // the action or the member that it names, never by the card.
         ("api/host/flow.rs", "consume_spell_prices") => {
-            matches!(kind, "Prohibition" | "PaymentMethod" | "TimingPermission")
+            matches!(
+                kind,
+                "Prohibition" | "PaymentMethod" | "TimingPermission" | "AltCostGrant"
+            )
         }
         ("api/host/cast_grants.rs", "next_cast_fault") => {
-            matches!(kind, "ZoneRule" | "PaymentMethod" | "TimingPermission")
+            matches!(
+                kind,
+                "ZoneRule" | "PaymentMethod" | "TimingPermission" | "AltCostGrant"
+            )
         }
         ("api/host/cast_facts.rs", "is_fact")
         | (
@@ -926,7 +988,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         | ("api/host/silent_shapes.rs", "cause_fault") => kind == "Prohibition",
         // Only refuses definitions.
         ("api/host/silent_shapes.rs", "ban_fault") => {
-            matches!(kind, "MaxHandSize" | "Prohibition" | "ZoneRule")
+            matches!(
+                kind,
+                "AttackRestriction" | "Evasion" | "MaxHandSize" | "Prohibition" | "ZoneRule"
+            )
         }
         ("api/host/combat.rs", "targeting_parts")
         | ("api/host/silent_shapes.rs", "targeting_fault") => kind == "TargetingRule",
@@ -939,8 +1004,11 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             kind,
             "CastPermission" | "PlayPermission" | "CostReduction" | "CostIncrease"
         ),
-        ("api/host/specials.rs", "reduced_special") => kind == "CostReduction",
+        ("api/host/specials.rs", "changed_special" | "special_cost_fault") => {
+            matches!(kind, "CostReduction" | "CostIncrease")
+        }
         ("api/host/cast_grants.rs", "is_own_grant") => kind == "ZoneRule",
+        ("api/host/leader.rs", "tax_fault" | "tax_life") => kind == "ZoneRule",
         ("api/host/play.rs", "use_limit_fault") => kind == "CastPermission",
         ("api/host/play.rs", "look_permission_fault") => {
             matches!(kind, "CastPermission" | "PlayPermission")
@@ -964,16 +1032,25 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             | "fix_damage_rule"
             | "register_damage_rules"
             | "keeps_damage"
-            | "damage_kept",
+            | "damage_kept"
+            | "withers"
+            | "infects"
+            | "leaves_one"
+            | "loyalty_loss"
+            | "note_wither",
         ) => kind == "DamageRule",
+        ("combat/attack.rs", "requirement_fault") | ("api/host/combat.rs", "declaring_player") => {
+            matches!(kind, "AttackRequirement" | "BlockRequirement")
+        }
         ("api/host/entry_ban.rs", "entry_ban_fault" | "without_banned_entries") => {
             kind == "Prohibition"
         }
         ("api/host/extra_turns.rs", "skipped_turn_fault" | "skips_extra_turns") => kind == "Skip",
+        ("api/host/fixed_refs.rs", "fix_hand_size") => kind == "BlockCapacity",
         ("api/host/fixed_refs.rs", "fix_generic_amount") => {
             matches!(
                 kind,
-                "AttackCost" | "BlockCost" | "AdditionalLandPlay" | "MaxHandSize"
+                "AttackCost" | "BlockCost" | "AdditionalLandPlay" | "MaxHandSize" | "BlockCapacity"
             )
         }
         (
@@ -1002,15 +1079,21 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // by the action or the member that it names, never by the card.
         ("api/host/cost_laws.rs", "cost_law_fault") => matches!(
             kind,
-            "CostReduction" | "CostIncrease" | "ManaRule" | "CastPermission" | "ZoneRule"
+            "PlayPermission"
+                | "CostReduction"
+                | "CostIncrease"
+                | "ManaRule"
+                | "CastPermission"
+                | "ZoneRule"
         ),
-        ("api/host/cost_laws.rs", "cost_ban_fault" | "cost_banned" | "copy_banned") => {
+        ("api/host/cost_laws.rs", "cost_ban_fault" | "cost_banned_for" | "copy_banned") => {
             kind == "Prohibition"
         }
-        ("api/host/cost_laws.rs", "lost_becomes") => kind == "ManaRule",
-        ("api/host/cost_laws.rs", "permissions_with" | "permission_counters") => {
-            kind == "CastPermission"
-        }
+        ("api/host/cost_laws.rs", "lost_becomes" | "refuses_mana") => kind == "ManaRule",
+        (
+            "api/host/cost_laws.rs",
+            "permissions_with" | "permission_extras" | "permission_price",
+        ) => kind == "CastPermission",
         ("api/inspect.rs", "rules") => kind == "ALL",
         _ => false,
     }

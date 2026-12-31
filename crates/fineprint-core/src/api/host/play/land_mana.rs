@@ -26,6 +26,7 @@ enum Lands {
 fn output_set(a: &ActivatedAbilityAST) -> Option<(Lands, &[InstructionMode])> {
     let [
         Instruction::ChooseMode {
+            random: None,
             hidden: None,
             chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
             min: 1,
@@ -122,6 +123,12 @@ impl World {
         };
         let n = self.permanents.ids().iter().filter(|id| could(id)).count();
         i64::try_from(n).unwrap_or(i64::MAX)
+    }
+
+    /// CR 106.7. Whether the land `id` could produce mana of that type.
+    pub(in crate::api::host) fn land_could_produce(&self, id: ObjectId, mana: ManaType) -> bool {
+        self.live_controller(id)
+            .is_some_and(|p| self.land_types(p, Lands::Only(id), false).contains(&mana))
     }
 
     // Costs, timing restrictions and existing tap status are deliberately

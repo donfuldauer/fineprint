@@ -18,9 +18,11 @@ const MIRACLE_LESS: &str = "reduce";
 
 /// The keywords with one mana cost that is filled in here. FLASHBACK and ESCAPE read the flag
 /// themselves, as part of their own definition.
-const FILLED: [&str; 9] = [
+const FILLED: [&str; 11] = [
+    "BEAM_ME_UP",
     "BLITZ",
     "EMBALM",
+    "EMERGE",
     "ENCORE",
     "ETERNALIZE",
     "FORETELL",

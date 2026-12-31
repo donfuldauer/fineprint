@@ -111,6 +111,21 @@ pub trait SbaEnvironment {
     fn legend_exempt(&self, _object: ObjectId) -> bool {
         false
     }
+    /// Whether an effect says that this luminary isn't put into a graveyard for having no loyalty
+    /// (CR 101.2, 704.5i).
+    fn loyalty_exempt(&self, _object: ObjectId) -> bool {
+        false
+    }
+    /// The number that lethal damage to this creature is compared with, if an effect says that it
+    /// isn't its toughness (CR 101.2, 704.5g).
+    fn lethal_size(&self, _object: ObjectId) -> Option<i64> {
+        None
+    }
+    /// The damage marked on this creature that counts as lethal damage, if an effect says that only
+    /// the damage of a single source does (CR 101.2, 704.5g).
+    fn lethal_marked(&self, _object: ObjectId) -> Option<i64> {
+        None
+    }
     /// Whether a live effect disallows game loss for this player (CR 101.2).
     fn cannot_lose(&self, _player: PlayerId) -> bool {
         false
@@ -488,6 +503,12 @@ pub trait SbaEnvironment {
 pub struct StoredSbaEnvironment {
     /// The permanents that the "legend rule" doesn't apply to for this check (CR 704.5j).
     pub legend_exempt: BTreeSet<ObjectId>,
+    /// The luminaries that stay with loyalty 0 for this check (CR 704.5i).
+    pub loyalty_exempt: BTreeSet<ObjectId>,
+    /// What lethal damage is compared with instead of the toughness, for this check (CR 704.5g).
+    pub lethal_sizes: BTreeMap<ObjectId, i64>,
+    /// The damage that counts as lethal damage instead of all that is marked, for this check.
+    pub lethal_marks: BTreeMap<ObjectId, i64>,
     /// Players protected from loss for this check.
     pub cannot_lose: BTreeSet<PlayerId>,
     /// The game variant.
@@ -537,12 +558,15 @@ pub struct StoredSbaEnvironment {
     pub attachment_since: BTreeMap<ObjectId, u64>,
 }
 
-crate::rename::rename_ids!(StoredSbaEnvironment { legend_exempt, spell_copies, card_copies, exempt, deathtouch, world_since, illegal_aura_targets, illegal_equipment_targets, counter_limits, saga_final_chapter, chapter_pending, bottommost_dungeons, room_pending, battle_protectors, illegal_protectors, battle_pending, attachment_since } keep { cannot_lose, variant });
+crate::rename::rename_ids!(StoredSbaEnvironment { legend_exempt, loyalty_exempt, lethal_sizes, lethal_marks, spell_copies, card_copies, exempt, deathtouch, world_since, illegal_aura_targets, illegal_equipment_targets, counter_limits, saga_final_chapter, chapter_pending, bottommost_dungeons, room_pending, battle_protectors, illegal_protectors, battle_pending, attachment_since } keep { cannot_lose, variant });
 
 impl Default for StoredSbaEnvironment {
     fn default() -> StoredSbaEnvironment {
         StoredSbaEnvironment {
             legend_exempt: BTreeSet::new(),
+            loyalty_exempt: BTreeSet::new(),
+            lethal_sizes: BTreeMap::new(),
+            lethal_marks: BTreeMap::new(),
             cannot_lose: BTreeSet::new(),
             variant: GameVariant::Standard,
             spell_copies: BTreeSet::new(),
@@ -568,6 +592,15 @@ impl Default for StoredSbaEnvironment {
 impl SbaEnvironment for StoredSbaEnvironment {
     fn legend_exempt(&self, object: ObjectId) -> bool {
         self.legend_exempt.contains(&object)
+    }
+    fn loyalty_exempt(&self, object: ObjectId) -> bool {
+        self.loyalty_exempt.contains(&object)
+    }
+    fn lethal_size(&self, object: ObjectId) -> Option<i64> {
+        self.lethal_sizes.get(&object).copied()
+    }
+    fn lethal_marked(&self, object: ObjectId) -> Option<i64> {
+        self.lethal_marks.get(&object).copied()
     }
     fn cannot_lose(&self, player: PlayerId) -> bool {
         self.cannot_lose.contains(&player)

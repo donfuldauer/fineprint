@@ -288,8 +288,9 @@ fn a_rule_that_skips_another_step_is_reported() {
         skip_faults(rule)
     };
     assert!(skip("step", "DRAW").is_empty());
+    assert!(skip("step", "UPKEEP").is_empty());
     assert!(skip("turn", "EXTRA").is_empty());
-    for step in ["UPKEEP", "UNTAP"] {
+    for step in ["UNTAP", "END"] {
         assert!(!skip("step", step).is_empty(), "{step}");
     }
 }

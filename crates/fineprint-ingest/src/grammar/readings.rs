@@ -4,7 +4,8 @@
 
 //! Readings of single lines that the grammar doesn't cover, written once and kept as data outside
 //! the repository (REQ-ING-007). A reading stands for one line of one card and counts only while
-//! the card prints exactly that line. The grammar always goes first; a reading that doesn't
+//! the card prints exactly that line. The grammar goes first unless the reading is marked
+//! `"override": true`, as when a later line needs something that this one remembers; a reading that doesn't
 //! compile, or whose definition fails the usual checks, leaves the line unread.
 
 use super::Grammar;
@@ -37,11 +38,18 @@ pub struct Readings {
     lines: BTreeMap<Key, Reading>,
     /// How many of the lines after it a reading also stands for.
     covers: BTreeMap<Key, usize>,
+    /// The readings that also stand for a line that the grammar reads.
+    overrides: BTreeSet<Key>,
 }
 
+/// One entry: its line, the reading, how many lines after it belong to it, and whether it goes
+/// before the grammar.
+type Entry = (Key, Reading, usize, bool);
+
 /// `{sourceId, face, ability, textHash}` with either `words` or `abilities`. With `covers`, the
-/// number of following lines that belong to the line, the hash is that of all of them.
-fn entry(mut fields: Map<String, Value>) -> Option<(Key, Reading, usize)> {
+/// number of following lines that belong to the line, the hash is that of all of them. `override`
+/// is `true` or absent.
+fn entry(mut fields: Map<String, Value>) -> Option<Entry> {
     let mut text = |key: &str| match fields.remove(key) {
         Some(Value::String(s)) if !s.trim().is_empty() => Some(s),
         _ => None,
@@ -53,12 +61,17 @@ fn entry(mut fields: Map<String, Value>) -> Option<(Key, Reading, usize)> {
         None => 0,
         Some(n) => usize::try_from(n.as_u64().filter(|n| (1..=MAX_COVERED).contains(n))?).ok()?,
     };
+    let first = match fields.remove("override") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return None,
+    };
     let reading = match (fields.remove("words"), fields.remove("abilities")) {
         (Some(Value::String(words)), None) if !words.trim().is_empty() => Reading::Words(words),
         (None, Some(Value::Array(nodes))) if !nodes.is_empty() => Reading::Abilities(nodes),
         _ => return None,
     };
-    fields.is_empty().then_some((key, reading, covers))
+    fields.is_empty().then_some((key, reading, covers, first))
 }
 
 impl Readings {
@@ -87,9 +100,13 @@ impl Readings {
                 Value::Object(fields) => entry(fields),
                 _ => None,
             };
-            let (key, reading, covers) = entry.ok_or_else(|| format!("invalid reading {n}"))?;
+            let (key, reading, covers, first) =
+                entry.ok_or_else(|| format!("invalid reading {n}"))?;
             if covers > 0 {
                 out.covers.insert(key.clone(), covers);
+            }
+            if first {
+                out.overrides.insert(key.clone());
             }
             if out.lines.insert(key, reading).is_some() {
                 return Err(format!("reading {n} is for a line that has one"));
@@ -100,9 +117,11 @@ impl Readings {
 
     /// The reading of a line with this key. The entry can number the line without regard to the
     /// `joined` lines before it that are options of a line above them.
-    fn of(&self, (card, face, at, hash): &Key, joined: usize) -> Option<&Reading> {
-        (*at..=at.saturating_add(joined))
-            .find_map(|at| self.lines.get(&(card.clone(), *face, at, hash.clone())))
+    fn of(&self, (card, face, at, hash): &Key, joined: usize) -> Option<(&Key, &Reading)> {
+        (*at..=at.saturating_add(joined)).find_map(|at| {
+            self.lines
+                .get_key_value(&(card.clone(), *face, at, hash.clone()))
+        })
     }
 
     /// The number of lines.
@@ -201,6 +220,7 @@ impl Grammar<'_> {
         let before = self.readings.lines.len();
         self.readings.lines.retain(|(id, ..), _| id != card);
         self.readings.covers.retain(|(id, ..), _| id != card);
+        self.readings.overrides.retain(|(id, ..)| id != card);
         self.readings.lines.len() < before
     }
 
@@ -246,6 +266,36 @@ impl Grammar<'_> {
         }
     }
 
+    /// The key of a line, and how many lines before it are options of a line above them.
+    fn line_key(
+        record: &NormalizedCardRecord,
+        (f, a): (usize, usize),
+        lines: &[TokenizedAbility],
+    ) -> Option<(Key, usize)> {
+        let line = lines.get(a)?;
+        let joined = lines[..a]
+            .iter()
+            .map(|l| l.original.matches('\n').count())
+            .sum();
+        let hash = sha256(line.original.as_bytes()).to_hex();
+        Some(((record.card_def_id.clone(), f, a, hash), joined))
+    }
+
+    /// Whether the line has a written reading that goes before the grammar.
+    pub(super) fn overridden(
+        &self,
+        record: &NormalizedCardRecord,
+        at: (usize, usize),
+        lines: &[TokenizedAbility],
+    ) -> bool {
+        !self.readings.overrides.is_empty()
+            && Self::line_key(record, at, lines).is_some_and(|(key, joined)| {
+                self.readings
+                    .of(&key, joined)
+                    .is_some_and(|(key, _)| self.readings.overrides.contains(key))
+            })
+    }
+
     /// The written reading of an unread line, checked against the types of the format.
     pub(super) fn written(
         &self,
@@ -258,14 +308,9 @@ impl Grammar<'_> {
             return None;
         }
         let line = lines.get(a)?;
-        let joined = lines[..a]
-            .iter()
-            .map(|l| l.original.matches('\n').count())
-            .sum();
-        let hash = sha256(line.original.as_bytes()).to_hex();
-        let key = (record.card_def_id.clone(), f, a, hash);
+        let (key, joined) = Self::line_key(record, (f, a), lines)?;
         let id = format!("f{f}a{a}");
-        let mut nodes = match self.readings.of(&key, joined)? {
+        let mut nodes = match self.readings.of(&key, joined)?.1 {
             Reading::Abilities(nodes) => {
                 let mut nodes = nodes.clone();
                 nodes.iter_mut().for_each(|n| name_ids(n, &id));

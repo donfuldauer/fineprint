@@ -234,6 +234,7 @@ impl ParsedAbility {
                 "native.action.learn"
                     | "native.copy.cast_copy_of_card"
                     | "native.action.open_a_venue"
+                    | "native.action.phase"
                     | "native.action.foretell"
                     | "native.action.plot"
                     | "native.action.roll_to_visit_your_venues"
@@ -242,6 +243,7 @@ impl ParsedAbility {
                     | "native.action.behold"
                     | "native.action.claim_prize"
                     | "native.action.clash"
+                    | "native.action.door"
                     | "native.action.time_travel"
                     | "native.action.heal"
                     | "native.turn.extra_phase"
@@ -250,9 +252,15 @@ impl ParsedAbility {
                     | "native.turn.skip"
                     | "native.turn.end_turn"
                     | "native.game.result"
+                    | "native.game.reverse_turn_order"
+                    | "native.mana.lose"
                     | "native.permanent.become_copy"
                     | "native.permanent.flip"
+                    | "native.counters.move"
+                    | "native.zone.reorder_graveyard"
+                    | "native.link.give"
                     | "native.permanent.unattach"
+                    | "native.spell.double_x"
                     | "native.turn.end_combat"
                     | "native.combat.reselect_attack"
                     | "native.turn.control_player"
@@ -283,6 +291,7 @@ impl ParsedAbility {
                 AbilityAST::Activated(a) => fineprint_core::api::supports_fixed_mana(a),
                 // CR 605.1b. Ordinary event and phase triggers resolve on
                 // the stack. Never route a mana trigger through that path.
+                AbilityAST::Static(rule) if limits_own_x(rule, &self.ast) => true,
                 AbilityAST::Triggered(a) => {
                     use fineprint_dsl::ability::{EventKind, Trigger};
                     if a.base.is_mana_ability == Some(true) {
@@ -483,7 +492,16 @@ impl<'a> Grammar<'a> {
                         .faces
                         .get(f)
                         .is_some_and(|face| face.subtypes.iter().any(|s| s == "Saga"));
-                let ast = (!face.truncated && valid_chapter)
+                let first = self
+                    .overridden(record, (f, a), &face.abilities)
+                    .then(|| self.written(record, (f, a), &face.abilities, &mut mode_costs))
+                    .flatten();
+                if first.is_some() {
+                    covered.push(a);
+                } else {
+                    mode_costs.clear();
+                }
+                let ast = (first.is_none() && !face.truncated && valid_chapter)
                     .then(|| {
                         self.compile(
                             ability,
@@ -508,6 +526,7 @@ impl<'a> Grammar<'a> {
                             chosen::kept_words(ast, &ability.original)
                         }
                     })
+                    .or(first)
                     .or_else(|| {
                         mode_costs.clear();
                         let ast = self.written(record, (f, a), &face.abilities, &mut mode_costs)?;

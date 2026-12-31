@@ -80,7 +80,7 @@ const TABLE: &[Row] = &[
     row(
         "DEVOUR",
         "702.82",
-        &[("n", true), ("quality", false)],
+        &[("n", true), ("quality", false), ("timesDevoured", false)],
         &[R],
         false,
     ),
@@ -167,6 +167,7 @@ fn valid_value(param: &str) -> Value {
         "n" => json!(2),
         "cost" => mana_cost("{2}"),
         "quality" => quality_a(),
+        "timesDevoured" => json!(true),
         other => panic!("the table has no parameter {other}"),
     }
 }
@@ -495,6 +496,7 @@ fn conventional_kind(param: &str) -> ParamKind {
         "n" => ParamKind::Count,
         "cost" => ParamKind::Cost,
         "quality" => ParamKind::Quality,
+        "timesDevoured" => ParamKind::Flag,
         other => panic!("no conventional kind for {other}"),
     }
 }
@@ -564,6 +566,11 @@ fn req_dsl_014_ext_b_all_keywords_valid_instances_expand_with_table_kinds() {
         &inst(IID, "DEVOUR", Some(json!({"n": 2, "quality": quality_a()}))),
     );
     assert!(kinds(&e).contains(R), "DEVOUR [quality]: a REPLACEMENT");
+    let e = expand_ok(
+        &r,
+        &inst(IID, "DEVOUR", Some(json!({"n": 1, "timesDevoured": true}))),
+    );
+    assert!(kinds(&e).contains(R), "DEVOUR X: a REPLACEMENT");
 }
 
 /// REQ-DSL-014: omitting each required param in turn is MissingParam naming it.
@@ -627,28 +634,39 @@ fn req_dsl_014_ext_b_all_keywords_unknown_param() {
 fn wrong_values(param: &str) -> Vec<Value> {
     let mut v = vec![
         Value::Null,
-        json!(true),
         json!([]),
         json!({"test": 1}),
         json!([valid_value(param)]),
     ];
     match param {
         "n" => v.extend([
+            json!(true),
             json!("2"),
             json!("seven"),
             json!(-1),
             json!(2.5),
             json!({"LITERAL": "x"}),
         ]),
-        "cost" => v.extend([json!(5), json!("{2}"), json!({"cost": "NOT_A_COST"})]),
-        "quality" => v.extend([json!(5), json!("creature"), json!({"pred": "NOT_A_PRED"})]),
+        "cost" => v.extend([
+            json!(true),
+            json!(5),
+            json!("{2}"),
+            json!({"cost": "NOT_A_COST"}),
+        ]),
+        "quality" => v.extend([
+            json!(true),
+            json!(5),
+            json!("creature"),
+            json!({"pred": "NOT_A_PRED"}),
+        ]),
+        "timesDevoured" => v.extend([json!(1), json!("true")]),
         _ => {}
     }
     v
 }
 
 /// REQ-DSL-014, R12: a wrong-typed value of each declared param (a string for a count, a
-/// number for a cost or a quality, null, arrays, objects ...) is BadParam naming it, never a
+/// number for a cost, a quality or a flag, null, arrays, objects ...) is BadParam naming it, never a
 /// panic.
 #[test]
 fn req_dsl_014_ext_b_all_keywords_wrong_typed_params_are_bad_param() {

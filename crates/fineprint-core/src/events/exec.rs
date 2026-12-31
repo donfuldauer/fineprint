@@ -82,6 +82,18 @@ pub struct EventContext<'a> {
     pub provider: &'a dyn CharacteristicsProvider,
 }
 
+/// Whether an object with these characteristics keeps its counters as it changes zones
+/// (`ZONE_RULE` `KEEP_COUNTERS`).
+fn keeps_counters(c: &crate::objects::Characteristics) -> bool {
+    use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+    c.abilities.iter().any(|a| {
+        matches!(a, AbilityAST::Static(a) if a.effects.iter().any(|e| {
+            matches!(e, StaticEffect::Rule(r)
+                if r.params.get("action").is_some_and(|v| v == "KEEP_COUNTERS"))
+        }))
+    })
+}
+
 // CR 120.3, 608.2h. Read evaluated abilities, including granted ones.
 pub(crate) fn damage_keywords(
     c: &crate::objects::Characteristics,
@@ -550,7 +562,7 @@ impl EventContext<'_> {
             {
                 gone = gone.saturating_add(amount);
                 let facts = keywords(source);
-                if facts.infect || facts.wither {
+                if facts.infect || self.events.withers(&facts) {
                     unmarked = unmarked.saturating_add(amount);
                 }
             }
@@ -834,6 +846,21 @@ impl EventContext<'_> {
             // A permanent put onto the battlefield face down is face down (CR 708.8).
             self.sync_face_down(moved.new)?;
         }
+        // CR 101.1, 122.2. "Counters remain on [this object] as it moves", but not in a hidden zone.
+        let held = self.events.markers().counters(moved.old);
+        if !held.is_empty()
+            && !matches!(moved.to, ZoneId::Hand(_) | ZoneId::Library(_))
+            && self
+                .provider
+                .characteristics(moved.old)
+                .is_some_and(|c| keeps_counters(&c))
+        {
+            for (kind, amount) in held {
+                let holder = CounterTarget::Object(moved.new);
+                self.game.stamp_counters(counter_holder(holder), &kind)?;
+                self.set_counters(holder, &kind, amount);
+            }
+        }
         // CR 122.2, CR 400.7: counters, marked damage and copy links cease to exist.
         self.events.markers_mut().forget(moved.old);
         Ok((moved, lki_captured))
@@ -880,7 +907,7 @@ impl EventContext<'_> {
                 } else {
                     0
                 };
-                let poison = if facts.infect {
+                let poison = if self.events.infects(&facts, p) {
                     outcome = Outcome::DamageWithoutLifeLoss;
                     self.events.sum(amount, toxic).ok_or(EventError::Overflow)?
                 } else {
@@ -888,11 +915,11 @@ impl EventContext<'_> {
                     // CR 120.3a. The losses of a batch add up, so each one starts from the life
                     // that the earlier ones left.
                     if let Some(life) = self.game.player(p).map(|seat| seat.life())
-                        && life >= 1
-                        && lost >= life
-                        && self.provider.damage_leaves_one(p)
+                        && let Some(floor) = self.provider.damage_floor(p, life)
+                        && life >= floor
+                        && lost > life.saturating_sub(floor)
                     {
-                        lost = life - 1;
+                        lost = life.saturating_sub(floor);
                     }
                     if self.life_change(p, lost.saturating_neg())?.is_none() {
                         outcome = Outcome::DamageWithoutLifeLoss;
@@ -919,7 +946,7 @@ impl EventContext<'_> {
                     .is_none_or(|c| c.card_types.contains("Creature"))
                 {
                     // CR 120.3d: a single result even if both keywords apply.
-                    if facts.infect || facts.wither {
+                    if facts.infect || self.events.withers(&facts) {
                         if !self.events.damage_counters_deferred() {
                             self.add_counters(CounterTarget::Object(o), "-1/-1", amount)?;
                         }

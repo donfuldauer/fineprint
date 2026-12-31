@@ -72,6 +72,14 @@ pub enum ExpiryHook {
         /// Turn on which the effect began.
         after_turn: u64,
     },
+    /// At the end of the first combat phase of the first subsequent turn this player takes, or at
+    /// its cleanup if it had no combat phase.
+    CombatOfNextTurnOf {
+        /// The player whose turn is observed.
+        player: PlayerId,
+        /// Turn on which the effect began.
+        after_turn: u64,
+    },
     /// FOR_AS_LONG_AS{predicate}: the host re-checks the predicate; [`hook_expires`] is false
     /// for it (CR 611.2b).
     WhilePredicateHolds(PredicateAST),
@@ -109,6 +117,10 @@ impl crate::rename::Rename for ExpiryHook {
                 player: _,
                 after_turn: _,
             }
+            | Self::CombatOfNextTurnOf {
+                player: _,
+                after_turn: _,
+            }
             | Self::WhilePredicateHolds(_)
             | Self::Never => (),
         }
@@ -129,6 +141,13 @@ pub enum TurnEvent {
     },
     /// The combat phase ends (CR 500.5a).
     CombatPhaseEnds,
+    /// The combat phase of a specific turn ends. Follows [`TurnEvent::CombatPhaseEnds`].
+    PlayerCombatEnds {
+        /// Active players on this turn.
+        active: Vec<PlayerId>,
+        /// The turn of that phase.
+        turn: u64,
+    },
     /// A step or main phase begins (CR 500.4).
     StepBegins {
         /// The step or main phase.
@@ -193,6 +212,15 @@ fn hook_of<H: EffectHost>(
             player: ctx.controller,
             after_turn: host.turn_number(),
         },
+        DurationAST::UntilEndOfNextTurnOf {
+            player,
+            ends_with_combat: true,
+            ..
+        } => ExpiryHook::CombatOfNextTurnOf {
+            player: first_player(host, ctx, player)?
+                .ok_or_else(|| broken("UNTIL_END_OF_NEXT_TURN_OF names no player"))?,
+            after_turn: host.turn_number(),
+        },
         DurationAST::UntilEndOfNextTurnOf { player, .. } => ExpiryHook::CleanupOfNextTurnOf {
             player: first_player(host, ctx, player)?
                 .ok_or_else(|| broken("UNTIL_END_OF_NEXT_TURN_OF names no player"))?,
@@ -254,6 +282,11 @@ pub fn hook_expires(hook: &ExpiryHook, event: &TurnEvent) -> bool {
         (
             ExpiryHook::CleanupOfNextTurnOf { player, after_turn },
             TurnEvent::PlayerCleanup { active, turn },
+        ) => turn > after_turn && active.contains(player),
+        (
+            ExpiryHook::CombatOfNextTurnOf { player, after_turn },
+            TurnEvent::PlayerCombatEnds { active, turn }
+            | TurnEvent::PlayerCleanup { active, turn },
         ) => turn > after_turn && active.contains(player),
         // CR 500.5a.
         (ExpiryHook::EndOfCombatPhase, TurnEvent::CombatPhaseEnds) => true,
@@ -574,11 +607,18 @@ fn create_continuous<H: ContinuousHost>(
                         let Some(view) = host.object(object) else {
                             continue;
                         };
-                        let one =
-                            crate::layers::statics::for_affected(&c.modification, Some(&view))
-                                .map_err(broken)?;
+                        let one = crate::layers::statics::for_affected(
+                            &c.modification,
+                            Some((&*host, &view)),
+                        )
+                        .map_err(broken)?;
+                        let mut own = ctx.clone();
+                        own.bindings.insert(
+                            crate::interp::AFFECTED_PLAYER.into(),
+                            vec![crate::interp::Referent::Object(object)],
+                        );
                         let modification = host
-                            .compile_modification(c.layer, &one, ctx)
+                            .compile_modification(c.layer, &one, &own)
                             .map_err(host_err)?;
                         group.push((
                             first.take().unwrap_or_else(|| host.next_effect_id()),

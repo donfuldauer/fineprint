@@ -537,6 +537,7 @@ fn gen_ability(rng: &mut Pcg64Dxsm, kind: usize) -> AbilityAST {
                     op: PriceOperation::ALL[pick(rng, 2)],
                     on_target: None,
                     amount: gen_value(rng, 1),
+                    mana: None,
                     condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, 2)),
                 })
             }),

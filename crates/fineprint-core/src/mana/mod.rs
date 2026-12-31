@@ -115,6 +115,9 @@ pub(crate) use autotap::{output_max, preview_auto_tap_with};
 pub use plan::{PaymentPlan, plan_payment, spend};
 pub use pool::ManaPool;
 
+/// The purpose tag of a spell that no mana can be spent to cast (CR 106.6, 118.3).
+pub(crate) const NO_MANA: &str = "spell:no-mana";
+
 /// One of the six types of mana (CR 106.1b).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -250,10 +253,13 @@ impl ManaRestriction {
         &self.tags
     }
 
-    /// Whether `purpose` carries at least one of the tags (CR 106.6).
+    /// Whether `purpose` carries at least one of the tags (CR 106.6). A tag that joins several
+    /// with `+` stands for all of them together.
     #[must_use]
     pub fn allows(&self, purpose: &SpendPurpose) -> bool {
-        self.tags.iter().any(|t| purpose.tags.contains(t))
+        self.tags
+            .iter()
+            .any(|t| t.split('+').all(|part| purpose.tags.contains(part)))
     }
 }
 
@@ -343,7 +349,26 @@ impl ManaUnit {
     /// Whether the unit may be spent for `purpose`: every restriction allows it (CR 106.6).
     #[must_use]
     pub fn allowed_for(&self, purpose: &SpendPurpose) -> bool {
-        self.restrictions.iter().all(|r| r.allows(purpose))
+        let named = |prefix: &'static str| {
+            purpose
+                .tags
+                .range(prefix.to_owned()..)
+                .map_while(move |tag| tag.strip_prefix(prefix))
+        };
+        !purpose.tags.contains(NO_MANA)
+            && self.restrictions.iter().all(|r| r.allows(purpose))
+            && named(ONLY_FROM).all(|quality| match quality {
+                "snow" => self.source_is_snow,
+                _ => self
+                    .riders
+                    .iter()
+                    .any(|r| r.id.strip_prefix("manaFrom.") == Some(quality)),
+            })
+            && named(ONLY_COLOR).all(|color| {
+                self.mana_type
+                    .color()
+                    .is_some_and(|c| color.chars().eq([c.letter()]))
+            })
     }
 
     /// The spell-history source-type key of the unit: `"snow"` or `"nonsnow"`.
@@ -365,6 +390,11 @@ fineprint_base::impl_canonical_struct!(ManaUnit {
     riders,
 });
 
+/// The tag of a cost that only mana from sources of the quality that follows can pay (CR 106.6).
+pub(crate) const ONLY_FROM: &str = "only-from:";
+/// The tag of a cost that only mana of the color that follows can pay (CR 106.6).
+pub(crate) const ONLY_COLOR: &str = "only-color:";
+
 /// The riders that note a quality of the source of a unit of mana (CR 106.3).
 pub(crate) const MANA_FROM: [&str; 5] = [
     "manaFrom.treasure",
@@ -373,6 +403,9 @@ pub(crate) const MANA_FROM: [&str; 5] = [
     "manaFrom.desert",
     "manaFrom.cave",
 ];
+
+/// The memory key for how many colors of mana paid for the resolving activation (CR 602.2b).
+pub(crate) const COLORS_SPENT: &str = "activation.colorsSpent";
 
 /// What mana is being spent on, as a set of opaque generic tags (CR 106.6).
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

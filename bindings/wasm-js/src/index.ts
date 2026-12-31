@@ -89,7 +89,9 @@ export interface Payloads {
   };
   CHOOSE_TARGETS: {
     slots: { min: Integer; max: Integer; legal: Target[]; current: Target[]; groups?: Target[][]; distinctGroups?: boolean;
-      previous?: "DIFFERENT" | "OWNED_BY" | "CONTROLLED_BY";
+      previous?: "DIFFERENT" | "OWNED_BY" | "CONTROLLED_BY" | "SAME_CONTROLLER" |
+        { power?: string; toughness?: string; manaValue?: string; shares?: string; attachedTo?: true;
+          sameController?: true; different?: true };
       group?: "SHARED_CARD_TYPE" | "SHARED_PERMANENT_TYPE" | "SHARED_CREATURE_TYPE" | "SHARED_NAME" |
         "SHARED_COLOR" | "EQUAL_POWER" | "EQUAL_TOUGHNESS" | "EQUAL_MANA_VALUE" | "DIFFERENT_MANA_VALUES";
       total?: { metric: "MANA_VALUE" | "POWER" | "TOUGHNESS"; max: Integer; values: {target: Target; value: Integer}[] };

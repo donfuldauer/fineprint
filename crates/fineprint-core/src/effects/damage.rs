@@ -1467,12 +1467,17 @@ fn counter_spell<H: EffectHost>(
             None => ZoneKind::Graveyard,
             Some(CounterDestination::Hand) => ZoneKind::Hand,
             Some(CounterDestination::Exile) => ZoneKind::Exile,
+            Some(CounterDestination::Battlefield) => ZoneKind::Battlefield,
             Some(CounterDestination::LibraryTop | CounterDestination::LibraryBottom) => {
                 ZoneKind::Library
             }
         });
         if *destination == Some(CounterDestination::LibraryBottom) {
             request.position = crate::zones::Position::Bottom;
+        }
+        // CR 110.2a. It enters under the control of the player whom the effect names.
+        if *destination == Some(CounterDestination::Battlefield) {
+            request.controller = Some(ctx.controller);
         }
         events.push(GameEvent::ZoneChange {
             object: id,

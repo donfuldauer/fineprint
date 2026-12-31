@@ -7,6 +7,7 @@
 use super::*;
 use crate::effects::VoteChoice;
 use crate::events::GameEvent;
+use crate::interp::{BLOCKED, InterpEnv, ROLLED, Referent, STRUGGLED};
 use crate::triggers::{EventField, TriggerEvent};
 use fineprint_dsl::ability::{EventKind, EventMatcher, FilterValue, RuleKind};
 use std::collections::BTreeSet;
@@ -14,13 +15,62 @@ use std::collections::BTreeSet;
 /// The filter for the first such event of an object in a turn.
 pub(super) const FIRST_THIS_TURN: &str = "firstThisTurn";
 
+/// The start of the memory key for a completed dungeon, before its name.
+const COMPLETED: &str = "controller.completedDungeon.";
+
+/// The start of the memory key for the spells with one name that the player cast this game.
+const CAST_NAMED: &str = "controller.spellsCastThisGame.";
+/// The memory key for the cards in a player's hand as the turn began.
+const HAND_AT_START: &str = "controller.handAtTurnStart";
+
+/// The memory key for the untapped lands of the active player as the turn began.
+const LANDS_AT_START: &str = "activePlayer.untappedLandsAtTurnStart";
+
+/// The memory key for the activated abilities of cards in graveyards this turn.
+const GRAVE_ABILITIES: &str = "controller.graveyardAbilitiesThisTurn";
+
+/// What is counted for each player, with the memory key. One that doesn't end in `ThisTurn` counts
+/// over the whole match.
+const DEEDS: [(EventKind, &str); 9] = [
+    (EventKind::TurnedFaceUp, "controller.turnedFaceUpThisTurn"),
+    (EventKind::Venture, VENTURES),
+    (EventKind::Cast, "controller.spellsCastThisGame"),
+    (EventKind::Cycled, "controller.cyclesThisTurn"),
+    (EventKind::Explore, "controller.exploresThisTurn"),
+    (
+        EventKind::Activated,
+        "controller.loyaltyActivationsThisTurn",
+    ),
+    (
+        EventKind::Activated,
+        "controller.exhaustActivationsThisTurn",
+    ),
+    (
+        EventKind::CardPlayed,
+        "controller.cardsPlayedOutsideHandThisTurn",
+    ),
+    (
+        EventKind::CardPlayed,
+        "controller.cardsPlayedFromExileThisTurn",
+    ),
+];
+
+/// How often a player has ventured into the dungeon this turn. The rule that limits it reads this.
+pub(super) const VENTURES: &str = "controller.venturesThisTurn";
+/// Whether a player has flipped a coin this turn.
+const FLIPS: &str = "controller.flipsThisTurn";
+/// The change of FLIPPED_COIN for the first coins of a turn.
+pub(super) const FIRST_HEADS: &str = "firstComeUpHeads";
+/// Whether a player was the monarch as the turn began.
+const REIGNED: &str = "controller.wasMonarchAtTurnStart";
+
 fn truth(b: bool) -> EventField {
     EventField::Value(FilterValue::Bool(b))
 }
 
 impl World {
     /// Whether a card of the match has one of `keys` in an ability.
-    fn asks_for(&self, keys: &[&str]) -> bool {
+    pub(super) fn asks_for(&self, keys: &[&str]) -> bool {
         let quoted: Vec<String> = keys.iter().map(|key| format!("\"{key}\"")).collect();
         self.uses_text(&quoted.iter().map(String::as_str).collect::<Vec<_>>())
     }
@@ -28,6 +78,17 @@ impl World {
     /// CR 608.2i. The turn ends: keep the attacks of its players for their next turn.
     pub(super) fn end_chronicle_turn(&mut self) {
         self.play.chronicle.begin_turn();
+        if self.asks_for(&["LIFE_AT_TURN_START"]) {
+            let life = self.game.players().map(|p| (p.id(), p.life())).collect();
+            self.play.chronicle.life = life;
+        }
+        self.count_turn_start();
+        if self.asks_for(&[REIGNED])
+            && let Some(p) = crate::designations::DesignationHost::monarch(self)
+        {
+            let deeds = &mut self.play.chronicle.deeds;
+            deeds.insert((p, REIGNED.to_owned()), 1);
+        }
         if !self.asks_for(&["attackedLastTurn", "ATTACKED_LAST_TURN"]) {
             return;
         }
@@ -51,14 +112,399 @@ impl World {
         }
     }
 
+    /// CR 508.1. Who attacks whom by `declaration`, and who attacks with a leader.
+    pub(super) fn record_attacks_now(&mut self, declaration: &crate::combat::Declaration) {
+        use crate::permanent::AttackTarget;
+        if !declaration.is_empty() && self.asks_for(&["ATTACKS_THIS_TURN"]) {
+            for &id in declaration.keys() {
+                let n = self.play.chronicle.attack_counts.entry(id).or_default();
+                *n = n.saturating_add(1);
+            }
+            if let Err(e) = self.refresh_counts() {
+                self.play.error = Some(e);
+            }
+        }
+        let (defenders, led) = (
+            self.asks_for(&["ATTACKED_THIS_TURN"]),
+            self.asks_for(&["controller.attackedWithLeader"]),
+        );
+        if self.asks_for(&["attackedBattleThisTurn"]) {
+            let of_battles = declaration.iter().filter(|(_, target)| {
+                matches!(target, AttackTarget::Permanent(o)
+                    if self.sba_env.battle_protector(*o).is_some())
+            });
+            let of_battles: Vec<_> = of_battles.map(|(id, _)| *id).collect();
+            self.play.chronicle.attacked_battle.extend(of_battles);
+        }
+        if self.asks_for(&["source.attacksThisGame"]) {
+            for &id in declaration.keys() {
+                let n = self.play.chronicle.attacks_ever.entry(id).or_default();
+                *n = n.saturating_add(1);
+            }
+        }
+        if self.asks_for(&["hadToAttack"]) {
+            let forced: Vec<_> = declaration
+                .keys()
+                .copied()
+                .filter(|&id| self.had_to_attack(id))
+                .collect();
+            let marks = &mut self.play.combat_declarations;
+            marks
+                .entry("hadToAttack".into())
+                .or_default()
+                .extend(forced);
+        }
+        if !defenders && !led {
+            return;
+        }
+        for (&id, &target) in declaration {
+            let Some(by) = self.live_controller(id) else {
+                continue;
+            };
+            if led {
+                let leaders = &self.play.command.leaders;
+                if self.parts(id).iter().any(|c| leaders.contains_key(c)) {
+                    self.play.chronicle.led.insert(by);
+                }
+            }
+            let to = match target {
+                AttackTarget::Player(p) => Some((p, false)),
+                AttackTarget::Permanent(o) => self
+                    .combat_object(o)
+                    .filter(|e| e.characteristics.card_types.contains("Luminary"))
+                    .and_then(|e| Some((e.controller?, true))),
+            };
+            if let Some((p, indirect)) = to.filter(|_| defenders) {
+                self.play
+                    .chronicle
+                    .attacks_now
+                    .insert((id, by, (p, indirect)));
+            }
+        }
+    }
+
+    /// CR 119. The life total of `player` as this turn began. During the first turn it is the
+    /// starting life total.
+    pub(super) fn life_at_turn_start(&self, player: PlayerId) -> Option<i64> {
+        let kept = self.play.chronicle.life.get(&player).copied();
+        kept.or_else(|| InterpEnv::condition_fact(self, player, "controller.startingLife"))
+    }
+
+    /// CR 702.110b. `source` exploited `victim`.
+    pub(super) fn record_exploit(&mut self, source: ObjectId, victim: ObjectId) {
+        if self.asks_for(&["EXPLOITED_BY"]) {
+            self.play.chronicle.exploited.insert((source, victim));
+        }
+    }
+
+    /// CR 508.1, 509.1. `ids` are declared as attackers or blockers.
+    pub(super) fn record_struggles(&mut self, ids: impl Iterator<Item = ObjectId>) {
+        if !self.asks_for(&[STRUGGLED]) {
+            return;
+        }
+        let ids: Vec<_> = ids.collect();
+        for p in self.zones.players() {
+            let since = self.play.chronicle.struggles.entry(p).or_default();
+            since.0.extend(ids.iter().copied());
+        }
+    }
+
+    /// CR 509.1. The creatures that block and those that become blocked by `events`.
+    pub(super) fn record_blocks(&mut self, events: &crate::combat::BlockEvents) {
+        if !self.asks_for(&[BLOCKED]) {
+            return;
+        }
+        for p in self.zones.players() {
+            let since = self.play.chronicle.blocks.entry(p).or_default();
+            since.0.extend(events.blocks.iter().copied());
+            since.0.extend(events.becomes_blocked.iter().copied());
+        }
+    }
+
+    /// CR 700.2. The modes of the ability `key` of `source` were chosen now, for a choice that
+    /// counts until the next combat of its controller is over.
+    pub(super) fn note_combat_choice(&mut self, source: ObjectId, key: String) {
+        let now = self.events.phase() == Some(Phase::Combat) && self.in_own_turn(source);
+        self.play
+            .chronicle
+            .combat_choices
+            .insert((source, key), now);
+    }
+
+    fn in_own_turn(&self, source: ObjectId) -> bool {
+        self.live_controller(source)
+            .is_some_and(|p| InterpEnv::is_active(self, p))
+    }
+
+    /// CR 700.2, 511.3. A combat ends. Its choices are those of the last combat from now on, and an
+    /// ability of the active player that made none has none.
+    pub(super) fn end_combat_choices(&mut self) {
+        for ((source, key), now) in std::mem::take(&mut self.play.chronicle.combat_choices) {
+            if self.live_controller(source).is_none() {
+                continue;
+            }
+            if !now && self.in_own_turn(source) {
+                let made = &mut self.play.chosen_modes;
+                made.retain(|(id, ability, _), _| *id != source || *ability != key);
+                continue;
+            }
+            let choices = &mut self.play.chronicle.combat_choices;
+            choices.insert((source, key), false);
+        }
+    }
+
+    /// CR 502.1. What the players have as the turn begins, for the memory keys that ask for it.
+    fn count_turn_start(&mut self) {
+        if self.uses_turn_fact(HAND_AT_START) {
+            for p in self.zones.players() {
+                let n = self.zones.contents(ZoneId::Hand(p)).len();
+                self.set_turn_start(p, HAND_AT_START, n);
+            }
+        }
+        if self.uses_turn_fact(LANDS_AT_START) {
+            for p in self.zones.players() {
+                let ids = self.zones.contents(ZoneId::Battlefield).into_iter();
+                let n = ids
+                    .filter(|&id| {
+                        let state = self.permanents.get(id);
+                        state.is_some_and(|state| !state.status().tapped)
+                    })
+                    .filter_map(|id| self.combat_object(id))
+                    .filter(|o| {
+                        o.controller == Some(p) && o.characteristics.card_types.contains("Land")
+                    })
+                    .count();
+                self.set_turn_start(p, LANDS_AT_START, n);
+            }
+        }
+    }
+
+    fn set_turn_start(&mut self, player: PlayerId, key: &str, n: usize) {
+        let n = i64::try_from(n).unwrap_or(i64::MAX);
+        let at = (player, key.to_owned());
+        self.play.chronicle.deeds.insert(at, n);
+    }
+
+    /// The number that the turn keeps for `player` under `key`, without a check of the key.
+    pub(super) fn turn_start_count(&self, player: PlayerId, key: &str) -> i64 {
+        let at = (player, key.to_owned());
+        let deeds = &self.play.chronicle.deeds;
+        deeds.get(&at).copied().unwrap_or(0)
+    }
+
+    /// CR 602.2. `player` activates an ability of `source`, which can have left its zone as a cost.
+    pub(super) fn record_ability_use(&mut self, player: PlayerId, source: ObjectId) {
+        if !self.asks_for(&[GRAVE_ABILITIES, "activationOrdinal"]) {
+            return;
+        }
+        let zone = (self.zones.object(source).map(|o| o.zone))
+            .or_else(|| self.lki.get(source).map(|old| old.zone()))
+            .or_else(|| {
+                let turn = self.game.turn().turn_number();
+                let batches = self.events.log().batches().iter().rev();
+                let mut moves = batches
+                    .take_while(|batch| batch.turn == turn)
+                    .flat_map(|batch| &batch.events);
+                moves.find_map(|record| match record.outcome {
+                    crate::events::Outcome::ZoneChange(m) if m.old == source => Some(m.from),
+                    _ => None,
+                })
+            });
+        let buried = matches!(zone, Some(ZoneId::Graveyard(_)));
+        let all = &mut self.play.chronicle.activations;
+        let n = all.entry((player, source, buried)).or_default();
+        *n = n.saturating_add(1);
+    }
+
+    /// Lets the past facts that the card on trial asks for hold for everything in the trial.
+    pub(super) fn deem_past_facts(&mut self) {
+        for kind in crate::interp::PAST_FACTS {
+            if self.asks_for(&[kind]) {
+                self.play.chronicle.deemed.insert(kind.to_owned());
+            }
+        }
+    }
+
+    /// CR 508.1d, 701.15b. Whether a requirement asks the creature to attack.
+    fn had_to_attack(&self, id: ObjectId) -> bool {
+        !crate::combat::AttackHost::goaded_by(self, id).is_empty()
+            || self
+                .play
+                .combat
+                .rules
+                .entries(RuleKind::AttackRequirement)
+                .iter()
+                .any(|r| {
+                    let params = &r.modification.params;
+                    params.contains_key("attackers")
+                        && !params.contains_key("ifAttacking")
+                        && self.combat_selects(r, "attackers", id)
+                })
+    }
+
+    /// CR 701.8a. Whether `event` is a destruction by a spell or ability, and a card asks whose.
+    pub(super) fn destroyed_by_effect(&self, event: &TriggerEvent) -> bool {
+        event.kinds.contains(&EventKind::Destroyed)
+            && self.asks_for(&["byPlayer"])
+            && event.subject_pre.is_some_and(|id| {
+                let mut records = self.events.log().batches().iter().rev();
+                let moved = records.next().into_iter().flat_map(|batch| &batch.events);
+                !moved.into_iter().any(|record| {
+                    matches!(record.instance.event(), crate::events::GameEvent::ZoneChange {
+                        object, cause: crate::events::ZoneChangeCause::StateBasedDestroy, ..
+                    } if *object == id)
+                })
+            })
+    }
+
+    /// CR 502.3. The permanents that are untapped as the turn starts.
+    pub(super) fn record_untapped_start(&mut self) {
+        if !self.asks_for(&["startedTurnUntapped"]) {
+            return;
+        }
+        let mut untapped = self.permanents.ids();
+        untapped.retain(|id| self.permanents.get(*id).is_some_and(|p| !p.status().tapped));
+        let marks = &mut self.play.combat_declarations;
+        marks.insert("startedTurnUntapped".into(), untapped.into_iter().collect());
+    }
+
+    /// Lets the helper `id` of a trial have done this turn what the card on trial may ask for.
+    pub(super) fn trial_deeds(&mut self, id: ObjectId) {
+        if self.asks_for(&["foughtThisTurn"]) {
+            self.play.chronicle.fought.insert(id);
+        }
+        if self.asks_for(&["SURVEIL"]) {
+            self.play.chronicle.surveilled.insert(id);
+        }
+        if self.asks_for(&["loyaltyActivatedThisTurn"]) {
+            self.play.loyalty.insert(id);
+        }
+        if let Some(by) = self.live_controller(id)
+            && self.asks_for(&["ATTACKED_THIS_TURN"])
+        {
+            for p in self.zones.players() {
+                self.play.chronicle.attacks_now.insert((id, by, (p, false)));
+            }
+        }
+    }
+
+    /// Lets every player have attacked the others this turn, with `id`, if the card on trial asks.
+    pub(super) fn trial_attacks(&mut self, id: ObjectId) {
+        if !self.asks_for(&["ATTACKED_THIS_TURN"]) {
+            return;
+        }
+        let players = self.zones.players();
+        for &by in &players {
+            for &p in players.iter().filter(|&&p| p != by) {
+                self.play.chronicle.attacks_now.insert((id, by, (p, false)));
+            }
+        }
+    }
+
+    /// Makes the trial's spell `id` the turn's spell of the number that the card on trial asks for.
+    pub(super) fn trial_cast_order(&mut self, id: ObjectId) {
+        let asked = (1..=9_usize).find(|n| self.asks_for(&[&format!("spellOfTurn.{n}")]));
+        let (Some(n), Some(spell)) = (asked, InterpEnv::object(self, id)) else {
+            return;
+        };
+        // The trial of a spell that only targets spells has no permanent: the spell itself serves.
+        let mut others = self.zones.contents(ZoneId::Battlefield);
+        others.extend(self.zones.contents(ZoneId::Stack));
+        let other = others.into_iter().find(|&o| o != id);
+        let Some(other) = other.and_then(|o| InterpEnv::object(self, o)) else {
+            return;
+        };
+        self.play.cast.clear();
+        let others = std::iter::repeat_n((spell.controller.unwrap_or(spell.owner), other), n - 1);
+        self.play.cast.extend(others);
+        self.play
+            .cast
+            .push((spell.controller.unwrap_or(spell.owner), spell));
+    }
+
+    /// CR 706.3. The number of the die that `event` rolls among those its player rolled this turn.
+    pub(super) fn count_die(&mut self, event: &mut TriggerEvent) {
+        let Some(p) = event.subject_player else {
+            return;
+        };
+        // CR 706.3. The result with every modifier.
+        if event.kinds.contains(&EventKind::RolledDie)
+            && self.uses_fact_prefix(ROLLED)
+            && let Some(EventField::Value(FilterValue::Int(result))) = event.fields.get("result")
+        {
+            let key = (p, format!("{ROLLED}{result}"));
+            let n = self.play.chronicle.deeds.entry(key).or_default();
+            *n = n.saturating_add(1);
+        }
+        let numbered = self.asks_for(&["turnOrdinal"]);
+        if !event.kinds.contains(&EventKind::RolledDie) || !(numbered || self.reads_dice()) {
+            return;
+        }
+        let n = self.play.chronicle.dice.entry(p).or_default();
+        *n = n.saturating_add(1);
+        let n = EventField::Value(FilterValue::Int(*n));
+        if numbered {
+            event.fields.insert("turnOrdinal".into(), n);
+        }
+    }
+
+    /// Whether a card of the match asks how many dice its controller has rolled this turn.
+    fn reads_dice(&self) -> bool {
+        self.asks_for(&["controller.diceRolledThisTurn"])
+    }
+
     /// CR 500.9. Counts the upkeep and end steps of the turn as they begin.
     pub(super) fn count_step(&mut self, step: crate::events::Step) {
         use crate::events::Step;
         let end = step == Step::End;
+        if step == Step::Upkeep
+            && let Some(active) = self.game.turn().active_player()
+        {
+            let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+            for p in team {
+                if let Some((since, before)) = self.play.chronicle.struggles.get_mut(&p) {
+                    *before = std::mem::take(since);
+                }
+                if let Some((since, before)) = self.play.chronicle.blocks.get_mut(&p) {
+                    *before = std::mem::take(since);
+                }
+            }
+        }
         if (end || step == Step::Upkeep) && self.asks_for(&["turn.firstUpkeep", "turn.firstEnd"]) {
             let n = self.play.chronicle.steps.entry(end).or_default();
             *n = n.saturating_add(1);
         }
+    }
+
+    /// CR 706.1. Works out again what depends on the number of dice, after [`World::count_die`].
+    pub(super) fn refresh_dice(&mut self, events: &[TriggerEvent]) -> Result<(), Interrupt> {
+        let rolled = |e: &TriggerEvent| e.kinds.contains(&EventKind::RolledDie);
+        if events.iter().any(rolled) && (self.reads_dice() || self.uses_fact_prefix(ROLLED)) {
+            self.refresh_counts()?;
+        }
+        Ok(())
+    }
+
+    /// CR 107.14. The energy counters that `player` paid or lost this turn.
+    pub(super) fn energy_lost(&self, player: PlayerId) -> i64 {
+        use crate::events::{CounterTarget, Outcome};
+        let turn = self.game.turn().turn_number();
+        let batches = self.events.log().batches().iter().rev();
+        batches
+            .take_while(|batch| batch.turn == turn)
+            .flat_map(|batch| &batch.events)
+            .filter_map(|record| match (record.instance.event(), &record.outcome) {
+                (
+                    GameEvent::RemoveCounters {
+                        target: CounterTarget::Player(p),
+                        kind,
+                        ..
+                    },
+                    Outcome::CountersRemoved { removed },
+                ) if *p == player && kind == "energy" => Some(*removed),
+                _ => None,
+            })
+            .fold(0, i64::saturating_add)
     }
 
     /// CR 120.1. The sources of the damage in the log from `cursor` on.
@@ -128,12 +574,145 @@ impl World {
         event
             .fields
             .insert("declaringAttack".into(), truth(declaring));
+        if hooks.teamwork {
+            let keyword = FilterValue::Name(TEAMWORK.into());
+            event
+                .fields
+                .insert("forCost".into(), EventField::Value(keyword));
+        }
         let actor = hooks.tap_actor.map(|(p, _)| p);
         if let Some(p) = actor.or_else(|| Some(hooks.current.as_ref()?.controller)) {
             event
                 .fields
                 .insert("byPlayer".into(), EventField::Player(p));
         }
+    }
+
+    /// CR 701.26. Adds to `event` whether its permanent becomes tapped for the first time this turn.
+    pub(super) fn first_tap(&mut self, event: &mut TriggerEvent) {
+        if event.kinds.contains(&EventKind::Tapped)
+            && let Some(id) = event.subject_post
+            && self.uses_turn_fact(FIRST_THIS_TURN)
+        {
+            let first = self.play.chronicle.tapped.insert(id);
+            event.fields.insert(FIRST_THIS_TURN.into(), truth(first));
+        }
+    }
+
+    /// CR 608.2i. Counts what the players did in `events`, for the memory keys that ask for it.
+    pub(super) fn count_deeds(&mut self, events: &[TriggerEvent]) {
+        for event in events {
+            // CR 116.2b, 708.7. A permanent is turned face up by its controller.
+            let by = event.subject_player.or_else(|| {
+                let turned = event.kinds.contains(&EventKind::TurnedFaceUp);
+                self.live_controller(event.subject_post.filter(|_| turned)?)
+            });
+            let Some(player) = by else {
+                continue;
+            };
+            if event.kinds.contains(&EventKind::Cast) && self.uses_fact_prefix(CAST_NAMED) {
+                self.count_cast_name(player, event.subject_post);
+            }
+            for (kind, key) in DEEDS {
+                let counts =
+                    event.kinds.contains(&kind) && super::event_details::counts_for(event, key);
+                let read = || {
+                    self.uses_turn_fact(key)
+                        || key == VENTURES && self.uses_turn_fact("maxVenturesPerTurn")
+                };
+                if counts && read() {
+                    let record = &mut self.play.chronicle;
+                    let all = if key.ends_with("ThisTurn") {
+                        &mut record.deeds
+                    } else {
+                        &mut record.deeds_ever
+                    };
+                    let n = all.entry((player, key.to_owned())).or_default();
+                    *n = n.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    /// CR 201.2, 601.2i. Counts the spell for the keys that name one of its names.
+    fn count_cast_name(&mut self, player: PlayerId, spell: Option<ObjectId>) {
+        let Some(view) = spell.and_then(|id| InterpEnv::object(self, id)) else {
+            return;
+        };
+        for name in view.characteristics.names {
+            let key = format!("{CAST_NAMED}{name}");
+            if self.uses_turn_fact(&key) {
+                let n = self.play.chronicle.deeds_ever.entry((player, key));
+                let n = n.or_default();
+                *n = n.saturating_add(1);
+            }
+        }
+    }
+
+    /// CR 705.1. Notes that `player` flips coins, and says whether an effect makes these coins, the
+    /// first of the turn, come up heads.
+    pub(super) fn first_flip_is_heads(&mut self, player: PlayerId) -> bool {
+        if !self.uses_turn_fact(FIRST_HEADS) {
+            return false;
+        }
+        let key = (player, FLIPS.to_owned());
+        let first = self.play.chronicle.deeds.insert(key, 1).is_none();
+        first && self.first_coins_are_heads(player)
+    }
+
+    /// CR 115.1. Records the objects that the spell or activated ability `by` targets, for the
+    /// prices that count the earlier ones with such a target.
+    pub(super) fn record_aims(
+        &mut self,
+        caster: PlayerId,
+        by: ObjectId,
+        targets: &std::collections::BTreeSet<ObjectId>,
+    ) {
+        use crate::resolve::EntryKind;
+        if !self.asks_for(&["ifTargetMatches"]) {
+            return;
+        }
+        let entry = self.play.stack.iter().find(|e| e.id == by);
+        let spell = match entry.map(|e| &e.kind) {
+            Some(EntryKind::Triggered(_)) | None => return,
+            Some(EntryKind::Spell(_)) => true,
+            Some(EntryKind::Activated) => false,
+        };
+        let aims = targets.iter().map(|t| (by, (caster, spell), *t));
+        self.play.chronicle.aims.extend(aims);
+    }
+
+    /// CR 309.7. `player` has completed the dungeon `name`.
+    pub(super) fn record_dungeon(&mut self, player: PlayerId, name: &str) {
+        let key = format!("{COMPLETED}{name}");
+        if self.uses_turn_fact(&key) || self.uses_turn_fact("controller.dungeonsCompleted") {
+            let n = self.play.chronicle.deeds_ever.entry((player, key));
+            let n = n.or_default();
+            *n = n.saturating_add(1);
+        }
+    }
+
+    /// CR 309.7. How many dungeons with different names `player` has completed.
+    pub(super) fn dungeons_completed(&self, player: PlayerId) -> i64 {
+        let done = self.play.chronicle.deeds_ever.keys();
+        let named = done.filter(|(p, key)| *p == player && key.starts_with(COMPLETED));
+        i64::try_from(named.count()).unwrap_or(i64::MAX)
+    }
+
+    /// The number that [`World::count_deeds`] or [`World::record_dungeon`] keeps under `key`.
+    pub(super) fn deed_count(&self, player: PlayerId, key: &str) -> Option<i64> {
+        let named = key.starts_with(COMPLETED) || key.starts_with(CAST_NAMED);
+        if !named
+            && DEEDS.iter().all(|(_, known)| *known != key)
+            && !super::TURN_DEEDS.contains(&key)
+            && key != REIGNED
+        {
+            return None;
+        }
+        let record = &self.play.chronicle;
+        let at = (player, key.to_owned());
+        let n = record.deeds.get(&at).or_else(|| record.deeds_ever.get(&at));
+        Some(n.copied().unwrap_or(0))
     }
 
     /// CR 702.122, 702.171. `creatures` were tapped to crew or saddle `source`.
@@ -180,6 +759,43 @@ impl World {
             let n = self.play.chronicle.looks.entry((p, surveil)).or_default();
             *n = n.saturating_add(1);
         }
+        self.refresh_counts()
+    }
+
+    /// CR 400.7, 701.25a. Notes which of the cards that were `looked` at to surveil are in a graveyard
+    /// now, if a card of the match asks for it.
+    pub(super) fn record_surveilled(&mut self, looked: &[Referent]) {
+        if !self.asks_for(&["SURVEIL"]) {
+            return;
+        }
+        let turn = self.game.turn().turn_number();
+        let batches = self.events.log().batches().iter().rev();
+        let moved: Vec<ObjectId> = batches
+            .take_while(|batch| batch.turn == turn)
+            .flat_map(|batch| &batch.events)
+            .filter_map(|record| match record.outcome {
+                crate::events::Outcome::ZoneChange(m)
+                    if m.to.kind() == ZoneKind::Graveyard
+                        && looked.iter().any(|r| {
+                            *r == Referent::Object(m.old) || *r == Referent::Object(m.new)
+                        }) =>
+                {
+                    Some(m.new)
+                }
+                _ => None,
+            })
+            .collect();
+        self.play.chronicle.surveilled.extend(moved);
+    }
+
+    /// CR 106.12. `player` has tapped a land for mana.
+    pub(super) fn record_land_tapped(&mut self, player: PlayerId) -> Result<(), Interrupt> {
+        if !self.uses_turn_fact(crate::interp::LANDS_TAPPED) {
+            return Ok(());
+        }
+        let deed = (player, crate::interp::LANDS_TAPPED.to_owned());
+        let n = self.play.chronicle.deeds.entry(deed).or_default();
+        *n = n.saturating_add(1);
         self.refresh_counts()
     }
 
@@ -284,6 +900,9 @@ pub(super) fn step_named(step: &str) -> Option<Step> {
     })
 }
 
+/// The cost that the filter `forCost` of TAPPED names (CR 702.194a).
+const TEAMWORK: &str = "TEAMWORK";
+
 /// REQ-ING-008. Why a filter of `matcher` could never hold.
 pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
     use EventKind as K;
@@ -293,20 +912,30 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         FIRST_THIS_TURN => {
             !truth(value)
                 || match matcher.kind {
-                    K::CountersPut | K::BecameTarget => false,
+                    K::CountersPut | K::BecameTarget | K::Tapped => false,
                     K::Resolved => !filters.contains_key("keyword"),
                     _ => true,
                 }
         }
         "duringStep" => !matches!(value, FilterValue::Name(name) if step_named(name).is_some()),
         "duringUntapStep" => !truth(value) || matcher.kind != K::Untapped,
+        "ownEffect" => !truth(value) || matcher.kind != K::Shuffled,
+        "unpaidUpkeep" => value != &FilterValue::Bool(true) || matcher.kind != K::Sacrificed,
+        "championedWith" => matcher.kind != K::Exiled,
+        "paid" => value != &FilterValue::Bool(true) || matcher.kind != K::LifeLost,
         "gained" => value != &FilterValue::Bool(true) || matcher.kind != K::ControlChanged,
         "declaringAttack" => !truth(value) || matcher.kind != K::Tapped,
+        "forCost" => {
+            !matches!(value, FilterValue::Name(cost) if cost == TEAMWORK)
+                || matcher.kind != K::Tapped
+        }
+        "sourceZone" => !matches!(value, FilterValue::Zone(_)) || matcher.kind != K::Activated,
+        "costHasX" => !truth(value) || matcher.kind != K::Activated,
         "damagedBySourceThisTurn" => {
             matches!(value, FilterValue::Name(name) if name != "ATTACHED") // guard-allow: card-branch (a role)
                 || matcher.kind != K::Dies
         }
-        _ => false,
+        _ => super::event_details::detail_fault(matcher.kind, key, value),
     };
     let (key, _) = filters.iter().find(|entry| faulty(*entry))?;
     Some(format!(
@@ -317,7 +946,17 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
 
 /// CR 701.15b. A static ability is itself read to find out what is goaded, so it can't ask.
 pub(super) fn goaded_fault(ability: &fineprint_dsl::ability::StaticAbilityAST) -> Option<String> {
-    serde_json::to_string(ability)
+    // The creatures that a restriction on blocks names are looked up only as blockers are declared.
+    let mut ability = ability.clone();
+    for effect in &mut ability.effects {
+        if let fineprint_dsl::ability::StaticEffect::Rule(rule) = effect
+            && rule.kind == RuleKind::BlockRestriction
+        {
+            rule.params.remove("blockers");
+            rule.params.remove("attackers");
+        }
+    }
+    serde_json::to_string(&ability)
         .is_ok_and(|text| text.contains("\"GOADED\""))
         .then(|| "a static ability can't ask for goaded creatures".into())
 }

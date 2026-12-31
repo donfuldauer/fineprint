@@ -71,6 +71,7 @@ pub(crate) fn repeated_cost(cost: &[CostAST], times: u64) -> Option<Vec<CostAST>
             | CostAST::Sacrifice { count, .. }
             | CostAST::Discard { count, .. }
             | CostAST::RevealMany { count, .. }
+            | CostAST::BeholdMany { count, .. }
             | CostAST::ReturnManyToHand { count, .. }
             | CostAST::ExileFromZone {
                 count: Some(count), ..
@@ -95,6 +96,8 @@ pub(crate) fn repeated_cost(cost: &[CostAST], times: u64) -> Option<Vec<CostAST>
             | CostAST::Blight { .. }
             | CostAST::CollectEvidence { .. }
             | CostAST::Forage
+            | CostAST::TapPower { .. }
+            | CostAST::Grouped { .. }
             | CostAST::PutInLibrary { .. }
             | CostAST::ExileToGraveyard { .. }
             | CostAST::Reveal { .. }

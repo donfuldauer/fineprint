@@ -94,6 +94,8 @@ wire_enum! {
         AnyColor => "ANY_COLOR",
         /// Colored and colorless requirements may use any mana type.
         AnyType => "ANY_TYPE",
+        /// Colored requirements may use colorless mana.
+        ColorlessAsAnyColor => "COLORLESS_AS_ANY_COLOR",
     }
 }
 
@@ -118,6 +120,8 @@ wire_enum! {
         LibraryTop => "LIBRARY_TOP",
         /// Bottom of the owner's library.
         LibraryBottom => "LIBRARY_BOTTOM",
+        /// The battlefield, under the control of the controller of the effect.
+        Battlefield => "BATTLEFIELD",
     }
 }
 
@@ -332,6 +336,8 @@ pub struct InstructionMode {
     pub id: String,
     /// The mode's own target slots.
     pub targets: Option<Vec<TargetSlotAST>>,
+    /// The mode can be chosen only if this holds as the choice is made.
+    pub condition: Option<crate::expr::PredicateAST>,
     /// The mode's instructions (non-empty).
     pub effect: Vec<Instruction>,
 }
@@ -376,6 +382,7 @@ impl FromJson for InstructionMode {
                 .opt("targets")?
                 .map(|t| util::non_empty_vec(t, "mode targets"))
                 .transpose()?,
+            condition: util::opt(&mut o, "condition")?,
             effect: instr_list(o.req("effect")?, "mode effect")?,
         };
         o.finish()?;
@@ -389,6 +396,7 @@ impl Members for InstructionMode {
         ser_check(self.check())?;
         m.serialize_entry("id", &self.id)?;
         put_opt(m, "targets", self.targets.as_ref())?;
+        put_opt(m, "condition", self.condition.as_ref())?;
         m.serialize_entry("effect", &self.effect)
     }
 }
@@ -498,6 +506,10 @@ pub enum Instruction {
         link_id: Option<String>,
         /// Require pairwise disjoint nonempty names (CR 201.2b).
         different_names: Option<bool>,
+        /// The found cards have a subtype of this kind in common: `LAND_TYPE` or `CREATURE_TYPE`.
+        shares: Option<String>,
+        /// The most that the mana values of the found cards add up to (JSON `maxTotalManaValue`).
+        max_total_mana_value: Option<ValueExpressionAST>,
         /// Move one found card to toZone, the other found cards here.
         remainder_zone: Option<Zone>,
         /// Who decides which single card goes to toZone after revealing.
@@ -832,8 +844,10 @@ pub enum Instruction {
     },
     /// `POPULATE`.
     Populate,
-    /// `AMASS{n,subtype?,rememberAs?}` (CR 701.47a, 701.47d).
+    /// `AMASS{n,subtype?,rememberAs?,player?}` (CR 701.47a, 701.47d).
     Amass {
+        /// Who amasses, instead of the controller of the effect.
+        player: Option<PlayerSelectorAST>,
         /// The amount.
         n: ValueExpressionAST,
         /// Canonical creature subtype. Defaults to Zombie when absent.
@@ -865,12 +879,16 @@ pub enum Instruction {
         /// values.
         grants: Option<Vec<crate::ability::AbilityAST>>,
     },
-    /// `CHANGE_TARGETS{objects, choice?}`.
+    /// `CHANGE_TARGETS{objects, choice?, newTarget? | to?}`.
     ChangeTargets {
         /// Whose targets change.
         objects: ObjectSelectorAST,
         /// The decision.
         choice: Option<ChoiceSpec>,
+        /// What a new target must be beside a legal one.
+        new_target: Option<Box<crate::expr::PredicateAST>>,
+        /// One target changes to this object, if that is legal (CR 115.7b).
+        to: Option<ObjectSelectorAST>,
     },
     /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?, caster?}`.
     CastFrom {
@@ -939,6 +957,8 @@ pub enum Instruction {
         objects: ObjectSelectorAST,
         /// `"until":"SOURCE_LEAVES"`: they phase in only when the source leaves the battlefield.
         until_source_leaves: bool,
+        /// `"until":"SOURCE_LEAVES_OR_UNTAPS"`: they phase in also when the source becomes untapped.
+        until_source_untaps: bool,
         /// `"tapOnPhaseIn":true`, only with `until`: they phase in tapped.
         tap_on_phase_in: bool,
     },
@@ -965,10 +985,12 @@ pub enum Instruction {
         /// The other side.
         second: ObjectSelectorAST,
     },
-    /// `GOAD{objects}`.
+    /// `GOAD{objects, ends?}`.
     Goad {
         /// What is goaded.
         objects: ObjectSelectorAST,
+        /// The objects are no longer goaded instead (JSON `ends`, only `true`).
+        ends: bool,
     },
     /// `SET_DESIGNATION{kind, value, to?}` (monarch, initiative, day/night, …).
     SetDesignation {
@@ -1020,8 +1042,10 @@ pub enum Instruction {
         /// They enter tapped.
         tapped: bool,
     },
-    /// `CLOAK{objects, shuffled?, tapped?}`.
+    /// `CLOAK{objects, player?, shuffled?, tapped?}`.
     Cloak {
+        /// Who cloaks; absent: the controller of the effect.
+        player: Option<PlayerSelectorAST>,
         /// What is cloaked.
         objects: ObjectSelectorAST,
         /// They are a face-down pile that is shuffled first.
@@ -1046,8 +1070,10 @@ pub enum Instruction {
         /// The amount.
         n: ValueExpressionAST,
     },
-    /// `BLIGHT{n}`.
+    /// `BLIGHT{n,player?}`.
     Blight {
+        /// Who blights; the controller if absent.
+        player: Option<PlayerSelectorAST>,
         /// The amount.
         n: ValueExpressionAST,
     },
@@ -1173,6 +1199,8 @@ pub enum Instruction {
         cost_times: Option<ValueExpressionAST>,
         /// The cost is the mana cost of this object (CR 118.6); `cost` is then empty.
         mana_cost_of: Option<crate::expr::ReferenceAST>,
+        /// How much less generic mana than that is paid (JSON `reduceGeneric`, CR 118.7a).
+        mana_cost_less: Option<u32>,
         /// Who pays.
         payer: PlayerSelectorAST,
         /// The cost (non-empty).
@@ -1186,6 +1214,8 @@ pub enum Instruction {
     ChooseMode {
         /// If true, only the chooser sees the question and the answer.
         hidden: Option<bool>,
+        /// If true, chance picks the modes and nobody is asked. Not beside `hidden`.
+        random: Option<bool>,
         /// Who chooses.
         chooser: PlayerSelectorAST,
         /// Least number of modes.
@@ -1333,9 +1363,11 @@ pub enum Instruction {
         body: Vec<Instruction>,
     },
 
-    /// `FOLLOW_DAMAGE{bind, body}`. Bind the distinct permanent recipients
+    /// `FOLLOW_DAMAGE{bind, body, players?}`. Bind the distinct permanent recipients
     /// of the first damage action for the remaining instructions (CR 120.8).
     FollowDamage {
+        /// Bind the players who were dealt damage instead.
+        players: bool,
         /// Object binding in scope only for the remaining instructions.
         bind: String,
         /// One damage action followed by one or more instructions.

@@ -194,4 +194,4 @@ trial_die_branch = { ". if the result is " ~ comparison ~ ", " ~ guarded_action 
 trial_follow = { (". " | ", then " | " and ") ~ &((!("." | "the result" | "that result") ~ ANY)* ~ ("the result" | "that result")) ~ (computed | basic_effect) }
 trial_table = { "." ~ trial_row{1,32} }
 trial_row = { "\n" ~ trial_band ~ " | " ~ instructions ~ "."? }
-trial_band = @{ ASCII_DIGIT+ ~ ((("—" | "-" | "–") ~ ASCII_DIGIT+) | "+" | " or less" | " or more" | " or higher")? }
+trial_band = @{ ASCII_DIGIT+ ~ ((("—" | "-" | "–" | " or ") ~ ASCII_DIGIT+) | "+" | " or less" | " or more" | " or higher")? }

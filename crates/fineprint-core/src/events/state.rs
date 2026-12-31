@@ -326,6 +326,10 @@ pub struct EventState {
     /// The caller puts the counters that result from damage itself (CR 120.4c). Set before
     /// every live execution, so it is not game state and is never encoded.
     damage_counters_deferred: bool,
+    /// Whether every source deals damage as though it had wither. Follows from the rules in force.
+    all_wither: bool,
+    /// The players to whom every source deals damage as though it had infect. As `all_wither`.
+    infected: BTreeSet<PlayerId>,
     /// Whether a number that leaves the 64-bit range stays at its end instead of failing. Set
     /// before every live execution, so it is not game state and is never encoded.
     saturates: bool,
@@ -333,13 +337,32 @@ pub struct EventState {
     saturated: bool,
 }
 
-crate::rename::rename_ids!(EventState { markers, log, other_cards } keep { history, phase, step, empty_library_draws, damage_counters_deferred, saturates, saturated });
+crate::rename::rename_ids!(EventState { markers, log, other_cards } keep { history, phase, step, empty_library_draws, damage_counters_deferred, all_wither, infected, saturates, saturated });
 
 impl EventState {
     /// Leaves the counters of CR 120.3b, 120.3d and 120.3g to the caller, which proposes them
     /// to the replacement effects that modify the results of damage (CR 120.4c).
     pub(crate) fn defer_damage_counters(&mut self) {
         self.damage_counters_deferred = true;
+    }
+
+    pub(crate) fn set_all_wither(&mut self, on: bool) {
+        self.all_wither = on;
+    }
+
+    pub(crate) fn set_infected(&mut self, players: BTreeSet<PlayerId>) {
+        self.infected = players;
+    }
+
+    /// CR 702.90b. Whether damage of a source with `facts` gives `player` poison counters instead of
+    /// a loss of life, by its own infect or by an effect.
+    pub(crate) fn infects(&self, facts: &crate::keywords::KeywordFacts, player: PlayerId) -> bool {
+        facts.infect || self.infected.contains(&player)
+    }
+
+    /// CR 702.80. Whether `facts`, those of a source, or an effect make its damage wither.
+    pub(crate) fn withers(&self, facts: &crate::keywords::KeywordFacts) -> bool {
+        self.all_wither || facts.wither
     }
 
     pub(crate) fn damage_counters_deferred(&self) -> bool {

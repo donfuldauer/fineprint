@@ -211,8 +211,8 @@ pub use cache::{
 pub use compile::{compile_text_effect, compile_text_modification};
 pub(crate) use copy::copy_modification;
 pub use copy::{
-    CopiableValues, CopiedCharacteristic, CopyException, ValueSource, copiable_characteristics,
-    copiable_effect, copiable_values, merge_effect, modification_effect,
+    CopiableValues, CopiedCharacteristic, CopyException, THIS_ABILITY, ValueSource,
+    copiable_characteristics, copiable_effect, copiable_values, merge_effect, modification_effect,
 };
 pub(crate) use encode::{effect_links, provenance_from_parts, provenance_parts, put_typed};
 pub use error::LayerError;

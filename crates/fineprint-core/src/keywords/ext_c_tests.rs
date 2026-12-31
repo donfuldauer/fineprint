@@ -181,7 +181,10 @@ const TABLE: &[Meta] = &[
         name: "Crew",
         cr_ref: "702.122",
         cr_rules: &["702.122a"],
-        params: P_N,
+        params: &[
+            ("n", ParamKind::Count, true),
+            ("perTurn", ParamKind::Count, false),
+        ],
         kinds: &["ACTIVATED"],
     },
     Meta {

@@ -206,6 +206,8 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::Proliferated
         | K::EvidenceCollected
         | K::Foraged
+        | K::Discovered
+        | K::ManifestedDread
         | K::Clashed
         | K::Voted
         | K::PlayerLost => (PlayerSubject::Named, false),
@@ -236,6 +238,7 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::Explore
         | K::Connived
         | K::Trained
+        | K::Evolved
         | K::Fought
         | K::Blight
         | K::Mutated

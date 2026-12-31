@@ -58,7 +58,7 @@ pub fn set_day_night_to<H: DesignationHost>(host: &mut H, to: DayNight) -> Resul
         ));
     }
     let from = host.day_night();
-    if from == to {
+    if from == to || host.day_night_prohibited(to) {
         return Ok(false);
     }
     host.set_day_night(to);

@@ -110,6 +110,11 @@ impl World {
                 }
             }
         }
+        // CR 702.51c. The creatures that were tapped for its convoke.
+        ctx.chosen.insert(
+            super::payments::CONVOKED.to_owned(),
+            crate::interp::ChosenValue::Number(self.convoker_count(id)),
+        );
         for (key, value) in facts {
             let n = crate::interp::eval_value(self, &ctx, &value).unwrap_or_default();
             self.memories

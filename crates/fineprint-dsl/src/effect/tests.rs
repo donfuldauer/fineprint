@@ -344,7 +344,11 @@ fn catalogue() -> Vec<Case> {
             vec![("first", obj()), ("second", obj())],
             vec![],
         ),
-        case("GOAD", vec![("objects", obj())], vec![]),
+        case(
+            "GOAD",
+            vec![("objects", obj())],
+            vec![("ends", json!(true))],
+        ),
         case(
             "SET_DESIGNATION",
             vec![("kind", json!("test.designation")), ("value", json!(true))],
@@ -369,7 +373,7 @@ fn catalogue() -> Vec<Case> {
         case("EXPLORE", vec![("objects", obj())], vec![]),
         case("CONNIVE", vec![("objects", obj())], vec![]),
         case("DISCOVER", vec![("n", val())], vec![]),
-        case("BLIGHT", vec![("n", val())], vec![]),
+        case("BLIGHT", vec![("n", val())], vec![("player", plr())]),
         case("WATERBEND", vec![("cost", costs())], vec![]),
         case(
             "CREATE_CONTINUOUS_EFFECT",
@@ -714,6 +718,11 @@ fn req_dsl_010_false_flags_distinct_from_absent() {
             let absent = instr(&text(&c.min()));
             let mut m = c.min();
             m.insert((*k).to_owned(), json!(false));
+            if c.op == "GOAD" {
+                // `ends` is true or left out.
+                reject::<Instruction>(&text(&m));
+                continue;
+            }
             let with_false = instr(&text(&m));
             m.insert((*k).to_owned(), json!(true));
             let with_true = instr(&text(&m));
@@ -722,7 +731,7 @@ fn req_dsl_010_false_flags_distinct_from_absent() {
             assert_ne!(absent, with_true, "{} {k}", c.op);
         }
     }
-    assert_eq!(seen, 26);
+    assert_eq!(seen, 27);
 }
 
 /// REQ-DSL-010 (rule A6): `op` must be one of the 87 names exactly.
@@ -1314,6 +1323,7 @@ fn req_dsl_010_choose_mode_rules() {
         m,
         InstructionMode {
             id: "m".to_owned(),
+            condition: None,
             targets: None,
             effect: vec![Instruction::Venture],
         }
@@ -1324,20 +1334,24 @@ fn req_dsl_010_choose_mode_rules() {
     // hand-built
     no_encode(&InstructionMode {
         id: "m".to_owned(),
+        condition: None,
         targets: None,
         effect: vec![],
     });
     no_encode(&InstructionMode {
         id: String::new(),
+        condition: None,
         targets: None,
         effect: vec![Instruction::Venture],
     });
     no_encode(&InstructionMode {
         id: "m".to_owned(),
+        condition: None,
         targets: Some(vec![]),
         effect: vec![Instruction::Venture],
     });
     let mk = |min, max, ids: &[&str]| Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser: ctrl(),
         min,
@@ -1346,6 +1360,7 @@ fn req_dsl_010_choose_mode_rules() {
             .iter()
             .map(|id| InstructionMode {
                 id: (*id).to_owned(),
+                condition: None,
                 targets: None,
                 effect: vec![Instruction::Populate],
             })
@@ -1364,6 +1379,7 @@ fn req_dsl_010_choose_mode_rules() {
 fn req_dsl_010_choose_mode_many_ids_and_duplicates() {
     let ids: Vec<String> = (0..200).map(|n| format!("m{n}")).collect();
     let mk = |ids: &[String]| Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser: ctrl(),
         min: 0,
@@ -1372,6 +1388,7 @@ fn req_dsl_010_choose_mode_many_ids_and_duplicates() {
             .iter()
             .map(|id| InstructionMode {
                 id: id.clone(),
+                condition: None,
                 targets: None,
                 effect: vec![Instruction::Populate],
             })
@@ -1515,6 +1532,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
+            mana_cost_less: None,
             if_paid: None,
             payer: ctrl(),
             cost: vec![],
@@ -1527,6 +1545,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             cost_times: None,
             unpaid_bind: None,
             mana_cost_of: None,
+            mana_cost_less: None,
             if_paid: None,
             payer: ctrl(),
             cost: cost.clone(),
@@ -2313,7 +2332,7 @@ fn req_dsl_010_counter_stack_subjects_and_redirects_are_typed() {
             json!([{"cost":"PAY_LIFE","amount":{"LITERAL":2}}]),
         ),
         ("abilities", json!(true)),
-        ("destination", json!("BATTLEFIELD")),
+        ("destination", json!("STACK")),
         ("genericUnless", json!({"op":"BROKEN"})),
     ] {
         let mut bad = good.clone();
@@ -2532,6 +2551,7 @@ fn req_dsl_010_local_payment_x() {
         "costX":{"LITERAL":2},"body":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":"X"}]});
     for cost in [
         json!({"cost":"PAY_MANA","mana":"{X}"}),
+        json!({"cost":"PAY_MANA","mana":"{X}{R}"}),
         json!({"cost":"PAY_LIFE","amount":"X"}),
     ] {
         doc["cost"] = json!([cost]);
@@ -2539,7 +2559,7 @@ fn req_dsl_010_local_payment_x() {
         assert_eq!(serde_json::to_value(instruction).unwrap(), doc);
     }
     for cost in [
-        json!({"cost":"PAY_MANA","mana":"{X}{R}"}),
+        json!({"cost":"PAY_MANA","mana":"{X}{X}"}),
         json!({"cost":"PAY_MANA","mana":"{Y}"}),
         json!({"cost":"PAY_LIFE","amount":{"LITERAL":2}}),
     ] {
@@ -2585,7 +2605,6 @@ fn req_dsl_010_search_different_names_and_remainder() {
         ("reveal", json!(false)),
         ("remainderZone", json!("HAND")),
         ("remainderZone", json!("LIBRARY")),
-        ("includeGraveyard", json!(true)),
         ("includeHand", json!(true)),
         ("shuffleFirst", json!(true)),
         ("differentNames", json!(1)),
@@ -2595,6 +2614,11 @@ fn req_dsl_010_search_different_names_and_remainder() {
         bad[key] = value;
         assert!(serde_json::from_value::<Instruction>(bad).is_err(), "{key}");
     }
+    // The names can also differ among cards of the library and the graveyard.
+    let mut wider = valid.clone();
+    wider["includeGraveyard"] = json!(true);
+    let instruction: Instruction = serde_json::from_value(wider.clone()).unwrap();
+    assert_eq!(serde_json::to_value(instruction).unwrap(), wider);
     let mut entering = valid.clone();
     entering["remainderZone"] = json!("BATTLEFIELD");
     assert!(serde_json::from_value::<Instruction>(entering).is_ok());

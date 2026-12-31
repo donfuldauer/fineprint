@@ -397,12 +397,12 @@ impl CopyState for World {
         }
     }
 }
-/// The exceptions of a copied spell (CR 707.9). A spell has its colors from its mana cost, so those
-/// can't be changed here.
+/// The exceptions of a copied spell (CR 707.9). Its colors come from its mana cost, so an effect
+/// changes them, and the cost itself stays.
 pub(super) fn spell_exceptions(
     except: &BTreeMap<String, serde_json::Value>,
 ) -> Result<Vec<crate::layers::CopyException>, Interrupt> {
-    crate::effects::value_exceptions(except, &["colors", "addColors", "noManaCost"])
+    crate::effects::value_exceptions(except, &["noManaCost"])
 }
 
 /// `face` with the types and abilities that `changes` give.
@@ -430,6 +430,9 @@ fn changed_face(
                 }
             }
             M::RemoveAllAbilities => face.abilities.clear(),
+            M::RemoveNonmanaAbilities => face.abilities.retain(|a| {
+                crate::interp::is_of_kind(a, fineprint_dsl::expr::AbilityKindWanted::Mana)
+            }),
             M::AddAbility(a) => face.abilities.push(a.clone()),
             _ => {}
         }
@@ -581,7 +584,7 @@ impl World {
     }
 }
 
-use crate::interp::{self, EvalContext};
+use crate::interp::{self, EvalContext, InterpEnv, Referent};
 use fineprint_dsl::ability::CostAST;
 use fineprint_dsl::effect::Instruction;
 
@@ -1360,6 +1363,17 @@ impl World {
                         .map(spell_exceptions)
                         .transpose()?
                         .unwrap_or_default();
+                    // CR 105.3. The face of the copy keeps its mana cost, so its colors are changed
+                    // by an effect.
+                    use crate::layers::{CopyException, LayerModification};
+                    let colors: Vec<_> = exceptions
+                        .iter()
+                        .filter_map(|e| match e {
+                            CopyException::SetColors(c) => Some(LayerModification::SetColors(*c)),
+                            CopyException::AddColors(c) => Some(LayerModification::AddColors(*c)),
+                            _ => None,
+                        })
+                        .collect();
                     let epic = self.epic_original(ctx, objects);
                     for new_targets in requests {
                         self.play.hooks.active_storm = gone;
@@ -1385,6 +1399,7 @@ impl World {
                             // CR 611.2a, 611.2c. The permanent that the copy becomes keeps them.
                             if self.zones.object(copy).is_some() {
                                 self.give_abilities(copy, copier, &given)?;
+                                self.give_abilities(copy, copier, &colors)?;
                             }
                             if epic.is_some() {
                                 self.remove_epic(copy)?;
@@ -1393,7 +1408,33 @@ impl World {
                     }
                     self.check_action()?;
                 }
-                Instruction::ChangeTargets { choice, .. } => {
+                // CR 115.7b. "Change a target of … to this creature."
+                Instruction::ChangeTargets {
+                    choice,
+                    to: Some(to),
+                    ..
+                } => {
+                    let new = interp::select_objects(self, ctx, to).map_err(broken)?.items;
+                    let &[new] = new.as_slice() else {
+                        continue;
+                    };
+                    let chooser = match choice {
+                        None => Some(ctx.controller),
+                        Some(choice) => interp::resolve_players(self, ctx, &choice.chooser)
+                            .map_err(broken)?
+                            .items
+                            .first()
+                            .copied(),
+                    };
+                    if let Some(chooser) = chooser {
+                        let target = ChoiceTarget::Object(new);
+                        crate::casting::change_target_to(self, choices, id, chooser, target)?;
+                        self.check_action()?;
+                    }
+                }
+                Instruction::ChangeTargets {
+                    choice, new_target, ..
+                } => {
                     let (chooser, mode) = if let Some(choice) = choice {
                         let players =
                             interp::resolve_players(self, ctx, &choice.chooser).map_err(broken)?;
@@ -1422,7 +1463,7 @@ impl World {
                             .as_ref()
                             .and_then(|c| c.min.as_ref())
                             .is_some_and(|min| interp::eval_value(self, ctx, min) == Ok(1));
-                    crate::casting::change_targets_with_requirement(
+                    crate::casting::change_targets_among(
                         self,
                         choices,
                         &ChangeRequest {
@@ -1431,6 +1472,11 @@ impl World {
                             mode,
                         },
                         required,
+                        &|w: &World, target| {
+                            new_target
+                                .as_deref()
+                                .is_none_or(|p| w.target_fits(ctx, p, target))
+                        },
                     )?;
                     self.check_action()?;
                 }
@@ -1461,6 +1507,23 @@ impl World {
         Ok(())
     }
 
+    /// CR 115.7a. Whether `target` is what the effect that changes targets asks for.
+    fn target_fits(
+        &self,
+        ctx: &EvalContext,
+        wanted: &fineprint_dsl::expr::PredicateAST,
+        target: ChoiceTarget,
+    ) -> bool {
+        match target {
+            ChoiceTarget::Player(p) => interp::eval_predicate_player(self, ctx, wanted, p),
+            ChoiceTarget::Object(o) => match InterpEnv::object(self, o) {
+                Some(view) => interp::eval_predicate_object(self, ctx, wanted, &view),
+                None => Ok(false),
+            },
+        }
+        .unwrap_or(false)
+    }
+
     /// Gives `id` abilities for as long as it is this object. They are no copiable values of it.
     pub(super) fn give_abilities(
         &mut self,
@@ -1477,7 +1540,13 @@ impl World {
                 source: Some(id),
                 controller,
                 timestamp,
-                layer: fineprint_dsl::ability::Layer::L6,
+                layer: match modification {
+                    crate::layers::LayerModification::SetColors(_)
+                    | crate::layers::LayerModification::AddColors(_) => {
+                        fineprint_dsl::ability::Layer::L5
+                    }
+                    _ => fineprint_dsl::ability::Layer::L6,
+                },
                 is_cda: false,
                 origin: crate::layers::EffectOrigin::Resolved,
                 affected: crate::layers::Affected::Objects([id].into()),
@@ -1581,6 +1650,18 @@ impl World {
         if max_mana_value.is_some() && offer.is_none() {
             return Err(broken("a total mana value without an offer"));
         }
+        // CR 707.12. The player who copies the cards and casts the copies.
+        let caster = match call.params.get("caster") {
+            None => call.controller,
+            Some(raw) => {
+                let named = serde_json::from_value(raw.clone()).map_err(broken)?;
+                match crate::effects::players_of(self, &ctx, &named)?.as_slice() {
+                    [one] => *one,
+                    [] => return Ok(crate::native::NativeOutput::default()),
+                    _ => return Err(broken("a copy has one caster")),
+                }
+            }
+        };
         let mut copies = Vec::new();
         let originals = match self.encoded_card(call) {
             Some(card) => vec![card],
@@ -1608,7 +1689,7 @@ impl World {
                 .map_err(|e| failure(e.to_string()))?;
             Arc::make_mut(&mut self.defs).insert(card, def);
             let copy = self
-                .with_context(|ec| ec.create_card_copy(card, call.controller, zone, None))
+                .with_context(|ec| ec.create_card_copy(card, caster, zone, None))
                 .map_err(|e| failure(e.to_string()))?;
             self.note_double_faced_copy(card);
             if offer.is_some() {
@@ -1618,7 +1699,7 @@ impl World {
             if optional {
                 // CR 707.12, 608.2d, 704.5e. The copy exists before the
                 // decision. If not cast, it lasts until the next SBA.
-                let scope = super::environment::context(call.controller, copy);
+                let scope = super::environment::context(caster, copy);
                 let cast = Instruction::CastFrom {
                     caster: None,
                     max_spells: None,
@@ -1634,13 +1715,13 @@ impl World {
                     lands: None,
                 };
                 if !self.nested_cast_offered(&scope, &cast)?
-                    || !crate::effects::ask_yes_no(choices, &ctx, call.controller, "CR 707.12")?
+                    || !crate::effects::ask_yes_no(choices, &ctx, caster, "CR 707.12")?
                 {
                     continue;
                 }
             }
             let cost = nested_cost(Some(free), &alt_cost);
-            self.cast_nested(choices, call.controller, copy, cost)?;
+            self.cast_nested(choices, caster, copy, cost)?;
         }
         if offer.is_some() {
             // CR 707.12, 704.5e. Every copy exists before the first cast. One that is not cast
@@ -1659,6 +1740,8 @@ impl World {
                 spend_as: None,
                 lands: None,
             };
+            let mut ctx = ctx;
+            ctx.controller = caster;
             self.offer_casts(choices, &ctx, &cast, copies)?;
         }
         Ok(crate::native::NativeOutput::default())
@@ -1755,6 +1838,38 @@ impl World {
                 }
         }) && self.attachment_rules_allow(card, *host)
             && self.sba_env.aura_can_enchant(card, *host)
+    }
+
+    /// CR 303.4, 702.5. Whether the Aura `aura`, a permanent or a card, could be attached to
+    /// `candidate`. A card is asked as if its owner put it onto the battlefield.
+    pub(super) fn aura_could_enchant(&self, aura: ObjectId, candidate: Referent) -> bool {
+        let (host, choice) = match candidate {
+            Referent::Object(o) => (AttachTarget::Permanent(o), ChoiceTarget::Object(o)),
+            Referent::Player(p) => (AttachTarget::Player(p), ChoiceTarget::Player(p)),
+        };
+        if self.permanents.get(aura).is_some() {
+            return match candidate {
+                Referent::Object(o) => {
+                    self.permanents.get(o).is_some() && self.attachable_to(aura, o)
+                }
+                Referent::Player(_) => {
+                    self.attachment_rules_allow(aura, host)
+                        && self.sba_env.aura_can_enchant(aura, host)
+                }
+            } && InterpEnv::object(self, aura)
+                .is_some_and(|o| o.characteristics.subtypes.contains("Aura"));
+        }
+        let (Some(record), Some(face)) = (self.zones.object(aura), self.face(aura)) else {
+            return false;
+        };
+        if !face.subtypes.iter().any(|s| s == "Aura") {
+            return false;
+        }
+        let mut ctx = EvalContext::new(record.owner);
+        ctx.source = Some(aura);
+        self.enchant_candidates(&ctx, face).contains(&choice)
+            && self.attachment_rules_allow(aura, host)
+            && self.sba_env.aura_can_enchant(aura, host)
     }
 
     pub(super) fn enchant_candidates(

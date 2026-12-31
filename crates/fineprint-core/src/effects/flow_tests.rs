@@ -263,6 +263,7 @@ fn opponents() -> PlayerSelectorAST {
 fn mode(id: &str, effect: Vec<Instruction>) -> InstructionMode {
     InstructionMode {
         id: id.to_owned(),
+        condition: None,
         targets: None,
         effect,
     }
@@ -270,6 +271,7 @@ fn mode(id: &str, effect: Vec<Instruction>) -> InstructionMode {
 
 fn choose_mode(min: u32, max: u32, chooser: PlayerSelectorAST) -> Instruction {
     Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser,
         min,
@@ -706,6 +708,7 @@ fn unless(payer: PlayerSelectorAST) -> Instruction {
         cost_times: None,
         unpaid_bind: None,
         mana_cost_of: None,
+        mana_cost_less: None,
         if_paid: None,
         payer,
         cost: vec![CostAST::Forage],
@@ -808,6 +811,7 @@ fn used_up_budget_ends_for_each_and_choose_mode_at_once() {
         body: vec![marker()],
     };
     let modes = Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser: controller(),
         min: 50,
@@ -1414,6 +1418,7 @@ fn req_dsl_010_first_payer_stops_and_replays() {
         cost_times: None,
         unpaid_bind: None,
         mana_cost_of: None,
+        mana_cost_less: None,
         mandatory: None,
         if_paid: Some(vec![marker()]),
         payer: opponents(),
@@ -1446,6 +1451,7 @@ fn req_dsl_010_unpaid_group_stays_simultaneous_and_replays() {
         cost_times: None,
         unpaid_bind: Some("$unpaid".into()),
         mana_cost_of: None,
+        mana_cost_less: None,
         mandatory: None,
         if_paid: None,
         payer: opponents(),

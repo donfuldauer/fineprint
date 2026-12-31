@@ -241,8 +241,10 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
                 _ => player.counter("speed"),
             },
             PlayerStat::Counters(k) => player.counter(k),
-            // Only the match keeps the mana pools.
-            PlayerStat::UnspentMana(_) => return None,
+            // Only the match keeps the mana pools and these records.
+            PlayerStat::UnspentMana(_) | PlayerStat::CommandCasts | PlayerStat::LifeAtTurnStart => {
+                return None;
+            }
             PlayerStat::HandSize => i64::try_from(self.zones.len(ZoneId::Hand(p))).ok()?,
             PlayerStat::LibrarySize => i64::try_from(self.zones.len(ZoneId::Library(p))).ok()?,
             PlayerStat::GraveyardSize => {

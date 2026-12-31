@@ -273,10 +273,11 @@ impl World {
             event_indices: vec![],
             bindings: BTreeMap::new(),
         };
-        self.play.waiting.push((
-            PendingTrigger::from_waiting(waiting, &a, TriggerOrigin::Event),
-            a,
-        ));
+        let pending = PendingTrigger::from_waiting(waiting, &a, TriggerOrigin::Event);
+        // CR 603.2d. It triggers once more for each rule that says so.
+        for _ in 0..=self.extra_rooms(player) {
+            self.play.waiting.push((pending.clone(), a.clone()));
+        }
     }
     fn holder(&self, key: &str) -> Option<PlayerId> {
         self.game
@@ -364,11 +365,20 @@ impl DesignationHost for World {
     fn day_night(&self) -> DayNight {
         self.play.day_night.unwrap_or(DayNight::Neither)
     }
+    fn day_night_prohibited(&self, to: DayNight) -> bool {
+        to == DayNight::Night && self.night_banned()
+    }
     fn set_day_night(&mut self, to: DayNight) {
         self.play.day_night = Some(to);
     }
     fn monarch(&self) -> Option<PlayerId> {
         self.holder(MONARCH)
+    }
+    fn may_become_monarch(&self, player: PlayerId) -> bool {
+        !self.monarchy_prohibited(player)
+    }
+    fn may_venture(&self, player: PlayerId) -> bool {
+        !self.venture_prohibited(player)
     }
     fn set_monarch(&mut self, to: Option<PlayerId>) {
         self.exclusive(MONARCH, to);
@@ -561,6 +571,15 @@ impl DesignationHost for World {
         }
     }
     fn set_object_designation(&mut self, id: ObjectId, key: &str, to: Option<DesignationValue>) {
+        // CR 101.2, 701.60a. A permanent that can't become suspected doesn't.
+        if key == "Suspected"
+            && to.is_some()
+            && self
+                .live_rules()
+                .is_ok_and(|rules| self.banned_for(&rules, "SUSPECT", id))
+        {
+            return;
+        }
         let result = if let Some(value) = to {
             // CR 701.37c. Store the actual announced value on this
             // incarnation, independent of counter replacements and removal.
@@ -626,7 +645,8 @@ impl DesignationHost for World {
                 self.room_trigger(player, &room);
                 return;
             }
-            DungeonCompleted { player, .. } => {
+            DungeonCompleted { player, dungeon } => {
+                self.record_dungeon(player, &dungeon);
                 self.set_player_designation(player, "completedDungeon", Some(Flag));
                 // CR 309. A second completion is its own event even
                 // though the persistent designation was already set.

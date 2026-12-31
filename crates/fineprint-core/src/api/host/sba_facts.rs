@@ -97,3 +97,43 @@ impl World {
             .any(|f| f.supertypes.iter().any(|s| s == WORLD))
     }
 }
+
+/// The SBA_RULE `rule` by which lethal damage is measured by a creature's power.
+pub(super) const LETHAL_BY_POWER: &str = "LETHAL_BY_POWER";
+/// The SBA_RULE `rule` by which only the damage of a single source is lethal damage.
+pub(super) const LETHAL_SINGLE_SOURCE: &str = "LETHAL_SINGLE_SOURCE";
+
+impl World {
+    /// CR 120.6, 208.1. The present power of `id`.
+    pub(super) fn lethal_power(&self, id: ObjectId) -> Option<i64> {
+        use crate::interp::InterpEnv;
+        self.object(id)?.power
+    }
+
+    /// CR 120.6. The most damage that a single source has dealt to `id` this turn, never more than
+    /// what is marked on it.
+    pub(super) fn damage_of_one_source(&self, id: ObjectId) -> i64 {
+        use crate::events::DamageTarget;
+        let turn = self.game.turn().turn_number();
+        let mut by_source = std::collections::BTreeMap::<Option<ObjectId>, i64>::new();
+        let batches = self.events.log().batches().iter().rev();
+        for record in batches
+            .take_while(|batch| batch.turn == turn)
+            .flat_map(|batch| &batch.events)
+        {
+            if let GameEvent::Damage {
+                source,
+                target: DamageTarget::Object(to),
+                amount,
+                ..
+            } = *record.instance.event()
+                && to == id
+            {
+                let n = by_source.entry(source).or_default();
+                *n = n.saturating_add(amount);
+            }
+        }
+        let most = by_source.into_values().max().unwrap_or(0);
+        most.min(self.events.markers().damage(id))
+    }
+}

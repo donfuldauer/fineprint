@@ -199,6 +199,8 @@ pub fn stat_key(stat: &PlayerStat) -> String {
         PlayerStat::GraveyardSize => "GRAVEYARD_SIZE".to_string(),
         PlayerStat::Counters(k) => format!("COUNTERS:{k}"),
         PlayerStat::UnspentMana(k) => format!("UNSPENT_MANA:{k:?}"),
+        PlayerStat::CommandCasts => "COMMAND_CASTS".to_string(),
+        PlayerStat::LifeAtTurnStart => "LIFE_AT_TURN_START".to_string(),
     }
 }
 

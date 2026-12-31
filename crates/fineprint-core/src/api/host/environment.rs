@@ -84,6 +84,14 @@ impl World {
         {
             view.designations.insert("ADVENTURE".into());
         }
+        // CR 702.143c. Being foretold is public, unlike the card.
+        if view.zone == Zone::Exile
+            && let Some((_, _, how)) = self.play.exiled.get(&view.id)
+            && how == "FORETELL"
+        // guard-allow: card-branch (a keyword)
+        {
+            view.designations.insert("FORETOLD".into());
+        }
         // CR 903.3b-c. A merged permanent inherits this designation
         // from any component, even after control changes.
         if !self.play.command.leaders.is_empty()
@@ -97,11 +105,46 @@ impl World {
         for key in crate::layers::statics::StaticFacts::marks(self, view.id) {
             view.designations.insert(key.into());
         }
+        // CR 508.1b. A battle has a protector.
+        if let Some(crate::permanent::AttackTarget::Permanent(target)) =
+            self.permanents.attack_target(view.id)
+            && self.sba_env.battle_protector(target).is_some()
+            && self.uses_turn_fact("attackingBattle")
+        {
+            view.designations.insert("attackingBattle".into());
+        }
         if self.play.attacked.contains(&view.id) {
             view.designations.insert(ATTACKED_THIS_TURN.into());
         }
+        // CR 606.3. Kept for the permanent that it is, also as it last was.
+        if self.play.loyalty.contains(&view.id) {
+            view.designations.insert("loyaltyActivatedThisTurn".into());
+        }
+        // CR 601.2i. The place of the spell among those cast this turn; a copy has none.
+        if view.zone == Zone::Stack
+            && let Some(n) = self.play.cast.iter().position(|(_, s)| s.id == view.id)
+        {
+            let place = n.saturating_add(1);
+            view.designations.insert(format!("spellOfTurn.{place}"));
+        }
+        // CR 400.7d, 702.185a. The permanent and the spell that it was know the cost paid for it.
+        if self
+            .memories
+            .get(view.id)
+            .and_then(|m| m.spell_history())
+            .is_some_and(|h| crate::keywords::was_cast_with(h, "warp"))
+        {
+            view.designations.insert("castForWarp".into());
+        }
         for key in self.play.chronicle.designations(view.id, view.controller) {
             view.designations.insert(key.into());
+        }
+        // The copy of a card's prepare spell that is cast.
+        if view.zone == Zone::Stack
+            && (self.zones.object(view.id))
+                .is_some_and(|o| self.events.markers().is_prepare_spell(o.card))
+        {
+            view.designations.insert("PREPARED_SPELL".into());
         }
         for (role, ids) in &self.play.combat_declarations {
             if ids.contains(&view.id) {
@@ -216,7 +259,17 @@ impl InterpEnv for World {
         use crate::designations::DesignationHost;
         match key {
             "game.dayNight" => Some(crate::layers::statics::StaticFacts::day_night_fact(self)),
-            "controller.boons" | "controller.spellsCastNotFromStartingDeck" => {
+            "controller.boons"
+            | "controller.spellsCastNotFromStartingDeck"
+            | "controller.startingDeckSize"
+            | "controller.unlockedDoors"
+            | "controller.dungeonsCompleted"
+            | "controller.diceRolledThisTurn"
+            | "controller.energyLostThisTurn"
+            | "controller.graveyardAbilitiesThisTurn"
+            | "controller.handAtTurnStart"
+            | "activePlayer.untappedLandsAtTurnStart"
+            | "game.playersLost" => {
                 crate::layers::statics::StaticFacts::noted_fact(self, player, key)
             }
             "controller.startedGame" => {
@@ -268,12 +321,76 @@ impl InterpEnv for World {
                     )
                 ) && self.is_active(player),
             )),
+            // CR 508.6. Opponents of the player whom no creature is attacking.
+            "controller.unattackedOpponents" => {
+                use crate::permanent::AttackTarget;
+                let attacked: std::collections::BTreeSet<_> = self
+                    .permanents
+                    .ids()
+                    .into_iter()
+                    .filter_map(|id| match self.permanents.attack_target(id)? {
+                        AttackTarget::Player(p) => Some(p),
+                        AttackTarget::Permanent(_) => None,
+                    })
+                    .collect();
+                let players = InterpEnv::players(self).into_iter();
+                let left = players.filter(|p| {
+                    *p != player && self.opponents(player, *p) && !attacked.contains(p)
+                });
+                i64::try_from(left.count()).ok()
+            }
+            // CR 508.6. Whether the player was attacked by a declaration of this step.
+            "controller.attackedThisStep" => Some(i64::from(
+                self.events.step() == Some(Step::DeclareAttackers)
+                    && self.play.combat.attacked_this_step.contains(&player),
+            )),
             _ if key.starts_with("controller.attackedWith.") => self.attack_fact(player, key),
+            _ if key.starts_with(crate::interp::ROLLED) => {
+                crate::layers::statics::StaticFacts::noted_fact(self, player, key)
+            }
+            "controller.spellsCastThisGame"
+            | "controller.turnedFaceUpThisTurn"
+            | "controller.wasMonarchAtTurnStart"
+            | "controller.venturesThisTurn"
+            | "controller.cyclesThisTurn"
+            | "controller.exploresThisTurn"
+            | "controller.loyaltyActivationsThisTurn" => self.deed_count(player, key),
+            _ if key.starts_with("controller.completedDungeon.")
+                || key.starts_with("controller.spellsCastThisGame.") =>
+            {
+                self.deed_count(player, key)
+            }
+            _ if super::TURN_DEEDS.contains(&key) => self.deed_count(player, key),
             "turn.attackers"
+            | "combat.attackers"
             | "controller.declaredAttackers"
             | "controller.attackedOpponents"
+            | "controller.attackingOpponents"
             | "combat.attackedPower"
+            | "controller.attackedWithLeader"
             | "controller.attackedBy" => self.attack_fact(player, key),
+            // CR 509.1. Whether the first declare blockers step of the turn has begun or can't
+            // come any more.
+            "turn.blockersDeclared" => {
+                use crate::events::Phase;
+                let past = match self.events.phase() {
+                    Some(Phase::Combat) => {
+                        self.play.first_combat_finished
+                            || matches!(
+                                self.events.step(),
+                                Some(
+                                    Step::DeclareBlockers
+                                        | Step::FirstStrikeDamage
+                                        | Step::CombatDamage
+                                        | Step::EndOfCombat
+                                )
+                            )
+                    }
+                    Some(Phase::PostcombatMain | Phase::Ending) => true,
+                    _ => self.play.first_combat_finished,
+                };
+                Some(i64::from(past))
+            }
             "controller.castFromHand" => {
                 let mut missing = false;
                 for (_, spell) in self
@@ -330,6 +447,14 @@ impl InterpEnv for World {
                     .designation("completedDungeon")
                     .is_some(),
             )),
+            "controller.lifeGainedThisGame" => {
+                use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
+                Some(self.events.history().query(&HistoryQuery {
+                    stat: HistoryStat::LifeGained,
+                    player: Some(player),
+                    scope: HistoryScope::Game,
+                }))
+            }
             "controller.citysBlessing" => Some(i64::from(self.has_citys_blessing(player))),
             // CR 702.185. An alternative cost must actually have been paid.
             // The cast record identifies the original spell, even after it moves.
@@ -443,12 +568,29 @@ impl InterpEnv for World {
                 crate::layers::statics::leader_color_fact(key, self.leader_identity(player))
             }
             "opponent.colorlessLands" => Some(self.opposing_colorless_lands(player)),
+            "game.minCreatures" | "opponent.minCreatures" => {
+                let mut totals: BTreeMap<PlayerId, i64> = InterpEnv::players(self)
+                    .into_iter()
+                    .filter(|p| key == "game.minCreatures" || self.opponents(player, *p))
+                    .map(|p| (p, 0))
+                    .collect();
+                for id in self.objects_in(Zone::Battlefield) {
+                    if let Some(o) = self.object(id)
+                        && o.characteristics.card_types.contains("Creature")
+                        && let Some(n) = o.controller.and_then(|p| totals.get_mut(&p))
+                    {
+                        *n = n.saturating_add(1);
+                    }
+                }
+                Some(totals.into_values().min().unwrap_or(i64::MAX))
+            }
             "game.maxCreatures"
             | "opponent.maxLands"
+            | "opponent.maxNonbasicLands"
             | "opponent.maxCreatures"
             | "opponent.maxArtifacts" => {
                 let ty = match key {
-                    "opponent.maxLands" => "Land",
+                    "opponent.maxLands" | "opponent.maxNonbasicLands" => "Land",
                     "game.maxCreatures" | "opponent.maxCreatures" => "Creature",
                     _ => "Artifact",
                 };
@@ -458,6 +600,8 @@ impl InterpEnv for World {
                         && let Some(p) = o.controller
                         && (key == "game.maxCreatures" || self.opponents(player, p))
                         && o.characteristics.card_types.contains(ty)
+                        && !(key == "opponent.maxNonbasicLands"
+                            && o.characteristics.supertypes.contains("Basic"))
                     {
                         *totals.entry(p).or_default() += 1;
                     }
@@ -510,6 +654,12 @@ impl InterpEnv for World {
     fn player_stat(&self, p: PlayerId, stat: &PlayerStat) -> Option<i64> {
         if let PlayerStat::UnspentMana(kind) = stat {
             return Some(self.unspent_mana(p, kind.as_deref()));
+        }
+        if *stat == PlayerStat::CommandCasts {
+            return Some(self.leader_cast_count(p));
+        }
+        if *stat == PlayerStat::LifeAtTurnStart {
+            return self.life_at_turn_start(p);
         }
         if let Some(info) = self.play.last_players.get(&p) {
             match stat {
@@ -575,6 +725,19 @@ impl InterpEnv for World {
                     .is_some_and(|d| super::two_sided(d.layout))
             })
     }
+    fn could_produce(&self, land: ObjectId, symbol: &str) -> bool {
+        super::cost_laws::mana_type(&symbol.into())
+            .is_some_and(|mana| self.land_could_produce(land, mana))
+    }
+    fn player_counter_kinds(&self, player: PlayerId) -> Vec<String> {
+        self.game.player(player).map_or_else(Vec::new, |p| {
+            let held = p.counters().iter().filter(|(_, n)| **n > 0);
+            held.map(|(kind, _)| kind.clone()).collect()
+        })
+    }
+    fn could_enchant(&self, aura: ObjectId, candidate: Referent) -> bool {
+        self.aura_could_enchant(aura, candidate)
+    }
     fn could_target(&self, spell: ObjectId, candidate: ObjectId) -> bool {
         let target = crate::choice::ChoiceTarget::Object(candidate);
         self.play.stack.iter().any(|entry| {
@@ -582,6 +745,17 @@ impl InterpEnv for World {
                 && entry.targets.iter().all(|t| t.target != target)
                 && crate::casting::could_be_every_target(self, spell, entry.controller, target)
         })
+    }
+    fn targets_on_stack(&self, spell: ObjectId) -> Vec<Referent> {
+        use crate::choice::ChoiceTarget;
+        let entry = self.play.stack.iter().find(|entry| entry.id == spell);
+        let targets = entry.into_iter().flat_map(|entry| &entry.targets);
+        targets
+            .map(|t| match t.target {
+                ChoiceTarget::Object(id) => Referent::Object(id),
+                ChoiceTarget::Player(p) => Referent::Player(p),
+            })
+            .collect()
     }
     fn activations_this_turn(&self, source: ObjectId, ability_id: &str) -> i64 {
         let key = self
@@ -598,6 +772,9 @@ impl InterpEnv for World {
     }
     fn blocker_count(&self, attacker: ObjectId) -> i64 {
         self.permanents.blocker_count(attacker)
+    }
+    fn banded_together(&self, one: ObjectId, other: ObjectId) -> bool {
+        one != other && crate::combat::BlockState::attacking_band(self, one).contains(&other)
     }
     fn defending_player(&self, id: ObjectId) -> Option<PlayerId> {
         self.interp_env().defending_player(id)
@@ -619,6 +796,9 @@ impl InterpEnv for World {
     }
     fn permanents_entered_this_turn(&self) -> &[ObjectView] {
         &self.play.entered
+    }
+    fn permanents_entered_last_turn(&self) -> &[ObjectView] {
+        &self.play.entered_last
     }
     fn creatures_died_this_turn(&self) -> Vec<ObjectView> {
         self.interp_env().creatures_died_this_turn()
@@ -685,6 +865,20 @@ impl InterpEnv for World {
         self.permanents.get(id).is_some_and(|p| {
             p.controlled_continuously_since_start_of(self.game.turn().turn_number())
         })
+    }
+    fn controlled_since_turn(&self, id: ObjectId, turn: u64) -> bool {
+        let permanent = self.permanents.get(id);
+        permanent.is_some_and(|p| p.controlled_continuously_since_start_of(turn))
+    }
+    fn battle_protector(&self, battle: ObjectId) -> Option<PlayerId> {
+        crate::sba::SbaEnvironment::battle_protector(&self.sba_env, battle)
+    }
+    fn banded_with(&self, attacker: ObjectId) -> Vec<ObjectId> {
+        let band = crate::combat::BlockState::attacking_band(self, attacker);
+        band.into_iter().filter(|id| *id != attacker).collect()
+    }
+    fn entered_turn(&self, id: ObjectId) -> Option<u64> {
+        self.permanents.get(id).map(|p| p.entered_turn())
     }
     fn goaded(&self, id: ObjectId) -> bool {
         self.permanents.get(id).is_some() && self.goaded_by_anybody(id)

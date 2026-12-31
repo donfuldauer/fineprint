@@ -86,7 +86,7 @@ pub use continuous::{
     hook_expires,
 };
 pub(crate) use continuous::{FROM_TURN, for_as_long_as_window, reflexive_on};
-pub(crate) use counters::announced_counters;
+pub(crate) use counters::{announced_counters, move_kinds};
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
 pub(crate) use damage::announced_damage;
 pub(crate) use damage::subject_parts;
@@ -105,8 +105,8 @@ pub(crate) use tokens::{
     check_modifiers, chosen_qualities, copy_exceptions, copy_originals, freeze_size,
     inline_template, value_exceptions,
 };
-pub(crate) use zones::choose_evidence;
 pub use zones::execute_zone_instruction;
+pub(crate) use zones::{ask_top_order, choose_evidence};
 
 use std::collections::BTreeSet;
 
@@ -234,6 +234,11 @@ pub trait EffectHost: InterpEnv {
     fn cant_search(&self, _player: PlayerId) -> bool {
         false
     }
+    /// CR 101.2, 701.23. Who makes the choices of `searcher` while that player searches a library,
+    /// if an effect names somebody else.
+    fn search_master(&self, _searcher: PlayerId) -> Option<PlayerId> {
+        None
+    }
     /// Whether a search may find this card: an Aura that must enter attached to a given host has
     /// to be able to enchant it.
     fn may_be_found(&self, _card: ObjectId) -> bool {
@@ -301,6 +306,10 @@ pub trait EffectHost: InterpEnv {
     /// How many cards `player` draws when an instruction says `count`, once the replacements of
     /// drawing "one or more cards" have applied to the whole instruction (CR 121.2, CR 614.11).
     fn cards_to_draw(&mut self, _player: PlayerId, count: usize) -> usize {
+        count
+    }
+    /// The same for the cards of a mill instruction (CR 614.1a, 701.17a).
+    fn cards_to_mill(&mut self, _player: PlayerId, count: usize) -> usize {
         count
     }
     /// Whether a replacement effect could apply to a draw of `player` (CR 121.6) while an

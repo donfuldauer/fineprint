@@ -178,6 +178,7 @@ fn manifest_kinds() -> [(Instruction, &'static str, bool); 2] {
         ),
         (
             Instruction::Cloak {
+                player: None,
                 shuffled: false,
                 tapped: false,
                 objects: x(),
@@ -851,7 +852,10 @@ fn s18_blight_req_dsl_010_req_dsl_011_cr_701_68a_cr_701_68d() {
         let r = srun_with(
             h.clone(),
             &ctx(P1),
-            &Instruction::Blight { n: lit(2) },
+            &Instruction::Blight {
+                n: lit(2),
+                player: None,
+            },
             &[pick(&[chosen])],
         )
         .ok();
@@ -877,7 +881,15 @@ fn s18_blight_impossible_req_dsl_010_cr_701_68b_cr_701_68d() {
     let mut some = SHost::new();
     some.creature(P1);
     for (h, n) in [(none, 2), (some.clone(), 0), (some, -1)] {
-        let r = srun(h, &ctx(P1), &Instruction::Blight { n: lit(n) }).ok();
+        let r = srun(
+            h,
+            &ctx(P1),
+            &Instruction::Blight {
+                n: lit(n),
+                player: None,
+            },
+        )
+        .ok();
         assert!(r.batches().is_empty());
         assert_eq!(
             r.calls(),

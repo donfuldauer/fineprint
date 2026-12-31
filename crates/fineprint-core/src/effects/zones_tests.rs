@@ -394,7 +394,11 @@ impl InterpEnv for Host {
             PlayerStat::HandSize => len(ZoneId::Hand(player)),
             PlayerStat::LibrarySize => len(ZoneId::Library(player)),
             PlayerStat::GraveyardSize => len(ZoneId::Graveyard(player)),
-            PlayerStat::Speed | PlayerStat::Counters(_) | PlayerStat::UnspentMana(_) => 0,
+            PlayerStat::Speed
+            | PlayerStat::Counters(_)
+            | PlayerStat::UnspentMana(_)
+            | PlayerStat::CommandCasts
+            | PlayerStat::LifeAtTurnStart => 0,
         })
     }
     fn devotion(&self, _player: PlayerId, _colors: &[String]) -> i64 {
@@ -1454,6 +1458,8 @@ fn search(selector: ObjectSelectorAST, count: i64, choice: Option<ChoiceSpec>) -
         face_down: None,
         link_id: None,
         different_names: None,
+        shares: None,
+        max_total_mana_value: None,
         remainder_zone: None,
         split_chooser: None,
         split_count: None,
@@ -1487,6 +1493,8 @@ fn search_each_player_is_one_batch() {
         face_down: None,
         link_id: None,
         different_names: None,
+        shares: None,
+        max_total_mana_value: None,
         remainder_zone: None,
         split_chooser: None,
         split_count: None,
@@ -2051,6 +2059,8 @@ fn search_by_reference_reveal_to_and_unsupported_destination() {
         face_down: None,
         link_id: None,
         different_names: None,
+        shares: None,
+        max_total_mana_value: None,
         remainder_zone: None,
         split_chooser: None,
         split_count: None,

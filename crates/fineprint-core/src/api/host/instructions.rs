@@ -30,9 +30,13 @@ pub(super) struct MoveEntry {
         fineprint_dsl::ability::Layer,
         crate::layers::LayerModification,
     )>,
+    /// They enter flipped (CR 710.2).
+    pub(super) flipped: bool,
+    /// Counters for those that enter as creatures.
+    pub(super) creature_counters: Vec<(String, i64)>,
 }
 
-crate::rename::rename_ids!(MoveEntry { attached_to, origins } keep { counters, tapped, becomes });
+crate::rename::rename_ids!(MoveEntry { attached_to, origins } keep { counters, tapped, becomes, flipped, creature_counters });
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
@@ -51,6 +55,8 @@ pub(super) struct Hooks {
     pub(super) counter_actor: Option<PlayerId>,
     /// Who taps permanents now to pay a cost or, with `true`, to declare attackers.
     pub(super) tap_actor: Option<(PlayerId, bool)>,
+    /// Whether the permanents tapped now pay a teamwork cost.
+    pub(super) teamwork: bool,
     /// Who controlled the objects of the control changes that are being observed. Only on the
     /// view before them, so never encoded or hashed.
     pub(super) former_controllers: BTreeMap<ObjectId, PlayerId>,
@@ -62,9 +68,11 @@ pub(super) struct Hooks {
     // Only while executing a resolution payment, never between
     // decisions. Pair the source with the local captured attributes.
     pub(super) paid_attributes: Option<(ObjectId, BTreeMap<String, i64>)>,
-    // CR 602.2b. Life paid and sacrifice completed during a single
+    // CR 602.2b. Life paid, sacrifice completed and loyalty counters removed during a single
     // nonmana activation. The event copies these before the hook ends.
-    pub(super) activation_paid: Option<(i64, bool)>,
+    pub(super) activation_paid: Option<(i64, bool, i64)>,
+    /// The life being lost now is paid. False between two decisions, so never encoded or hashed.
+    pub(super) paying_life: bool,
     pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
     // Revealed hand-to-library transfers disclose the identity, not an
     // index. Removed when processing the corresponding zone change.
@@ -78,6 +86,9 @@ pub(super) struct Hooks {
     pub(super) resolved_spell: Option<ObjectId>,
     pub(super) revealed_on_draw: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,
+    // The card that is being played as a land (CR 116.2a), only while it enters. Never encoded or
+    // hashed: a choice made meanwhile starts the action again.
+    pub(super) playing_land: Option<ObjectId>,
     // The entry of the stack whose instruction is being carried out: a spell that it casts lies
     // above it. Empty between two decisions, so it is never encoded or hashed.
     pub(super) resolving: Option<ObjectId>,
@@ -108,6 +119,9 @@ pub(super) struct Hooks {
     // Never encoded or hashed, as above.
     pub(super) special_object: Option<ObjectId>,
     pub(super) token_id: Option<String>,
+    // A scry was replaced (CR 614.6): what is left of its instructions does nothing. Never encoded
+    // or hashed, since they follow in the same resolution.
+    pub(super) scry_replaced: bool,
     pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::LayerModification>, bool)>,
     pub(super) shields: Vec<(EffectId, ExpiryHook)>,
     pub(super) returns: Vec<(ExileReturn, ExpiryHook)>,
@@ -117,7 +131,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants, playing_land } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
 
 pub(super) use crate::interp::moved_key;
 
@@ -131,6 +145,7 @@ impl Hooks {
         out.entering = None;
         out.counter_actor = None;
         out.tap_actor = None;
+        out.teamwork = false;
         out.counter_cost = false;
         out.discard_actor = None;
         out.paid_attributes = None;
@@ -593,7 +608,34 @@ impl World {
             | Connive { .. }
             | Discover { .. }
             | Blight { .. }
-            | Waterbend { .. } => crate::effects::execute_state_instruction(self, choices, ctx, i)?,
+            | Waterbend { .. } => {
+                // CR 608.2h, 701.57b. The number is determined once, before anything moves.
+                let amount = match i {
+                    Discover { n } => Some(interp::eval_value(self, ctx, n).map_err(broken)?),
+                    _ => None,
+                };
+                // CR 701.57c. Without a discovered card the number itself stands for its mana value.
+                if let (Some(n), Some(source)) = (amount, ctx.source)
+                    && self.uses_turn_fact(crate::interp::DISCOVERED)
+                {
+                    let n = crate::memory::ChoiceValue::Number(n);
+                    let record = self.memories.get_mut_or_default(source);
+                    record.set_choice(crate::interp::DISCOVERED, n);
+                }
+                crate::effects::execute_state_instruction(self, choices, ctx, i)?;
+                if let Some(n) = amount {
+                    self.detect_events(&[crate::triggers::TriggerEvent::new(vec![
+                        fineprint_dsl::ability::EventKind::Discovered,
+                    ])
+                    .with_player(ctx.controller)
+                    .with_field(
+                        "amount",
+                        crate::triggers::EventField::Value(
+                            fineprint_dsl::ability::FilterValue::Int(n),
+                        ),
+                    )])?;
+                }
+            }
             Meld { objects } => self.meld_cards(choices, ctx, objects, false)?,
             CopySpellOrAbility { .. } | ChangeTargets { .. } | CastFrom { .. } => {
                 self.stack_instruction(choices, ctx, i)?
@@ -617,6 +659,19 @@ impl World {
                 let who = serde_json::from_value(ast.params["player"].clone()).map_err(broken)?;
                 let mut bound = ast.clone();
                 let registry = NativeRegistry::builtin();
+                // Who gets control of the player, if it isn't the controller of the effect.
+                if ast.id == "native.turn.control_player"
+                    && let Some(raw) = ast.params.get("controller").filter(|v| v.is_object())
+                {
+                    let named = serde_json::from_value(raw.clone()).map_err(broken)?;
+                    let named = effects::players_of(self, ctx, &named)?;
+                    let Some(first) = named.first() else {
+                        return Ok(());
+                    };
+                    bound
+                        .params
+                        .insert("controller".into(), serde_json::Value::from(first.get()));
+                }
                 for player in effects::players_of(self, ctx, &who)? {
                     bound
                         .params
@@ -746,8 +801,23 @@ impl World {
                 ..
             } => {
                 let before = self.ability_sources();
+                let stacked: Vec<_> = self.play.stack.iter().map(|e| e.id).collect();
                 effects::execute_damage_instruction(self, choices, ctx, i)?;
                 let sources = self.countered_sources(&before);
+                // CR 608.2c. How many spells and abilities it countered. The other ones stay.
+                let number = format!("{key}.count");
+                if self.uses_turn_fact(&number) {
+                    let gone = |id: &&ObjectId| self.play.stack.iter().all(|e| e.id != **id);
+                    let n = stacked.iter().filter(gone).count() as i64;
+                    effects::FlowHost::remember(
+                        self,
+                        ctx.source,
+                        &number,
+                        fineprint_dsl::effect::MemoryStore::Memory,
+                        effects::Remembered::Value(n),
+                    )
+                    .map_err(Interrupt::Error)?;
+                }
                 effects::FlowHost::remember(
                     self,
                     ctx.source,
@@ -824,9 +894,32 @@ impl World {
             | ChooseMode { .. }
             | Vote { .. }
             | Remember { .. } => {
+                let changed = self.replaced_scry(choices, ctx, i)?;
+                let i = changed.as_ref().unwrap_or(i);
                 effects::execute_flow_instruction(self, choices, ctx, i)?;
             }
-            Goad { objects } => {
+            // CR 701.15. The designations go, whoever gave them.
+            Goad {
+                objects,
+                ends: true,
+            } => {
+                let ids = interp::select_objects(self, ctx, objects)
+                    .map_err(broken)?
+                    .items;
+                let players = self.game.turn_order().to_vec();
+                for id in ids {
+                    if self.permanents.get(id).is_none() {
+                        continue;
+                    }
+                    let names = players.iter().map(|p| format!("goadedBy:{}", p.get()));
+                    for key in names.chain(["goadedBy".to_owned()]) {
+                        self.permanents
+                            .clear_designation(id, &key)
+                            .map_err(|e| failure(format!("goad: {e:?}")))?;
+                    }
+                }
+            }
+            Goad { objects, .. } => {
                 // CR 701.15: each goader is independent and repetition is redundant.
                 for id in interp::select_objects(self, ctx, objects)
                     .map_err(broken)?
@@ -926,6 +1019,10 @@ impl World {
             | CopyCounters { .. }
             | MoveCounters { .. } => effects::execute_counter_instruction(self, choices, ctx, i)?,
             Proliferate { .. } => {
+                let kind = fineprint_dsl::ability::EventKind::Proliferated;
+                if self.action_instead(choices, kind, None, ctx.controller)? {
+                    return self.check_action();
+                }
                 // CR 701.34. Choosing nothing still completes the action.
                 effects::execute_counter_instruction(self, choices, ctx, i)?;
                 self.detect_events(&[crate::triggers::TriggerEvent::new(vec![
@@ -1137,8 +1234,14 @@ impl World {
         let counters = self.entry_amounts(&local, entry_counters.take())?;
         let requested = self.entry_hosts(&local, attached_to.take())?;
         let listed = face_down_as.take().map(|listed| listed.profile());
+        let (mut flipped, mut creature_counters) = (false, vec![]);
         let becomes = match enter_as.take() {
-            Some(new) => self.entry_changes(&local, &new)?,
+            Some(new) => {
+                flipped = new.flipped;
+                let counters = new.counters_if_creature.clone();
+                creature_counters = self.entry_amounts(&local, Some(counters))?;
+                self.entry_changes(&local, &new)?
+            }
             None => vec![],
         };
         let attacking = match attacking.take() {
@@ -1169,6 +1272,8 @@ impl World {
                 counters: counters.clone(),
                 tapped,
                 becomes: becomes.clone(),
+                flipped,
+                creature_counters: creature_counters.clone(),
             };
             let previous = w.play.hooks.entering.replace(seed);
             let moved = w.zone_action(choices, &local, &step);
@@ -1286,6 +1391,8 @@ impl World {
             counters: vec![],
             tapped: true,
             becomes: vec![],
+            flipped: false,
+            creature_counters: vec![],
         });
         let result = run(self);
         self.play.hooks.entering = previous;
@@ -1306,14 +1413,17 @@ impl World {
     > {
         use crate::layers::LayerModification as M;
         use fineprint_dsl::ability::Layer;
-        let mut out = vec![(
-            Layer::L4,
-            M::SetTypes {
-                supertypes: None,
-                card_types: Some(new.card_types.iter().cloned().collect()),
-                subtypes: Some(new.subtypes.iter().cloned().collect()),
-            },
-        )];
+        let mut out = vec![];
+        if !new.card_types.is_empty() {
+            out.push((
+                Layer::L4,
+                M::SetTypes {
+                    supertypes: None,
+                    card_types: Some(new.card_types.iter().cloned().collect()),
+                    subtypes: Some(new.subtypes.iter().cloned().collect()),
+                },
+            ));
+        }
         if new.lose_other_abilities {
             out.push((Layer::L6, M::RemoveAllAbilities));
         }
@@ -1401,6 +1511,8 @@ impl World {
                 counters: counters.clone(),
                 tapped: all_tapped,
                 becomes: vec![],
+                flipped: false,
+                creature_counters: vec![],
             });
             let result = w.zone_action(choices, local, &step);
             w.play.hooks.entering = previous;
@@ -1574,7 +1686,7 @@ impl World {
         self.permanents.attached_to(id) != Some(self.object_host(target))
             && self.attachable_to(id, target)
     }
-    fn attachable_to(&self, id: ObjectId, target: ObjectId) -> bool {
+    pub(super) fn attachable_to(&self, id: ObjectId, target: ObjectId) -> bool {
         let host = self.object_host(target);
         if id == target {
             return false;
@@ -1852,6 +1964,14 @@ impl World {
                     }
                 }
                 self.fire_hooks(TurnEvent::CombatPhaseEnds)?;
+                let active = self.game.turn().active_player();
+                let active = active.map_or_else(Vec::new, |p| {
+                    crate::format::paired::members(&self.game, p).collect()
+                });
+                self.fire_hooks(TurnEvent::PlayerCombatEnds {
+                    active,
+                    turn: self.game.turn().turn_number(),
+                })?;
                 return self.return_exiled_unprompted();
             }
             ExpiryPoint::EndStep(Step::Untap) => return self.end_untap_restrictions(),
@@ -2287,6 +2407,12 @@ impl EffectHost for World {
         kind: fineprint_dsl::ability::EventKind,
         deeds: &[(PlayerId, Option<ObjectId>)],
     ) -> Result<(), Interrupt> {
+        if kind == fineprint_dsl::ability::EventKind::Fought
+            && self.uses_turn_fact("foughtThisTurn")
+        {
+            let fighters = deeds.iter().filter_map(|&(_, object)| object);
+            self.play.chronicle.fought.extend(fighters);
+        }
         let events: Vec<_> = deeds
             .iter()
             .map(|&(player, object)| {
@@ -2372,6 +2498,12 @@ impl EffectHost for World {
     fn searched_library(&mut self, searcher: PlayerId, owner: PlayerId) -> Result<(), Interrupt> {
         use crate::triggers::{EventField, TriggerEvent};
         use fineprint_dsl::ability::{EventKind, FilterValue};
+        if self.uses_turn_fact("SEARCHED_LIBRARY_THIS_TURN") {
+            let key = (searcher, searcher == owner);
+            let n = self.play.chronicle.searches.entry(key).or_default();
+            *n = n.saturating_add(1);
+            self.refresh_counts()?;
+        }
         self.detect_events(&[TriggerEvent::new(vec![EventKind::SearchedLibrary])
             .with_player(searcher)
             .with_field("owner", EventField::Player(owner))
@@ -2420,6 +2552,9 @@ impl EffectHost for World {
     fn cards_to_draw(&mut self, player: PlayerId, count: usize) -> usize {
         self.whole_draw(player, count)
     }
+    fn cards_to_mill(&mut self, player: PlayerId, count: usize) -> usize {
+        self.whole_mill(player, count)
+    }
     fn draw_could_be_replaced(&mut self, player: PlayerId) -> bool {
         World::draw_could_be_replaced(self, player)
     }
@@ -2465,6 +2600,9 @@ impl EffectHost for World {
     fn cant_search(&self, player: PlayerId) -> bool {
         self.search_prohibited(player)
     }
+    fn search_master(&self, searcher: PlayerId) -> Option<PlayerId> {
+        self.controls_searches(searcher)
+    }
     fn can_put_counter(&self, object: ObjectId, kind: &str) -> bool {
         self.counter_placement_allowed(crate::events::CounterTarget::Object(object), kind)
     }
@@ -2490,6 +2628,15 @@ impl EffectHost for World {
                                     view.id == id && entry.players.contains(caster)
                                 }))
                             && self.combat_selects(entry, "objects", id)
+                            // CR 101.2. Only what these spells and abilities do is stopped.
+                            && (!entry.modification.params.contains_key("by")
+                                || self
+                                    .play
+                                    .hooks
+                                    .current
+                                    .as_ref()
+                                    .and_then(|ctx| ctx.source)
+                                    .is_some_and(|by| self.combat_selects(entry, "by", by)))
                     })
             }),
             // CR 702.12b, 613.1f. The ability it has now, not the printed one.

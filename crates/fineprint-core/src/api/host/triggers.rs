@@ -121,6 +121,8 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
 #[derive(Clone, Copy)]
 enum TriggerKeyword {
     Exploit,
+    Champion,
+    CumulativeUpkeep,
     Storm,
     Gravestorm,
     Cascade,
@@ -234,6 +236,8 @@ impl TriggerScan {
                         // can have exactly the same instructions as a macro.
                         let op = match k.keyword.as_str() {
                             "EXPLOIT" => TriggerKeyword::Exploit,
+                            "CHAMPION" => TriggerKeyword::Champion,
+                            "CUMULATIVE_UPKEEP" => TriggerKeyword::CumulativeUpkeep,
                             "STORM" => TriggerKeyword::Storm,
                             "GRAVESTORM" => TriggerKeyword::Gravestorm,
                             "CASCADE" => TriggerKeyword::Cascade,
@@ -305,6 +309,10 @@ pub(super) fn trigger_modifiers(
     let mut additional = std::collections::BTreeSet::new();
     for rule in rules.entries(fineprint_dsl::ability::RuleKind::TriggerRule) {
         let params = &rule.modification.params;
+        // Rules about ward and about rooms have readers of their own.
+        if params.contains_key("keyword") || params.contains_key("rooms") {
+            continue;
+        }
         if params.get("kinds").is_some_and(|raw| {
             !raw.as_array().is_some_and(|kinds| {
                 event
@@ -316,13 +324,39 @@ pub(super) fn trigger_modifiers(
             && !cause.is_some_and(|id| world.combat_selects(rule, "causes", id))
             || params.contains_key("objects")
                 && !world.combat_selects(rule, "objects", registration.source)
+            // CR 120.1. Which damage: combat damage or not, and to a player.
+            || params.get("combat").is_some_and(|wanted| {
+                let combat = event.fields.get("combat");
+                !matches!(combat, Some(EventField::Value(fineprint_dsl::ability::FilterValue::Bool(b)))
+                    if wanted == b)
+            })
+            // CR 603.2d. Whose event it is.
+            || params.get("eventPlayers").is_some_and(|raw| {
+                let ctx = context(rule.controller, rule.source.unwrap_or(registration.source));
+                let named = serde_json::from_value(raw.clone())
+                    .ok()
+                    .and_then(|s| interp::resolve_players(world, &ctx, &s).ok());
+                !named.is_some_and(|named| {
+                    event.subject_player.is_some_and(|p| named.items.contains(&p))
+                })
+            })
+            || params.contains_key("toPlayer")
+                && !matches!(event.fields.get("recipient"), Some(EventField::Player(_)))
+            // CR 120.1. Damage to one of these permanents.
+            || params.contains_key("recipients")
+                && !matches!(event.fields.get("recipient"), Some(EventField::Object(id))
+                    if world.combat_selects(rule, "recipients", *id))
         {
             continue;
         }
         match rule.action() {
             Some("SUPPRESS") => return None,
             Some("ADDITIONAL")
-                if world.permanents.get(registration.source).is_some()
+                if (world.permanents.get(registration.source).is_some()
+                    // CR 603.2d. A spell on the stack that the rule names has triggered abilities too.
+                    || params.contains_key("objects")
+                        && (world.zones.object(registration.source))
+                            .is_some_and(|o| o.zone == ZoneId::Stack))
                     && world
                         .play
                         .hooks
@@ -780,6 +814,21 @@ impl TriggerEnv for Views<'_> {
         w.object(id)
             .is_some_and(|o| interp::eval_predicate_object(w, &ctx, pred, &o) == Ok(true))
     }
+    fn played_card(
+        &self,
+        v: StateView,
+        r: &TriggerRegistration,
+        test: Result<&PredicateAST, &str>,
+        (old, new): (ObjectId, ObjectId),
+    ) -> bool {
+        let w = self.at(v);
+        match test {
+            Ok(pred) => w.card_as_played(old, new).is_some_and(|o| {
+                interp::eval_predicate_object(w, &matcher_context(w, r), pred, &o) == Ok(true)
+            }),
+            Err(link) => w.linked_to(r.source, link).contains(&old),
+        }
+    }
     fn condition_holds(
         &self,
         v: StateView,
@@ -1121,6 +1170,7 @@ impl World {
                 EventField::Value(FilterValue::Bool(from == ZoneId::Graveyard(p))),
             );
         self.note_played_card(&mut event, new);
+        self.note_card_before(&mut event);
         self.detect_events(&[event])
     }
 
@@ -1218,14 +1268,31 @@ impl World {
             _ => mana,
         };
         event = event.with_field("tapInCost", EventField::Value(FilterValue::Bool(taps)));
-        if !mana && let Some((life, sacrificed)) = self.play.hooks.activation_paid {
+        // CR 107.3. The basic land types' own abilities have no {X}.
+        let has_x = matches!(&self.play.activating, Some((source, a, _))
+            if *source == id && super::symbols::has_x(&a.cost));
+        event = event.with_field("costHasX", EventField::Value(FilterValue::Bool(has_x)));
+        if !mana && let Some((life, sacrificed, removed)) = self.play.hooks.activation_paid {
             event = event
+                .with_field(
+                    "loyaltyRemoved",
+                    EventField::Value(FilterValue::Int(removed)),
+                )
                 .with_field("lifePaid", EventField::Value(FilterValue::Bool(life > 0)))
                 .with_field(
                     "sacrificed",
                     EventField::Value(FilterValue::Bool(sacrificed)),
                 )
                 .with_field("amount", EventField::Value(FilterValue::Int(life)));
+        }
+        if let Some((source, a, _)) = &self.play.activating
+            && *source == id
+            && let Some(keyword) = self.activated_keyword(id, &a.base.ability_id)
+        {
+            event.fields.insert(
+                "keyword".into(),
+                EventField::Value(FilterValue::Name(keyword.into())),
+            );
         }
         if let Some((source, a, _)) = &self.play.activating
             && *source == id
@@ -1240,7 +1307,9 @@ impl World {
         }
         if let Some(o) = self.object(id).or_else(|| self.lki(id)) {
             let permanent = o.zone == fineprint_dsl::expr::Zone::Battlefield;
+            // CR 602.2b, 608.2h. Where the source was, also after a cost moved it.
             event = event
+                .with_field("sourceZone", EventField::Value(FilterValue::Zone(o.zone)))
                 .with_field(
                     "sourcePermanent",
                     EventField::Value(FilterValue::Bool(permanent)),
@@ -1260,6 +1329,21 @@ impl World {
             }
         }
         event
+    }
+
+    /// The keyword that the activated ability `name` of `id` comes from. Its cost can have moved
+    /// the source to another zone (CR 602.2b).
+    fn activated_keyword(&self, id: ObjectId, name: &str) -> Option<&'static str> {
+        self.activation_keyword(id, name).or_else(|| {
+            let batches = self.events.log().batches().iter().rev();
+            let moved = batches
+                .flat_map(|b| &b.events)
+                .find_map(|e| match e.outcome {
+                    crate::events::Outcome::ZoneChange(m) if m.old == id => Some(m.new),
+                    _ => None,
+                })?;
+            self.activation_keyword(moved, name)
+        })
     }
 
     #[cfg(test)]
@@ -1286,7 +1370,21 @@ impl World {
         if targets.is_empty() && players.is_empty() {
             return Ok(());
         }
+        self.record_aims(caster, by, &targets);
         let track = self.uses_turn_fact("firstByController");
+        let ability = self.targeting_ability(by);
+        // CR 115.1. The object or player that is every target of the spell or ability.
+        let all: Vec<ChoiceTarget> = match self.play.proposals.get(&by) {
+            Some(proposal) if !proposal.targets.is_empty() => {
+                proposal.targets.iter().flatten().copied().collect()
+            }
+            _ => {
+                let entry = self.play.stack.iter().find(|e| e.id == by);
+                let targets = entry.into_iter().flat_map(|e| &e.targets);
+                targets.map(|t| t.target).collect()
+            }
+        };
+        let only = all.first().filter(|first| all.iter().all(|t| t == *first));
         let spell = self
             .play
             .stack
@@ -1305,6 +1403,12 @@ impl World {
                     EventField::Value(FilterValue::Bool(spell)),
                 );
             }
+            if only == Some(&ChoiceTarget::Object(target)) {
+                event
+                    .fields
+                    .insert("onlyTarget".into(), EventField::Object(target));
+            }
+            event.fields.extend(ability.iter().cloned());
             self.first_target(target, &mut event);
             if track {
                 let first = self
@@ -1351,6 +1455,9 @@ impl World {
             return Ok(());
         };
         if !crate::casting::CastState::are_opponents(self, caster, controller) {
+            return Ok(());
+        }
+        if self.ward_silenced(target) {
             return Ok(());
         }
         let Some(f) = self.combat_object(target) else {
@@ -1515,13 +1622,18 @@ impl World {
     // order for some cards on top or bottom is a separate action.
     pub(super) fn library_shuffled(&mut self, player: PlayerId) -> Result<(), Interrupt> {
         self.note_library_touched();
+        let own = self.play.hooks.current.as_ref();
+        let own = own.is_some_and(|ctx| ctx.controller == player);
+        let own = fineprint_dsl::ability::FilterValue::Bool(own);
         self.detect_events(&[
             TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Shuffled])
-                .with_player(player),
+                .with_player(player)
+                .with_field("ownEffect", EventField::Value(own)),
         ])
     }
 
     pub(super) fn detect_events(&mut self, events: &[TriggerEvent]) -> Result<(), Interrupt> {
+        self.refresh_dice(events)?;
         let snap = self.clone();
         // CR 601.2i. The cast has been recorded and its target slots announced.
         // Keep one event for the spell even when several slots name the same object.
@@ -1601,7 +1713,9 @@ impl World {
             );
             if let Some(id) = event.subject_post {
                 self.announcement_fields(&mut cast, id);
+                self.cast_details(&mut cast, id);
             }
+            self.note_card_before(&mut cast);
             return self.observe(&snap, &[cast]);
         }
         // CR 508.5. Block events refer to the attacker in each individual
@@ -1636,9 +1750,16 @@ impl World {
         if events.is_empty() {
             return Ok(());
         }
+        let mut events = events.to_vec();
+        for event in &mut events {
+            if let Some(p) = event.subject_post.and_then(|id| former.get(&id)) {
+                let field = EventField::Player(*p);
+                event.fields.insert("formerController".into(), field);
+            }
+        }
         let mut before = self.clone();
         before.play.hooks.former_controllers = former;
-        self.observe(&before, events)
+        self.observe(&before, &events)
     }
     /// CR 116.2h. The player foretold the card, which is now the object `new` in exile.
     pub(super) fn special_action_taken(
@@ -1661,7 +1782,7 @@ impl World {
         self.recorded_cast_move(stack).map(|(from, _)| from)
     }
 
-    fn recorded_cast_move(&self, stack: ObjectId) -> Option<(ZoneId, ObjectId)> {
+    pub(super) fn recorded_cast_move(&self, stack: ObjectId) -> Option<(ZoneId, ObjectId)> {
         self.events
             .log()
             .batches()
@@ -1738,6 +1859,11 @@ impl World {
                 self.control_history(id, player);
             }
         }
+        self.count_deeds(events);
+        if self.count_turn_deeds(events) {
+            self.refresh_counts()?;
+        }
+        self.use_up_entry_rules(events)?;
         let mut memory = self.memories.clone();
         crate::triggers::carry_limits(counted, &memory);
         self.designation_events(before, events);
@@ -1837,6 +1963,16 @@ impl World {
                 } else if matches!(op, Some(TriggerKeyword::Exploit)) {
                     t.bindings
                         .insert("$exploit".into(), EventField::Object(t.source));
+                } else if matches!(op, Some(TriggerKeyword::Champion)) {
+                    if self.asks_for(&["championedWith"]) {
+                        t.bindings
+                            .insert("$champion".into(), EventField::Object(t.source));
+                    }
+                } else if matches!(op, Some(TriggerKeyword::CumulativeUpkeep)) {
+                    if self.asks_for(&["unpaidUpkeep"]) {
+                        t.bindings
+                            .insert("$cumulative".into(), EventField::Object(t.source));
+                    }
                 } else if matches!(op, Some(TriggerKeyword::Cascade)) {
                     t.bindings
                         .insert("$cascade".into(), EventField::Object(t.source));
@@ -1852,6 +1988,32 @@ impl World {
         }
         Ok(())
     }
+    /// CR 702.24a, 702.72c. Marks the permanent that is championed, and the sacrifice of a permanent
+    /// whose cumulative upkeep isn't paid, while the keyword's own ability resolves.
+    fn mark_keyword_event(&self, event: &mut TriggerEvent) {
+        use fineprint_dsl::ability::EventKind;
+        let Some(ctx) = &self.play.hooks.current else {
+            return;
+        };
+        let bound = |name: &str| match ctx.bindings.get(name).map(Vec::as_slice) {
+            Some([Referent::Object(source)]) if ctx.source == Some(*source) => Some(*source),
+            _ => None,
+        };
+        if event.kinds.contains(&EventKind::Exiled)
+            && let Some(source) = bound("$champion")
+        {
+            let with = EventField::Object(source);
+            event.fields.insert("championedWith".into(), with);
+        }
+        if event.kinds.contains(&EventKind::Sacrificed)
+            && let Some(source) = bound("$cumulative")
+            && event.subject_pre == Some(source)
+        {
+            let unpaid = EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true));
+            event.fields.insert("unpaidUpkeep".into(), unpaid);
+        }
+    }
+
     // CR 603.6a, 603.10. Nested counter/copy batches must not advance the
     // cursor until every simultaneous entrant has its initial state.
     pub(super) fn assemble_entry<T>(
@@ -2017,7 +2179,8 @@ impl World {
         if self.play.hooks.assembling_entry {
             return Ok(());
         }
-        self.work_scope(|w| w.observe_logged(before))
+        self.work_scope(|w| w.observe_logged(before))?;
+        self.phase_in_untapped()
     }
 
     fn observe_logged(&mut self, before: &World) -> Result<(), Interrupt> {
@@ -2242,6 +2405,7 @@ impl World {
             self.carry_convokers(old, new);
         }
         self.carry_entry_exiles()?;
+        let mut drawn = vec![];
         for i in self.play.cursor..self.events.log().len() {
             let batch = &self.events.log().batches()[i];
             let mut left = vec![];
@@ -2257,9 +2421,10 @@ impl World {
                     _ => None,
                 };
                 if let Some(id) = entered
-                    && self
+                    && (self
                         .face(id)
                         .is_some_and(|f| super::play::keyword(f, "READ_AHEAD"))
+                        || self.given_read_ahead(id))
                 {
                     self.play.read_ahead.insert(id);
                 }
@@ -2334,10 +2499,17 @@ impl World {
                             .set_position_known(&self.zones, viewer, owner, index, object)
                             .map_err(|e| failure(format!("draw position: {e:?}")))?;
                     }
+                    if let GameEvent::Draw { player } = e.instance.event() {
+                        drawn.push((*player, m.new));
+                    }
                 }
             }
             let mut events = events_from_batch_with_lki(batch, &self.lki);
             events.extend(self.other_arrivals(batch));
+            // CR 701.20a. The move of a hidden card is known now, so a reveal is kept.
+            for (player, id) in std::mem::take(&mut drawn) {
+                self.show_draw(player, id)?;
+            }
             // CR 603.6a, 603.10. Freeze the complete batch before checking
             // intervening conditions, even when a listener just entered.
             if events
@@ -2399,7 +2571,24 @@ impl World {
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
                 self.mark_cycled(e);
+                self.note_causes(before, e);
                 self.note_who_tapped(e);
+                self.first_tap(e);
+                // CR 701.6a, 701.8a. Whose spell or ability countered the spell, or destroyed the
+                // permanent. Lethal damage is the work of no spell or ability.
+                if (e.kinds.contains(&EventKind::Countered) || self.destroyed_by_effect(e))
+                    && let Some(ctx) = &self.play.hooks.current
+                {
+                    e.fields
+                        .insert("byPlayer".into(), EventField::Player(ctx.controller));
+                }
+                // CR 608.2. The player whose spell or ability exiles the card as it resolves.
+                if e.kinds.contains(&EventKind::Exiled)
+                    && let Some(ctx) = &self.play.hooks.current
+                {
+                    e.fields
+                        .insert("byPlayer".into(), EventField::Player(ctx.controller));
+                }
                 if e.kinds.contains(&EventKind::Discarded)
                     && let Some(actor) = before.play.hooks.discard_actor
                 {
@@ -2428,6 +2617,12 @@ impl World {
                     e.fields
                         .insert("eventController".into(), EventField::Player(player));
                 }
+                // CR 702.167a. Exiled to pay the cost of a craft ability.
+                if e.kinds.contains(&EventKind::Exiled) && self.pays_for_craft() {
+                    let paid = FilterValue::Bool(true);
+                    let key = super::keyword_links::CRAFT_COST.into();
+                    e.fields.insert(key, EventField::Value(paid));
+                }
                 // CR 731.3a. An effect that follows the permanent finds each of its cards.
                 if e.kinds.contains(&EventKind::LeavesBattlefield)
                     && let Some(id) = e.subject_post
@@ -2452,7 +2647,12 @@ impl World {
                 {
                     e.fields
                         .insert("exploitSource".into(), EventField::Object(*source));
+                    let source = *source;
+                    if let Some(victim) = e.subject_pre {
+                        self.record_exploit(source, victim);
+                    }
                 }
+                self.mark_keyword_event(e);
                 // CR 601.2a. The announced caster and the owner of the hand are
                 // facts of that spell, independent of control of the permanent.
                 // A copied spell lacks a cast record for its stack identity.
@@ -2481,6 +2681,10 @@ impl World {
                         EventField::Value(FilterValue::Bool(true)),
                     );
                 }
+                if e.kinds.contains(&EventKind::LifeLost) && self.play.hooks.paying_life {
+                    let paid = FilterValue::Bool(true);
+                    e.fields.insert("paid".into(), EventField::Value(paid));
+                }
                 if e.kinds.contains(&EventKind::LifeGained)
                     && let Some(player) = e.subject_player
                     && gained.insert(player)
@@ -2490,6 +2694,12 @@ impl World {
                         "firstGainThisTurn".into(),
                         EventField::Value(FilterValue::Bool(true)),
                     );
+                }
+                // CR 608.2. The spell or ability whose resolution made the player gain the life.
+                if e.kinds.contains(&EventKind::LifeGained)
+                    && let Some(cause) = self.play.hooks.resolving
+                {
+                    e.fields.insert("cause".into(), EventField::Object(cause));
                 }
                 // CR 121.1, 121.2b. Each completed draw has its own ordinal,
                 // even when the history already includes the following draws.
@@ -2634,7 +2844,9 @@ impl World {
                 let waiting = self.waiting_triggers();
                 self.observe_counted(before, &mut counted, &events)?;
                 for (id, old, new) in crossings {
-                    self.crossed(id, old, new);
+                    if self.crossed(id, old, new) {
+                        self.final_chapter_triggers(id)?;
+                    }
                 }
                 self.judge_triggers(waiting);
             }
@@ -2824,7 +3036,9 @@ impl World {
                     .set_spell_history(history.clone());
                 self.cost_layer(id, controller, "IMPENDING")?;
             }
-            if !matches!(k.keyword.as_str(), "DASH" | "BLITZ" | "WARP") {
+            // CR 702.74a. The permanent has no printed ability that sacrifices it.
+            let lent = k.keyword == "EVOKE" && grant.as_ref() == Some(a);
+            if !lent && !matches!(k.keyword.as_str(), "DASH" | "BLITZ" | "WARP") {
                 continue;
             }
             let expansion = match crate::keywords::ALL_KEYWORDS.expand(k) {
@@ -2835,6 +3049,23 @@ impl World {
                 }
             };
             for t in expansion.triggered() {
+                if lent {
+                    let mut kept = t.clone();
+                    kept.intervening_if = None;
+                    kept.base.condition = None;
+                    let waiting = WaitingTrigger {
+                        source: id,
+                        controller,
+                        ability_id: t.base.ability_id.clone(),
+                        look_back: None,
+                        event_indices: vec![],
+                        bindings: BTreeMap::new(),
+                    };
+                    let pending =
+                        PendingTrigger::from_waiting(waiting, &kept, TriggerOrigin::Event);
+                    self.play.waiting.push((pending, kept));
+                    continue;
+                }
                 if let [
                     fineprint_dsl::effect::Instruction::CreateDelayedTrigger {
                         trigger,
@@ -3364,6 +3595,7 @@ impl World {
                     self.play
                         .chosen_modes
                         .retain(|(id, ability, _), _| *id != source || *ability != key);
+                    self.note_combat_choice(source, key.clone());
                 }
                 for &mode in &s.modes {
                     self.play.chosen_modes.insert(

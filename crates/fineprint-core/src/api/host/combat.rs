@@ -40,11 +40,14 @@ use crate::sba::SbaEnvironment;
 use crate::triggers::{EventField, TriggerEvent};
 use crate::txn::Transactions;
 
+/// The designation of an attacking creature that enlisted another one this combat.
+const ENLISTED: &str = "enlistedThisCombat";
+
 /// Facts which must survive priority windows or are shared by the declaration callbacks.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Combat {
-    active: Option<PlayerId>,
-    defender: Option<PlayerId>,
+    pub(super) active: Option<PlayerId>,
+    pub(super) defender: Option<PlayerId>,
     single_defender: Option<PlayerId>,
     declared: bool,
     // CR 508.1b. Players attacked by declarations this step, not
@@ -62,9 +65,9 @@ pub(super) struct Combat {
     /// types ([`World::leave_combat_by_type`]). Never encoded or hashed: every decision follows a
     /// check, so there it equals the types that the permanent has.
     attacked_types: BTreeMap<ObjectId, (bool, bool)>,
-    bands: Vec<BTreeSet<ObjectId>>,
+    pub(super) bands: Vec<BTreeSet<ObjectId>>,
     first: Option<DamageStart>,
-    rules: RuleSet,
+    pub(super) rules: RuleSet,
     triggers: Vec<TriggerEvent>,
     damage: Vec<CombatDamage>,
     // Only on the private damage-assignment transaction. No permanent,
@@ -72,12 +75,14 @@ pub(super) struct Combat {
     as_unblocked: BTreeSet<ObjectId>,
     assign_toughness: BTreeSet<ObjectId>,
     assign_none: BTreeSet<ObjectId>,
+    /// Those that assign damage as though their power were positive.
+    assign_positive: BTreeSet<ObjectId>,
     /// The link id of the optional attack cost being paid by tapping and its attacker, set only
     /// during that payment: never encoded or hashed.
     pub(super) paying: Option<(String, ObjectId)>,
 }
 
-crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
+crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, assign_positive, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
 
 fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
     card.characteristics
@@ -121,6 +126,32 @@ pub(super) fn names_affected(raw: &serde_json::Value) -> bool {
     }
 }
 
+/// Whether `raw` has a reference to `AFFECTED` anywhere.
+fn asks_affected(raw: &serde_json::Value) -> bool {
+    match raw {
+        serde_json::Value::Object(map) => {
+            map.get("ref").is_some_and(|r| r == "AFFECTED") || map.values().any(asks_affected)
+        }
+        serde_json::Value::Array(all) => all.iter().any(asks_affected),
+        _ => false,
+    }
+}
+
+/// Makes each reference to `AFFECTED` in `raw` one to the variable `$affected`.
+fn bind_affected(raw: &mut serde_json::Value) {
+    match raw {
+        serde_json::Value::Object(map) => {
+            if map.get("ref").is_some_and(|r| r == "AFFECTED") {
+                map.insert("ref".into(), "BOUND".into());
+                map.insert("var".into(), "$affected".into());
+            }
+            map.values_mut().for_each(bind_affected);
+        }
+        serde_json::Value::Array(all) => all.iter_mut().for_each(bind_affected),
+        _ => (),
+    }
+}
+
 impl PostLayerEnvironment for World {
     fn players(&self) -> Vec<PlayerId> {
         self.game.turn_order().to_vec()
@@ -149,7 +180,9 @@ impl World {
         if declaration.is_empty() {
             return;
         }
-        if self.uses_turn_fact("ATTACKED_THIS_STEP") {
+        if self.uses_turn_fact("ATTACKED_THIS_STEP")
+            || self.uses_turn_fact("controller.attackedThisStep")
+        {
             self.play
                 .combat
                 .attacked_this_step
@@ -158,7 +191,10 @@ impl World {
                     AttackTarget::Permanent(_) => None,
                 }));
         }
-        if self.uses_turn_fact("attackedThisCombat") {
+        if ["attackedThisCombat", "combat.attackers"]
+            .iter()
+            .any(|key| self.uses_turn_fact(key))
+        {
             self.play
                 .combat_declarations
                 .entry("attackedThisCombat".into())
@@ -169,6 +205,7 @@ impl World {
             "firstAttack",
             "turn.attackers",
             "controller.declaredAttackers",
+            "affected.declaredAttackers",
             "controller.attackedOpponents",
             "controller.attackedWith.",
             "attackedLastTurn",
@@ -213,6 +250,10 @@ impl World {
                 .filter(|&id| {
                     let view = self.object(id).or_else(|| self.lki(id));
                     view.is_some_and(|v| {
+                        let of_tokens = name == "token"; // guard-allow: card-branch (a key of the DSL)
+                        if of_tokens {
+                            return v.is_token;
+                        }
                         let types = &v.characteristics.subtypes;
                         types.iter().any(|t| t.eq_ignore_ascii_case(name))
                     })
@@ -223,6 +264,9 @@ impl World {
         let count=match key{
             "turn.attackers"|"controller.declaredAttackers"=>history.iter().filter(|(_,p,_)|key=="turn.attackers" || *p==player).map(|(id,_,_)|id).collect::<BTreeSet<_>>().len(),
             "controller.attackedOpponents"=>history.iter().filter(|(_,p,_)|*p==player).filter_map(|(_,_,other)|*other).collect::<BTreeSet<_>>().len(),
+            "controller.attackedWithLeader"=>usize::from(self.play.chronicle.led.contains(&player)),
+            "combat.attackers"=>self.play.combat_declarations.get("attackedThisCombat").map_or(0,BTreeSet::len),
+            "controller.attackingOpponents"=>self.permanents.ids().into_iter().filter(|&id| self.live_controller(id)==Some(player)).filter_map(|id| match self.permanents.get(id)?.combat().attack {Attacking::Attacking(Some(AttackTarget::Player(p)))=>Some(p),_=>None}).collect::<BTreeSet<_>>().len(),
             "combat.attackedPower"=>return self.play.combat_power.get(&player).copied().unwrap_or(Some(0)),
             "controller.attackedBy"=>self.permanents.ids().into_iter().filter(|&id|self.permanents.get(id).is_some_and(|p| matches!(p.combat().attack,Attacking::Attacking(Some(AttackTarget::Player(defender))) if defender==player))).count(),
             _=>return None,
@@ -253,6 +297,26 @@ impl World {
                 values.remove(&id).map(|(v, _)| (id, v))
             })
             .collect()
+    }
+
+    /// Whether an SBA_RULE measures lethal damage to `id` by its power.
+    fn lethal_by_power(&self, id: ObjectId) -> bool {
+        let rules = self.play.combat.rules.entries(RuleKind::SbaRule);
+        rules.iter().any(|e| {
+            let named = e.modification.params.get("rule");
+            named.is_some_and(|r| r == super::sba_facts::LETHAL_BY_POWER)
+                && self.combat_selects(e, "objects", id)
+        })
+    }
+
+    /// CR 101.1, 508.1f. Whether an effect says that attacking doesn't cause `id` to tap.
+    fn attacks_untapped(&self, id: ObjectId) -> bool {
+        let rules = self.play.combat.rules.entries(RuleKind::AttackAsThough);
+        rules.iter().any(|e| {
+            let params = &e.modification.params;
+            params.get("ignore").is_some_and(|v| v == "TAPPING")
+                && self.combat_selects(e, "attackers", id)
+        })
     }
 
     fn combat_creatures(
@@ -347,7 +411,9 @@ impl World {
                 for modification in
                     self.functioning_rules(ability, entry.id, entry.controller, Zone::Stack)
                 {
-                    if modification.kind != RuleKind::Prohibition {
+                    if modification.kind != RuleKind::Prohibition
+                        && !super::cost_laws::prices_targeting_itself(&modification)
+                    {
                         continue;
                     }
                     let players = match modification.params.get("players") {
@@ -519,6 +585,12 @@ impl World {
             let mut entry = rule.clone();
             if let Some(start) = entry.modification.params.remove(crate::effects::FROM_TURN)
                 && !self.turn_has_come(&start)
+            {
+                continue;
+            }
+            // CR 101.2. The ban starts once the last allowed spell was cast.
+            if let Some(fixed) = (entry.modification.params).remove(super::rules::MORE_SPELLS)
+                && !self.further_spells_cast(entry.controller, &fixed)
             {
                 continue;
             }
@@ -731,6 +803,8 @@ impl World {
                     // block when constructing the rules for this declaration.
                     if matches!(m.kind, RuleKind::AttackCost | RuleKind::BlockCost)
                         && m.cost.is_none()
+                        // A price about each attacker is worked out for each of them.
+                        && !m.params.get("genericAmount").is_some_and(asks_affected)
                         && let Some(raw) = m.params.remove("genericAmount")
                     {
                         let expr = serde_json::from_value(raw)
@@ -749,7 +823,7 @@ impl World {
                         m.cost = Some(vec![CostAST::PayMana { mana }]);
                     }
                     // CR 402.2. The number is worked out again whenever the rules are read.
-                    if m.kind == RuleKind::MaxHandSize
+                    if matches!(m.kind, RuleKind::MaxHandSize | RuleKind::BlockCapacity)
                         && self
                             .fix_hand_size(&self.linked_context(controller, id), &mut m)
                             .is_err()
@@ -969,9 +1043,12 @@ impl World {
                 let bound: Vec<_> = bound.into_iter().map(|m| (None, m)).chain(own).collect();
                 for (only, modification) in bound {
                     // CR 611.3a. Players described by a predicate, tested again on every view.
-                    let described = (modification.kind == RuleKind::Prohibition)
-                        .then(|| Self::described_players(&modification))
-                        .flatten();
+                    let described = matches!(
+                        modification.kind,
+                        RuleKind::Prohibition | RuleKind::AttackRestriction
+                    )
+                    .then(|| Self::described_players(&modification))
+                    .flatten();
                     let players = if let Some(test) = described {
                         let ctx = self.linked_context(controller, id);
                         let fits = |p: &PlayerId| {
@@ -1313,6 +1390,16 @@ impl World {
         {
             return false;
         }
+        // CR 702.16n. The protection doesn't remove what is already attached.
+        if key == "attachments"
+            && entry.modification.params.contains_key("keepAttached")
+            && entry.source.is_some()
+            && self.permanents.attached_to(id)
+                == entry.source.map(crate::permanent::AttachTarget::Permanent)
+            && self.combat_selects(entry, "keepAttached", id)
+        {
+            return false;
+        }
         if let Some(named) = Self::names_bound(entry, key, id) {
             return named;
         }
@@ -1372,6 +1459,7 @@ impl World {
             };
             use crate::replacement::{AmountOp, Modification};
             let mut change = None;
+            let mut raised = None;
             let mut instead = false;
             let mut measured = None;
             let consequence = super::damage_rules::consequence(rule, ctx);
@@ -1431,6 +1519,17 @@ impl World {
                     }
                     Some(("amount", FilterValue::Int(n))) if *n >= 0 => {
                         Modification::Amount(AmountOp::Set(*n))
+                    }
+                    Some(("half", FilterValue::Name(rounded))) => {
+                        Modification::Amount(AmountOp::Half(rounded == "UP"))
+                    }
+                    // CR 614.1a. Less damage than the power of this object becomes that much.
+                    Some(("raiseTo", FilterValue::Name(_))) => {
+                        let Some(power) = self.object(id).and_then(|o| o.power) else {
+                            continue;
+                        };
+                        raised = Some(power);
+                        Modification::Amount(AmountOp::Set(power))
                     }
                     Some(("recipient", FilterValue::Predicate(named))) => {
                         let Some(target) = self.redirected_to(ctx, named) else {
@@ -1504,6 +1603,7 @@ impl World {
                     .of_object(Some(id))
             };
             let mut matcher = EventMatcher::new(BusEventKind::Damage);
+            matcher.amount_below = raised;
             let mut sources = None;
             let mut leave = None;
             let mut half = None;
@@ -2046,6 +2146,8 @@ impl World {
         self.play.combat_power.clear();
         self.play.combat_declarations.remove("attackedThisCombat");
         self.play.combat_declarations.remove("blockedThisCombat");
+        self.play.combat_declarations.remove(ENLISTED);
+        self.play.combat_declarations.remove("hadToAttack");
         self.play.combat = Combat::default();
     }
 
@@ -2180,6 +2282,17 @@ impl World {
             }) {
                 self.play.combat.assign_toughness.insert(id);
             }
+            if entries.iter().any(|entry| {
+                entry.applies_to(f.controller)
+                    && entry
+                        .modification
+                        .params
+                        .get("assignment")
+                        .is_some_and(|s| s == "AS_POSITIVE")
+                    && self.combat_selects(entry, "objects", id)
+            }) {
+                self.play.combat.assign_positive.insert(id);
+            }
         }
         for id in DamageHost::attackers(self) {
             if !participants.contains(&id) || !self.is_blocked(id) {
@@ -2268,7 +2381,7 @@ impl World {
         let options = combat::attack_options(self);
         let answer = ask_declaration(
             choices,
-            self.attacking_player(),
+            self.declaring_player(true),
             combat::declare_attackers_payload(&options),
             // REQ-CHOICE-001. A timeout obeys the requirements too.
             ChoiceResponse::SubmitAttackers {
@@ -2466,12 +2579,14 @@ impl World {
 
     /// CR 508.7a. `chooser` reselects which player or permanent the attacking creature `id` attacks,
     /// among those that it could attack. It keeps attacking, and nothing triggers (CR 508.7a). What
-    /// it attacks now is the default.
+    /// it attacks now is the default. With `to` it is that player, if the creature could attack it.
     pub(super) fn reselect_attack(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         chooser: PlayerId,
         id: ObjectId,
+        to: Option<PlayerId>,
+        only_players: bool,
     ) -> Result<(), Interrupt> {
         if !DamageHost::attackers(self).contains(&id) {
             return Ok(());
@@ -2491,7 +2606,7 @@ impl World {
             permanents
                 .into_iter()
                 // CR 310.8. A battle counts by its protector, not by its controller.
-                .filter(|(_, p)| defenders.contains(p) && Some(*p) != own)
+                .filter(|(_, p)| !only_players && defenders.contains(p) && Some(*p) != own)
                 .map(|(o, _)| ChoiceTarget::Object(o)),
         );
         let now = self.permanents.attack_target(id).map(|t| match t {
@@ -2504,7 +2619,11 @@ impl World {
         if legal.is_empty() {
             return Ok(());
         }
-        let target = Self::ask_attacked(choices, chooser, id, "CR 508.7a", legal)?;
+        let target = match to.map(ChoiceTarget::Player) {
+            Some(named) if legal.contains(&named) => named,
+            Some(_) => return Ok(()),
+            None => Self::ask_attacked(choices, chooser, id, "CR 508.7a", legal)?,
+        };
         if Some(target) == now {
             return Ok(());
         }
@@ -2780,6 +2899,29 @@ impl World {
         Ok(())
     }
 
+    /// CR 508.1, 509.1. Who chooses the attackers (`attack`) or the blockers: the player whose
+    /// creatures they are, unless the newest effect about it names its controller.
+    pub(super) fn declaring_player(&self, attack: bool) -> PlayerId {
+        let (kind, own, rules) = if attack {
+            let rules = combat::AttackHost::rule_set(self);
+            (RuleKind::AttackRequirement, self.attacking_player(), rules)
+        } else {
+            let rules = combat::BlockHost::rule_set(self);
+            (RuleKind::BlockRequirement, self.defending_player(), rules)
+        };
+        rules
+            .applying(kind, own)
+            .filter(|e| {
+                e.modification
+                    .params
+                    .contains_key(combat::attack::DECLARED_BY)
+            })
+            .map(|e| e.controller)
+            .filter(|&p| !self.has_lost(p))
+            .last()
+            .unwrap_or(own)
+    }
+
     /// CR 509.1, 734.1. Asks for blockers until a declaration is made, as [`World::attack_step`].
     fn block_step(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
         while !self.block_declared(choices)? {}
@@ -2800,7 +2942,7 @@ impl World {
             let options = combat::block_options(self);
             let answer = ask_declaration(
                 choices,
-                self.defending_player(),
+                self.declaring_player(false),
                 combat::declare_blockers_payload(&options),
                 // REQ-CHOICE-001. A timeout obeys the requirements too.
                 ChoiceResponse::SubmitBlockers {
@@ -2902,6 +3044,13 @@ impl Combat {
         self.first.is_some()
     }
 
+    /// Uses `rules` for the declarations of a test, with `defender` as the defending player.
+    #[cfg(test)]
+    pub(super) fn prepare(&mut self, rules: RuleSet, defender: PlayerId) {
+        self.rules = rules;
+        self.defender = Some(defender);
+    }
+
     /// Sets or clears the damage steps marker for a test (CR 510.4).
     #[cfg(test)]
     pub(super) fn set_damage_begun(&mut self, begun: bool) {
@@ -2978,7 +3127,7 @@ impl AttackHost for World {
                             .any(|e| self.combat_selects(e, "objects", id)),
                     controlled_since_turn_began: p.controlled_continuously_since_start_of(turn),
                     has_defender: key.defender,
-                    has_vigilance: key.vigilance,
+                    has_vigilance: key.vigilance || self.attacks_untapped(id),
                 })
             })
             .collect()
@@ -3048,8 +3197,26 @@ impl AttackHost for World {
             && !self.combat_selects(entry, "exceptAttackers", creature)
     }
 
+    fn attacker_causes(&self, entry: &RuleEntry, creature: ObjectId) -> bool {
+        self.combat_selects(entry, combat::attack::IF_ATTACKING, creature)
+    }
+
     fn attacker_alongside(&self, entry: &RuleEntry, creature: ObjectId) -> bool {
         self.combat_selects(entry, "alongside", creature)
+    }
+
+    fn attacker_price(&self, entry: &RuleEntry, creature: ObjectId) -> Option<CostAST> {
+        let mut raw = entry.modification.params.get("genericAmount")?.clone();
+        bind_affected(&mut raw);
+        let amount = serde_json::from_value(raw).ok()?;
+        let mut ctx = Self::rule_context(entry);
+        ctx.bindings.insert(
+            "$affected".into(),
+            vec![crate::interp::Referent::Object(creature)],
+        );
+        let n = crate::interp::eval_value(self, &ctx, &amount).ok()?;
+        let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{n}}}")).ok()?;
+        (n > 0).then_some(CostAST::PayMana { mana })
     }
 
     fn target_matches(&self, entry: &RuleEntry, creature: ObjectId, target: AttackTarget) -> bool {
@@ -3243,6 +3410,14 @@ impl AttackState for World {
         );
         self.play.combat.paying = None;
         paid?.map_err(|e| failure(format!("optional attack cost: {e:?}")))?;
+        // CR 702.154a. The attacker has enlisted the tapped creature.
+        if param("keyword") == Some("ENLIST") && self.uses_turn_fact(ENLISTED) {
+            let enlisted = &mut self.play.combat_declarations;
+            enlisted
+                .entry(ENLISTED.into())
+                .or_default()
+                .insert(attacker);
+        }
         Ok(Vec::new())
     }
 
@@ -3272,6 +3447,8 @@ impl AttackState for World {
     fn queue_attack_triggers(&mut self, declaration: &Declaration) {
         self.play.combat.declared |= !declaration.is_empty();
         self.record_attacked(declaration);
+        self.record_attacks_now(declaration);
+        self.record_struggles(declaration.keys().copied());
         // CR 508.3. Compare object identities before recording this batch.
         // A new controller does not grant another first attack.
         let first_attacks = self.uses_turn_fact("firstAttack").then(|| {
@@ -3400,6 +3577,21 @@ impl BlockHost for World {
     fn blocker_alongside(&self, entry: &RuleEntry, blocker: ObjectId) -> bool {
         self.combat_selects(entry, "alongside", blocker)
     }
+    fn blocking_already(&self, entry: &RuleEntry) -> u64 {
+        let mine: BTreeSet<ObjectId> = self
+            .combat_creatures(BlockHost::defending_player(self))
+            .map(|(id, _)| id)
+            .collect();
+        let all = !entry.modification.params.contains_key("blockers");
+        let ids = self.permanents.ids().into_iter().filter(|&id| {
+            let blocks = self
+                .permanents
+                .get(id)
+                .is_some_and(|p| !p.combat().blocking.is_empty());
+            blocks && !mine.contains(&id) && (all || self.combat_selects(entry, "blockers", id))
+        });
+        ids.count() as u64
+    }
     fn blocker_matches(&self, entry: &RuleEntry, blocker: ObjectId) -> bool {
         self.combat_selects(entry, "blockers", blocker)
     }
@@ -3501,6 +3693,8 @@ impl BlockState for World {
         }
     }
     fn queue_block_triggers(&mut self, events: &BlockEvents) {
+        self.record_struggles(events.blocks.iter().copied());
+        self.record_blocks(events);
         // CR 509.1, 509.4. Becoming blocked and being put onto the
         // battlefield blocking are not declarations of a blocker.
         for key in ["blockedThisTurn", "blockedThisCombat"] {
@@ -3590,21 +3784,29 @@ impl DamageHost for World {
             power: if self.play.combat.assign_none.contains(&creature) {
                 0
             } else {
-                (if self.play.combat.assign_toughness.contains(&creature) {
+                let number = (if self.play.combat.assign_toughness.contains(&creature) {
                     &card.characteristics.toughness
                 } else {
                     &card.characteristics.power
                 })
                 .as_ref()
                 .and_then(literal_of)
-                .unwrap_or(0)
+                .unwrap_or(0);
+                if self.play.combat.assign_positive.contains(&creature) {
+                    number.saturating_abs()
+                } else {
+                    number
+                }
             },
-            toughness: card
-                .characteristics
-                .toughness
-                .as_ref()
-                .and_then(literal_of)
-                .unwrap_or(0),
+            // CR 120.6, 702.19b. What lethal damage is measured by.
+            toughness: if self.lethal_by_power(creature) {
+                &card.characteristics.power
+            } else {
+                &card.characteristics.toughness
+            }
+            .as_ref()
+            .and_then(literal_of)
+            .unwrap_or(0),
             marked_damage: u64::try_from(self.events.markers().damage(creature)).unwrap_or(0),
             first_strike: key.first_strike,
             double_strike: key.double_strike,
@@ -3741,6 +3943,8 @@ impl World {
         let provider = crate::layers::CachedProvider::new(before.game.effects(), &env);
         // CR 702.15b, 702.15e. The life gain of each source in each batch, by index in `results`.
         let mut gains = BTreeMap::new();
+        // CR 120.3c. The loyalty that the damage of this event has left so far.
+        let mut loyalty: BTreeMap<ObjectId, i64> = BTreeMap::new();
         let mut saturated = false;
         for (batch, event) in self
             .events
@@ -3797,7 +4001,7 @@ impl World {
                         } else {
                             0
                         };
-                        let poison = if dealt.infect {
+                        let poison = if self.events.infects(&dealt, p) {
                             let sum = amount.checked_add(toxic);
                             saturated |= sum.is_none();
                             sum.unwrap_or(i64::MAX)
@@ -3807,7 +4011,7 @@ impl World {
                         (CounterTarget::Player(p), "poison", poison)
                     }
                     DamageTarget::Object(o) => {
-                        let withered = (dealt.infect || dealt.wither)
+                        let withered = (dealt.infect || self.events.withers(&dealt))
                             && self.permanents.get(o).is_some()
                             && provider
                                 .characteristics(o)
@@ -3873,6 +4077,17 @@ impl World {
                 }
                 for (ty, kind) in [("Luminary", "loyalty"), ("Battle", "defense")] {
                     if types.contains(ty) {
+                        let mut amount = amount;
+                        if kind == "loyalty" {
+                            let left = loyalty
+                                .entry(target)
+                                .or_insert_with(|| before.events.markers().counter(target, kind));
+                            amount = before.loyalty_loss(target, *left, amount);
+                            *left = left.saturating_sub(amount);
+                        }
+                        if amount == 0 {
+                            continue;
+                        }
                         results.push(GameEvent::RemoveCounters {
                             target: CounterTarget::Object(target),
                             kind: kind.to_owned(),

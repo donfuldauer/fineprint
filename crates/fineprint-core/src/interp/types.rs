@@ -210,6 +210,10 @@ pub enum PlayerStat {
     LibrarySize,
     /// Number of cards in graveyard.
     GraveyardSize,
+    /// How often the player cast a leader from the command zone.
+    CommandCasts,
+    /// Life total as the current turn began.
+    LifeAtTurnStart,
     /// Number of counters of that kind on the player.
     Counters(String),
     /// Amount of unspent mana, of one type (by its letter) or of all.
@@ -297,9 +301,29 @@ pub trait InterpEnv {
     fn controlled_since_turn_began(&self, _object: ObjectId) -> bool {
         false
     }
+    /// Whether the permanent has been under its controller's control since that turn began.
+    fn controlled_since_turn(&self, _object: ObjectId, _turn: u64) -> bool {
+        false
+    }
+    /// The player who protects the battle (CR 310.9).
+    fn battle_protector(&self, _battle: ObjectId) -> Option<PlayerId> {
+        None
+    }
+    /// The other attacking creatures of the band that `attacker` is in (CR 702.22).
+    fn banded_with(&self, _attacker: ObjectId) -> Vec<ObjectId> {
+        Vec::new()
+    }
+    /// The number of the turn in which the permanent entered.
+    fn entered_turn(&self, _object: ObjectId) -> Option<u64> {
+        None
+    }
     /// CR 701.15b. Whether an effect that applies now goads the permanent.
     fn goaded(&self, _object: ObjectId) -> bool {
         false
+    }
+    /// The announced targets of a spell or ability on the stack.
+    fn targets_on_stack(&self, _spell: ObjectId) -> Vec<Referent> {
+        Vec::new()
     }
     /// Each attacker and creature that blocked it this turn, as they were then.
     fn block_pairs_this_turn(&self) -> &[(ObjectView, ObjectView)] {
@@ -360,9 +384,21 @@ pub trait InterpEnv {
     fn is_double_faced(&self, _object: ObjectId) -> bool {
         false
     }
+    /// Whether the land could produce mana of the type with this symbol (CR 106.7).
+    fn could_produce(&self, _land: ObjectId, _symbol: &str) -> bool {
+        false
+    }
     /// Whether the spell or ability `spell` on the stack doesn't target `candidate` and could have
     /// it as the target of each of its slots (CR 707.10e).
     fn could_target(&self, _spell: ObjectId, _candidate: ObjectId) -> bool {
+        false
+    }
+    /// The kinds of the counters that `player` has (CR 122.1).
+    fn player_counter_kinds(&self, _player: PlayerId) -> Vec<String> {
+        Vec::new()
+    }
+    /// Whether the Aura `aura` could be attached to `candidate` (CR 303.4, 702.5).
+    fn could_enchant(&self, _aura: ObjectId, _candidate: Referent) -> bool {
         false
     }
     /// How often the ability of `source` with this id has been activated this turn.
@@ -383,6 +419,10 @@ pub trait InterpEnv {
     fn blocker_count(&self, _attacker: ObjectId) -> i64 {
         0
     }
+    /// CR 702.22c. Whether two different attacking creatures are in the same band.
+    fn banded_together(&self, _one: ObjectId, _other: ObjectId) -> bool {
+        false
+    }
     /// CR 613.4b. The base power and toughness of an object, or of one that has gone as it last
     /// existed, if they can differ from its power and toughness.
     fn base_size(&self, _object: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
@@ -397,6 +437,10 @@ pub trait InterpEnv {
     /// Evaluated views immediately after each battlefield entry this turn.
     /// Environments with no entry ledger expose an empty history.
     fn permanents_entered_this_turn(&self) -> &[ObjectView] {
+        &[]
+    }
+    /// The same for the turn before this one.
+    fn permanents_entered_last_turn(&self) -> &[ObjectView] {
         &[]
     }
     /// Snapshots of actual sacrifices, in event order for this turn.

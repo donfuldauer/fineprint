@@ -37,6 +37,8 @@ pub(crate) use keyword_grants::{conditional_ability, unplayable_keyword};
 pub(crate) use payments::check_cost_sizes;
 pub(crate) use silent_shapes::check_mode_counts;
 mod awaken;
+mod event_details;
+pub(crate) use event_details::TURN_DEEDS;
 mod carnival;
 mod cast_grants;
 mod casual;
@@ -91,6 +93,8 @@ pub(super) use play::Intervention;
 pub(crate) use player_subjects::check_event_subjects;
 mod puzzle;
 mod replacement;
+#[cfg(test)]
+mod report_fixes_tests;
 mod resolve;
 mod reveal_windows;
 mod rules;
@@ -236,6 +240,34 @@ impl crate::layers::statics::StaticFacts for World {
         match key {
             "controller.boons" => Some(self.play.hooks.flow.delayed.boons(player)),
             "controller.spellsCastNotFromStartingDeck" => Some(self.foreign_casts(player)),
+            "controller.unlockedDoors" => Some(self.unlocked_doors(player)),
+            "controller.dungeonsCompleted" => Some(self.dungeons_completed(player)),
+            "controller.diceRolledThisTurn" => {
+                let rolled = &self.play.chronicle.dice;
+                Some(rolled.get(&player).copied().unwrap_or(0))
+            }
+            "controller.energyLostThisTurn" => Some(self.energy_lost(player)),
+            "controller.venuesVisitedThisTurn" => {
+                let visited = &self.play.chronicle.venues;
+                Some(visited.get(&player).copied().unwrap_or(0))
+            }
+            "controller.graveyardAbilitiesThisTurn" => {
+                Some(self.play.chronicle.graveyard_activations(player))
+            }
+            "controller.handAtTurnStart" => Some(self.turn_start_count(player, key)),
+            "activePlayer.untappedLandsAtTurnStart" => {
+                let active = self.game.turn().active_player()?;
+                Some(self.turn_start_count(active, key))
+            }
+            _ if key.starts_with(crate::interp::ROLLED) => Some(self.turn_start_count(player, key)),
+            _ if TURN_DEEDS.contains(&key) => self.deed_count(player, key),
+            // CR 104.3. Everyone who has lost, also those who have left the game.
+            "game.playersLost" => {
+                let lost = |p: &&crate::state::PlayerState| p.designation(LOST_THE_GAME).is_some();
+                i64::try_from(self.game.players().filter(lost).count()).ok()
+            }
+            _ if key.starts_with("controller.attackedWith") => self.attack_fact(player, key),
+            "controller.startingDeckSize" => Some(self.starting_deck_size(player)),
             _ => None,
         }
     }
@@ -243,6 +275,19 @@ impl crate::layers::statics::StaticFacts for World {
         let mut out = Vec::new();
         if self.events.markers().damage(id) > 0 {
             out.push("MARKED_DAMAGE");
+        }
+        // CR 702.143. Which cards in exile are foretold is public.
+        if self
+            .play
+            .exiled
+            .get(&id)
+            .is_some_and(|(_, _, how)| how == "FORETELL")
+            && self
+                .zones
+                .object(id)
+                .is_some_and(|o| o.zone == ZoneId::Exile)
+        {
+            out.push(crate::layers::statics::FORETOLD);
         }
         if let Some(o) = self.zones.object(id) {
             let holder = match o.zone {
@@ -292,23 +337,24 @@ impl crate::layers::statics::StaticFacts for World {
         self.revealed_library_top(player)
     }
     fn linked_exiles(&self, source: ObjectId, link: &str) -> Vec<ObjectId> {
-        let Some(id) = self
-            .play
-            .hooks
-            .flow
-            .links
-            .get(&source)
-            .and_then(|names| names.get(link))
-        else {
-            return Vec::new();
+        let named = self.play.hooks.flow.links.get(&source);
+        let mut ids = match (
+            named.and_then(|names| names.get(link)),
+            self.memories.get(source),
+        ) {
+            (Some(id), Some(memory)) => {
+                memory
+                    .linked()
+                    .resolve_objects(*id, &self.zones, Some(ZoneKind::Exile))
+            }
+            _ => Vec::new(),
         };
-        let Some(memory) = self.memories.get(source) else {
-            return Vec::new();
-        };
-        let mut ids = memory
-            .linked()
-            .resolve_objects(*id, &self.zones, Some(ZoneKind::Exile));
-        ids.retain(|&id| self.zones.object(id).is_some_and(|o| !o.face_down));
+        // CR 702.167c. The cards that were exiled to craft the permanent.
+        ids.extend_from_slice(self.play.links.crafted_with(source, link));
+        ids.retain(|&id| {
+            let card = self.zones.object(id);
+            card.is_some_and(|o| o.zone == ZoneId::Exile && !o.face_down)
+        });
         ids.sort_unstable();
         ids.dedup();
         ids
@@ -848,7 +894,7 @@ impl World {
         let env = GameEnvironment::new(&snap.game, &board);
         let life_rule = |p, delta| snap.life_prohibited(p, delta);
         let loss_rule = |p, amount| snap.loss_from_damage(p, amount);
-        let floor_rule = |p| snap.life_rule(p, "DAMAGE_LEAVES_ONE");
+        let floor_rule = |p, life| snap.damage_floor(p, life);
         let provider = LayeredProvider::new(snap.game.effects(), &env)
             .with_life_rule(&life_rule)
             .with_floor_rule(&floor_rule)
@@ -1472,6 +1518,46 @@ impl World {
                 ids.filter(|&id| snap.combat_selects(r, "objects", id))
             })
             .collect();
+        let mut old_limits = None;
+        for rule in rules.entries(fineprint_dsl::ability::RuleKind::SbaRule) {
+            let params = &rule.modification.params;
+            let named = |v: &str| params.get("rule").is_some_and(|r| r == v);
+            // CR 101.2, 704.5i.
+            let stays = named("NO_ZERO_LOYALTY");
+            // CR 704.5r.
+            let limit = named("COUNTER_LIMIT").then(|| {
+                let kind = params.get("counterKind")?.as_str()?;
+                Some((kind.to_owned(), params.get("limit")?.as_i64()?))
+            });
+            let limit = limit.flatten();
+            // CR 704.5g.
+            let by_power = named(sba_facts::LETHAL_BY_POWER);
+            let single = named(sba_facts::LETHAL_SINGLE_SOURCE);
+            if !stays && limit.is_none() && !by_power && !single {
+                continue;
+            }
+            for id in snap.permanents.ids() {
+                if !snap.combat_selects(rule, "objects", id) {
+                    continue;
+                }
+                if stays {
+                    self.sba_env.loyalty_exempt.insert(id);
+                }
+                if by_power && let Some(n) = snap.lethal_power(id) {
+                    self.sba_env.lethal_sizes.insert(id, n);
+                }
+                if single {
+                    let most = snap.damage_of_one_source(id);
+                    self.sba_env.lethal_marks.insert(id, most);
+                }
+                if let Some((kind, most)) = &limit {
+                    old_limits.get_or_insert_with(|| self.sba_env.counter_limits.clone());
+                    let limits = self.sba_env.counter_limits.entry(id).or_default();
+                    let least = limits.entry(kind.clone()).or_insert(*most);
+                    *least = (*least).min(*most);
+                }
+            }
+        }
         self.sba_env.cannot_lose = snap.exempt_players(&rules, "CANT_LOSE");
         let mut life_only = snap.exempt_players(&rules, "IGNORE_NONPOSITIVE_LIFE");
         if crate::format::paired::enabled(&self.format) {
@@ -1588,6 +1674,12 @@ impl World {
         let followups = live.followups;
         self.sba_env.cannot_lose.clear();
         self.sba_env.legend_exempt.clear();
+        self.sba_env.loyalty_exempt.clear();
+        self.sba_env.lethal_sizes.clear();
+        self.sba_env.lethal_marks.clear();
+        if let Some(old) = old_limits {
+            self.sba_env.counter_limits = old;
+        }
         if out.is_ok() {
             use crate::designations::{DesignationChange, DesignationHost};
             for p in snap.game.turn_order().iter().copied() {
@@ -1715,11 +1807,18 @@ impl TurnHost for World {
         self.play.discarded.clear();
         self.play.died.clear();
         self.play.sacrificed.clear();
-        self.play.entered.clear();
+        self.play.entered_last = std::mem::take(&mut self.play.entered);
+        if !self.play.entered_last.is_empty()
+            && !(self.uses_turn_fact("PERMANENTS_ENTERED_THIS_TURN")
+                && self.uses_turn_fact("LAST_TURN"))
+        {
+            self.play.entered_last.clear();
+        }
         self.play.used_turn.clear();
         self.play.kind_uses.clear();
         self.play.attacked.clear();
         self.play.combat_declarations.clear();
+        self.record_untapped_start();
         self.play.loyalty.clear();
         self.play.loyalty_again.clear();
         // CR 302.6, 500.1. Advance the shared turn clock once before
@@ -1757,6 +1856,9 @@ impl TurnHost for World {
             return Ok(());
         }
         self.end_upkeep_reveals(None);
+        if self.events.phase() == Some(Phase::Combat) {
+            self.end_combat_choices();
+        }
         // CR 506.8c–e. Unqualified "before" refers to the first
         // combat, even if another combat immediately follows.
         if self.events.phase() == Some(Phase::Combat)
@@ -1915,19 +2017,12 @@ impl TurnHost for World {
         crate::effects::EffectHost::emit(self, choices, EventBatch::from_events(events)).map(|_| ())
     }
 
+    fn skip_upkeep_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
+        self.skips_step(active, "UPKEEP")
+    }
+
     fn skip_draw_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
-        let rules = self.live_rules()?;
-        // CR 805.8. The team skips the step if any member does.
-        Ok(crate::format::paired::members(&self.game, active).any(|p| {
-            rules
-                .applying(fineprint_dsl::ability::RuleKind::Skip, p)
-                .any(|e| {
-                    e.modification
-                        .params
-                        .get("step")
-                        .is_some_and(|v| v == "DRAW")
-                })
-        }))
+        self.skips_step(active, "DRAW")
     }
 
     fn first_turn_draw_rule(&self) -> FirstTurnDrawRule {
@@ -1953,7 +2048,7 @@ impl TurnHost for World {
                 EventBatch::from_events(vec![GameEvent::Draw { player }]),
             )?;
         }
-        Ok(())
+        self.draw_along(player, choices)
     }
 
     fn hand(&self, player: PlayerId) -> Vec<ObjectId> {
@@ -2357,7 +2452,39 @@ mod feat_27_tests;
 #[cfg(test)]
 mod feat_2_tests;
 #[cfg(test)]
+mod feat_31_tests;
+#[cfg(test)]
+mod feat_32_tests;
+#[cfg(test)]
+mod feat_33_tests;
+#[cfg(test)]
+mod feat_34_tests;
+#[cfg(test)]
+mod feat_35_tests;
+#[cfg(test)]
+mod feat_36_tests;
+#[cfg(test)]
+mod feat_37_tests;
+#[cfg(test)]
+mod feat_38_tests;
+#[cfg(test)]
 mod feat_3_tests;
+#[cfg(test)]
+mod feat_41_tests;
+#[cfg(test)]
+mod feat_42_tests;
+#[cfg(test)]
+mod feat_43_tests;
+#[cfg(test)]
+mod feat_44_tests;
+#[cfg(test)]
+mod feat_45_tests;
+#[cfg(test)]
+mod feat_46_tests;
+#[cfg(test)]
+mod feat_47_tests;
+#[cfg(test)]
+mod feat_48_tests;
 #[cfg(test)]
 mod feat_4_tests;
 #[cfg(test)]

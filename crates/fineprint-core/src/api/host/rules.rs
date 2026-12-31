@@ -12,7 +12,7 @@ use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
 use crate::interp::InterpEnv;
 use crate::keywords::PaymentMethod;
 use crate::layers::RuleSet;
-use fineprint_dsl::ability::RuleKind;
+use fineprint_dsl::ability::{RuleKind, RuleModification};
 
 impl RuleSet {
     pub(super) fn graveyard_abilities_lost(&self, p: PlayerId) -> bool {
@@ -21,7 +21,106 @@ impl RuleSet {
     }
 }
 
+/// The LIFE_RULE action of damage that leaves a certain life total, 1 without `floor`.
+const DAMAGE_FLOOR: &str = "DAMAGE_LEAVES_ONE";
+
+/// The LIFE_RULE action of damage that is dealt but costs no life.
+pub(super) const NO_LOSS_FROM_DAMAGE: &str = "DAMAGE_COSTS_NO_LIFE";
+
+/// REQ-ING-008. What keeps the `floor` of a LIFE_RULE from being read.
+pub(super) fn life_floor_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let floor = rule.params.get("floor")?;
+    let sound = rule.kind == RuleKind::LifeRule
+        && rule.params.get("action").is_some_and(|a| a == DAMAGE_FLOOR)
+        && floor.as_i64().is_some_and(|n| n > 0);
+    (rule.kind == RuleKind::LifeRule && !sound)
+        .then(|| "LIFE_RULE floor is a positive number, for DAMAGE_LEAVES_ONE".into())
+}
+
+/// The action of a `ZONE_RULE` whose players reveal each card that they draw.
+pub(super) const REVEAL_DRAWS: &str = "REVEAL_DRAWS";
+
+/// Whether `rule` gives its players a draw in the draw step of each opponent.
+fn along(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::DrawRule
+        && (rule.params.get("action")).is_some_and(|v| v == "OPPONENTS_DRAW_STEP")
+}
+
+/// REQ-ING-008. What keeps a rule about draws or about the choice of votes from being carried out.
+pub(super) fn action_only_fault(rule: &RuleModification) -> Option<String> {
+    let action = rule.params.get("action")?.as_str()?;
+    let kind = match action {
+        "OPPONENTS_DRAW_STEP" => RuleKind::DrawRule,
+        REVEAL_DRAWS | CHOOSE_VOTES => RuleKind::ZoneRule,
+        _ => return None,
+    };
+    let known = |k: &String| matches!(k.as_str(), "action" | "players");
+    let sound = rule.kind == kind && rule.cost.is_none() && rule.params.keys().all(known);
+    (!sound).then(|| {
+        format!(
+            "{action}: a {} with players and nothing else",
+            kind.as_str()
+        )
+    })
+}
+
+/// The action of a `ZONE_RULE` whose controller chooses the votes of its players.
+pub(super) const CHOOSE_VOTES: &str = "CHOOSE_VOTES";
+
+/// The parameter of a resolved ban on casting that starts only after so many more spells.
+pub(super) const MORE_SPELLS: &str = "moreSpells";
+
+/// REQ-ING-008. What keeps `moreSpells` from being counted.
+pub(super) fn further_spells_fault(
+    rule: &fineprint_dsl::ability::RuleModification,
+    resolved: bool,
+) -> Option<String> {
+    let more = rule.params.get(MORE_SPELLS)?;
+    let sound = resolved
+        && rule.kind == RuleKind::Prohibition
+        && rule.cost.is_none()
+        && more.as_u64().is_some_and(|n| n > 0)
+        && rule.params.get("action").is_some_and(|a| a == "CAST")
+        && rule.params.get("players") == Some(&serde_json::json!({"ref":"CONTROLLER"}))
+        && rule.params.len() == 3;
+    (!sound).then(|| {
+        "moreSpells: a number above 0, in a resolved PROHIBITION of CAST with the CONTROLLER as \
+         players"
+            .into()
+    })
+}
+
 impl World {
+    /// CR 611.2a. Fixes the ban of a resolving effect to the spells cast before it.
+    pub(super) fn fix_further_spells(
+        &self,
+        controller: PlayerId,
+        rule: &mut fineprint_dsl::ability::RuleModification,
+    ) {
+        if let Some(more) = rule.params.get(MORE_SPELLS).and_then(|n| n.as_u64()) {
+            let most = more.saturating_add(self.spells_cast_now(controller));
+            let turn = self.game.turn().turn_number();
+            let fixed = serde_json::json!([turn, most]);
+            rule.params.insert(MORE_SPELLS.into(), fixed);
+        }
+    }
+
+    /// Whether `player` has cast the last spell that a ban fixed by
+    /// [`World::fix_further_spells`] allows.
+    pub(super) fn further_spells_cast(&self, player: PlayerId, fixed: &serde_json::Value) -> bool {
+        let part = |i: usize| fixed.get(i).and_then(serde_json::Value::as_u64);
+        part(0) == Some(self.game.turn().turn_number())
+            && part(1).is_some_and(|most| self.spells_cast_now(player) >= most)
+    }
+
+    fn spells_cast_now(&self, player: PlayerId) -> u64 {
+        self.events.history().query(&HistoryQuery {
+            stat: HistoryStat::SpellsCast,
+            player: Some(player),
+            scope: HistoryScope::Turn(self.game.turn().turn_number()),
+        }) as u64
+    }
+
     // CR 101.2, 122.6. This is a prohibition on placement, not
     // removal after the event. Check the current controller and attachment.
     pub(super) fn counter_placement_allowed(
@@ -57,6 +156,14 @@ impl World {
                 && !e.modification.params.contains_key("causes")
                 && self.live_controller(id).is_none_or(|p| e.applies_to(p))
                 && self.combat_selects(e, "objects", id)
+        })
+    }
+
+    /// CR 101.2, 732.1. Whether an effect says that it can't become night.
+    pub(super) fn night_banned(&self) -> bool {
+        self.live_rules().is_ok_and(|rules| {
+            let bans = rules.entries(RuleKind::Prohibition);
+            bans.iter().any(|e| e.action() == Some("BECOME_NIGHT"))
         })
     }
 
@@ -107,6 +214,22 @@ impl World {
         })
     }
 
+    /// CR 614.1a. The greatest number, not above `life`, at which a LIFE_RULE leaves the life total
+    /// of `p` when damage would take it below that number.
+    pub(super) fn damage_floor(&self, p: PlayerId, life: i64) -> Option<i64> {
+        let rules = self.live_rules().ok()?;
+        std::iter::once(p)
+            .chain(crate::format::paired::partner(&self.game, p))
+            .flat_map(|seat| rules.applying(RuleKind::LifeRule, seat).collect::<Vec<_>>())
+            .filter(|e| e.action() == Some(DAMAGE_FLOOR))
+            .map(|e| {
+                let floor = e.modification.params.get("floor");
+                floor.and_then(serde_json::Value::as_i64).unwrap_or(1)
+            })
+            .filter(|floor| *floor <= life)
+            .max()
+    }
+
     // CR 121.2b. Count completed draws, never proposals replaced by other events.
     pub(super) fn draw_prohibited(&self, p: PlayerId) -> bool {
         let drawn = self.events.history().query(&HistoryQuery {
@@ -126,6 +249,28 @@ impl World {
         })
     }
 
+    /// CR 101.2, 726.3. Whether `p` can't become the monarch.
+    pub(super) fn monarchy_prohibited(&self, p: PlayerId) -> bool {
+        self.live_rules().is_ok_and(|rules| {
+            rules
+                .applying(RuleKind::Prohibition, p)
+                .any(|e| e.action() == Some("BECOME_MONARCH"))
+        })
+    }
+
+    /// CR 101.2, 701.49. Whether `p` has ventured into the dungeon as often as a rule allows.
+    pub(super) fn venture_prohibited(&self, p: PlayerId) -> bool {
+        let done = self.deed_count(p, super::past_events::VENTURES);
+        let done = done.and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+        self.live_rules().is_ok_and(|rules| {
+            rules.applying(RuleKind::Prohibition, p).any(|e| {
+                let most = e.modification.params.get("maxVenturesPerTurn");
+                e.action() == Some("VENTURE")
+                    && done >= most.and_then(serde_json::Value::as_u64).unwrap_or(0)
+            })
+        })
+    }
+
     /// CR 101.2, 701.23. Whether `p` can't search libraries.
     pub(super) fn search_prohibited(&self, p: PlayerId) -> bool {
         self.live_rules().is_ok_and(|rules| {
@@ -133,6 +278,16 @@ impl World {
                 .applying(RuleKind::Prohibition, p)
                 .any(|e| e.action() == Some("SEARCH_LIBRARY") && self.cause_matches(e, p))
         })
+    }
+
+    /// Who makes the choices of `searcher` during a search: the controller of the newest effect.
+    pub(super) fn controls_searches(&self, searcher: PlayerId) -> Option<PlayerId> {
+        let rules = self.live_rules().ok()?;
+        let newest = rules
+            .applying(RuleKind::ZoneRule, searcher)
+            .filter(|e| e.action() == Some("CONTROL_SEARCHES"))
+            .last()?;
+        Some(newest.controller).filter(|&p| p != searcher)
     }
 
     /// Whether the rule covers what is resolving now. Without `causes` it covers everything.
@@ -170,6 +325,48 @@ impl World {
                     && (!e.modification.params.contains_key("objects")
                         || object.is_some_and(|id| self.combat_selects(e, "objects", id)))
             })
+    }
+
+    /// CR 504.1, 101.3. The draws that a `DRAW_RULE` with the action `OPPONENTS_DRAW_STEP` gives the
+    /// opponents of the active player in the draw step, after the active player's own draw.
+    pub(super) fn draw_along(
+        &mut self,
+        player: PlayerId,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        if self.game.turn().active_player() != Some(player) {
+            return Ok(());
+        }
+        let owed: Vec<_> = (self.game.turn_order().iter().copied())
+            .filter(|&p| InterpEnv::opponents(self, player, p) && !self.has_lost(p))
+            .map(|p| {
+                let rules = self.play.rules.applying(RuleKind::DrawRule, p);
+                (p, rules.filter(|r| along(&r.modification)).count())
+            })
+            .collect();
+        for (p, times) in owed {
+            for _ in 0..times {
+                for _ in 0..self.whole_draw(p, 1) {
+                    let draw = EventBatch::from_events(vec![GameEvent::Draw { player: p }]);
+                    crate::effects::EffectHost::emit(self, choices, draw)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// CR 701.20a. Reveals the drawn card `id` if a rule lets `player` reveal every card drawn.
+    pub(super) fn show_draw(&mut self, player: PlayerId, id: ObjectId) -> Result<(), Interrupt> {
+        let shown = (self.play.rules.applying(RuleKind::ZoneRule, player))
+            .any(|r| r.action() == Some(REVEAL_DRAWS));
+        if shown && self.zones.object(id).is_some() {
+            self.play
+                .knowledge
+                .reveal_to_all(&self.zones, id)
+                .map_err(|e| failure(format!("revealed draw: {e:?}")))?;
+            self.publish(Domain::CardRevealed { object: id });
+        }
+        Ok(())
     }
 
     // CR 702.94a. The first card a player draws in a turn may be revealed as it is drawn.
@@ -518,6 +715,20 @@ impl World {
             .collect()
     }
 
+    /// CR 609.4. What an `ADD_POWER` rule adds: its number, or its value as its source sees it.
+    pub(super) fn added_power(&self, e: &crate::layers::RuleEntry) -> i64 {
+        let Some(raw) = e.modification.params.get("amount") else {
+            return 0;
+        };
+        if let Some(n) = raw.as_u64() {
+            return u32::try_from(n).map_or(0, i64::from);
+        }
+        serde_json::from_value(raw.clone())
+            .ok()
+            .and_then(|v| crate::interp::eval_value(self, &Self::rule_context(e), &v).ok())
+            .map_or(0, |n| n.max(0))
+    }
+
     // CR 702.184c. Read characteristics on resolution, falling back to last known information.
     pub(super) fn station_count(&self, p: PlayerId, tapped: ObjectId) -> Result<i64, Interrupt> {
         let Some(card) = self.object(tapped).or_else(|| self.lki(tapped)) else {
@@ -545,12 +756,8 @@ impl World {
             if params
                 .get("action")
                 .is_some_and(|action| action == "ADD_POWER")
-                && let Some(n) = params
-                    .get("amount")
-                    .and_then(|v| v.as_u64())
-                    .and_then(|n| u32::try_from(n).ok())
             {
-                bonus = bonus.saturating_add(i64::from(n));
+                bonus = bonus.saturating_add(self.added_power(e));
             }
             match params.get("characteristic").and_then(|v| v.as_str()) {
                 Some("TOUGHNESS") => use_toughness = true,

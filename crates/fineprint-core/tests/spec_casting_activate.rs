@@ -32,7 +32,7 @@ use support::*;
 // helpers
 // ---------------------------------------------------------------------------------------------
 
-const ALL_TIMINGS: [ActivationTiming; 18] = [
+const ALL_TIMINGS: [ActivationTiming; 21] = [
     ActivationTiming::Instant,
     ActivationTiming::Sorcery,
     ActivationTiming::YourTurn,
@@ -51,6 +51,9 @@ const ALL_TIMINGS: [ActivationTiming; 18] = [
     ActivationTiming::OpponentBeforeCombat,
     ActivationTiming::BeforeBlockers,
     ActivationTiming::BeforeEndOfCombat,
+    ActivationTiming::NotDuringCombat,
+    ActivationTiming::BeforeCombatDamage,
+    ActivationTiming::YourTurnBeforeEnd,
 ];
 
 const ALL_PHASES: [Option<Phase>; 6] = [
@@ -376,6 +379,7 @@ fn timing_ok(t: Option<ActivationTiming>, own: bool, phase: Option<Phase>, empty
         ActivationTiming::Instant => true,
         ActivationTiming::Sorcery => own && main && empty,
         ActivationTiming::YourTurn => own,
+        ActivationTiming::YourTurnBeforeEnd => own && phase != Some(Phase::Ending),
         ActivationTiming::OpponentTurn => !own,
         ActivationTiming::CombatOnly => phase == Some(Phase::Combat),
         // This grid uses upkeep and declare attackers as its step samples.
@@ -392,10 +396,13 @@ fn timing_ok(t: Option<ActivationTiming>, own: bool, phase: Option<Phase>, empty
         ActivationTiming::OpponentBeforeAttackers | ActivationTiming::OpponentBeforeCombat => {
             !own && matches!(phase, Some(Phase::Beginning | Phase::PrecombatMain))
         }
-        ActivationTiming::BeforeBlockers | ActivationTiming::BeforeEndOfCombat => matches!(
+        ActivationTiming::BeforeBlockers
+        | ActivationTiming::BeforeCombatDamage
+        | ActivationTiming::BeforeEndOfCombat => matches!(
             phase,
             Some(Phase::Beginning | Phase::PrecombatMain | Phase::Combat)
         ),
+        ActivationTiming::NotDuringCombat => phase != Some(Phase::Combat),
         ActivationTiming::DeclareBlockers
         | ActivationTiming::EndOfCombat
         | ActivationTiming::YourDraw => false,

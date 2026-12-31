@@ -55,7 +55,15 @@ impl World {
             hidden: false,
         };
         // CR 122.4. The checks themselves read a counter with a limit.
-        if !self.sba_env.counter_limits.is_empty()
+        let limited = self.live_rules().is_ok_and(|rules| {
+            let checks = rules.entries(fineprint_dsl::ability::RuleKind::SbaRule);
+            checks.iter().any(|r| {
+                let rule = r.modification.params.get("rule");
+                rule.is_some_and(|v| v == "COUNTER_LIMIT")
+            })
+        });
+        if limited
+            || !self.sba_env.counter_limits.is_empty()
             || self.a_trigger_could_spare()
             || self.a_face_down_card_may_function()
         {
@@ -294,7 +302,12 @@ impl Reads<'_> {
         let upper = word.to_ascii_uppercase();
         if matches!(
             upper.as_str(),
-            "CANT_GAIN_LIFE" | "CANT_LOSE_LIFE" | "LIFELINK" | "LIFE_GAINED" | "LIFE_LOST"
+            "CANT_GAIN_LIFE"
+                | "CANT_LOSE_LIFE"
+                | "DAMAGE_COSTS_NO_LIFE"
+                | "LIFELINK"
+                | "LIFE_GAINED"
+                | "LIFE_LOST"
         ) {
             return false;
         }
@@ -517,6 +530,8 @@ impl Reads<'_> {
                 | CopyException::SetManaCost(_)
                 | CopyException::SetColors(_)
                 | CopyException::AddColors(_)
+                | CopyException::SetLoyalty(_)
+                | CopyException::LoseAbilities(_)
                 | CopyException::SetSupertypes(_)
                 | CopyException::SetCardTypes(_)
                 | CopyException::SetSubtypes(_)
@@ -537,6 +552,7 @@ impl Reads<'_> {
             | LayerModification::SetColors(_)
             | LayerModification::AddColors(_)
             | LayerModification::RemoveAllAbilities
+            | LayerModification::RemoveNonmanaAbilities
             | LayerModification::RemoveKeyword(_)
             | LayerModification::ForbidKeyword(_)
             | LayerModification::RemoveAbility { .. }
@@ -559,6 +575,7 @@ impl Reads<'_> {
             | ExpiryHook::BeginningOfStep { .. }
             | ExpiryHook::BeginningOfNextTurnOf { .. }
             | ExpiryHook::CleanupOfNextTurnOf { .. }
+            | ExpiryHook::CombatOfNextTurnOf { .. }
             | ExpiryHook::SourceLeavesBattlefield(_)
             | ExpiryHook::PlayerStopsControlling { .. }
             | ExpiryHook::Never => false,
@@ -609,6 +626,7 @@ impl Reads<'_> {
             | ReferenceAST::Controller
             | ReferenceAST::Owner
             | ReferenceAST::ActivePlayer
+            | ReferenceAST::LeftOpponent
             | ReferenceAST::DesignatedPlayer { kind: _ }
             | ReferenceAST::DefendingPlayer
             | ReferenceAST::Enchanted
@@ -635,7 +653,9 @@ impl Reads<'_> {
     fn predicate(&self, p: &PredicateAST) -> bool {
         match p {
             PredicateAST::And(all) | PredicateAST::Or(all) => all.iter().any(|p| self.predicate(p)),
-            PredicateAST::Not(p) => self.predicate(p),
+            PredicateAST::Not(p) | PredicateAST::ControllerMatches { matches: p } => {
+                self.predicate(p)
+            }
             PredicateAST::IsCreature
             | PredicateAST::IsLand
             | PredicateAST::IsPermanent
@@ -658,6 +678,7 @@ impl Reads<'_> {
             | PredicateAST::Unblocked
             | PredicateAST::EnteredThisTurn
             | PredicateAST::HasManaSymbol { .. }
+            | PredicateAST::CouldProduce { .. }
             | PredicateAST::HasName { value: _ }
             | PredicateAST::HasCardType { value: _ }
             | PredicateAST::HasSubtype { value: _ }
@@ -676,9 +697,20 @@ impl Reads<'_> {
             | PredicateAST::CrewedThisTurn { .. }
             | PredicateAST::CountersPutThisTurn { .. }
             | PredicateAST::AttackedLastTurn { .. }
+            | PredicateAST::AttackedThisTurn { .. }
+            | PredicateAST::CouldBeEnchantedBy { .. }
             | PredicateAST::ControlledSinceTurnBegan
+            | PredicateAST::ControlledSinceYourTurnBegan
+            | PredicateAST::ProtectedBy { .. }
+            | PredicateAST::HasMost { .. }
+            | PredicateAST::Enchants { .. }
+            | PredicateAST::BandedWith { .. }
+            | PredicateAST::ExploitedBy { .. }
+            | PredicateAST::DrawnThisTurn { .. }
+            | PredicateAST::EnteredSinceYourLastTurn
             | PredicateAST::CastFromZone { .. }
             | PredicateAST::CouldBeTargetOf { .. }
+            | PredicateAST::Targets { .. }
             | PredicateAST::WasCast => true,
             PredicateAST::HasCounter { kind, compare } => {
                 self.kind(kind) || compare.as_ref().is_some_and(|(_, v)| self.value(v))
@@ -733,10 +765,12 @@ impl Reads<'_> {
                         // What decides them is an effect or a counter that is looked at itself.
                         ObjectAttr::ManaValue
                         | ObjectAttr::BlockerCount
+                        | ObjectAttr::AttacksThisTurn
                         | ObjectAttr::ColorCount
                         | ObjectAttr::Loyalty
                         | ObjectAttr::Defense => false,
                         ObjectAttr::Counters(kind) => self.kind(kind),
+                        ObjectAttr::Attached(_) | ObjectAttr::KeywordSum(_) => true,
                     }
             }
             ValueExpressionAST::PlayerAttr { reference, attr } => {
@@ -746,7 +780,9 @@ impl Reads<'_> {
                         // Counters put on a player are no growth, so only its name can match.
                         PlayerAttr::Counters(kind) => self.kind(kind),
                         // Mana is no part of the growth that a loop is measured by.
-                        PlayerAttr::UnspentMana(_) => true,
+                        PlayerAttr::UnspentMana(_)
+                        | PlayerAttr::CommandCasts
+                        | PlayerAttr::LifeAtTurnStart => true,
                         PlayerAttr::Speed
                         | PlayerAttr::HandSize
                         | PlayerAttr::LibrarySize
@@ -785,6 +821,7 @@ impl Reads<'_> {
                         | DistinctAttr::Color
                         | DistinctAttr::Name
                         | DistinctAttr::ManaValue
+                        | DistinctAttr::ManaCost
                         | DistinctAttr::CounterKind => false,
                     }
             }
@@ -824,6 +861,9 @@ impl Reads<'_> {
             | CostAST::Behold { .. }
             | CostAST::Reveal { .. }
             | CostAST::RevealMany { .. }
+            | CostAST::BeholdMany { .. }
+            | CostAST::TapPower { .. }
+            | CostAST::Grouped { .. }
             | CostAST::CollectEvidence { .. } => true,
             CostAST::Composite { costs } | CostAST::PayOneOf { options: costs } => {
                 costs.iter().any(|c| self.cost(c))

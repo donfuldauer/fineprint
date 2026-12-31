@@ -219,11 +219,31 @@ impl Instruction {
                         | crate::expr::Zone::Graveyard
                         | crate::expr::Zone::Exile
                         | crate::expr::Zone::Battlefield
+                        | crate::expr::Zone::Library
                 ) =>
             {
                 Err("invalid split search destination".into())
             }
             I::SearchLibrary {
+                max_total_mana_value: Some(_),
+                shares,
+                different_names,
+                remainder_zone,
+                include_graveyard,
+                include_hand,
+                choice,
+                ..
+            } if shares.is_some()
+                || *different_names == Some(true)
+                || remainder_zone.is_some()
+                || *include_graveyard == Some(true)
+                || *include_hand == Some(true)
+                || choice.as_ref().is_some_and(|s| s.random == Some(true)) =>
+            {
+                Err("maxTotalManaValue needs a search of one library without a split".into())
+            }
+            I::SearchLibrary {
+                shares: Some(shared),
                 different_names,
                 remainder_zone,
                 shuffle_first,
@@ -231,9 +251,31 @@ impl Instruction {
                 include_hand,
                 choice,
                 ..
+            } if !matches!(
+                shared.as_str(),
+                "LAND_TYPE" | "CREATURE_TYPE" | "NO_POWER" | "ALL_OR_NONE"
+            ) || *different_names == Some(true) && shared != "ALL_OR_NONE"
+                || remainder_zone.is_some()
+                    && !matches!(shared.as_str(), "NO_POWER" | "ALL_OR_NONE")
+                || *shuffle_first == Some(true)
+                || *include_graveyard == Some(true)
+                || *include_hand == Some(true)
+                || choice.as_ref().is_some_and(|s| s.random == Some(true)) =>
+            {
+                Err(
+                    "shares is LAND_TYPE, CREATURE_TYPE, NO_POWER or ALL_OR_NONE, in one library"
+                        .into(),
+                )
+            }
+            I::SearchLibrary {
+                different_names,
+                remainder_zone,
+                shuffle_first,
+                include_hand,
+                choice,
+                ..
             } if (*different_names == Some(true) || remainder_zone.is_some())
                 && (*shuffle_first == Some(true)
-                    || *include_graveyard == Some(true)
                     || *include_hand == Some(true)
                     || choice.as_ref().is_some_and(|s| s.random == Some(true))) =>
             {
@@ -401,10 +443,27 @@ impl Instruction {
                 if duration.starts_later()
                     && !effects.iter().all(|e| {
                         matches!(e, crate::ability::StaticEffect::Rule(rule)
-                            if rule.kind == crate::ability::RuleKind::Prohibition)
+                        if matches!(
+                            rule.kind,
+                            crate::ability::RuleKind::Prohibition
+                                | crate::ability::RuleKind::AttackRequirement
+                                | crate::ability::RuleKind::AttackRestriction
+                        ))
                     })
                 {
-                    return Err("fromTurnStart is for prohibitions only".to_owned());
+                    return Err(
+                        "fromTurnStart is for prohibitions and rules about attacks only".to_owned(),
+                    );
+                }
+                let other = |rule: &crate::ability::RuleModification| {
+                    let who = rule.params.get("declaredBy");
+                    who.is_some_and(|who| *who != serde_json::json!({"ref":"CONTROLLER"}))
+                };
+                if effects
+                    .iter()
+                    .any(|e| matches!(e, crate::ability::StaticEffect::Rule(rule) if other(rule)))
+                {
+                    return Err("declaredBy names the CONTROLLER".to_owned());
                 }
                 super::check_lock_in(effects, *lock_affected_set)
             }
@@ -441,7 +500,10 @@ impl Instruction {
                                     | D::UntilEndOfCombat
                                     | D::UntilYourNextTurn
                                     | D::UntilEndOfYourNextTurn
-                                    | D::UntilEndOfNextTurnOf { .. }
+                                    | D::UntilEndOfNextTurnOf {
+                                        ends_with_combat: false,
+                                        ..
+                                    }
                             )
                         ))
                 {
@@ -699,7 +761,7 @@ impl Instruction {
                 }
                 Ok(())
             }
-            I::FollowDamage { bind, body } => {
+            I::FollowDamage { bind, body, .. } => {
                 check_bound_var(bind)?;
                 if body.len() < 2
                     || !matches!(
@@ -818,6 +880,7 @@ impl Instruction {
                 cost_x,
                 cost_times,
                 mana_cost_of,
+                mana_cost_less,
                 payer,
             } => {
                 use crate::ability::CostAST as C;
@@ -850,7 +913,11 @@ impl Instruction {
                     use crate::mana::{ManaSymbol, Variable};
                     let variable = match cost.as_slice() {
                         [C::PayMana { mana }] => {
-                            matches!(mana.symbols(), [ManaSymbol::Variable(Variable::X)])
+                            let mut x = mana.symbols().iter().filter_map(|s| match s {
+                                ManaSymbol::Variable(v) => Some(*v),
+                                _ => None,
+                            });
+                            x.next() == Some(Variable::X) && x.next().is_none()
                         }
                         [
                             C::PayLife {
@@ -866,7 +933,8 @@ impl Instruction {
                     };
                     if !variable || unpaid_bind.is_some() || *mandatory == Some(true) {
                         return Err(
-                            "costX requires a single optional X mana, life or energy cost".into(),
+                            "costX requires one optional mana, life or energy cost with one X"
+                                .into(),
                         );
                     }
                 }
@@ -889,6 +957,9 @@ impl Instruction {
                     }
                 }
                 use crate::expr::ValueExpressionAST::Literal;
+                if mana_cost_less.is_some_and(|n| n == 0 || mana_cost_of.is_none()) {
+                    return Err("reduceGeneric is 1 or more, beside manaCostOf".into());
+                }
                 if mana_cost_of.is_some() {
                     if !cost.is_empty()
                         || first_payer.is_some()
@@ -945,10 +1016,14 @@ impl Instruction {
                 max,
                 modes,
                 hidden,
+                random,
                 ..
             } => {
                 if *hidden == Some(false) {
                     return Err("`hidden` is true or absent".into());
+                }
+                if *random == Some(false) || random.is_some() && hidden.is_some() {
+                    return Err("`random` is true or absent, and not beside `hidden`".into());
                 }
                 check_non_empty(modes, "modes")?;
                 let mut seen = std::collections::BTreeSet::new();
@@ -1133,8 +1208,13 @@ impl Instruction {
                 m.serialize_entry("body", body)
             }
             I::DealDamageGroup { body } => m.serialize_entry("body", body),
-            I::FollowDamage { bind, body } => {
+            I::FollowDamage {
+                players,
+                bind,
+                body,
+            } => {
                 m.serialize_entry("bind", bind)?;
+                put_opt(m, "players", players.then_some(&true))?;
                 m.serialize_entry("body", body)
             }
             I::FollowMove {
@@ -1197,8 +1277,10 @@ impl Instruction {
                 cost_x,
                 cost_times,
                 mana_cost_of,
+                mana_cost_less,
             } => {
                 put_opt(m, "manaCostOf", mana_cost_of.as_ref())?;
+                put_opt(m, "reduceGeneric", mana_cost_less.as_ref())?;
                 put_opt(m, "firstPayer", first_payer.as_ref())?;
                 put_opt(m, "costX", cost_x.as_ref())?;
                 put_opt(m, "costTimes", cost_times.as_ref())?;
@@ -1215,8 +1297,10 @@ impl Instruction {
                 max,
                 modes,
                 hidden,
+                random,
             } => {
                 put_opt(m, "hidden", hidden.as_ref())?;
+                put_opt(m, "random", random.as_ref())?;
                 m.serialize_entry("chooser", chooser)?;
                 m.serialize_entry("min", min)?;
                 m.serialize_entry("max", max)?;
@@ -1280,6 +1364,8 @@ impl Instruction {
                 face_down,
                 link_id,
                 different_names,
+                shares,
+                max_total_mana_value,
                 remainder_zone,
                 split_chooser,
                 split_count,
@@ -1302,6 +1388,8 @@ impl Instruction {
                 put_opt(m, "faceDown", face_down.as_ref())?;
                 put_opt(m, "linkId", link_id.as_ref())?;
                 put_opt(m, "differentNames", different_names.as_ref())?;
+                put_opt(m, "shares", shares.as_ref())?;
+                put_opt(m, "maxTotalManaValue", max_total_mana_value.as_ref())?;
                 put_opt(m, "remainderZone", remainder_zone.as_ref())?;
                 put_opt(m, "splitChooser", split_chooser.as_ref())?;
                 put_opt(m, "splitCount", split_count.as_ref())?;
@@ -1484,15 +1572,24 @@ impl Instruction {
             I::PhaseOut {
                 objects,
                 until_source_leaves,
+                until_source_untaps,
                 tap_on_phase_in,
             } => {
                 m.serialize_entry("objects", objects)?;
-                put_opt(m, "until", until_source_leaves.then_some(&"SOURCE_LEAVES"))?;
+                let until = if *until_source_untaps {
+                    "SOURCE_LEAVES_OR_UNTAPS"
+                } else {
+                    "SOURCE_LEAVES"
+                };
+                put_opt(m, "until", until_source_leaves.then_some(&until))?;
                 put_opt(m, "tapOnPhaseIn", tap_on_phase_in.then_some(&true))
+            }
+            I::Goad { objects, ends } => {
+                m.serialize_entry("objects", objects)?;
+                put_opt(m, "ends", ends.then_some(&true))
             }
             I::Transform { objects }
             | I::Convert { objects }
-            | I::Goad { objects }
             | I::Meld { objects }
             | I::Explore { objects } => m.serialize_entry("objects", objects),
             I::Connive { objects, n } => {
@@ -1501,10 +1598,12 @@ impl Instruction {
             }
             I::Cloak {
                 objects,
+                player,
                 shuffled,
                 tapped,
             } => {
                 m.serialize_entry("objects", objects)?;
+                put_opt(m, "player", player.as_ref())?;
                 put_opt(m, "shuffled", shuffled.then_some(&true))?;
                 put_opt(m, "tapped", tapped.then_some(&true))
             }
@@ -1617,15 +1716,21 @@ impl Instruction {
             }
             I::Populate | I::ChaosEnsues | I::Venture | I::RingTempts => Ok(()),
             I::Amass {
+                player,
                 n,
                 subtype,
                 remember_as,
             } => {
+                put_opt(m, "player", player.as_ref())?;
                 m.serialize_entry("n", n)?;
                 put_opt(m, "subtype", subtype.as_ref())?;
                 put_opt(m, "rememberAs", remember_as.as_ref())
             }
-            I::Incubate { n } | I::EmpowerAlly { n } | I::Discover { n } | I::Blight { n } => {
+            I::Blight { n, player } => {
+                m.serialize_entry("n", n)?;
+                put_opt(m, "player", player.as_ref())
+            }
+            I::Incubate { n } | I::EmpowerAlly { n } | I::Discover { n } => {
                 m.serialize_entry("n", n)
             }
             I::CopySpellOrAbility {
@@ -1643,9 +1748,16 @@ impl Instruction {
                 put_opt(m, "except", except.as_ref())?;
                 put_opt(m, "grants", grants.as_ref())
             }
-            I::ChangeTargets { objects, choice } => {
+            I::ChangeTargets {
+                objects,
+                choice,
+                new_target,
+                to,
+            } => {
                 m.serialize_entry("objects", objects)?;
-                put_opt(m, "choice", choice.as_ref())
+                put_opt(m, "choice", choice.as_ref())?;
+                put_opt(m, "newTarget", new_target.as_ref())?;
+                put_opt(m, "to", to.as_ref())
             }
             I::CastFrom {
                 max_spells,

@@ -114,6 +114,22 @@ impl<'a> SpendingTrigger<'a> {
     }
 }
 
+/// The quality of a spell with two or more colors.
+const MULTICOLORED: &str = "multicolored";
+
+/// CR 105.2, 205.3. Whether the spell `view` is multicolored, has a creature type or, after
+/// `non-`, doesn't have it.
+fn has_quality(view: &ObjectView, quality: &str) -> bool {
+    let c = &view.characteristics;
+    if quality == MULTICOLORED {
+        return c.colors.bits().count_ones() >= 2;
+    }
+    let has = |ty: &str| c.subtypes.iter().any(|s| s.eq_ignore_ascii_case(ty));
+    quality
+        .strip_prefix("non-")
+        .map_or_else(|| has(quality), |ty| !has(ty))
+}
+
 impl World {
     // CR 603.7d-e. Mana can move between players. The player who
     // created the delayed ability must be the one spending it.
@@ -213,19 +229,22 @@ impl World {
             | "instant_or_sorcery_uncounterable"
             | "creature_haste"
             | "creature_haste_turn"
+            | "creature_riot"
             | "creature_counter" => {}
             _ if text.starts_with("trigger:") => {
                 SpendingTrigger::decode(text)?.effect()?;
             }
             _ => {
-                let (kind, subtype) = text.split_once(':')?;
+                let (kind, quality) = text.split_once(':')?;
+                let subtype = quality.strip_prefix("non-").unwrap_or(quality);
                 if !matches!(
                     kind,
-                    "creature_haste" | "creature_haste_turn" | "creature_counter"
-                ) || !fineprint_dsl::vocab::RulesVocabulary::bundled()
-                    .ok()?
-                    .subtypes_of("Creature")
-                    .any(|name| name.to_ascii_lowercase() == subtype)
+                    "creature_haste" | "creature_haste_turn" | "creature_riot" | "creature_counter"
+                ) || quality != MULTICOLORED
+                    && !fineprint_dsl::vocab::RulesVocabulary::bundled()
+                        .ok()?
+                        .subtypes_of("Creature")
+                        .any(|name| name.to_ascii_lowercase() == subtype)
                 {
                     return None;
                 }
@@ -269,7 +288,7 @@ impl World {
             return Ok(());
         };
         let c = &view.characteristics;
-        for unit in units {
+        for (index, unit) in units.iter().enumerate() {
             for rider in &unit.riders {
                 let text = rider.id.as_str();
                 if text.starts_with("by:") {
@@ -288,10 +307,9 @@ impl World {
                     .map_or((text, None), |(k, s)| (k, Some(s)));
                 if !matches!(
                     kind,
-                    "creature_haste" | "creature_haste_turn" | "creature_counter"
+                    "creature_haste" | "creature_haste_turn" | "creature_riot" | "creature_counter"
                 ) || !c.card_types.contains("Creature")
-                    || quality
-                        .is_some_and(|ty| !c.subtypes.iter().any(|s| s.eq_ignore_ascii_case(ty)))
+                    || quality.is_some_and(|quality| !has_quality(&view, quality))
                 {
                     continue;
                 }
@@ -303,6 +321,13 @@ impl World {
                         "replaceWith":[{"op":"MODIFY_EVENT",
                             "set":{"counterKind":"+1/+1","counterCount":1}}]}))
                     .map_err(|e| failure(e.to_string()))?
+                } else if kind == "creature_riot" {
+                    // CR 702.136a, 702.136b. It applies as the creature enters, each one by itself.
+                    let mut riot = crate::layers::keyword_counter_ability("riot");
+                    if let AbilityAST::Keyword(k) = &mut riot {
+                        k.base.ability_id = format!("mana.riot.{index}");
+                    }
+                    riot
                 } else {
                     crate::layers::keyword_counter_ability("haste")
                 };

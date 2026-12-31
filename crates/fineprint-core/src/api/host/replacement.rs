@@ -117,7 +117,8 @@ fn replacing_rule(
                 kind,
                 count,
                 filter,
-                only(&["objects", "counterKind", "count"]),
+                only(&["objects", "counterKind", "count", "once"])
+                    && param("once").is_none_or(|v| v == true),
             ) else {
                 return refuse(
                     "it needs a filter of permanents, a counterKind and a positive count",
@@ -132,6 +133,19 @@ fn replacing_rule(
                 "match":{"event":"ENTERS","affected":objects},
                 "replaceWith":[{"op":"MODIFY_EVENT",
                     "set":{"counterKind":kind,"counterCount":count}}]})
+        }
+        "ENTER_TO_EXILE" => {
+            let objects = param("objects").filter(|v| {
+                matches!(serde_json::from_value((*v).clone()), Ok(ObjectSelectorAST::Filter(f))
+                    if f.count.is_none() && f.zones.is_none())
+            });
+            let (Some(objects), true) = (objects, only(&["objects"])) else {
+                return refuse("it needs a filter of objects without zones, and nothing else");
+            };
+            json!({"kind":"REPLACEMENT","abilityId":"rule",
+                "match":{"event":"ZONE_CHANGE","affected":objects,
+                    "filters":{"to":"BATTLEFIELD","cast":false}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]})
         }
         "GRAVEYARD_TO_EXILE" => {
             let players = param("players").filter(|v| {
@@ -197,13 +211,24 @@ fn replacing_rule(
                 named,
                 then,
                 counters,
-                only(&["objects", "bound:objects", "entryCounters", "then"]),
+                only(&[
+                    "objects",
+                    "bound:objects",
+                    "entryCounters",
+                    "then",
+                    "linkId",
+                ]) && param("linkId").is_none_or(|v| v.as_str().is_some_and(|s| !s.is_empty())),
             ) else {
                 return refuse(
-                    "it needs objects that are BOUND or a TARGET, and nothing but entryCounters \
-                     and then",
+                    "it needs objects that are BOUND or a TARGET, and nothing but entryCounters, \
+                     then and linkId",
                 );
             };
+            // CR 607.2a. The exiled card is one "exiled with" the source.
+            if let Some(link) = param("linkId") {
+                more.push(json!({"op":"REMEMBER","into":"LINKED","key":link,
+                    "objects":{"ref":"BOUND","var":"$replacedObject"}}));
+            }
             more.extend(then);
             let mut with = vec![json!({"op":"MODIFY_EVENT","set":{"to":"EXILE"}})];
             if !more.is_empty() {
@@ -255,6 +280,11 @@ fn replacing_rule(
 /// couldn't carry out of it.
 pub(super) fn is_replacing_rule(rule: &fineprint_dsl::ability::RuleModification) -> bool {
     replacing_rule(rule).is_some()
+}
+
+/// Whether `rule` gives counters only to what enters next (CR 614.1c).
+pub(super) fn is_single_entry_rule(rule: &fineprint_dsl::ability::RuleModification) -> bool {
+    is_replacing_rule(rule) && rule.params.get("once").is_some_and(|v| v == true)
 }
 
 pub(super) fn replacing_rule_fault(
@@ -342,6 +372,10 @@ impl Rule {
         let source = match self.filter("damagedBySourceThisTurn") {
             None => return true,
             Some(Field::Bool(true)) => self.source,
+            // CR 608.2i. Who controlled the source as it dealt the damage.
+            Some(Field::Name(whose)) if whose == "CONTROLLED" => {
+                return w.damaged_by_player_this_turn(self.controller, target);
+            }
             Some(Field::Name(relation)) if relation == "ATTACHED" => {
                 let Some(crate::permanent::AttachTarget::Permanent(id)) =
                     w.permanents.attached_to(self.source)
@@ -449,6 +483,11 @@ impl Rule {
             }
             EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::EachOpponent)) => {
                 crate::casting::CastState::are_opponents(w, self.controller, p)
+            }
+            // CR 303.4. The player whom the Aura enchants.
+            EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Enchanted)) => {
+                w.permanents.attached_to(self.source)
+                    == Some(crate::permanent::AttachTarget::Player(p))
             }
             // CR 607.2d. The player chosen for the source.
             EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Remembered { key })) => {
@@ -921,6 +960,14 @@ pub(super) struct Entry {
     )>,
     /// It enters with its back face up.
     transformed: bool,
+    /// CR 710.2. It enters flipped.
+    flipped: bool,
+    /// Counters that it gets only if it enters as a creature.
+    creature_counters: Vec<(String, i64)>,
+    /// The abilities that it gains until end of turn. No copiable value.
+    this_turn: Vec<AbilityAST>,
+    /// It is what it copies only until end of turn.
+    copy_ends: bool,
     /// The chosen values. One chosen in secret comes with the player who chose it.
     values: Vec<(String, crate::memory::ChoiceValue, Option<PlayerId>)>,
     counters: Vec<(String, i64)>,
@@ -940,7 +987,11 @@ pub(super) struct Entry {
     face_down: Option<String>,
 }
 
-crate::rename::rename_ids!(Entry { copy, values } keep { face_down, form, becomes, unpaid, controller, loyalty_reduction, transformed, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token });
+/// The counters of this entry change are there if a matching card is revealed or a matching
+/// permanent is controlled.
+pub(super) const COUNTER_IF_REVEAL: &str = "counterIfRevealOrControl";
+
+crate::rename::rename_ids!(Entry { copy, values } keep { form, becomes, unpaid, controller, loyalty_reduction, transformed, flipped, creature_counters, this_turn, copy_ends, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token, face_down });
 
 impl Entry {
     pub(super) fn enters_face_down(&self) -> bool {
@@ -956,6 +1007,9 @@ impl Entry {
             && self.form.is_empty()
             && self.becomes.is_empty()
             && !self.transformed
+            && !self.flipped
+            && self.creature_counters.is_empty()
+            && self.this_turn.is_empty()
             && !self.tapped
             && !self.prepared
             && !self.begin_day
@@ -1460,6 +1514,11 @@ impl World {
                 | EventKind::Destroyed
                 | EventKind::PlayerLost
                 | EventKind::Explore
+                | EventKind::Connived
+                | EventKind::Proliferated
+                | EventKind::Scry
+                | EventKind::Milled
+                | EventKind::FlippedCoin
         ) && !self.game.effects().is_empty())
         .then(|| self.evaluated_permanents(&sources));
         let dying = if event == EventKind::ZoneChange {
@@ -1569,13 +1628,25 @@ impl World {
                     for (id, effect) in self.game.effects().iter() {
                         if matches!(effect.origin, EffectOrigin::Resolved)
                             && matches!(&effect.affected, Affected::Objects(set) if set.contains(&source))
-                            && let LayerModification::AddAbility(AbilityAST::Replacement(grant)) =
-                                &effect.modification
-                            && grant.matcher.event == EventKind::Enters
+                            && let LayerModification::AddAbility(given) = &effect.modification
                         {
-                            let mut grant = grant.clone();
-                            grant.base.ability_id = format!("{ENTRY_GRANT}{}", id.get());
-                            extra.push(AbilityAST::Replacement(grant));
+                            match given {
+                                AbilityAST::Replacement(grant)
+                                    if grant.matcher.event == EventKind::Enters =>
+                                {
+                                    let mut grant = grant.clone();
+                                    grant.base.ability_id = format!("{ENTRY_GRANT}{}", id.get());
+                                    extra.push(AbilityAST::Replacement(grant));
+                                }
+                                // CR 702.136a. A keyword keeps its name: what is remembered about
+                                // the entry is linked to it.
+                                AbilityAST::Keyword(_) => {
+                                    extra.extend(entry_keyword_abilities(std::slice::from_ref(
+                                        given,
+                                    )));
+                                }
+                                _ => {}
+                            }
                         }
                     }
                 }
@@ -1748,6 +1819,23 @@ impl World {
             })
     }
 
+    /// Whether a source that `player` controlled dealt damage to `object` this turn (CR 120.8).
+    fn damaged_by_player_this_turn(&self, player: PlayerId, object: ObjectId) -> bool {
+        let turn = self.game.turn().turn_number();
+        (self.events.log().batches().iter().rev())
+            .take_while(|batch| batch.turn == turn)
+            .flat_map(|batch| &batch.events)
+            .any(|record| {
+                matches!(*record.instance.event(),
+                GameEvent::Damage {
+                    source_controller: Some(p),
+                    target: crate::events::DamageTarget::Object(target),
+                    amount,
+                    ..
+                } if p == player && target == object && amount > 0)
+            })
+    }
+
     /// Whether the zone-change ability `r` functions for a move out of a zone of kind `from`,
     /// whatever its destination. `spell` is the moving object where it can be a spell.
     fn zone_rule_runs(&self, r: &Rule, spell: Option<ObjectId>, from: ZoneKind) -> bool {
@@ -1778,6 +1866,12 @@ impl World {
         // CR 608.2n. Only the last step of a spell that resolved.
         if let Some(Field::Bool(resolving)) = r.filter("resolving")
             && *resolving != (spell.is_some() && self.play.hooks.resolved_spell == spell)
+        {
+            return false;
+        }
+        // CR 608.3. Only a spell that resolves enters from the stack.
+        if let Some(Field::Bool(cast)) = r.filter("cast")
+            && *cast != (from == ZoneKind::Stack)
         {
             return false;
         }
@@ -2088,45 +2182,142 @@ impl World {
 
     // CR 121.6. A replacement completes before the next draw, without
     // generating an artificial draw for the card put into the player's hand.
-    /// CR 614.6, 616.1. What the rules that replace an explore of `explorer` do instead. The
-    /// controller of the explorer chooses among several; `$replacedObject` names the explorer.
-    pub(super) fn explore_instead(
+    /// CR 614.6, 616.1. What the rules that replace an explore or a connive of `actor`, or a
+    /// proliferation of `player`, do instead. `player` controls the actor and chooses among several
+    /// rules; `$replacedObject` names the actor.
+    pub(super) fn action_instead(
         &mut self,
         c: &mut ChoiceContext<'_>,
-        explorer: ObjectId,
-        controller: PlayerId,
+        kind: EventKind,
+        actor: Option<ObjectId>,
+        player: PlayerId,
     ) -> Result<bool, Interrupt> {
-        let rules = self.rules_for(EventKind::Explore);
+        let done = self.replace_action(c, kind, (actor, player), None)?;
+        Ok(done.is_none())
+    }
+
+    /// CR 614.6, 616.1, 701.22a. What a scry of `n` cards by `player` becomes: the number of cards
+    /// to look at, or `None` once something else was done instead.
+    pub(super) fn scry_instead(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        n: i64,
+    ) -> Result<Option<i64>, Interrupt> {
+        self.replace_action(c, EventKind::Scry, (None, player), Some(n))
+    }
+
+    fn replace_action(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        kind: EventKind,
+        (actor, player): (Option<ObjectId>, PlayerId),
+        amount: Option<i64>,
+    ) -> Result<Option<i64>, Interrupt> {
+        use crate::events::CounterTarget;
+        let mut n = amount.unwrap_or(0);
+        let rules = self.rules_for(kind);
         let mut pool: Vec<_> = rules
             .iter()
-            .filter(|r| r.matches(self, explorer) && self.rule_condition_holds(r))
+            .filter(|r| {
+                actor.map_or_else(|| r.matches_player(self, player), |id| r.matches(self, id))
+                    && self.rule_condition_holds(r)
+                    // The replacement bus changes the amount of a gain.
+                    && (kind != EventKind::LifeGained
+                        || matches!(
+                            r.ability.replace_with.as_slice(),
+                            [ReplacementOp::Instead { .. }]
+                        ))
+            })
             .collect();
-        // The first thing that an explore does to the permanent stands for the event.
+        // The first thing that the action does to the permanent stands for the event.
         let event = GameEvent::AddCounters {
-            target: crate::events::CounterTarget::Object(explorer),
+            target: actor.map_or(CounterTarget::Player(player), CounterTarget::Object),
             kind: "+1/+1".into(),
             amount: 1,
         };
-        while let Some((rule, accepted)) = select(self, c, controller, &event, pool.clone())? {
+        while let Some((rule, accepted)) = select(self, c, player, &event, pool.clone())? {
+            pool.retain(|r| !std::ptr::eq(*r, rule));
             if !accepted {
-                pool.retain(|r| !std::ptr::eq(*r, rule));
+                continue;
+            }
+            if let (Some(_), Some(Field::Int(more))) = (amount, rule.field("add")) {
+                n = n.saturating_add(*more);
                 continue;
             }
             let [ReplacementOp::Instead { instructions }] = rule.ability.replace_with.as_slice()
             else {
-                pool.retain(|r| !std::ptr::eq(*r, rule));
                 continue;
             };
             let mut ctx = self.linked_context(rule.controller, rule.source);
-            ctx.bindings.insert(
-                "$replacedObject".into(),
-                vec![crate::interp::Referent::Object(explorer)],
-            );
+            if let Some(actor) = actor {
+                ctx.bindings.insert(
+                    "$replacedObject".into(),
+                    vec![crate::interp::Referent::Object(actor)],
+                );
+            }
+            if amount.is_some() {
+                ctx.chosen.insert(
+                    crate::triggers::EVENT_AMOUNT.into(),
+                    crate::interp::ChosenValue::Number(n),
+                );
+            }
+            ctx.that_player = Some(player);
             let id = &rule.ability.base.ability_id;
             self.perform_replacement(c, ctx, id, instructions)?;
-            return Ok(true);
+            return Ok(None);
         }
-        Ok(false)
+        Ok(Some(n))
+    }
+
+    /// CR 614.1a, 701.17a. How many cards `player` mills when an instruction says `count`. Each
+    /// addition applies once to the instruction.
+    pub(super) fn whole_mill(&self, player: PlayerId, count: usize) -> usize {
+        if count == 0 {
+            return 0;
+        }
+        let rules = self.rules_for(EventKind::Milled);
+        let rules = rules
+            .iter()
+            .filter(|rule| rule.matches_player(self, player) && self.rule_condition_holds(rule));
+        // CR 616.1. The player who mills orders the changes, which is best for them this way.
+        let count = rules
+            .clone()
+            .filter_map(|rule| match rule.field("multiply") {
+                Some(Field::Int(n)) => usize::try_from(*n).ok(),
+                _ => None,
+            })
+            .fold(count, usize::saturating_mul);
+        rules
+            .filter_map(|rule| match rule.field("add") {
+                Some(Field::Int(n)) => usize::try_from(*n).ok(),
+                _ => None,
+            })
+            .fold(count, usize::saturating_add)
+    }
+
+    /// CR 614.1a. "Flip two coins and ignore one", from every source.
+    pub(super) fn coins_added(&self, player: PlayerId) -> usize {
+        self.rules_for(EventKind::FlippedCoin)
+            .iter()
+            .filter(|rule| rule.matches_player(self, player) && self.rule_condition_holds(rule))
+            .filter_map(|rule| match rule.field("extraCoins") {
+                Some(Field::Int(n)) => usize::try_from(*n).ok(),
+                _ => None,
+            })
+            .fold(0, usize::saturating_add)
+    }
+
+    /// CR 614.1a. Whether a replacement makes the first coins that `player` flips in a turn come up
+    /// heads.
+    pub(super) fn first_coins_are_heads(&self, player: PlayerId) -> bool {
+        self.rules_for(EventKind::FlippedCoin).iter().any(|rule| {
+            matches!(
+                rule.field(super::past_events::FIRST_HEADS),
+                Some(Field::Bool(true))
+            ) && rule.matches_player(self, player)
+                && self.rule_condition_holds(rule)
+        })
     }
 
     fn replace_draw(
@@ -2434,6 +2625,12 @@ impl World {
                     if !rule.matches_player(self, player) {
                         continue;
                     }
+                    // CR 119.9, 608.2h. Only what a resolving spell or ability of the player does.
+                    let own = (self.play.hooks.current.as_ref())
+                        .is_some_and(|ctx| ctx.controller == player);
+                    if rule.filter("byController").is_some() && !own {
+                        continue;
+                    }
                     while registry.get(EffectId::new(next)).is_some() {
                         next = next
                             .checked_sub(1)
@@ -2476,7 +2673,7 @@ impl World {
                     .matcher
                     .filters
                     .as_ref()
-                    .is_some_and(|m| !m.is_empty())
+                    .is_some_and(|m| !unread::life_filters(kind, m))
             {
                 continue;
             }
@@ -2508,6 +2705,10 @@ impl World {
     /// the order with the smallest loss: multiplied before anything is added.
     pub(super) fn loss_from_damage(&self, player: PlayerId, amount: i64) -> i64 {
         use crate::replacement::AmountOp;
+        // CR 101.2, 120.3a. "Damage doesn't cause you to lose life."
+        if self.life_rule(player, super::rules::NO_LOSS_FROM_DAMAGE) {
+            return 0;
+        }
         let mut changes: Vec<_> = self
             .life_adjustments(EventKind::LifeLost)
             .into_iter()
@@ -2517,7 +2718,7 @@ impl World {
         changes.sort_by_key(|change| match change {
             AmountOp::Mul(_) => 0,
             AmountOp::Add(_) => 1,
-            AmountOp::Set(_) => 2,
+            AmountOp::Set(_) | AmountOp::Half(_) => 2,
         });
         changes
             .into_iter()
@@ -2561,6 +2762,7 @@ impl World {
             .iter()
             .filter(|r| {
                 (matches!(r.field("multiply"),Some(Field::Int(n)) if *n>=0)
+                    || matches!(r.field("divide"), Some(Field::Int(2..)))
                     || matches!(r.field("add"), Some(Field::Int(_))))
                     && self.rule_condition_holds(r)
                     && !self.enters_now(r)
@@ -2613,6 +2815,11 @@ impl World {
             };
             pool.retain(|r| !std::ptr::eq(*r, rule));
             if accepted {
+                // CR 107.1a. Rounded down.
+                if let Some(Field::Int(by @ 2..)) = rule.field("divide") {
+                    *amount /= by;
+                    continue;
+                }
                 let next = match (rule.field("multiply"), rule.field("add")) {
                     (Some(Field::Int(n)), None) => amount.checked_mul(*n),
                     (None, Some(Field::Int(n))) => amount.checked_add(*n),
@@ -2671,6 +2878,19 @@ impl World {
                 GameEvent::Draw { player } if self.draw_prohibited(*player) => continue,
                 GameEvent::LifeChange { player, delta }
                     if self.life_prohibited(*player, *delta) =>
+                {
+                    continue;
+                }
+                // CR 614.6, 119.9. Something else happens instead of the gain.
+                GameEvent::LifeChange { player, delta }
+                    if *delta > 0
+                        && (self.replace_action(
+                            c,
+                            EventKind::LifeGained,
+                            (None, *player),
+                            Some(*delta),
+                        )?)
+                        .is_none() =>
                 {
                     continue;
                 }
@@ -3103,6 +3323,28 @@ impl World {
         Ok(true)
     }
 
+    /// Whether `controller` controls a permanent other than `object` that `filter` fits.
+    fn controls_matching(
+        &self,
+        controller: PlayerId,
+        object: ObjectId,
+        filter: &fineprint_dsl::expr::PredicateAST,
+    ) -> Result<bool, Interrupt> {
+        let ctx = self.linked_context(controller, object);
+        for id in self.permanents.ids() {
+            if id == object || self.live_controller(id) != Some(controller) {
+                continue;
+            }
+            if let Some(view) = crate::interp::InterpEnv::object(self, id)
+                && crate::interp::eval_predicate_object(self, &ctx, filter, &view)
+                    .map_err(|e| broken(format!("entry reveal: {e:?}")))?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     // CR 614.12. These values refer to the pre-move world, not the
     // prospective permanent after it and its batch have already entered.
     fn entry_match_count(
@@ -3148,7 +3390,7 @@ impl World {
 
     /// CR 614.12, 702.155b, 715.2d. `source` is the entrant in this projection, so its chapters are
     /// those of the face it enters with, of what it copies and of what other effects give it.
-    fn choose_chapter(
+    pub(super) fn choose_chapter(
         &self,
         c: &mut ChoiceContext<'_>,
         source: ObjectId,
@@ -3248,6 +3490,11 @@ impl World {
         {
             entry.plan.counters.clone_from(&seed.counters);
             entry.plan.tapped = seed.tapped;
+            entry.plan.flipped = seed.flipped;
+            entry
+                .plan
+                .creature_counters
+                .clone_from(&seed.creature_counters);
             entry.plan.becomes.clone_from(&seed.becomes);
         }
         entry.plan.tapped |= self.play.stack_enters_tapped.contains(&object);
@@ -3426,6 +3673,9 @@ impl World {
                 .get_mut(entrant)
                 .map_err(|e| failure(e.to_string()))?
                 .transformed = true;
+        }
+        if plan.flipped {
+            projected.enter_flipped(entrant)?;
         }
         if plan.tapped {
             projected
@@ -3889,7 +4139,7 @@ impl World {
                         | ReplacementOp::CopyEntry { .. }
                         | ReplacementOp::EnterAs { .. }
                         | ReplacementOp::Instead { .. }
-                ) || matches!(op, ReplacementOp::ModifyEvent { set } if chosen_opponent(set) || set.contains_key("tapUnlessPayLife") || set.contains_key("tapUnlessReveal") || set.contains_key("tapUnlessBehold") || set.contains_key(super::event_clauses::LOOK_AT_HAND))
+                ) || matches!(op, ReplacementOp::ModifyEvent { set } if chosen_opponent(set) || set.contains_key("tapUnlessPayLife") || set.contains_key("tapUnlessReveal") || set.contains_key("tapUnlessBehold") || set.contains_key(COUNTER_IF_REVEAL) || set.contains_key(super::event_clauses::LOOK_AT_HAND))
             };
             let guard = rule
                 .ability
@@ -3998,6 +4248,9 @@ impl World {
                             entry_counters,
                             tapped,
                             conditional,
+                            copy_counters,
+                            gains_this_turn,
+                            this_turn,
                         } => {
                             // CR 614.12, 616.1c, 707.5. The controller
                             // chooses before the move. Never include other
@@ -4010,6 +4263,9 @@ impl World {
                                     .items;
                             candidates.retain(|&id| {
                                 id != object
+                                    // A face-down card in exile tells nobody what it is.
+                                    && !(before.is_face_down(id)
+                                        && before.permanents.get(id).is_none())
                                     && self.zones.object(id).is_some_and(|live| {
                                         before
                                             .zones
@@ -4042,19 +4298,33 @@ impl World {
                             let original =
                                 crate::layers::copiable_values(world.game.effects(), &env, source)
                                     .map_err(|e| failure(e.to_string()))?;
-                            let mut exceptions = except
-                                .as_ref()
-                                .map(crate::effects::copy_exceptions)
-                                .transpose()?
-                                .unwrap_or_default();
+                            let mut except = except.clone().unwrap_or_default();
+                            // CR 707.9c. It keeps the size that it has itself.
+                            let mut own = Vec::new();
+                            except.retain(|key, value| {
+                                let kept = *value == "OWN";
+                                own.extend(kept.then_some(match key.as_str() {
+                                    "power" => crate::layers::CopiedCharacteristic::Power,
+                                    _ => crate::layers::CopiedCharacteristic::Toughness,
+                                }));
+                                !kept
+                            });
+                            let itself = if own.is_empty() {
+                                original.characteristics.clone()
+                            } else {
+                                self.copiable_characteristics(object)?
+                            };
+                            let mut exceptions = crate::effects::copy_exceptions(&except)?;
+                            exceptions.extend(
+                                own.into_iter().map(crate::layers::CopyException::NotCopied),
+                            );
                             exceptions.extend(
                                 grants
                                     .iter()
                                     .cloned()
                                     .map(crate::layers::CopyException::GainAbility),
                             );
-                            let mut values =
-                                original.copy_with(&original.characteristics, &exceptions);
+                            let mut values = original.copy_with(&itself, &exceptions);
                             // CR 707.9. What depends on the copy is judged by its values without it.
                             let mut entry_counters: Vec<_> =
                                 entry_counters.iter().flatten().collect();
@@ -4085,8 +4355,7 @@ impl World {
                                     }
                                 }
                                 if more {
-                                    values =
-                                        original.copy_with(&original.characteristics, &exceptions);
+                                    values = original.copy_with(&itself, &exceptions);
                                 }
                             }
                             // CR 707.9e. These changes belong to the chosen entry,
@@ -4114,6 +4383,17 @@ impl World {
                                 }
                             }
                             plan.tapped |= *tapped == Some(true);
+                            if *copy_counters == Some(true)
+                                && let Some(copied) = crate::interp::InterpEnv::object(
+                                    base.as_deref().unwrap_or(self),
+                                    source,
+                                )
+                            {
+                                let held = copied.counters.into_iter().filter(|(_, n)| *n > 0);
+                                plan.counters.extend(held);
+                            }
+                            plan.this_turn.extend(gains_this_turn.iter().cloned());
+                            plan.copy_ends = *this_turn == Some(true);
                             // CR 616.1f, 707.5. The initial pool also contains the
                             // donor's printed self-only replacements, normally
                             // hidden by the template check. Replace those with
@@ -4274,6 +4554,53 @@ impl World {
                             if let Some(Field::Bool(tapped)) = set.get("tapped") {
                                 plan.tapped = *tapped;
                             }
+                            // CR 614.1c. One counter of each kind that the source has now.
+                            if matches!(set.get("counterKindsFrom"),Some(Field::Name(n)) if n=="SOURCE")
+                                && let Some(source) = crate::interp::InterpEnv::object(
+                                    base.as_deref().unwrap_or(self),
+                                    rule.source,
+                                )
+                            {
+                                let kinds = source.counters.iter().filter(|(_, n)| **n > 0);
+                                plan.counters
+                                    .extend(kinds.map(|(kind, _)| (kind.clone(), 1)));
+                            }
+                            // CR 707.5. A copy of what the source enchants or is attached to.
+                            let host = match set.get("copyFrom") {
+                                Some(Field::Name(n)) if n == "ATTACHED_TO" => base
+                                    .as_deref()
+                                    .unwrap_or(self)
+                                    .permanents
+                                    .attached_to(rule.source)
+                                    .and_then(|host| match host {
+                                        AttachTarget::Permanent(id) => Some(id),
+                                        _ => None,
+                                    }),
+                                _ => None,
+                            };
+                            if let Some(host) = host {
+                                let world = base.as_deref().unwrap_or(self);
+                                let board = Board::of(world);
+                                let env = GameEnvironment::new(&world.game, &board);
+                                let values = crate::layers::copiable_values(
+                                    world.game.effects(),
+                                    &env,
+                                    host,
+                                )
+                                .map_err(|e| failure(e.to_string()))?;
+                                // CR 616.1f. The entry abilities of the copy apply, not its own.
+                                rules.retain(|r| !r.self_only() || r.source != object);
+                                rules.extend(
+                                    own_entry_rules(
+                                        object,
+                                        controller,
+                                        &values.characteristics.abilities,
+                                    )
+                                    .into_iter()
+                                    .filter(|r| !r.transforms()),
+                                );
+                                plan.copy = Some((host, values));
+                            }
                             if matches!(set.get("copyFrom"),Some(Field::Name(n)) if n=="SOURCE") {
                                 let (world, source) = match base.as_deref() {
                                     Some(base) if rule.source != object => (base, rule.source),
@@ -4333,10 +4660,20 @@ impl World {
                                     .loyalty_reduction
                                     .saturating_add(n.saturating_mul(*count));
                             }
+                            // CR 614.12a. The reveal is offered even if a permanent is enough.
+                            let earned = match set.get(COUNTER_IF_REVEAL) {
+                                Some(Field::Predicate(filter)) => {
+                                    self.reveal_on_entry(c, controller, object, filter, false)?
+                                        || self.controls_matching(controller, object, filter)?
+                                }
+                                Some(_) => return Err(unsupported("invalid entry reveal")),
+                                None => true,
+                            };
                             if let (Some(Field::Name(kind)), Some(Field::Int(amount))) = (
                                 set.get("counterKind"),
                                 set.get("amount").or_else(|| set.get("counterCount")),
                             ) && *amount > 0
+                                && earned
                             {
                                 let multiplier = match set.get("counterMultiplier") {
                                     // CR 702.44b. Count colors, not mana units or sources.
@@ -4535,6 +4872,15 @@ impl World {
                                     Some(Field::Name(key)) if chosen.contains_key(key) => {
                                         chosen[key]
                                     }
+                                    // CR 702.82a. N is itself the number of objects chosen.
+                                    Some(Field::Name(key))
+                                        if let Some(n) = chosen.iter().find_map(|(from, n)| {
+                                            (key.strip_suffix(".squared") == Some(from.as_str()))
+                                                .then_some(*n)
+                                        }) =>
+                                    {
+                                        n.saturating_mul(n)
+                                    }
                                     None => 1,
                                     _ => {
                                         return Err(unsupported(
@@ -4729,7 +5075,7 @@ impl World {
         &mut self,
         id: ObjectId,
         values: &crate::layers::CopiableValues,
-    ) -> Result<(), Interrupt> {
+    ) -> Result<fineprint_base::ids::EffectId, Interrupt> {
         use crate::layers::{EffectOrigin, copiable_effect};
         let controller = self
             .permanents
@@ -4751,7 +5097,21 @@ impl World {
         );
         self.game
             .register_effect(effect, None)
-            .map_err(|e| failure(e.to_string()))?;
+            .map_err(|e| failure(e.to_string()))
+    }
+
+    /// CR 710.2, 710.4. Shows the other half of a flip card that enters flipped.
+    fn enter_flipped(&mut self, id: ObjectId) -> Result<(), Interrupt> {
+        let flips = self.parts(id).iter().any(|card| {
+            self.defs
+                .get(card)
+                .is_some_and(|d| d.layout == fineprint_dsl::card::LayoutBehavior::Flip)
+        });
+        if flips {
+            self.permanents
+                .set_flipped(id, true)
+                .map_err(|e| failure(e.to_string()))?;
+        }
         Ok(())
     }
 
@@ -4797,30 +5157,39 @@ impl World {
         )],
     ) -> Result<(), Interrupt> {
         for (layer, modification) in changes {
-            let controller = self
-                .permanents
-                .get(id)
-                .ok_or_else(|| failure("missing entrant".into()))?
-                .controller();
-            let timestamp = self
-                .game
-                .stamp_resolved_effect()
-                .map_err(|e| failure(e.to_string()))?;
-            let effect = crate::layers::ContinuousEffect {
-                source: Some(id),
-                controller,
-                timestamp,
-                layer: *layer,
-                is_cda: false,
-                origin: crate::layers::EffectOrigin::Resolved,
-                affected: crate::layers::Affected::Objects([id].into()),
-                modification: modification.clone(),
-            };
-            self.game
-                .register_effect(effect, None)
-                .map_err(|e| failure(e.to_string()))?;
+            self.install_entry_change(id, *layer, modification)?;
         }
         Ok(())
+    }
+
+    fn install_entry_change(
+        &mut self,
+        id: ObjectId,
+        layer: fineprint_dsl::ability::Layer,
+        modification: &crate::layers::LayerModification,
+    ) -> Result<fineprint_base::ids::EffectId, Interrupt> {
+        let controller = self
+            .permanents
+            .get(id)
+            .ok_or_else(|| failure("missing entrant".into()))?
+            .controller();
+        let timestamp = self
+            .game
+            .stamp_resolved_effect()
+            .map_err(|e| failure(e.to_string()))?;
+        let effect = crate::layers::ContinuousEffect {
+            source: Some(id),
+            controller,
+            timestamp,
+            layer,
+            is_cda: false,
+            origin: crate::layers::EffectOrigin::Resolved,
+            affected: crate::layers::Affected::Objects([id].into()),
+            modification: modification.clone(),
+        };
+        self.game
+            .register_effect(effect, None)
+            .map_err(|e| failure(e.to_string()))
     }
 
     /// Repeats in this planning world the departures of the permanents `held` that have left the
@@ -5093,6 +5462,9 @@ impl World {
                 .map_err(|e| failure(e.to_string()))?
                 .transformed = true;
         }
+        if plan.flipped {
+            self.enter_flipped(id)?;
+        }
         if plan.tapped {
             // CR 110.5b, 603.2e. It enters tapped; it does not become tapped, so no Tap event.
             self.permanents
@@ -5100,7 +5472,14 @@ impl World {
                 .map_err(|e| failure(e.to_string()))?;
         }
         if let Some((copied, values)) = plan.copy {
-            self.install_entry_copy(id, &values)?;
+            let effect = self.install_entry_copy(id, &values)?;
+            if plan.copy_ends {
+                // CR 614.12. A resolving permanent spell carries out no instruction.
+                let controller = self
+                    .live_controller(id)
+                    .ok_or_else(|| failure("missing entrant".into()))?;
+                self.expire_mana_benefit(effect, controller);
+            }
             // CR 707.2. The original can have left in the same batch; its values stay.
             if self.zones.object(copied).is_some() {
                 self.execute_one(GameEvent::BecomeCopy { object: id, copied })?;
@@ -5122,6 +5501,16 @@ impl World {
         for name in &plan.grants {
             self.grant_entry_keyword(id, name)?;
         }
+        for ability in &plan.this_turn {
+            let controller = self
+                .live_controller(id)
+                .ok_or_else(|| failure("missing entrant".into()))?;
+            let ctx = self.linked_context(controller, id);
+            let given = self.given_ability(&ctx, ability)?;
+            let effect =
+                self.install_entry_change(id, fineprint_dsl::ability::Layer::L6, &given)?;
+            self.expire_mana_benefit(effect, controller);
+        }
         if plan.prepared {
             self.prepare_permanent(id, false)?;
         }
@@ -5140,6 +5529,9 @@ impl World {
         let mut counters = plan.counters;
         if let Some(view) = crate::interp::InterpEnv::object(self, id) {
             let face = view.characteristics;
+            if face.card_types.contains("Creature") {
+                counters.extend(plan.creature_counters);
+            }
             let numbered = ["Luminary", "Battle"]
                 .iter()
                 .any(|t| face.card_types.contains(*t));

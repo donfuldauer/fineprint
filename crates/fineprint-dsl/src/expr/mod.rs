@@ -152,6 +152,8 @@ wire_enum! {
         CreatureType => "CREATURE_TYPE",
         /// `COUNTER_KIND`: the kinds of the counters on the objects.
         CounterKind => "COUNTER_KIND",
+        /// `MANA_COST`: the symbols of the mana cost; an object without one has none.
+        ManaCost => "MANA_COST",
     }
 }
 
@@ -236,6 +238,8 @@ pub enum ReferenceAST {
     Owner,
     /// `ACTIVE_PLAYER`.
     ActivePlayer,
+    /// `LEFT_OPPONENT`: the first opponent after the controller in turn order (CR 102.1).
+    LeftOpponent,
     /// `DEFENDING_PLAYER`.
     DefendingPlayer,
     /// `ENCHANTED`.
@@ -377,6 +381,8 @@ wire_enum! {
         NonmanaActivated => "NONMANA_ACTIVATED",
         /// An exhaust ability.
         Exhaust => "EXHAUST",
+        /// An activated ability with {T} in its cost, mana abilities included (CR 602.1).
+        TapCost => "TAP_COST",
     }
 }
 
@@ -386,7 +392,8 @@ pub(crate) fn check_no_target_test(v: &Value, what: &str) -> JResult<()> {
     fn found(v: &Value) -> bool {
         match v {
             Value::Object(map) => {
-                map.get("pred").is_some_and(|p| p == "COULD_BE_TARGET_OF")
+                map.get("pred")
+                    .is_some_and(|p| p == "COULD_BE_TARGET_OF" || p == "COULD_BE_ENCHANTED_BY")
                     || map.values().any(found)
             }
             Value::Array(items) => items.iter().any(found),
@@ -394,7 +401,9 @@ pub(crate) fn check_no_target_test(v: &Value, what: &str) -> JResult<()> {
         }
     }
     if found(v) {
-        return Err(format!("COULD_BE_TARGET_OF can't stand in {what}"));
+        return Err(format!(
+            "COULD_BE_TARGET_OF and COULD_BE_ENCHANTED_BY can't stand in {what}"
+        ));
     }
     Ok(())
 }
@@ -430,6 +439,8 @@ wire_enum! {
         Mill => "MILL",
         /// It was sacrificed.
         Sacrifice => "SACRIFICE",
+        /// It was put into the graveyard as a player surveilled.
+        Surveil => "SURVEIL",
     }
 }
 
@@ -547,11 +558,28 @@ pub enum PredicateAST {
         /// The kind.
         kind: AbilityKindWanted,
     },
+    /// `COULD_PRODUCE` with `mana`: the land could produce mana of that type (CR 106.7).
+    CouldProduce {
+        /// One of {W}, {U}, {B}, {R}, {G} and {C}.
+        mana: crate::mana::ManaSymbol,
+    },
     /// `COULD_BE_TARGET_OF` with a reference written flat: the spell or ability that the reference
     /// names could have this object as the target of each of its slots, and doesn't target it.
     CouldBeTargetOf {
         /// The spell or ability on the stack.
         reference: ReferenceAST,
+    },
+    /// `TARGETS` with `matches`: the spell or ability on the stack has a target for which the
+    /// predicate holds, a player or an object (CR 115.1).
+    Targets {
+        /// The test of one target.
+        matches: Box<PredicateAST>,
+    },
+    /// `CONTROLLER_MATCHES` with `matches`: the predicate holds for the player who controls the
+    /// object. `AFFECTED` names that player in a comparison.
+    ControllerMatches {
+        /// The test of the player.
+        matches: Box<PredicateAST>,
     },
     /// `IS_MULTICOLORED`.
     IsMulticolored,
@@ -583,6 +611,8 @@ pub enum PredicateAST {
     },
     /// `ENTERED_THIS_TURN`.
     EnteredThisTurn,
+    /// `ENTERED_SINCE_YOUR_LAST_TURN`: after the last ended turn of the controller of the effect.
+    EnteredSinceYourLastTurn,
     /// `DAMAGE_THIS_TURN`, using the identity of this incarnation.
     DamageThisTurn {
         /// The candidate's role in the damage event.
@@ -598,6 +628,8 @@ pub enum PredicateAST {
         not_from: Option<Zone>,
         /// Why it was put there.
         cause: Option<PutCause>,
+        /// Only during the present combat phase (JSON member `thisCombat`, always `true`).
+        this_combat: bool,
     },
     /// `BLOCK_PAIR_THIS_TURN`: the creature blocked or was blocked by another one this turn.
     BlockPairThisTurn {
@@ -623,6 +655,20 @@ pub enum PredicateAST {
     AttackedLastTurn {
         /// Who was attacked.
         defender: PlayerSelectorAST,
+    },
+    /// `ATTACKED_THIS_TURN`: the creature, or a creature of the player, was declared as an attacker
+    /// of one of these players this turn.
+    AttackedThisTurn {
+        /// Who was attacked.
+        defender: PlayerSelectorAST,
+        /// `includeControlledLuminaries`: an attack on a luminary of the player counts too.
+        luminaries: bool,
+    },
+    /// `COULD_BE_ENCHANTED_BY` with a reference written flat: the Aura that the reference names
+    /// could be attached to this object or player.
+    CouldBeEnchantedBy {
+        /// The Aura, in any public zone.
+        reference: ReferenceAST,
     },
     /// `CONTROLLED_SINCE_TURN_BEGAN`: the permanent's controller has controlled it continuously
     /// since the current turn began.
@@ -749,6 +795,42 @@ pub enum PredicateAST {
     },
     /// `NO_ABILITIES`: the object has no ability.
     NoAbilities,
+    /// `PROTECTED_BY`: the battle has one of these players as its protector (CR 310.9).
+    ProtectedBy {
+        /// Who protects it.
+        player: PlayerSelectorAST,
+    },
+    /// `HAS_MOST`: the value, worked out with the tested player as `AFFECTED`, is greater than for
+    /// each other player.
+    HasMost {
+        /// What is compared.
+        value: Box<ValueExpressionAST>,
+    },
+    /// `ENCHANTS`: the object has an enchant ability that asks for this card type (CR 702.5).
+    Enchants {
+        /// The card type.
+        value: WordRef,
+    },
+    /// `BANDED_WITH`: the attacking creature is in a band with that other one (CR 702.22).
+    BandedWith {
+        /// The other creature.
+        reference: ReferenceAST,
+    },
+    /// `EXPLOITED_BY`: the creature was sacrificed this turn to the exploit ability of that one
+    /// (CR 702.110).
+    ExploitedBy {
+        /// The creature with exploit.
+        reference: ReferenceAST,
+    },
+    /// `DRAWN_THIS_TURN`: one of these players drew the card this turn. A spell counts as the card
+    /// that was cast.
+    DrawnThisTurn {
+        /// Who drew it.
+        player: PlayerSelectorAST,
+    },
+    /// `CONTROLLED_SINCE_YOUR_TURN_BEGAN`: the permanent's controller has controlled it
+    /// continuously since the most recent turn of the controller of the effect began.
+    ControlledSinceYourTurnBegan,
     /// `SAME_AS` with a reference written flat (`{"pred":"SAME_AS","ref":"TARGET","slot":0}`).
     SameAs {
         /// The reference.
@@ -780,8 +862,8 @@ pub enum PredicateAST {
         attr: SharedAttr,
         /// The comparison objects (JSON `withAny`).
         with_any: Box<ObjectSelectorAST>,
-        /// The subject has instead one of the creature types that the most of the comparison
-        /// objects have (JSON `mostCommon`, only with `CREATURE_TYPE`).
+        /// The subject has instead one of the creature types or colors that the most of the
+        /// comparison objects have (JSON `mostCommon`, only with `CREATURE_TYPE` and `COLOR`).
         most_common: bool,
     },
     /// `CONTROLS` with `selector` and optionally `player`.
@@ -836,10 +918,16 @@ pub enum ObjectAttr {
     ColorCount,
     /// `"BLOCKER_COUNT"`: creatures currently blocking this object.
     BlockerCount,
+    /// `"ATTACKS_THIS_TURN"`: how often it was declared as an attacker this turn.
+    AttacksThisTurn,
     /// `"ZONE_POSITION"`: the place of a card in its library or graveyard, 0 for the top.
     ZonePosition,
     /// `{"COUNTERS": kind}`: the number of counters of that kind.
     Counters(String),
+    /// `{"ATTACHED": subtype}`: the number of permanents with that subtype attached to the object.
+    Attached(String),
+    /// `{"KEYWORD_SUM": keyword}`: the sum of the numbers `n` of all its abilities of that keyword.
+    KeywordSum(String),
 }
 
 /// A property of a player read by `PLAYER_ATTR` (REQ-DSL-003).
@@ -859,6 +947,10 @@ pub enum PlayerAttr {
     Counters(String),
     /// `{"DEVOTION": [color, ...]}` (at least one).
     Devotion(Vec<WordRef>),
+    /// `"COMMAND_CASTS"`: how often the player cast a leader from the command zone this game.
+    CommandCasts,
+    /// `"LIFE_AT_TURN_START"`: the life total as the current turn began.
+    LifeAtTurnStart,
     /// `"UNSPENT_MANA"`, or `{"UNSPENT_MANA": letter}` for one of W, U, B, R, G and C.
     UnspentMana(Option<String>),
 }
@@ -934,6 +1026,11 @@ pub enum HistoryQuery {
         /// The player.
         player: PlayerSelectorAST,
     },
+    /// `CARDS_DISCARDED_THIS_TURN` with required `player`.
+    CardsDiscardedThisTurn {
+        /// The player.
+        player: PlayerSelectorAST,
+    },
     /// `PERMANENTS_SACRIFICED_THIS_TURN` with optional `where`.
     PermanentsSacrificedThisTurn {
         /// Predicate on each permanent just before sacrifice (JSON member `where`).
@@ -945,6 +1042,8 @@ pub enum HistoryQuery {
         condition: Option<PredicateAST>,
         /// The greatest number under one player's control instead of the sum.
         per: Option<HistoryPer>,
+        /// The turn before this one instead of this one (only `LAST_TURN`).
+        turns: Option<DamageTurns>,
     },
     /// `COUNTERS_PUT_THIS_TURN` with optional `kind`, `by` and `where`: the number of counters.
     CountersPutThisTurn {
@@ -961,6 +1060,19 @@ pub enum HistoryQuery {
         player: PlayerSelectorAST,
         /// Only one of the two.
         action: Option<LibraryLook>,
+    },
+    /// `SEARCHED_LIBRARY_THIS_TURN` with required `player` and optional `ownLibrary`: how often.
+    SearchedLibraryThisTurn {
+        /// Who searched.
+        player: PlayerSelectorAST,
+        /// Only searches of the player's own library (`true`) or of another one (`false`).
+        own_library: Option<bool>,
+    },
+    /// `LANDS_TAPPED_FOR_MANA_THIS_TURN` with required `player`: how often the player tapped a land
+    /// for mana.
+    LandsTappedForManaThisTurn {
+        /// The player.
+        player: PlayerSelectorAST,
     },
     /// `CREATURES_DIED_THIS_TURN` with optional `where`.
     CreaturesDiedThisTurn {
@@ -1039,7 +1151,7 @@ pub enum ValueExpressionAST {
         op: AggregateOp,
         /// Characteristic to read.
         attr: AggregateAttr,
-        /// Required for MANA_SYMBOLS, omitted otherwise.
+        /// The color of the symbols for MANA_SYMBOLS (absent: any color), omitted otherwise.
         color: Option<WordRef>,
         /// For COUNTERS only. Omission sums every kind on each object.
         counter_kind: Option<String>,
@@ -1118,6 +1230,7 @@ impl ReferenceAST {
             ReferenceAST::Controller => "CONTROLLER",
             ReferenceAST::Owner => "OWNER",
             ReferenceAST::ActivePlayer => "ACTIVE_PLAYER",
+            ReferenceAST::LeftOpponent => "LEFT_OPPONENT",
             ReferenceAST::DefendingPlayer => "DEFENDING_PLAYER",
             ReferenceAST::Enchanted => "ENCHANTED",
             ReferenceAST::Equipped => "EQUIPPED",
@@ -1163,6 +1276,7 @@ impl ReferenceAST {
             "CONTROLLER" => ReferenceAST::Controller,
             "OWNER" => ReferenceAST::Owner,
             "ACTIVE_PLAYER" => ReferenceAST::ActivePlayer,
+            "LEFT_OPPONENT" => ReferenceAST::LeftOpponent,
             "DEFENDING_PLAYER" => ReferenceAST::DefendingPlayer,
             "ENCHANTED" => ReferenceAST::Enchanted,
             "EQUIPPED" => ReferenceAST::Equipped,
@@ -1448,8 +1562,11 @@ impl PredicateAST {
             PredicateAST::IsColorless => "IS_COLORLESS",
             PredicateAST::HasAdventure => "HAS_ADVENTURE",
             PredicateAST::IsDoubleFaced => "IS_DOUBLE_FACED",
+            PredicateAST::CouldProduce { .. } => "COULD_PRODUCE",
             PredicateAST::HasAbility { .. } => "HAS_ABILITY",
             PredicateAST::CouldBeTargetOf { .. } => "COULD_BE_TARGET_OF",
+            PredicateAST::Targets { .. } => "TARGETS",
+            PredicateAST::ControllerMatches { .. } => "CONTROLLER_MATCHES",
             PredicateAST::IsMulticolored => "IS_MULTICOLORED",
             PredicateAST::FaceUp => "FACE_UP",
             PredicateAST::FaceDown => "FACE_DOWN",
@@ -1462,12 +1579,15 @@ impl PredicateAST {
             PredicateAST::Blocks { .. } => "BLOCKS",
             PredicateAST::BlockedBy { .. } => "BLOCKED_BY",
             PredicateAST::EnteredThisTurn => "ENTERED_THIS_TURN",
+            PredicateAST::EnteredSinceYourLastTurn => "ENTERED_SINCE_YOUR_LAST_TURN",
             PredicateAST::DamageThisTurn { .. } => "DAMAGE_THIS_TURN",
             PredicateAST::PutIntoZoneThisTurn { .. } => "PUT_INTO_ZONE_THIS_TURN",
             PredicateAST::BlockPairThisTurn { .. } => "BLOCK_PAIR_THIS_TURN",
             PredicateAST::CrewedThisTurn { .. } => "CREWED_THIS_TURN",
             PredicateAST::CountersPutThisTurn { .. } => "COUNTERS_PUT_THIS_TURN",
             PredicateAST::AttackedLastTurn { .. } => "ATTACKED_LAST_TURN",
+            PredicateAST::AttackedThisTurn { .. } => "ATTACKED_THIS_TURN",
+            PredicateAST::CouldBeEnchantedBy { .. } => "COULD_BE_ENCHANTED_BY",
             PredicateAST::ControlledSinceTurnBegan => "CONTROLLED_SINCE_TURN_BEGAN",
             PredicateAST::CastFromZone { .. } => "CAST_FROM_ZONE",
             PredicateAST::WasCast => "WAS_CAST",
@@ -1491,6 +1611,13 @@ impl PredicateAST {
             PredicateAST::BasePower { .. } => "BASE_POWER",
             PredicateAST::BaseToughness { .. } => "BASE_TOUGHNESS",
             PredicateAST::NoAbilities => "NO_ABILITIES",
+            PredicateAST::ProtectedBy { .. } => "PROTECTED_BY",
+            PredicateAST::HasMost { .. } => "HAS_MOST",
+            PredicateAST::Enchants { .. } => "ENCHANTS",
+            PredicateAST::BandedWith { .. } => "BANDED_WITH",
+            PredicateAST::ExploitedBy { .. } => "EXPLOITED_BY",
+            PredicateAST::DrawnThisTurn { .. } => "DRAWN_THIS_TURN",
+            PredicateAST::ControlledSinceYourTurnBegan => "CONTROLLED_SINCE_YOUR_TURN_BEGAN",
             PredicateAST::SameAs { .. } => "SAME_AS",
             PredicateAST::AttachedTo { .. } => "ATTACHED_TO",
             PredicateAST::HasAttached { .. } => "HAS_ATTACHED",
@@ -1543,12 +1670,41 @@ impl PredicateAST {
             "HAS_ABILITY" => PredicateAST::HasAbility {
                 kind: AbilityKindWanted::from_json(o.req("kind")?)?,
             },
+            "COULD_PRODUCE" => {
+                let mana = str_of(o.req("mana")?, "mana")?;
+                let mana = crate::mana::ManaCostDSL::parse(mana).map_err(|e| e.to_string())?;
+                let [mana] = mana.symbols() else {
+                    return Err("COULD_PRODUCE needs exactly one mana symbol".into());
+                };
+                check_mana_type(*mana)?;
+                PredicateAST::CouldProduce { mana: *mana }
+            }
             "COULD_BE_TARGET_OF" => {
                 let reference = ReferenceAST::take_from(o)?;
                 ReferenceAST::object_name(reference.name())?;
                 PredicateAST::CouldBeTargetOf { reference }
             }
+            "TARGETS" => PredicateAST::Targets {
+                matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
+            },
+            "CONTROLLER_MATCHES" => PredicateAST::ControllerMatches {
+                matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
+            },
             "NO_ABILITIES" => PredicateAST::NoAbilities,
+            "PROTECTED_BY" => PredicateAST::ProtectedBy { player: player(o)? },
+            "HAS_MOST" => PredicateAST::HasMost { value: value(o)? },
+            "ENCHANTS" => PredicateAST::Enchants { value: word(o)? },
+            link @ ("BANDED_WITH" | "EXPLOITED_BY") => {
+                let reference = ReferenceAST::take_from(o)?;
+                ReferenceAST::object_name(reference.name())?;
+                if link == "BANDED_WITH" {
+                    PredicateAST::BandedWith { reference }
+                } else {
+                    PredicateAST::ExploitedBy { reference }
+                }
+            }
+            "DRAWN_THIS_TURN" => PredicateAST::DrawnThisTurn { player: player(o)? },
+            "CONTROLLED_SINCE_YOUR_TURN_BEGAN" => PredicateAST::ControlledSinceYourTurnBegan,
             "IS_MULTICOLORED" => PredicateAST::IsMulticolored,
             "FACE_UP" => PredicateAST::FaceUp,
             "FACE_DOWN" => PredicateAST::FaceDown,
@@ -1568,6 +1724,7 @@ impl PredicateAST {
                 }
             }
             "ENTERED_THIS_TURN" => PredicateAST::EnteredThisTurn,
+            "ENTERED_SINCE_YOUR_LAST_TURN" => PredicateAST::EnteredSinceYourLastTurn,
             "DAMAGE_THIS_TURN" => PredicateAST::DamageThisTurn {
                 role: DamageRole::from_json(o.req("role")?)?,
                 combat: o
@@ -1584,6 +1741,11 @@ impl PredicateAST {
                     from,
                     not_from,
                     cause: o.opt("cause")?.map(PutCause::from_json).transpose()?,
+                    this_combat: match o.opt("thisCombat")? {
+                        None => false,
+                        Some(Value::Bool(true)) => true,
+                        Some(_) => return Err("thisCombat is true or absent".to_owned()),
+                    },
                 }
             }
             "BLOCK_PAIR_THIS_TURN" => PredicateAST::BlockPairThisTurn {
@@ -1605,6 +1767,21 @@ impl PredicateAST {
             "ATTACKED_LAST_TURN" => PredicateAST::AttackedLastTurn {
                 defender: PlayerSelectorAST::from_json(o.req("defender")?)?,
             },
+            "ATTACKED_THIS_TURN" => PredicateAST::AttackedThisTurn {
+                defender: PlayerSelectorAST::from_json(o.req("defender")?)?,
+                luminaries: match o.opt("includeControlledLuminaries")? {
+                    None => false,
+                    Some(Value::Bool(true)) => true,
+                    Some(_) => {
+                        return Err("includeControlledLuminaries is true or absent".to_owned());
+                    }
+                },
+            },
+            "COULD_BE_ENCHANTED_BY" => {
+                let reference = ReferenceAST::take_from(o)?;
+                ReferenceAST::object_name(reference.name())?;
+                PredicateAST::CouldBeEnchantedBy { reference }
+            }
             "CONTROLLED_SINCE_TURN_BEGAN" => PredicateAST::ControlledSinceTurnBegan,
             "CAST_FROM_ZONE" => {
                 let zone = Zone::from_json(o.req("zone")?)?;
@@ -1689,9 +1866,13 @@ impl PredicateAST {
                 let attr = SharedAttr::from_json(o.req("attr")?)?;
                 let most_common = match o.opt("mostCommon")? {
                     None => false,
-                    Some(Value::Bool(true)) if attr == SharedAttr::CreatureType => true,
+                    Some(Value::Bool(true))
+                        if matches!(attr, SharedAttr::CreatureType | SharedAttr::Color) =>
+                    {
+                        true
+                    }
                     Some(_) => {
-                        return Err("mostCommon can only be true, with CREATURE_TYPE".into());
+                        return Err("mostCommon is only true, with CREATURE_TYPE or COLOR".into());
                     }
                 };
                 PredicateAST::SharesAny {
@@ -1786,6 +1967,10 @@ impl Members for PredicateAST {
         }
         m.serialize_entry("pred", self.name())?;
         match self {
+            PredicateAST::CouldProduce { mana } => {
+                ser_check(check_mana_type(*mana))?;
+                m.serialize_entry("mana", &mana.to_string())
+            }
             PredicateAST::HasManaSymbol { symbol } => {
                 if !symbol.is_valid() {
                     return Err(ser::Error::custom("invalid mana symbol"));
@@ -1796,7 +1981,9 @@ impl Members for PredicateAST {
             | PredicateAST::HasCardType { value }
             | PredicateAST::HasSubtype { value }
             | PredicateAST::HasSupertype { value }
+            | PredicateAST::Enchants { value }
             | PredicateAST::HasColor { value } => m.serialize_entry("value", value),
+            PredicateAST::HasMost { value } => m.serialize_entry("value", value),
             PredicateAST::HasAbility { kind } => m.serialize_entry("kind", kind),
             PredicateAST::HasKeyword { keyword } => {
                 ser_check(check_free_str(keyword, "keyword"))?;
@@ -1819,6 +2006,8 @@ impl Members for PredicateAST {
             | PredicateAST::AttackingLuminary { player }
             | PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
+            | PredicateAST::ProtectedBy { player }
+            | PredicateAST::DrawnThisTurn { player }
             | PredicateAST::PlayerHasMaxSpeed { player } => m.serialize_entry("player", player),
             PredicateAST::ZonePosition { cmp, value }
             | PredicateAST::ManaValue { cmp, value }
@@ -1840,9 +2029,25 @@ impl Members for PredicateAST {
                 Ok(())
             }
             PredicateAST::AttackedLastTurn { defender } => m.serialize_entry("defender", defender),
+            PredicateAST::Targets { matches } | PredicateAST::ControllerMatches { matches } => {
+                m.serialize_entry("matches", matches)
+            }
+            PredicateAST::AttackedThisTurn {
+                defender,
+                luminaries,
+            } => {
+                m.serialize_entry("defender", defender)?;
+                if *luminaries {
+                    m.serialize_entry("includeControlledLuminaries", luminaries)?;
+                }
+                Ok(())
+            }
             PredicateAST::Blocks { reference }
             | PredicateAST::BlockedBy { reference }
             | PredicateAST::CouldBeTargetOf { reference }
+            | PredicateAST::CouldBeEnchantedBy { reference }
+            | PredicateAST::BandedWith { reference }
+            | PredicateAST::ExploitedBy { reference }
             | PredicateAST::CrewedThisTurn { reference } => {
                 ser_check(ReferenceAST::object_name(reference.name()))?;
                 reference.members(m)
@@ -1859,6 +2064,7 @@ impl Members for PredicateAST {
                 from,
                 not_from,
                 cause,
+                this_combat,
             } => {
                 ser_check(check_put_from(*from, *not_from))?;
                 if let Some(zone) = from {
@@ -1869,6 +2075,9 @@ impl Members for PredicateAST {
                 }
                 if let Some(cause) = cause {
                     m.serialize_entry("cause", cause)?;
+                }
+                if *this_combat {
+                    m.serialize_entry("thisCombat", &true)?;
                 }
                 Ok(())
             }
@@ -1950,12 +2159,15 @@ impl FromJson for ObjectAttr {
                 "DEFENSE" => Ok(ObjectAttr::Defense),
                 "COLOR_COUNT" => Ok(ObjectAttr::ColorCount),
                 "BLOCKER_COUNT" => Ok(ObjectAttr::BlockerCount),
+                "ATTACKS_THIS_TURN" => Ok(ObjectAttr::AttacksThisTurn),
                 "ZONE_POSITION" => Ok(ObjectAttr::ZonePosition),
                 other => Err(format!("unknown object attr {other:?}")),
             };
         }
         match single_member(v, "object attr")? {
             ("COUNTERS", kind) => Ok(ObjectAttr::Counters(free_str(kind, "COUNTERS")?)),
+            ("ATTACHED", kind) => Ok(ObjectAttr::Attached(free_str(kind, "ATTACHED")?)),
+            ("KEYWORD_SUM", id) => Ok(ObjectAttr::KeywordSum(free_str(id, "KEYWORD_SUM")?)),
             (other, _) => Err(format!("unknown object attr {other:?}")),
         }
     }
@@ -1973,10 +2185,19 @@ impl Serialize for ObjectAttr {
             ObjectAttr::Defense => "DEFENSE",
             ObjectAttr::ColorCount => "COLOR_COUNT",
             ObjectAttr::BlockerCount => "BLOCKER_COUNT",
+            ObjectAttr::AttacksThisTurn => "ATTACKS_THIS_TURN",
             ObjectAttr::ZonePosition => "ZONE_POSITION",
             ObjectAttr::Counters(kind) => {
                 ser_check(check_free_str(kind, "COUNTERS"))?;
                 return tagged(s, "COUNTERS", kind);
+            }
+            ObjectAttr::Attached(kind) => {
+                ser_check(check_free_str(kind, "ATTACHED"))?;
+                return tagged(s, "ATTACHED", kind);
+            }
+            ObjectAttr::KeywordSum(id) => {
+                ser_check(check_free_str(id, "KEYWORD_SUM"))?;
+                return tagged(s, "KEYWORD_SUM", id);
             }
         };
         s.serialize_str(name)
@@ -1992,6 +2213,8 @@ impl FromJson for PlayerAttr {
                 "HAND_SIZE" => Ok(PlayerAttr::HandSize),
                 "LIBRARY_SIZE" => Ok(PlayerAttr::LibrarySize),
                 "GRAVEYARD_SIZE" => Ok(PlayerAttr::GraveyardSize),
+                "COMMAND_CASTS" => Ok(PlayerAttr::CommandCasts),
+                "LIFE_AT_TURN_START" => Ok(PlayerAttr::LifeAtTurnStart),
                 "UNSPENT_MANA" => Ok(PlayerAttr::UnspentMana(None)),
                 other => Err(format!("unknown player attr {other:?}")),
             };
@@ -2022,6 +2245,8 @@ impl Serialize for PlayerAttr {
             PlayerAttr::HandSize => "HAND_SIZE",
             PlayerAttr::LibrarySize => "LIBRARY_SIZE",
             PlayerAttr::GraveyardSize => "GRAVEYARD_SIZE",
+            PlayerAttr::CommandCasts => "COMMAND_CASTS",
+            PlayerAttr::LifeAtTurnStart => "LIFE_AT_TURN_START",
             PlayerAttr::UnspentMana(None) => "UNSPENT_MANA",
             PlayerAttr::UnspentMana(Some(kind)) => return tagged(s, "UNSPENT_MANA", kind),
             PlayerAttr::Counters(kind) => {
@@ -2051,15 +2276,28 @@ impl HistoryQuery {
             HistoryQuery::LifeLostThisTurn { .. } => "LIFE_LOST_THIS_TURN",
             HistoryQuery::LifeGainedThisTurn { .. } => "LIFE_GAINED_THIS_TURN",
             HistoryQuery::CardsDrawnThisTurn { .. } => "CARDS_DRAWN_THIS_TURN",
+            HistoryQuery::CardsDiscardedThisTurn { .. } => "CARDS_DISCARDED_THIS_TURN",
             HistoryQuery::PermanentsSacrificedThisTurn { .. } => "PERMANENTS_SACRIFICED_THIS_TURN",
             HistoryQuery::PermanentsEnteredThisTurn { .. } => "PERMANENTS_ENTERED_THIS_TURN",
             HistoryQuery::CountersPutThisTurn { .. } => "COUNTERS_PUT_THIS_TURN",
             HistoryQuery::ScriedOrSurveilledThisTurn { .. } => "SCRIED_OR_SURVEILLED_THIS_TURN",
+            HistoryQuery::SearchedLibraryThisTurn { .. } => "SEARCHED_LIBRARY_THIS_TURN",
+            HistoryQuery::LandsTappedForManaThisTurn { .. } => "LANDS_TAPPED_FOR_MANA_THIS_TURN",
             HistoryQuery::CreaturesDiedThisTurn { .. } => "CREATURES_DIED_THIS_TURN",
             HistoryQuery::ZoneChangesThisTurn { .. } => "ZONE_CHANGES_THIS_TURN",
             HistoryQuery::DamageThisTurn(_) => "DAMAGE_THIS_TURN",
             HistoryQuery::ManaSpentToCast { .. } => "MANA_SPENT_TO_CAST",
         }
+    }
+}
+
+/// `COULD_PRODUCE` asks for a type of mana, not for a symbol that can be paid in several ways.
+fn check_mana_type(symbol: crate::mana::ManaSymbol) -> JResult<()> {
+    use crate::mana::ManaSymbol;
+    if matches!(symbol, ManaSymbol::Colored(_) | ManaSymbol::Colorless) {
+        Ok(())
+    } else {
+        Err("COULD_PRODUCE needs one of {W}, {U}, {B}, {R}, {G} and {C}".into())
     }
 }
 
@@ -2095,12 +2333,21 @@ impl FromJson for HistoryQuery {
             "CARDS_DRAWN_THIS_TURN" => HistoryQuery::CardsDrawnThisTurn {
                 player: player(&mut o)?,
             },
+            "CARDS_DISCARDED_THIS_TURN" => HistoryQuery::CardsDiscardedThisTurn {
+                player: player(&mut o)?,
+            },
             "PERMANENTS_SACRIFICED_THIS_TURN" => HistoryQuery::PermanentsSacrificedThisTurn {
                 condition: condition(&mut o)?,
             },
             "PERMANENTS_ENTERED_THIS_TURN" => HistoryQuery::PermanentsEnteredThisTurn {
                 condition: condition(&mut o)?,
                 per: o.opt("per")?.map(HistoryPer::from_json).transpose()?,
+                turns: match o.opt("turns")?.map(DamageTurns::from_json).transpose()? {
+                    Some(DamageTurns::SinceYourLastTurn) => {
+                        return Err("PERMANENTS_ENTERED_THIS_TURN turns is LAST_TURN".to_owned());
+                    }
+                    turns => turns,
+                },
             },
             "COUNTERS_PUT_THIS_TURN" => HistoryQuery::CountersPutThisTurn {
                 kind: o.opt("kind")?.map(|v| free_str(v, "kind")).transpose()?,
@@ -2110,6 +2357,16 @@ impl FromJson for HistoryQuery {
             "SCRIED_OR_SURVEILLED_THIS_TURN" => HistoryQuery::ScriedOrSurveilledThisTurn {
                 player: player(&mut o)?,
                 action: o.opt("action")?.map(LibraryLook::from_json).transpose()?,
+            },
+            "LANDS_TAPPED_FOR_MANA_THIS_TURN" => HistoryQuery::LandsTappedForManaThisTurn {
+                player: player(&mut o)?,
+            },
+            "SEARCHED_LIBRARY_THIS_TURN" => HistoryQuery::SearchedLibraryThisTurn {
+                player: player(&mut o)?,
+                own_library: match o.opt("ownLibrary")? {
+                    None => None,
+                    Some(v) => Some(v.as_bool().ok_or("ownLibrary is true or false")?),
+                },
             },
             "CREATURES_DIED_THIS_TURN" => HistoryQuery::CreaturesDiedThisTurn {
                 condition: condition(&mut o)?,
@@ -2206,10 +2463,20 @@ impl Members for HistoryBody<'_> {
             }
             HistoryQuery::LifeLostThisTurn { player }
             | HistoryQuery::LifeGainedThisTurn { player }
-            | HistoryQuery::CardsDrawnThisTurn { player } => m.serialize_entry("player", player),
-            HistoryQuery::PermanentsEnteredThisTurn { condition, per } => {
+            | HistoryQuery::CardsDrawnThisTurn { player }
+            | HistoryQuery::CardsDiscardedThisTurn { player } => {
+                m.serialize_entry("player", player)
+            }
+            HistoryQuery::PermanentsEnteredThisTurn {
+                condition,
+                per,
+                turns,
+            } => {
                 if let Some(c) = condition {
                     m.serialize_entry("where", c)?;
+                }
+                if let Some(turns) = turns {
+                    m.serialize_entry("turns", turns)?;
                 }
                 if let Some(per) = per {
                     m.serialize_entry("per", per)?;
@@ -2237,6 +2504,19 @@ impl Members for HistoryBody<'_> {
                 m.serialize_entry("player", player)?;
                 if let Some(action) = action {
                     m.serialize_entry("action", action)?;
+                }
+                Ok(())
+            }
+            HistoryQuery::LandsTappedForManaThisTurn { player } => {
+                m.serialize_entry("player", player)
+            }
+            HistoryQuery::SearchedLibraryThisTurn {
+                player,
+                own_library,
+            } => {
+                m.serialize_entry("player", player)?;
+                if let Some(own) = own_library {
+                    m.serialize_entry("ownLibrary", own)?;
                 }
                 Ok(())
             }
@@ -2383,7 +2663,7 @@ impl FromJson for ValueExpressionAST {
                 let op = AggregateOp::from_json(o.req("op")?)?;
                 let attr = AggregateAttr::from_json(o.req("attr")?)?;
                 let color = if attr == AggregateAttr::ManaSymbols {
-                    Some(WordRef::from_json(o.req("color")?)?)
+                    o.opt("color")?.map(WordRef::from_json).transpose()?
                 } else {
                     None
                 };
@@ -2459,8 +2739,8 @@ impl Members for ValueBody<'_> {
             } => {
                 m.serialize_entry("op", op)?;
                 m.serialize_entry("attr", attr)?;
-                if color.is_some() != (*attr == AggregateAttr::ManaSymbols) {
-                    return Err(ser::Error::custom("color required only for MANA_SYMBOLS"));
+                if color.is_some() && *attr != AggregateAttr::ManaSymbols {
+                    return Err(ser::Error::custom("color is only for MANA_SYMBOLS"));
                 }
                 if let Some(word) = color {
                     m.serialize_entry("color", word)?;

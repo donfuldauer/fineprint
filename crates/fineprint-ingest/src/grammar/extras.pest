@@ -45,6 +45,7 @@ producer_discount = { "~ costs {" ~ integer ~ "} less to cast for each land your
 // CR 101.2.
 ban_zone = { "graveyards" | "libraries" }
 entry_ban = { spell_kind ~ " cards in " ~ ban_zone ~ (" and " ~ ban_zone)? ~ " can't enter the battlefield" }
+// CR 100.2a.
 
 // Replacement effects.
 further_replacement = _{ behold_entry }

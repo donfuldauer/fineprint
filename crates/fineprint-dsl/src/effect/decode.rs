@@ -218,6 +218,7 @@ fn take_library_until(o: &mut Obj<'_>) -> JResult<Instruction> {
 /// `FOLLOW_DAMAGE`.
 fn take_follow_damage(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::FollowDamage {
+        players: only_true(o, "players")?,
         bind: string(o, "bind")?,
         body: instrs(o, "body")?,
     })
@@ -320,6 +321,10 @@ fn take_unless(o: &mut Obj<'_>) -> JResult<Instruction> {
         payer: req(o, "payer")?,
         cost: crate::ability::vec_of(o.req("cost")?, "cost", mana_cost_of.is_none())?,
         mana_cost_of,
+        mana_cost_less: o
+            .opt("reduceGeneric")?
+            .map(|n| u32_of(n, "reduceGeneric"))
+            .transpose()?,
         body,
         if_paid,
     })
@@ -329,6 +334,7 @@ fn take_unless(o: &mut Obj<'_>) -> JResult<Instruction> {
 fn take_choose_mode(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::ChooseMode {
         hidden: opt_bool(o, "hidden")?,
+        random: opt_bool(o, "random")?,
         chooser: req(o, "chooser")?,
         min: u32_of(o.req("min")?, "min")?,
         max: u32_of(o.req("max")?, "max")?,
@@ -391,6 +397,8 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             face_down: opt_bool(o, "faceDown")?,
             link_id: opt_string(o, "linkId")?,
             different_names: opt_bool(o, "differentNames")?,
+            shares: opt_string(o, "shares")?,
+            max_total_mana_value: opt(o, "maxTotalManaValue")?,
             remainder_zone: opt(o, "remainderZone")?,
             split_chooser: opt(o, "splitChooser")?,
             split_count: o
@@ -607,6 +615,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "POPULATE" => I::Populate,
         "AMASS" => I::Amass {
+            player: opt(o, "player")?,
             n: req(o, "n")?,
             subtype: opt_string(o, "subtype")?,
             remember_as: opt_string(o, "rememberAs")?,
@@ -624,10 +633,18 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
                 .map(|v| non_empty_vec(v, "grants"))
                 .transpose()?,
         },
-        "CHANGE_TARGETS" => I::ChangeTargets {
-            objects: req(o, "objects")?,
-            choice: opt(o, "choice")?,
-        },
+        "CHANGE_TARGETS" => {
+            let (new_target, to) = (opt(o, "newTarget")?.map(Box::new), opt(o, "to")?);
+            if new_target.is_some() && to.is_some() {
+                return Err("CHANGE_TARGETS has newTarget or `to`, not both".into());
+            }
+            I::ChangeTargets {
+                objects: req(o, "objects")?,
+                choice: opt(o, "choice")?,
+                new_target,
+                to,
+            }
+        }
         "CAST_FROM" => I::CastFrom {
             caster: opt(o, "caster")?,
             lands: opt_bool(o, "lands")?,
@@ -673,11 +690,17 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "PHASE_OUT" => {
             let objects = req(o, "objects")?;
-            let until_source_leaves = match opt_string(o, "until")?.as_deref() {
-                None => false,
-                Some("SOURCE_LEAVES") => true,
-                Some(_) => return Err("PHASE_OUT until can only be SOURCE_LEAVES".into()),
-            };
+            let (until_source_leaves, until_source_untaps) =
+                match opt_string(o, "until")?.as_deref() {
+                    None => (false, false),
+                    Some("SOURCE_LEAVES") => (true, false),
+                    Some("SOURCE_LEAVES_OR_UNTAPS") => (true, true),
+                    Some(_) => {
+                        return Err("PHASE_OUT until can only be SOURCE_LEAVES or \
+                                    SOURCE_LEAVES_OR_UNTAPS"
+                            .into());
+                    }
+                };
             let tap_on_phase_in = only_true(o, "tapOnPhaseIn")?;
             if tap_on_phase_in && !until_source_leaves {
                 return Err("PHASE_OUT tapOnPhaseIn needs until".into());
@@ -685,6 +708,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             I::PhaseOut {
                 objects,
                 until_source_leaves,
+                until_source_untaps,
                 tap_on_phase_in,
             }
         }
@@ -703,6 +727,11 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "GOAD" => I::Goad {
             objects: req(o, "objects")?,
+            ends: match opt_bool(o, "ends")? {
+                None => false,
+                Some(true) => true,
+                Some(false) => return Err("GOAD ends is true or left out".into()),
+            },
         },
         "SET_DESIGNATION" => I::SetDesignation {
             kind: string(o, "kind")?,
@@ -731,6 +760,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             tapped: only_true(o, "tapped")?,
         },
         "CLOAK" => I::Cloak {
+            player: opt(o, "player")?,
             objects: req(o, "objects")?,
             shuffled: only_true(o, "shuffled")?,
             tapped: only_true(o, "tapped")?,
@@ -743,7 +773,10 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             n: opt(o, "n")?,
         },
         "DISCOVER" => I::Discover { n: req(o, "n")? },
-        "BLIGHT" => I::Blight { n: req(o, "n")? },
+        "BLIGHT" => I::Blight {
+            n: req(o, "n")?,
+            player: opt(o, "player")?,
+        },
         "WATERBEND" => I::Waterbend {
             cost: costs(o, "cost")?,
         },

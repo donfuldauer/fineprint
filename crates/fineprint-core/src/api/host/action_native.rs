@@ -226,6 +226,69 @@ impl World {
                     self.memories.get_mut_or_default(source).reveal_choice(&key);
                 }
             }
+            // CR 104.1. An effect makes the whole game a draw.
+            "native.game.result"
+                if call.params.len() == 1
+                    && call.params.get("outcome").is_some_and(|v| v == "DRAW") =>
+            {
+                if self.limited_influence(controller).is_some() {
+                    return Err(unsupported(id));
+                }
+                if self.game_over.is_none() {
+                    self.disclose_faces(None);
+                    self.game_over = Some(GameOver {
+                        winners: Vec::new(),
+                        losers: Vec::new(),
+                        reason: GameOverReason::Draw,
+                    });
+                }
+            }
+            // CR 103.1, 101.4. The turns go the other way around the table from now on.
+            "native.game.reverse_turn_order" if call.params.is_empty() => {
+                let mut order = self.game.turn_order().to_vec();
+                order.reverse();
+                self.game
+                    .set_turn_order(order)
+                    .map_err(|e| failure(format!("{e:?}")))?;
+                self.refresh_rules()?;
+            }
+            // CR 107.3a. The X of a spell on the stack, wherever the spell reads it, is doubled.
+            "native.spell.double_x" if call.params.len() == 1 => {
+                for id in objects(self, "objects")? {
+                    let spell = (self.zones.object(id)).is_some_and(|o| o.zone == ZoneId::Stack);
+                    let old = (self.memories.get(id)).and_then(|m| m.spell_history().cloned());
+                    if spell && let Some(mut history) = old {
+                        history.x_value = history.x_value.map(|x| x.saturating_mul(2));
+                        self.memories
+                            .get_mut_or_default(id)
+                            .set_spell_history(history);
+                    }
+                }
+            }
+            // CR 702.26. Permanents phase in and others phase out in one event.
+            "native.action.phase" if call.params.len() == 2 => {
+                let side = |key: &str| {
+                    let raw = call.params.get(key).ok_or_else(invalid)?;
+                    serde_json::from_value(raw.clone()).map_err(|_| invalid())
+                };
+                self.phase_by_effect(&ctx, &side("phaseIn")?, &side("phaseOut")?)?;
+            }
+            // CR 709.5f, 709.5g. The player chooses a half that can be unlocked or locked.
+            "native.action.door"
+                if call
+                    .params
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "objects" | "action")) =>
+            {
+                let locks = match call.params.get("action").and_then(|v| v.as_str()) {
+                    Some("UNLOCK") => false,
+                    Some("LOCK_OR_UNLOCK") => true,
+                    _ => return Err(invalid()),
+                };
+                for room in objects(self, "objects")? {
+                    self.turn_door(choices, controller, room, locks)?;
+                }
+            }
             "native.game.result" if call.params.len() == 2 => {
                 let win = match call.params.get("outcome").and_then(|v| v.as_str()) {
                     Some("WIN") => true,
@@ -300,6 +363,112 @@ impl World {
                     self.events.markers_mut().heal(id);
                 }
             }
+            // CR 122.5. Counters of several kinds go from one permanent to another in one action.
+            "native.counters.move"
+                if call
+                    .params
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "from" | "to" | "kinds" | "store")) =>
+            {
+                let lacking = match call.params.get("kinds").and_then(|v| v.as_str()) {
+                    Some("LACKING") => true,
+                    Some("CHOSEN") => false,
+                    _ => return Err(invalid()),
+                };
+                let store = call
+                    .params
+                    .get("store")
+                    .map(|v| v.as_str().ok_or_else(invalid));
+                let store = store.transpose()?.map(str::to_owned);
+                let (from, to) = (objects(self, "from")?, objects(self, "to")?);
+                let moved = match (from.as_slice(), to.as_slice()) {
+                    ([from], [to]) => {
+                        effects::move_kinds(self, choices, &ctx, (*from, *to), lacking)?
+                    }
+                    ([], _) | (_, []) => 0,
+                    _ => return Err(invalid()),
+                };
+                if let Some(store) = store
+                    && let Some(source) = ctx.source.filter(|id| self.memories.get(*id).is_some())
+                {
+                    self.memories
+                        .get_mut_or_default(source)
+                        .set_choice(&store, ChoiceValue::Number(moved));
+                }
+            }
+            // CR 607.2a. An ability that an effect gives to an object, or to a token that it
+            // creates, names a card or a permanent that this effect knows.
+            "native.link.give"
+                if call.params.len() == 3
+                    && call
+                        .params
+                        .keys()
+                        .all(|k| matches!(k.as_str(), "to" | "objects" | "linkId")) =>
+            {
+                let link = call.params.get("linkId").and_then(|v| v.as_str());
+                let link = link
+                    .filter(|k| !k.trim().is_empty())
+                    .ok_or_else(invalid)?
+                    .to_owned();
+                let (to, mut named) = (objects(self, "to")?, objects(self, "objects")?);
+                named.sort_unstable();
+                named.dedup();
+                for &id in &to {
+                    if self.zones.object(id).is_none() {
+                        continue;
+                    }
+                    if link == "chosenObject" {
+                        match named.as_slice() {
+                            [] => {}
+                            [one] => self
+                                .memories
+                                .get_mut_or_default(id)
+                                .set_choice(&link, ChoiceValue::Object(*one)),
+                            _ => return Err(invalid()),
+                        }
+                        continue;
+                    }
+                    effects::FlowHost::remember(
+                        self,
+                        Some(id),
+                        &link,
+                        fineprint_dsl::effect::MemoryStore::Linked,
+                        effects::Remembered::Objects(named.clone()),
+                    )
+                    .map_err(Interrupt::Error)?;
+                }
+                self.refresh_statics(&to)?;
+            }
+            // CR 404.2. Everyone sees the new order.
+            "native.zone.reorder_graveyard"
+                if call.params.is_empty()
+                    || call.params.len() == 1
+                        && call.params.get("random").is_some_and(|flag| *flag == true) =>
+            {
+                let mut cards = self.zones.contents(ZoneId::Graveyard(controller));
+                if !call.params.is_empty() {
+                    self.game.prng_mut().shuffle(&mut cards);
+                    self.zones
+                        .order_graveyard(controller, cards)
+                        .map_err(|e| failure(e.to_string()))?;
+                } else if cards.len() > 1 {
+                    let order = fineprint_dsl::choice::ChoiceSpec::new(
+                        PlayerSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Controller),
+                        fineprint_dsl::choice::ChoiceKind::Order,
+                    );
+                    let top = effects::ask_top_order(
+                        choices,
+                        &ctx,
+                        controller,
+                        cards.clone(),
+                        &cards,
+                        &order,
+                    )?;
+                    self.zones
+                        .order_graveyard(controller, top)
+                        .map_err(|e| failure(e.to_string()))?;
+                }
+            }
             // CR 710.2, 710.4. Only a flip card has another half to show, and a permanent never
             // becomes unflipped again.
             "native.permanent.flip" if call.params.len() == 1 => {
@@ -363,9 +532,32 @@ impl World {
             "native.permanent.become_copy" => {
                 self.become_copy_native(&ctx, call.params)?;
             }
-            "native.combat.reselect_attack" if call.params.len() == 1 => {
+            "native.combat.reselect_attack"
+                if call
+                    .params
+                    .keys()
+                    .all(|k| k == "objects" || k == "onlyPlayers") =>
+            {
+                let only_players = match call.params.get("onlyPlayers") {
+                    None => false,
+                    Some(v) if *v == true => true,
+                    Some(_) => return Err(invalid()),
+                };
                 for id in objects(self, "objects")? {
-                    self.reselect_attack(choices, controller, id)?;
+                    self.reselect_attack(choices, controller, id, None, only_players)?;
+                }
+            }
+            // CR 508.7a. The effect names the player whom they attack from now on.
+            "native.combat.reselect_attack"
+                if call.params.len() == 2 && call.params.contains_key("to") =>
+            {
+                let to =
+                    serde_json::from_value(call.params["to"].clone()).map_err(|_| invalid())?;
+                let to = crate::effects::players_of(self, &ctx, &to)?;
+                if let [to] = to.as_slice() {
+                    for id in objects(self, "objects")? {
+                        self.reselect_attack(choices, controller, id, Some(*to), false)?;
+                    }
                 }
             }
             // CR 701.3. Name the old host so simultaneous reattachment cannot be undone.
@@ -641,6 +833,30 @@ impl World {
                 }
             }
             "native.mana.add" => self.add_native_mana(call, &ctx)?,
+            // CR 106.4. The player loses all unspent mana.
+            "native.mana.lose" if call.params.len() == 1 => {
+                let raw = call.params.get("player").ok_or_else(invalid)?;
+                let sel: PlayerSelectorAST =
+                    serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+                let players = interp::resolve_players(self, &ctx, &sel)
+                    .map_err(|_| invalid())?
+                    .items;
+                let rules = self.live_rules()?;
+                for p in players {
+                    let becomes = super::cost_laws::lost_becomes(&rules, p);
+                    let Some(pool) = self.play.pools.get_mut(&p) else {
+                        continue;
+                    };
+                    let lost = pool.empty();
+                    if let Some(mana) = becomes {
+                        for mut unit in lost {
+                            unit.mana_type = mana;
+                            pool.add(unit);
+                        }
+                    }
+                }
+                self.refresh_unspent()?;
+            }
             _ => return Err(invalid()),
         }
         if !batch.is_empty() {
@@ -940,7 +1156,140 @@ impl World {
     }
 }
 
+/// The memory key of the cards that a surveil looks at.
+const SURVEILLED: &str = "action.surveil.looked";
+/// The action of the rule by which a player may look at more cards.
+const SURVEIL_EXTRA: &str = "SURVEIL_EXTRA";
+
+/// The numbers of additional cards that `player` may look at with each surveil.
+fn surveil_extras(w: &World, player: PlayerId) -> Vec<i64> {
+    w.play
+        .rules
+        .applying(fineprint_dsl::ability::RuleKind::ZoneRule, player)
+        .filter(|e| e.action() == Some(SURVEIL_EXTRA))
+        .filter_map(|e| e.modification.params.get("amount")?.as_i64())
+        .collect()
+}
+
 impl World {
+    /// CR 701.25a. How many additional cards `player` chooses to look at.
+    fn surveil_more(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        player: PlayerId,
+    ) -> Result<i64, Interrupt> {
+        let mut more = 0_i64;
+        for n in surveil_extras(self, player) {
+            if effects::ask_yes_no(choices, ctx, player, "CR 701.25a")? {
+                more = more.saturating_add(n);
+            }
+        }
+        Ok(more)
+    }
+
+    /// CR 701.25a. The step of a surveil that puts cards into the graveyard, if it now has more
+    /// cards to choose from than it says.
+    fn wider_surveil(
+        &self,
+        ctx: &EvalContext,
+        i: &fineprint_dsl::effect::Instruction,
+    ) -> Option<fineprint_dsl::effect::Instruction> {
+        use fineprint_dsl::expr::{PredicateAST, ReferenceAST, ValueExpressionAST};
+        let mut step = i.clone();
+        let fineprint_dsl::effect::Instruction::Move {
+            objects: ObjectSelectorAST::Filter(filter),
+            choice: Some(choice),
+            ..
+        } = &mut step
+        else {
+            return None;
+        };
+        let Some(PredicateAST::SameAs {
+            reference: ReferenceAST::Remembered { key },
+        }) = filter.predicate.as_deref()
+        else {
+            return None;
+        };
+        let looked = i64::try_from(ctx.linked.get(key)?.len()).ok()?;
+        let Some(ValueExpressionAST::Literal(most)) = &mut choice.max else {
+            return None;
+        };
+        if key != SURVEILLED || *most >= looked || surveil_extras(self, ctx.controller).is_empty() {
+            return None;
+        }
+        *most = looked;
+        Some(step)
+    }
+
+    /// CR 614.6, 701.22. The first instruction of a scry, with the number of cards that
+    /// replacement effects make of it: none if something else happened instead.
+    pub(super) fn replaced_scry(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &fineprint_dsl::effect::Instruction,
+    ) -> Result<Option<fineprint_dsl::effect::Instruction>, Interrupt> {
+        use fineprint_dsl::effect::{Instruction, RememberSource};
+        use fineprint_dsl::expr::{PredicateAST, ValueExpressionAST};
+        let mut step = i.clone();
+        let Instruction::Remember {
+            key,
+            source: RememberSource::Objects(ObjectSelectorAST::Filter(filter)),
+            ..
+        } = &mut step
+        else {
+            return Ok(None);
+        };
+        if key == SURVEILLED {
+            let (Some(count), Some(PredicateAST::OwnedBy { player })) =
+                (&filter.count, filter.predicate.as_deref())
+            else {
+                return Ok(None);
+            };
+            let n = interp::eval_value(self, ctx, count).map_err(broken)?;
+            let who = interp::resolve_players(self, ctx, player)
+                .map_err(broken)?
+                .items;
+            // CR 701.25c. A surveil of no cards is no event.
+            let ([player], 1..) = (who.as_slice(), n) else {
+                return Ok(None);
+            };
+            let more = self.surveil_more(choices, ctx, *player)?;
+            if more == 0 {
+                return Ok(None);
+            }
+            filter.count = Some(Box::new(ValueExpressionAST::Literal(
+                n.saturating_add(more),
+            )));
+            return Ok(Some(step));
+        }
+        if key != "action.scry.looked" {
+            return Ok(None);
+        }
+        self.play.hooks.scry_replaced = false;
+        let (Some(count), Some(PredicateAST::OwnedBy { player })) =
+            (&filter.count, filter.predicate.as_deref())
+        else {
+            return Ok(None);
+        };
+        let n = interp::eval_value(self, ctx, count).map_err(broken)?;
+        let who = interp::resolve_players(self, ctx, player)
+            .map_err(broken)?
+            .items;
+        // CR 701.22b. A scry of no cards is no event.
+        let ([player], 1..) = (who.as_slice(), n) else {
+            return Ok(None);
+        };
+        let left = self.scry_instead(choices, *player, n)?;
+        if left == Some(n) {
+            return Ok(None);
+        }
+        self.play.hooks.scry_replaced = left.is_none();
+        filter.count = Some(Box::new(ValueExpressionAST::Literal(left.unwrap_or(0))));
+        Ok(Some(step))
+    }
+
     // CR 400.7, 701.65a, 701.70a. Capture card identities immediately
     // before the move and link only the objects created in the expected zone.
     pub(super) fn zone_action(
@@ -951,6 +1300,8 @@ impl World {
     ) -> Result<(), Interrupt> {
         use fineprint_dsl::effect::{Instruction, MemoryStore};
         use fineprint_dsl::expr::{ReferenceAST, ValueExpressionAST, Zone};
+        let wider = self.wider_surveil(ctx, i);
+        let i = wider.as_ref().unwrap_or(i);
         // CR 701.22d, 701.25d: the closing reorder completes the macro,
         // including when every examined card has already moved. Detect only
         // after all ordering choices succeed. Ordinary reorders are silent.
@@ -974,6 +1325,14 @@ impl World {
                 .items;
             let looked = ctx.linked.get(key).map_or(0, Vec::len);
             effects::execute_zone_instruction(self, choices, ctx, i)?;
+            if kind == EventKind::Surveil
+                && let Some(cards) = ctx.linked.get(key)
+            {
+                self.record_surveilled(cards);
+            }
+            if kind == EventKind::Scry && std::mem::take(&mut self.play.hooks.scry_replaced) {
+                return Ok(());
+            }
             self.record_looks(&viewers, kind == EventKind::Surveil)?;
             let amount = crate::triggers::EventField::Value(
                 fineprint_dsl::ability::FilterValue::Int(i64::try_from(looked).unwrap_or(i64::MAX)),
@@ -987,6 +1346,32 @@ impl World {
                 })
                 .collect::<Vec<_>>();
             return self.detect_events(&events);
+        }
+        // CR 701.62. The last step of manifesting dread, even if no card is left to move.
+        if let Instruction::Move {
+            objects: ObjectSelectorAST::Filter(filter),
+            ..
+        } = i
+            && let Some(fineprint_dsl::expr::PredicateAST::SameAs {
+                reference: ReferenceAST::Remembered { key },
+            }) = filter.predicate.as_deref()
+            && key == "action.manifestDread.looked"
+        {
+            use crate::triggers::{EventField, TriggerEvent};
+            let graves = |w: &World| -> Vec<ObjectId> {
+                let players = w.zones.players().into_iter();
+                players
+                    .flat_map(|p| w.zones.contents(ZoneId::Graveyard(p)))
+                    .collect()
+            };
+            let before = graves(self);
+            effects::execute_zone_instruction(self, choices, ctx, i)?;
+            let mut put = graves(self);
+            put.retain(|id| !before.contains(id));
+            let kind = fineprint_dsl::ability::EventKind::ManifestedDread;
+            return self.detect_events(&[TriggerEvent::new(vec![kind])
+                .with_player(ctx.controller)
+                .with_field("cards", EventField::Objects(put))]);
         }
         // CR 607.2a. The cards that the search exiles are linked to its source.
         if let Instruction::SearchLibrary {

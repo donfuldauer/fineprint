@@ -329,14 +329,28 @@ fn dispatch<H: TokenHost>(
         }
         Instruction::Populate => populate(host, choices, ctx),
         Instruction::Amass {
+            player,
             n,
             subtype,
             remember_as,
         } => {
             let subtype = subtype.as_deref().unwrap_or(AMASS_SUBTYPE);
-            let army = amass(host, choices, ctx, n, subtype)?;
+            // CR 608.2h. The number is the same for everyone who amasses.
+            let n = value_of(host, ctx, n)?.max(0);
+            let army: Vec<_> = match player {
+                None => amass(host, choices, ctx, n, subtype)?.into_iter().collect(),
+                Some(player) => {
+                    let mut armies = Vec::new();
+                    for p in super::players_of(host, ctx, player)? {
+                        let mut own = ctx.clone();
+                        own.controller = p;
+                        armies.extend(amass(host, choices, &own, n, subtype)?);
+                    }
+                    armies
+                }
+            };
             if let Some(key) = remember_as {
-                host.remember_tokens(ctx.source, key, army.into_iter().collect())
+                host.remember_tokens(ctx.source, key, army)
                     .map_err(Interrupt::Error)?;
             }
             Ok(())
@@ -761,7 +775,7 @@ pub(crate) fn value_exceptions(
     map: &BTreeMap<String, Value>,
     refused: &[&str],
 ) -> Result<Vec<CopyException>, Interrupt> {
-    const VALUES: [&str; 14] = [
+    const VALUES: [&str; 16] = [
         "names",
         "colors",
         "addColors",
@@ -776,6 +790,8 @@ pub(crate) fn value_exceptions(
         "toughness",
         "noManaCost",
         "compiledAbilities",
+        "startingLoyalty",
+        "withoutKeywords",
     ];
     if let Some(key) = map
         .keys()
@@ -862,6 +878,25 @@ fn exceptions_of(
             "power" => CopyException::SetPower(ValueExpressionAST::Literal(int_of(WHAT, key, v)?)),
             "toughness" => {
                 CopyException::SetToughness(ValueExpressionAST::Literal(int_of(WHAT, key, v)?))
+            }
+            // CR 306.5b, 707.9b.
+            "startingLoyalty" => match int_of(WHAT, key, v)? {
+                n if n >= 0 => CopyException::SetLoyalty(n),
+                _ => return Err(bad(WHAT, key, "0 or more")),
+            },
+            "withoutKeywords" => {
+                let names = set_of(strings_of(WHAT, key, v)?);
+                let known = |name: &String| crate::keywords::ALL_KEYWORDS.get(name).is_some();
+                if names.is_empty() || !names.iter().all(known) {
+                    return Err(bad(WHAT, key, "a non-empty array of keywords"));
+                }
+                CopyException::LoseAbilities(names)
+            }
+            "withoutThisAbility" => {
+                if !bool_of(WHAT, key, v)? {
+                    return Err(bad(WHAT, key, "true or absent"));
+                }
+                CopyException::LoseAbilities([crate::layers::THIS_ABILITY.to_owned()].into())
             }
             // CR 202.1b, 707.9b. "It has no mana cost."
             "noManaCost" => {
@@ -1482,10 +1517,9 @@ fn amass<H: TokenHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
-    n: &ValueExpressionAST,
+    n: i64,
     subtype: &str,
 ) -> Result<Option<ObjectId>, Interrupt> {
-    let n = value_of(host, ctx, n)?.max(0);
     let is_army =
         |v: &ObjectView| has_type(v, "Creature") && v.characteristics.subtypes.contains("Army");
     let mut armies = battlefield_where(host, ctx.controller, is_army);

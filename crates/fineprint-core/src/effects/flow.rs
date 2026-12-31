@@ -22,9 +22,9 @@ use fineprint_dsl::expr::{
 
 use super::continuous::ContinuousHost;
 use super::{
-    Prohibited, above_limit, apnap, broken, effective_spec, env, failure, first_player, interp_err,
-    objects_of, players_of, random_index, reveal_to_of, u64_of, unsupported, value_of,
-    wrong_family,
+    Prohibited, above_limit, apnap, broken, effective_spec, env, failure, first_player,
+    in_apnap_order, interp_err, objects_of, players_of, random_index, reveal_to_of, u64_of,
+    unsupported, value_of, wrong_family,
 };
 use crate::choice::definition_errors;
 use crate::choice::{
@@ -129,6 +129,11 @@ pub trait FlowHost: ContinuousHost {
     fn extra_votes(&self, _voter: PlayerId) -> Result<Vec<(Option<ObjectId>, bool)>, Interrupt> {
         Ok(Vec::new())
     }
+    /// CR 701.38a. Who chooses what `voter` votes for: the voter, unless an effect names another
+    /// player.
+    fn vote_chooser(&self, voter: PlayerId) -> PlayerId {
+        voter
+    }
     /// CR 701.38. Tell the players how `voter` voted. `known_to` names the players who may know
     /// a secret vote, and is `None` for an open one.
     fn record_vote(
@@ -143,6 +148,21 @@ pub trait FlowHost: ContinuousHost {
     /// rolls are ignored.
     fn extra_dice(&self, _player: PlayerId) -> usize {
         0
+    }
+    /// CR 614.1a. How many more coins `_player` flips for each flip, all but one of which the
+    /// player ignores.
+    fn extra_coins(&self, _player: PlayerId) -> usize {
+        0
+    }
+    /// CR 120.8. The players to whom positive damage was dealt since `mark`.
+    fn damaged_players(&self, _mark: u64) -> Vec<PlayerId> {
+        Vec::new()
+    }
+
+    /// CR 614.1a. `_player` begins to flip coins. Whether an effect makes all coins of this
+    /// instruction come up heads and be won.
+    fn coins_are_heads(&mut self, _player: PlayerId) -> bool {
+        false
     }
     /// CR 120.8. Distinct permanent recipients of positive damage
     /// actually dealt since this action began, after replacements.
@@ -235,7 +255,8 @@ fn dispatch<H: FlowHost>(
                 (controller_bind.as_deref(), previous_bind.as_deref()),
             )
         }
-        Instruction::FollowMove { bind, body, .. } | Instruction::FollowDamage { bind, body } => {
+        Instruction::FollowMove { bind, body, .. }
+        | Instruction::FollowDamage { bind, body, .. } => {
             let (action, rest) = body
                 .split_first()
                 .ok_or_else(|| unsupported("missing action"))?;
@@ -254,6 +275,14 @@ fn dispatch<H: FlowHost>(
             host.execute_nested(choices, ctx, action)?;
             if host.work_exhausted() {
                 return Ok(());
+            }
+            if matches!(instruction, Instruction::FollowDamage { players: true, .. }) {
+                let hit = host.damaged_players(mark);
+                let hit = in_apnap_order(env(host), &hit);
+                let mut scope = ctx.clone();
+                let hit = hit.into_iter().map(Referent::Player).collect();
+                scope.bindings.insert(bind.clone(), hit);
+                return run_body(host, choices, &scope, rest);
             }
             let mut moved = None;
             let objects = if matches!(instruction, Instruction::FollowDamage { .. }) {
@@ -407,6 +436,7 @@ fn dispatch<H: FlowHost>(
             unpaid_bind: None,
             first_payer: None,
             mana_cost_of,
+            mana_cost_less,
             cost_x,
             cost_times,
             mandatory,
@@ -438,6 +468,7 @@ fn dispatch<H: FlowHost>(
                         return run_body(host, choices, &local, body);
                     };
                     success.x = Some(x);
+                    let mana = less_generic(mana, mana_cost_less.unwrap_or(0));
                     Some([fineprint_dsl::ability::CostAST::PayMana { mana }])
                 }
             };
@@ -480,9 +511,10 @@ fn dispatch<H: FlowHost>(
             max,
             modes,
             hidden,
+            random,
         } => {
-            let secret = *hidden == Some(true);
-            choose_mode(host, choices, ctx, (chooser, secret), *min, *max, modes)
+            let how = (*hidden == Some(true), *random == Some(true));
+            choose_mode(host, choices, ctx, (chooser, how), (*min, *max), modes)
         }
         Instruction::Vote {
             voters,
@@ -746,6 +778,16 @@ fn choose_from<H: FlowHost>(
                         .filter(|(_, n)| *n > 0)
                         .map(|(k, _)| k),
                 );
+            }
+        }
+        // A reference can name a player, who has counters too.
+        if let ObjectSelectorAST::Ref(reference) = selector {
+            let named = crate::interp::resolve_reference(super::env(host), ctx, reference)
+                .map_err(super::interp_err)?;
+            for item in named.items {
+                if let crate::interp::Referent::Player(p) = item {
+                    kinds.extend(host.player_counter_kinds(p));
+                }
             }
         }
         let Some(chooser) = first_player(host, ctx, &spec.chooser)? else {
@@ -1085,18 +1127,55 @@ struct Throw {
     heads: bool,
 }
 
+/// CR 608.2d. Whether `who` takes the first of two results.
+fn pick_first(
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    who: PlayerId,
+    offered: Vec<String>,
+) -> Result<bool, Interrupt> {
+    let spec = default_spec(ChoiceKind::Mode);
+    let request = resolved(
+        ctx,
+        who,
+        ResolvedCandidates::Strings(offered),
+        1,
+        1,
+        Vec::new(),
+        "CR 608.2d",
+    );
+    let Generated::Ask(prompt) = generate_request(choices.next_request_id(), &spec, request)?
+    else {
+        return Err(failure("the player must choose a result"));
+    };
+    match choices.ask(prompt)? {
+        ChoiceResponse::SelectModes { modes } => Ok(modes.as_slice() == [0]),
+        _ => Err(failure("expected a result")),
+    }
+}
+
 /// CR 705.1. One flip. The player calls it unless only heads and tails matter.
 fn flip<H: FlowHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     who: PlayerId,
-    called: bool,
+    (called, sure): (bool, bool),
 ) -> Result<Throw, Interrupt> {
     use crate::triggers::{EventField, TriggerEvent};
     use fineprint_dsl::ability::{EventKind, FilterValue};
-    let call = called.then(|| coin_call(choices, ctx, who)).transpose()?;
-    let heads = host.random_below(2) == 0;
+    // Coins that are sure to come up heads are won whatever the call.
+    let call = (called && !sure)
+        .then(|| coin_call(choices, ctx, who))
+        .transpose()?;
+    let mut heads = sure || host.random_below(2) == 0;
+    // "Instead flip two coins and ignore one": the player keeps either side that came up.
+    let extra = if sure { 0 } else { host.extra_coins(who) };
+    let sides: Vec<bool> = (0..extra).map(|_| host.random_below(2) == 0).collect();
+    if sides.iter().any(|side| *side != heads) {
+        let offered = vec!["HEADS".to_owned(), "TAILS".to_owned()];
+        heads = pick_first(choices, ctx, who, offered)?;
+    }
     let good = call.is_none_or(|call| call == heads) && (called || heads);
     let mut event = TriggerEvent::new(vec![EventKind::FlippedCoin])
         .with_field("heads", EventField::Value(FilterValue::Bool(heads)));
@@ -1163,26 +1242,12 @@ fn roll<H: FlowHost>(
                 return Err(unsupported("a chosen result needs two dice"));
             };
             let picked = first == second || {
-                let spec = default_spec(ChoiceKind::Mode);
-                let offered = vec![first.to_string(), second.to_string()];
-                let request = resolved(
+                pick_first(
+                    choices,
                     ctx,
                     who,
-                    ResolvedCandidates::Strings(offered),
-                    1,
-                    1,
-                    Vec::new(),
-                    "CR 608.2d",
-                );
-                let Generated::Ask(prompt) =
-                    generate_request(choices.next_request_id(), &spec, request)?
-                else {
-                    return Err(failure("the player must choose a result"));
-                };
-                match choices.ask(prompt)? {
-                    ChoiceResponse::SelectModes { modes } => modes.as_slice() == [0],
-                    _ => return Err(failure("expected a result")),
-                }
+                    vec![first.to_string(), second.to_string()],
+                )?
             };
             if !picked {
                 naturals.swap(0, 1);
@@ -1256,6 +1321,7 @@ fn random_trial<H: FlowHost>(
         }
         let mut other = None;
         let mut throws = Vec::new();
+        let sure = matches!(action, TrialAction::FlipCoin) && host.coins_are_heads(who);
         match action {
             TrialAction::RollDie => {
                 let faces = sides.map_or(6, std::num::NonZeroU32::get);
@@ -1263,7 +1329,7 @@ fn random_trial<H: FlowHost>(
                 (throws, other) = roll(host, choices, ctx, who, faces, how)?;
             }
             TrialAction::FlipCoin if *until_loss == Some(true) => loop {
-                let one = flip(host, choices, ctx, who, true)?;
+                let one = flip(host, choices, ctx, who, (true, sure && throws.is_empty()))?;
                 let lost = one.result == 0;
                 throws.push(one);
                 if lost || throws.len() >= MOST_THROWS || host.work_exhausted() {
@@ -1272,7 +1338,13 @@ fn random_trial<H: FlowHost>(
             },
             TrialAction::FlipCoin => {
                 for _ in 0..many.unwrap_or(1) {
-                    throws.push(flip(host, choices, ctx, who, *uncalled != Some(true))?);
+                    throws.push(flip(
+                        host,
+                        choices,
+                        ctx,
+                        who,
+                        (*uncalled != Some(true), sure),
+                    )?);
                 }
             }
         }
@@ -1866,16 +1938,26 @@ fn may<H: FlowHost>(
 /// CHOOSE_MODE (CR 608.2d; DECISIONS "#63 FP-061 - CHOOSE_MODE as a resolution-time choice"):
 /// the chooser picks `min..=max` distinct modes (indices into the listed order); the chosen
 /// modes' effects run in ascending listed order, each once. Nothing is asked when every mode
-/// must be chosen or none can be.
+/// must be chosen or none can be. A mode whose `condition` fails can't be chosen, and at random
+/// the host's PRNG picks as many modes as could be chosen at least (R3).
 fn choose_mode<H: FlowHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
-    (chooser, secret): (&PlayerSelectorAST, bool),
-    min: u32,
-    max: u32,
+    (chooser, (secret, random)): (&PlayerSelectorAST, (bool, bool)),
+    (min, max): (u32, u32),
     modes: &[InstructionMode],
 ) -> Result<(), Interrupt> {
+    let mut open: Vec<&InstructionMode> = Vec::with_capacity(modes.len());
+    for mode in modes {
+        let fits = mode.condition.as_ref().map(|c| holds(host, ctx, c));
+        if fits.transpose()? != Some(false) {
+            open.push(mode);
+        }
+    }
+    let modes = open;
+    let most = u32::try_from(modes.len()).unwrap_or(u32::MAX);
+    let (min, max) = (min.min(most), max.min(most));
     // CR 101.4. All affected players choose in APNAP order
     // before the first selected branch can change the available game state.
     let mut players = players_of(host, ctx, chooser)?;
@@ -1890,6 +1972,14 @@ fn choose_mode<H: FlowHost>(
             Vec::new()
         } else if usize::try_from(min).is_ok_and(|m| m == n) && min == max {
             (0..n).collect()
+        } else if random {
+            let mut left: Vec<usize> = (0..n).collect();
+            let mut out = Vec::new();
+            for _ in 0..min.max(1) {
+                out.push(left.remove(random_index(host, left.len())));
+            }
+            out.sort_unstable();
+            out
         } else {
             let labels: Vec<String> = modes.iter().map(|m| m.id.clone()).collect();
             let mut spec = default_spec(ChoiceKind::Mode);
@@ -2054,7 +2144,8 @@ fn cast_vote<H: FlowHost>(
         Ballot::Labels(v) => (ResolvedCandidates::Strings(v.clone()), 1),
         Ballot::YesNo => (ResolvedCandidates::None, 1),
     };
-    let r = resolved(ctx, voter, candidates, min, 1, reveal_to.to_vec(), CR);
+    let chooser = host.vote_chooser(voter);
+    let r = resolved(ctx, chooser, candidates, min, 1, reveal_to.to_vec(), CR);
     match generate_request(choices.next_request_id(), spec, r)? {
         Generated::Random => Ok(Some(match ballot {
             Ballot::Objects(v) => VoteChoice::Object(v[random_index(host, v.len())]),
@@ -2221,6 +2312,9 @@ fn remember<H: FlowHost>(
         RememberSource::Value(v) => Remembered::Value(value_of(host, ctx, v)?),
         RememberSource::Objects(sel) => Remembered::Objects(sorted_objects(host, ctx, sel)?),
     };
+    // A number for each player has a key of its own.
+    let own = crate::interp::key_of_player(ctx, key).filter(|_| into == MemoryStore::Memory);
+    let key = own.as_deref().unwrap_or(key);
     host.remember(ctx.source, key, into, value)
         .map_err(Interrupt::Error)
 }
@@ -2235,4 +2329,21 @@ fn sorted_objects<H: FlowHost>(
     objects.sort_unstable();
     objects.dedup();
     Ok(objects)
+}
+/// CR 118.7a. `mana` with up to `less` generic mana taken off.
+fn less_generic(
+    mana: fineprint_dsl::mana::ManaCostDSL,
+    mut less: u32,
+) -> fineprint_dsl::mana::ManaCostDSL {
+    use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol};
+    let symbols = mana.symbols().iter().map(|s| match s {
+        ManaSymbol::Generic(n) => {
+            let off = less.min(*n);
+            less -= off;
+            ManaSymbol::Generic(*n - off)
+        }
+        other => *other,
+    });
+    let left: Vec<_> = symbols.collect();
+    ManaCostDSL::new(left).unwrap_or(mana)
 }

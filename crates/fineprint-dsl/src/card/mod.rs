@@ -845,6 +845,13 @@ fn validate_grant_sources(value: &Value) -> Result<(), String> {
 // power or toughness it is the tested object, whose own power and toughness can be read too. In a
 // comparison about a player it is that player.
 fn validate_affected(value: &Value) -> Result<(), String> {
+    const HISTORY_OF_PLAYER: [&str; 5] = [
+        "LANDS_TAPPED_FOR_MANA_THIS_TURN",
+        "LIFE_LOST_THIS_TURN",
+        "LIFE_GAINED_THIS_TURN",
+        "CARDS_DRAWN_THIS_TURN",
+        "SPELLS_CAST_THIS_TURN",
+    ];
     fn count(v: &Value) -> usize {
         match v {
             Value::Object(m) => {
@@ -855,16 +862,39 @@ fn validate_affected(value: &Value) -> Result<(), String> {
             _ => 0,
         }
     }
+    // The changed object in the filter of objects that are counted for it.
+    fn compared(v: &Value) -> usize {
+        let of = match v["pred"].as_str() {
+            Some("SAME_AS") => &v["ref"],
+            Some("SHARES") => &v["with"]["ref"],
+            _ => {
+                let inner = v["conditions"].as_array().into_iter().flatten();
+                return inner.map(compared).sum::<usize>() + v.get("condition").map_or(0, compared);
+            }
+        };
+        usize::from(of == "AFFECTED")
+    }
     fn number(v: &Value, tested: bool) -> usize {
         if let Some(math) = v.get("MATH") {
             return number(&math["lhs"], tested) + number(&math["rhs"], tested);
         }
+        let counted = [
+            &v["COUNT"],
+            &v["DISTINCT"]["selector"],
+            &v["AGGREGATE"]["selector"],
+        ];
+        let compared: usize = counted.into_iter().map(compared).sum();
+        if compared > 0 {
+            return if tested { 0 } else { compared };
+        }
         let read = &v["ATTR"];
-        let settled = read["attr"].get("COUNTERS").is_some()
+        let named = |key: &str| read["attr"].get(key).is_some();
+        let settled = named("COUNTERS")
+            || !tested && (named("ATTACHED") || named("KEYWORD_SUM"))
             || match read["attr"].as_str() {
                 Some("MANA_VALUE") => true,
-                Some("COLOR_COUNT") => !tested,
-                Some("POWER" | "TOUGHNESS") => tested,
+                Some("COLOR_COUNT" | "ATTACKS_THIS_TURN") => !tested,
+                Some("POWER" | "TOUGHNESS" | "BASE_POWER" | "BASE_TOUGHNESS") => tested,
                 _ => false,
             };
         usize::from(read["ref"] == "AFFECTED" && settled)
@@ -876,14 +906,18 @@ fn validate_affected(value: &Value) -> Result<(), String> {
                 let of_object = v["pred"] == "CONTROLLED_BY" || v["pred"] == "OWNED_BY";
                 usize::from(of_object && v["player"]["ref"] == "AFFECTED")
                     + usize::from(v["PLAYER_ATTR"]["ref"] == "AFFECTED")
+                    + HISTORY_OF_PLAYER
+                        .iter()
+                        .filter(|query| v["HISTORY"][**query]["player"]["ref"] == "AFFECTED")
+                        .count()
                     + m.values()
-                        .filter(|v| v["pred"] != "COMPARE")
+                        .filter(|v| v["pred"] != "COMPARE" && v["pred"] != "HAS_MOST")
                         .map(player)
                         .sum::<usize>()
             }
             Value::Array(a) => a
                 .iter()
-                .filter(|v| v["pred"] != "COMPARE")
+                .filter(|v| v["pred"] != "COMPARE" && v["pred"] != "HAS_MOST")
                 .map(player)
                 .sum(),
             _ => 0,
@@ -904,6 +938,9 @@ fn validate_affected(value: &Value) -> Result<(), String> {
                 let here =
                     if v["type"] == "RULE" && v["kind"] == "PROHIBITION" && v["action"] == "CAST" {
                         caster(&v["objects"])
+                    } else if v["type"] == "RULE" && v["kind"] == "ATTACK_COST" {
+                        // CR 508.1h. Each attacker in the amount that is asked for it.
+                        count(&v["genericAmount"]).saturating_sub(player(&v["genericAmount"]))
                     } else if m
                         .get("op")
                         .is_some_and(|op| op == "MODIFY_PT" || op == "SET_BASE_PT")
@@ -920,6 +957,8 @@ fn validate_affected(value: &Value) -> Result<(), String> {
                         m.get("value").map_or(0, |v| number(v, true))
                     } else if v["pred"] == "COMPARE" {
                         player(&v["lhs"]) + player(&v["rhs"])
+                    } else if v["pred"] == "HAS_MOST" {
+                        player(&v["value"])
                     } else {
                         0
                     };
@@ -933,10 +972,14 @@ fn validate_affected(value: &Value) -> Result<(), String> {
         Ok(())
     } else {
         Err(
-            "AFFECTED is only the object of a COUNTERS, MANA_VALUE or COLOR_COUNT attribute in \
-             the power or toughness of MODIFY_PT or SET_BASE_PT, or of a POWER, TOUGHNESS, \
+            "AFFECTED is only the object of a COUNTERS, MANA_VALUE, COLOR_COUNT, \
+             ATTACKS_THIS_TURN, ATTACHED or KEYWORD_SUM attribute in \
+             the power or toughness of MODIFY_PT or SET_BASE_PT, or of a SAME_AS or SHARES test \
+             of the objects counted there, or of a POWER, TOUGHNESS, \
              MANA_VALUE or COUNTERS attribute in the value of a POWER or TOUGHNESS test, or the \
-             player of a CONTROLLED_BY or OWNED_BY test or of a PLAYER_ATTR in a COMPARE or in \
+             object in the genericAmount of an ATTACK_COST, or the \
+             player of a CONTROLLED_BY or OWNED_BY test, of a PLAYER_ATTR or of a HISTORY of \
+             life, draws or spells in a COMPARE or in \
              the value of a MANA_VALUE test of a PROHIBITION of CAST"
                 .into(),
         )

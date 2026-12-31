@@ -173,6 +173,7 @@ pub(super) enum ModificationWire {
     AddColors(ColorBitmask),
     AddAbility(AbilityAST),
     RemoveAllAbilities,
+    RemoveNonmanaAbilities,
     RemoveKeyword(String),
     ForbidKeyword(String),
     RemoveAbility {
@@ -274,6 +275,10 @@ pub(super) enum CopyExceptionWire {
     NotCopied(CopiedWire),
     RemoveSupertypes(BTreeSet<String>),
     AddColors(ColorBitmask),
+    /// `SetLoyalty`.
+    SetLoyalty(i64),
+    /// `LoseAbilities`.
+    LoseAbilities(BTreeSet<String>),
 }
 
 /// A [`CopiedCharacteristic`].
@@ -447,6 +452,8 @@ impl From<&CopyException> for CopyExceptionWire {
             CopyException::SetManaCost(c) => CopyExceptionWire::SetManaCost(c.clone()),
             CopyException::SetColors(c) => CopyExceptionWire::SetColors(*c),
             CopyException::AddColors(c) => CopyExceptionWire::AddColors(*c),
+            CopyException::SetLoyalty(n) => CopyExceptionWire::SetLoyalty(*n),
+            CopyException::LoseAbilities(s) => CopyExceptionWire::LoseAbilities(s.clone()),
             CopyException::SetSupertypes(s) => CopyExceptionWire::SetSupertypes(s.clone()),
             CopyException::SetCardTypes(s) => CopyExceptionWire::SetCardTypes(s.clone()),
             CopyException::SetSubtypes(s) => CopyExceptionWire::SetSubtypes(s.clone()),
@@ -469,6 +476,8 @@ impl From<CopyExceptionWire> for CopyException {
             CopyExceptionWire::SetManaCost(c) => CopyException::SetManaCost(c),
             CopyExceptionWire::SetColors(c) => CopyException::SetColors(c),
             CopyExceptionWire::AddColors(c) => CopyException::AddColors(c),
+            CopyExceptionWire::SetLoyalty(n) => CopyException::SetLoyalty(n),
+            CopyExceptionWire::LoseAbilities(s) => CopyException::LoseAbilities(s),
             CopyExceptionWire::SetSupertypes(s) => CopyException::SetSupertypes(s),
             CopyExceptionWire::SetCardTypes(s) => CopyException::SetCardTypes(s),
             CopyExceptionWire::SetSubtypes(s) => CopyException::SetSubtypes(s),
@@ -544,6 +553,7 @@ fn modification_to_wire(m: &LayerModification) -> ModificationWire {
         LayerModification::AddColors(c) => ModificationWire::AddColors(*c),
         LayerModification::AddAbility(a) => ModificationWire::AddAbility(a.clone()),
         LayerModification::RemoveAllAbilities => ModificationWire::RemoveAllAbilities,
+        LayerModification::RemoveNonmanaAbilities => ModificationWire::RemoveNonmanaAbilities,
         LayerModification::RemoveAbility {
             ability_id,
             end_cost,
@@ -791,6 +801,7 @@ fn modification_from_wire(m: ModificationWire) -> Result<LayerModification, Stat
         ModificationWire::AddColors(c) => LayerModification::AddColors(c),
         ModificationWire::AddAbility(a) => LayerModification::AddAbility(a),
         ModificationWire::RemoveAllAbilities => LayerModification::RemoveAllAbilities,
+        ModificationWire::RemoveNonmanaAbilities => LayerModification::RemoveNonmanaAbilities,
         ModificationWire::RemoveAbility {
             ability_id,
             end_cost,

@@ -132,6 +132,35 @@ pub enum CopyException {
     /// CR 707.9b: these colors "in addition to its other colors" (union). The colors are pinned,
     /// as those of [`CopyException::SetColors`] are.
     AddColors(ColorBitmask),
+    /// CR 306.5b, 707.9b: the printed loyalty becomes this.
+    SetLoyalty(i64),
+    /// CR 707.9b: the copy doesn't have the keyword abilities with these names. The word
+    /// [`THIS_ABILITY`] stands for the ability that makes a copy without itself.
+    LoseAbilities(BTreeSet<String>),
+}
+
+/// The word of [`CopyException::LoseAbilities`] for the ability that makes the copy.
+pub const THIS_ABILITY: &str = "THIS_ABILITY";
+
+/// Whether [`CopyException::LoseAbilities`] with `names` takes `ability` away.
+fn loses(names: &BTreeSet<String>, ability: &AbilityAST) -> bool {
+    fn marked(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(items) => items.iter().any(marked),
+            serde_json::Value::Object(map) => {
+                map.get("withoutThisAbility")
+                    .is_some_and(|flag| *flag == true)
+                    || map.values().any(marked)
+            }
+            _ => false,
+        }
+    }
+    match ability {
+        AbilityAST::Keyword(k) => names.contains(&k.keyword),
+        other => {
+            names.contains(THIS_ABILITY) && serde_json::to_value(other).is_ok_and(|v| marked(&v))
+        }
+    }
 }
 
 /// A characteristic a [`CopyException::NotCopied`] names (CR 707.9c).
@@ -322,6 +351,8 @@ pub(super) fn apply_exceptions(
             // CR 707.9b, 707.9d: the expression replaces any copied CDA expression.
             CopyException::SetPower(v) => c.power = Some(v.clone()),
             CopyException::SetToughness(v) => c.toughness = Some(v.clone()),
+            CopyException::SetLoyalty(n) => c.loyalty = Some(*n),
+            CopyException::LoseAbilities(names) => c.abilities.retain(|a| !loses(names, a)),
             // CR 707.9c: the copier keeps its original value; a modification that is not a
             // copy has no original to keep and ignores it.
             CopyException::NotCopied(field) => {

@@ -287,15 +287,27 @@ pub enum DesignationChange {
 }
 
 /// The game as the designation procedures read and change it (REQ-SUB-003). The integration
-/// unit implements it on the real game state; tests implement it with synthetic fakes. No
-/// method has a default body.
+/// unit implements it on the real game state; tests implement it with synthetic fakes. Only
+/// the question whether a change is prohibited has a default body.
 pub trait DesignationHost: InterpEnv {
     /// The game's day/night designation (CR 732.1).
     fn day_night(&self) -> DayNight;
+    /// Whether an effect says that it can't become `to` (CR 101.2).
+    fn day_night_prohibited(&self, _to: DayNight) -> bool {
+        false
+    }
     /// Sets the game's day/night designation.
     fn set_day_night(&mut self, to: DayNight);
     /// The monarch, if any (CR 726.1).
     fn monarch(&self) -> Option<PlayerId>;
+    /// CR 101.2. Whether nothing keeps `player` from becoming the monarch.
+    fn may_become_monarch(&self, _player: PlayerId) -> bool {
+        true
+    }
+    /// CR 101.2. Whether nothing keeps `player` from venturing into the dungeon.
+    fn may_venture(&self, _player: PlayerId) -> bool {
+        true
+    }
     /// Sets the monarch.
     fn set_monarch(&mut self, to: Option<PlayerId>);
     /// The player who has the initiative, if any (CR 727.1).

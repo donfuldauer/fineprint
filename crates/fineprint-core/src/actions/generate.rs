@@ -474,12 +474,18 @@ pub(crate) fn prohibits_from(entry: &RuleEntry, zone: Zone) -> bool {
 pub(crate) fn prohibits_ability(
     entry: &RuleEntry,
     is_mana_ability: bool,
-    is_kind: impl FnOnce(&str) -> bool,
+    is_kind: impl Fn(&str) -> bool,
     has_tap: impl FnOnce() -> bool,
 ) -> bool {
     // A ban of the abilities of one keyword, or of loyalty abilities.
     if let Some(kind) = entry.modification.params.get("activationKeyword")
-        && !kind.as_str().is_some_and(is_kind)
+        && !kind.as_str().is_some_and(&is_kind)
+    {
+        return false;
+    }
+    // A ban that leaves out the abilities of one keyword, or loyalty abilities.
+    if let Some(kind) = entry.modification.params.get("exceptKeyword")
+        && kind.as_str().is_none_or(&is_kind)
     {
         return false;
     }
@@ -747,7 +753,12 @@ fn check_special_kind(
     match registry.get(kind) {
         None => reasons.push(Reason::UnknownSpecialKind),
         Some(k) => {
-            if let Some(req) = special_timing_failure(k.timing, &ctx.timing, could_begin_to_cast) {
+            // CR 101.1, 116.2h. An effect can allow foretelling on the turns of other players.
+            let timing = match ctx.first(RuleKind::TimingPermission, kind, |_| true) {
+                Some(_) if k.timing == SpecialTiming::OwnTurn => SpecialTiming::AnyPriority,
+                _ => k.timing,
+            };
+            if let Some(req) = special_timing_failure(timing, &ctx.timing, could_begin_to_cast) {
                 reasons.push(Reason::Timing(req));
             }
             basis.push(Allowance::Rule { cr: k.cr });

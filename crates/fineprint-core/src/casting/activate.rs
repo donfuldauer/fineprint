@@ -1446,6 +1446,30 @@ fn symbols_for<S: CostHost>(state: &S, source: ObjectId, costs: &[CostAST]) -> (
     }
 }
 
+/// What a cost with a condition on the group does, to what, and to how many objects.
+pub(crate) fn group_action(
+    cost: &CostAST,
+) -> Option<(CostAction, &fineprint_dsl::expr::ObjectSelectorAST, usize)> {
+    let (action, selector, count) = match cost {
+        CostAST::TapObjects { selector, count } => (CostAction::Tap, selector, count),
+        CostAST::Sacrifice { selector, count } => (CostAction::Sacrifice, selector, count),
+        CostAST::Discard {
+            selector, count, ..
+        } => (CostAction::Discard { random: false }, selector, count),
+        CostAST::ExileFromZone {
+            zone,
+            selector,
+            count: Some(count),
+            ..
+        } => (CostAction::Exile { zone: *zone }, selector, count),
+        _ => return None,
+    };
+    let ValueExpressionAST::Literal(n) = count else {
+        return None;
+    };
+    Some((action, selector, usize::try_from(*n).ok()?))
+}
+
 /// The payment of one node, without the restore-on-error wrapper.
 pub(super) fn pay_node<S: CostHost + PayState>(
     state: &mut S,
@@ -1626,6 +1650,9 @@ pub(super) fn pay_node<S: CostHost + PayState>(
                 kind: kind.clone(),
                 amount: a,
             };
+            if super::payer_counters(node).is_some() {
+                return state.apply(player, source, &action, &[]);
+            }
             pick_and_apply(state, player, source, &action, on, 1, planned, own)
         }
         // CR 400.3: to its owner's hand.
@@ -1695,6 +1722,38 @@ pub(super) fn pay_node<S: CostHost + PayState>(
             planned,
             own,
         ),
+        CostAST::BeholdMany { selector, count } => {
+            let k = count_amount(state, player, source, count)?;
+            let action = CostAction::Behold { exile: false };
+            pick_and_apply(state, player, source, &action, selector, k, planned, own)
+        }
+        // CR 601.2h. The host knows which objects can pay together. The first ones do.
+        CostAST::TapPower { selector, least } => {
+            let least = signed_amount(state, player, source, least)?;
+            let rule = state.pick_rule(player, source, source, node, &|| 0);
+            let PickRule::Total { values, .. } = rule else {
+                return Err(PayError::Unpayable);
+            };
+            let useful = values.iter().filter(|(_, power)| *power > 0);
+            let total = useful
+                .clone()
+                .fold(0i64, |sum, (_, n)| sum.saturating_add(*n));
+            if total < least {
+                return Err(PayError::Unpayable);
+            }
+            let picked: Vec<_> = useful.map(|(id, _)| *id).collect();
+            let from = Some(selector);
+            act_on_picked(state, player, source, &CostAction::Tap, from, &picked, own)
+        }
+        CostAST::Grouped { cost, .. } => {
+            let (action, selector, n) = group_action(cost).ok_or(PayError::Unpayable)?;
+            let rule = state.pick_rule(player, source, source, node, &|| 0);
+            let PickRule::Only(ids) = rule else {
+                return Err(PayError::Unpayable);
+            };
+            let picked = ids.get(..n).ok_or(PayError::Unpayable)?;
+            act_on_picked(state, player, source, &action, Some(selector), picked, own)
+        }
         CostAST::RevealMany { selector, count } => {
             let required = count_amount(state, player, source, count)?;
             pick_and_apply(

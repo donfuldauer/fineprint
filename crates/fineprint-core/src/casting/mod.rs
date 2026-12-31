@@ -118,6 +118,22 @@ mod pay;
 mod repeated;
 pub(crate) use repeated::repeated_cost;
 
+/// CR 122.1. The kind and number of the counters that `item` gives to the player who pays:
+/// `PUT_COUNTERS` on the CONTROLLER.
+pub(crate) fn payer_counters(
+    item: &fineprint_dsl::ability::CostAST,
+) -> Option<(&str, &fineprint_dsl::expr::ValueExpressionAST)> {
+    use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST};
+    match item {
+        fineprint_dsl::ability::CostAST::PutCounters {
+            on: ObjectSelectorAST::Ref(ReferenceAST::Controller),
+            kind,
+            amount,
+        } => Some((kind, amount)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod activate_tests;
 #[cfg(test)]
@@ -127,7 +143,7 @@ mod copies_tests;
 
 pub use crate::mana::PaymentMethodOffer;
 pub(crate) use activate::{
-    activate_with, cost_candidates, pay_composite_with_choices, still_payable,
+    activate_with, cost_candidates, group_action, pay_composite_with_choices, still_payable,
 };
 pub use announce::{
     AnnounceOutcome, CastKind, CastRequest, CastState, CastStep, CostChoice, CostSpec, ModeSpec,
@@ -145,7 +161,7 @@ pub use copies::{
     CopyRefusal, CopyRequest, CopyState, NewTargets, StackObjectKind, StackObjectView,
     change_targets, copy_for_each, copy_spell_or_ability,
 };
-pub(crate) use copies::{change_targets_with_requirement, could_be_every_target};
+pub(crate) use copies::{change_target_to, change_targets_among, could_be_every_target};
 pub use cost::{
     CostBasis, CostError, LockedCost, ManaComponent, ManaPart, ReductionStep, SymbolChoice,
     determine_total_cost,

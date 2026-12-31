@@ -54,7 +54,8 @@ pub(super) fn card_parts(parts: &[StaticEffect]) -> Vec<StaticEffect> {
 
 /// Whether `r` names a group that stays open (CR 611.2c), like `ALL_PLAYERS`.
 fn open_group(r: &ReferenceAST) -> bool {
-    *r == ReferenceAST::EachOpponent
+    // The object or player that a test is about is another one each time.
+    matches!(r, ReferenceAST::EachOpponent | ReferenceAST::Affected)
 }
 
 /// Why the `players` of a rule can't be evaluated ([`World::rule_players`]).
@@ -181,19 +182,30 @@ impl Fixing<'_> {
             | PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
             | PredicateAST::PlayerHasMaxSpeed { player }
+            | PredicateAST::ProtectedBy { player }
+            | PredicateAST::DrawnThisTurn { player }
             | PredicateAST::AttackedLastTurn { defender: player }
+            | PredicateAST::AttackedThisTurn {
+                defender: player, ..
+            }
             | PredicateAST::CountersPutThisTurn {
                 by: Some(player), ..
             } => self.players(player),
             PredicateAST::BlockPairThisTurn {
                 with: Some(with), ..
             } => self.predicate(with),
+            PredicateAST::Targets { matches } | PredicateAST::ControllerMatches { matches } => {
+                self.predicate(matches)
+            }
             PredicateAST::CastFromZone {
                 player: Some(player),
                 ..
             } => self.players(player),
             PredicateAST::SameAs { reference }
             | PredicateAST::CouldBeTargetOf { reference }
+            | PredicateAST::CouldBeEnchantedBy { reference }
+            | PredicateAST::BandedWith { reference }
+            | PredicateAST::ExploitedBy { reference }
             | PredicateAST::CrewedThisTurn { reference } => self.reference(reference),
             PredicateAST::Shares {
                 with: reference, ..
@@ -251,6 +263,9 @@ impl Fixing<'_> {
                 HistoryQuery::LifeLostThisTurn { player }
                 | HistoryQuery::LifeGainedThisTurn { player }
                 | HistoryQuery::CardsDrawnThisTurn { player }
+                | HistoryQuery::SearchedLibraryThisTurn { player, .. }
+                | HistoryQuery::LandsTappedForManaThisTurn { player }
+                | HistoryQuery::CardsDiscardedThisTurn { player }
                 | HistoryQuery::ScriedOrSurveilledThisTurn { player, .. } => of_players(player),
                 HistoryQuery::CountersPutThisTurn { by, condition, .. } => {
                     if let Some(by) = by {
@@ -410,7 +425,7 @@ impl World {
             let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
             *count = json!(n.clamp(0, MAX_LITERAL));
         }
-        if rule.kind == RuleKind::MaxHandSize {
+        if matches!(rule.kind, RuleKind::MaxHandSize | RuleKind::BlockCapacity) {
             return self.fix_hand_size(ctx, rule);
         }
         if rule.params.contains_key("amountFor") {
@@ -438,7 +453,8 @@ impl World {
         Ok(())
     }
 
-    /// CR 402.2. Writes the number that the value of a MAX_HAND_SIZE rule has now.
+    /// CR 402.2, 509.1a. Writes the number that the value of a MAX_HAND_SIZE or BLOCK_CAPACITY
+    /// rule has now.
     ///
     /// # Errors
     /// The value is malformed or can't be evaluated.
@@ -447,14 +463,21 @@ impl World {
         ctx: &EvalContext,
         rule: &mut RuleModification,
     ) -> Result<(), String> {
-        for key in ["set", "delta"] {
-            if let Some(value) = rule.params.get_mut(key)
+        let blocks = rule.kind == RuleKind::BlockCapacity;
+        let keys: &[&str] = if blocks {
+            &["additional"]
+        } else {
+            &["set", "delta"]
+        };
+        for key in keys {
+            if let Some(value) = rule.params.get_mut(*key)
                 && !value.is_number()
             {
                 let expr: ValueExpressionAST =
                     serde_json::from_value(value.clone()).map_err(|e| format!("{e:?}"))?;
                 let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
-                *value = json!(n.clamp(-MAX_LITERAL, MAX_LITERAL));
+                let least = if blocks { 0 } else { -MAX_LITERAL };
+                *value = json!(n.clamp(least, MAX_LITERAL));
             }
         }
         Ok(())

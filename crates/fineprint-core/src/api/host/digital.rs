@@ -121,6 +121,18 @@ fn pick(
     values.iter().position(|v| v == &s).ok_or_else(invalid)
 }
 
+/// Where new cards go, the counters with which they enter, and what they enter attached to.
+type NewCards = (Destination, Vec<(String, i64)>, Option<ObjectId>);
+
+fn on_battlefield(zone: &Destination) -> bool {
+    matches!(
+        zone,
+        Destination::Battlefield
+            | Destination::BattlefieldTapped
+            | Destination::BattlefieldAttacking
+    )
+}
+
 impl World {
     /// Notes the definitions of the game before some of them are replaced (REQ-API-005).
     pub(super) fn note_definitions(&mut self) {
@@ -174,6 +186,19 @@ impl World {
     pub(super) fn in_starting_deck(&self, card: CardId) -> bool {
         let marks = self.events.markers();
         !marks.is_token(card) && !marks.is_copy(card) && !self.play.digital.added.contains(&card)
+    }
+    /// The number of cards in the starting deck of `player`: leaders aren't part of it.
+    pub(super) fn starting_deck_size(&self, player: PlayerId) -> i64 {
+        let cards = self.defs.keys().filter(|&&card| {
+            self.in_starting_deck(card)
+                && !self.play.command.leaders.contains_key(&card)
+                && self
+                    .zones
+                    .object_of_card(card)
+                    .and_then(|id| self.zones.object(id))
+                    .is_some_and(|o| o.owner == player)
+        });
+        i64::try_from(cards.count()).unwrap_or(i64::MAX)
     }
     /// Counts a cast spell that isn't from the starting deck of its caster.
     pub(super) fn note_foreign_cast(&mut self, caster: PlayerId, spell: ObjectId) {
@@ -411,7 +436,8 @@ impl World {
         def: CardDefinitionDSL,
         destination: Destination,
     ) -> Result<CardId, Interrupt> {
-        let created = self.conjure_group(out, c, p, std::iter::once(def), (destination, vec![]))?;
+        let created =
+            self.conjure_group(out, c, p, std::iter::once(def), (destination, vec![], None))?;
         created.into_iter().next().ok_or_else(invalid)
     }
 
@@ -423,16 +449,17 @@ impl World {
         c: &mut ChoiceContext<'_>,
         p: PlayerId,
         defs: impl ExactSizeIterator<Item = CardDefinitionDSL>,
-        (destination, counters): (Destination, Vec<(String, i64)>),
+        (destination, counters, host): NewCards,
     ) -> Result<Vec<CardId>, Interrupt> {
         let count = defs.len();
         if count == 0 {
             return Ok(Vec::new());
         }
         let to = match destination {
-            Destination::Hand | Destination::Battlefield | Destination::BattlefieldTapped => {
-                ZoneKind::Hand
-            }
+            Destination::Hand
+            | Destination::Battlefield
+            | Destination::BattlefieldTapped
+            | Destination::BattlefieldAttacking => ZoneKind::Hand,
             Destination::Library | Destination::RandomTop(_) => ZoneKind::Library,
             Destination::Graveyard => ZoneKind::Graveyard,
             Destination::Exile => ZoneKind::Exile,
@@ -469,10 +496,7 @@ impl World {
                 .zones
                 .create_object(&mut self.ids, card, p, request)
                 .map_err(|_| invalid())?;
-            if matches!(
-                destination,
-                Destination::Battlefield | Destination::BattlefieldTapped
-            ) {
+            if on_battlefield(&destination) {
                 entries.push(GameEvent::ZoneChange {
                     object: id,
                     request: MoveRequest::new(ZoneKind::Battlefield),
@@ -491,10 +515,12 @@ impl World {
             let before = self.clone();
             self.assemble_entry(&before, |w| {
                 let batch = EventBatch::from_events(entries);
-                let tapped = matches!(destination, Destination::BattlefieldTapped);
-                let report = if tapped || !counters.is_empty() {
+                let attacking = matches!(destination, Destination::BattlefieldAttacking);
+                let tapped = attacking || matches!(destination, Destination::BattlefieldTapped);
+                let report = if tapped || !counters.is_empty() || host.is_some() {
                     let seed = super::instructions::MoveEntry {
-                        attached_to: None,
+                        attached_to: host
+                            .map(|id| vec![crate::permanent::AttachTarget::Permanent(id)]),
                         origins: created
                             .iter()
                             .filter_map(|&card| w.zones.object_of_card(card))
@@ -502,6 +528,8 @@ impl World {
                         counters,
                         tapped,
                         becomes: Vec::new(),
+                        flipped: false,
+                        creature_counters: Vec::new(),
                     };
                     let previous = w.play.hooks.entering.replace(seed);
                     let report = w.emit(c, batch);
@@ -511,6 +539,14 @@ impl World {
                     w.emit(c, batch)?
                 };
                 out.bus.push(report);
+                if attacking {
+                    let entered: Vec<_> = created
+                        .iter()
+                        .filter_map(|&card| w.zones.object_of_card(card))
+                        .filter(|id| w.permanents.get(*id).is_some())
+                        .collect();
+                    w.put_attacking(c, &entered, None)?;
+                }
                 Ok(())
             })?;
         }
@@ -729,16 +765,13 @@ impl World {
         let with = |w: &World,
                     zone: Option<Destination>,
                     counters: Option<EntryCounters>|
-         -> Result<(Destination, Vec<(String, i64)>), Interrupt> {
+         -> Result<NewCards, Interrupt> {
             let zone = zone.unwrap_or_default();
-            let entering = matches!(
-                zone,
-                Destination::Battlefield | Destination::BattlefieldTapped
-            );
+            let entering = on_battlefield(&zone);
             if counters.is_some() && !entering {
                 return Err(invalid());
             }
-            Ok((zone, w.entry_amounts(ctx, counters)?))
+            Ok((zone, w.entry_amounts(ctx, counters)?, None))
         };
         let draft = matches!(&action, Action::Draft { .. });
         // The new cards, each with the player who made it.
@@ -752,13 +785,31 @@ impl World {
                 count,
                 player,
                 entry_counters,
+                attached_to,
                 then_edit: change,
             } => {
                 then_edit = change
                     .map(|edit| self.card_change(ctx, *edit))
                     .transpose()?;
                 let count = quantity(self, count)?;
-                let to = with(self, zone, entry_counters)?;
+                let mut to = with(self, zone, entry_counters)?;
+                if let Some(host) = attached_to {
+                    let found = interp::select_objects(self, ctx, &host)
+                        .map_err(|_| invalid())?
+                        .items;
+                    let [host] = found.as_slice() else {
+                        // CR 303.4i. Nothing is there to be attached to.
+                        return if found.is_empty() {
+                            Ok(())
+                        } else {
+                            Err(invalid())
+                        };
+                    };
+                    if !on_battlefield(&to.0) || self.permanents.get(*host).is_none() {
+                        return Err(invalid());
+                    }
+                    to.2 = Some(*host);
+                }
                 let def = self.catalog.get(&definition).cloned().ok_or_else(invalid)?;
                 for who in makers(self, player)? {
                     self.reserve_objects(count)?;
@@ -802,6 +853,7 @@ impl World {
                 zone,
                 player,
                 entry_counters,
+                link_id,
                 then_edit: change,
             } => {
                 then_edit = change
@@ -818,6 +870,23 @@ impl World {
                     let new = defs.clone().into_iter();
                     let cards = self.conjure_group(out, c, who, new, to.clone())?;
                     created.extend(cards.into_iter().map(|card| (who, card)));
+                }
+                if let Some(link) = link_id {
+                    if link.trim().is_empty() || !matches!(to.0, Destination::Exile) {
+                        return Err(invalid());
+                    }
+                    let ids = created
+                        .iter()
+                        .filter_map(|(_, card)| self.zones.object_of_card(*card))
+                        .collect();
+                    crate::effects::FlowHost::remember(
+                        self,
+                        ctx.source,
+                        &link,
+                        fineprint_dsl::effect::MemoryStore::Linked,
+                        crate::effects::Remembered::Objects(ids),
+                    )
+                    .map_err(Interrupt::Error)?;
                 }
             }
             Action::Seek {

@@ -32,19 +32,26 @@
 
 mod chronicle;
 mod expr;
+mod past_facts;
 mod resolve;
 mod types;
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) use chronicle::LANDS_TAPPED;
 pub use chronicle::{Attacks, Chronicle};
+pub(crate) use expr::counters_of_kind;
 pub(crate) use expr::{
     AURA_CARD, CARRYING_OUT, FORMER_HOST, HAS_ABILITIES, SOURCE_OBJECTS, ability_mark, eval_of_x,
     information_counters, information_sources, is_of_kind, last_known_key, mana_color_key,
-    most_common_types, moved_key, symbol_has_color,
+    most_common_types, moved_key, object_attr, symbol_has_color,
+};
+pub(crate) use expr::{
+    DISCOVERED, NAMELESS, ROLLED, TURNED_FACE_UP, counted_players, key_of_player, rolled_result,
 };
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};
+pub(crate) use past_facts::{BLOCKED, PAST_FACTS, STRUGGLED};
 pub(crate) use resolve::AFFECTED_PLAYER;
 pub(crate) use resolve::select_filtered;
 pub use resolve::{partition_possible, resolve_players, resolve_reference, select_objects};

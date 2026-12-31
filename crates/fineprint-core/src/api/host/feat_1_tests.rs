@@ -160,7 +160,8 @@ fn req_ing_008_exceptions_that_a_copy_cannot_have() {
     }
     for (except, good) in [
         (json!({"removeSupertypes":["Legendary"]}), true),
-        (json!({"addColors":["red"]}), false),
+        (json!({"addColors":["red"]}), true),
+        (json!({"noManaCost":true}), false),
         (json!({"counters":{"+1/+1":1}}), false),
     ] {
         let copy = json!({"op":"COPY_SPELL_OR_ABILITY","objects":{"ref":"SELF"},"except":except});

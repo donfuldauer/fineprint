@@ -883,7 +883,9 @@ impl InterpEnv for Host {
             PlayerStat::LibrarySize => self.zones.len(ZoneId::Library(player)) as i64,
             PlayerStat::GraveyardSize => self.zones.len(ZoneId::Graveyard(player)) as i64,
             PlayerStat::Counters(k) => ps.counter(k),
-            PlayerStat::UnspentMana(_) => 0,
+            PlayerStat::UnspentMana(_) | PlayerStat::CommandCasts | PlayerStat::LifeAtTurnStart => {
+                0
+            }
             PlayerStat::Speed => 0,
         })
     }

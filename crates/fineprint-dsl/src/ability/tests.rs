@@ -373,7 +373,7 @@ fn req_dsl_005_kind_selects_variant() {
 /// REQ-DSL-006: EventKind is closed with exactly the 70 names, in order.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
-    const NAMES: [&str; 78] = [
+    const NAMES: [&str; 81] = [
         "ZONE_CHANGE",
         "ENTERS",
         "DIES",
@@ -452,8 +452,11 @@ fn req_dsl_006_event_kind_closed_set() {
         "FORAGED",
         "TRAINED",
         "FOUGHT",
+        "EVOLVED",
+        "DISCOVERED",
+        "MANIFESTED_DREAD",
     ];
-    assert_eq!(EventKind::ALL.len(), 78);
+    assert_eq!(EventKind::ALL.len(), 81);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);
@@ -536,7 +539,7 @@ fn req_dsl_008_layer_closed_set() {
     assert_eq!(Layer::from_wire("7D"), None);
 }
 
-/// REQ-DSL-006, REQ-DSL-007, REQ-DSL-009: StepId (14), EventBatch (2), ActivationTiming (12)
+/// REQ-DSL-006, REQ-DSL-007, REQ-DSL-009: StepId (14), EventBatch (2), ActivationTiming (21)
 /// and TierHint (3) are closed, case-sensitive string sets.
 #[test]
 fn req_dsl_006_007_009_small_closed_sets() {
@@ -572,7 +575,7 @@ fn req_dsl_006_007_009_small_closed_sets() {
     check_wire_enum(EventBatch::ALL, EventBatch::as_str, EventBatch::from_wire);
     assert_eq!(BatchBy::ALL.len(), 2);
     check_wire_enum(BatchBy::ALL, BatchBy::as_str, BatchBy::from_wire);
-    assert_eq!(ActivationTiming::ALL.len(), 18);
+    assert_eq!(ActivationTiming::ALL.len(), 21);
     assert_eq!(
         ActivationTiming::ALL
             .iter()
@@ -596,7 +599,10 @@ fn req_dsl_006_007_009_small_closed_sets() {
             "OPPONENT_BEFORE_ATTACKERS",
             "OPPONENT_BEFORE_COMBAT",
             "BEFORE_BLOCKERS",
-            "BEFORE_END_OF_COMBAT"
+            "BEFORE_END_OF_COMBAT",
+            "NOT_DURING_COMBAT",
+            "BEFORE_COMBAT_DAMAGE",
+            "YOUR_TURN_BEFORE_END"
         ]
     );
     check_wire_enum(
@@ -2522,7 +2528,11 @@ fn req_dsl_009_entry_copy_checked_wire() {
         bad["replaceWith"][0]["entryCounters"] = invalid;
         assert!(serde_json::from_value::<AbilityAST>(bad).is_err());
     }
-    for key in ["HAND", "LIBRARY", "STACK", "EXILE"] {
+    let mut exiled = root.clone();
+    exiled["replaceWith"][0]["selector"]["zones"] = json!(["EXILE"]);
+    let decoded = serde_json::from_value::<AbilityAST>(exiled.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), exiled);
+    for key in ["HAND", "LIBRARY", "STACK"] {
         let mut bad = root.clone();
         bad["replaceWith"][0]["selector"]["zones"][0] = json!(key);
         assert!(serde_json::from_value::<AbilityAST>(bad).is_err());

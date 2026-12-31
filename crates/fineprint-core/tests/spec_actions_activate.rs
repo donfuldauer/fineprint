@@ -124,6 +124,16 @@ fn timing_ok(t: Option<ActivationTiming>, s: &Sit) -> Result<(), TimingRequireme
                 ActivationTiming::BeforeBlockers => {
                     early || in_step(&[Step::BeginningOfCombat, Step::DeclareAttackers])
                 }
+                ActivationTiming::NotDuringCombat => !s.combat,
+                ActivationTiming::YourTurnBeforeEnd => s.own && s.phase != Phase::Ending,
+                ActivationTiming::BeforeCombatDamage => {
+                    early
+                        || in_step(&[
+                            Step::BeginningOfCombat,
+                            Step::DeclareAttackers,
+                            Step::DeclareBlockers,
+                        ])
+                }
                 ActivationTiming::BeforeEndOfCombat => {
                     early || s.combat && !in_step(&[Step::EndOfCombat])
                 }

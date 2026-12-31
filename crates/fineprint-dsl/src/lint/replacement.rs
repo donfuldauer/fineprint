@@ -61,7 +61,8 @@ fn entry_tier(ops: &[ReplacementOp]) -> Option<TierHint> {
         {
             return Some(TierHint::ControlEtb);
         }
-        if matches!(set.get("copyFrom"), Some(FilterValue::Name(v)) if v=="SOURCE") {
+        if matches!(set.get("copyFrom"), Some(FilterValue::Name(v)) if v=="SOURCE" || v=="ATTACHED_TO")
+        {
             tier = Some(TierHint::CopyEtb);
         } else if set.get("backFace") == Some(&FilterValue::Bool(true)) {
             tier.get_or_insert(TierHint::BackFaceEtb);
