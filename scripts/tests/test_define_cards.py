@@ -9,6 +9,7 @@ Run: python3 -m unittest discover -s scripts/tests -v
 """
 import contextlib
 import importlib.util
+import gzip
 import io
 import json
 import pathlib
@@ -212,6 +213,27 @@ class Rounds(unittest.TestCase):
         for old in (self.work.dir / "batches").iterdir():
             old.unlink()
         self.assertIn("3 cards", self.split(again=True))
+
+    def test_versions_of_a_playable_legend_are_scanned_and_tried_with_it(self):
+        names = ("Test Legend", "Test Legend, Lizard Form", "Test Stranger")
+        parts = [{"component": "combo_piece", "name": n} for n in names[:2]]
+        raw = [{"oracle_id": f"id{i}", "name": n, "digital": True, "layout": "normal",
+                "legalities": {"historic": "legal" if i == 0 else "not_legal"},
+                "keywords": ["Specialize"] if i == 0 else [],
+                "all_parts": parts if i < 2 else []} for i, n in enumerate(names)]
+        face = {"types": [[], ["Creature"], ["Lizard"]], "text": "Unread."}
+        rows = [{"id": r["oracle_id"], "name": r["name"], "layout": "normal",
+                 "faces": [{**face, "name": r["name"]}],
+                 "lines": [{"sourceId": r["oracle_id"], "face": 0, "ability": 0, "textHash": "h",
+                            "line": "Unread.", "ast": None}]} for r in raw]
+        with mock.patch.object(cards, "source", lambda _: raw), \
+                mock.patch.object(cards, "engine", lambda _: rows):
+            self.run_quietly(cards.scan, cache=".", readings=None, all=False)
+        self.assertEqual([c["id"] for c in self.work.load("unread.json")], ["id0", "id1"])
+        path = self.work.dir / "small/scryfall/oracle-cards.json"
+        small = [json.loads(x) for x in gzip.decompress(path.read_bytes()).splitlines()]
+        self.assertEqual({r["name"]: r["usedBy"] for r in small},
+                         {names[0]: ["id0", "id1"], names[1]: ["id0", "id1"]})
 
     def test_card_data_stays_out_of_the_repository(self):
         with self.assertRaises(SystemExit):

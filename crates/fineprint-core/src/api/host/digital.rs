@@ -29,6 +29,8 @@ pub(super) struct Digital {
     edits: BTreeMap<CardId, Edit>,
     changed: BTreeMap<CardId, String>,
     specialized: std::collections::BTreeSet<CardId>,
+    /// The definitions that the specialized cards had before, for a card that unspecializes.
+    before: BTreeMap<CardId, CardDefinitionDSL>,
     /// REQ-API-005. The pins of the definitions that this game had before a specialization or a
     /// restart replaced some of them, for the header of a replay. It is a note next to the state:
     /// never encoded or hashed.
@@ -47,7 +49,7 @@ impl crate::rename::Rename for Edit {
     fn rename(&mut self, _: &mut dyn crate::rename::Names) {}
 }
 
-crate::rename::rename_ids!(Digital { base, edits, changed, specialized, added, results } keep { replaced, foreign_casts });
+crate::rename::rename_ids!(Digital { base, edits, changed, specialized, before, added, results } keep { replaced, foreign_casts });
 
 impl Digital {
     /// What a restarted game keeps: only the note of the replaced definitions.
@@ -72,6 +74,13 @@ impl Digital {
         for (card, edit) in &self.edits {
             card.encode_canonical(out);
             edit.intensity.map(i64::from).encode_canonical(out);
+        }
+        if !self.before.is_empty() {
+            out.extend_from_slice(b"ext.digital.before");
+            for (card, def) in &self.before {
+                card.encode_canonical(out);
+                def.definition_hash.encode_canonical(out);
+            }
         }
     }
 }
@@ -168,6 +177,7 @@ impl World {
         digital.edits.retain(|card, _| keep(card));
         digital.changed.retain(|card, _| keep(card));
         digital.specialized.retain(keep);
+        digital.before.retain(|card, _| keep(card));
     }
 
     pub(in crate::api) fn printed_card(&self, card: CardId) -> Option<&CardDefinitionDSL> {
@@ -1290,6 +1300,8 @@ impl World {
                     }
                     .ok_or_else(invalid)?;
                     let def = self.catalog.get(key).ok_or_else(invalid)?.clone();
+                    let before = self.digital_base(card)?;
+                    self.play.digital.before.insert(card, before);
                     self.play.digital.base.insert(card, def);
                     self.play.digital.specialized.insert(card);
                     self.digital_edit(card, |_| {})?;
@@ -1304,6 +1316,22 @@ impl World {
                 if !events.is_empty() {
                     self.detect_events(&events)?;
                 }
+            }
+            Action::Unspecialize { objects } => {
+                self.note_definitions();
+                let mut changed = Vec::new();
+                for card in selected(self, &objects)? {
+                    if !self.play.digital.specialized.remove(&card) {
+                        continue;
+                    }
+                    let before = self.play.digital.before.remove(&card);
+                    let def = before.ok_or_else(invalid)?;
+                    self.play.digital.base.insert(card, def);
+                    // Perpetual changes stay with the physical card.
+                    self.digital_edit(card, |_| {})?;
+                    changed.extend(self.zones.object_of_card(card).map(|id| (id, id)));
+                }
+                self.play.digital.results = changed;
             }
             Action::DoubleTeam => {
                 let Some(card) = ctx

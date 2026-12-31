@@ -6,8 +6,8 @@
 //! leaves unread, and whether cards work with a file of written definitions. It reads a local
 //! cache and prints JSON Lines. The output is card data and stays outside the repository.
 //!
-//! - `lines`: standard input holds one `{"type","text"}` per line; prints what the grammar makes
-//!   of each text.
+//! - `lines`: standard input holds one `{"type","text"}` per line, with `"digital":true` for the
+//!   text of a digital card; prints what the grammar makes of each text.
 //! - `cards <cache> [<readings.json>]`: prints every line of every card, read or not.
 //! - `check <cache> <readings.json>`: builds the cards of the cache and prints the state of those
 //!   that the file names.
@@ -63,6 +63,9 @@ fn read_lines(grammar: &Grammar<'_>, out: &mut impl Write) -> Result<(), Failure
         let mut card = json!({"oracle_id":"00000000-0000-0000-0000-000000000091","name":"Zyxqwv",
             "set":"demo","layout":"normal","type_line":types,"mana_cost":"{2}",
             "oracle_text":text.replace('~', "Zyxqwv"),"legalities":{}});
+        if row["digital"] == true {
+            card["digital"] = true.into();
+        }
         if types.contains("Creature") || types.contains("Vehicle") {
             card["power"] = "2".into();
             card["toughness"] = "2".into();
@@ -102,6 +105,7 @@ fn card(grammar: &Grammar<'_>, card: &NormalizedCardRecord) -> String {
 
 fn cards(grammar: &Grammar<'_>, cache: &str, out: &mut impl Write) -> Result<(), Failure> {
     let records = records(cache)?;
+    let grammar = &grammar.with_catalog(&records);
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
     let part = records.len().div_ceil(workers).max(1);
     let read = std::thread::scope(|scope| {

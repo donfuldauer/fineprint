@@ -498,7 +498,9 @@ impl<'a> Grammar<'a> {
         self.names.link_books(atomic)
     }
 
-    pub(crate) fn with_catalog(&self, records: &[NormalizedCardRecord]) -> Self {
+    /// This parser with the names of `records`, which conjured and specialized cards are found by.
+    #[must_use]
+    pub fn with_catalog(&self, records: &[NormalizedCardRecord]) -> Self {
         Self {
             names: digital::Names::index(records).with_pools(&self.names),
             readings: self.readings.clone(),
