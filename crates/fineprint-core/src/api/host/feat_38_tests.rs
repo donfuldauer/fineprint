@@ -577,6 +577,7 @@ fn req_fmt_001_a_card_sets_its_own_limit() {
         }
     }
     let many = DeckSubmission {
+        leader_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: vec![DeckEntry {

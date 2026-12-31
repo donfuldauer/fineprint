@@ -220,6 +220,8 @@ pub enum LayerModification {
     SetText(TextTokenStream),
     /// CR 613.1c. The object's one name is this one.
     SetName(String),
+    /// CR 201.2, 613.1c. The object has these names beside its own.
+    AddNames(BTreeSet<String>),
     /// CR 123.6. Insert after a fixed number of words in the current name.
     InsertNameSticker {
         /// The original insertion point, retained through text and copy changes.
@@ -367,6 +369,7 @@ impl LayerModification {
             }
             LayerModification::SetText(_)
             | LayerModification::SetName(_)
+            | LayerModification::AddNames(_)
             | LayerModification::InsertNameSticker { .. }
             | LayerModification::ReplaceTextWord { .. }
             | LayerModification::RewriteText { .. }

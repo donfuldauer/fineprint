@@ -312,6 +312,11 @@ pub(crate) struct Play {
     pub(super) drawn: BTreeSet<PlayerId>,
     pub(super) last_players: BTreeMap<PlayerId, super::environment::LastPlayerInfo>,
     pub(super) departed: BTreeSet<PlayerId>,
+    /// The permanents that change every color word, and what they have changed so far. It follows
+    /// from the permanents and the registered effects.
+    pub(super) color_words: BTreeMap<ObjectId, super::rules::ColorWords>,
+    /// Spells exiled for a time, by the objects their cards are in exile, as they were on the stack.
+    pub(super) delayed_spells: BTreeMap<ObjectId, super::stack::StormSnapshot>,
     pub(super) sneak: BTreeMap<ObjectId, Option<crate::permanent::AttackTarget>>,
     /// The own `{T}` and `{Q}` items of the activation being paid, set only while costs are paid
     /// or previewed: never encoded or hashed.
@@ -493,7 +498,7 @@ pub(crate) struct Play {
     pub(super) links: super::keyword_links::KeywordLinks,
 }
 
-crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, paying_alternative, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, entered_last, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_price, nested_x_limit, spending, permission_price, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought, stack_grave_library, assailants } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, life_for_mana, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error, child_losers });
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, color_words, delayed_spells, sneak, own_symbols, cost_actions, activating, paying_kicker, paying_alternative, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, entered_last, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_price, nested_x_limit, spending, permission_price, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought, stack_grave_library, assailants } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, life_for_mana, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error, child_losers });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -742,6 +747,14 @@ impl Play {
         if !self.equip_luminaries.is_empty() {
             out.extend_from_slice(b"EQUIP_LUMINARY");
             self.equip_luminaries.encode_canonical(out);
+        }
+        if !self.delayed_spells.is_empty() {
+            out.extend_from_slice(b"delayed-spells");
+            fineprint_base::encode::put_len(out, self.delayed_spells.len());
+            for (id, spell) in &self.delayed_spells {
+                id.encode_canonical(out);
+                spell.encode(out);
+            }
         }
         if !self.sneak.is_empty() {
             out.extend_from_slice(b"sneak-target");
@@ -1646,8 +1659,11 @@ impl World {
             .leaders
             .iter()
             .filter(|(_, owner)| **owner == p)
-            .filter_map(|(card, _)| self.defs.get(card))
-            .fold(0u8, |mask, def| mask | def.color_identity.bits())
+            .filter_map(|(card, _)| {
+                let chosen = self.play.command.colors.get(card).copied();
+                Some(self.defs.get(card)?.color_identity.bits() | chosen.unwrap_or(0))
+            })
+            .fold(0u8, |all, mask| all | mask)
     }
 
     /// The creature types of `p`'s leaders, in lower case, as the leaders are now (CR 205.3m).

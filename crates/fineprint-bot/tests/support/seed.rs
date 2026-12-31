@@ -33,6 +33,7 @@ pub(super) fn start(
 ) -> (RulesEngine, MatchSessionId) {
     let mut engine = RulesEngine::new();
     let deck = DeckSubmission {
+        leader_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: Vec::new(),
         main: cards

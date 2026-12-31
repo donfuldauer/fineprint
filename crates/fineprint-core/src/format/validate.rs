@@ -82,6 +82,27 @@ pub(crate) fn stated_copy_limit(rule: &fineprint_dsl::ability::RuleModification)
     sound.then_some(limit)
 }
 
+/// Whether `rule` is one about deck construction with this action and one further member, which no
+/// match reads.
+fn deck_rule(rule: &fineprint_dsl::ability::RuleModification, action: &str) -> bool {
+    rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
+        && rule.params.get("action").is_some_and(|a| a == action)
+        && rule.cost.is_none()
+        && rule.params.len() == 2
+}
+
+/// CR 113.6n. Whether the rule `rule` of a leader lifts the maximum size of its deck: a `ZONE_RULE`
+/// with the action `DECK_SIZE` and `max: "ANY"`.
+pub(crate) fn lifts_deck_size(rule: &fineprint_dsl::ability::RuleModification) -> bool {
+    deck_rule(rule, "DECK_SIZE") && rule.params.get("max").is_some_and(|max| max == "ANY")
+}
+
+/// Whether the rule `rule` of a leader has its owner choose its color before the game: a
+/// `ZONE_RULE` with the action `LEADER_COLOR` and `choose: "ONE"`.
+pub(crate) fn chooses_leader_color(rule: &fineprint_dsl::ability::RuleModification) -> bool {
+    deck_rule(rule, "LEADER_COLOR") && rule.params.get("choose").is_some_and(|n| n == "ONE")
+}
+
 /// The mana value that the cost printed on `face` has off the stack (CR 202.3).
 pub(crate) fn printed_mana_value(face: &fineprint_dsl::card::CardFaceDSL) -> i64 {
     let subject = crate::objects::ManaValueSubject::Plain {
@@ -122,11 +143,22 @@ impl IdentityException {
 pub(crate) fn stated_identity_exceptions(
     rule: &fineprint_dsl::ability::RuleModification,
 ) -> Option<Vec<IdentityException>> {
-    let sound = rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
-        && rule.params.get("action")? == "DECK_IDENTITY"
-        && rule.cost.is_none()
-        && rule.params.len() == 2;
-    let raw = rule.params.get("anyIdentity").filter(|_| sound)?;
+    identity_cards(rule, "anyIdentity")
+}
+
+/// CR 113.6n, 903.4. The cards whose color identities can include one color more, the same for all
+/// of them: `oneColor` in place of `anyIdentity`.
+pub(crate) fn stated_color_choice(
+    rule: &fineprint_dsl::ability::RuleModification,
+) -> Option<Vec<IdentityException>> {
+    identity_cards(rule, "oneColor")
+}
+
+fn identity_cards(
+    rule: &fineprint_dsl::ability::RuleModification,
+    member: &str,
+) -> Option<Vec<IdentityException>> {
+    let raw = (rule.params.get(member)).filter(|_| deck_rule(rule, "DECK_IDENTITY"))?;
     let all = Vec::<IdentityException>::deserialize(raw).ok()?;
     // An exception for every card would switch the rule off.
     let limited = |e: &IdentityException| {
@@ -171,6 +203,10 @@ pub struct DeckSubmission {
     /// Ids of cards already counted in main. For community decks, list leader/signature pairs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub command_zone: Vec<String>,
+    /// The color word chosen for each leader that asks for one before the game, by its card
+    /// definition id. Without an entry, the color that the deck needs is chosen.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub leader_colors: BTreeMap<String, String>,
     /// Main deck.
     pub main: Vec<DeckEntry>,
     /// Sideboard.
@@ -423,7 +459,9 @@ pub fn validate_deck(
         ));
     }
     // no CR rule; format policy
-    if let Some(m) = format.deck.max_main.filter(|m| main_total > u64::from(*m)) {
+    if let Some(m) = format.deck.max_main.filter(|m| main_total > u64::from(*m))
+        && !super::leader::any_size(deck, format, catalog)
+    {
         all.push(issue(
             DeckIssueCode::MainTooLarge,
             IssueSeverity::Error,

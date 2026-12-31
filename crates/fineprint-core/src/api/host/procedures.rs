@@ -127,6 +127,32 @@ struct ReturnNoted {
     counters: BTreeMap<String, i64>,
 }
 
+/// `native.spell.delay`: a spell is exiled with counters, and its controller puts it back onto the
+/// stack when the last of them is gone.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DelaySpell {
+    objects: ObjectSelectorAST,
+    kind: String,
+    counters: fineprint_dsl::expr::ValueExpressionAST,
+}
+
+/// `native.spell.put_back`: the step of [`DelaySpell`] at the beginning of an upkeep.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PutBack {
+    objects: ObjectSelectorAST,
+    kind: String,
+}
+
+/// `native.spell.counter_if_destroys`: a spell is countered if it would destroy one of `destroys`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CounterDestroyer {
+    objects: ObjectSelectorAST,
+    destroys: ObjectSelectorAST,
+}
+
 /// A name of a memory key without a reserved sign.
 fn word(key: &str) -> bool {
     !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric())
@@ -158,6 +184,9 @@ pub(super) fn procedure_fault(call: &Map<String, Value>) -> Option<String> {
         "native.combat.exchange_blocks" => parsed::<ExchangeBlocks>(params).is_some(),
         "native.zone.exile_noted" => parsed::<ExileNoted>(params).is_some(),
         "native.zone.return_noted" => parsed::<ReturnNoted>(params).is_some(),
+        "native.spell.delay" => parsed::<DelaySpell>(params).is_some_and(|p| word(&p.kind)),
+        "native.spell.put_back" => parsed::<PutBack>(params).is_some_and(|p| word(&p.kind)),
+        "native.spell.counter_if_destroys" => parsed::<CounterDestroyer>(params).is_some(),
         _ => return None,
     };
     (!sound).then(|| format!("{id}: a parameter is missing, unknown or out of range"))
@@ -187,8 +216,181 @@ impl World {
             }
             "native.zone.exile_noted" => self.exile_noted(choices, ctx, &read(params)?),
             "native.zone.return_noted" => self.return_noted(choices, ctx, &read(params)?),
+            "native.spell.delay" => self.delay_spells(choices, ctx, &read(params)?),
+            "native.spell.put_back" => self.count_down_spells(choices, ctx, &read(params)?),
+            "native.spell.counter_if_destroys" => {
+                self.counter_destroyers(choices, ctx, &read(params)?)
+            }
             _ => Err(invalid()),
         }
+    }
+
+    // CR 603.7b-c. The spell itself goes to exile, and what was chosen for it is kept. A copy of a
+    // spell has no card that could come back.
+    fn delay_spells(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        delay: &DelaySpell,
+    ) -> Result<(), Interrupt> {
+        for id in self.stack_entries_of(ctx, &delay.objects)? {
+            let (Some(spell), Some(o)) = (self.spell_snapshot(id), self.zones.object(id)) else {
+                continue;
+            };
+            let card = o.card;
+            let holder = (self.play.stack.iter())
+                .find(|e| e.id == id)
+                .map_or(ctx.controller, |e| e.controller);
+            effects::EffectHost::emit(
+                self,
+                choices,
+                EventBatch::from_events(vec![GameEvent::ZoneChange {
+                    object: id,
+                    request: MoveRequest::new(ZoneKind::Exile),
+                    cause: ZoneChangeCause::Exile,
+                }]),
+            )?;
+            if self.zones.object(id).is_none() {
+                self.pop_entry(id);
+            }
+            let exiled = (self.zones.object_of_card(card))
+                .filter(|new| (self.zones.object(*new)).is_some_and(|o| o.zone == ZoneId::Exile));
+            let Some(exiled) = exiled else {
+                continue;
+            };
+            self.delay_spell(exiled, spell);
+            let bound = |name: &str| json!({"ref":"BOUND","var":name});
+            let mut own = ctx.clone();
+            (own.bindings).insert("$delayed".into(), vec![Referent::Object(exiled)]);
+            (own.bindings).insert("$holder".into(), vec![Referent::Player(holder)]);
+            let steps = [
+                json!({"op":"PUT_COUNTERS","objects":bound("$delayed"),"kind":delay.kind,
+                    "count":delay.counters}),
+                json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":false,
+                    "captures":{"$delayed":bound("$delayed"),"$holder":bound("$holder")},
+                    "trigger":{"mode":"PHASE_STEP","step":"UPKEEP","whose":bound("$holder")},
+                    "interveningIf":{"pred":"COMPARE","cmp":"GE","rhs":{"LITERAL":1},
+                        "lhs":{"COUNT":{"zones":["EXILE"],"pred":"SAME_AS","ref":"BOUND",
+                            "var":"$delayed"}}},
+                    "effect":[{"op":"NATIVE_EFFECT","id":"native.spell.put_back","version":1,
+                        "params":{"objects":bound("$delayed"),"kind":delay.kind}}]}),
+            ];
+            for step in steps {
+                let step = serde_json::from_value(step).map_err(broken)?;
+                self.instruction(choices, &own, &step)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn count_down_spells(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        back: &PutBack,
+    ) -> Result<(), Interrupt> {
+        for id in self.found(ctx, &back.objects)? {
+            let left = |w: &World| {
+                w.zones.object(id).filter(|o| o.zone == ZoneId::Exile)?;
+                Some(
+                    w.events
+                        .markers()
+                        .counters(id)
+                        .get(&back.kind)
+                        .copied()
+                        .unwrap_or(0),
+                )
+            };
+            if left(self).is_some_and(|n| n > 0) {
+                self.execute_one(GameEvent::RemoveCounters {
+                    target: crate::events::CounterTarget::Object(id),
+                    kind: back.kind.clone(),
+                    amount: 1,
+                })?;
+            }
+            if left(self) == Some(0) {
+                self.put_back_spell(choices, id)?;
+            }
+        }
+        Ok(())
+    }
+
+    // CR 608.2c, 701.8a. What the spell would do if it resolved now, with its targets and the
+    // values chosen for it. Choices and chance during its resolution aren't foreseen.
+    fn counter_destroyers(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        counter: &CounterDestroyer,
+    ) -> Result<(), Interrupt> {
+        let kept: BTreeSet<ObjectId> = self.found(ctx, &counter.destroys)?.into_iter().collect();
+        for id in self.stack_entries_of(ctx, &counter.objects)? {
+            let Some(entry) = self.play.stack.iter().find(|e| e.id == id).cloned() else {
+                continue;
+            };
+            let mut own = super::environment::context(entry.controller, id);
+            own.x = (self.play.proposals.get(&id))
+                .and_then(|p| p.costs.x)
+                .and_then(|x| i64::try_from(x).ok());
+            for t in &entry.targets {
+                let target = match t.target {
+                    crate::choice::ChoiceTarget::Player(p) => Referent::Player(p),
+                    crate::choice::ChoiceTarget::Object(o) => Referent::Object(o),
+                };
+                own.add_target(t.slot as usize, target);
+            }
+            self.install_links(&mut own);
+            if self.destroys_one(&own, &entry.instructions, &kept)? {
+                let mut bound = ctx.clone();
+                (bound.bindings).insert("$countered".into(), vec![Referent::Object(id)]);
+                let step = json!({"op":"COUNTER_SPELL",
+                    "objects":{"ref":"BOUND","var":"$countered"}});
+                let step = serde_json::from_value(step).map_err(broken)?;
+                self.instruction(choices, &bound, &step)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn destroys_one(
+        &self,
+        ctx: &EvalContext,
+        steps: &[Instruction],
+        kept: &BTreeSet<ObjectId>,
+    ) -> Result<bool, Interrupt> {
+        for step in steps {
+            let found = match step {
+                Instruction::Destroy { objects, .. } => {
+                    self.found(ctx, objects)?.iter().any(|&id| {
+                        kept.contains(&id)
+                            && !effects::EffectHost::prohibited(
+                                self,
+                                &effects::Prohibited::Destroy(id),
+                            )
+                    })
+                }
+                Instruction::If {
+                    cond,
+                    then,
+                    otherwise,
+                } => {
+                    let holds = interp::eval_predicate_player(self, ctx, cond, ctx.controller)
+                        .map_err(broken)?;
+                    let taken = if holds {
+                        Some(then)
+                    } else {
+                        otherwise.as_ref()
+                    };
+                    self.destroys_one(ctx, taken.map_or(&[][..], Vec::as_slice), kept)?
+                }
+                Instruction::FollowMove { body, .. } => self.destroys_one(ctx, body, kept)?,
+                _ => false,
+            };
+            if found {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn found(

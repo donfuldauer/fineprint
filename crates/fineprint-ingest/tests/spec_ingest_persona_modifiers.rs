@@ -71,6 +71,7 @@ fn req_ing_002_imported_modifiers_apply_in_a_match() {
         count,
     };
     let deck = DeckSubmission {
+        leader_colors: Default::default(),
         sticker_sheets: Vec::new(),
         command_zone: vec![],
         main: vec![entry(FILLER, 15)],

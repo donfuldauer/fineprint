@@ -290,6 +290,8 @@ impl World {
             drawn,
             last_players,
             departed,
+            color_words,
+            delayed_spells,
             sneak,
             own_symbols,
             cost_actions,
@@ -436,7 +438,15 @@ impl World {
         put(
             "objects",
             &(
-                (sneak, read_ahead, entry_x, grave_count, prowl, freerunning),
+                (
+                    (color_words, delayed_spells),
+                    sneak,
+                    read_ahead,
+                    entry_x,
+                    grave_count,
+                    prowl,
+                    freerunning,
+                ),
                 (discarded, upkeep_control, suspend_haste, phased_under),
                 (face_down_effects, sourceless, flips, flip_snapshot, entry),
                 (equip_luminaries, back_faces, play_back, combat, exiled),

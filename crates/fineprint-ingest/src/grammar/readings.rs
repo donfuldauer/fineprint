@@ -46,7 +46,15 @@ pub struct Readings {
 /// before the grammar.
 type Entry = (Key, Reading, usize, bool);
 
-/// `{sourceId, face, ability, textHash}` with either `words` or `abilities`. With `covers`, the
+/// Whether a printed line consists of reminder text only (CR 207.2).
+pub(crate) fn only_reminder(line: &str) -> bool {
+    line.strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .is_some_and(|rest| !rest.contains(['(', ')']))
+}
+
+/// `{sourceId, face, ability, textHash}` with either `words` or `abilities`, which are empty for
+/// reminder text that is broken over several lines. With `covers`, the
 /// number of following lines that belong to the line, the hash is that of all of them. `override`
 /// is `true` or absent.
 fn entry(mut fields: Map<String, Value>) -> Option<Entry> {
@@ -68,7 +76,7 @@ fn entry(mut fields: Map<String, Value>) -> Option<Entry> {
     };
     let reading = match (fields.remove("words"), fields.remove("abilities")) {
         (Some(Value::String(words)), None) if !words.trim().is_empty() => Reading::Words(words),
-        (None, Some(Value::Array(nodes))) if !nodes.is_empty() => Reading::Abilities(nodes),
+        (None, Some(Value::Array(nodes))) => Reading::Abilities(nodes),
         _ => return None,
     };
     fields.is_empty().then_some((key, reading, covers, first))
@@ -318,6 +326,9 @@ impl Grammar<'_> {
         let id = format!("f{f}a{a}");
         let mut nodes = match self.readings.of(&key, joined)?.1 {
             Reading::Abilities(nodes) => {
+                if nodes.is_empty() && !only_reminder(&line.original) {
+                    return None;
+                }
                 let mut nodes = nodes.clone();
                 nodes.iter_mut().for_each(|n| name_ids(n, &id));
                 if line.anchor.as_deref() == Some("Visit") {

@@ -48,6 +48,10 @@ pub(crate) trait StaticFacts {
     fn command_casts(&self, player: PlayerId) -> i64;
     /// CR 903.4. The colors in the identity of the player's leaders, as a mask.
     fn leader_identity(&self, player: PlayerId) -> u8;
+    /// The names of the cards the match knows whose face fits `filter`.
+    fn card_names(&self, _filter: &PredicateAST) -> BTreeSet<String> {
+        BTreeSet::new()
+    }
     fn crime_this_turn(&self, player: PlayerId) -> bool;
     fn declared_attacker(&self, id: ObjectId) -> bool;
     fn starting_life(&self, player: PlayerId) -> i64;
@@ -1905,6 +1909,10 @@ trait Known {
     fn entry_choice(&self, _key: &str) -> Option<&crate::memory::ChoiceValue> {
         None
     }
+    /// The names of the cards the match knows whose face fits `filter`.
+    fn card_names(&self, _filter: &PredicateAST) -> BTreeSet<String> {
+        BTreeSet::new()
+    }
 
     /// The power or toughness `value`.
     fn number(&self, value: Option<&PtValue>) -> Result<i64, String>;
@@ -2288,6 +2296,9 @@ impl Known for Live<'_> {
             .filter_map(|id| env.object(id))
             .map(|o| Ok((o.id, for_affected(m, Some((&env, &o)))?)))
             .collect()
+    }
+    fn card_names(&self, filter: &PredicateAST) -> BTreeSet<String> {
+        (self.board.starting).map_or_else(BTreeSet::new, |host| host.card_names(filter))
     }
     fn entry_choice(&self, key: &str) -> Option<&crate::memory::ChoiceValue> {
         let source = self.ctx.source?;
@@ -3462,6 +3473,14 @@ fn compile_with(
             .filter(|name| !name.trim().is_empty())
             .map(|name| LayerModification::SetName(name.to_owned()))
             .ok_or_else(invalid),
+        // CR 201.2, 613.1c. The object has these names beside its own.
+        "ADD_CARD_NAMES" if only(&["filter"]) && m.power.is_none() && m.toughness.is_none() => m
+            .params
+            .get("filter")
+            .and_then(|v| serde_json::from_value::<PredicateAST>(v.clone()).ok())
+            .filter(fineprint_dsl::choice::of_types)
+            .map(|filter| LayerModification::AddNames(known.card_names(&filter)))
+            .ok_or_else(invalid),
         Modification::REPLACE_TEXT_WORD => {
             compile_text_effect(part).map_err(|e| unsupported(format!("STATIC: {e}")))
         }
@@ -4197,7 +4216,12 @@ fn gate(a: &StaticAbilityAST) -> Option<&PredicateAST> {
     let later = a.effects.iter().all(|e| match e {
         StaticEffect::Char(c) if matches!(c.layer, Layer::L4 | Layer::L5) => early,
         // CR 613.1c. The same facts are settled before a name is set.
-        StaticEffect::Char(c) if c.layer == Layer::L3 && c.modification.op == "SET_NAME" => early,
+        StaticEffect::Char(c)
+            if c.layer == Layer::L3
+                && matches!(c.modification.op.as_str(), "SET_NAME" | "ADD_CARD_NAMES") =>
+        {
+            early
+        }
         StaticEffect::Char(c) => {
             matches!(c.layer, Layer::L6 | Layer::L7b | Layer::L7c | Layer::L7d)
         }
@@ -4347,7 +4371,7 @@ impl CountedTypes {
             named(key).is_some_and(|l| types.iter().all(|t| l.contains(t.as_str())))
         };
         match m.op.as_str() {
-            "ADD_TYPES" | "SET_NAME" | "ADD_COLORS" | "SET_COLORS" => true,
+            "ADD_TYPES" | "SET_NAME" | "ADD_CARD_NAMES" | "ADD_COLORS" | "SET_COLORS" => true,
             "REMOVE_CARD_TYPES" => {
                 self.sub.is_empty()
                     && named("cardTypes")

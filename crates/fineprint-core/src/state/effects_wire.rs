@@ -218,6 +218,7 @@ pub(super) enum ModificationWire {
     RemoveCardTypes(BTreeSet<String>),
     GrantScavengeAtManaCost,
     SetName(String),
+    AddNames(BTreeSet<String>),
     InsertNameSticker {
         after: u32,
         words: String,
@@ -620,6 +621,7 @@ fn modification_to_wire(m: &LayerModification) -> ModificationWire {
         LayerModification::SwitchPt => ModificationWire::SwitchPt,
         LayerModification::GrantScavengeAtManaCost => ModificationWire::GrantScavengeAtManaCost,
         LayerModification::SetName(name) => ModificationWire::SetName(name.clone()),
+        LayerModification::AddNames(names) => ModificationWire::AddNames(names.clone()),
         LayerModification::InsertNameSticker { after, words } => {
             ModificationWire::InsertNameSticker {
                 after: *after,
@@ -889,6 +891,7 @@ fn modification_from_wire(m: ModificationWire) -> Result<LayerModification, Stat
         ModificationWire::SwitchPt => LayerModification::SwitchPt,
         ModificationWire::GrantScavengeAtManaCost => LayerModification::GrantScavengeAtManaCost,
         ModificationWire::SetName(name) => LayerModification::SetName(name),
+        ModificationWire::AddNames(names) => LayerModification::AddNames(names),
         ModificationWire::InsertNameSticker { after, words } => {
             LayerModification::InsertNameSticker { after, words }
         }

@@ -201,7 +201,7 @@ pub(super) fn candidate(
                     tokens.extend_from_slice(mode.tokens.tokens());
                 }
             }
-            if output.ast.is_empty() || !output.residue.is_empty() {
+            if output.ast.is_empty() && !output.reads_reminder(line) || !output.residue.is_empty() {
                 let gap = format!("f{i}a{a}: {}", output.residue);
                 if tokens.len() > start {
                     let bounds = (

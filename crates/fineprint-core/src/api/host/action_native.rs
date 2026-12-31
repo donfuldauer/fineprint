@@ -489,6 +489,9 @@ impl World {
             | "native.choice.offer"
             | "native.combat.exchange_blocks"
             | "native.control.spell"
+            | "native.spell.counter_if_destroys"
+            | "native.spell.delay"
+            | "native.spell.put_back"
             | "native.zone.exile_noted"
             | "native.zone.return_noted"
             | "native.zone.split_piles" => {
