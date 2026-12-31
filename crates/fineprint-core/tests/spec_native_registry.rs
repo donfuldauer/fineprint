@@ -260,10 +260,12 @@ fn permutations<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
 #[test]
 fn req_dsl_015_registry_keys_ascending_for_every_order() {
     let items = [
+        key("native.ability.gain", 1),
         key("native.b", 1),
         key("native.a", 10),
         key("native.a", 2),
         key("native.c.d", 1),
+        key("native.choice.numbers", 1),
     ];
     let mut want = items.to_vec();
     want.sort();
@@ -293,6 +295,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.action.behold", 1),
             key("native.action.claim_prize", 1),
             key("native.action.clash", 1),
+            key("native.action.discard_or_sacrifice", 1),
             key("native.action.door", 1),
             key("native.action.foretell", 1),
             key("native.action.heal", 1),
@@ -308,12 +311,14 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.choice.reveal", 1),
             key("native.choice.store", 1),
             key("native.combat.reselect_attack", 1),
+            key("native.control.pass", 1),
             key("native.copy.cast_copy_of_card", 1),
             key("native.counters.move", 1),
             key("native.damage.remove_all", 1),
             key("native.digital", 1),
             key("native.game.result", 1),
             key("native.game.reverse_turn_order", 1),
+            key("native.life.redistribute", 1),
             key("native.link.give", 1),
             key("native.mana.add", 1),
             key("native.mana.lose", 1),
@@ -322,9 +327,12 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.outside.take", 1),
             key("native.permanent.become_copy", 1),
             key("native.permanent.flip", 1),
+            key("native.permanent.reveal_face_down", 1),
             key("native.permanent.unattach", 1),
+            key("native.player.keep", 1),
             key("native.spell.double_x", 1),
             key("native.subgame.start", 1),
+            key("native.text.change", 1),
             key("native.turn.control_player", 1),
             key("native.turn.end_combat", 1),
             key("native.turn.end_turn", 1),
@@ -333,6 +341,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.turn.extra_turn", 1),
             key("native.turn.restart_game", 1),
             key("native.turn.skip", 1),
+            key("native.zone.random_pile", 1),
             key("native.zone.reorder_graveyard", 1),
         ]
     );

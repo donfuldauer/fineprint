@@ -528,6 +528,7 @@ impl World {
                 x_bound: None,
                 single_graveyard: None,
                 per_opponent: None,
+                per_player: None,
                 only_as_chosen: None,
                 group: None,
                 total: None,
@@ -569,6 +570,7 @@ impl World {
                 x_bound: None,
                 single_graveyard: None,
                 per_opponent: None,
+                per_player: None,
                 only_as_chosen: None,
                 group: None,
                 total: None,
@@ -602,6 +604,21 @@ impl World {
             .count()
     }
 
+    /// CR 601.2c. How many targets a slot with one for each opponent or player needs. A player
+    /// without anything to target is left out of `perPlayer`; `groups` counts those with some.
+    pub(super) fn seat_target_count(
+        &self,
+        slot: &TargetSlotAST,
+        player: PlayerId,
+        groups: usize,
+    ) -> usize {
+        if slot.per_player == Some(true) {
+            groups
+        } else {
+            self.opponent_target_count(player)
+        }
+    }
+
     // CR 608.2b, 707.10. Keep the opponent associated with each
     // target when copying or retaining targets, including illegal ones.
     pub(super) fn remember_target_controllers(
@@ -613,7 +630,7 @@ impl World {
         let mut previous = self.play.target_controllers.remove(&id).unwrap_or_default();
         let mut bindings = std::collections::BTreeMap::new();
         for (slot, objects) in slots.iter().zip(targets) {
-            if slot.per_opponent != Some(true) {
+            if !slot.per_seat() {
                 continue;
             }
             for target in objects {
@@ -853,7 +870,7 @@ impl World {
         if let Some(PreviousTarget::Related { test, different }) = slot.previous {
             return self.related_groups(test, different, targets);
         }
-        if slot.per_opponent == Some(true) {
+        if slot.per_seat() {
             return self.controller_groups(targets, None);
         }
         if slot.single_graveyard != Some(true) {
@@ -1337,9 +1354,9 @@ impl World {
         let fill = |ctx: &EvalContext, slot: &TargetSlotAST, effect: &[Instruction]| {
             let candidates = self.script_candidates(ctx, slot, effect, spell);
             let (min, _) = self.slot_bounds(ctx, slot);
-            if slot.per_opponent == Some(true) && min > 0 {
-                self.controller_groups(&candidates, None).len()
-                    == self.opponent_target_count(req.caster)
+            if slot.per_seat() && min > 0 {
+                let groups = self.controller_groups(&candidates, None).len();
+                groups == self.seat_target_count(slot, req.caster, groups)
             } else if slot.group.is_some() && min > 0 {
                 let groups = self.target_partitions(slot, &candidates);
                 if slot.distinct_groups() {
@@ -2570,8 +2587,9 @@ impl World {
                     constraint: self.slot_constraint(s, candidates.iter().copied(), ctx.x),
                     previous: s.previous,
                     groups: self.target_partitions(s, &candidates),
-                    min: if s.per_opponent == Some(true) && min > 0 {
-                        self.opponent_target_count(req.caster) as u64
+                    min: if s.per_seat() && min > 0 {
+                        let groups = self.controller_groups(&candidates, None).len();
+                        self.seat_target_count(s, req.caster, groups) as u64
                     } else {
                         min.into()
                     },
@@ -3151,7 +3169,7 @@ impl ResolveState for World {
                         }
                         self.target_partitions(s,&[t.target]).iter().any(|g|g.first()==Some(&first.target))
                     })
-                    && (s.per_opponent != Some(true)
+                    && (!s.per_seat()
                         || matches!(t.target, ChoiceTarget::Object(object)
                             if self.play.target_controllers.get(&e.id)
                                 .and_then(|m| m.get(&object))

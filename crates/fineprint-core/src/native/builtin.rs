@@ -39,6 +39,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
     }));
     entries.extend(
         [
+            "native.ability.gain",
             "native.action.abandon",
             "native.action.assemble",
             "native.action.assemble_a_device",
@@ -46,6 +47,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.action.behold",
             "native.action.claim_prize",
             "native.action.clash",
+            "native.action.discard_or_sacrifice",
             "native.action.door",
             "native.action.foretell",
             "native.action.heal",
@@ -58,14 +60,17 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.action.set_in_motion",
             "native.action.time_travel",
             "native.action.travel",
+            "native.choice.numbers",
             "native.choice.reveal",
             "native.choice.store",
             "native.combat.reselect_attack",
+            "native.control.pass",
             "native.counters.move",
             "native.damage.remove_all",
             "native.digital",
             "native.game.result",
             "native.game.reverse_turn_order",
+            "native.life.redistribute",
             "native.link.give",
             "native.mana.add",
             "native.mana.lose",
@@ -74,9 +79,13 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.outside.take",
             "native.permanent.become_copy",
             "native.permanent.flip",
+            "native.permanent.reveal_face_down",
             "native.permanent.unattach",
+            "native.player.keep",
             "native.spell.double_x",
             "native.subgame.start",
+            "native.text.change",
+            "native.zone.random_pile",
             "native.zone.reorder_graveyard",
         ]
         .map(|id| {

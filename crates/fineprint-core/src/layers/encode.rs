@@ -494,6 +494,12 @@ impl CanonicalEncode for LayerModification {
             }
             LayerModification::RemoveAllAbilities => put_variant(out, 13),
             LayerModification::RemoveNonmanaAbilities => put_variant(out, 26),
+            LayerModification::RewriteText { category, from, to } => {
+                put_variant(out, 27);
+                put_variant(out, category_tag(*category));
+                from.encode_canonical(out);
+                to.encode_canonical(out);
+            }
             LayerModification::RemoveAbility {
                 ability_id,
                 end_cost,

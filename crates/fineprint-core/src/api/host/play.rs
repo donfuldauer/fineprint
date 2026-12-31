@@ -1273,6 +1273,7 @@ impl World {
                     | M::GrantScavengeAtManaCost
                     | M::RemoveAllAbilities
                     | M::RemoveNonmanaAbilities
+                    | M::RewriteText { .. }
                     | M::RemoveAbility { .. } => true,
                     M::AddAbility(AbilityAST::Keyword(k)) => {
                         activated_keywords::names_activated_keyword(&k.keyword)

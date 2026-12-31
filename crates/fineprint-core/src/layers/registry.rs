@@ -236,6 +236,16 @@ pub enum LayerModification {
         /// The word it becomes.
         to: String,
     },
+    /// Layer 3 (CR 612.1, 612.2, 613.1c): as [`LayerModification::ReplaceTextWord`], and also in
+    /// the abilities and the type line, whose words are plain .
+    RewriteText {
+        /// The word category (`COLOR_WORD`, `BASIC_LAND_TYPE` or `CREATURE_TYPE`).
+        category: RewritableCategory,
+        /// The word replaced.
+        from: String,
+        /// The word it becomes.
+        to: String,
+    },
     /// Layer 4 (CR 613.1d): adds the given supertypes, card types and subtypes (union).
     AddTypes {
         /// Supertypes to add.
@@ -333,7 +343,8 @@ impl LayerModification {
             LayerModification::SetText(_)
             | LayerModification::SetName(_)
             | LayerModification::InsertNameSticker { .. }
-            | LayerModification::ReplaceTextWord { .. } => &[Layer::L3],
+            | LayerModification::ReplaceTextWord { .. }
+            | LayerModification::RewriteText { .. } => &[Layer::L3],
             LayerModification::AddTypes { .. }
             | LayerModification::SetTypes { .. }
             | LayerModification::RemoveCardTypes(_)

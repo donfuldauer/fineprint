@@ -1797,6 +1797,7 @@ trait Known {
         &self,
         _link: &str,
         _ty: Option<&str>,
+        _triggered: bool,
     ) -> Result<Vec<LayerModification>, String> {
         Ok(vec![])
     }
@@ -1812,6 +1813,7 @@ trait Known {
     fn donated_activations(
         &self,
         _filter: &ObjectSelectorAST,
+        _triggered: bool,
     ) -> Result<Vec<LayerModification>, String> {
         Ok(Vec::new())
     }
@@ -1842,6 +1844,14 @@ trait Known {
     }
     /// The rules text without its bracketed parts (CR 702.148b).
     fn unbracketed(&self) -> Result<TextTokenStream, String>;
+    /// The members of an `ADD_KEYWORD` with the words chosen for the source put into a protection
+    /// (CR 702.16a). Without a choice the protection is from nothing.
+    fn settled_words(
+        &self,
+        members: &BTreeMap<String, serde_json::Value>,
+    ) -> Result<BTreeMap<String, serde_json::Value>, String> {
+        Ok(members.clone())
+    }
     /// The selector of an effect of a static ability, with the words of the text put in.
     fn selector(
         &self,
@@ -1859,24 +1869,82 @@ struct Live<'a> {
 }
 
 fn collect_activations(id: ObjectId, abilities: &[AbilityAST], out: &mut Vec<LayerModification>) {
+    collect_abilities(id, abilities, false, out);
+}
+
+/// [`collect_activations`], with `triggered` also the triggered abilities.
+fn collect_abilities(
+    id: ObjectId,
+    abilities: &[AbilityAST],
+    triggered: bool,
+    out: &mut Vec<LayerModification>,
+) {
     for ability in abilities {
         let expanded = match ability {
             AbilityAST::Activated(_) => vec![ability.clone()],
+            AbilityAST::Triggered(_) if triggered => vec![ability.clone()],
             AbilityAST::Keyword(k) => crate::keywords::ALL_KEYWORDS
                 .expand(k)
                 .map(|e| e.abilities)
                 .unwrap_or_default(),
             _ => continue,
         };
-        for a in expanded {
-            if let AbilityAST::Activated(mut a) = a {
-                // An acquired basic land ability isn't intrinsic to
-                // this permanent. Keep donor identities distinct.
-                a.base.ability_id = format!("acquired.{}.{}", id.get(), a.base.ability_id);
-                out.push(LayerModification::AddAbility(AbilityAST::Activated(a)));
-            }
+        for mut a in expanded {
+            let base = match &mut a {
+                AbilityAST::Activated(a) => &mut a.base,
+                AbilityAST::Triggered(t) if triggered => &mut t.base,
+                _ => continue,
+            };
+            // An acquired basic land ability isn't intrinsic to
+            // this permanent. Keep donor identities distinct.
+            base.ability_id = format!("acquired.{}.{}", id.get(), base.ability_id);
+            out.push(LayerModification::AddAbility(a));
         }
     }
+}
+
+/// CR 113.10, 201.5b. What gives the activated abilities of the object `id` to another one.
+pub(crate) fn activations_of(id: ObjectId, abilities: &[AbilityAST]) -> Vec<LayerModification> {
+    let mut out = Vec::new();
+    collect_activations(id, abilities, &mut out);
+    out
+}
+
+/// Whether `sel` is the object that was chosen for the source (`REMEMBERED`, `chosenObject`).
+fn is_chosen_object(sel: &ObjectSelectorAST) -> bool {
+    matches!(sel, ObjectSelectorAST::Ref(ReferenceAST::Remembered { key }) if key == "chosenObject")
+}
+
+/// CR 612.1, 613.1c. The characteristics `of` the object `id` with the words that resolved
+/// effects have changed in its text, or `None` if there is no such effect.
+fn reworded(
+    game: &GameState,
+    id: ObjectId,
+    of: &crate::objects::Characteristics,
+) -> Option<crate::objects::Characteristics> {
+    let mut changes: Vec<_> = game
+        .effects()
+        .iter()
+        .filter_map(|(_, e)| match (&e.modification, &e.affected) {
+            (LayerModification::RewriteText { category, from, to }, Affected::Objects(ids))
+                if ids.contains(&id) =>
+            {
+                Some((e.timestamp, (*category, from.as_str(), to.as_str())))
+            }
+            _ => None,
+        })
+        .collect();
+    if changes.is_empty() {
+        return None;
+    }
+    changes.sort_by_key(|(timestamp, _)| *timestamp);
+    let mut new = of.clone();
+    for (_, words) in changes {
+        for ability in &mut new.abilities {
+            super::text::reword_ability(ability, words);
+        }
+    }
+    Some(new)
 }
 
 impl Known for Live<'_> {
@@ -1886,6 +1954,7 @@ impl Known for Live<'_> {
         &self,
         link: &str,
         ty: Option<&str>,
+        triggered: bool,
     ) -> Result<Vec<LayerModification>, String> {
         let mut out = Vec::new();
         let (Some(host), Some(source)) = (self.board.starting, self.ctx.source) else {
@@ -1896,7 +1965,7 @@ impl Known for Live<'_> {
                 continue;
             };
             if ty.is_none_or(|name| base.characteristics.card_types.contains(name)) {
-                collect_activations(id, &base.characteristics.abilities, &mut out);
+                collect_abilities(id, &base.characteristics.abilities, triggered, &mut out);
             }
         }
         Ok(out)
@@ -1935,7 +2004,23 @@ impl Known for Live<'_> {
     fn donated_activations(
         &self,
         filter: &ObjectSelectorAST,
+        triggered: bool,
     ) -> Result<Vec<LayerModification>, String> {
+        // CR 406.3, 607.2d. A card that was chosen, while it is face up in exile.
+        if is_chosen_object(filter) {
+            let mut out = Vec::new();
+            if let Some(crate::memory::ChoiceValue::Object(id)) = self.entry_choice("chosenObject")
+                && self
+                    .board
+                    .zones
+                    .object(*id)
+                    .is_some_and(|o| o.zone.kind() == ZoneKind::Exile && !o.face_down)
+                && let Some(base) = self.board.world.base(*id)
+            {
+                collect_abilities(*id, &base.characteristics.abilities, triggered, &mut out);
+            }
+            return Ok(out);
+        }
         let (Some(values), ObjectSelectorAST::Filter(f)) = (self.values, filter) else {
             return Ok(vec![]);
         };
@@ -1982,7 +2067,7 @@ impl Known for Live<'_> {
                     continue;
                 }
                 if let Some(base) = self.board.world.base(id) {
-                    collect_activations(id, &base.characteristics.abilities, &mut out);
+                    collect_abilities(id, &base.characteristics.abilities, triggered, &mut out);
                 }
             }
             return Ok(out);
@@ -2062,6 +2147,18 @@ impl Known for Live<'_> {
     fn unbracketed(&self) -> Result<TextTokenStream, String> {
         cleaved_text(self.text)
     }
+    fn settled_words(
+        &self,
+        members: &BTreeMap<String, serde_json::Value>,
+    ) -> Result<BTreeMap<String, serde_json::Value>, String> {
+        let mut members = members.clone();
+        if members.get("keyword").is_some_and(|k| k == "PROTECTION")
+            && let Some(params) = members.get_mut("params")
+        {
+            settle_words(params, self.text);
+        }
+        Ok(members)
+    }
     fn selector(&self, sel: &ObjectSelectorAST, zone: Zone) -> Result<ObjectSelectorAST, String> {
         selector(sel, zone, self.text)
     }
@@ -2128,7 +2225,9 @@ fn compile_parts(
             .filter(|v| v.starts_with("action.linked.exiled."))
             .ok_or_else(invalid)?;
         let ty = m.params.get("cardType").and_then(|v| v.as_str());
-        if m.params.len() != 1 + usize::from(ty.is_some())
+        let triggered = m.params.get("andTriggered");
+        if m.params.len() != 1 + usize::from(ty.is_some()) + usize::from(triggered.is_some())
+            || triggered.is_some_and(|v| *v != serde_json::Value::Bool(true))
             || m.power.is_some()
             || m.toughness.is_some()
             || part.layer != Layer::L6
@@ -2137,7 +2236,7 @@ fn compile_parts(
         {
             return Err(invalid());
         }
-        return known.linked_activations(link, ty);
+        return known.linked_activations(link, ty, triggered.is_some());
     }
     if m.op == "GAIN_GRAVEYARD_ACTIVATIONS" {
         let invalid = || unsupported("STATIC graveyard activation selector");
@@ -2164,7 +2263,12 @@ fn compile_parts(
         let once = m.params.get("oncePerTurn");
         let no_mana = m.params.get("exceptManaAbilities");
         let loyalty = m.params.get("onlyLoyalty");
-        let more = [once, no_mana, loyalty];
+        let triggered = m.params.get("andTriggered");
+        let more = [once, no_mana, loyalty, triggered];
+        // Only a card in exile gives its triggered abilities, all of them.
+        let exiled = is_chosen_object(&filter)
+            || matches!(&filter, ObjectSelectorAST::Filter(f)
+                if f.zones.as_deref() == Some(&[Zone::Exile]));
         if m.params.len() != 1 + more.iter().flatten().count()
             || more
                 .into_iter()
@@ -2175,10 +2279,11 @@ fn compile_parts(
             || part.layer != Layer::L6
             || part.is_cda == Some(true)
             || !donor_selector(&filter)
+            || triggered.is_some() && (!exiled || loyalty.is_some() || once.is_some())
         {
             return Err(invalid());
         }
-        let mut given = known.donated_activations(&filter)?;
+        let mut given = known.donated_activations(&filter, triggered.is_some())?;
         if no_mana.is_some() {
             given.retain(|one| {
                 !matches!(one, LayerModification::AddAbility(a)
@@ -2244,9 +2349,12 @@ fn compile_parts(
 /// The operation of layer 2 that gives control to the player with a designation.
 const SET_CONTROLLER: &str = "SET_CONTROLLER";
 
-/// Whether GAIN_ACTIVATIONS can read `sel`: a filter of permanents or of exiled cards, or the top
-/// card of the library.
+/// Whether GAIN_ACTIVATIONS can read `sel`: a filter of permanents or of exiled cards, the top
+/// card of the library, or the chosen object.
 fn donor_selector(sel: &ObjectSelectorAST) -> bool {
+    if is_chosen_object(sel) {
+        return true;
+    }
     let ObjectSelectorAST::Filter(f) = sel else {
         return false;
     };
@@ -2722,7 +2830,9 @@ fn compile_with(
         {
             Ok(LayerModification::GrantScavengeAtManaCost)
         }
-        "ADD_KEYWORD" => granted_keyword(&m.params)
+        "ADD_KEYWORD" => known
+            .settled_words(&m.params)
+            .and_then(|members| granted_keyword(&members))
             .map(|k| LayerModification::AddAbility(AbilityAST::Keyword(k)))
             .map_err(|why| unsupported(format!("STATIC modification {}: {why}", m.op))),
         "ADD_ABILITY" if only(&["ability"]) => {
@@ -4007,6 +4117,31 @@ fn chosen_words(
     Some(crate::memory::CHOSEN_WORDS.map(word).into())
 }
 
+/// CR 607.2d. Every word in `value` that was chosen for the source becomes a plain one.
+fn settle_words(value: &mut serde_json::Value, text: &TextTokenStream) {
+    use fineprint_dsl::text::TextToken;
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            let key = (map.len() == 1)
+                .then(|| map.get("textToken").and_then(Value::as_str))
+                .flatten()
+                .filter(|key| crate::memory::CHOSEN_WORDS.contains(key));
+            if let Some(key) = key {
+                let word = match text.find(key) {
+                    Some(TextToken::Word { value, .. }) => value.as_str(),
+                    _ => "-",
+                };
+                *value = serde_json::json!({"name": word});
+            } else {
+                map.values_mut().for_each(|v| settle_words(v, text));
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| settle_words(v, text)),
+        _ => {}
+    }
+}
+
 /// `text` with those of `words` whose ids it doesn't have.
 fn with_words(
     text: TextTokenStream,
@@ -4151,6 +4286,8 @@ fn install(
                 .as_ref()
                 .and_then(|v| v.get(&source))
                 .map_or(&base.characteristics, |(live, _)| &live.characteristics);
+            let reworded = reworded(&game, source, source_chars);
+            let source_chars = reworded.as_ref().unwrap_or(source_chars);
             let printed = source_chars
                 .abilities
                 .iter()

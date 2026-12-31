@@ -93,7 +93,7 @@ fn operation(m: &LayerModification) -> &'static str {
         M::FaceDown(_) => "FACE_DOWN",
         M::SetController(_) => "SET_CONTROLLER",
         M::SetText(_) => "SET_TEXT",
-        M::ReplaceTextWord { .. } => "REPLACE_TEXT_WORD",
+        M::ReplaceTextWord { .. } | M::RewriteText { .. } => "REPLACE_TEXT_WORD",
         M::AddTypes { .. } => "ADD_TYPES",
         M::SetTypes { .. } => "SET_TYPES",
         M::RemoveSubtypes(_) => "REMOVE_SUBTYPES",

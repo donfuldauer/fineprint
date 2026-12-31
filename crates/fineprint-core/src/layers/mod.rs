@@ -236,6 +236,8 @@ pub use registry::{
     Affected, ContinuousEffect, ContinuousEffects, EffectOrigin, LayerModification,
     ManaValueProvenance,
 };
+pub(crate) use statics::activations_of;
+pub(crate) use text::reword;
 pub use text::{
     TextWordError, resolve_predicate_words, resolve_selector_words, resolve_value_words,
     resolve_word_ref, rewrite_text_words, text_token_matches,

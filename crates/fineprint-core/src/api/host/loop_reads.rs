@@ -545,6 +545,7 @@ impl Reads<'_> {
             LayerModification::SetController(_)
             | LayerModification::SetText(_)
             | LayerModification::ReplaceTextWord { .. }
+            | LayerModification::RewriteText { .. }
             | LayerModification::AddTypes { .. }
             | LayerModification::SetTypes { .. }
             | LayerModification::RemoveCardTypes(_)

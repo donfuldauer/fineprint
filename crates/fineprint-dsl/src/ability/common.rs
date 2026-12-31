@@ -602,6 +602,9 @@ pub struct TargetSlotAST {
     pub single_graveyard: Option<bool>,
     /// One permanent per opponent (optional when min is zero).
     pub per_opponent: Option<bool>,
+    /// One permanent or card for each player who has one that can be targeted (optional when min
+    /// is zero). Only `true`, and not beside `perOpponent`.
+    pub per_player: Option<bool>,
     /// Shared or distinct characteristics within the selected set.
     pub group: Option<TargetGroup>,
     /// Upper limit on the sum of one characteristic.
@@ -664,16 +667,22 @@ impl TargetSlotAST {
         if !names_player {
             return Err("chooser needs a reference to a player other than CONTROLLER".into());
         }
-        if self.previous.is_some() || self.if_cost.is_some() || self.per_opponent == Some(true) {
+        if self.previous.is_some() || self.if_cost.is_some() || self.per_seat() {
             return Err("chooser excludes previous, ifCost and perOpponent".into());
         }
         Ok(())
     }
 
+    /// Whether each opponent or each player gets a target of their own.
+    #[must_use]
+    pub fn per_seat(&self) -> bool {
+        self.per_opponent == Some(true) || self.per_player == Some(true)
+    }
+
     /// Does a selection require distinct groups instead of a common group?
     #[must_use]
     pub fn distinct_groups(&self) -> bool {
-        self.per_opponent == Some(true)
+        self.per_seat()
             || matches!(
                 self.group,
                 Some(
@@ -692,7 +701,7 @@ impl TargetSlotAST {
             && self.max == 1
             && self.x_bound.is_none()
             && self.if_cost.is_none()
-            && self.per_opponent != Some(true)
+            && !self.per_seat()
             && self.chooser.is_none()
     }
 
@@ -724,6 +733,11 @@ impl TargetSlotAST {
     /// Checks the slot's structural bounds.
     fn check(&self) -> JResult<()> {
         self.check_chooser()?;
+        if self.per_player.is_some()
+            && (self.per_player != Some(true) || self.per_opponent.is_some())
+        {
+            return Err("perPlayer is true or absent and excludes perOpponent".into());
+        }
         if self.random.is_some()
             && (self.random != Some(true)
                 || self.min == 0
@@ -734,6 +748,7 @@ impl TargetSlotAST {
                 || self.previous.is_some()
                 || self.if_cost.is_some()
                 || self.per_opponent.is_some()
+                || self.per_player.is_some()
                 || self.single_graveyard.is_some())
         {
             return Err("random is true or absent and needs a fixed number of targets".into());
@@ -792,7 +807,7 @@ impl TargetSlotAST {
         if self.group.is_some() || self.total.is_some() {
             use crate::expr::Zone;
             if self.previous.is_some()
-                || self.per_opponent == Some(true)
+                || self.per_seat()
                 || self.single_graveyard == Some(true)
                 || self.max < 2
                 || !matches!(&self.selector, ObjectSelectorAST::Filter(f)
@@ -815,7 +830,7 @@ impl TargetSlotAST {
                         self.x_bound != Some(XBound::Exact)
                     }
                 || self.single_graveyard == Some(true)
-                || self.per_opponent == Some(true)
+                || self.per_seat()
                 || self.if_cost.is_some() && self.previous != Some(PreviousTarget::Different))
         {
             return Err(
@@ -824,7 +839,7 @@ impl TargetSlotAST {
                     .into(),
             );
         }
-        if self.per_opponent == Some(true)
+        if self.per_seat()
             && (self.min > 1
                 || self.max != u32::MAX
                 || self.x_bound.is_some()
@@ -861,6 +876,7 @@ impl FromJson for TargetSlotAST {
             single_graveyard: opt_bool(&mut o, "singleGraveyard")?,
             random: opt_bool(&mut o, "random")?,
             per_opponent: opt_bool(&mut o, "perOpponent")?,
+            per_player: opt_bool(&mut o, "perPlayer")?,
             only_as_chosen: o
                 .opt("onlyAsChosen")?
                 .map(PredicateAST::from_json)
@@ -907,6 +923,7 @@ impl Members for TargetSlotAST {
         put_opt(m, "xBound", self.x_bound.as_ref())?;
         put_opt(m, "singleGraveyard", self.single_graveyard.as_ref())?;
         put_opt(m, "perOpponent", self.per_opponent.as_ref())?;
+        put_opt(m, "perPlayer", self.per_player.as_ref())?;
         put_opt(m, "group", self.group.as_ref())?;
         put_opt(m, "total", self.total.as_ref())?;
         put_opt(m, "previous", self.previous.as_ref())?;

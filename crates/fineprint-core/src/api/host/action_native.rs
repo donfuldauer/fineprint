@@ -214,6 +214,17 @@ impl World {
             return Err(unsupported(id));
         }
         match id {
+            "native.ability.gain"
+            | "native.action.discard_or_sacrifice"
+            | "native.choice.numbers"
+            | "native.control.pass"
+            | "native.life.redistribute"
+            | "native.permanent.reveal_face_down"
+            | "native.player.keep"
+            | "native.text.change"
+            | "native.zone.random_pile" => {
+                self.run_shared_native(id, choices, &ctx, call.params)?;
+            }
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
             "native.choice.store" if call.params.len() == 2 => {
                 self.store_word(choices, &ctx, call.params)?;
