@@ -159,12 +159,17 @@ fn replacing_rule(
         }
         "EXILE_AS_RESOLVES" => {
             // The objects are fixed when the effect is created, as `bound:objects`.
-            let spells: Vec<Value> = param("bound:objects")
+            let mut spells: Vec<Value> = param("bound:objects")
                 .map(|v| v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]))
                 .unwrap_or_default()
                 .into_iter()
                 .map(|id| json!({"pred":"SAME_AS","ref":"GRANT_SOURCE","grantObject":id}))
                 .collect();
+            if spells.is_empty() {
+                // A definition fixes none yet, and an effect may find none: no spell matches.
+                spells.push(json!({"op":"AND","conditions":[{"pred":"IS_TOKEN"},
+                    {"op":"NOT","condition":{"pred":"IS_TOKEN"}}]}));
+            }
             let named = param("objects").is_some_and(|v| {
                 matches!(
                     serde_json::from_value((*v).clone()),

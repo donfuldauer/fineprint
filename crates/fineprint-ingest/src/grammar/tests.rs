@@ -5717,3 +5717,58 @@ fn req_ing_009_rounded_amounts_and_shared_damage() {
         "Target player loses a third of their life.",
     ]);
 }
+
+fn written(ast: Value, native: &[&str]) -> ParsedAbility {
+    ParsedAbility {
+        ast: serde_json::from_value(ast).unwrap(),
+        required_native: native.iter().map(|n| (*n).to_owned()).collect(),
+        mode_costs: std::collections::BTreeMap::new(),
+        confidence: 100,
+        residue: String::new(),
+    }
+}
+
+/// REQ-ING-005. CR 607.2d. A land type can be set to the second of two chosen types.
+#[test]
+fn req_ing_005_the_second_chosen_type_sets_a_land_type() {
+    let enters = json!([{"kind":"REPLACEMENT","abilityId":"test.choice",
+        "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+        "replaceWith":[{"op":"CHOOSE","store":"chosenType","choice":{
+            "chooser":{"ref":"CONTROLLER"},"kind":"CREATURE_TYPE","min":{"LITERAL":2},
+            "max":{"LITERAL":2},"candidates":{"ENUM":["Island","Swamp","Forest"]}}}]}]);
+    let sets = json!([{"kind":"STATIC","abilityId":"test.type","effects":[{"type":"CHAR",
+        "layer":"4","affected":{"zones":["BATTLEFIELD"],"pred":"HAS_SUBTYPE",
+            "value":{"textToken":"chosenType"}},
+        "modification":{"op":"SET_TYPES","chosenLandType":"chosenType2"}}]}]);
+    let mut lines = [written(enters, &[]), written(sets, &[])];
+    let before = lines.clone();
+    assert!(
+        !lines
+            .iter()
+            .any(|l| super::chosen::names_land_choice(&l.ast))
+    );
+    assert!(super::chosen::link(&mut lines).is_empty());
+    assert_eq!(lines, before);
+    // Without a line that makes the choice.
+    assert_eq!(super::chosen::link(&mut lines[1..]), [0]);
+}
+
+/// REQ-ING-010. CR 107.3a. A line can have a mana ability and the least X of that ability.
+#[test]
+fn req_ing_010_mana_ability_with_its_least_x() {
+    let line = |about: &str, action: &str| {
+        written(
+            json!([{"kind":"ACTIVATED","abilityId":"test.mana","isManaAbility":true,
+                "cost":[{"cost":"TAP_SOURCE"}],
+                "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,
+                    "params":{"mana":"{C}","player":{"ref":"CONTROLLER"},"amount":1}}]},
+            {"kind":"STATIC","abilityId":"test.least","effects":[{"type":"RULE",
+                "kind":"PROHIBITION","action":action,"objects":{"ref":"SELF"},
+                "ability":about,"xMin":1}]}]),
+            &["native.mana.add"],
+        )
+    };
+    assert!(line("test.mana", "ACTIVATE").supports_native());
+    assert!(!line("test.other", "ACTIVATE").supports_native());
+    assert!(!line("test.mana", "CAST").supports_native());
+}

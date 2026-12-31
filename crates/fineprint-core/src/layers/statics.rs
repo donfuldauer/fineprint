@@ -1930,7 +1930,13 @@ fn donor_selector(sel: &ObjectSelectorAST) -> bool {
         return false;
     };
     match f.zones.as_deref() {
-        Some([Zone::Battlefield | Zone::Exile]) => gate_selector(sel),
+        Some([Zone::Battlefield]) => gate_selector(sel),
+        // No layer changes a card in exile, so the same tests are settled there.
+        Some([Zone::Exile]) => {
+            let mut card = f.clone();
+            card.zones = None;
+            gate_selector(&ObjectSelectorAST::Filter(card))
+        }
         Some([Zone::Library]) => {
             let mut card = f.clone();
             let one = card.count.take();
@@ -2936,6 +2942,8 @@ fn gate(a: &StaticAbilityAST) -> Option<&PredicateAST> {
     let early = settled_early(condition);
     let later = a.effects.iter().all(|e| match e {
         StaticEffect::Char(c) if matches!(c.layer, Layer::L4 | Layer::L5) => early,
+        // CR 613.1c. The same facts are settled before a name is set.
+        StaticEffect::Char(c) if c.layer == Layer::L3 && c.modification.op == "SET_NAME" => early,
         StaticEffect::Char(c) => {
             matches!(c.layer, Layer::L6 | Layer::L7b | Layer::L7c | Layer::L7d)
         }
@@ -2968,8 +2976,10 @@ fn settled_early(condition: &PredicateAST) -> bool {
             match lhs.as_ref() {
                 ValueExpressionAST::PlayerAttr { .. } => true,
                 ValueExpressionAST::Memory(k) => {
-                    matches!(k.as_str(), "turn.controllerActive" | "source.counters")
-                        || TURN_WINDOWS.contains(&k.as_str())
+                    matches!(
+                        k.as_str(),
+                        "turn.controllerActive" | "source.counters" | "intensity"
+                    ) || TURN_WINDOWS.contains(&k.as_str())
                 }
                 // Recorded as it happened; no layer changes it now.
                 ValueExpressionAST::History(_) => gate_value(lhs),
@@ -3195,11 +3205,11 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<(GameState, Ski
     });
     let (game, more) = install(board, strict, Some(&values))?;
     skipped.extend(more);
-    // A conditional type or color change can enable or disable later gates.
+    // A conditional name, type or color change can enable or disable later gates.
     // Its own condition is independent of layers four through seven.
     let game = if game.effect_generators().values().any(|link| {
         matches!(&link.ability, AbilityAST::Static(a) if a.base.condition.is_some()
-            && a.effects.iter().any(|e| matches!(e,StaticEffect::Char(c) if matches!(c.layer, Layer::L4 | Layer::L5))))
+            && a.effects.iter().any(|e| matches!(e,StaticEffect::Char(c) if matches!(c.layer, Layer::L3 | Layer::L4 | Layer::L5))))
     }) {
         let values = count_values(&Board {
             game: &game,

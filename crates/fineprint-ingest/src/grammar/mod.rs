@@ -299,9 +299,30 @@ impl ParsedAbility {
                         }
                 }
                 AbilityAST::Spell(_) => true,
+                AbilityAST::Static(rule) => limits_own_x(rule, &self.ast),
                 _ => false,
             }))
     }
+}
+
+/// CR 107.3a. Whether `a` only states the least X of an activated ability among `line`, as "X can't
+/// be 0" does in the line of that ability.
+fn limits_own_x(a: &fineprint_dsl::ability::StaticAbilityAST, line: &[AbilityAST]) -> bool {
+    use fineprint_dsl::ability::{RuleKind, StaticEffect};
+    !a.effects.is_empty()
+        && a.effects.iter().all(|effect| {
+            let StaticEffect::Rule(rule) = effect else {
+                return false;
+            };
+            let about = rule.params.get("ability").and_then(Value::as_str);
+            rule.kind == RuleKind::Prohibition
+                && rule.params.get("action").is_some_and(|v| v == "ACTIVATE")
+                && rule.params.contains_key("xMin")
+                && line.iter().any(|other| {
+                    matches!(other, AbilityAST::Activated(b)
+                        if Some(b.base.ability_id.as_str()) == about)
+                })
+        })
 }
 
 // A granted or created ability has its own source. The tokenizer marks

@@ -1262,9 +1262,10 @@ impl World {
                         return [false, false];
                     };
                     let legal = self.script_candidates(ctx, slot, effect, spell);
+                    let (min, max) = self.slot_bounds(ctx, slot);
                     let follower = crate::choice::TargetSlot {
-                        min: u64::from(slot.min),
-                        max: u64::from(slot.max),
+                        min: u64::from(min),
+                        max: u64::from(max),
                         previous: slot.previous,
                         groups: self.target_partitions(slot, &legal),
                         distinct_groups: false,
@@ -1304,9 +1305,9 @@ impl World {
                                         .legal
                                         .iter()
                                         .filter(|&&t| follower.follows(Some(&[a]), &[t]))
-                                        .take(slot.min as usize)
+                                        .take(min as usize)
                                         .count()
-                                        >= slot.min as usize
+                                        >= min as usize
                             })
                     {
                         // CR 601.2b–c. A conditional follower only
@@ -3017,7 +3018,10 @@ impl ResolveState for World {
         let source = e.source.or(Some(e.id));
         self.leaving_out(choices, Some(name), source, |w, choices| {
             let trained = w.training_source(e, index);
-            w.carry_out_step(choices, e, index, check)?;
+            let outer = w.play.hooks.resolving.replace(e.id);
+            let done = w.carry_out_step(choices, e, index, check);
+            w.play.hooks.resolving = outer;
+            done?;
             match trained {
                 // CR 702.149. Only if at least one counter was put on it.
                 Some((id, n)) if w.plus_counters(id) > n => crate::effects::EffectHost::note_deeds(

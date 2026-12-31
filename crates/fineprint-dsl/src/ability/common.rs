@@ -679,12 +679,19 @@ impl TargetSlotAST {
         }
         if self.previous.is_some()
             && (self.slot == 0
+                // CR 107.3a. X is known before the targets are chosen.
                 || self.x_bound.is_some()
+                    && (self.x_bound != Some(XBound::Exact)
+                        || self.previous == Some(PreviousTarget::Different))
                 || self.single_graveyard == Some(true)
                 || self.per_opponent == Some(true)
                 || self.if_cost.is_some() && self.previous != Some(PreviousTarget::Different))
         {
-            return Err("previous needs fixed bounds and allows ifCost only for DIFFERENT".into());
+            return Err(
+                "previous needs fixed bounds or, except for DIFFERENT, xBound EXACT, and allows \
+                 ifCost only for DIFFERENT"
+                    .into(),
+            );
         }
         if self.per_opponent == Some(true)
             && (self.min > 1

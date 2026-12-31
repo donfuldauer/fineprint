@@ -208,7 +208,11 @@ impl World {
     /// The ability that is resolving, as the card of its source has it, and that card.
     fn this_ability(&self) -> Option<(CardId, AbilityAST)> {
         use crate::resolve::EntryKind;
-        let entry = self.play.stack.last()?;
+        let stack = &self.play.stack;
+        let entry = match self.play.hooks.resolving {
+            Some(id) => stack.iter().find(|e| e.id == id)?,
+            None => stack.last()?,
+        };
         let source = entry.source?;
         let card = self
             .zones
@@ -582,7 +586,8 @@ impl World {
                         && let Some(params) = &mut probe.params
                     {
                         params.remove("costFromMana");
-                        params.insert("cost".into(), serde_json::json!([{"cost":"PAY_MANA","mana":"{1}"}]));
+                        let cost = crate::keywords::mana_cost_param(&k.keyword, &serde_json::json!("{1}"));
+                        params.insert("cost".into(), cost);
                     }
                     crate::keywords::ALL_KEYWORDS.expand(&probe).is_err()
                 })

@@ -33,10 +33,7 @@ fn movement(step: &Instruction) -> Option<&Instruction> {
             shuffle_first: None | Some(false),
             ..
         } => Some(step),
-        I::Move {
-            face_down: None | Some(false),
-            ..
-        } => Some(step),
+        I::Move { .. } => Some(step),
         // docs/EXT-DIGITAL.md. The cards that these actions find or make.
         I::NativeEffect(n)
             if n.id == "native.digital"
@@ -603,12 +600,23 @@ impl Instruction {
                     }
                 } else if choice.kind == ChoiceKind::Player {
                     use crate::expr::ValueExpressionAST::Literal;
-                    if !matches!(choice.candidates, Some(ChoiceCandidates::Players(_)))
+                    // The players of a predicate, which says nothing about zones or an order.
+                    let described = matches!(&choice.candidates,
+                        Some(ChoiceCandidates::Selector(crate::expr::ObjectSelectorAST::Filter(f)))
+                            if f.predicate.is_some()
+                                && f.zones.is_none()
+                                && f.count.is_none()
+                                && f.ordering.is_none());
+                    if !(described
+                        || matches!(choice.candidates, Some(ChoiceCandidates::Players(_))))
                         || !matches!(choice.min, Some(Literal(1)))
                         || !matches!(choice.max, Some(Literal(1)))
                         || choice.up_to == Some(true)
                     {
-                        return Err("CHOOSE_FROM needs exactly one PLAYER from PLAYERS".into());
+                        return Err(
+                            "CHOOSE_FROM needs exactly one PLAYER from PLAYERS or a predicate"
+                                .into(),
+                        );
                     }
                 } else if choice.kind != ChoiceKind::Objects
                     || !matches!(choice.candidates, Some(ChoiceCandidates::Selector(_)))
@@ -755,6 +763,18 @@ impl Instruction {
                     )
                 {
                     return Err("FOLLOW_MOVE needs a battlefield departure for this filter".into());
+                }
+                // CR 406.3, 708.2. Nobody could name the cards otherwise.
+                if bind_hidden.is_none()
+                    && matches!(
+                        action,
+                        Some(I::Move {
+                            face_down: Some(true),
+                            ..
+                        })
+                    )
+                {
+                    return Err("FOLLOW_MOVE of a face-down movement needs bindHidden".into());
                 }
                 if body.len() < 2 || action.is_none() {
                     return Err("FOLLOW_MOVE needs a movement followed by an effect".into());

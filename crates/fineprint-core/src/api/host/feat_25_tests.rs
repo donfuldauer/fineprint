@@ -427,6 +427,10 @@ fn req_cast_002_bans_on_described_players() {
         "pred":"MANA_VALUE","cmp":"GT","value":lands(json!({"ref":"AFFECTED"}))}}));
     assert!(!refused("Artifact", costly.clone()));
     set(&mut w, source, costly);
+    let elsewhere = rule(json!({"type":"RULE","kind":"PROHIBITION","action":"CAST",
+        "players":{"ref":"EACH_OPPONENT"},"objects":{"zones":["STACK"],
+        "pred":"OWNED_BY","player":{"ref":"AFFECTED"}}}));
+    assert!(refused("Artifact", elsewhere));
     let params = banned(&w, P2).unwrap();
     assert_eq!(params["objects"]["value"], json!({"LITERAL":1}));
     assert!(banned(&w, P1).is_none());
@@ -560,6 +564,8 @@ fn req_dsl_014_miracle_for_a_reduced_mana_cost() {
     let given = |params: Value| keyword(of_zone("HAND"), "MIRACLE", params);
     let reduced = given(json!({"costFromMana":true,"reduce":4}));
     assert!(!refused("Enchantment", reduced.clone()));
+    let twice = json!({"costFromMana":true,"reduce":4,"reduceGeneric":4});
+    assert!(refused("Enchantment", given(twice)));
     let both = json!({"costFromMana":true,"cost":{"cost":"PAY_MANA","mana":"{0}"}});
     assert!(
         super::combat::ALL_KEYWORDS
@@ -605,6 +611,9 @@ fn req_dsl_010_names_and_players_described() {
         "min":{"LITERAL":1},"max":{"LITERAL":1},"candidates":{"SELECTOR":holders}},"bindAs":"$p",
         "body":[{"op":"LOSE_LIFE","player":{"ref":"BOUND","var":"$p"},"amount":{"LITERAL":1}}]});
     round_trip(&step);
+    let mut zoned = step.clone();
+    zoned["choice"]["candidates"]["SELECTOR"]["zones"] = json!(["BATTLEFIELD"]);
+    assert!(serde_json::from_value::<Instruction>(zoned).is_err());
     run(&mut w, source, step);
     assert_eq!((life(&w, P1), life(&w, P2)), (20, 19));
 }

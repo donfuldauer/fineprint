@@ -200,6 +200,45 @@ fn req_layer_001_name_set_by_an_effect() {
     assert_eq!(names.into_iter().collect::<Vec<_>>(), ["test.new"]);
 }
 
+/// REQ-LAYER-001. CR 611.3a, 613.1c. A static ability sets a name while its source has counters. A
+/// condition that later layers can change is refused.
+#[test]
+fn req_layer_001_name_set_under_an_early_condition() {
+    let named_if = |lhs: Value| {
+        let mut all = change(
+            "3",
+            json!({"ref":"SELF"}),
+            json!({"op":"SET_NAME","name":"test.new"}),
+        );
+        all[0]["condition"] = json!({"pred":"COMPARE","cmp":"GE","lhs":lhs,"rhs":{"LITERAL":2}});
+        all
+    };
+    let marks = named_if(json!({"AGGREGATE":{"op":"SUM","attr":"COUNTERS",
+        "selector":{"zones":["BATTLEFIELD"],"pred":"SAME_AS","ref":"SELF"}}}));
+    assert!(!refused("Artifact", marks.clone()));
+    assert!(!refused(
+        "Artifact",
+        named_if(json!({"MEMORY":"intensity"}))
+    ));
+    let creatures = json!({"COUNT":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}});
+    assert!(refused("Artifact", named_if(creatures)));
+    let (mut w, source) = main_phase();
+    set(&mut w, source, marks);
+    let renamed = |w: &World| {
+        let view = InterpEnv::object(w, source).unwrap();
+        view.characteristics.names.contains("test.new")
+    };
+    assert!(!renamed(&w));
+    run(
+        &mut w,
+        source,
+        json!({"op":"PUT_COUNTERS","objects":{"ref":"SELF"},"kind":"charge",
+            "count":{"LITERAL":2}}),
+    );
+    live(&mut w);
+    assert!(renamed(&w));
+}
+
 /// REQ-LAYER-001. CR 205.1a, 205.3i. Losing the land types keeps the other subtypes.
 #[test]
 fn req_layer_001_loses_all_land_types() {
@@ -230,6 +269,13 @@ fn req_layer_001_activations_of_exiled_cards() {
     };
     assert!(!refused("Artifact", gains(json!(true))));
     assert!(refused("Artifact", gains(json!(false))));
+    let marked = json!({"zones":["EXILE"],"op":"AND","conditions":[
+        {"pred":"OWNED_BY","player":me()},{"pred":"HAS_COUNTER","kind":"k"}]});
+    let marked = json!({"op":"GAIN_ACTIVATIONS","cards":marked});
+    assert!(!refused(
+        "Artifact",
+        change("6", json!({"ref":"SELF"}), marked)
+    ));
     let (mut w, source) = main_phase();
     let card = put(&mut w, P1, ZoneKind::Exile, "Artifact");
     let mut ability = activated("BATTLEFIELD");
@@ -480,6 +526,44 @@ fn req_cast_001_target_with_the_controller_of_the_first() {
     assert!(fits(ChoiceTarget::Object(first), mate));
     assert!(fits(ChoiceTarget::Player(P2), mate));
     assert!(!fits(ChoiceTarget::Object(first), source));
+}
+
+/// REQ-CAST-001. CR 107.3a, 601.2c. X targets that the controller of the first target controls.
+#[test]
+fn req_cast_001_x_targets_with_one_controller() {
+    use super::resolve::Announce;
+    let spell = |link: &str| {
+        let creature = json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"});
+        json!([{"kind":"SPELL","abilityId":"test.spell","targets":[
+            {"slot":0,"min":1,"max":1,"selector":creature},
+            {"slot":1,"min":0,"max":u32::MAX,"xBound":"EXACT","previous":link,
+                "selector":creature}],
+            "effect":[{"op":"DESTROY","objects":{"ref":"TARGET","slot":1}}]}])
+    };
+    let reads = |link: &str| {
+        serde_json::from_value::<Vec<fineprint_dsl::ability::AbilityAST>>(spell(link)).is_ok()
+    };
+    assert!(reads("OWNED_BY") && reads("CONTROLLED_BY") && !reads("DIFFERENT"));
+    let (mut w, _) = main_phase();
+    for owner in [P1, P2, P2] {
+        put(&mut w, owner, ZoneKind::Battlefield, "Creature");
+    }
+    let object = put(&mut w, P1, ZoneKind::Hand, "Sorcery");
+    face(&mut w, object).mana_cost = fineprint_dsl::mana::ManaCostDSL::parse("{X}").ok();
+    set(&mut w, object, spell("SAME_CONTROLLER"));
+    let req = CastRequest {
+        caster: P1,
+        object,
+        kind: CastKind::Spell {
+            face_index: 0,
+            cast_mode: "NORMAL".into(),
+        },
+    };
+    // Each player has two creatures at most, though there are three or more in all.
+    for (x, legal) in [(0, true), (2, true), (3, false)] {
+        let found = w.announce_at(&req, Some(x));
+        assert_eq!(matches!(found, Announce::Legal(_)), legal, "{x}");
+    }
 }
 
 /// REQ-DSL-010. CR 608.2h. An iteration can include the objects that are gone.

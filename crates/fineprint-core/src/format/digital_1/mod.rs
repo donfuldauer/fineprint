@@ -213,9 +213,10 @@ impl Edit {
                         continue;
                     };
                     params.remove("costFromMana");
+                    let cost = serde_json::json!(cost);
                     params.insert(
                         "cost".into(),
-                        serde_json::json!([{"cost":"PAY_MANA","mana":cost}]),
+                        crate::keywords::mana_cost_param(&k.keyword, &cost),
                     );
                 }
                 let base = match &mut grant {

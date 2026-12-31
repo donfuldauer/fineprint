@@ -246,7 +246,7 @@ fn req_fmt_004_perpetual_keyword_for_the_mana_cost() {
         let abilities = face(w, id).abilities.clone();
         abilities.iter().any(|a| {
             let v = serde_json::to_value(a).unwrap();
-            v["keyword"] == "UNEARTH" && v["params"]["cost"][0]["mana"] == "{1}{B}"
+            v["keyword"] == "UNEARTH" && v["params"]["cost"]["mana"] == "{1}{B}"
         })
     };
     for id in [priced, free] {
@@ -256,6 +256,67 @@ fn req_fmt_004_perpetual_keyword_for_the_mana_cost() {
     assert!(face(&mut w, free).abilities.is_empty());
     let unknown = json!({"abilities":[{"kind":"KEYWORD","abilityId":"g","keyword":"NOTHING"}]});
     assert!(fails(&w, source, perpetual(json!({"ref":"SELF"}), unknown)));
+}
+
+/// REQ-FMT-004. CR 608.2. "This ability" is the one that resolves, also under a spell that was cast
+/// meanwhile.
+#[test]
+fn req_fmt_004_this_ability_below_another_entry() {
+    use crate::resolve::{EntryKind, ResolveState, SourceView, StackEntry, TargetCheck};
+    let (mut w, source) = digital_phase();
+    let other = put(&mut w, P1, ZoneKind::Battlefield, "Artifact");
+    let lose = perpetual(json!({"ref":"SELF"}), json!({"loseThisAbility":true}));
+    let ability = |id: &str, step: &Value| {
+        json!([{"kind":"ACTIVATED","abilityId":id,"cost":[{"cost":"TAP_SOURCE"}],
+            "effect":[step]}])
+    };
+    let plain = gain(json!({"LITERAL":1}));
+    set(&mut w, source, ability("test.lost", &lose));
+    set(&mut w, other, ability("test.kept", &plain));
+    let entries = [(source, &lose), (other, &plain)].map(|(from, step)| StackEntry {
+        id: w.ids.issue().unwrap(),
+        source: Some(from),
+        owner: P1,
+        controller: P1,
+        kind: EntryKind::Activated,
+        targets: vec![],
+        instructions: vec![op(step.clone())],
+        has_intervening_if: false,
+    });
+    w.play.stack.extend(entries.iter().cloned());
+    w.execute_instruction(
+        &mut ChoiceContext::auto_default(),
+        &entries[0],
+        0,
+        &TargetCheck::default(),
+        SourceView::Current,
+    )
+    .unwrap();
+    assert!(face(&mut w, source).abilities.is_empty());
+    assert_eq!(face(&mut w, other).abilities.len(), 1);
+    assert!(w.play.hooks.resolving.is_none());
+}
+
+/// REQ-ZONE-002. CR 406.3. A face-down movement can be followed, with the hidden cards bound.
+#[test]
+fn req_zone_002_following_a_face_down_movement() {
+    let follow = json!({"op":"FOLLOW_MOVE","bind":"$gone","bindHidden":true,"body":[
+        {"op":"MOVE","objects":it(),"toZone":"EXILE","faceDown":true},
+        {"op":"FOR_EACH","iterator":{"ref":"BOUND","var":"$gone"},"bind":"$one",
+            "body":[gain(json!({"LITERAL":1}))]}]});
+    round_trip(&follow);
+    let mut open = follow.clone();
+    open.as_object_mut().unwrap().remove("bindHidden");
+    unreadable(open);
+    let (mut w, source) = main_phase();
+    let card = put(&mut w, P1, ZoneKind::Hand, "Creature");
+    let physical = w.zones.object(card).unwrap().card;
+    let before = w.game.player(P1).unwrap().life();
+    run_as(&mut w, &named(card)(source), follow);
+    let gone = w.zones.object_of_card(physical).unwrap();
+    let gone = w.zones.object(gone).unwrap();
+    assert!(gone.zone == ZoneId::Exile && gone.face_down);
+    assert_eq!(w.game.player(P1).unwrap().life(), before + 1);
 }
 
 /// REQ-FMT-004. Without a printed amount the intensity starts at 0. A static ability reads it.

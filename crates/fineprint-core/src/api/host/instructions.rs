@@ -78,6 +78,9 @@ pub(super) struct Hooks {
     pub(super) resolved_spell: Option<ObjectId>,
     pub(super) revealed_on_draw: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,
+    // The entry of the stack whose instruction is being carried out: a spell that it casts lies
+    // above it. Empty between two decisions, so it is never encoded or hashed.
+    pub(super) resolving: Option<ObjectId>,
     // The X chosen for the object that is resolving (CR 107.3f). Empty between two decisions, so
     // it is never encoded or hashed.
     pub(super) resolving_x: Option<super::undefined_x::ResolvingX>,
@@ -114,7 +117,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
 
 pub(super) use crate::interp::moved_key;
 

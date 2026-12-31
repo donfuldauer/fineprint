@@ -3,7 +3,8 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Keywords that an effect gives to cards with a cost "equal to its mana cost" (REQ-DSL-014;
-//! CR 118.9, 118.6): `costFromMana` in place of `cost`, with an optional `reduceGeneric`. The cost
+//! CR 118.9, 118.6): `costFromMana` in place of `cost`, with an optional `reduceGeneric`
+//! (miracle also calls it `reduce`). The cost
 //! is filled in from the evaluated card, so every reader of the ability sees a fixed cost.
 
 use fineprint_dsl::ability::{AbilityAST, KeywordInstanceAST};
@@ -12,6 +13,8 @@ use serde_json::{Value, json};
 
 const FLAG: &str = "costFromMana";
 const LESS: &str = "reduceGeneric";
+/// The name that miracle has for [`LESS`].
+const MIRACLE_LESS: &str = "reduce";
 
 /// The keywords with one mana cost that is filled in here. FLASHBACK and ESCAPE read the flag
 /// themselves, as part of their own definition.
@@ -40,7 +43,12 @@ fn filled(k: &KeywordInstanceAST, mana: Option<&ManaCostDSL>) -> Option<KeywordI
     if params.remove(FLAG)? != true || params.contains_key("cost") {
         return None;
     }
-    let mut less = match params.remove(LESS) {
+    let own = (k.keyword == "MIRACLE").then_some(MIRACLE_LESS);
+    let less = match (params.remove(LESS), own.and_then(|key| params.remove(key))) {
+        (Some(_), Some(_)) => return None,
+        (one, other) => one.or(other),
+    };
+    let mut less = match less {
         None => 0,
         Some(n) => u32::try_from(n.as_u64()?).ok().filter(|n| *n > 0)?,
     };
@@ -53,9 +61,20 @@ fn filled(k: &KeywordInstanceAST, mana: Option<&ManaCostDSL>) -> Option<KeywordI
         other => *other,
     });
     let mana = ManaCostDSL::new(symbols.collect()).ok()?;
-    let cost: Value = json!({"cost":"PAY_MANA","mana":mana});
+    let cost = mana_cost_param(&k.keyword, &json!(mana));
     params.insert("cost".into(), cost);
     Some(k)
+}
+
+/// The parameter `cost` of `keyword` for paying `mana`: one cost, or a list for a keyword that
+/// takes a list.
+pub(crate) fn mana_cost_param(keyword: &str, mana: &Value) -> Value {
+    let one = json!({"cost":"PAY_MANA","mana":mana});
+    let list = super::ALL_KEYWORDS.get(keyword).is_some_and(|k| {
+        let mut params = k.params.iter();
+        params.any(|p| p.name == "cost" && p.kind == super::ParamKind::CostList)
+    });
+    if list { json!([one]) } else { one }
 }
 
 /// CR 118.6. The ability `a` as a card with the mana cost `mana` has it, or `None` if it can't have

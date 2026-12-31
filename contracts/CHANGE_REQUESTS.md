@@ -5918,3 +5918,10 @@ Behaviour of existing definitions that changes:
 - CUMULATIVE_UPKEEP asks its price once per age counter in one payment.
 - CONTROL_CHANGED of SELF belongs to the former controller; the filter `gained` gives it to the new one.
 - The conditions of activated abilities with the timings BEFORE_ATTACKERS and its kin close after the first combat phase of the turn.
+Corrections of these shapes:
+- GAIN_ACTIVATIONS from exile, EXILE_AS_RESOLVES, PLAYER candidates of a SELECTOR, and AFFECTED in the MANA_VALUE `value` of a PROHIBITION of CAST can be registered.
+- `costFromMana` fills in one cost or a list, as the keyword takes it. MIRACLE takes `reduce` or `reduceGeneric`, not both.
+- FOLLOW_MOVE takes a face-down MOVE, only with `bindHidden`.
+- `previous` OWNED_BY, CONTROLLED_BY and SAME_CONTROLLER allow `xBound` EXACT.
+- SET_NAME in a static ability takes a condition that is settled before layer 4. `intensity` is one of those for the layers 3 to 5.
+- `gainThisAbility` and `loseThisAbility` mean the ability that resolves, also under a spell cast meanwhile.

@@ -1145,7 +1145,7 @@ pub(super) fn bind_face(
     }
     // The setting ability and the entry choice need each other.
     let choices: Vec<_> = (0..lines.len())
-        .filter(|&at| mentions(&lines[at].ast, "chosenLandType"))
+        .filter(|&at| super::chosen::names_land_choice(&lines[at].ast))
         .collect();
     let provides = |line: &super::ParsedAbility| {
         line.ast

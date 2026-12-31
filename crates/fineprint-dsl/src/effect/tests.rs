@@ -2716,9 +2716,9 @@ fn req_dsl_010_follow_move_is_a_nonempty_sequence() {
     departure["previousBind"] = json!("$original");
     let _: Instruction = accept(&departure.to_string());
     for action in [
-        json!({"op":"DRAW","player":plr(),"count":val()}),
+        json!({"op":"GAIN_LIFE","player":plr(),"amount":val()}),
         json!({"op":"MOVE","objects":obj(),"toZone":"EXILE","faceDown":true}),
-        json!({"op":"MAY","player":plr(),"body":[{"op":"DRAW","player":plr(),"count":val()}]}),
+        json!({"op":"MAY","player":plr(),"body":[{"op":"GAIN_LIFE","player":plr(),"amount":val()}]}),
         json!({"op":"MAY","player":plr(),"body":[
             {"op":"MOVE","objects":obj(),"toZone":"HAND"},{"op":"DRAW","player":plr(),"count":val()}
         ]}),

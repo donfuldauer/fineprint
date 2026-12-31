@@ -572,29 +572,42 @@ fn req_cast_001_permission_with_a_condition() {
 #[test]
 fn req_dsl_014_granted_cost_equal_to_the_mana_cost() {
     let (mut w, source) = main_phase();
-    let give = |keyword: &str, params: Value| {
-        json!([{"kind":"STATIC","abilityId":"test.give","effects":[{"type":"CHAR","layer":"L6",
-            "isCDA":false,"affects":{"zones":["HAND"],"op":"AND","conditions":[
+    let give = |zone: &str, keyword: &str, params: Value| {
+        json!([{"kind":"STATIC","abilityId":"test.give","effects":[{"type":"CHAR","layer":"6",
+            "affected":{"zones":[zone],"op":"AND","conditions":[
                 {"pred":"IS_CREATURE"},{"pred":"OWNED_BY","player":me()}]},
             "modification":{"op":"ADD_KEYWORD","keyword":keyword,"params":params}}]}])
     };
     let own = json!({"costFromMana":true});
-    for keyword in ["BLITZ", "MADNESS", "FORETELL"] {
-        assert!(
-            !refused("Creature", give(keyword, own.clone())),
-            "{keyword}"
-        );
+    let less = json!({"costFromMana":true,"reduceGeneric":2});
+    for (zone, keyword) in [
+        ("HAND", "BLITZ"),
+        ("HAND", "FORETELL"),
+        ("HAND", "MADNESS"),
+        ("HAND", "MIRACLE"),
+        ("GRAVEYARD", "EMBALM"),
+        ("GRAVEYARD", "ENCORE"),
+        ("GRAVEYARD", "ETERNALIZE"),
+        ("GRAVEYARD", "HARMONIZE"),
+        ("GRAVEYARD", "UNEARTH"),
+    ] {
+        for params in [&own, &less] {
+            assert!(
+                !refused("Creature", give(zone, keyword, params.clone())),
+                "{keyword}"
+            );
+        }
     }
     assert!(refused(
         "Creature",
-        give("MADNESS", json!({"costFromMana":false}))
+        give("HAND", "MADNESS", json!({"costFromMana":false}))
     ));
     let card = put(&mut w, P1, ZoneKind::Hand, "Creature");
     let without = put(&mut w, P1, ZoneKind::Hand, "Creature");
     cost(&mut w, card, "{1}{G}");
-    set(&mut w, source, give("MADNESS", own));
+    set(&mut w, source, give("HAND", "MADNESS", own));
     let given = w.granted_keywords(card, &["MADNESS"]);
     let given = serde_json::to_value(&given).unwrap();
-    assert_eq!(given[0]["params"]["cost"]["mana"], "{1}{G}");
+    assert_eq!(given[0]["params"]["cost"][0]["mana"], "{1}{G}");
     assert!(w.granted_keywords(without, &["MADNESS"]).is_empty());
 }
