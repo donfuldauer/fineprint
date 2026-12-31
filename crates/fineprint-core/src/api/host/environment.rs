@@ -94,6 +94,9 @@ impl World {
         {
             view.designations.insert("LEADER".into());
         }
+        for key in crate::layers::statics::StaticFacts::marks(self, view.id) {
+            view.designations.insert(key.into());
+        }
         if self.play.attacked.contains(&view.id) {
             view.designations.insert(ATTACKED_THIS_TURN.into());
         }
@@ -195,6 +198,9 @@ impl InterpEnv for World {
         use crate::designations::DesignationHost;
         match key {
             "game.dayNight" => Some(crate::layers::statics::StaticFacts::day_night_fact(self)),
+            "controller.boons" | "controller.spellsCastNotFromStartingDeck" => {
+                crate::layers::statics::StaticFacts::noted_fact(self, player, key)
+            }
             "controller.startedGame" => {
                 crate::layers::statics::StaticFacts::started_game(self, player)
             }

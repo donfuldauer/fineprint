@@ -120,6 +120,7 @@ pub fn choose_mode(
     modes: Vec<InstructionMode>,
 ) -> Instruction {
     Instruction::ChooseMode {
+        hidden: None,
         chooser,
         min,
         max,

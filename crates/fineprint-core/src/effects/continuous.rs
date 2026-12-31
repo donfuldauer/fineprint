@@ -415,6 +415,7 @@ fn dispatch<H: FlowHost>(
             one_shot,
             this_turn,
             duration,
+            terms,
         } => create_delayed(
             host,
             ctx,
@@ -422,7 +423,12 @@ fn dispatch<H: FlowHost>(
             effect,
             targets.as_deref(),
             captures.as_ref(),
-            (*one_shot, *this_turn == Some(true), duration.as_ref()),
+            (
+                *one_shot,
+                *this_turn == Some(true),
+                duration.as_ref(),
+                terms.as_deref(),
+            ),
         ),
         Instruction::ReflexiveTrigger {
             if_action_taken,
@@ -743,7 +749,12 @@ fn create_delayed<H: ContinuousHost>(
     effect: &[Instruction],
     targets: Option<&[TargetSlotAST]>,
     captures: Option<&BTreeMap<String, ObjectSelectorAST>>,
-    (one_shot, this_turn, duration): (bool, bool, Option<&DurationAST>),
+    (one_shot, this_turn, duration, terms): (
+        bool,
+        bool,
+        Option<&DurationAST>,
+        Option<&fineprint_dsl::effect::DelayedTerms>,
+    ),
 ) -> Result<(), Interrupt> {
     // CR 603.7d, CR 603.7e: the source of the creating spell or ability.
     let source = ctx
@@ -804,10 +815,41 @@ fn create_delayed<H: ContinuousHost>(
             EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true)),
         );
     }
-    let ability = delayed_ability(trigger, effect, targets);
+    let mut ability = delayed_ability(trigger, effect, targets);
+    let mut controllers = vec![ctx.controller];
+    if let Some(terms) = terms {
+        use fineprint_dsl::ability::{ActivationLimit, FilterValue};
+        let flag = || EventField::Value(FilterValue::Bool(true));
+        ability.intervening_if.clone_from(&terms.intervening_if);
+        if let Some(uses) = terms.uses {
+            ability.limit = Some(ActivationLimit {
+                per_turn: None,
+                per_game: Some(uses),
+            });
+            captured.insert(crate::triggers::LIMITED_USES.into(), flag());
+        }
+        if let Some(player) = &terms.player {
+            controllers = crate::interp::resolve_players(env(host), ctx, player)
+                .map_err(interp_err)?
+                .items;
+        }
+        if terms.not_this_turn == Some(true) {
+            let turn = i64::try_from(env(host).turn_number()).unwrap_or(i64::MAX);
+            captured.insert(
+                crate::triggers::AFTER_TURN.into(),
+                EventField::Value(FilterValue::Int(turn)),
+            );
+        }
+        if terms.boon == Some(true) {
+            captured.insert(crate::triggers::BOON.into(), flag());
+        }
+    }
     // CR 603.7a: it exists (and can trigger) only from now on; the host's store owns that.
-    host.register_delayed_trigger(source, ctx.controller, ability, captured, one_shot)
-        .map_err(host_err)?;
+    for controller in controllers {
+        let (ability, captured) = (ability.clone(), captured.clone());
+        host.register_delayed_trigger(source, controller, ability, captured, one_shot)
+            .map_err(host_err)?;
+    }
     Ok(())
 }
 

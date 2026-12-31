@@ -1337,6 +1337,7 @@ fn req_dsl_010_choose_mode_rules() {
         effect: vec![Instruction::Venture],
     });
     let mk = |min, max, ids: &[&str]| Instruction::ChooseMode {
+        hidden: None,
         chooser: ctrl(),
         min,
         max,
@@ -1362,6 +1363,7 @@ fn req_dsl_010_choose_mode_rules() {
 fn req_dsl_010_choose_mode_many_ids_and_duplicates() {
     let ids: Vec<String> = (0..200).map(|n| format!("m{n}")).collect();
     let mk = |ids: &[String]| Instruction::ChooseMode {
+        hidden: None,
         chooser: ctrl(),
         min: 0,
         max: 1,
@@ -1575,6 +1577,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             effect: vec![],
         },
         Instruction::CreateDelayedTrigger {
+            terms: None,
             targets: None,
             trigger: Trigger::State(PredicateAST::IsLand),
             effect: vec![],
@@ -1584,6 +1587,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             duration: None,
         },
         Instruction::CreateDelayedTrigger {
+            terms: None,
             targets: None,
             trigger: Trigger::State(PredicateAST::IsLand),
             effect: body.clone(),
@@ -1593,6 +1597,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             duration: None,
         },
         Instruction::CreateDelayedTrigger {
+            terms: None,
             targets: None,
             trigger: Trigger::State(PredicateAST::IsLand),
             effect: body.clone(),

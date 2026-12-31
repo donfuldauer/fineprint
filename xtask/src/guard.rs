@@ -923,7 +923,12 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("effects/flow.rs", "chooses_damage_source") => kind == "DamageRule",
         (
             "api/host/damage_rules.rs",
-            "damage_rule_fault" | "fix_damage_rule" | "register_damage_rules",
+            // CR 514.2. The last two find the permanents whose damage a rule keeps in cleanup.
+            "damage_rule_fault"
+            | "fix_damage_rule"
+            | "register_damage_rules"
+            | "keeps_damage"
+            | "damage_kept",
         ) => kind == "DamageRule",
         ("api/host/entry_ban.rs", "entry_ban_fault" | "without_banned_entries") => {
             kind == "Prohibition"

@@ -649,6 +649,7 @@ fn create_one(token: TokenSource) -> Instruction {
 /// A `CHOOSE_MODE{chooser, min:1, max:1, modes}` over `(id, effect)` modes.
 fn choose_one(chooser: PlayerSelectorAST, modes: Vec<(&str, Vec<Instruction>)>) -> Instruction {
     Instruction::ChooseMode {
+        hidden: None,
         chooser,
         min: 1,
         max: 1,
@@ -2002,6 +2003,7 @@ fn expand_earthbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordErro
     base.toughness = Some(PtValue::Int(0));
     let land = || ObjectSelectorAST::Ref(bound(EARTHBEND_VAR));
     let back = |kind, filters| Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: Trigger::Event(EventMatcher {
             kind,

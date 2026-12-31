@@ -410,6 +410,21 @@ fn instr_list(v: &Value, what: &str) -> JResult<Vec<Instruction>> {
 // ---------------------------------------------------------------------------------------------
 // Instruction
 
+/// What a delayed triggered ability can state besides its event and its end (CR 603.7).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DelayedTerms {
+    /// It triggers this many times, two or more, and is then gone (JSON `uses`).
+    pub uses: Option<u32>,
+    /// Who controls it; each of several players gets one. Absent: the controller of the effect.
+    pub player: Option<PlayerSelectorAST>,
+    /// Its intervening "if" (CR 603.4, JSON `interveningIf`). While it is false no use is spent.
+    pub intervening_if: Option<PredicateAST>,
+    /// If true, nothing in the turn in which it is created triggers it (JSON `notThisTurn`).
+    pub not_this_turn: Option<bool>,
+    /// If true, it is a boon of its controller (docs/EXT-DIGITAL.md).
+    pub boon: Option<bool>,
+}
+
 /// One effect instruction (REQ-DSL-010, SRS §14.4.5): a closed set of 87 operations, one
 /// variant per `op` (see [`Instruction::NAMES`]). The set grows only by a DSL minor version.
 /// Every instruction that involves a decision carries an optional `choice` ([`ChoiceSpec`],
@@ -1033,7 +1048,8 @@ pub enum Instruction {
     },
 
     // --- Delayed and reflexive triggers ---
-    /// `CREATE_DELAYED_TRIGGER{trigger, effect, captures?, oneShot, targets?, thisTurn?, duration?}` (CR 603.7).
+    /// `CREATE_DELAYED_TRIGGER{trigger, effect, captures?, oneShot, targets?, thisTurn?, duration?,
+    /// uses?, player?, interveningIf?, notThisTurn?, boon?}` (CR 603.7).
     CreateDelayedTrigger {
         /// Targets chosen as this triggered ability goes onto the stack.
         targets: Option<Vec<TargetSlotAST>>,
@@ -1049,6 +1065,8 @@ pub enum Instruction {
         this_turn: Option<bool>,
         /// An explicit end of combat, cleanup, or next-turn boundary.
         duration: Option<DurationAST>,
+        /// The rarer members, which stand next to the others in JSON. Never empty.
+        terms: Option<Box<DelayedTerms>>,
     },
     /// `REFLEXIVE_TRIGGER{ifActionTaken|payment, effect, targets?}` (CR 603.12).
     ReflexiveTrigger {
@@ -1132,8 +1150,10 @@ pub enum Instruction {
         /// Run unless the cost is paid (non-empty unless `ifPaid` is present).
         body: Vec<Instruction>,
     },
-    /// `CHOOSE_MODE{chooser, min, max, modes}`.
+    /// `CHOOSE_MODE{chooser, min, max, modes, hidden?}`.
     ChooseMode {
+        /// If true, only the chooser sees the question and the answer.
+        hidden: Option<bool>,
         /// Who chooses.
         chooser: PlayerSelectorAST,
         /// Least number of modes.
@@ -1274,6 +1294,9 @@ pub enum Instruction {
         previous_bind: Option<String>,
         /// Variable bound over the remaining instructions.
         bind: String,
+        /// If true, bind also the cards that arrived in a hidden zone (JSON `bindHidden`). For
+        /// changes that belong to the physical card, which only its owner sees there.
+        bind_hidden: Option<bool>,
         /// A movement followed by one or more instructions.
         body: Vec<Instruction>,
     },

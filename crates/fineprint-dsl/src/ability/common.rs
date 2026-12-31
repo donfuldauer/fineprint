@@ -410,6 +410,8 @@ crate::expr::json::wire_enum! {
         EqualManaValue => "EQUAL_MANA_VALUE",
         /// No two have the same mana value.
         DifferentManaValues => "DIFFERENT_MANA_VALUES",
+        /// All have names, and no two have a name in common (CR 201.2b).
+        DifferentNames => "DIFFERENT_NAMES",
         /// No two have the same controller.
         DifferentControllers => "DIFFERENT_CONTROLLERS",
         /// All have the same controller.
@@ -542,7 +544,11 @@ impl TargetSlotAST {
         self.per_opponent == Some(true)
             || matches!(
                 self.group,
-                Some(TargetGroup::DifferentManaValues | TargetGroup::DifferentControllers)
+                Some(
+                    TargetGroup::DifferentManaValues
+                        | TargetGroup::DifferentControllers
+                        | TargetGroup::DifferentNames
+                )
             )
     }
 
@@ -878,6 +884,9 @@ crate::expr::json::wire_enum! {
         Turn => "TURN",
         /// Once during this instance of the source's existence.
         Object => "OBJECT",
+        /// Not a mode of the latest choice for this instance of the source. For an ability that
+        /// triggers in each combat of its controller, that is the choice of their last combat.
+        LastCombat => "LAST_COMBAT",
     }
 }
 

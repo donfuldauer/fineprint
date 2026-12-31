@@ -2749,6 +2749,7 @@ pub(super) fn mana_branches(
             }
         }
         *effects = vec![Instruction::ChooseMode {
+            hidden: None,
             chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
             min: 1,
             max: 1,

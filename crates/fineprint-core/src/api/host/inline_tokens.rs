@@ -299,6 +299,16 @@ pub(super) fn misplaced(
 ) -> Option<String> {
     let op = map.get("op").and_then(Value::as_str)?;
     let to = match op {
+        // CR 407.2. Only a card of a library can be anted, by a plain move.
+        "MOVE" if map.get("toZone").is_some_and(|to| to == "ANTE") => {
+            let plain = map
+                .keys()
+                .all(|k| matches!(k.as_str(), "op" | "objects" | "toZone"))
+                && map
+                    .get("objects")
+                    .is_some_and(|o| o.get("zones") == Some(&serde_json::json!(["LIBRARY"])));
+            return (!plain).then(|| "MOVE to ANTE needs only cards of a LIBRARY".into());
+        }
         "MOVE" | "SEARCH_LIBRARY" => map.get("toZone")?,
         "MODIFY_EVENT" => map.get("set")?.get("to")?,
         "EXILE_UNTIL" => {

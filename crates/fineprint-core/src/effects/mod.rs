@@ -206,6 +206,10 @@ pub trait EffectHost: InterpEnv {
     /// Notes how much life the running LOSE_LIFE instruction made players lose, for
     /// [`InterpEnv::life_lost_this_way`].
     fn record_life_lost(&mut self, _amount: i64) {}
+    /// CR 407.2. Puts a card of a library into the ante, if this game has one.
+    fn ante_card(&mut self, _card: ObjectId) -> Result<(), Interrupt> {
+        Err(unsupported("MOVE to ANTE"))
+    }
     /// How much of `amount` damage from `source` to the permanent `target` would be excess damage.
     /// `None` for a host that can't tell.
     fn excess_of(&self, _source: ObjectId, _target: ObjectId, _amount: i64) -> Option<i64> {

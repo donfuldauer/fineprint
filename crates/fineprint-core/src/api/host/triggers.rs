@@ -3096,6 +3096,11 @@ impl World {
                 && let Some(source) = t.source
             {
                 let key = self.limit_key(source, &t.ability_id);
+                if period == fineprint_dsl::ability::ModePeriod::LastCombat && !s.modes.is_empty() {
+                    self.play
+                        .chosen_modes
+                        .retain(|(id, ability, _), _| *id != source || *ability != key);
+                }
                 for &mode in &s.modes {
                     self.play.chosen_modes.insert(
                         (source, key.clone(), mode),
@@ -6587,7 +6592,7 @@ mod registration_tests {
     fn req_event_002_mode_history_is_committed_on_placement() {
         use crate::choice::{ChoiceSession, Status};
         use fineprint_dsl::ability::ModePeriod;
-        for period in [ModePeriod::Object, ModePeriod::Turn] {
+        for period in [ModePeriod::Object, ModePeriod::Turn, ModePeriod::LastCombat] {
             let mut ability = modal(enters(), json!([gains("a", false), gains("b", false)]));
             let AbilityAST::Triggered(a) = &mut ability else {
                 unreachable!()
@@ -6623,7 +6628,7 @@ mod registration_tests {
             other.ability_id.push_str(".another");
             assert!(!w.mode_already_chosen(&other, 0));
             w.begin_turn(P2).unwrap();
-            assert_eq!(w.mode_already_chosen(&t, 1), period == ModePeriod::Object);
+            assert_eq!(w.mode_already_chosen(&t, 1), period != ModePeriod::Turn);
             let away = w
                 .move_card(source, ZoneKind::Exile, None, ZoneChangeCause::Other)
                 .unwrap();

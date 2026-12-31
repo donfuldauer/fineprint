@@ -601,6 +601,12 @@ fn move_objects<H: EffectHost>(
         // id is unknown before the batch executes, CR 400.7).
         return Err(unsupported("tapped"));
     }
+    if m.to_zone == fineprint_dsl::expr::Zone::Ante {
+        for id in objects_of(host, ctx, objects)? {
+            host.ante_card(id)?;
+        }
+        return Ok(());
+    }
     let to = destination("MOVE", m.to_zone).map_err(|why| unsupported(&why))?;
     let mut ids = objects_of(host, ctx, objects)?;
     if let Some(s) = spec {

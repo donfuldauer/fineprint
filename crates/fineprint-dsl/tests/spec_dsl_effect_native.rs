@@ -667,36 +667,42 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
             lock_affected_set: None,
         },
         Instruction::ChooseMode {
+            hidden: None,
             chooser: plr(),
             min: 2,
             max: 1,
             modes: vec![mode("m1"), mode("m2")],
         },
         Instruction::ChooseMode {
+            hidden: None,
             chooser: plr(),
             min: 0,
             max: 2,
             modes: vec![mode("m1")],
         },
         Instruction::ChooseMode {
+            hidden: None,
             chooser: plr(),
             min: 1,
             max: 1,
             modes: vec![],
         },
         Instruction::ChooseMode {
+            hidden: None,
             chooser: plr(),
             min: 1,
             max: 1,
             modes: vec![mode("m1"), mode("m1")],
         },
         Instruction::ChooseMode {
+            hidden: None,
             chooser: plr(),
             min: 1,
             max: 1,
             modes: vec![mode("")],
         },
         Instruction::ChooseMode {
+            hidden: None,
             chooser: plr(),
             min: 1,
             max: 1,
@@ -707,6 +713,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
             }],
         },
         Instruction::ChooseMode {
+            hidden: None,
             chooser: plr(),
             min: 1,
             max: 1,
@@ -786,6 +793,7 @@ fn req_dsl_010_invalid_values_fail_to_serialise() {
         ),
         (
             Instruction::ChooseMode {
+                hidden: None,
                 chooser: plr(),
                 min: 1,
                 max: 2,

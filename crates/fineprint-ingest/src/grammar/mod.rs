@@ -269,7 +269,7 @@ impl ParsedAbility {
             || (self
             .required_native
             .iter()
-            .all(|id| id == "native.mana.add")
+            .all(|id| matches!(id.as_str(), "native.mana.add" | "native.digital"))
             && self.ast.iter().all(|node| match node {
                 // CR 605.1a. A disqualifying cost, effect or target means
                 // production resolves like the same instruction on a spell.
@@ -573,12 +573,32 @@ impl<'a> Grammar<'a> {
             {
                 activated::class_lines(face, f, &mut lines);
             }
-            for (line, input) in lines.iter_mut().zip(&face.abilities) {
-                if self
+            for (a, (line, input)) in lines.iter_mut().zip(&face.abilities).enumerate() {
+                let mut bound = self
                     .names
                     .bind(record, line, &input.original, &mut keywords.unsupported)
-                    .is_none()
-                {
+                    .is_some();
+                if !bound && !covered.contains(&a) {
+                    // A person may have read a line whose digital instruction can't be linked.
+                    let mut mode_costs = std::collections::BTreeMap::new();
+                    if let Some(ast) = self.written(record, (f, a), input, &mut mode_costs) {
+                        *line = ParsedAbility {
+                            mode_costs,
+                            required_native: activated::native_dependencies(&ast),
+                            ast,
+                            confidence: 100,
+                            residue: String::new(),
+                        };
+                        bound = self
+                            .names
+                            .bind(record, line, &input.original, &mut keywords.unsupported)
+                            .is_some();
+                        if bound {
+                            covered.push(a);
+                        }
+                    }
+                }
+                if !bound {
                     line.ast.clear();
                     line.required_native.clear();
                     line.mode_costs.clear();

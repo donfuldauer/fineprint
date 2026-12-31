@@ -512,7 +512,7 @@ fn land_possessive<'t>(term: &str, after: &'t str) -> Option<(&'static str, &'t 
 
 /// Normalize complete source terms without touching card names or words that
 /// merely contain the same letters. Punctuation and whitespace stay intact.
-pub(super) fn rules_text(text: &str, name: &str) -> String {
+pub(crate) fn rules_text(text: &str, name: &str) -> String {
     const PHRASES: &[(&str, &str)] = &[
         ("For Mirrodin!", "Arm Reinforcements"),
         ("Empower Jace", "Empower Ally"),
