@@ -262,7 +262,9 @@ struct Reads<'a> {
 
 impl Reads<'_> {
     fn kind(&self, kind: &str) -> bool {
-        self.kinds.iter().any(|k| k.eq_ignore_ascii_case(kind))
+        // A chosen kind can be any of them.
+        kind.starts_with('$') && !self.kinds.is_empty()
+            || self.kinds.iter().any(|k| k.eq_ignore_ascii_case(kind))
     }
 
     /// CR 604.3, 208.2.
@@ -725,6 +727,8 @@ impl Reads<'_> {
                         PlayerAttr::Life => true,
                         // Counters put on a player are no growth, so only its name can match.
                         PlayerAttr::Counters(kind) => self.kind(kind),
+                        // Mana is no part of the growth that a loop is measured by.
+                        PlayerAttr::UnspentMana(_) => true,
                         PlayerAttr::Speed
                         | PlayerAttr::HandSize
                         | PlayerAttr::LibrarySize
@@ -788,6 +792,7 @@ impl Reads<'_> {
             CostAST::PayLife { .. }
             | CostAST::RemoveCounters { .. }
             | CostAST::PayEnergy { .. }
+            | CostAST::PlayersGainLife { .. }
             | CostAST::Loyalty { .. } => true,
             CostAST::Discard { .. }
             | CostAST::ExileFromZone { .. }

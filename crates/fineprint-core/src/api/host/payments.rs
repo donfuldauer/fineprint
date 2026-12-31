@@ -214,6 +214,18 @@ fn link_prices(stages: &mut CostStages) {
     });
 }
 
+/// Which activation of its kind this turn a cost rule is about, counted for each player.
+const ORDINAL: &str = "activationOrdinal";
+/// The `activationKeyword` for loyalty abilities.
+const LOYALTY: &str = "LOYALTY";
+
+/// Whether an optional `COST_SET` offers its cost instead of the cost of an ability (CR 118.9).
+fn alternative_price(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::CostSet
+        && rule.params.get("activationOnly").is_some_and(|v| v == true)
+        && rule.params.get("optional").is_some_and(|v| v == true)
+}
+
 fn target_dependent(entry: &RuleEntry) -> bool {
     entry.modification.params.contains_key("ifTargetMatches")
 }
@@ -1048,6 +1060,10 @@ impl World {
                         }
                         | CostAST::PayEnergy {
                             amount: ValueExpressionAST::Literal(0..),
+                        }
+                        | CostAST::PlayersGainLife {
+                            amount: ValueExpressionAST::Literal(0..),
+                            ..
                         },
                     ] => {}
                     _ => return None,
@@ -1223,6 +1239,12 @@ impl World {
                 spec.alternative_costs = options
                     .iter()
                     .map(|option| printed_payment_label(std::slice::from_ref(option)))
+                    .collect();
+            }
+            let prices = self.activation_prices(req);
+            if !prices.is_empty() {
+                spec.alternative_costs = std::iter::once("Printed cost".to_owned())
+                    .chain(prices.iter().map(|cost| printed_payment_label(cost)))
                     .collect();
             }
             return spec;
@@ -2045,14 +2067,40 @@ impl World {
         let Some(raw) = entry.modification.params.get("ifTargetMatches") else {
             return false;
         };
+        self.view_matches(&Self::rule_context(entry), raw, &view)
+    }
+
+    /// Whether the target is an object that the selector `raw` picks.
+    pub(super) fn target_matches(
+        &self,
+        ctx: &EvalContext,
+        raw: &serde_json::Value,
+        target: ChoiceTarget,
+    ) -> bool {
+        let ChoiceTarget::Object(id) = target else {
+            return false;
+        };
+        self.object(id)
+            .is_some_and(|view| self.view_matches(ctx, raw, &view))
+    }
+
+    /// Whether the proposed spell has a legal target that the selector `raw` picks.
+    pub(super) fn has_matching_target(&self, req: &CastRequest, raw: &serde_json::Value) -> bool {
+        let ctx = super::environment::context(req.caster, req.object);
+        crate::casting::CastState::target_slots(self, req, &[], &CostChoice::default())
+            .iter()
+            .flat_map(|slot| legal_candidates(self, req, req.object, slot))
+            .any(|target| self.target_matches(&ctx, raw, target))
+    }
+
+    fn view_matches(&self, ctx: &EvalContext, raw: &serde_json::Value, view: &ObjectView) -> bool {
         let Ok(ObjectSelectorAST::Filter(filter)) = serde_json::from_value(raw.clone()) else {
             return false;
         };
         filter.count.is_none()
             && filter.zones.is_some_and(|zones| zones.contains(&view.zone))
             && filter.predicate.is_some_and(|predicate| {
-                eval_predicate_object(self, &Self::rule_context(entry), &predicate, &view)
-                    .unwrap_or(false)
+                eval_predicate_object(self, ctx, &predicate, view).unwrap_or(false)
             })
     }
 
@@ -2383,6 +2431,65 @@ impl World {
         Ok(Some(change))
     }
 
+    /// CR 702.6. Whether this activation has that keyword, or is a loyalty ability.
+    fn is_kind_of_activation(&self, id: ObjectId, name: &str, kind: &str) -> bool {
+        if kind == LOYALTY {
+            return self
+                .activation(id, name)
+                .is_some_and(|a| a.is_loyalty == Some(true));
+        }
+        self.is_keyword_activation(id, name, kind)
+    }
+
+    /// How often `player` has activated an ability of that kind this turn.
+    fn kind_activations(&self, player: PlayerId, kind: Option<&str>) -> u64 {
+        kind.and_then(|k| self.play.kind_uses.get(&(player, k.to_owned())))
+            .copied()
+            .map_or(0, u64::from)
+    }
+
+    /// CR 118.9, 602.2b. The costs that `req` can be activated for instead of its printed cost, by
+    /// optional `COST_SET` rules. An ability with a choice of costs of its own gets none.
+    fn activation_prices(&self, req: &CastRequest) -> Vec<Vec<CostAST>> {
+        let CastKind::Ability { ability_id } = &req.kind else {
+            return vec![];
+        };
+        let nested = self.play.nested_cost.as_ref();
+        if nested.is_some_and(|(id, _)| *id == req.object) {
+            return vec![];
+        }
+        let mut rules = self
+            .play
+            .rules
+            .cost_stages(req.caster)
+            .total_effects
+            .into_iter()
+            .filter(|e| alternative_price(&e.modification))
+            .peekable();
+        if rules.peek().is_none()
+            || self
+                .activation(req.object, ability_id)
+                .is_none_or(|a| a.cost.iter().any(|c| matches!(c, CostAST::PayOneOf { .. })))
+        {
+            return vec![];
+        }
+        rules
+            .filter(|e| {
+                let params = &e.modification.params;
+                let Some(kind) = params.get("activationKeyword").and_then(|k| k.as_str()) else {
+                    return false;
+                };
+                let covers = |id| self.object(id).is_some_and(|o| self.covers(e, &o));
+                self.is_kind_of_activation(req.object, ability_id, kind)
+                    && params.get(ORDINAL).is_none_or(|n| {
+                        n.as_u64() == Some(self.kind_activations(req.caster, Some(kind)) + 1)
+                    })
+                    && (!params.contains_key("objects") || covers(req.object))
+            })
+            .filter_map(|e| e.modification.cost)
+            .collect()
+    }
+
     /// CR 601.2f, 602.2b. The cost effects in force that apply to this spell or ability, with
     /// every `genericAmount` turned into the mana it stands for.
     fn applicable_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
@@ -2424,10 +2531,23 @@ impl World {
                     };
                     if !keyword
                         .as_str()
-                        .is_some_and(|k| self.is_keyword_activation(req.object, ability_id, k))
+                        .is_some_and(|k| self.is_kind_of_activation(req.object, ability_id, k))
                     {
                         return false;
                     }
+                    // CR 602.2. Earlier activations of the same kind by the same player.
+                    if let Some(ordinal) = entry.modification.params.get(ORDINAL)
+                        && ordinal.as_u64()
+                            != Some(self.kind_activations(req.caster, keyword.as_str()) + 1)
+                    {
+                        return false;
+                    }
+                } else if entry.modification.params.contains_key(ORDINAL) {
+                    return false;
+                }
+                // CR 118.9. An alternative cost is offered with the announcement instead.
+                if alternative_price(&entry.modification) {
+                    return false;
                 }
                 // CR 702.193a–b. Only the keyword's own activation can
                 // consume this reduction. Use the source permanent's live
@@ -3345,6 +3465,24 @@ impl World {
             timing_context: self.activation_timing(p, id, a),
         }
     }
+    /// Counts an activation for the rules about the first activation of a kind each turn.
+    fn count_kind(&mut self, player: PlayerId, id: ObjectId, name: &str) {
+        if !self.uses_turn_fact(ORDINAL) {
+            return;
+        }
+        let kind = self.activation_keyword(id, name).or_else(|| {
+            self.is_kind_of_activation(id, name, LOYALTY)
+                .then_some(LOYALTY)
+        });
+        if let Some(kind) = kind {
+            let n = self
+                .play
+                .kind_uses
+                .entry((player, kind.to_owned()))
+                .or_default();
+            *n = n.saturating_add(1);
+        }
+    }
     fn mark_used(&mut self, id: ObjectId, name: &str) {
         let key = match self.activation_with_key(id, name) {
             Some((_, _, key)) => (id, key),
@@ -3377,6 +3515,12 @@ impl World {
                 let Some(mut a) = self.activation(request.object, ability_id) else {
                     return vec![];
                 };
+                // CR 118.9. The first answer is the printed cost.
+                if let Some(i) = alternative.and_then(|i| (i as usize).checked_sub(1))
+                    && let Some(cost) = self.activation_prices(request).into_iter().nth(i)
+                {
+                    return cost;
+                }
                 // CR 601.2b, 601.2f. Replace the choice in place, retaining
                 // every common item. An unresolved node is unpayable.
                 for cost in &mut a.cost {
@@ -3618,6 +3762,7 @@ impl ActivateState for World {
     }
     fn record_activation(&mut self, req: &CastRequest, _: ObjectId) {
         if let CastKind::Ability { ability_id } = &req.kind {
+            self.count_kind(req.caster, req.object, ability_id);
             self.mark_used(req.object, ability_id);
         }
     }
@@ -3641,14 +3786,21 @@ impl World {
         for (quality, present) in [
             ("treasure", face.subtypes.contains("Treasure")),
             ("creature", face.card_types.contains("Creature")),
+            ("artifact", face.card_types.contains("Artifact")),
+            ("desert", face.subtypes.contains("Desert")),
+            ("cave", face.subtypes.contains("Cave")),
         ] {
             if !present {
                 continue;
             }
             let rider = format!("manaFrom.{quality}");
-            if self.uses_turn_fact(&format!("costPaid.{rider}"))
-                || self.uses_turn_fact(&format!("activation.{rider}"))
-            {
+            let source = super::replacement::MANA_SOURCE;
+            if self.uses_text(&[
+                &format!("\"costPaid.{rider}\""),
+                &format!("\"activation.{rider}\""),
+                &format!("\"source\":\"{quality}\""),
+                &format!("\"{source}\":\"{quality}\""),
+            ]) {
                 tags.push(crate::mana::ManaRider::new(&rider));
             }
         }
@@ -3800,7 +3952,7 @@ impl World {
                         && n.params
                             .get("keepUntil")
                             .is_some_and(|k| k == "END_OF_COMBAT") => {}
-                "exceptNonartifactSpells" if !reveal && value == true => {}
+                "exceptNonartifactSpells" | "exceptSpells" if !reveal && value == true => {}
                 "spendOnly" if n.id == "native.mana.add" => {}
                 "spellBenefit" if Self::mana_benefit(n).is_some() => {}
                 "onlyChosenColor"
@@ -3873,6 +4025,8 @@ impl World {
                     | "spell:historic"
                     | "spell:outlaw"
                     | "ability:outlaw"
+                    | "cost:has-x"
+                    | "special:foretell"
             ) || tag.strip_prefix("spell:keyword:").is_some_and(|name| {
                 name.bytes()
                     .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())
@@ -3896,6 +4050,19 @@ impl World {
                                 .is_some_and(|rest| rest.starts_with("subtype:") && kind(rest))
                     })
         };
+        if n.params.contains_key("exceptSpells") {
+            // CR 106.6. Everything but the cost of a spell.
+            return if ["spendOnly", "exceptNonartifactSpells"]
+                .iter()
+                .any(|key| n.params.contains_key(*key))
+            {
+                Err(())
+            } else {
+                Ok(Some(ManaRestriction::only_for([
+                    "ability", "other", "special",
+                ])))
+            };
+        }
         match (
             n.params.get("spendOnly"),
             n.params.get("exceptNonartifactSpells"),
@@ -4389,6 +4556,9 @@ impl PayState for World {
         // CR 106.6, 118.12. What is paid during a resolution neither casts nor activates.
         if self.play.paying_on_resolution {
             let mut purpose = SpendPurpose::new(["other"]);
+            if self.play.paying_x {
+                purpose.tags.insert("cost:has-x".into());
+            }
             self.spending_permissions(player, &mut purpose);
             return purpose;
         }
@@ -4660,6 +4830,18 @@ impl CostHost for World {
             among,
         };
         self.pay_selected_counters(&mut ChoiceContext::auto_default(), p, source, &cost)
+            .map_err(|_| PayError::Unpayable)?
+    }
+    fn players_can_gain_life(&self, p: PlayerId, source: ObjectId, item: &CostAST) -> bool {
+        self.life_gainers(p, source, item).is_some()
+    }
+    fn players_gain_life(
+        &mut self,
+        p: PlayerId,
+        source: ObjectId,
+        item: &CostAST,
+    ) -> Result<ManaActivation, PayError> {
+        self.pay_cost_item_with_choices(&mut ChoiceContext::auto_default(), p, source, item)
             .map_err(|_| PayError::Unpayable)?
     }
     fn mill_cost(
@@ -5256,6 +5438,91 @@ impl World {
                 })
             })
     }
+    /// CR 118.3, 119.7. The players of a `PLAYERS_GAIN_LIFE` cost and what each gains, or `None`
+    /// if the cost can't be paid: all of them have to be able to gain life, or, if the payer
+    /// chooses one, only those who can are listed.
+    fn life_gainers(
+        &self,
+        p: PlayerId,
+        source: ObjectId,
+        item: &CostAST,
+    ) -> Option<(Vec<PlayerId>, i64)> {
+        let CostAST::PlayersGainLife {
+            players,
+            amount,
+            choose,
+        } = item
+        else {
+            return None;
+        };
+        let n = self.amount(p, source, amount).filter(|n| *n >= 0)?;
+        let context = self.cost_context(p, source, item)?;
+        let mut players = crate::interp::resolve_players(self, &context, players)
+            .ok()?
+            .items;
+        let able = |player: &PlayerId| n == 0 || !self.life_prohibited(*player, n);
+        if *choose == Some(true) {
+            players.retain(able);
+        } else if !players.iter().all(able) {
+            return None;
+        }
+        (!players.is_empty()).then_some((players, n))
+    }
+    fn pay_life_gain(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        source: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        use crate::choice::*;
+        let Some((mut players, delta)) = self.life_gainers(p, source, item) else {
+            return Ok(Err(PayError::Unpayable));
+        };
+        if matches!(
+            item,
+            CostAST::PlayersGainLife {
+                choose: Some(true),
+                ..
+            }
+        ) && let [first, _, ..] = players[..]
+        {
+            let request = PendingChoiceRequest {
+                request_id: ctx.next_request_id(),
+                chooser: p,
+                choice_type: ChoiceType::ChoosePlayer,
+                reason: ChoiceReason {
+                    cr: "CR 601.2h".into(),
+                    source: Some(source),
+                },
+                min: 1,
+                max: 1,
+                hidden: false,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::SubmitPlayer { player: first },
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: 1,
+                    max: 1,
+                    rule: ValidatorRule::Payload,
+                }),
+                payload: ChoicePayload::ChoosePlayer { players },
+            };
+            let answer = ctx.ask(request.clone())?;
+            request.validate(&answer).map_err(failure)?;
+            let ChoiceResponse::SubmitPlayer { player } = answer else {
+                return Err(failure("expected a player who gains life".into()));
+            };
+            players = vec![player];
+        }
+        if delta > 0 {
+            let events = players
+                .into_iter()
+                .map(|player| GameEvent::LifeChange { player, delta })
+                .collect();
+            crate::effects::EffectHost::emit(self, ctx, EventBatch::from_events(events))?;
+        }
+        Ok(Ok(ManaActivation::default()))
+    }
     /// Pays one cost item and reports nothing about libraries: [`World::watching_library`] does.
     fn pay_item_steps(
         &mut self,
@@ -5288,6 +5555,9 @@ impl World {
         }
         if matches!(item, CostAST::RemoveSelectedCounters { .. }) {
             return self.pay_selected_counters(ctx, p, source, item);
+        }
+        if matches!(item, CostAST::PlayersGainLife { .. }) {
+            return self.pay_life_gain(ctx, p, source, item);
         }
         // CR 701.61a. Choose a method only if both can be paid. The
         // selected method still uses the normal set choice, own-symbol
@@ -5850,6 +6120,12 @@ impl World {
                 .tags
                 .insert(format!("ability:keyword:{}", keyword.to_ascii_lowercase()));
         }
+        if self
+            .activation(source, name)
+            .is_some_and(|a| super::symbols::has_x(&a.cost))
+        {
+            purpose.tags.insert("cost:has-x".into());
+        }
         self.spending_permissions(player, &mut purpose);
         purpose
     }
@@ -6022,6 +6298,7 @@ impl World {
                 .is_some_and(|mana| mana.symbols().contains(&ManaSymbol::Variable(Variable::X)))
             {
                 purpose.tags.insert("spell:has-x".into());
+                purpose.tags.insert("cost:has-x".into());
             } else if colors.bits() != 0 {
                 purpose.tags.insert("spell:colored-without-x".into());
             }
@@ -6641,7 +6918,8 @@ impl World {
                 self.game.record_native(record);
             }
         }
-        self.add_triggered_mana(ctx, p, triggers, &units)?;
+        self.add_triggered_mana(ctx, p, id, triggers, &units)?;
+        self.refresh_unspent()?;
         self.mark_used(id, name);
         let event = self.activation_fields(
             TriggerEvent::new(vec![EventKind::Activated])

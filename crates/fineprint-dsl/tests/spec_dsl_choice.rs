@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-const KINDS: [&str; 11] = [
+const KINDS: [&str; 12] = [
     "OBJECTS",
     "MODE",
     "NUMBER",
@@ -27,6 +27,7 @@ const KINDS: [&str; 11] = [
     "ORDER",
     "DIVISION",
     "PILE",
+    "COUNTER_KIND",
 ];
 
 const SIMPLE_REFS: [&str; 6] = [
@@ -441,7 +442,7 @@ fn gen_nonliteral(rng: &mut Pcg64Dxsm) -> Value {
 fn gen_spec(rng: &mut Pcg64Dxsm) -> Value {
     let mut m = Map::new();
     m.insert("chooser".into(), gen_player(rng));
-    m.insert("kind".into(), json!(KINDS[below(rng, 11) as usize]));
+    m.insert("kind".into(), json!(KINDS[below(rng, 12) as usize]));
     match below(rng, 4) {
         0 => {
             m.insert("candidates".into(), json!({"SELECTOR": gen_selector(rng)}));

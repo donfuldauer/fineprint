@@ -578,7 +578,7 @@ fn fight<H: EffectHost>(
 
 /// BITE (the CR has no rule for it; modelled as one-sided damage, CR 120.2b, CR 608.2h,
 /// CR 120.8): the source deals damage equal to its power (current, else last known) to the
-/// target, if the target is a legal damage recipient.
+/// target, if the target is a legal damage recipient. Several sources deal their damage at once.
 fn bite<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -586,23 +586,27 @@ fn bite<H: EffectHost>(
     source: &ObjectSelectorAST,
     target: &ObjectSelectorAST,
 ) -> Result<(), Interrupt> {
-    let Some(src) = first_view(host, ctx, source)? else {
-        return Ok(());
-    };
-    let power = src.power.unwrap_or(0);
-    if power <= 0 {
-        return Ok(());
-    }
+    let sources: Vec<ObjectView> = select_objects(env(host), ctx, source)
+        .map_err(interp_err)?
+        .items
+        .into_iter()
+        .filter_map(|id| view_of(host, id))
+        .collect();
     let recipients = damage_recipients(host, ctx, &EventSubject::Object(target.clone()))?;
     let Some(t) = recipients.first().copied() else {
         return Ok(());
     };
-    let controller = src.controller.unwrap_or(ctx.controller);
-    emit_events(
-        host,
-        choices,
-        vec![damage_event(&src, controller, t, power)],
-    )?;
+    let events: Vec<_> = sources
+        .iter()
+        .filter_map(|src| {
+            let power = src.power.filter(|n| *n > 0)?;
+            let controller = src.controller.unwrap_or(ctx.controller);
+            Some(damage_event(src, controller, t, power))
+        })
+        .collect();
+    if !events.is_empty() {
+        emit_events(host, choices, events)?;
+    }
     Ok(())
 }
 

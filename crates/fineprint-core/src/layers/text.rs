@@ -387,8 +387,13 @@ pub fn resolve_value_words(
                     ..q.clone()
                 })
             }
-            HistoryQuery::ManaSpentToCast { reference, color } => HistoryQuery::ManaSpentToCast {
+            HistoryQuery::ManaSpentToCast {
+                reference,
+                color,
+                source,
+            } => HistoryQuery::ManaSpentToCast {
                 reference: reference.clone(),
+                source: source.clone(),
                 color: match color {
                     Some(w) => Some(word(w)?),
                     None => None,

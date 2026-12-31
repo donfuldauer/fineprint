@@ -92,7 +92,8 @@ fn req_dsl_011_every_kind() {
             "YES_NO",
             "ORDER",
             "DIVISION",
-            "PILE"
+            "PILE",
+            "COUNTER_KIND"
         ]
     );
     for kind in ChoiceKind::ALL {

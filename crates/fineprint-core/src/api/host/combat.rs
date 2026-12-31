@@ -793,17 +793,23 @@ impl World {
                             continue;
                         };
                         if modification.kind == RuleKind::Prohibition
+                            && matches!(
+                                modification.params.get("action").and_then(|v| v.as_str()),
+                                Some("CAST" | "ACTIVATE")
+                            )
+                            && let Some(phase) = modification.params.get("duringCombat")
+                            && (phase != true
+                                || self.events.phase() != Some(crate::events::Phase::Combat))
+                        {
+                            continue;
+                        }
+                        if modification.kind == RuleKind::Prohibition
                             && modification
                                 .params
                                 .get("action")
                                 .is_some_and(|v| v == "CAST")
                         {
-                            use crate::events::{HistoryQuery, HistoryScope, HistoryStat, Phase};
-                            if let Some(phase) = modification.params.get("duringCombat")
-                                && (phase != true || self.events.phase() != Some(Phase::Combat))
-                            {
-                                continue;
-                            }
+                            use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
                             if let Some(raw) = modification.params.get("maxSpellsPerTurn") {
                                 let Some(limit) = raw.as_u64() else { continue };
                                 let reached = self

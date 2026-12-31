@@ -707,6 +707,54 @@ pub enum PlayerAttr {
     Counters(String),
     /// `{"DEVOTION": [color, ...]}` (at least one).
     Devotion(Vec<WordRef>),
+    /// `"UNSPENT_MANA"`, or `{"UNSPENT_MANA": letter}` for one of W, U, B, R, G and C.
+    UnspentMana(Option<String>),
+}
+
+/// Reads a counter kind: a string, or `{"chosen": "$var"}` for the kind that a choice bound. The
+/// chosen form is kept as its variable, so a plain kind can't start with `$`.
+pub(crate) fn counter_kind(v: &Value) -> JResult<String> {
+    if v.is_object() {
+        let ("chosen", var) = single_member(v, "counter kind")? else {
+            return Err("a counter kind is a string or {\"chosen\": var}".to_owned());
+        };
+        let var = free_str(var, "chosen")?;
+        return if var.len() > 1 && var.starts_with('$') {
+            Ok(var)
+        } else {
+            Err(format!("chosen counter kind {var:?} is no $ variable"))
+        };
+    }
+    let kind = free_str(v, "kind")?;
+    if kind.starts_with('$') {
+        return Err(format!("counter kind {kind:?} needs the chosen form"));
+    }
+    Ok(kind)
+}
+
+/// Writes the member `kind` as [`counter_kind`] reads it.
+pub(crate) fn put_counter_kind<M: ser::SerializeMap>(
+    m: &mut M,
+    kind: &str,
+) -> Result<(), M::Error> {
+    if kind.starts_with('$') {
+        m.serialize_entry(
+            "kind",
+            &std::collections::BTreeMap::from([("chosen", kind)]),
+        )
+    } else {
+        m.serialize_entry("kind", kind)
+    }
+}
+
+/// Reads the letter of one type of mana.
+fn mana_letter(v: &Value) -> JResult<String> {
+    let letter = free_str(v, "UNSPENT_MANA")?;
+    if ["W", "U", "B", "R", "G", "C"].contains(&letter.as_str()) {
+        Ok(letter)
+    } else {
+        Err(format!("UNSPENT_MANA has no mana type {letter:?}"))
+    }
 }
 
 /// A question about what happened earlier (REQ-DSL-003): externally tagged, one key.
@@ -761,14 +809,20 @@ pub enum HistoryQuery {
     },
     /// `DAMAGE_THIS_TURN`.
     DamageThisTurn(DamageHistory),
-    /// `MANA_SPENT_TO_CAST` with a flat reference and optional `color`.
+    /// `MANA_SPENT_TO_CAST` with a flat reference and optional `color` or `source`.
     ManaSpentToCast {
         /// The spell or permanent.
         reference: ReferenceAST,
         /// Only mana of this color.
         color: Option<WordRef>,
+        /// Only mana from sources of this quality, one of [`MANA_SOURCES`] (never with `color`).
+        source: Option<String>,
     },
 }
+
+/// The qualities of a source of mana that `MANA_SPENT_TO_CAST` can ask for (JSON member
+/// `source`, CR 106.3).
+pub const MANA_SOURCES: [&str; 6] = ["snow", "treasure", "creature", "artifact", "desert", "cave"];
 
 /// An integer-valued expression (REQ-DSL-003, REQ-CORE-006, SRS §14.4.0): externally tagged with
 /// one key, except `X`, which is the bare string `"X"`.
@@ -1499,7 +1553,7 @@ impl Members for PredicateAST {
             }
             PredicateAST::HasCounter { kind, compare } => {
                 ser_check(check_free_str(kind, "kind"))?;
-                m.serialize_entry("kind", kind)?;
+                put_counter_kind(m, kind)?;
                 if let Some((cmp, value)) = compare {
                     m.serialize_entry("cmp", cmp)?;
                     m.serialize_entry("value", value)?;
@@ -1651,11 +1705,13 @@ impl FromJson for PlayerAttr {
                 "HAND_SIZE" => Ok(PlayerAttr::HandSize),
                 "LIBRARY_SIZE" => Ok(PlayerAttr::LibrarySize),
                 "GRAVEYARD_SIZE" => Ok(PlayerAttr::GraveyardSize),
+                "UNSPENT_MANA" => Ok(PlayerAttr::UnspentMana(None)),
                 other => Err(format!("unknown player attr {other:?}")),
             };
         }
         match single_member(v, "player attr")? {
             ("COUNTERS", kind) => Ok(PlayerAttr::Counters(free_str(kind, "COUNTERS")?)),
+            ("UNSPENT_MANA", kind) => Ok(PlayerAttr::UnspentMana(Some(mana_letter(kind)?))),
             ("DEVOTION", colors) => {
                 let colors = array_of(colors, "DEVOTION")?
                     .iter()
@@ -1679,6 +1735,8 @@ impl Serialize for PlayerAttr {
             PlayerAttr::HandSize => "HAND_SIZE",
             PlayerAttr::LibrarySize => "LIBRARY_SIZE",
             PlayerAttr::GraveyardSize => "GRAVEYARD_SIZE",
+            PlayerAttr::UnspentMana(None) => "UNSPENT_MANA",
+            PlayerAttr::UnspentMana(Some(kind)) => return tagged(s, "UNSPENT_MANA", kind),
             PlayerAttr::Counters(kind) => {
                 ser_check(check_free_str(kind, "COUNTERS"))?;
                 return tagged(s, "COUNTERS", kind);
@@ -1777,10 +1835,24 @@ impl FromJson for HistoryQuery {
                 query.check()?;
                 HistoryQuery::DamageThisTurn(query)
             }
-            "MANA_SPENT_TO_CAST" => HistoryQuery::ManaSpentToCast {
-                reference: ReferenceAST::take_from(&mut o)?,
-                color: o.opt("color")?.map(WordRef::from_json).transpose()?,
-            },
+            "MANA_SPENT_TO_CAST" => {
+                let reference = ReferenceAST::take_from(&mut o)?;
+                let color = o.opt("color")?.map(WordRef::from_json).transpose()?;
+                let source = o
+                    .opt("source")?
+                    .map(|v| free_str(v, "source"))
+                    .transpose()?;
+                if let Some(s) = &source
+                    && (color.is_some() || !MANA_SOURCES.contains(&s.as_str()))
+                {
+                    return Err(format!("bad mana source {s:?}, or a source and a color"));
+                }
+                HistoryQuery::ManaSpentToCast {
+                    reference,
+                    color,
+                    source,
+                }
+            }
             other => return Err(format!("unknown history query {other:?}")),
         };
         o.finish()?;
@@ -1860,8 +1932,15 @@ impl Members for HistoryBody<'_> {
                 }
                 Ok(())
             }
-            HistoryQuery::ManaSpentToCast { reference, color } => {
+            HistoryQuery::ManaSpentToCast {
+                reference,
+                color,
+                source,
+            } => {
                 reference.members(m)?;
+                if let Some(s) = source {
+                    m.serialize_entry("source", s)?;
+                }
                 match color {
                     Some(c) => m.serialize_entry("color", c),
                     None => Ok(()),

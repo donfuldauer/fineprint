@@ -18,6 +18,8 @@ use fineprint_dsl::{
 struct Bonus {
     mode: InstructionMode,
     units: Vec<ManaType>,
+    /// How many times the units are made, when that is counted as the trigger resolves.
+    amount: Option<ValueExpressionAST>,
 }
 
 #[derive(Clone)]
@@ -28,10 +30,26 @@ pub(in crate::api::host) struct TapTrigger {
     requires_tap: bool,
     match_type: bool,
     options: Vec<Bonus>,
+    controller: PlayerId,
+    /// What the ability does after it made the mana.
+    tail: Vec<Instruction>,
+}
+
+/// What a tap trigger may do after it made its mana: nothing that asks a player.
+fn follows_mana(instruction: &Instruction) -> bool {
+    match instruction {
+        Instruction::DealDamage {
+            divided, choice, ..
+        } => divided.is_none() && choice.is_none(),
+        Instruction::GainLife { .. } | Instruction::LoseLife { .. } => true,
+        _ => false,
+    }
 }
 
 impl TapTrigger {
-    fn decode(a: &TriggeredAbilityAST) -> Option<(&ObjectSelectorAST, bool, Vec<Bonus>)> {
+    fn decode(
+        a: &TriggeredAbilityAST,
+    ) -> Option<(&ObjectSelectorAST, bool, Vec<Bonus>, &[Instruction])> {
         let Trigger::Event(event) = &a.trigger else {
             return None;
         };
@@ -69,20 +87,22 @@ impl TapTrigger {
         {
             return None;
         }
-        let options = match a.effect.as_slice() {
-            [
-                Instruction::ChooseMode {
-                    chooser: PlayerSelectorAST::Ref(ReferenceAST::ThatPlayer),
-                    min: 1,
-                    max: 1,
-                    modes,
-                },
-            ] if !own && !modes.is_empty() => modes.clone(),
+        let (first, tail) = a.effect.split_first()?;
+        if !tail.iter().all(follows_mana) {
+            return None;
+        }
+        let options = match first {
+            Instruction::ChooseMode {
+                chooser: PlayerSelectorAST::Ref(ReferenceAST::ThatPlayer),
+                min: 1,
+                max: 1,
+                modes,
+            } if !own && !modes.is_empty() => modes.clone(),
             // With `matchProducedType`, "for {C}": the one output is also what was produced.
-            [Instruction::NativeEffect(_)] => vec![InstructionMode {
+            Instruction::NativeEffect(_) => vec![InstructionMode {
                 id: "fixed".into(),
                 targets: None,
-                effect: a.effect.clone(),
+                effect: vec![first.clone()],
             }],
             _ => return None,
         };
@@ -93,6 +113,8 @@ impl TapTrigger {
                     return None;
                 }
                 let mut normalized = mode.effect.clone();
+                let mut amount = None;
+                let single = normalized.len() == 1;
                 for instruction in &mut normalized {
                     let Instruction::NativeEffect(call) = instruction else {
                         return None;
@@ -115,12 +137,24 @@ impl TapTrigger {
                     {
                         return None;
                     }
+                    // CR 605.4a. A counted amount is read when the trigger resolves.
+                    if call.params.get("amount").is_some_and(|n| !n.is_number()) {
+                        if !single || match_type {
+                            return None;
+                        }
+                        let raw = call.params.remove("amount")?;
+                        amount = Some(serde_json::from_value(raw).ok()?);
+                    }
                 }
                 let units = World::fixed_units(&normalized).ok()?;
                 if match_type && units.len() != 1 {
                     return None;
                 }
-                Some(Bonus { mode, units })
+                Some(Bonus {
+                    mode,
+                    units,
+                    amount,
+                })
             })
             .collect::<Option<Vec<_>>>()?;
         if match_type
@@ -133,7 +167,7 @@ impl TapTrigger {
         {
             return None;
         }
-        Some((subject, match_type, options))
+        Some((subject, match_type, options, tail))
     }
 
     fn eligible(&self, produced: &[ManaType]) -> impl Iterator<Item = &Bonus> {
@@ -181,7 +215,7 @@ impl World {
         self.trigger_registrations()
             .into_iter()
             .filter_map(|reg| {
-                let (sel, match_type, mut options) = TapTrigger::decode(&reg.ability)?;
+                let (sel, match_type, mut options, tail) = TapTrigger::decode(&reg.ability)?;
                 // CR 607.2d. The color chosen as the source entered, if there is one.
                 if matches!(&reg.ability.trigger, Trigger::Event(e)
                     if e.filters.as_ref().is_some_and(|f| f.contains_key("onlyChosenColor")))
@@ -205,6 +239,13 @@ impl World {
                     &reg,&TriggerEvent::new(Vec::new()),None,
                 )?.len();
                 let context = self.linked_context(reg.controller, reg.source);
+                for option in &mut options {
+                    if let Some(amount) = &option.amount {
+                        option.units = self
+                            .counted_units(reg.controller, reg.source, amount, &option.units)?
+                            .0;
+                    }
+                }
                 let ids = select_objects(self, &context, sel).ok()?.items;
                 Some((
                     ids,
@@ -215,6 +256,8 @@ impl World {
                         match_type,
                         requires_tap:matches!(&reg.ability.trigger,Trigger::Event(e) if e.filters.as_ref().is_some_and(|f|f.contains_key("tappedForMana"))),
                         options,
+                        controller: reg.controller,
+                        tail: tail.to_vec(),
                     },
                     copies + 1,
                 ))
@@ -260,6 +303,7 @@ impl World {
         &mut self,
         ctx: &mut ChoiceContext<'_>,
         p: PlayerId,
+        tapped: ObjectId,
         triggers: Vec<TapTrigger>,
         produced: &[ManaType],
     ) -> Result<(), Interrupt> {
@@ -286,6 +330,16 @@ impl World {
                 if let Instruction::NativeEffect(call) = instruction {
                     self.game
                         .record_native(crate::native::NativeRecord::from_ast(call));
+                }
+            }
+            if !trigger.tail.is_empty() {
+                let mut context = self.linked_context(trigger.controller, trigger.source);
+                context.that_player = Some(p);
+                context
+                    .bindings
+                    .insert("$triggerSubject".into(), vec![Referent::Object(tapped)]);
+                for instruction in &trigger.tail {
+                    self.instruction(ctx, &context, instruction)?;
                 }
             }
         }

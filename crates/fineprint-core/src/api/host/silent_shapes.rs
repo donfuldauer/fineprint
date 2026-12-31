@@ -63,7 +63,8 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                     .or_else(|| super::damage_rules::draw_rule_fault(rule))
                     .or_else(|| super::replacement::dying_rule_fault(rule))
                     .or_else(|| targeting_fault(rule))
-                    .or_else(|| super::cast_grants::cast_grant_fault(rule)),
+                    .or_else(|| super::cast_grants::cast_grant_fault(rule))
+                    .or_else(|| cause_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
             });
             rule.or_else(|| unread_entry_grant(&effects, false))
@@ -85,6 +86,25 @@ fn targeting_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<St
     };
     (rule.params.get("keyword").is_none_or(|k| k != keyword))
         .then(|| format!("TARGETING_RULE: this effect needs the keyword {keyword}"))
+}
+
+/// What keeps a PROHIBITION by the cause of an action from being carried out.
+fn cause_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let causes = rule.params.get("causes")?;
+    let action = rule.params.get("action").and_then(Value::as_str);
+    let sound = rule.kind == RuleKind::Prohibition
+        && rule.cost.is_none()
+        && matches!(causes.as_str(), Some("OPPONENTS" | "CONTROLLER"))
+        && matches!(action, Some("SACRIFICE" | "DISCARD" | "SEARCH_LIBRARY"))
+        && rule.params.keys().all(|key| {
+            matches!(key.as_str(), "action" | "causes" | "players")
+                || key == "objects" && action == Some("SACRIFICE")
+        });
+    (!sound).then(|| {
+        "PROHIBITION causes: it needs OPPONENTS or CONTROLLER, one of SACRIFICE, DISCARD and \
+         SEARCH_LIBRARY, and objects only for SACRIFICE"
+            .into()
+    })
 }
 
 /// The most modes that a spell or an ability can have. To announce one looks at every mode and, for
@@ -149,7 +169,8 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::entry_ban::entry_ban_fault(rule))
                         .or_else(|| super::extra_turns::skipped_turn_fault(rule))
                         .or_else(|| super::cast_grants::cast_grant_fault(rule))
-                        .or_else(|| super::play::cast_zone_fault(rule)),
+                        .or_else(|| super::play::cast_zone_fault(rule))
+                        .or_else(|| cause_fault(rule)),
                     StaticEffect::Char(_) | StaticEffect::Player(_) => None,
                 })
             }),

@@ -91,11 +91,16 @@ fn dispatch<H: EffectHost>(
         // A generic host without that staging cannot imitate it with a tap event.
         Instruction::SearchLibrary {
             tapped: Some(true), ..
+        }
+        | Instruction::SearchLibrary {
+            remainder_tapped: Some(true),
+            ..
         } => Err(unsupported("tapped")),
         Instruction::SearchLibrary {
             different_names,
             remainder_zone,
             split_chooser,
+            split_count,
             shuffle_first,
             include_graveyard,
             include_hand,
@@ -116,6 +121,7 @@ fn dispatch<H: EffectHost>(
                 different_names: *different_names == Some(true),
                 remainder: *remainder_zone,
                 split_chooser: split_chooser.as_ref(),
+                split_count: split_count.map_or(1, |n| n as usize),
                 shuffle_first: *shuffle_first == Some(true),
                 include_graveyard: *include_graveyard == Some(true),
                 include_hand: *include_hand == Some(true),
@@ -336,6 +342,10 @@ fn discard<H: EffectHost>(
         let mut hand = host.zones().contents(ZoneId::Hand(p));
         if let Some(allowed) = &eligible {
             hand.retain(|id| allowed.contains(id));
+        }
+        // CR 101.2.
+        if host.prohibited(&crate::effects::Prohibited::Discard(p)) {
+            hand.clear();
         }
         let picked = choose_objects(
             host,
@@ -742,6 +752,7 @@ struct SearchSpec<'a> {
     different_names: bool,
     remainder: Option<Zone>,
     split_chooser: Option<&'a PlayerSelectorAST>,
+    split_count: usize,
     shuffle_first: bool,
     include_graveyard: bool,
     include_hand: bool,
@@ -843,7 +854,7 @@ fn search_library<H: EffectHost>(
             || s.position.is_some()
             || !matches!(
                 other,
-                ZoneKind::Hand | ZoneKind::Graveyard | ZoneKind::Exile
+                ZoneKind::Hand | ZoneKind::Graveyard | ZoneKind::Exile | ZoneKind::Battlefield
             )
             || !matches!(
                 to,
@@ -1031,8 +1042,9 @@ fn search_library<H: EffectHost>(
                     spec: None,
                     default_chooser: chooser,
                     candidates: found.clone(),
-                    min: 1,
-                    max: 1,
+                    // CR 609.3. As many as were found.
+                    min: s.split_count.min(found.len()),
+                    max: s.split_count.min(found.len()),
                     cr: "CR 608.2d",
                 },
             )?;

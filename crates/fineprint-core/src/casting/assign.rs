@@ -271,7 +271,8 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
         | CostAST::UntapSource
         | CostAST::ExertSource
         | CostAST::PayLife { .. }
-        | CostAST::PayEnergy { .. } => Some(0),
+        | CostAST::PayEnergy { .. }
+        | CostAST::PlayersGainLife { .. } => Some(0),
         _ => None,
     }
 }
@@ -562,6 +563,7 @@ fn amount_of(node: &CostAST) -> Option<&ValueExpressionAST> {
     match node {
         CostAST::PayLife { amount: v }
         | CostAST::PayEnergy { amount: v }
+        | CostAST::PlayersGainLife { amount: v, .. }
         | CostAST::TapObjects { count: v, .. }
         | CostAST::Sacrifice { count: v, .. }
         | CostAST::Discard { count: v, .. }
@@ -752,6 +754,8 @@ enum Item<'a> {
     Mill,
     /// Counters are removed in a division that isn't looked at (CR 122.1).
     Counters,
+    /// Other players gain life (CR 119.7).
+    LifeGain,
     /// Nothing to pay.
     Nothing,
     /// Can't be paid.
@@ -902,6 +906,13 @@ fn try_evaluate<'a, S: CostHost>(
             0 => Item::Nothing,
             _ => Item::Counters,
         },
+        CostAST::PlayersGainLife { .. } => {
+            if state.players_can_gain_life(by.player, by.source, &leaf.node) {
+                Item::LifeGain
+            } else {
+                Item::Unpayable
+            }
+        }
         CostAST::CollectEvidence { n } => {
             let zone = Zone::Graveyard;
             let goal = Goal::Total(i128::from(count(n)?));
@@ -1338,7 +1349,11 @@ impl Model {
                 Item::Unpayable => return None,
                 // None of the picks changes whether the library has the cards ([`movers`]).
                 Item::Mill if !can_pay_alone(board, by, leaf) => return None,
-                Item::Nothing | Item::Resource(..) | Item::Mill | Item::Counters => {
+                Item::Nothing
+                | Item::Resource(..)
+                | Item::Mill
+                | Item::Counters
+                | Item::LifeGain => {
                     not_entered |= enter.is_some();
                     continue;
                 }
@@ -2378,9 +2393,12 @@ fn pay_leaf<S: CostHost + PayState>(
         }
         Item::Nothing => Ok(super::ManaActivation::default()),
         Item::Unpayable => Err(PayError::Unpayable),
-        Item::Random { .. } | Item::Resource(..) | Item::Exert | Item::Mill | Item::Counters => {
-            pay_node(board, player, source, node, own)
-        }
+        Item::Random { .. }
+        | Item::Resource(..)
+        | Item::Exert
+        | Item::Mill
+        | Item::Counters
+        | Item::LifeGain => pay_node(board, player, source, node, own),
     }
 }
 

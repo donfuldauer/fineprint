@@ -161,6 +161,7 @@ fn payable_item(cost: &CostAST, zone: Zone) -> bool {
         | CostAST::PutInLibrary { .. }
         | CostAST::Mill { .. }
         | CostAST::Waterbend { .. }
+        | CostAST::PlayersGainLife { .. }
         | CostAST::Loyalty { .. }
         | CostAST::PayOneOf { .. }
         | CostAST::Composite { .. } => false,

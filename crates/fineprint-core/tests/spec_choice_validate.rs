@@ -24,9 +24,11 @@ fn request_and_answer(kind: ChoiceKind) -> (PendingChoiceRequest, ChoiceResponse
             ChoiceResponse::SelectModes { modes: vec![0] },
         ),
         ChoiceKind::Number => (resolved(ResolvedCandidates::None, 0, 5), num(1)),
-        ChoiceKind::Color | ChoiceKind::CreatureType | ChoiceKind::CardType | ChoiceKind::Pile => {
-            (resolved(strings(&colors), 1, 1), text("test.color_00000"))
-        }
+        ChoiceKind::Color
+        | ChoiceKind::CreatureType
+        | ChoiceKind::CardType
+        | ChoiceKind::Pile
+        | ChoiceKind::CounterKind => (resolved(strings(&colors), 1, 1), text("test.color_00000")),
         ChoiceKind::CardName => {
             let mut r = resolved(ResolvedCandidates::None, 1, 1);
             r.default = Some(ChoiceResponse::SubmitCardName {

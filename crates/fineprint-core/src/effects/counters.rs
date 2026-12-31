@@ -79,6 +79,10 @@ fn dispatch<H: TokenHost>(
             kind,
             count,
         } => {
+            // CR 608.2d. A kind that was not chosen puts no counter.
+            let Some(kind) = ctx.counter_kind(kind) else {
+                return Ok(());
+            };
             if *divided == Some(true) {
                 divide_counters(host, choices, ctx, objects, kind, count)
             } else {

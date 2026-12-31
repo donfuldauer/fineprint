@@ -793,6 +793,7 @@ fn value_with(w: &WordRef) -> ValueExpressionAST {
     let mana = ValueExpressionAST::History(Box::new(HistoryQuery::ManaSpentToCast {
         reference: ReferenceAST::SelfRef,
         color: Some(w.clone()),
+        source: None,
     }));
     let spells = ValueExpressionAST::History(Box::new(HistoryQuery::SpellsCastThisTurn {
         player: None,
@@ -858,6 +859,7 @@ fn req_dsl_012_resolve_value_words_each_path() {
             ValueExpressionAST::History(Box::new(HistoryQuery::ManaSpentToCast {
                 reference: ReferenceAST::SelfRef,
                 color: Some(w.clone()),
+                source: None,
             }))
         },
         |w| {
@@ -893,6 +895,7 @@ fn req_dsl_012_resolve_value_words_names_unchanged() {
         ValueExpressionAST::History(Box::new(HistoryQuery::ManaSpentToCast {
             reference: ReferenceAST::SelfRef,
             color: None,
+            source: None,
         })),
     ] {
         assert_eq!(resolve_value_words(&v, &text), Ok(v.clone()));
@@ -921,6 +924,7 @@ fn req_dsl_012_resolve_value_words_errors() {
         ValueExpressionAST::History(Box::new(HistoryQuery::ManaSpentToCast {
             reference: ReferenceAST::SelfRef,
             color: Some(tt("t42")),
+            source: None,
         })),
     );
     assert_eq!(

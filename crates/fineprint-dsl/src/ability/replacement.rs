@@ -216,8 +216,8 @@ fn check_exceptions(except: &BTreeMap<String, Value>, op: &str) -> JResult<()> {
         let valid = match key.as_str() {
             "power" | "toughness" => v.as_i64().is_some(),
             "noManaCost" => v.as_bool().is_some(),
-            "colors" | "addColors" | "supertypes" | "cardTypes" | "subtypes" | "removeSupertypes"
-            | "addSupertypes" | "addCardTypes" | "addSubtypes" | "names" => {
+            "colors" | "addColors" | "supertypes" | "cardTypes" | "subtypes"
+            | "removeSupertypes" | "addSupertypes" | "addCardTypes" | "addSubtypes" | "names" => {
                 v.as_array().is_some_and(|a| {
                     !a.is_empty() && a.iter().all(|v| v.as_str().is_some_and(|s| !s.is_empty()))
                 })

@@ -17,16 +17,30 @@ const MAX_MULTIPLIED: usize = 4096;
 /// The most mana that a rule can put in the place of what a permanent makes (R12).
 const MAX_OUTPUT: usize = 16;
 
-/// The rules that apply to one permanent, as `(least amount, new output)` in their order.
+/// The rules that apply to one permanent, in their order.
 #[derive(Clone, Default)]
-pub(in crate::api::host) struct OutputLaw(Vec<(usize, Vec<ManaType>)>, Vec<usize>);
+pub(in crate::api::host) struct OutputLaw(Vec<Terms>, Vec<usize>);
+
+/// What one `PRODUCE_INSTEAD` rule does to a production of at least `least` mana.
+#[derive(Clone)]
+struct Terms {
+    least: usize,
+    output: Vec<ManaType>,
+    /// The amount stays; only its type is `output`.
+    same_amount: bool,
+}
 
 impl OutputLaw {
     /// CR 614.5. Each rule applies at most once to the production.
     pub(in crate::api::host) fn apply(&self, mut units: Vec<ManaType>) -> Vec<ManaType> {
-        for (least, output) in &self.0 {
-            if units.len() >= *least {
-                units.clone_from(output);
+        for terms in &self.0 {
+            if units.len() < terms.least {
+                continue;
+            }
+            if terms.same_amount {
+                units = terms.output.repeat(units.len());
+            } else {
+                units.clone_from(&terms.output);
             }
         }
         // CR 616.1. The player who taps the permanent prefers to multiply last.
@@ -46,8 +60,15 @@ fn factor(rule: &RuleModification) -> Option<usize> {
 }
 
 /// The least amount and the output that a well-formed rule states.
-fn terms(rule: &RuleModification) -> Option<(usize, Vec<ManaType>)> {
-    let least = rule.params.get("atLeast")?.as_u64()?;
+fn terms(rule: &RuleModification) -> Option<Terms> {
+    let same_amount = match rule.params.get("sameAmount") {
+        None => false,
+        Some(v) => v.as_bool().filter(|v| *v)?,
+    };
+    let least = match rule.params.get("atLeast") {
+        None if same_amount => 1,
+        least => least?.as_u64()?,
+    };
     let mana: fineprint_dsl::mana::ManaCostDSL = rule.params.get("mana")?.as_str()?.parse().ok()?;
     let output = mana
         .symbols()
@@ -59,7 +80,12 @@ fn terms(rule: &RuleModification) -> Option<(usize, Vec<ManaType>)> {
         })
         .collect::<Option<Vec<_>>>()?;
     let least = usize::try_from(least).ok().filter(|n| *n > 0)?;
-    (!output.is_empty() && output.len() <= MAX_OUTPUT).then_some((least, output))
+    let most = if same_amount { 1 } else { MAX_OUTPUT };
+    (!output.is_empty() && output.len() <= most).then_some(Terms {
+        least,
+        output,
+        same_amount,
+    })
 }
 
 /// REQ-ING-008. What keeps a rule about the output of permanents from being carried out.
@@ -72,7 +98,7 @@ pub(in crate::api::host) fn output_law_fault(rule: &RuleModification) -> Option<
     let known = |key: &str| {
         matches!(key, "action" | "objects")
             || if instead {
-                matches!(key, "atLeast" | "mana")
+                matches!(key, "atLeast" | "mana" | "sameAmount")
             } else {
                 key == "factor"
             }
@@ -90,7 +116,7 @@ pub(in crate::api::host) fn output_law_fault(rule: &RuleModification) -> Option<
         };
     (!sound).then(|| {
         let needs = if instead {
-            "atLeast (1 or more) and mana"
+            "mana and atLeast (1 or more) or sameAmount with one mana"
         } else {
             "a factor from 2 to 16"
         };

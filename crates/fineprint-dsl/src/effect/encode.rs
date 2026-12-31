@@ -78,6 +78,20 @@ impl Instruction {
                 Err("a search controller requires a battlefield destination".into())
             }
             I::SearchLibrary {
+                split_count: Some(n),
+                remainder_zone,
+                ..
+            } if *n < 2 || remainder_zone.is_none() => {
+                Err("splitCount is at least 2 and requires a remainderZone".into())
+            }
+            I::SearchLibrary {
+                remainder_tapped: Some(tapped),
+                remainder_zone,
+                ..
+            } if !tapped || *remainder_zone != Some(crate::expr::Zone::Battlefield) => {
+                Err("remainderTapped is true and requires the remainderZone BATTLEFIELD".into())
+            }
+            I::SearchLibrary {
                 split_chooser: Some(_),
                 remainder_zone,
                 reveal,
@@ -97,6 +111,7 @@ impl Instruction {
                     crate::expr::Zone::Hand
                         | crate::expr::Zone::Graveyard
                         | crate::expr::Zone::Exile
+                        | crate::expr::Zone::Battlefield
                 )
                 || !matches!(
                     to_zone,
@@ -363,6 +378,17 @@ impl Instruction {
                             "CHOOSE_FROM needs one public word from the rules vocabulary".into(),
                         );
                     }
+                } else if choice.kind == ChoiceKind::CounterKind {
+                    let mut expected =
+                        crate::choice::ChoiceSpec::new(choice.chooser.clone(), choice.kind);
+                    expected.candidates.clone_from(&choice.candidates);
+                    if *choice != expected
+                        || !matches!(choice.candidates, Some(ChoiceCandidates::Selector(_)))
+                    {
+                        return Err(
+                            "CHOOSE_FROM needs one public COUNTER_KIND from a SELECTOR".into()
+                        );
+                    }
                 } else if choice.kind == ChoiceKind::Number {
                     if choice.candidates.is_some()
                         || choice.hidden == Some(true)
@@ -535,6 +561,7 @@ impl Instruction {
                 unpaid_bind,
                 first_payer,
                 cost_x,
+                mana_cost_of,
                 payer,
             } => {
                 use crate::ability::CostAST as C;
@@ -564,11 +591,18 @@ impl Instruction {
                             C::PayLife {
                                 amount: crate::expr::ValueExpressionAST::X,
                             },
+                        ]
+                        | [
+                            C::PayEnergy {
+                                amount: crate::expr::ValueExpressionAST::X,
+                            },
                         ] => true,
                         _ => false,
                     };
                     if !variable || unpaid_bind.is_some() || *mandatory == Some(true) {
-                        return Err("costX requires a single optional X mana or life cost".into());
+                        return Err(
+                            "costX requires a single optional X mana, life or energy cost".into(),
+                        );
                     }
                 }
                 if let Some(var) = unpaid_bind {
@@ -590,7 +624,20 @@ impl Instruction {
                     }
                 }
                 use crate::expr::ValueExpressionAST::Literal;
-                C::ordinary(cost, "cost")?;
+                if mana_cost_of.is_some() {
+                    if !cost.is_empty()
+                        || first_payer.is_some()
+                        || unpaid_bind.is_some()
+                        || cost_x.is_some()
+                        || *mandatory == Some(true)
+                    {
+                        return Err(
+                            "manaCostOf is the whole of one optional cost of one payer".into()
+                        );
+                    }
+                } else {
+                    C::ordinary(cost, "cost")?;
+                }
                 // CR 118.12. A mandatory instruction that can be done
                 // partially cannot be modeled by a transactional payment.
                 use crate::mana::ManaSymbol;
@@ -853,7 +900,9 @@ impl Instruction {
                 unpaid_bind,
                 first_payer,
                 cost_x,
+                mana_cost_of,
             } => {
+                put_opt(m, "manaCostOf", mana_cost_of.as_ref())?;
                 put_opt(m, "firstPayer", first_payer.as_ref())?;
                 put_opt(m, "costX", cost_x.as_ref())?;
                 put_opt(m, "unpaidBind", unpaid_bind.as_ref())?;
@@ -927,6 +976,8 @@ impl Instruction {
                 different_names,
                 remainder_zone,
                 split_chooser,
+                split_count,
+                remainder_tapped,
                 shuffle_first,
                 include_graveyard,
                 include_hand,
@@ -944,6 +995,8 @@ impl Instruction {
                 put_opt(m, "differentNames", different_names.as_ref())?;
                 put_opt(m, "remainderZone", remainder_zone.as_ref())?;
                 put_opt(m, "splitChooser", split_chooser.as_ref())?;
+                put_opt(m, "splitCount", split_count.as_ref())?;
+                put_opt(m, "remainderTapped", remainder_tapped.as_ref())?;
                 put_opt(m, "shuffleFirst", shuffle_first.as_ref())?;
                 put_opt(m, "includeGraveyard", include_graveyard.as_ref())?;
                 put_opt(m, "includeHand", include_hand.as_ref())?;
@@ -1138,7 +1191,7 @@ impl Instruction {
                 divided,
             } => {
                 m.serialize_entry("objects", objects)?;
-                m.serialize_entry("kind", kind)?;
+                crate::expr::put_counter_kind(m, kind)?;
                 m.serialize_entry("count", count)?;
                 put_opt(m, "maximumTotal", maximum_total.as_ref())?;
                 put_opt(m, "divided", divided.as_ref())

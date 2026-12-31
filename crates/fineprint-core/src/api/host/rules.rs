@@ -107,8 +107,45 @@ impl World {
         self.live_rules().is_ok_and(|rules| {
             rules
                 .applying(RuleKind::Prohibition, p)
-                .any(|e| e.action() == Some("SEARCH_LIBRARY"))
+                .any(|e| e.action() == Some("SEARCH_LIBRARY") && self.cause_matches(e, p))
         })
+    }
+
+    /// Whether the rule covers what is resolving now. Without `causes` it covers everything.
+    fn cause_matches(&self, entry: &crate::layers::RuleEntry, player: PlayerId) -> bool {
+        let Some(causes) = entry.modification.params.get("causes") else {
+            return true;
+        };
+        let Some(cause) = self.play.hooks.current.as_ref().map(|ctx| ctx.controller) else {
+            return false;
+        };
+        match causes.as_str() {
+            Some("OPPONENTS") => {
+                cause != player && crate::interp::InterpEnv::opponents(self, cause, player)
+            }
+            Some("CONTROLLER") => cause == player,
+            _ => false,
+        }
+    }
+
+    /// CR 101.2. Whether what is resolving now can't make `player` do `action`, to the permanent
+    /// `object` or, without one, at all.
+    pub(super) fn cause_prohibited(
+        &self,
+        action: &str,
+        player: PlayerId,
+        object: Option<ObjectId>,
+    ) -> bool {
+        self.play
+            .rules
+            .applying(RuleKind::Prohibition, player)
+            .any(|e| {
+                e.action() == Some(action)
+                    && e.modification.params.contains_key("causes")
+                    && self.cause_matches(e, player)
+                    && (!e.modification.params.contains_key("objects")
+                        || object.is_some_and(|id| self.combat_selects(e, "objects", id)))
+            })
     }
 
     // CR 702.94a. The first card a player draws in a turn may be revealed as it is drawn.

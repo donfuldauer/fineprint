@@ -1649,6 +1649,29 @@ impl World {
         Ok(value)
     }
 
+    /// The player's unspent mana, of the type with that letter or of all (CR 106.4).
+    pub(super) fn unspent_mana(&self, player: PlayerId, kind: Option<&str>) -> i64 {
+        self.play.pools.get(&player).map_or(0, |pool| {
+            pool.units()
+                .iter()
+                .filter(|unit| {
+                    kind.is_none_or(|k| {
+                        let letter = unit.mana_type.color().map_or('C', |c| c.letter());
+                        k.chars().eq([letter])
+                    })
+                })
+                .count() as i64
+        })
+    }
+
+    /// Brings the P/T counts up to date after a mana pool changed, when a card counts mana.
+    pub(super) fn refresh_unspent(&mut self) -> Result<(), Interrupt> {
+        if self.uses_text(&["UNSPENT_MANA"]) {
+            self.refresh_counts()?;
+        }
+        Ok(())
+    }
+
     /// CR 611.3a, 613.5. Bring the P/T counts of static abilities up to date after a change
     /// that moved no object, such as the start or end of a control or type effect.
     pub(super) fn refresh_counts(&mut self) -> Result<(), Interrupt> {

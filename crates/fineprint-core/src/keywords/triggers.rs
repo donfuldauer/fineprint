@@ -644,6 +644,7 @@ fn expand_increment(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         ValueExpressionAST::History(Box::new(HistoryQuery::ManaSpentToCast {
             reference: bound(INCREMENT_VAR),
             color: None,
+            source: None,
         }))
     };
     let condition = PredicateAST::And(vec![

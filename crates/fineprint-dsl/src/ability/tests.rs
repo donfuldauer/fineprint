@@ -603,7 +603,7 @@ fn req_dsl_006_007_009_small_closed_sets() {
 // Costs (F)
 
 /// One valid document per cost node, in `CostAST::NAMES` order.
-const COST_DOCS: [&str; 26] = [
+const COST_DOCS: [&str; 27] = [
     r#"{"cost":"PAY_MANA","mana":"{1}{G}"}"#,
     r#"{"cost":"PAY_LIFE","amount":{"LITERAL":2}}"#,
     r#"{"cost":"TAP_SOURCE"}"#,
@@ -630,9 +630,10 @@ const COST_DOCS: [&str; 26] = [
     r#"{"cost":"BEHOLD","selector":{"zones":["HAND","BATTLEFIELD"],"pred":"IS_CREATURE"},"exile":false}"#,
     r#"{"cost":"PUT_IN_LIBRARY","zone":"GRAVEYARD","selector":{"ref":"SELF"},"bottom":true}"#,
     r#"{"cost":"DETACH","object":{"ref":"SELF"}}"#,
+    r#"{"cost":"PLAYERS_GAIN_LIFE","players":{"players":"OTHER_PLAYERS"},"amount":{"LITERAL":5}}"#,
 ];
 
-/// REQ-DSL-007: one node for each of the 26 cost names; `name()` matches `cost`.
+/// REQ-DSL-007: one node for each of the 27 cost names; `name()` matches `cost`.
 #[test]
 fn req_dsl_007_every_cost_node() {
     for bad in [
@@ -659,7 +660,7 @@ fn req_dsl_007_every_cost_node() {
         );
         assert!(serde_json::from_str::<CostAST>(&text).is_err());
     }
-    assert_eq!(CostAST::NAMES.len(), 26);
+    assert_eq!(CostAST::NAMES.len(), 27);
     reject::<CostAST>(r#"{"cost":"DETACH","object":{"ref":"EQUIPPED"}}"#);
     reject::<CostAST>(r#"{"cost":"DETACH"}"#);
     reject::<CostAST>(r#"{"cost":"DETACH","object":{"ref":"GRANT_SOURCE"},"count":1}"#);

@@ -90,6 +90,7 @@ pub fn unless(payer: PlayerSelectorAST, cost: Vec<CostAST>, body: Vec<Instructio
         first_payer: None,
         cost_x: None,
         unpaid_bind: None,
+        mana_cost_of: None,
         if_paid: None,
         payer,
         cost,

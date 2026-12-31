@@ -69,6 +69,10 @@ impl World {
             .encode_canonical(&mut data);
         self.play.pools.encode_canonical(&mut data);
         self.play.lands.encode_canonical(&mut data);
+        // Only whether the first activation has happened can matter to a cost.
+        for key in self.play.kind_uses.keys() {
+            key.encode_canonical(&mut data);
+        }
         // Project the ledger onto occurrence flags for this turn, never the
         // ever-growing number of events or the sequence of past turns.
         for player in self.game.turn_order() {

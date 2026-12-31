@@ -637,6 +637,20 @@ impl FlowHost for World {
         }
     }
 
+    fn printed_mana_cost(&self, id: ObjectId) -> Option<(fineprint_dsl::mana::ManaCostDSL, i64)> {
+        let object = crate::interp::InterpEnv::object(self, id)
+            .or_else(|| crate::interp::InterpEnv::lki(self, id))?;
+        let on_stack = self
+            .zones
+            .object(id)
+            .is_some_and(|o| o.zone == ZoneId::Stack);
+        let x = crate::interp::InterpEnv::memory(self, id)
+            .filter(|_| on_stack)
+            .and_then(|m| m.spell_history())
+            .and_then(|h| h.x_value);
+        Some((object.characteristics.mana_cost?, x.unwrap_or(0)))
+    }
+
     fn offer_bound_cast(&self, ctx: &EvalContext, cast: &Instruction) -> Result<bool, Interrupt> {
         self.nested_cast_offered(ctx, cast)
     }

@@ -49,6 +49,8 @@ pub(crate) trait StaticFacts {
     fn starting_life(&self, player: PlayerId) -> i64;
     fn started_game(&self, player: PlayerId) -> Option<i64>;
     fn day_night_fact(&self) -> i64;
+    /// The player's unspent mana, of the type with that letter or of all.
+    fn unspent_mana(&self, player: PlayerId, kind: Option<&str>) -> i64;
     fn linked_exiles(&self, source: ObjectId, link: &str) -> Vec<ObjectId>;
 }
 
@@ -295,17 +297,13 @@ pub(super) fn include_candidates(board: &Board<'_>, needed: &mut BTreeSet<Object
             Affected::Selector(ObjectSelectorAST::Filter(filter)) => {
                 match filter.zones.as_deref() {
                     None | Some([Zone::Battlefield]) => needed.extend(board.permanents.ids()),
-                    Some([zone @ (Zone::Graveyard | Zone::Hand)]) => {
-                        let wanted = if *zone == Zone::Hand {
-                            ZoneKind::Hand
-                        } else {
-                            ZoneKind::Graveyard
-                        };
+                    Some([zone]) if offboard_kind(*zone).is_some() => {
+                        let wanted = offboard_kind(*zone);
                         needed.extend(board.zones.all_object_ids().into_iter().filter(|&id| {
                             board
                                 .zones
                                 .object(id)
-                                .is_some_and(|record| record.zone.kind() == wanted)
+                                .is_some_and(|record| Some(record.zone.kind()) == wanted)
                         }));
                     }
                     _ => return false,
@@ -327,8 +325,7 @@ pub(crate) fn matches(
     // activation domain, not a new publicly enumerable zone.
     let offboard = match selector {
         ObjectSelectorAST::Filter(f) => match f.zones.as_deref() {
-            Some([Zone::Hand]) => Some((Zone::Hand, ZoneKind::Hand)),
-            Some([Zone::Graveyard]) => Some((Zone::Graveyard, ZoneKind::Graveyard)),
+            Some([zone]) => offboard_kind(*zone).map(|kind| (*zone, kind)),
             _ => None,
         },
         _ => None,
@@ -679,6 +676,10 @@ impl InterpEnv for StaticEnv<'_> {
             PlayerStat::GraveyardSize => {
                 i64::try_from(self.board.zones.len(ZoneId::Graveyard(player))).ok()
             }
+            PlayerStat::UnspentMana(kind) => self
+                .board
+                .starting
+                .map(|facts| facts.unspent_mana(player, kind.as_deref())),
             _ => None,
         }
     }
@@ -1029,6 +1030,7 @@ fn expression(
                 PlayerAttr::Life
                 | PlayerAttr::HandSize
                 | PlayerAttr::GraveyardSize
+                | PlayerAttr::UnspentMana(_)
                 | PlayerAttr::Counters(_),
         } => expr.clone(),
         V::PlayerAttr {
@@ -3085,6 +3087,39 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification) -> Zone {
     }
 }
 
+/// CR 113.6b, 205.1b. A chosen type can be added to objects of one zone off the battlefield.
+fn added_type_domain(
+    c: &fineprint_dsl::ability::CharacteristicEffect,
+    sel: &ObjectSelectorAST,
+) -> Zone {
+    match sel {
+        ObjectSelectorAST::Filter(f)
+            if c.layer == Layer::L4
+                && c.modification.op == "ADD_TYPES"
+                && c.modification.params.contains_key("chosenSubtype") =>
+        {
+            match f.zones.as_deref() {
+                Some([zone]) if offboard_kind(*zone).is_some() => *zone,
+                _ => Zone::Battlefield,
+            }
+        }
+        _ => Zone::Battlefield,
+    }
+}
+
+/// The zones off the battlefield whose objects a live selector can pick.
+fn offboard_kind(zone: Zone) -> Option<ZoneKind> {
+    Some(match zone {
+        Zone::Hand => ZoneKind::Hand,
+        Zone::Graveyard => ZoneKind::Graveyard,
+        Zone::Library => ZoneKind::Library,
+        Zone::Exile => ZoneKind::Exile,
+        Zone::Command => ZoneKind::Command,
+        Zone::Stack => ZoneKind::Stack,
+        _ => return None,
+    })
+}
+
 /// The parts of a group in the layers (CR 611.3, 613.6, 613.7a), or why it can't be carried out.
 fn group_parts<'a>(
     known: &impl Known,
@@ -3167,7 +3202,7 @@ fn group_parts<'a>(
                     if c.layer == Layer::L6 && how.text_pass.is_some() && c.is_cda != Some(true) {
                         granted_domain(&c.modification)
                     } else {
-                        Zone::Battlefield
+                        added_type_domain(c, sel)
                     };
                 // A printed keyword may also be granted to a permanent
                 // (where the ability will be dormant). Preserve that domain.

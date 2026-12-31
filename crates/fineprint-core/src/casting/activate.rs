@@ -541,6 +541,24 @@ pub trait CostHost {
     ) -> Result<ManaActivation, PayError> {
         Err(PayError::Unpayable)
     }
+    /// Whether the players of a `PLAYERS_GAIN_LIFE` cost can gain that life (CR 119.7).
+    fn players_can_gain_life(&self, _player: PlayerId, _source: ObjectId, _item: &CostAST) -> bool {
+        false
+    }
+
+    /// Pay a `PLAYERS_GAIN_LIFE` cost.
+    ///
+    /// # Errors
+    /// Refuse an unsupported operation or players who can't gain life.
+    fn players_gain_life(
+        &mut self,
+        _player: PlayerId,
+        _source: ObjectId,
+        _item: &CostAST,
+    ) -> Result<ManaActivation, PayError> {
+        Err(PayError::Unpayable)
+    }
+
     /// Place -1/-1 counters and record the keyword action (CR 701.68).
     ///
     /// # Errors
@@ -1574,6 +1592,8 @@ pub(super) fn pay_node<S: CostHost + PayState>(
             }
             state.remove_selected_counters(player, source, from, kind.as_deref(), n, *among)
         }
+        // CR 118.3, 119.7.
+        CostAST::PlayersGainLife { .. } => state.players_gain_life(player, source, node),
         // CR 701.17, 701.68.
         CostAST::Blight { amount } | CostAST::Mill { amount } => {
             let n = count_amount(state, player, source, amount)?;

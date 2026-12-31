@@ -270,6 +270,7 @@ pub(crate) fn gen_history(rng: &mut Pcg64Dxsm, depth: u32) -> HistoryQuery {
         _ => HistoryQuery::ManaSpentToCast {
             reference: gen_ref(rng),
             color: (pick(rng, 2) == 0).then(|| gen_word(rng)),
+            source: None,
         },
     }
 }

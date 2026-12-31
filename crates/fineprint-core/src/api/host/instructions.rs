@@ -946,6 +946,10 @@ impl World {
             tapped: Some(true),
             to_zone: Zone::Battlefield,
             ..
+        }
+        | Instruction::SearchLibrary {
+            remainder_tapped: Some(true),
+            ..
         } = i
         {
             return self.enter_tapped(choices, ctx, i);
@@ -1109,6 +1113,13 @@ impl World {
             &mut step
         {
             *tapped = None;
+        }
+        // Only the rest goes to the battlefield: a split has two different zones.
+        if let Instruction::SearchLibrary {
+            remainder_tapped, ..
+        } = &mut step
+        {
+            *remainder_tapped = None;
         }
         // CR 603.2e, 614.12. The permanents enter tapped. They do not become tapped, so the
         // status is set before the entry is observed, without a Tap event.
@@ -1369,7 +1380,11 @@ impl World {
                         let target = match host {
                             AttachTarget::Permanent(target) => target,
                             // CR 702.16c. A player's protection from everything.
-                            AttachTarget::Player(player) => return !named(r, player),
+                            AttachTarget::Player(player) => {
+                                return !named(r, player)
+                                    || params.contains_key("attachments")
+                                        && !self.combat_selects(r, "attachments", id);
+                            }
                             AttachTarget::Card(_) => return true,
                         };
                         !self.combat_selects(r, "host", target)
@@ -1842,6 +1857,15 @@ impl World {
         let Some(source) = source else {
             return Ok(false);
         };
+        // CR 101.2, 118.3. A payment that the effect can't make the player do isn't possible.
+        let banned = match cost {
+            CostAST::Sacrifice { .. } => self.cause_prohibited("SACRIFICE", payer, None),
+            CostAST::Discard { .. } => self.cause_prohibited("DISCARD", payer, None),
+            _ => false,
+        };
+        if banned {
+            return Ok(false);
+        }
         if matches!(cost, CostAST::PayMana { .. }) {
             use crate::casting::{CostBasis, determine_total_cost, resolution_payment};
             // Only a single fixed mana price passes DSL validation.
@@ -2019,6 +2043,10 @@ impl EffectHost for World {
             Prohibited::GainLife(p) => self.life_prohibited(p, 1),
             Prohibited::LoseLife(p) => self.life_prohibited(p, -1),
             Prohibited::Draw(p) => self.draw_prohibited(p),
+            Prohibited::Sacrifice(id) => self
+                .live_controller(id)
+                .is_some_and(|p| self.cause_prohibited("SACRIFICE", p, Some(id))),
+            Prohibited::Discard(p) => self.cause_prohibited("DISCARD", p, None),
             Prohibited::Counter(id) if self.play.protected_spells.contains(&id) => true,
             Prohibited::Counter(id) => self.live_rules().is_ok_and(|rules| {
                 rules
@@ -2184,6 +2212,7 @@ impl EffectHost for World {
         // even when it is affordable. Restore the scope on suspension too.
         let outer = std::mem::replace(&mut choices.paying_unless, true);
         let resolving = std::mem::replace(&mut self.play.paying_on_resolution, true);
+        let with_x = std::mem::replace(&mut self.play.paying_x, super::symbols::has_x(items));
         // CR 601.2h, 118.3. The items are paid one by one, but the source's own {T} and {Q} belong
         // to the whole cost, as in the cost of an activated ability.
         let symbols = crate::casting::OwnSymbols::of(self.cost_source(source), cost.other());
@@ -2191,6 +2220,7 @@ impl EffectHost for World {
         let result = optional_payment(self, choices, p, source, &cost);
         self.play.own_symbols = paying;
         self.play.paying_on_resolution = resolving;
+        self.play.paying_x = with_x;
         choices.paying_unless = outer;
         result
     }
