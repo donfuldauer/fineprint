@@ -9,7 +9,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{ObjectId, PlayerId};
-use fineprint_dsl::ability::{EventKind, ModeSetAST, TargetSlotAST, Trigger, TriggeredAbilityAST};
+use fineprint_dsl::ability::{
+    EventKind, FilterValue, ModeSetAST, TargetSlotAST, Trigger, TriggeredAbilityAST,
+};
 
 use super::detect::WaitingTrigger;
 use super::event::EventField;
@@ -249,6 +251,18 @@ pub trait PlacementEnv {
     /// Whether some X opens a mode that has too few legal targets without one (CR 603.3c).
     fn x_opens_mode(&self, _trigger: &PendingTrigger, _mode: u32) -> bool {
         false
+    }
+
+    /// The players of whom one chooses the targets of `slots[slot]`, once those of the earlier
+    /// slots are `chosen` (CR 603.3d). Only asked for a slot with a `chooser`.
+    fn slot_choosers(
+        &self,
+        trigger: &PendingTrigger,
+        _slots: &[TargetSlotAST],
+        _slot: usize,
+        _chosen: &[Vec<ChoiceTarget>],
+    ) -> Vec<PlayerId> {
+        vec![trigger.controller]
     }
 
     /// Whether the complete choice is legal together (CR 115.3). Distinct
@@ -550,6 +564,29 @@ fn ask_modes(
     ask_indices(ctx, trigger, legal, labels, set.min, set.max, "CR 603.3c")
 }
 
+/// The binding of a random number for a choice of modes at random. It is drawn before placement,
+/// below [`mode_rolls`], and is gone once the modes are chosen.
+pub(crate) const MODE_ROLL: &str = "$modeRoll";
+
+/// How many equally likely rolls the choice among up to `modes` modes needs: `modes!`, which every
+/// smaller number of legal modes divides evenly. `None` if that is too large.
+pub(crate) fn mode_rolls(modes: usize) -> Option<i64> {
+    (1..=i64::try_from(modes).ok()?).try_fold(1i64, i64::checked_mul)
+}
+
+/// The `n` of `legal` that `roll` names, ascending.
+fn roll_modes(roll: i64, mut legal: Vec<usize>, n: usize) -> Vec<usize> {
+    let mut roll = usize::try_from(roll).unwrap_or(0);
+    let mut chosen = Vec::with_capacity(n);
+    while chosen.len() < n && !legal.is_empty() {
+        let left = legal.len();
+        chosen.push(legal.remove(roll % left));
+        roll /= left;
+    }
+    chosen.sort_unstable();
+    chosen
+}
+
 fn ask_indices(
     ctx: &mut ChoiceContext<'_>,
     trigger: &PendingTrigger,
@@ -647,6 +684,7 @@ fn advance(slot: &TargetSlot, indices: &mut Vec<usize>) -> bool {
 fn ask_targets(
     ctx: &mut ChoiceContext<'_>,
     trigger: &PendingTrigger,
+    chooser: PlayerId,
     slots: &[SlotChoice<'_>],
     valid: impl Fn(&[Vec<ChoiceTarget>]) -> bool,
 ) -> Result<Option<Vec<Vec<ChoiceTarget>>>, Interrupt> {
@@ -717,7 +755,7 @@ fn ask_targets(
     };
     let request = PendingChoiceRequest {
         request_id: ctx.next_request_id(),
-        chooser: trigger.controller,
+        chooser,
         choice_type: ChoiceType::ChooseTargets,
         reason: ChoiceReason {
             cr: "CR 603.3d".to_owned(),
@@ -750,6 +788,130 @@ fn ask_targets(
         })),
         other => Err(procedure_error(format!(
             "{} does not answer CHOOSE_TARGETS",
+            other.wire_name()
+        ))),
+    }
+}
+
+/// CR 603.3d. Asks for the targets of a trigger with a slot that another player fills, in slot
+/// order: the controller for their slots together, and another chooser for a slot of theirs alone.
+/// Of several players the controller picks one who can choose. The trigger then names that player.
+/// `None` if a slot can't be filled.
+fn ask_each_chooser<E: PlacementEnv + ?Sized>(
+    env: &E,
+    ctx: &mut ChoiceContext<'_>,
+    trigger: &mut PendingTrigger,
+    modes: &[usize],
+    stacked: &[StackedTrigger],
+) -> Result<Option<Vec<Vec<ChoiceTarget>>>, Interrupt> {
+    let asts = |t: &PendingTrigger| -> Vec<TargetSlotAST> {
+        slot_choices(env, t, modes, stacked)
+            .iter()
+            .map(|s| s.ast.clone())
+            .collect()
+    };
+    let mut targets = Vec::new();
+    let mut next = 0;
+    loop {
+        let slots = asts(trigger);
+        let Some(slot) = slots.get(next) else {
+            break;
+        };
+        let mut chooser = trigger.controller;
+        let mut end = next + 1;
+        if slot.chooser.is_some() {
+            let mut able = Vec::new();
+            for player in env.slot_choosers(trigger, &slots, next, &targets) {
+                let mut settled = trigger.clone();
+                settle_slot_chooser(&mut settled, modes, next, player);
+                let request = slot_choices(env, &settled, modes, stacked)[next].request_slot();
+                if TargetSlot::minimum_answer(&[request]).is_some() {
+                    able.push((player, settled));
+                }
+            }
+            let players: Vec<PlayerId> = able.iter().map(|(p, _)| *p).collect();
+            chooser = match players.as_slice() {
+                [] => return Ok(None),
+                [only] => *only,
+                _ => ask_player(ctx, trigger, players)?,
+            };
+            let Some((_, settled)) = able.into_iter().find(|(p, _)| *p == chooser) else {
+                return Err(procedure_error(
+                    "the player can't choose the targets".into(),
+                ));
+            };
+            *trigger = settled;
+        } else {
+            while slots.get(end).is_some_and(|s| s.chooser.is_none()) {
+                end += 1;
+            }
+        }
+        let choices = slot_choices(env, trigger, modes, stacked);
+        let Some(chosen) = ask_targets(ctx, trigger, chooser, &choices[next..end], |_| true)?
+        else {
+            return Ok(None);
+        };
+        targets.extend(chosen);
+        next = end;
+    }
+    Ok(env
+        .target_combination_legal(trigger, modes, &targets, stacked)
+        .then_some(targets))
+}
+
+/// Records in `trigger` who chooses the targets of slot `n`, counted over the ability-level slots
+/// and then those of the chosen modes.
+fn settle_slot_chooser(
+    trigger: &mut PendingTrigger,
+    modes: &[usize],
+    mut n: usize,
+    player: PlayerId,
+) {
+    let mut lists = vec![&mut trigger.targets];
+    if let Some(set) = &mut trigger.modes {
+        for (i, mode) in set.modes.iter_mut().enumerate() {
+            if modes.contains(&i) {
+                lists.extend(mode.targets.as_mut());
+            }
+        }
+    }
+    for list in lists {
+        if let Some(slot) = list.get_mut(n) {
+            slot.settle_chooser(player.get());
+            return;
+        }
+        n -= list.len();
+    }
+}
+
+/// Asks the controller which of `players` chooses the targets of a slot (CR 603.3d).
+fn ask_player(
+    ctx: &mut ChoiceContext<'_>,
+    trigger: &PendingTrigger,
+    players: Vec<PlayerId>,
+) -> Result<PlayerId, Interrupt> {
+    let request = PendingChoiceRequest {
+        request_id: ctx.next_request_id(),
+        chooser: trigger.controller,
+        choice_type: ChoiceType::ChoosePlayer,
+        reason: ChoiceReason {
+            cr: "CR 603.3d".to_owned(),
+            source: trigger.source,
+        },
+        min: 1,
+        max: 1,
+        hidden: false,
+        reveal_to: Vec::new(),
+        default_on_timeout: ChoiceResponse::SubmitPlayer { player: players[0] },
+        options: ChoiceOptions::Enumerated(
+            players.iter().copied().map(ChoiceOption::Player).collect(),
+        ),
+        payload: ChoicePayload::ChoosePlayer { players },
+    };
+    match ctx.ask(request)? {
+        ChoiceResponse::SubmitPlayer { player } => Ok(player),
+        other => Err(procedure_error(format!(
+            "{} does not answer CHOOSE_PLAYER",
             other.wire_name()
         ))),
     }
@@ -809,7 +971,7 @@ fn put_one<E: PlacementEnv + ?Sized>(
     trigger: PendingTrigger,
     placement: &mut TriggerPlacement,
 ) -> Result<(), Interrupt> {
-    let trigger = match env.announce_x(ctx, &trigger, &[])? {
+    let mut trigger = match env.announce_x(ctx, &trigger, &[])? {
         XAnnouncement::NotNeeded => trigger,
         XAnnouncement::Chosen(announced) => *announced,
         XAnnouncement::NoLegalValue => return remove(placement, trigger),
@@ -832,6 +994,10 @@ fn put_one<E: PlacementEnv + ?Sized>(
                 "a set of modes has a maximum below its minimum",
             )
             .into());
+        }
+        if set.max == 0 {
+            // CR 603.3c. No mode can be chosen.
+            return remove(placement, trigger);
         }
         let mut costed = false;
         for (i, mode) in set.modes.iter().enumerate() {
@@ -886,7 +1052,13 @@ fn put_one<E: PlacementEnv + ?Sized>(
             }
             return remove(placement, trigger);
         }
-        chosen_modes = ask_modes(ctx, &trigger, set, &legal_modes)?;
+        chosen_modes = match (set.random, trigger.bindings.get(MODE_ROLL)) {
+            (Some(true), Some(EventField::Value(FilterValue::Int(roll)))) => {
+                roll_modes(*roll, legal_modes, to_usize(set.min))
+            }
+            _ => ask_modes(ctx, &trigger, set, &legal_modes)?,
+        };
+        trigger.bindings.remove(MODE_ROLL);
         if chosen_modes.is_empty() {
             // CR 603.3c: if no mode is chosen, the ability is removed from the stack.
             return remove(placement, trigger);
@@ -896,7 +1068,7 @@ fn put_one<E: PlacementEnv + ?Sized>(
         .iter()
         .filter_map(|&i| u32::try_from(i).ok())
         .collect();
-    let trigger = match env.announce_x(ctx, &trigger, &modes)? {
+    let mut trigger = match env.announce_x(ctx, &trigger, &modes)? {
         XAnnouncement::NotNeeded => trigger,
         XAnnouncement::Chosen(announced) => *announced,
         XAnnouncement::NoLegalValue => return remove(placement, trigger),
@@ -905,8 +1077,14 @@ fn put_one<E: PlacementEnv + ?Sized>(
     let slots = slot_choices(env, &trigger, &chosen_modes, &placement.stacked);
     let targets = if slots.is_empty() {
         Vec::new()
+    } else if slots.iter().any(|s| s.ast.chooser.is_some()) {
+        let answer = ask_each_chooser(env, ctx, &mut trigger, &chosen_modes, &placement.stacked)?;
+        let Some(answer) = answer else {
+            return remove(placement, trigger);
+        };
+        answer
     } else {
-        let Some(answer) = ask_targets(ctx, &trigger, &slots, |targets| {
+        let Some(answer) = ask_targets(ctx, &trigger, trigger.controller, &slots, |targets| {
             env.target_combination_legal(&trigger, &chosen_modes, targets, &placement.stacked)
         })?
         else {

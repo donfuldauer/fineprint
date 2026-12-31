@@ -177,7 +177,7 @@ impl CopyState for World {
                 } else {
                     vec![]
                 };
-                let (min, mut max) = self.slot_bounds(&ctx, s);
+                let (mut min, mut max) = self.slot_bounds(&ctx, s);
                 if matches!(
                     &s.x_bound,
                     Some(fineprint_dsl::ability::XBound::UpToValue(_))
@@ -185,6 +185,13 @@ impl CopyState for World {
                     // CR 707.2. The number of targets was settled with the original.
                     let chosen = entry.targets.iter().filter(|t| t.slot == s.slot).count();
                     max = max.max(u32::try_from(chosen).unwrap_or(u32::MAX));
+                } else if matches!(
+                    &s.x_bound,
+                    Some(fineprint_dsl::ability::XBound::ExactValue(_))
+                ) {
+                    let chosen = entry.targets.iter().filter(|t| t.slot == s.slot).count();
+                    max = u32::try_from(chosen).unwrap_or(u32::MAX);
+                    min = max;
                 }
                 TargetSlotSpec {
                     distinct_groups: s.distinct_groups(),
@@ -284,7 +291,17 @@ impl CopyState for World {
                     _ => None,
                 })
                 .collect();
-            if let Err(err) = self.targeted_set(controller, id, new) {
+            let players = entry
+                .targets
+                .iter()
+                .filter_map(|r| match r.target {
+                    ChoiceTarget::Player(p) if !old.iter().any(|prev| prev.target == r.target) => {
+                        Some(p)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if let Err(err) = self.targeted_all(controller, id, new, players) {
                 self.play.error = Some(err);
             }
         }
@@ -1371,6 +1388,7 @@ impl World {
                 total: None,
                 previous: None,
                 stack_kind: None,
+                chooser: None,
                 stack_targets: None,
                 if_cost: None,
                 slot: 0,

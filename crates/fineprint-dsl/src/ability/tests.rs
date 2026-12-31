@@ -1863,6 +1863,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         total: None,
         previous: None,
         stack_kind: None,
+        chooser: None,
         stack_targets: None,
         if_cost: None,
         slot: 0,
@@ -1892,6 +1893,8 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     s.modes = Some(ModeSetAST {
         once_per: None,
         conditional: None,
+        x_bound: None,
+        random: None,
         repeats_allowed: None,
         min: 1,
         max: 2,
@@ -1901,6 +1904,8 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     s.modes = Some(ModeSetAST {
         once_per: None,
         conditional: None,
+        x_bound: None,
+        random: None,
         repeats_allowed: None,
         min: 1,
         max: 1,
@@ -1910,6 +1915,8 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     s.modes = Some(ModeSetAST {
         once_per: None,
         conditional: None,
+        x_bound: None,
+        random: None,
         repeats_allowed: None,
         min: 0,
         max: 0,
@@ -1919,6 +1926,8 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     s.modes = Some(ModeSetAST {
         once_per: None,
         conditional: None,
+        x_bound: None,
+        random: None,
         repeats_allowed: None,
         min: 1,
         max: 0,

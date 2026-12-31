@@ -52,6 +52,8 @@ pub(crate) trait StaticFacts {
     /// The player's unspent mana, of the type with that letter or of all.
     fn unspent_mana(&self, player: PlayerId, kind: Option<&str>) -> i64;
     fn linked_exiles(&self, source: ObjectId, link: &str) -> Vec<ObjectId>;
+    /// The top card of the player's library, if they play with it revealed.
+    fn revealed_top(&self, player: PlayerId) -> Option<ObjectId>;
 }
 
 /// CR 903.4. The number of colors in a leader identity, or whether one color is in it.
@@ -1270,6 +1272,15 @@ trait Known {
         Ok(Vec::new())
     }
 
+    /// The activated abilities of the permanents that `filter` picks, or of the revealed top card
+    /// of the library.
+    fn donated_activations(
+        &self,
+        _filter: &ObjectSelectorAST,
+    ) -> Result<Vec<LayerModification>, String> {
+        Ok(Vec::new())
+    }
+
     fn attached_members(&self, _filter: &ObjectSelectorAST) -> Result<BTreeSet<ObjectId>, String> {
         Ok(BTreeSet::new())
     }
@@ -1371,6 +1382,68 @@ impl Known for Live<'_> {
                 continue;
             };
             collect_activations(id, &value.characteristics.abilities, &mut out);
+        }
+        Ok(out)
+    }
+
+    // CR 113.10, 201.5b, 613.1f. As above, from permanents or from the top card of a library that
+    // is played with revealed. An ability that a donor has from such an effect isn't passed on, so
+    // two of them don't feed each other.
+    fn donated_activations(
+        &self,
+        filter: &ObjectSelectorAST,
+    ) -> Result<Vec<LayerModification>, String> {
+        let (Some(values), ObjectSelectorAST::Filter(f)) = (self.values, filter) else {
+            return Ok(vec![]);
+        };
+        let env = StaticEnv {
+            board: self.board,
+            values: Some(values),
+        };
+        let wrong = |e| unsupported(format!("STATIC activations: {e}"));
+        let mut out = Vec::new();
+        if f.zones.as_deref() == Some(&[Zone::Library]) {
+            let top = self
+                .board
+                .starting
+                .and_then(|facts| facts.revealed_top(self.ctx.controller));
+            let Some((id, base)) = top.and_then(|id| Some((id, self.board.world.base(id)?))) else {
+                return Ok(out);
+            };
+            let abilities = base.characteristics.abilities.clone();
+            let mut view =
+                ObjectView::new(id, Zone::Library, self.ctx.controller, base.characteristics);
+            view.mana_value = view
+                .characteristics
+                .mana_value(crate::objects::ManaValueContext::OffStack);
+            let fits = match f.predicate.as_deref() {
+                None => true,
+                Some(p) => {
+                    let p = super::resolve_predicate_words(p, self.text)
+                        .map_err(|e| unsupported(format!("STATIC activations: {e}")))?;
+                    eval_predicate_object(&env, self.ctx, &p, &view).map_err(wrong)?
+                }
+            };
+            if fits {
+                collect_activations(id, &abilities, &mut out);
+            }
+            return Ok(out);
+        }
+        let filter = resolve_selector_words(filter, self.text)
+            .map_err(|e| unsupported(format!("STATIC activations: {e}")))?;
+        let ids = crate::interp::select_objects(&env, self.ctx, &filter).map_err(wrong)?;
+        for id in ids.items {
+            let Some(value) = values.get(&id).filter(|_| Some(id) != self.ctx.source) else {
+                continue;
+            };
+            let own: Vec<AbilityAST> = value
+                .characteristics
+                .abilities
+                .iter()
+                .filter(|a| !a.base().ability_id.starts_with("acquired."))
+                .cloned()
+                .collect();
+            collect_activations(id, &own, &mut out);
         }
         Ok(out)
     }
@@ -1511,6 +1584,22 @@ fn compile_parts(
         }
         return known.grave_activations(&filter);
     }
+    if m.op == "GAIN_ACTIVATIONS" {
+        let invalid = || unsupported("STATIC activation selector");
+        let filter: ObjectSelectorAST =
+            serde_json::from_value(m.params.get("cards").ok_or_else(invalid)?.clone())
+                .map_err(|_| invalid())?;
+        if m.params.len() != 1
+            || m.power.is_some()
+            || m.toughness.is_some()
+            || part.layer != Layer::L6
+            || part.is_cda == Some(true)
+            || !donor_selector(&filter)
+        {
+            return Err(invalid());
+        }
+        return known.donated_activations(&filter);
+    }
     match split_grants(part)? {
         None => compile_with(known, part).map(|one| vec![one]),
         Some(grants) => grants
@@ -1518,6 +1607,24 @@ fn compile_parts(
             .map(|one| compile_with(known, one))
             .collect::<Result<_, _>>()
             .map_err(|why| format!("ADD_ABILITIES: {why}")),
+    }
+}
+
+/// Whether GAIN_ACTIVATIONS can read `sel`: a filter of permanents, or the top card of the library.
+fn donor_selector(sel: &ObjectSelectorAST) -> bool {
+    let ObjectSelectorAST::Filter(f) = sel else {
+        return false;
+    };
+    match f.zones.as_deref() {
+        Some([Zone::Battlefield]) => gate_selector(sel),
+        Some([Zone::Library]) => {
+            let mut card = f.clone();
+            let one = card.count.take();
+            card.zones = None;
+            matches!(one.as_deref(), Some(ValueExpressionAST::Literal(1)))
+                && gate_selector(&ObjectSelectorAST::Filter(card))
+        }
+        _ => false,
     }
 }
 
@@ -2635,7 +2742,7 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<(GameState, Ski
 
 fn has_donor_activations(a: &StaticAbilityAST) -> bool {
     a.effects.iter().any(
-        |p| matches!(p,StaticEffect::Char(c) if matches!(c.modification.op.as_str(),"GAIN_GRAVEYARD_ACTIVATIONS"|"GAIN_LINKED_ACTIVATIONS")),
+        |p| matches!(p,StaticEffect::Char(c) if matches!(c.modification.op.as_str(),"GAIN_GRAVEYARD_ACTIVATIONS"|"GAIN_LINKED_ACTIVATIONS"|"GAIN_ACTIVATIONS")),
     )
 }
 
@@ -2650,7 +2757,7 @@ fn counts_objects(ability: &AbilityAST) -> bool {
         };
         if matches!(
             c.modification.op.as_str(),
-            "GAIN_GRAVEYARD_ACTIVATIONS" | "GAIN_LINKED_ACTIVATIONS"
+            "GAIN_GRAVEYARD_ACTIVATIONS" | "GAIN_LINKED_ACTIVATIONS" | "GAIN_ACTIVATIONS"
         ) || matches!(&c.affected,DslAffected::Selector(sel) if attachment_filter(sel))
         {
             return true;
@@ -3183,7 +3290,7 @@ fn group_parts<'a>(
         };
         if matches!(
             c.modification.op.as_str(),
-            "GAIN_GRAVEYARD_ACTIVATIONS" | "GAIN_LINKED_ACTIVATIONS"
+            "GAIN_GRAVEYARD_ACTIVATIONS" | "GAIN_LINKED_ACTIVATIONS" | "GAIN_ACTIVATIONS"
         ) && (how.text_pass.is_none() || effects.len() != 1)
         {
             return Err(unsupported(

@@ -1087,12 +1087,14 @@ pub enum Instruction {
         /// The modes (non-empty, distinct ids).
         modes: Vec<InstructionMode>,
     },
-    /// `VOTE{voters, choice, store, controllerFirst?}`.
+    /// `VOTE{voters, voterBind?, choice, store, controllerFirst?}`.
     Vote {
         /// Begin with the controller instead of the active player (CR 701.38a).
         controller_first: Option<bool>,
         /// Who votes.
         voters: PlayerSelectorAST,
+        /// The variable of the voter whose candidates are read (`$name`).
+        voter_bind: Option<String>,
         /// What each voter chooses.
         choice: ChoiceSpec,
         /// Where the result is stored (STR).

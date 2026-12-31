@@ -131,6 +131,7 @@ pub fn choose_mode(
 pub fn vote(voters: PlayerSelectorAST, choice: ChoiceSpec, store: &str) -> Instruction {
     Instruction::Vote {
         controller_first: None,
+        voter_bind: None,
         voters,
         choice,
         store: store.to_owned(),

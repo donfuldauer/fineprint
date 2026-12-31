@@ -289,6 +289,8 @@ pub enum XBound {
     /// `{"upTo": V}`: from zero through a number that the text defines (CR 107.3i). It is
     /// determined as the targets are chosen.
     UpToValue(Box<crate::expr::ValueExpressionAST>),
+    /// `{"exact": V}`: exactly as many targets as a number that the text defines.
+    ExactValue(Box<crate::expr::ValueExpressionAST>),
 }
 
 impl FromJson for XBound {
@@ -299,6 +301,11 @@ impl FromJson for XBound {
             _ => (),
         }
         let mut o = Obj::new(v, "xBound")?;
+        if let Some(value) = o.opt("exact")? {
+            let value = crate::expr::ValueExpressionAST::from_json(value)?;
+            o.finish()?;
+            return Ok(XBound::ExactValue(Box::new(value)));
+        }
         let value = crate::expr::ValueExpressionAST::from_json(o.req("upTo")?)?;
         o.finish()?;
         Ok(XBound::UpToValue(Box::new(value)))
@@ -313,6 +320,11 @@ impl Serialize for XBound {
             XBound::UpToValue(value) => {
                 let mut m = s.serialize_map(Some(1))?;
                 m.serialize_entry("upTo", value)?;
+                m.end()
+            }
+            XBound::ExactValue(value) => {
+                let mut m = s.serialize_map(Some(1))?;
+                m.serialize_entry("exact", value)?;
                 m.end()
             }
         }
@@ -400,6 +412,8 @@ crate::expr::json::wire_enum! {
         DifferentManaValues => "DIFFERENT_MANA_VALUES",
         /// No two have the same controller.
         DifferentControllers => "DIFFERENT_CONTROLLERS",
+        /// All have the same controller.
+        SameController => "SAME_CONTROLLER",
     }
 }
 
@@ -442,6 +456,9 @@ impl FromJson for TargetTotal {
 pub struct TargetSlotAST {
     /// Slot index, referenced by `{"ref":"TARGET","slot":n}`.
     pub slot: u32,
+    /// The player who chooses these targets; absent: the controller. The selector can name that
+    /// player as `{"ref":"BOUND","var":"$chooser"}`. Of several players the controller picks one.
+    pub chooser: Option<crate::expr::ReferenceAST>,
     /// What may be targeted.
     pub selector: ObjectSelectorAST,
     /// Least number of targets.
@@ -468,7 +485,54 @@ pub struct TargetSlotAST {
     pub if_cost: Option<TargetCostCondition>,
 }
 
+/// The variable that names the player who chooses the targets of a slot. The engine writes the
+/// chosen player's number after it.
+const CHOOSER: &str = "$chooser";
+
 impl TargetSlotAST {
+    /// The number of the player who was asked for these targets, once that is settled.
+    #[must_use]
+    pub fn settled_chooser(&self) -> Option<u64> {
+        let Some(crate::expr::ReferenceAST::Bound { var }) = &self.chooser else {
+            return None;
+        };
+        var.strip_prefix(CHOOSER)?.strip_prefix('_')?.parse().ok()
+    }
+
+    /// Records who chooses these targets, for later checks of the selector.
+    pub fn settle_chooser(&mut self, player: u64) {
+        let var = format!("{CHOOSER}_{player}");
+        self.chooser = Some(crate::expr::ReferenceAST::Bound { var });
+    }
+
+    /// CR 601.2c. A slot of another chooser is asked for on its own, so no relation to another
+    /// slot, to a cost or to each opponent goes with it.
+    fn check_chooser(&self) -> JResult<()> {
+        use crate::expr::ReferenceAST as R;
+        let Some(chooser) = &self.chooser else {
+            return Ok(());
+        };
+        let names_player = match chooser {
+            R::Owner
+            | R::ActivePlayer
+            | R::DefendingPlayer
+            | R::ThatPlayer
+            | R::EachOpponent
+            | R::Bound { .. }
+            | R::ControllerOf { .. }
+            | R::OwnerOf { .. } => true,
+            R::Target { slot } => *slot < self.slot,
+            _ => false,
+        };
+        if !names_player {
+            return Err("chooser needs a reference to a player other than CONTROLLER".into());
+        }
+        if self.previous.is_some() || self.if_cost.is_some() || self.per_opponent == Some(true) {
+            return Err("chooser excludes previous, ifCost and perOpponent".into());
+        }
+        Ok(())
+    }
+
     /// Does a selection require distinct groups instead of a common group?
     #[must_use]
     pub fn distinct_groups(&self) -> bool {
@@ -488,6 +552,7 @@ impl TargetSlotAST {
             && self.x_bound.is_none()
             && self.if_cost.is_none()
             && self.per_opponent != Some(true)
+            && self.chooser.is_none()
     }
 
     /// Target bounds at announcement, including spells cast without an X
@@ -498,13 +563,14 @@ impl TargetSlotAST {
         match &self.x_bound {
             Some(XBound::Exact) => (n, n),
             Some(XBound::UpTo) => (0, n),
-            // The host caps it by the value.
-            Some(XBound::UpToValue(_)) | None => (self.min, self.max),
+            // The host puts the value in.
+            Some(XBound::UpToValue(_) | XBound::ExactValue(_)) | None => (self.min, self.max),
         }
     }
 
     /// Checks the slot's structural bounds.
     fn check(&self) -> JResult<()> {
+        self.check_chooser()?;
         if self.x_bound.is_some() && (self.min != 0 || self.max != u32::MAX) {
             return Err("xBound requires the full target range".into());
         }
@@ -629,6 +695,10 @@ impl FromJson for TargetSlotAST {
                 .map(StackTargetKind::from_json)
                 .transpose()?,
             slot: u32_of(o.req("slot")?, "slot")?,
+            chooser: o
+                .opt("chooser")?
+                .map(crate::expr::ReferenceAST::from_json)
+                .transpose()?,
             selector: ObjectSelectorAST::from_json(o.req("selector")?)?,
             min: u32_of(o.req("min")?, "min")?,
             max: u32_of(o.req("max")?, "max")?,
@@ -643,6 +713,7 @@ impl Members for TargetSlotAST {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         ser_check(self.check())?;
         m.serialize_entry("slot", &self.slot)?;
+        put_opt(m, "chooser", self.chooser.as_ref())?;
         m.serialize_entry("selector", &self.selector)?;
         put_opt(m, "xBound", self.x_bound.as_ref())?;
         put_opt(m, "singleGraveyard", self.single_graveyard.as_ref())?;
@@ -816,6 +887,10 @@ pub struct ModeSetAST {
     /// Alternate bounds if the condition holds: as a spell is announced, or as a triggered ability
     /// is put onto the stack (CR 603.3c). Not on activated abilities.
     pub conditional: Option<ModeBounds>,
+    /// `"EXACT"` or `"UP_TO"`: X modes, or up to X. `max` is then only a cap.
+    pub x_bound: Option<XBound>,
+    /// The modes are picked at random as the triggered ability is put onto the stack.
+    pub random: Option<bool>,
     /// Each selection is an independent occurrence (CR 700.2d).
     pub repeats_allowed: Option<bool>,
     /// The modes, in printed order.
@@ -845,6 +920,29 @@ impl ModeSetAST {
                 || self.once_per.is_some())
         {
             return Err("invalid conditional mode bounds".into());
+        }
+        if let Some(bound) = &self.x_bound
+            && (!matches!(bound, XBound::Exact | XBound::UpTo)
+                || self.min != 0
+                || self.max == 0
+                || self.modes.iter().any(|m| m.cost.is_some())
+                || self.once_per.is_some()
+                || self.conditional.is_some())
+        {
+            return Err(
+                "xBound of modes is EXACT or UP_TO and needs min 0 and nothing else".into(),
+            );
+        }
+        if self.random.is_some()
+            && (self.random != Some(true)
+                || self.min == 0
+                || self.min != self.max
+                || self.modes.len() > 20
+                || self.repeats_allowed == Some(true)
+                || self.x_bound.is_some()
+                || self.conditional.is_some())
+        {
+            return Err("random modes need random: true and one fixed number of modes".into());
         }
         if self.repeats_allowed == Some(true) {
             if self.max > 4096 || self.once_per.is_some() || self.conditional.is_some() {
@@ -887,6 +985,8 @@ impl FromJson for ModeSetAST {
                 .opt("conditional")?
                 .map(ModeBounds::from_json)
                 .transpose()?,
+            x_bound: o.opt("xBound")?.map(XBound::from_json).transpose()?,
+            random: opt_bool(&mut o, "random")?,
             modes: vec_of(o.req("modes")?, "modes", true)?,
         };
         o.finish()?;
@@ -903,6 +1003,8 @@ impl Members for ModeSetAST {
         put_opt(m, "oncePer", self.once_per.as_ref())?;
         put_opt(m, "conditional", self.conditional.as_ref())?;
         put_opt(m, "repeatsAllowed", self.repeats_allowed.as_ref())?;
+        put_opt(m, "xBound", self.x_bound.as_ref())?;
+        put_opt(m, "random", self.random.as_ref())?;
         m.serialize_entry("modes", &self.modes)
     }
 }

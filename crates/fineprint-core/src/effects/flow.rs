@@ -440,11 +440,12 @@ fn dispatch<H: FlowHost>(
             choice,
             store,
             controller_first,
+            voter_bind,
         } => vote(
             host,
             choices,
             ctx,
-            voters,
+            (voters, voter_bind.as_deref()),
             choice,
             store,
             *controller_first == Some(true),
@@ -1886,6 +1887,22 @@ fn ballot_of<H: FlowHost>(
             Ballot::Players(players_of(host, ctx, sel)?)
         }
         (ChoiceKind::Player, None) => Ballot::Players(apnap(env(host))),
+        // The players that a predicate describes, as "another player" than the voter.
+        (
+            ChoiceKind::Player,
+            Some(ChoiceCandidates::Selector(ObjectSelectorAST::Filter(filter))),
+        ) if filter.zones.is_none() && filter.count.is_none() && filter.predicate.is_some() => {
+            let mut players = Vec::new();
+            for player in apnap(env(host)) {
+                if let Some(pred) = filter.predicate.as_deref()
+                    && crate::interp::eval_predicate_player(env(host), ctx, pred, player)
+                        .map_err(|e| broken(&e.to_string()))?
+                {
+                    players.push(player);
+                }
+            }
+            Ballot::Players(players)
+        }
         (ChoiceKind::Player, Some(_)) => {
             return Err(broken("VOTE PLAYER needs PLAYERS candidates"));
         }
@@ -1896,6 +1913,10 @@ fn ballot_of<H: FlowHost>(
             return Err(unsupported(&format!("VOTE kind {}", kind.as_str())));
         }
     })
+}
+
+fn choice_is_optional(spec: &ChoiceSpec) -> bool {
+    spec.up_to == Some(true) || spec.min == Some(ValueExpressionAST::Literal(0))
 }
 
 /// One voter's vote (CR 701.38a, CR 608.2d): `None` when there is nothing to vote for
@@ -1910,11 +1931,13 @@ fn cast_vote<H: FlowHost>(
     reveal_to: &[PlayerId],
 ) -> Result<Option<VoteChoice>, Interrupt> {
     const CR: &str = "CR 701.38a";
+    // "Up to one" of the objects can be none, which is no vote.
+    let optional = choice_is_optional(spec);
     let (candidates, min) = match ballot {
         Ballot::Objects(v) if v.is_empty() => return Ok(None),
         Ballot::Players(v) if v.is_empty() => return Ok(None),
         Ballot::Labels(v) if v.is_empty() => return Ok(None),
-        Ballot::Objects(v) => (ResolvedCandidates::Objects(v.clone()), 1),
+        Ballot::Objects(v) => (ResolvedCandidates::Objects(v.clone()), u64::from(!optional)),
         Ballot::Players(v) => {
             let mut sorted = v.clone();
             sorted.sort_unstable();
@@ -1939,6 +1962,11 @@ fn cast_vote<H: FlowHost>(
         Generated::Ask(request) => {
             let answer = choices.ask(request)?;
             let vote = match (ballot, answer) {
+                (Ballot::Objects(_), ChoiceResponse::SubmitObjectSelection { objects })
+                    if optional && objects.is_empty() =>
+                {
+                    return Ok(None);
+                }
                 (Ballot::Objects(v), ChoiceResponse::SubmitObjectSelection { objects })
                     if objects.len() == 1 && v.contains(&objects[0]) =>
                 {
@@ -1971,7 +1999,7 @@ fn vote<H: FlowHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
-    voters: &PlayerSelectorAST,
+    (voters, bind): (&PlayerSelectorAST, Option<&str>),
     choice: &ChoiceSpec,
     store: &str,
     controller_first: bool,
@@ -1987,11 +2015,27 @@ fn vote<H: FlowHost>(
             voters = seats;
         }
     }
-    let ballot = ballot_of(host, ctx, choice)?;
+    // With a variable, each voter has candidates of their own.
+    let ballot = if bind.is_none() || choice.kind == ChoiceKind::Mode {
+        ballot_of(host, ctx, choice)?
+    } else {
+        Ballot::YesNo
+    };
     let reveal_to = reveal_to_of(host, ctx, Some(choice))?;
     let mut votes = Vec::with_capacity(voters.len());
     for voter in voters {
-        if let Some(v) = cast_vote(host, choices, ctx, choice, &ballot, voter, &reveal_to)? {
+        let own;
+        let ballot = if let Some(bind) = bind {
+            let mut inner = ctx.clone();
+            inner
+                .bindings
+                .insert(bind.to_owned(), vec![Referent::Player(voter)]);
+            own = ballot_of(host, &inner, choice)?;
+            &own
+        } else {
+            &ballot
+        };
+        if let Some(v) = cast_vote(host, choices, ctx, choice, ballot, voter, &reveal_to)? {
             if choice.hidden != Some(true) {
                 host.record_vote(voter, &v, None);
             }

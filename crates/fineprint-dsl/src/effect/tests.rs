@@ -1643,6 +1643,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
         },
         Instruction::Vote {
             controller_first: None,
+            voter_bind: None,
             voters: ctrl(),
             choice: ChoiceSpec::new(ctrl(), ChoiceKind::Player),
             store: String::new(),
@@ -2156,6 +2157,7 @@ fn req_dsl_010_hand_built_round_trip() {
         },
         Instruction::Vote {
             controller_first: None,
+            voter_bind: None,
             voters: PlayerSelectorAST::Players(PlayerGroup::AllPlayers),
             choice: ChoiceSpec::new(ctrl(), ChoiceKind::Player),
             store: "test.v".to_owned(),

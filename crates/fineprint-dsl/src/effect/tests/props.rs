@@ -273,6 +273,7 @@ fn gen_choose_mode(rng: &mut Pcg64Dxsm, depth: u32) -> Instruction {
                         total: None,
                         previous: None,
                         stack_kind: None,
+                        chooser: None,
                         stack_targets: None,
                         if_cost: None,
                         slot: u32::try_from(j * 2 + pick(rng, 2)).expect("small"),
@@ -659,6 +660,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
         68 => gen_choose_mode(rng, d),
         69 => I::Vote {
             controller_first: flag(rng),
+            voter_bind: None,
             voters: gen_player(rng),
             choice: gen_choice(rng),
             store: s(rng),

@@ -1387,6 +1387,9 @@ fn required_permanents(
                 // CR 601.2c. Each target needs another controller.
                 let apart =
                     slot.group == Some(fineprint_dsl::ability::TargetGroup::DifferentControllers);
+                // They need one and the same controller.
+                wanted.opposing |=
+                    slot.group == Some(fineprint_dsl::ability::TargetGroup::SameController);
                 (wanted, slot.min, apart)
             })
     };

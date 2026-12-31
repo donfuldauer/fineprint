@@ -244,6 +244,9 @@ impl crate::layers::statics::StaticFacts for World {
     fn departed(&self, id: ObjectId) -> Option<crate::interp::ObjectView> {
         crate::interp::InterpEnv::lki(self, id)
     }
+    fn revealed_top(&self, player: PlayerId) -> Option<ObjectId> {
+        self.revealed_library_top(player)
+    }
     fn linked_exiles(&self, source: ObjectId, link: &str) -> Vec<ObjectId> {
         let Some(id) = self
             .play
@@ -2178,6 +2181,8 @@ mod feat_3_tests;
 mod feat_4_tests;
 #[cfg(test)]
 mod feat_5_tests;
+#[cfg(test)]
+mod feat_6_tests;
 #[cfg(test)]
 mod shared_shapes_tests;
 

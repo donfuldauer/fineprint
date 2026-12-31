@@ -32,6 +32,12 @@ impl TopReveals {
 }
 
 impl World {
+    /// The top card of the library of `owner`, if that player plays with it revealed.
+    pub(super) fn revealed_library_top(&self, owner: PlayerId) -> Option<ObjectId> {
+        let known = self.play.top_reveals.now.get(&owner).copied()?;
+        (self.library(owner).first() == Some(&known)).then_some(known)
+    }
+
     /// The top card of the library of `owner` is revealed now, or isn't. Returns the
     /// revealed card, which is a new object if it was revealed there before and stopped being so.
     pub(super) fn reveal_top(

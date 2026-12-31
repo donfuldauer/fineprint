@@ -114,6 +114,51 @@ fn cost_grants(rules: &RuleSet, player: PlayerId) -> Vec<(&RuleEntry, String)> {
 }
 
 impl World {
+    /// CR 601.2i, 611.2. The resolved rules that give the next spell of `player` something by
+    /// `action`, if the spell `id` is that spell.
+    pub(super) fn next_cast_grants(
+        &self,
+        rules: &RuleSet,
+        (kind, action): (RuleKind, &str),
+        player: PlayerId,
+        id: ObjectId,
+    ) -> Vec<fineprint_base::ids::EffectId> {
+        let Some(view) = crate::interp::InterpEnv::object(self, id) else {
+            return vec![];
+        };
+        rules
+            .applying(kind, player)
+            .filter(|e| {
+                e.action() == Some(action)
+                    && e.modification
+                        .params
+                        .get("nextCast")
+                        .is_some_and(|v| *v == true)
+                    && self.matches_spell_view(e, player, view.clone())
+            })
+            .filter_map(|e| {
+                let origin = e.modification.params.get("resolvedPriceId")?.as_u64()?;
+                Some(fineprint_base::ids::EffectId::new(origin))
+            })
+            .collect()
+    }
+
+    /// CR 601.2i. The keywords given to the next spell have triggered for the spell `id`, so the
+    /// rules that gave them end.
+    pub(super) fn end_next_cast_triggers(
+        &mut self,
+        player: PlayerId,
+        id: ObjectId,
+    ) -> Result<(), Interrupt> {
+        let given = (RuleKind::ZoneRule, GRANT);
+        let ended = self.next_cast_grants(&self.live_rules()?, given, player, id);
+        if !ended.is_empty() {
+            self.expire_flow_with(None, ended)?;
+            self.play.rules = self.live_rules()?;
+        }
+        Ok(())
+    }
+
     /// CR 601.2b. The optional additional costs of the keywords that rules give to the spell of
     /// `req`.
     pub(super) fn granted_cast_costs(&self, req: &CastRequest) -> Vec<RuleModification> {
@@ -164,6 +209,17 @@ impl World {
     }
 }
 
+/// REQ-ING-008. What keeps `nextCast` from being carried out: only a resolved rule that gives a
+/// keyword to spells ends with the next one. Prices and the ban on countering have their own checks.
+pub(super) fn next_cast_fault(rule: &RuleModification, resolved: bool) -> Option<String> {
+    let next = rule.params.get("nextCast")?;
+    let action = rule.params.get("action").and_then(Value::as_str);
+    let grant = rule.kind == RuleKind::ZoneRule && action == Some(GRANT)
+        || rule.kind == RuleKind::PaymentMethod && action == Some("GRANT_SPELL_METHOD");
+    let sound = !grant || resolved && *next == true && rule.params.contains_key("spells");
+    (!sound).then(|| "nextCast: it needs a resolved effect with `spells`, and is `true`".into())
+}
+
 /// REQ-ING-008. What keeps a `GRANT_CAST_TRIGGER` rule from being carried out.
 pub(super) fn cast_grant_fault(rule: &RuleModification) -> Option<String> {
     if rule.kind != RuleKind::ZoneRule || rule.params.get("action").is_none_or(|v| v != GRANT) {
@@ -182,6 +238,7 @@ pub(super) fn cast_grant_fault(rule: &RuleModification) -> Option<String> {
                     | "castOrigin"
                     | "castOrdinal"
                     | "count"
+                    | "nextCast"
                     | PARAMS
             ) || k.starts_with("fixed:")
                 || k.starts_with("bound:")
@@ -196,6 +253,7 @@ pub(super) fn cast_grant_fault(rule: &RuleModification) -> Option<String> {
                 Some("HAND" | "NOT_HAND" | "GRAVEYARD" | "EXILE")
             )
         });
+        let next = params.get("nextCast").is_none_or(|v| *v == true);
         let ordinal = params
             .get("castOrdinal")
             .is_none_or(|v| matches!(v.as_u64(), Some(1 | 2)));
@@ -208,7 +266,7 @@ pub(super) fn cast_grant_fault(rule: &RuleModification) -> Option<String> {
                 && instance(rule, "grant".into(), mana.as_ref())
                     .is_some_and(|k| halves(&k).is_some())
         };
-        (known && spells && origin && ordinal && fits && rule.cost.is_none()).then_some(())
+        (known && spells && origin && next && ordinal && fits && rule.cost.is_none()).then_some(())
     };
     sound().is_none().then(|| {
         "ZONE_RULE GRANT_CAST_TRIGGER: it needs `spells` and a keyword that spells can be given, \

@@ -286,8 +286,26 @@ fn matches(
     first_block: bool,
     attackers: usize,
 ) -> bool {
+    // CR 115.1. The target is a player, whom only a subject that can be a player matches.
+    let target_player = (matcher.kind == EventKind::BecameTarget
+        && event.subject_pre.or(event.subject_post).is_none())
+    .then_some(event.subject_player)
+    .flatten();
     let subject_ok = match &matcher.subject {
-        None => true,
+        None => target_player.is_none(),
+        Some(EventSubject::Object(ObjectSelectorAST::Filter(filter)))
+            if target_player.is_some() =>
+        {
+            filter.zones.is_none()
+                && filter.count.is_none()
+                && target_player.is_some_and(|p| {
+                    let field = EventField::Player(p);
+                    filter
+                        .predicate
+                        .as_deref()
+                        .is_some_and(|pred| env.predicate_holds(view, reg, pred, Some(&field)))
+                })
+        }
         // CR 603.2: a reference names the subject object, or the player who acted or was affected
         // if the matcher's own kind has one. The creator of a token is no subject of ENTERS.
         Some(EventSubject::Object(sel)) => {

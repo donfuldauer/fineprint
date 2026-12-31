@@ -190,6 +190,8 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::Cycled => (PlayerSubject::Named, true),
         // CR 701.43. The exerting player and the exerted permanent.
         K::Exerted | K::StickerPlaced => (PlayerSubject::Named, true),
+        // CR 115.1. A player who became a target. An object that did has no player here.
+        K::BecameTarget => (PlayerSubject::Named, true),
         // EXT-DIGITAL. The player and the post-action object.
         K::Sought | K::Conjured | K::Specialized => (PlayerSubject::Named, true),
         K::CardPlayed => (PlayerSubject::Named, true),
@@ -245,7 +247,6 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::LeavesGraveyard
         | K::Destroyed
         | K::Countered
-        | K::BecameTarget
         | K::Attacks
         | K::AttacksAlone
         | K::Blocks

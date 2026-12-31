@@ -207,7 +207,7 @@ impl World {
         self.install_keyword_links(ctx, source);
     }
 
-    fn install_links_of(&self, ctx: &mut EvalContext, source: ObjectId) {
+    pub(super) fn install_links_of(&self, ctx: &mut EvalContext, source: ObjectId) {
         let Some(names) = self.play.hooks.flow.links.get(&source) else {
             return;
         };
@@ -353,6 +353,16 @@ impl World {
                 forced.push(EffectId::new(raw));
             }
         }
+        // CR 601.2h-i. The ways to pay that the next spell was given were there for this one.
+        forced.extend(self.next_cast_grants(
+            &self.play.rules,
+            (
+                fineprint_dsl::ability::RuleKind::PaymentMethod,
+                "GRANT_SPELL_METHOD",
+            ),
+            payer,
+            spell,
+        ));
         if !forced.is_empty() {
             self.expire_flow_with(None, forced)?;
             self.play.rules = self.live_rules()?;
@@ -914,17 +924,27 @@ impl FlowHost for World {
                     key,
                     ChoiceValue::Number(i64::try_from(votes.len()).map_err(err)?),
                 );
+                let mut tally: BTreeMap<ObjectId, usize> = BTreeMap::new();
                 for (index, (player, vote)) in votes.into_iter().enumerate() {
                     memory.set_choice(&format!("{key}.{index}.voter"), ChoiceValue::Player(player));
                     let chosen = match vote {
                         VoteChoice::Player(p) => ChoiceValue::Player(p),
                         VoteChoice::Object(id) => {
+                            *tally.entry(id).or_default() += 1;
                             ChoiceValue::Number(i64::try_from(id.get()).map_err(err)?)
                         }
                         VoteChoice::Mode(name) => ChoiceValue::Anchor(name),
                         VoteChoice::YesNo(b) => ChoiceValue::Number(i64::from(b)),
                     };
                     memory.set_choice(&format!("{key}.{index}"), chosen);
+                }
+                // CR 701.38a. The objects with the most votes, or tied for them.
+                let winners = format!("{key}.winners");
+                if self.uses_turn_fact(&winners) {
+                    let most = tally.values().copied().max().unwrap_or(0);
+                    let first = tally.into_iter().filter(|(_, n)| *n == most);
+                    let first = Remembered::Objects(first.map(|(id, _)| id).collect());
+                    return self.remember(Some(source), &winners, MemoryStore::Memory, first);
                 }
                 return Ok(());
             }

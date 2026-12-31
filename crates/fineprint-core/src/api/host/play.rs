@@ -446,6 +446,9 @@ pub(crate) struct Play {
     pub(super) proposals: BTreeMap<ObjectId, casting::Proposal>,
     pub(super) slots: BTreeMap<ObjectId, Vec<TargetSlotAST>>,
     pub(super) target_controllers: BTreeMap<ObjectId, BTreeMap<ObjectId, PlayerId>>,
+    /// CR 601.2c. Who chose the targets of a slot, by its place, from its announcement until the
+    /// spell or ability has its script.
+    pub(super) target_choosers: BTreeMap<ObjectId, BTreeMap<u32, PlayerId>>,
     pub(super) cost_layers: BTreeMap<ObjectId, (String, fineprint_base::ids::EffectId)>,
     pub(super) delayed_costs: BTreeMap<ObjectId, (PlayerId, TriggeredAbilityAST)>,
     pub(super) waiting: Vec<(PendingTrigger, TriggeredAbilityAST)>,
@@ -461,7 +464,7 @@ pub(crate) struct Play {
     pub(super) links: super::keyword_links::KeywordLinks,
 }
 
-crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, attack_history, block_pairs, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, attack_history, block_pairs, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -856,6 +859,10 @@ impl Play {
         if !self.target_controllers.is_empty() {
             out.extend_from_slice(b"target-controller-bindings");
             self.target_controllers.encode_canonical(out);
+        }
+        if !self.target_choosers.is_empty() {
+            out.extend_from_slice(b"target-choosers");
+            self.target_choosers.encode_canonical(out);
         }
         // CR 730.5. The children that ended in the resolution that still asks something.
         if !self.returned_children.is_empty() {
@@ -2594,6 +2601,11 @@ impl World {
     pub(super) fn refresh_rules(&mut self) -> Result<(), Interrupt> {
         self.play.rules = self.live_rules()?;
         let players = self.zones.players();
+        let tops = |w: &World| -> Vec<_> {
+            let players = w.zones.players().into_iter();
+            players.map(|p| w.revealed_library_top(p)).collect()
+        };
+        let before = tops(self);
         for &p in &players {
             let reveal = |action: &str| {
                 self.play
@@ -2627,6 +2639,10 @@ impl World {
                     }
                 }
             }
+        }
+        // CR 611.3a. A permanent can have the activated abilities of a revealed top card.
+        if tops(self) != before && self.uses_text(&["GAIN_ACTIVATIONS"]) {
+            self.refresh_counts()?;
         }
         Ok(())
     }

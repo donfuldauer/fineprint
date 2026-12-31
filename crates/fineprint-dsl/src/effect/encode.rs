@@ -695,7 +695,14 @@ impl Instruction {
                 }
                 Ok(())
             }
-            I::Vote { store, .. } => check_free_str(store, "store"),
+            I::Vote {
+                store, voter_bind, ..
+            } => {
+                if let Some(bind) = voter_bind {
+                    check_bound_var(bind)?;
+                }
+                check_free_str(store, "store")
+            }
             I::Remember { key, .. } => check_free_str(key, "key"),
             I::NativeEffect(n) => n.check(),
             _ => Ok(()),
@@ -1357,9 +1364,11 @@ impl Instruction {
                 choice,
                 store,
                 controller_first,
+                voter_bind,
             } => {
                 put_opt(m, "controllerFirst", controller_first.as_ref())?;
                 m.serialize_entry("voters", voters)?;
+                put_opt(m, "voterBind", voter_bind.as_ref())?;
                 m.serialize_entry("choice", choice)?;
                 m.serialize_entry("store", store)
             }

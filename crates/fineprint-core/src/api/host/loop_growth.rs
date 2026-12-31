@@ -363,6 +363,7 @@ impl World {
             proposals,
             slots,
             target_controllers,
+            target_choosers,
             cost_layers,
             delayed_costs,
             knowledge,
@@ -387,6 +388,9 @@ impl World {
         put("stack", &(stack, proposals, slots, cost_layers));
         if !target_controllers.is_empty() {
             put("targetControllers", target_controllers);
+        }
+        if !target_choosers.is_empty() {
+            put("targetChoosers", target_choosers);
         }
         put(
             "uses",

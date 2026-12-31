@@ -64,6 +64,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                     .or_else(|| super::replacement::dying_rule_fault(rule))
                     .or_else(|| targeting_fault(rule))
                     .or_else(|| super::cast_grants::cast_grant_fault(rule))
+                    .or_else(|| super::cast_grants::next_cast_fault(rule, true))
                     .or_else(|| cause_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
             });
@@ -169,6 +170,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::entry_ban::entry_ban_fault(rule))
                         .or_else(|| super::extra_turns::skipped_turn_fault(rule))
                         .or_else(|| super::cast_grants::cast_grant_fault(rule))
+                        .or_else(|| super::cast_grants::next_cast_fault(rule, false))
                         .or_else(|| super::play::cast_zone_fault(rule))
                         .or_else(|| cause_fault(rule)),
                     StaticEffect::Char(_) | StaticEffect::Player(_) => None,

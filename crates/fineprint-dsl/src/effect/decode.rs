@@ -675,6 +675,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "VOTE" => I::Vote {
             controller_first: opt_bool(o, "controllerFirst")?,
             voters: req(o, "voters")?,
+            voter_bind: opt_string(o, "voterBind")?,
             choice: req(o, "choice")?,
             store: string(o, "store")?,
         },

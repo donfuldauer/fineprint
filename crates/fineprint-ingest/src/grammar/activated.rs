@@ -1406,6 +1406,7 @@ pub(super) fn needs_stored_type(line: &super::ParsedAbility) -> bool {
                             "spell:creature-of-chosen-type"
                                 | "ability:creature-of-chosen-type"
                                 | "spell:of-chosen-type"
+                                | "ability:of-chosen-type"
                         )
                     )
                 };

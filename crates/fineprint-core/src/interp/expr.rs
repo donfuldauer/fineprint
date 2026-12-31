@@ -102,6 +102,37 @@ fn color_bit(word: &str) -> Option<u8> {
     }
 }
 
+/// `<store>.received.$name` and `<store>.mostVotes`, read from the votes that VOTE stored.
+fn votes_received(env: &dyn InterpEnv, ctx: &EvalContext, key: &str) -> Result<i64, InterpError> {
+    let unbound = || InterpError::UnboundVariable(key.to_owned());
+    let memory = ctx.source.and_then(|id| env.memory(id));
+    let votes = |store: &str| {
+        let memory = memory?;
+        let Some(ChoiceValue::Number(n)) = memory.choice(store) else {
+            return None;
+        };
+        let vote = |i: i64| memory.choice(&format!("{store}.{i}"));
+        Some((0..*n).filter_map(vote).collect::<Vec<_>>())
+    };
+    let count = |votes: &[&ChoiceValue], who: &ChoiceValue| {
+        i64::try_from(votes.iter().filter(|v| **v == who).count()).unwrap_or(i64::MAX)
+    };
+    if let Some(store) = key.strip_suffix(".mostVotes") {
+        let votes = votes(store).ok_or_else(unbound)?;
+        return Ok(votes.iter().map(|v| count(&votes, v)).max().unwrap_or(0));
+    }
+    let (store, var) = key.split_once(".received.").ok_or_else(unbound)?;
+    let votes = votes(store).ok_or_else(unbound)?;
+    match ctx.bindings.get(var).map(Vec::as_slice) {
+        Some([super::Referent::Player(p)]) => Ok(count(&votes, &ChoiceValue::Player(*p))),
+        Some([super::Referent::Object(o)]) => {
+            let id = i64::try_from(o.get()).map_err(|_| unbound())?;
+            Ok(count(&votes, &ChoiceValue::Number(id)))
+        }
+        _ => Err(unbound()),
+    }
+}
+
 /// The key under which spell history records mana of the colour that `word` names (a letter or a
 /// name, ASCII case-insensitive, like `HAS_COLOR`). Any other word is only lowercased.
 pub(crate) fn mana_color_key(word: &str) -> String {
@@ -1003,6 +1034,13 @@ pub fn eval_value(
                 "source.castFromCommand" => zone == ZoneId::Command,
                 _ => false,
             })))
+        }
+        // CR 701.38a. The votes that a bound player or object received in the last vote, and the
+        // most that one candidate did.
+        ValueExpressionAST::Memory(key)
+            if key.ends_with(".mostVotes") || key.contains(".received.$") =>
+        {
+            votes_received(env, ctx, key)
         }
         ValueExpressionAST::Memory(key) if key == "controller.dilemmas" => {
             Ok(env.dilemmas_this_turn(ctx.controller))

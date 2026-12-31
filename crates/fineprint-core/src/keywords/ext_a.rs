@@ -714,6 +714,7 @@ fn one_target(selector: ObjectSelectorAST) -> Option<Vec<TargetSlotAST>> {
         total: None,
         previous: None,
         stack_kind: None,
+        chooser: None,
         stack_targets: None,
         if_cost: None,
         slot: 0,

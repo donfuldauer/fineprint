@@ -492,6 +492,9 @@ struct Probes {
     offer: bool,
 }
 
+/// The link from a spell to the creatures that convoked it.
+const CONVOKERS: &str = "cast.convokers";
+
 impl Probes {
     fn offer() -> Self {
         Probes {
@@ -4039,6 +4042,7 @@ impl World {
                     "spell:creature-of-chosen-type"
                         | "ability:creature-of-chosen-type"
                         | "spell:of-chosen-type"
+                        | "ability:of-chosen-type"
                 ))
                 || tag
                     .strip_prefix("spell:")
@@ -4093,9 +4097,11 @@ impl World {
             (Some(v), None) => match v.as_str() {
                 // A placeholder for validating a printed activation.
                 // output_restriction binds it when producing real units.
-                Some("spell:creature-of-chosen-type" | "spell:of-chosen-type") if !resolving => {
-                    Ok(Some(ManaRestriction::only_for([])))
-                }
+                Some(
+                    "spell:creature-of-chosen-type"
+                    | "spell:of-chosen-type"
+                    | "ability:of-chosen-type",
+                ) if !resolving => Ok(Some(ManaRestriction::only_for([]))),
                 Some("spell:instant-or-sorcery") => Ok(Some(ManaRestriction::only_for([
                     "spell:instant",
                     "spell:sorcery",
@@ -4157,11 +4163,10 @@ impl World {
         let values = spend
             .as_array()
             .map_or_else(|| std::slice::from_ref(spend), Vec::as_slice);
-        if !values.iter().any(|v| {
-            v.as_str().is_some_and(|s| {
-                s.ends_with(":creature-of-chosen-type") || s == "spell:of-chosen-type"
-            })
-        }) {
+        if !values
+            .iter()
+            .any(|v| v.as_str().is_some_and(|s| s.ends_with("of-chosen-type")))
+        {
             return Some(restriction);
         }
         let choice = self.memories.get(id).and_then(|m| m.choice("chosenType"));
@@ -4169,13 +4174,13 @@ impl World {
             .iter()
             .filter_map(|v| {
                 let tag = v.as_str()?;
-                if tag == "spell:of-chosen-type" {
+                if let Some(prefix) = tag.strip_suffix(":of-chosen-type") {
                     return match choice? {
                         crate::memory::ChoiceValue::CreatureType(ty) => {
-                            Some(format!("spell:subtype:{}", ty.to_ascii_lowercase()))
+                            Some(format!("{prefix}:subtype:{}", ty.to_ascii_lowercase()))
                         }
                         crate::memory::ChoiceValue::CardType(ty) => {
-                            Some(format!("spell:{}", ty.to_ascii_lowercase()))
+                            Some(format!("{prefix}:{}", ty.to_ascii_lowercase()))
                         }
                         _ => None,
                     };
@@ -4547,7 +4552,9 @@ impl PayState for World {
         if let Err(e) = self.detect_events(&[event]) {
             self.play.error = Some(e);
         } else if kind == EventKind::Cast
-            && let Err(e) = self.expenditure(p, id)
+            && let Err(e) = self
+                .end_next_cast_triggers(p, id)
+                .and_then(|()| self.expenditure(p, id))
         {
             self.play.error = Some(e);
         }
@@ -6364,13 +6371,55 @@ impl World {
     // CR 702.51, 614.12. Count only the actual paid choice on this
     // spell. A cast rollback discards this transient stack memory.
     fn record_convokers(&mut self, id: ObjectId, offer: &PaymentMethodOffer, objects: &[ObjectId]) {
-        if offer.label != Method::Convoke.label() || !self.uses_turn_fact("CREATURES_CONVOKED") {
+        if offer.label != Method::Convoke.label() {
+            return;
+        }
+        self.link_convokers(id, objects);
+        if !self.uses_turn_fact("CREATURES_CONVOKED") {
             return;
         }
         let n = self.convoker_count(id).saturating_add(objects.len() as i64);
         self.memories
             .get_mut_or_default(id)
             .set_choice("cast.convoked", crate::memory::ChoiceValue::Number(n));
+    }
+
+    /// CR 400.7d, 702.51. The creatures tapped for the convoke of the spell `id`, or of the spell
+    /// that the permanent `id` was, when a card in the match asks for them.
+    pub(super) fn link_convokers(&mut self, id: ObjectId, objects: &[ObjectId]) {
+        use crate::effects::FlowHost as _;
+        if objects.is_empty() || !self.uses_turn_fact(CONVOKERS) {
+            return;
+        }
+        // Every one of them is on the battlefield, so it can be remembered.
+        let _ = self.remember(
+            Some(id),
+            CONVOKERS,
+            fineprint_dsl::effect::MemoryStore::Linked,
+            crate::effects::Remembered::Objects(objects.to_vec()),
+        );
+    }
+
+    /// CR 400.7d. The permanent `new` knows the creatures that convoked the spell `old`.
+    pub(super) fn carry_convokers(&mut self, old: ObjectId, new: ObjectId) {
+        let links = &self.play.hooks.flow.links;
+        let has = |id| links.get(&id).is_some_and(|l| l.contains_key(CONVOKERS));
+        if !has(old) || has(new) {
+            return;
+        }
+        let mut ctx = super::environment::context(PlayerId::new(1), old);
+        self.install_links_of(&mut ctx, old);
+        let there: Vec<ObjectId> = ctx
+            .linked
+            .remove(CONVOKERS)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| match r {
+                crate::interp::Referent::Object(o) if self.zones.object(o).is_some() => Some(o),
+                _ => None,
+            })
+            .collect();
+        self.link_convokers(new, &there);
     }
 
     pub(super) fn convoker_count(&self, id: ObjectId) -> i64 {

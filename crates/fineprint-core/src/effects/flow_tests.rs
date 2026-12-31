@@ -285,6 +285,7 @@ fn keys(h: &CHost) -> Vec<String> {
 fn vote(kind: ChoiceKind, candidates: Option<ChoiceCandidates>) -> Instruction {
     Instruction::Vote {
         controller_first: None,
+        voter_bind: None,
         voters: all_players(),
         choice: ChoiceSpec {
             candidates,
@@ -949,6 +950,7 @@ fn vote_random_hidden_and_empty() {
     for kind in [ChoiceKind::YesNo, ChoiceKind::Player] {
         let ins = Instruction::Vote {
             controller_first: None,
+            voter_bind: None,
             voters: all_players(),
             choice: ChoiceSpec {
                 random: Some(true),
@@ -962,6 +964,7 @@ fn vote_random_hidden_and_empty() {
     }
     let ins = Instruction::Vote {
         controller_first: None,
+        voter_bind: None,
         voters: all_players(),
         choice: ChoiceSpec {
             random: Some(true),
@@ -977,6 +980,7 @@ fn vote_random_hidden_and_empty() {
     );
     let ins = Instruction::Vote {
         controller_first: None,
+        voter_bind: None,
         voters: all_players(),
         choice: ChoiceSpec {
             random: Some(true),
@@ -989,6 +993,7 @@ fn vote_random_hidden_and_empty() {
     assert_eq!(votes(&out)[0].1, VoteChoice::Mode("test.only".to_owned()));
     let ins = Instruction::Vote {
         controller_first: None,
+        voter_bind: None,
         voters: all_players(),
         choice: ChoiceSpec {
             hidden: Some(true),

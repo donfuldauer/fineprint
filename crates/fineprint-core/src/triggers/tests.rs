@@ -3920,6 +3920,7 @@ fn target_slot(min: u32, max: u32) -> TargetSlotAST {
         total: None,
         previous: None,
         stack_kind: None,
+        chooser: None,
         stack_targets: None,
         if_cost: None,
         slot: 0,
@@ -3947,6 +3948,8 @@ fn modal(min: u32, max: u32, modes: Vec<ModeAST>) -> PendingTrigger {
         max,
         once_per: None,
         conditional: None,
+        x_bound: None,
+        random: None,
         repeats_allowed: None,
         modes,
     });

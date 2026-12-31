@@ -670,6 +670,7 @@ impl World {
             total: None,
             previous: None,
             stack_kind: None,
+            chooser: None,
             stack_targets: None,
             if_cost: None,
             slot: 0,

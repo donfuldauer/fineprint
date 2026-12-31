@@ -119,6 +119,7 @@ fn gen_targets(rng: &mut Pcg64Dxsm) -> Option<Vec<TargetSlotAST>> {
                     total: None,
                     previous: None,
                     stack_kind: None,
+                    chooser: None,
                     stack_targets: None,
                     if_cost: None,
                     slot: u32::try_from(i * 3 + pick(rng, 3)).expect("small"),
@@ -148,6 +149,8 @@ fn gen_modes(rng: &mut Pcg64Dxsm) -> Option<ModeSetAST> {
         ModeSetAST {
             once_per: None,
             conditional: None,
+            x_bound: None,
+            random: None,
             repeats_allowed: None,
             min: u32::try_from(min).expect("small"),
             max: u32::try_from(max).expect("small"),

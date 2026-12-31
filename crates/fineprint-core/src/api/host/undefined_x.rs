@@ -90,6 +90,7 @@ pub(super) fn uses_x(node: &impl serde::Serialize) -> bool {
                 {
                     matches!(s.as_str(), "EXACT" | "UP_TO")
                 }
+                ("xBound", Value::String(_)) if map.contains_key("modes") => true,
                 ("mana", Value::String(s)) => map.contains_key("cost") && s.contains("{X}"),
                 ("altCost", _) => false,
                 ("params", _) if map.contains_key("keyword") => false,

@@ -113,6 +113,7 @@ impl<'a> Script<'a> {
         let mut modes = self.modes.clone();
         if let Some(set) = &mut modes {
             set.once_per = None;
+            set.random = None;
             for mode in &mut set.modes {
                 mode.cost = None;
             }

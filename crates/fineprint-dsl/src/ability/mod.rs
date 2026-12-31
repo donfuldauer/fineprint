@@ -401,6 +401,9 @@ fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
     if set.is_some_and(|m| m.once_per.is_some()) {
         return Err("oncePer requires a triggered ability".into());
     }
+    if set.is_some_and(|m| m.random.is_some()) {
+        return Err("random modes require a triggered ability".into());
+    }
     Ok(())
 }
 
