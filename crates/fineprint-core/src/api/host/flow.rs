@@ -438,8 +438,15 @@ impl World {
                             }
                         }
                     }
+                    // CR 611.2b, 702.26f. An effect on the source alone ends only with the source.
                     ExpiryHook::SourceLeavesBattlefield(source) => {
-                        self.permanents.get(*source).is_none()
+                        self.permanents.get(*source).is_none_or(|p| {
+                            p.status().phased_out
+                                && !self.game.effects().get(id).is_some_and(|e| {
+                                    matches!(&e.affected, Affected::Objects(ids)
+                                        if ids.iter().eq([source]))
+                                })
+                        })
                     }
                     ExpiryHook::PlayerStopsControlling { object, player } => {
                         self.combat_object(*object).and_then(|e| e.controller) != Some(*player)
@@ -498,51 +505,89 @@ impl World {
                     ExpiryHook::PlayerStopsControlling { object, player } => {
                         self.combat_object(*object).and_then(|o| o.controller) == Some(*player)
                     }
-                    ExpiryHook::SourceLeavesBattlefield(id) => self.permanents.get(*id).is_some(),
+                    // CR 702.26f.
+                    ExpiryHook::SourceLeavesBattlefield(id) => self
+                        .permanents
+                        .get(*id)
+                        .is_some_and(|p| !p.status().phased_out),
                     _ => true,
                 })
                 .collect();
         }
-        let mut events = vec![];
-        for object in changed {
-            if let Some(permanent) = self.permanents.get(object)
-                && let Some(player) = self.combat_object(object).and_then(|e| e.controller)
-                && player != permanent.controller()
-            {
-                // CR 800.4c. Do not briefly give control to a departed seat
-                // when the last temporary control effect expires.
-                if self.has_lost(player) {
-                    self.play.hooks.flow.base_controllers.remove(&object);
-                    self.move_card(object, ZoneKind::Exile, None, ZoneChangeCause::Exile)?;
-                    continue;
-                }
-                self.permanents
-                    .set_controller(object, player, self.game.turn().turn_number())
-                    .map_err(|e| failure(format!("control: {e:?}")))?;
-                events.push(
-                    crate::triggers::TriggerEvent::new(vec![
-                        fineprint_dsl::ability::EventKind::ControlChanged,
-                    ])
-                    .with_object(Some(object), Some(object))
-                    .with_player(player),
-                );
-            }
-            if !self
-                .play
-                .hooks
-                .flow
-                .control_effects
-                .values()
-                .any(|&id| id == object)
-            {
-                self.play.hooks.flow.base_controllers.remove(&object);
-            }
-        }
+        let events = self.sync_controllers(Some(&changed))?;
         if !events.is_empty() {
             self.check_ascend()?;
             self.detect_events(&events)?;
         }
         Ok(())
+    }
+
+    /// CR 302.6, 506.4, 613.1b. Makes the controller that each permanent keeps the one that
+    /// layer 2 gives it, and returns the changes. Its base controller is kept for as long as
+    /// the two differ or a control effect lasts. Looks at `only`, or at every permanent that a
+    /// static ability can have given to another player. CR 702.26b: a phased-out permanent
+    /// changes once it has phased in.
+    pub(super) fn sync_controllers(
+        &mut self,
+        only: Option<&std::collections::BTreeSet<ObjectId>>,
+    ) -> Result<Vec<crate::triggers::TriggerEvent>, Interrupt> {
+        let mut ids: std::collections::BTreeSet<ObjectId> = match only {
+            Some(ids) => ids.clone(),
+            None => {
+                let base = &self.play.hooks.flow.base_controllers;
+                base.keys().copied().collect()
+            }
+        };
+        if only.is_none()
+            && self.game.effects().iter().any(|(_, e)| {
+                e.layer == Layer::L2 && matches!(e.origin, EffectOrigin::Static { .. })
+            })
+        {
+            ids.extend(self.permanents.ids());
+        }
+        let mut events = vec![];
+        if ids.is_empty() {
+            return Ok(events);
+        }
+        let ids: Vec<_> = ids.into_iter().collect();
+        let values = self.evaluated_permanents(&ids);
+        for object in ids {
+            let held = self.permanents.get(object).map(|p| p.controller());
+            let player = values.get(&object).and_then(|e| e.controller);
+            if let Some(held) = held {
+                let Some(player) = player else {
+                    continue;
+                };
+                if player != held {
+                    // CR 800.4c. Do not briefly give control to a departed seat
+                    // when the last temporary control effect expires.
+                    if self.has_lost(player) {
+                        self.play.hooks.flow.base_controllers.remove(&object);
+                        self.move_card(object, ZoneKind::Exile, None, ZoneChangeCause::Exile)?;
+                        continue;
+                    }
+                    let base = &mut self.play.hooks.flow.base_controllers;
+                    base.entry(object).or_insert(held);
+                    self.permanents
+                        .set_controller(object, player, self.game.turn().turn_number())
+                        .map_err(|e| failure(format!("control: {e:?}")))?;
+                    events.push(
+                        crate::triggers::TriggerEvent::new(vec![
+                            fineprint_dsl::ability::EventKind::ControlChanged,
+                        ])
+                        .with_object(Some(object), Some(object))
+                        .with_player(player),
+                    );
+                }
+            }
+            let flow = &mut self.play.hooks.flow;
+            if (held.is_none() || flow.base_controllers.get(&object) == player.as_ref())
+                && !flow.control_effects.values().any(|&id| id == object)
+            {
+                flow.base_controllers.remove(&object);
+            }
+        }
+        Ok(events)
     }
 
     // CR 611.2c, 613.7b. An exchange creates both changes at one timestamp.

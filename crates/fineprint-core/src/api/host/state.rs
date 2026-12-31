@@ -118,6 +118,8 @@ impl World {
                 .push(TriggerEvent::new(vec![EventKind::PhasedIn]).with_object(Some(id), Some(id)));
         }
         self.refresh_statics(&changed)?;
+        // CR 702.26f. A control effect can have ended in the meantime.
+        events.extend(self.sync_controllers(None)?);
         for id in returning {
             self.prepare_permanent(id, true)?;
         }

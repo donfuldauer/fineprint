@@ -2017,6 +2017,16 @@ impl World {
         } else {
             self.refresh_counts()?;
         }
+        let mut controlled = self.sync_controllers(None)?;
+        if !controlled.is_empty() {
+            let changed: Vec<_> = controlled.iter().filter_map(|e| e.subject_post).collect();
+            self.refresh_statics(&changed)?;
+        }
+        // One that entered under the control effect did not change its controller.
+        controlled.retain(|e| {
+            e.subject_post
+                .is_some_and(|id| before.permanents.get(id).is_some())
+        });
         self.check_ascend()?;
         let mut draw_totals = BTreeMap::new();
         let mut first_creation = BTreeMap::new();
@@ -2418,6 +2428,9 @@ impl World {
             for id in left {
                 self.fire_hooks(crate::effects::TurnEvent::LeftBattlefield(id))?;
             }
+        }
+        if !controlled.is_empty() && !self.play.suppress_triggers {
+            self.detect_events(&controlled)?;
         }
         self.play.hooks.entry_lore.append(&mut entries);
         // CR 704.5k. Permanents that come in one after the other do not tie.
