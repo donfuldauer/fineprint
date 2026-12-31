@@ -1057,8 +1057,14 @@ pub(crate) fn requirement_fault(rule: &fineprint_dsl::ability::RuleModification)
         && selector(cause)
         && params.get(ATTACKERS).is_none_or(selector)
         && params.keys().all(|k| {
-            [IF_ATTACKING, ATTACKERS, EXCEPT_ATTACKERS, ATTACK_TARGET, "players"]
-                .contains(&k.as_str())
+            [
+                IF_ATTACKING,
+                ATTACKERS,
+                EXCEPT_ATTACKERS,
+                ATTACK_TARGET,
+                "players",
+            ]
+            .contains(&k.as_str())
         });
     (!sound).then(|| "ifAttacking needs an ordinary ATTACK_REQUIREMENT and a selector".into())
 }

@@ -73,7 +73,7 @@ pub(crate) fn mana_cost_param(keyword: &str, mana: &Value) -> Value {
     let one = json!({"cost":"PAY_MANA","mana":mana});
     let list = super::ALL_KEYWORDS.get(keyword).is_some_and(|k| {
         let mut params = k.params.iter();
-        params.any(|p| p.name == "cost" && p.kind == super::ParamKind::CostList)
+        params.any(|p| p.name == "cost" && p.kind == super::ParamKind::CostList) // guard-allow: card-branch (a parameter of a keyword)
     });
     if list { json!([one]) } else { one }
 }

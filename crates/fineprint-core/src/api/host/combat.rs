@@ -241,7 +241,8 @@ impl World {
                 .filter(|&id| {
                     let view = self.object(id).or_else(|| self.lki(id));
                     view.is_some_and(|v| {
-                        if name == "token" {
+                        let of_tokens = name == "token"; // guard-allow: card-branch (a key of the DSL)
+                        if of_tokens {
                             return v.is_token;
                         }
                         let types = &v.characteristics.subtypes;

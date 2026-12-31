@@ -205,7 +205,6 @@ pub(super) enum ModificationWire {
         after: u32,
         words: String,
     },
-    RemoveNonmanaAbilities,
 }
 
 /// [`Characteristics`].

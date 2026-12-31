@@ -778,7 +778,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("casting/announce.rs", "targeting_allows") | ("api/host/resolve.rs", "candidates") => {
             kind == "TargetingRule"
         }
-        ("combat/attack.rs", "new" | "restricted") => matches!(
+        ("combat/attack.rs", "new" | "restricted" | "barred_from") => matches!(
             kind,
             "AttackAsThough"
                 | "AttackRestriction"
