@@ -119,6 +119,9 @@ impl PostLayerEnvironment for World {
     }
 }
 
+/// The variable that `blockedOnlyBy` of an EVASION rule can name the attacker by.
+pub(super) const ATTACKER: &str = "$attacker";
+
 impl World {
     // CR 508.1, 508.4, 608.2i. A declaration counts, putting a creature
     // into combat already attacking does not. Capture before attack triggers.
@@ -1169,6 +1172,16 @@ impl World {
     }
 
     pub(super) fn combat_selects(&self, entry: &RuleEntry, key: &str, id: ObjectId) -> bool {
+        self.combat_selects_in(&Self::rule_context(entry), entry, key, id)
+    }
+
+    fn combat_selects_in(
+        &self,
+        ctx: &EvalContext,
+        entry: &RuleEntry,
+        key: &str,
+        id: ObjectId,
+    ) -> bool {
         if key == "attachments"
             && entry.modification.kind == RuleKind::SbaRule
             && entry
@@ -1189,8 +1202,7 @@ impl World {
         let Ok(selector) = serde_json::from_value::<ObjectSelectorAST>(raw.clone()) else {
             return false;
         };
-        select_objects(self, &Self::rule_context(entry), &selector)
-            .is_ok_and(|r| r.items.contains(&id))
+        select_objects(self, ctx, &selector).is_ok_and(|r| r.items.contains(&id))
     }
 
     /// Whether `sel` selects damage source `id` where it is, or where it last was (CR 608.2h).
@@ -3171,7 +3183,12 @@ impl BlockHost for World {
                 })
     }
     fn pair_matches(&self, entry: &RuleEntry, blocker: ObjectId, attacker: ObjectId) -> bool {
-        self.combat_selects(entry, "blockedOnlyBy", blocker)
+        let mut ctx = Self::rule_context(entry);
+        ctx.bindings.insert(
+            ATTACKER.to_owned(),
+            vec![crate::interp::Referent::Object(attacker)],
+        );
+        self.combat_selects_in(&ctx, entry, "blockedOnlyBy", blocker)
             || (entry
                 .modification
                 .params

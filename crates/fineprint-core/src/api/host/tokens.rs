@@ -277,7 +277,7 @@ fn copy_face(v: &CopiableValues) -> CardFaceDSL {
     }
 }
 
-fn definition(
+pub(super) fn definition(
     layout: LayoutBehavior,
     front: CardFaceDSL,
     back: Option<CardFaceDSL>,

@@ -16,8 +16,84 @@ use fineprint_dsl::card::LayoutBehavior;
 
 pub(super) const PAIRED: &str = "PAIRED";
 const ROOM: &str = "ventureMarker";
+/// The first ability of the Ring emblem, which tells it from other emblems.
+const RING_ABILITY: &str = "ring.1";
+
+/// CR 701.54c. The first `unlocked` abilities of the Ring emblem.
+fn ring_emblem(unlocked: u8) -> Result<Vec<AbilityAST>, Interrupt> {
+    use serde_json::json;
+    let bearer = json!({"zones":["BATTLEFIELD"],"op":"AND","conditions":[
+        {"pred":"HAS_DESIGNATION","kind":RING_BEARER},
+        {"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}]});
+    let blocker = json!({"ref":"BOUND","var":"$ringBlocker"});
+    let one = json!({"LITERAL":1});
+    let when = |id: &str, event, effect| {
+        json!({"kind":"TRIGGERED","abilityId":id,"functionsIn":["COMMAND"],
+            "trigger":{"mode":"EVENT","event":event},"effect":effect})
+    };
+    let all = [
+        json!({"kind":"STATIC","abilityId":RING_ABILITY,"functionsIn":["COMMAND"],"effects":[
+            {"type":"CHAR","layer":"4","affected":bearer,
+                "modification":{"op":"ADD_TYPES","supertypes":["Legendary"]}},
+            {"type":"RULE","kind":"EVASION","attackers":bearer,
+                "blockedOnlyBy":{"zones":["BATTLEFIELD"],"pred":"POWER","cmp":"LE",
+                    "value":{"ATTR":{"ref":"BOUND","var":super::combat::ATTACKER,"attr":"POWER"}}}}]}),
+        when(
+            "ring.2",
+            json!({"kind":"ATTACKS","subject":bearer}),
+            json!([{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":one},
+                {"op":"DISCARD","player":{"ref":"CONTROLLER"},"count":one}]),
+        ),
+        when(
+            "ring.3",
+            json!({"kind":"BECOMES_BLOCKED","subject":bearer,"batch":"EACH",
+                "filters":{"by":{"pred":"IS_CREATURE"}},"bind":{"by":"$ringBlocker"}}),
+            json!([{"op":"CREATE_DELAYED_TRIGGER","oneShot":true,"captures":{"$ringBlocker":blocker},
+                "trigger":{"mode":"PHASE_STEP","step":"END_OF_COMBAT",
+                    "whose":{"players":"ALL_PLAYERS"}},
+                "effect":[{"op":"SACRIFICE","player":{"ref":"CONTROLLER_OF","of":blocker},
+                    "selector":blocker,"count":one}]}]),
+        ),
+        when(
+            "ring.4",
+            json!({"kind":"DAMAGE_DEALT","subject":bearer,
+                "filters":{"combat":true,"recipient":{"pred":"IS_PLAYER"}}}),
+            json!([{"op":"LOSE_LIFE","player":{"ref":"EACH_OPPONENT"},"amount":{"LITERAL":3}}]),
+        ),
+    ];
+    all.into_iter()
+        .take(usize::from(unlocked))
+        .map(|a| serde_json::from_value(a).map_err(|e| failure(e.to_string())))
+        .collect()
+}
 
 impl World {
+    /// CR 701.54c. The Ring emblem of `p` has as many abilities as `count` temptations unlock.
+    fn unlock_ring_abilities(&mut self, p: PlayerId, count: i64) -> Result<(), Interrupt> {
+        let emblem = self
+            .zones
+            .contents(ZoneId::Command)
+            .into_iter()
+            .find_map(|id| {
+                let object = self.zones.object(id).filter(|o| o.owner == p)?;
+                let face = self.defs.get(&object.card)?.faces.first()?;
+                let first = face.abilities.first()?;
+                (face.name.is_empty() && first.base().ability_id == RING_ABILITY)
+                    .then(|| (object.card, face.clone()))
+            });
+        let Some((card, mut face)) = emblem else {
+            return Ok(());
+        };
+        let unlocked = ring_abilities_unlocked(count);
+        if face.abilities.len() != usize::from(unlocked) {
+            face.abilities = ring_emblem(unlocked)?;
+            let def = super::tokens::definition(LayoutBehavior::Normal, face, None)
+                .map_err(Interrupt::Error)?;
+            Arc::make_mut(&mut self.defs).insert(card, def);
+        }
+        Ok(())
+    }
+
     // CR 702.95a–e. Save both original controller and partner incarnation in
     // the permanent designation. Changing control of BOTH also ends the pair.
     fn pair_link(&self, id: ObjectId) -> Option<(PlayerId, ObjectId)> {
@@ -321,12 +397,19 @@ impl DesignationHost for World {
     }
     fn set_ring_tempt_count(&mut self, p: PlayerId, n: i64) {
         self.set_player_designation(p, RING_TEMPT_COUNT, Some(Int(n)));
+        if let Err(e) = self.unlock_ring_abilities(p, n) {
+            self.play.error = Some(e);
+        }
     }
     fn has_ring_emblem(&self, p: PlayerId) -> bool {
         self.flag(p, "ringEmblem")
     }
     fn give_ring_emblem(&mut self, p: PlayerId) {
         self.set_player_designation(p, "ringEmblem", Some(Flag));
+        let given = ring_emblem(1).and_then(|abilities| self.give_emblems(&[p], &abilities));
+        if let Err(e) = given {
+            self.play.error = Some(e);
+        }
     }
     fn ring_bearer(&self, p: PlayerId) -> Option<ObjectId> {
         self.permanents.ids().into_iter().find(|&id| {
@@ -506,6 +589,7 @@ impl DesignationHost for World {
                 | "solved"
                 | "class.level.2"
                 | "class.level.3"
+                | RING_BEARER
         ) && let Err(e) = self.refresh_counts()
         {
             self.play.error = Some(e);
