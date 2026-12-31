@@ -813,6 +813,9 @@ pub enum HistoryQuery {
         from: Option<Zone>,
         /// The zone that was entered.
         to: Option<Zone>,
+        /// `as`: `ARRIVED`: `where` asks about the object in its new zone. A move to a hidden zone
+        /// doesn't count then.
+        arrived: bool,
         /// Which objects (JSON member `where`): a permanent as it left the battlefield, any other
         /// object as it arrived.
         condition: Option<PredicateAST>,
@@ -1792,6 +1795,13 @@ impl HistoryQuery {
     }
 }
 
+fn check_arrived(arrived: bool, condition: Option<&PredicateAST>) -> JResult<()> {
+    if arrived && condition.is_none() {
+        return Err("`as` needs `where`".to_owned());
+    }
+    Ok(())
+}
+
 impl FromJson for HistoryQuery {
     fn from_json(v: &Value) -> JResult<Self> {
         let (tag, body) = single_member(v, "history query")?;
@@ -1826,11 +1836,22 @@ impl FromJson for HistoryQuery {
             "CREATURES_DIED_THIS_TURN" => HistoryQuery::CreaturesDiedThisTurn {
                 condition: condition(&mut o)?,
             },
-            "ZONE_CHANGES_THIS_TURN" => HistoryQuery::ZoneChangesThisTurn {
-                from: o.opt("from")?.map(Zone::from_json).transpose()?,
-                to: o.opt("to")?.map(Zone::from_json).transpose()?,
-                condition: condition(&mut o)?,
-            },
+            "ZONE_CHANGES_THIS_TURN" => {
+                let from = o.opt("from")?.map(Zone::from_json).transpose()?;
+                let to = o.opt("to")?.map(Zone::from_json).transpose()?;
+                let form = o.opt("as")?;
+                let condition = condition(&mut o)?;
+                check_arrived(form.is_some(), condition.as_ref())?;
+                if form.is_some_and(|v| v != "ARRIVED") {
+                    return Err("`as` is `ARRIVED` or absent".to_owned());
+                }
+                HistoryQuery::ZoneChangesThisTurn {
+                    from,
+                    to,
+                    arrived: form.is_some(),
+                    condition,
+                }
+            }
             "DAMAGE_THIS_TURN" => {
                 let part = |v: Option<&Value>| {
                     v.map(|v| PredicateAST::from_json(v).map(Box::new))
@@ -1915,13 +1936,18 @@ impl Members for HistoryBody<'_> {
             HistoryQuery::ZoneChangesThisTurn {
                 from,
                 to,
+                arrived,
                 condition,
             } => {
+                ser_check(check_arrived(*arrived, condition.as_ref()))?;
                 if let Some(zone) = from {
                     m.serialize_entry("from", zone)?;
                 }
                 if let Some(zone) = to {
                     m.serialize_entry("to", zone)?;
+                }
+                if *arrived {
+                    m.serialize_entry("as", "ARRIVED")?;
                 }
                 if let Some(c) = condition {
                     m.serialize_entry("where", c)?;

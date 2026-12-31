@@ -17,40 +17,124 @@ const MAX_MULTIPLIED: usize = 4096;
 /// The most mana that a rule can put in the place of what a permanent makes (R12).
 const MAX_OUTPUT: usize = 16;
 
+/// With more rules than this on one permanent, they apply in their own order (R12).
+const MAX_ORDERED: usize = 6;
+/// The value of `mana` for a color that the player chooses.
+const CHOSEN: &str = "CHOSEN";
+
 /// The rules that apply to one permanent, in their order.
 #[derive(Clone, Default)]
 pub(in crate::api::host) struct OutputLaw(Vec<Terms>, Vec<usize>);
 
 /// What one `PRODUCE_INSTEAD` rule does to a production of at least `least` mana.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Terms {
     least: usize,
-    output: Vec<ManaType>,
-    /// The amount stays; only its type is `output`.
+    /// What it can produce. The player who taps the permanent picks one.
+    outputs: Vec<Vec<ManaType>>,
+    /// The amount stays; only its type is that of the output.
     same_amount: bool,
+    /// Only the colored mana changes.
+    only_colored: bool,
+}
+
+impl Terms {
+    /// The productions that this rule makes of `units`; none if it doesn't apply.
+    fn replace(&self, units: &[ManaType]) -> Vec<Vec<ManaType>> {
+        let applies = units.len() >= self.least
+            && (!self.only_colored || units.iter().any(|t| *t != ManaType::Colorless));
+        let outputs = self.outputs.iter().filter(|_| applies);
+        outputs
+            .map(|output| match (self.same_amount, output.as_slice()) {
+                (true, [new]) => units
+                    .iter()
+                    .map(|old| match old {
+                        ManaType::Colorless if self.only_colored => *old,
+                        _ => *new,
+                    })
+                    .collect(),
+                _ => output.clone(),
+            })
+            .collect()
+    }
 }
 
 impl OutputLaw {
-    /// CR 614.5. Each rule applies at most once to the production.
-    pub(in crate::api::host) fn apply(&self, mut units: Vec<ManaType>) -> Vec<ManaType> {
-        for terms in &self.0 {
-            if units.len() < terms.least {
-                continue;
+    /// Whether the player who taps the permanent can have something to choose.
+    pub(super) fn chooses(&self) -> bool {
+        self.0.len() > 1 || self.0.iter().any(|terms| terms.outputs.len() > 1)
+    }
+
+    /// What is produced instead of `units` if the player makes the first choices.
+    pub(in crate::api::host) fn apply(&self, units: Vec<ManaType>) -> Vec<ManaType> {
+        self.options(units).swap_remove(0)
+    }
+
+    /// CR 614.5, 616.1. The distinct productions that `units` can become, at least one: each rule
+    /// applies at most once, in an order that the player chooses.
+    pub(super) fn options(&self, units: Vec<ManaType>) -> Vec<Vec<ManaType>> {
+        let mut found: Vec<Vec<ManaType>> = vec![];
+        if self.0.len() > MAX_ORDERED {
+            let mut units = units;
+            for terms in &self.0 {
+                if let Some(new) = terms.replace(&units).into_iter().next() {
+                    units = new;
+                }
             }
-            if terms.same_amount {
-                units = terms.output.repeat(units.len());
-            } else {
-                units.clone_from(&terms.output);
+            found.push(units);
+        } else {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut open = vec![(0_usize, units)];
+            while let Some((used, units)) = open.pop() {
+                let letters: String = units.iter().map(|t| letter(*t)).collect();
+                if !seen.insert((used, letters)) {
+                    continue;
+                }
+                let mut next = vec![];
+                for (i, terms) in self.0.iter().enumerate() {
+                    if used & (1 << i) == 0 {
+                        let new = terms.replace(&units).into_iter();
+                        next.extend(new.map(|units| (used | (1 << i), units)));
+                    }
+                }
+                if next.is_empty() {
+                    if !found.contains(&units) {
+                        found.push(units);
+                    }
+                } else {
+                    open.extend(next.into_iter().rev());
+                }
             }
         }
         // CR 616.1. The player who taps the permanent prefers to multiply last.
-        for factor in &self.1 {
-            if units.len().saturating_mul(*factor) <= MAX_MULTIPLIED {
-                units = units.repeat(*factor);
+        for units in &mut found {
+            for factor in &self.1 {
+                if units.len().saturating_mul(*factor) <= MAX_MULTIPLIED {
+                    *units = units.repeat(*factor);
+                }
             }
         }
-        units
+        found
     }
+}
+
+fn letter(mana: ManaType) -> char {
+    match mana {
+        ManaType::White => 'W',
+        ManaType::Blue => 'U',
+        ManaType::Black => 'B',
+        ManaType::Red => 'R',
+        ManaType::Green => 'G',
+        ManaType::Colorless => 'C',
+    }
+}
+
+/// `units` as mana symbols.
+pub(super) fn label(units: &[ManaType]) -> String {
+    units
+        .iter()
+        .map(|t| format!("{{{}}}", letter(*t)))
+        .collect()
 }
 
 /// The factor of a well-formed `MULTIPLY_OUTPUT` rule.
@@ -61,15 +145,34 @@ fn factor(rule: &RuleModification) -> Option<usize> {
 
 /// The least amount and the output that a well-formed rule states.
 fn terms(rule: &RuleModification) -> Option<Terms> {
-    let same_amount = match rule.params.get("sameAmount") {
-        None => false,
-        Some(v) => v.as_bool().filter(|v| *v)?,
+    let flag = |key: &str| match rule.params.get(key) {
+        None => Some(false),
+        Some(v) => v.as_bool().filter(|v| *v),
     };
+    let same_amount = flag("sameAmount")?;
+    let only_colored = flag("onlyColored")?;
+    if only_colored && !same_amount {
+        return None;
+    }
     let least = match rule.params.get("atLeast") {
         None if same_amount => 1,
         least => least?.as_u64()?,
     };
-    let mana: fineprint_dsl::mana::ManaCostDSL = rule.params.get("mana")?.as_str()?.parse().ok()?;
+    let least = usize::try_from(least).ok().filter(|n| *n > 0)?;
+    let mana = rule.params.get("mana")?.as_str()?;
+    if mana == CHOSEN {
+        return same_amount.then(|| Terms {
+            least,
+            outputs: crate::mana::ManaType::ALL
+                .into_iter()
+                .filter(|t| *t != ManaType::Colorless)
+                .map(|t| vec![t])
+                .collect(),
+            same_amount,
+            only_colored,
+        });
+    }
+    let mana: fineprint_dsl::mana::ManaCostDSL = mana.parse().ok()?;
     let output = mana
         .symbols()
         .iter()
@@ -79,12 +182,12 @@ fn terms(rule: &RuleModification) -> Option<Terms> {
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
-    let least = usize::try_from(least).ok().filter(|n| *n > 0)?;
     let most = if same_amount { 1 } else { MAX_OUTPUT };
     (!output.is_empty() && output.len() <= most).then_some(Terms {
         least,
-        output,
+        outputs: vec![output],
         same_amount,
+        only_colored,
     })
 }
 
@@ -98,7 +201,7 @@ pub(in crate::api::host) fn output_law_fault(rule: &RuleModification) -> Option<
     let known = |key: &str| {
         matches!(key, "action" | "objects")
             || if instead {
-                matches!(key, "atLeast" | "mana" | "sameAmount")
+                matches!(key, "atLeast" | "mana" | "sameAmount" | "onlyColored")
             } else {
                 key == "factor"
             }
@@ -116,7 +219,7 @@ pub(in crate::api::host) fn output_law_fault(rule: &RuleModification) -> Option<
         };
     (!sound).then(|| {
         let needs = if instead {
-            "mana and atLeast (1 or more) or sameAmount with one mana"
+            "mana and atLeast (1 or more) or sameAmount with one mana or CHOSEN (and onlyColored)"
         } else {
             "a factor from 2 to 16"
         };
@@ -148,9 +251,13 @@ impl World {
                 .filter(move |e| e.action() == Some(action))
                 .map(|e| &e.modification)
         };
-        OutputLaw(
-            of(PRODUCE_INSTEAD).filter_map(terms).collect(),
-            of(MULTIPLY_OUTPUT).filter_map(factor).collect(),
-        )
+        let mut instead: Vec<Terms> = vec![];
+        for terms in of(PRODUCE_INSTEAD).filter_map(terms) {
+            // A second rule that sets the same type changes nothing.
+            if !terms.same_amount || !instead.contains(&terms) {
+                instead.push(terms);
+            }
+        }
+        OutputLaw(instead, of(MULTIPLY_OUTPUT).filter_map(factor).collect())
     }
 }

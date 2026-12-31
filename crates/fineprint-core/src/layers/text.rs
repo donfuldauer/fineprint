@@ -374,10 +374,12 @@ pub fn resolve_value_words(
             HistoryQuery::ZoneChangesThisTurn {
                 from,
                 to,
+                arrived,
                 condition,
             } => HistoryQuery::ZoneChangesThisTurn {
                 from: *from,
                 to: *to,
+                arrived: *arrived,
                 condition: pred(condition)?,
             },
             HistoryQuery::DamageThisTurn(q) => {

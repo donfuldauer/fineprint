@@ -227,7 +227,9 @@ fn inline(f: &TokenFaceSpec) -> Result<CardFaceDSL, ChoiceError> {
 }
 
 /// The characteristics a face-down permanent was given (CR 701.58a, 702.168a, 708.2a).
-fn face_down_profile(p: &crate::permanent::Permanent) -> crate::layouts::FaceDownProfile {
+pub(super) fn face_down_profile(
+    p: &crate::permanent::Permanent,
+) -> crate::layouts::FaceDownProfile {
     match p.designation("faceDownProfile") {
         Some(crate::state::DesignationValue::Text(t))
             if matches!(t.as_str(), "CLOAK" | "DISGUISE") =>

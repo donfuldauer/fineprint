@@ -2191,6 +2191,8 @@ mod feat_7_tests;
 #[cfg(test)]
 mod feat_8_tests;
 #[cfg(test)]
+mod feat_9_tests;
+#[cfg(test)]
 mod shared_shapes_tests;
 
 #[cfg(test)]

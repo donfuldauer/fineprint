@@ -672,6 +672,11 @@ impl World {
         (0..=1)
             .filter_map(|face_index| {
                 let face = self.face_at(object, face_index)?;
+                if crate::actions::land_prohibition(self, &self.play.rules, p, object, face_index)
+                    .is_some()
+                {
+                    return None;
+                }
                 super::play::has_type(face, "Land").then(|| {
                     let kind = CastKind::Spell {
                         face_index,

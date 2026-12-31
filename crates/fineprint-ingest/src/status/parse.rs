@@ -415,5 +415,20 @@ fn prototype_face(main: &CardFaceDSL) -> Option<CardFaceDSL> {
 }
 
 fn defines_stats(abilities: &[fineprint_dsl::card::AbilityAST]) -> bool {
-    crate::grammar::defined_stats(abilities) == (1, 1)
+    crate::grammar::defined_stats(abilities) == (1, 1) || abilities.iter().any(enters_with_stats)
+}
+
+/// CR 614.12. Whether the permanent enters as one of several forms, each with a power and a toughness.
+fn enters_with_stats(ability: &fineprint_dsl::card::AbilityAST) -> bool {
+    use fineprint_dsl::ability::{AbilityAST, ReplacementOp};
+    // ENTER_AS is only valid in a replacement of the source's own entry.
+    let AbilityAST::Replacement(a) = ability else {
+        return false;
+    };
+    a.base.condition.is_none()
+        && a.replace_with.iter().any(|op| {
+            matches!(op, ReplacementOp::EnterAs { forms } if forms.iter().all(|form| {
+                ["power", "toughness"].iter().all(|key| form.except.contains_key(*key))
+            }))
+        })
 }

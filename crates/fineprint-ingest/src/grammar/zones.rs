@@ -1864,7 +1864,9 @@ pub(super) fn link_producer(
 fn keeps_linked_cards(i: &fineprint_dsl::effect::Instruction) -> bool {
     use fineprint_dsl::effect::Instruction;
     match i {
-        Instruction::PutCounters { .. } | Instruction::CreatePredefinedToken { .. } => true,
+        Instruction::PutCounters { .. }
+        | Instruction::CreatePredefinedToken { .. }
+        | Instruction::PlayPermissionGrant { .. } => true,
         Instruction::If {
             then, otherwise, ..
         } => then
@@ -1946,9 +1948,12 @@ fn link_one(
     ] = &mut sequence.as_mut_slice()[start..]
         && chosen
         && link_id.is_none()
-        && rest
-            .iter()
-            .all(|i| matches!(i, Instruction::Shuffle { .. }))
+        && rest.iter().all(|i| {
+            matches!(
+                i,
+                Instruction::Shuffle { .. } | Instruction::GainLife { .. }
+            )
+        })
     {
         *link_id = Some(link.into());
         base.link_ids = Some(vec![link.into()]);
@@ -1970,7 +1975,12 @@ fn link_one(
     ] = &sequence.as_slice()[start..]
         && named == key
     {
-        let read = serde_json::to_string(rest).ok()?;
+        // A permission to play the cards finds them in exile, so it can still read the name.
+        let others: Vec<_> = rest
+            .iter()
+            .filter(|i| !matches!(i, Instruction::PlayPermissionGrant { .. }))
+            .collect();
+        let read = serde_json::to_string(&others).ok()?;
         if !chosen || read.contains(key.as_str()) {
             return None;
         }

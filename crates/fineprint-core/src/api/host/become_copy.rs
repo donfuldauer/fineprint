@@ -8,7 +8,9 @@
 use super::*;
 use crate::effects::EffectHost;
 use crate::interp::{self, EvalContext, InterpEnv};
-use crate::layers::{CopyException, EffectOrigin, copiable_effect, copiable_values};
+use crate::layers::{
+    CopiableValues, CopyException, EffectOrigin, copiable_effect, copiable_values,
+};
 use fineprint_dsl::ability::AbilityAST;
 use fineprint_dsl::effect::DurationAST;
 use fineprint_dsl::expr::ObjectSelectorAST;
@@ -103,6 +105,32 @@ impl World {
             .ok_or_else(|| failure("the source doesn't have the ability to keep".into()))
     }
 
+    /// CR 707.2. The copiable values of `original`. CR 608.2h: one that left its zone is copied as it
+    /// last existed there. Without such a record there is nothing to copy.
+    fn original_values(&self, original: ObjectId) -> Result<Option<CopiableValues>, Interrupt> {
+        let departed = match self.zones.object(original) {
+            Some(_) => None,
+            None => match self.lki.get(original) {
+                Some(record) => Some(record),
+                None => return Ok(None),
+            },
+        };
+        let permanent = departed.and_then(|record| record.permanent());
+        // CR 708.2, 708.2a. The layer 1b effect ended when the permanent left.
+        if let Some(p) = permanent.filter(|p| p.status().face_down) {
+            let profile = super::tokens::face_down_profile(p)
+                .characteristics()
+                .clone();
+            return Ok(Some(CopiableValues::plain(profile)));
+        }
+        let mut board = Board::of(self);
+        board.departed = departed.map(|record| Departed { record, permanent });
+        let env = GameEnvironment::new(&self.game, &board);
+        copiable_values(self.game.effects(), &env, original)
+            .map(Some)
+            .map_err(|e| failure(e.to_string()))
+    }
+
     /// CR 611.2c, 707.2, 707.2b. The permanents `objects` become copies of the one object `of` for
     /// `duration`. The values are those of the resolution: a later change of the original doesn't
     /// matter. Nothing happens if there is no original any more.
@@ -127,11 +155,8 @@ impl World {
         if changed.is_empty() {
             return Ok(());
         }
-        let values = {
-            let board = Board::of(self);
-            let env = GameEnvironment::new(&self.game, &board);
-            copiable_values(self.game.effects(), &env, original)
-                .map_err(|e| failure(e.to_string()))?
+        let Some(values) = self.original_values(original)? else {
+            return Ok(());
         };
         let mut except = exceptions(params)?;
         if params.contains_key(KEEP_THIS) {
