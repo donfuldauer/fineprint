@@ -1885,6 +1885,22 @@ impl EffectHost for World {
         self.pop_entry(id);
     }
 
+    fn excess_of(&self, source: ObjectId, target: ObjectId, amount: i64) -> Option<i64> {
+        let markers = self.events.markers();
+        let deathtouch = self
+            .combat_object(source)
+            .map(|c| c.characteristics)
+            .or_else(|| self.lki.get(source).map(|r| r.characteristics().clone()))
+            .is_some_and(|c| crate::events::damage_keywords(&c).deathtouch);
+        Some(crate::events::excess_damage(
+            &self.combat_object(target)?.characteristics,
+            |kind| markers.counter(target, kind),
+            markers.damage(target),
+            0,
+            deathtouch,
+            amount,
+        ))
+    }
     fn record_life_lost(&mut self, amount: i64) {
         self.play.hooks.flow.life_lost = amount;
     }

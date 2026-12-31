@@ -295,8 +295,15 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
         }
         // World::advance_entry (CR 614.12).
         EventKind::Enters => {
+            let unvalued = ops.iter().any(|op| {
+                matches!(op, ReplacementOp::ModifyEvent { set }
+                    if set.contains_key("counterValue")
+                        != matches!(set.get("counterMultiplier"), Some(Field::Name(n)) if n == "VALUE"))
+            });
             if !matches!(a.matcher.affected, EventSubject::Object(_)) {
                 Some("a player")
+            } else if unvalued {
+                Some("`counterValue` without the multiplier VALUE")
             } else {
                 ops.iter()
                     .any(|op| {

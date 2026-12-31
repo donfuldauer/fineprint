@@ -2940,6 +2940,14 @@ impl BlockState for World {
         // Each pair has its own "by" binding. The detector groups ONE_OR_MORE
         // registrations across the simultaneous declaration, including multiple blockers.
         let previous = self.play.combat.seen_blocked.clone();
+        if !events.blocked_by.is_empty() && self.uses_turn_fact("BLOCK_PAIR_THIS_TURN") {
+            for &(attacker, blocker) in &events.blocked_by {
+                let view = |id| crate::interp::InterpEnv::object(self, id);
+                if let (Some(attacker), Some(blocker)) = (view(attacker), view(blocker)) {
+                    self.play.block_pairs.push((attacker, blocker));
+                }
+            }
+        }
         for &(attacker, blocker) in &events.blocked_by {
             self.play.combat.seen_blocked.insert(attacker);
             self.publish(Domain::BlockDeclared { attacker, blocker });

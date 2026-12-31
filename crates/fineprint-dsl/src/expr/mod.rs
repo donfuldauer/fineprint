@@ -359,11 +359,75 @@ wire_enum! {
         DealtToOpponent => "DEALT_TO_OPPONENT",
         /// The candidate dealt damage to a player.
         DealtToPlayer => "DEALT_TO_PLAYER",
+        /// The candidate dealt damage to a creature.
+        DealtToCreature => "DEALT_TO_CREATURE",
         /// The candidate dealt damage to the source of this effect.
         DealtToSource => "DEALT_TO_SOURCE",
         /// The candidate was dealt damage by the source of this effect.
         ReceivedFromSource => "RECEIVED_FROM_SOURCE",
     }
+}
+
+wire_enum! {
+    /// Why a card was put into its zone, for `PUT_INTO_ZONE_THIS_TURN` (REQ-DSL-003).
+    PutCause {
+        /// It was discarded.
+        Discard => "DISCARD",
+        /// It was milled.
+        Mill => "MILL",
+        /// It was sacrificed.
+        Sacrifice => "SACRIFICE",
+    }
+}
+
+wire_enum! {
+    /// The candidate's part in a block, for `BLOCK_PAIR_THIS_TURN` (REQ-DSL-003).
+    BlockRole {
+        /// The candidate blocked the other creature.
+        Blocked => "BLOCKED",
+        /// The candidate was blocked by the other creature.
+        BlockedBy => "BLOCKED_BY",
+        /// Either of them.
+        Either => "EITHER",
+    }
+}
+
+wire_enum! {
+    /// Whose damage `DAMAGE_THIS_TURN` adds up separately (REQ-DSL-003).
+    DamagePer {
+        /// Each source.
+        Source => "SOURCE",
+        /// Each recipient.
+        Recipient => "RECIPIENT",
+    }
+}
+
+wire_enum! {
+    /// What `DAMAGE_THIS_TURN` counts instead of damage (REQ-DSL-003).
+    DamageCount {
+        /// The different sources.
+        Sources => "SOURCES",
+        /// The different recipients.
+        Recipients => "RECIPIENTS",
+    }
+}
+
+/// The body of the `DAMAGE_THIS_TURN` history query (REQ-DSL-003). Every member is optional; `per`
+/// and `count` exclude each other.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DamageHistory {
+    /// Only damage from an object that this describes.
+    pub source: Option<Box<PredicateAST>>,
+    /// Only damage to an object or player that this describes.
+    pub recipient: Option<Box<PredicateAST>>,
+    /// Only combat damage (true) or only noncombat damage (false).
+    pub combat: Option<bool>,
+    /// Look at the excess damage instead of all damage.
+    pub excess: bool,
+    /// The greatest total of one source or recipient instead of the sum.
+    pub per: Option<DamagePer>,
+    /// The number of sources or recipients instead of damage.
+    pub count: Option<DamageCount>,
 }
 
 /// A test on an object or player (REQ-DSL-003, SRS §14.4.0): a boolean `op` node or a `pred`
@@ -426,6 +490,29 @@ pub enum PredicateAST {
         role: DamageRole,
         /// Restrict to combat (true) or noncombat (false) damage when supplied.
         combat: Option<bool>,
+    },
+    /// `PUT_INTO_ZONE_THIS_TURN`: the card came to the zone it is in this turn (CR 400.7).
+    PutIntoZoneThisTurn {
+        /// The zone it came from.
+        from: Option<Zone>,
+        /// A zone it did not come from (JSON member `notFrom`).
+        not_from: Option<Zone>,
+        /// Why it was put there.
+        cause: Option<PutCause>,
+    },
+    /// `BLOCK_PAIR_THIS_TURN`: the creature blocked or was blocked by another one this turn.
+    BlockPairThisTurn {
+        /// The candidate's part in the block.
+        role: BlockRole,
+        /// The other creature, as it was then.
+        with: Option<Box<PredicateAST>>,
+    },
+    /// `CAST_FROM_ZONE`: the spell, or the spell that became the permanent, was cast from there.
+    CastFromZone {
+        /// The zone it was cast from.
+        zone: Zone,
+        /// Whose hand, library or graveyard it was.
+        player: Option<PlayerSelectorAST>,
     },
     /// `WAS_CAST`.
     WasCast,
@@ -660,6 +747,18 @@ pub enum HistoryQuery {
         /// Which creatures (JSON member `where`).
         condition: Option<PredicateAST>,
     },
+    /// `ZONE_CHANGES_THIS_TURN` with optional `from`, `to` and `where`.
+    ZoneChangesThisTurn {
+        /// The zone that was left.
+        from: Option<Zone>,
+        /// The zone that was entered.
+        to: Option<Zone>,
+        /// Which objects (JSON member `where`): a permanent as it left the battlefield, any other
+        /// object as it arrived.
+        condition: Option<PredicateAST>,
+    },
+    /// `DAMAGE_THIS_TURN`.
+    DamageThisTurn(DamageHistory),
     /// `MANA_SPENT_TO_CAST` with a flat reference and optional `color`.
     ManaSpentToCast {
         /// The spell or permanent.
@@ -1115,6 +1214,9 @@ impl PredicateAST {
             PredicateAST::BlockedBy { .. } => "BLOCKED_BY",
             PredicateAST::EnteredThisTurn => "ENTERED_THIS_TURN",
             PredicateAST::DamageThisTurn { .. } => "DAMAGE_THIS_TURN",
+            PredicateAST::PutIntoZoneThisTurn { .. } => "PUT_INTO_ZONE_THIS_TURN",
+            PredicateAST::BlockPairThisTurn { .. } => "BLOCK_PAIR_THIS_TURN",
+            PredicateAST::CastFromZone { .. } => "CAST_FROM_ZONE",
             PredicateAST::WasCast => "WAS_CAST",
             PredicateAST::HasManaSymbol { .. } => "HAS_MANA_SYMBOL",
             PredicateAST::HasName { .. } => "HAS_NAME",
@@ -1199,6 +1301,33 @@ impl PredicateAST {
                     .map(|v| json::bool_of(v, "combat"))
                     .transpose()?,
             },
+            "PUT_INTO_ZONE_THIS_TURN" => {
+                let zone = |v: Option<&Value>| v.map(Zone::from_json).transpose();
+                let from = zone(o.opt("from")?)?;
+                let not_from = zone(o.opt("notFrom")?)?;
+                check_put_from(from, not_from)?;
+                PredicateAST::PutIntoZoneThisTurn {
+                    from,
+                    not_from,
+                    cause: o.opt("cause")?.map(PutCause::from_json).transpose()?,
+                }
+            }
+            "BLOCK_PAIR_THIS_TURN" => PredicateAST::BlockPairThisTurn {
+                role: BlockRole::from_json(o.req("role")?)?,
+                with: o
+                    .opt("with")?
+                    .map(|v| PredicateAST::from_json(v).map(Box::new))
+                    .transpose()?,
+            },
+            "CAST_FROM_ZONE" => {
+                let zone = Zone::from_json(o.req("zone")?)?;
+                let player = o
+                    .opt("player")?
+                    .map(PlayerSelectorAST::from_json)
+                    .transpose()?;
+                check_cast_from(zone, player.is_some())?;
+                PredicateAST::CastFromZone { zone, player }
+            }
             "WAS_CAST" => PredicateAST::WasCast,
             "HAS_MANA_SYMBOL" => {
                 let raw = free_str(o.req("symbol")?, "symbol")?;
@@ -1290,6 +1419,25 @@ impl PredicateAST {
     }
 }
 
+/// `from` and `notFrom` exclude each other.
+fn check_put_from(from: Option<Zone>, not_from: Option<Zone>) -> JResult<()> {
+    if from.is_some() && not_from.is_some() {
+        return Err("PUT_INTO_ZONE_THIS_TURN has either `from` or `notFrom`".to_owned());
+    }
+    Ok(())
+}
+
+/// A spell is cast from a zone other than the battlefield and the stack, and only a hand, library or
+/// graveyard is one player's.
+fn check_cast_from(zone: Zone, owned: bool) -> JResult<()> {
+    match zone {
+        Zone::Hand | Zone::Library | Zone::Graveyard => Ok(()),
+        Zone::Exile | Zone::Command if !owned => Ok(()),
+        Zone::Exile | Zone::Command => Err("CAST_FROM_ZONE: a shared zone has no player".into()),
+        _ => Err(format!("CAST_FROM_ZONE: no spell is cast from {zone}")),
+    }
+}
+
 /// Decodes the non-empty `conditions` of `AND`/`OR`.
 fn conditions(o: &mut Obj<'_>) -> JResult<Vec<PredicateAST>> {
     let items = array_of(o.req("conditions")?, "conditions")?;
@@ -1377,6 +1525,38 @@ impl Members for PredicateAST {
                 m.serialize_entry("role", role)?;
                 if let Some(value) = combat {
                     m.serialize_entry("combat", value)?;
+                }
+                Ok(())
+            }
+            PredicateAST::PutIntoZoneThisTurn {
+                from,
+                not_from,
+                cause,
+            } => {
+                ser_check(check_put_from(*from, *not_from))?;
+                if let Some(zone) = from {
+                    m.serialize_entry("from", zone)?;
+                }
+                if let Some(zone) = not_from {
+                    m.serialize_entry("notFrom", zone)?;
+                }
+                if let Some(cause) = cause {
+                    m.serialize_entry("cause", cause)?;
+                }
+                Ok(())
+            }
+            PredicateAST::BlockPairThisTurn { role, with } => {
+                m.serialize_entry("role", role)?;
+                if let Some(with) = with {
+                    m.serialize_entry("with", with)?;
+                }
+                Ok(())
+            }
+            PredicateAST::CastFromZone { zone, player } => {
+                ser_check(check_cast_from(*zone, player.is_some()))?;
+                m.serialize_entry("zone", zone)?;
+                if let Some(player) = player {
+                    m.serialize_entry("player", player)?;
                 }
                 Ok(())
             }
@@ -1525,6 +1705,8 @@ impl HistoryQuery {
             HistoryQuery::PermanentsSacrificedThisTurn { .. } => "PERMANENTS_SACRIFICED_THIS_TURN",
             HistoryQuery::PermanentsEnteredThisTurn { .. } => "PERMANENTS_ENTERED_THIS_TURN",
             HistoryQuery::CreaturesDiedThisTurn { .. } => "CREATURES_DIED_THIS_TURN",
+            HistoryQuery::ZoneChangesThisTurn { .. } => "ZONE_CHANGES_THIS_TURN",
+            HistoryQuery::DamageThisTurn(_) => "DAMAGE_THIS_TURN",
             HistoryQuery::ManaSpentToCast { .. } => "MANA_SPENT_TO_CAST",
         }
     }
@@ -1564,6 +1746,33 @@ impl FromJson for HistoryQuery {
             "CREATURES_DIED_THIS_TURN" => HistoryQuery::CreaturesDiedThisTurn {
                 condition: condition(&mut o)?,
             },
+            "ZONE_CHANGES_THIS_TURN" => HistoryQuery::ZoneChangesThisTurn {
+                from: o.opt("from")?.map(Zone::from_json).transpose()?,
+                to: o.opt("to")?.map(Zone::from_json).transpose()?,
+                condition: condition(&mut o)?,
+            },
+            "DAMAGE_THIS_TURN" => {
+                let part = |v: Option<&Value>| {
+                    v.map(|v| PredicateAST::from_json(v).map(Box::new))
+                        .transpose()
+                };
+                let flag =
+                    |v: Option<&Value>, what: &str| v.map(|v| json::bool_of(v, what)).transpose();
+                let excess = flag(o.opt("excess")?, "excess")?;
+                if excess == Some(false) {
+                    return Err("`excess` is true or absent".to_owned());
+                }
+                let query = DamageHistory {
+                    source: part(o.opt("source")?)?,
+                    recipient: part(o.opt("recipient")?)?,
+                    combat: flag(o.opt("combat")?, "combat")?,
+                    excess: excess.is_some(),
+                    per: o.opt("per")?.map(DamagePer::from_json).transpose()?,
+                    count: o.opt("count")?.map(DamageCount::from_json).transpose()?,
+                };
+                query.check()?;
+                HistoryQuery::DamageThisTurn(query)
+            }
             "MANA_SPENT_TO_CAST" => HistoryQuery::ManaSpentToCast {
                 reference: ReferenceAST::take_from(&mut o)?,
                 color: o.opt("color")?.map(WordRef::from_json).transpose()?,
@@ -1572,6 +1781,16 @@ impl FromJson for HistoryQuery {
         };
         o.finish()?;
         Ok(out)
+    }
+}
+
+impl DamageHistory {
+    /// `per` and `count` exclude each other.
+    fn check(&self) -> JResult<()> {
+        if self.per.is_some() && self.count.is_some() {
+            return Err("DAMAGE_THIS_TURN has either `per` or `count`".to_owned());
+        }
+        Ok(())
     }
 }
 
@@ -1599,6 +1818,44 @@ impl Members for HistoryBody<'_> {
                 Some(c) => m.serialize_entry("where", c),
                 None => Ok(()),
             },
+            HistoryQuery::ZoneChangesThisTurn {
+                from,
+                to,
+                condition,
+            } => {
+                if let Some(zone) = from {
+                    m.serialize_entry("from", zone)?;
+                }
+                if let Some(zone) = to {
+                    m.serialize_entry("to", zone)?;
+                }
+                if let Some(c) = condition {
+                    m.serialize_entry("where", c)?;
+                }
+                Ok(())
+            }
+            HistoryQuery::DamageThisTurn(query) => {
+                ser_check(query.check())?;
+                if let Some(p) = &query.source {
+                    m.serialize_entry("source", p)?;
+                }
+                if let Some(p) = &query.recipient {
+                    m.serialize_entry("recipient", p)?;
+                }
+                if let Some(combat) = query.combat {
+                    m.serialize_entry("combat", &combat)?;
+                }
+                if query.excess {
+                    m.serialize_entry("excess", &true)?;
+                }
+                if let Some(per) = query.per {
+                    m.serialize_entry("per", &per)?;
+                }
+                if let Some(count) = query.count {
+                    m.serialize_entry("count", &count)?;
+                }
+                Ok(())
+            }
             HistoryQuery::ManaSpentToCast { reference, color } => {
                 reference.members(m)?;
                 match color {

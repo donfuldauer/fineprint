@@ -29,6 +29,7 @@ fn deal(amount: i64, divided: Option<bool>, choice: Option<ChoiceSpec>) -> Instr
         source: self_sel(),
         recipients: EventSubject::Object(sel("r")),
         amount: lit(amount),
+        excess_to: None,
         divided,
         choice,
     }

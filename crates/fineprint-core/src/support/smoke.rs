@@ -101,7 +101,9 @@ impl TrialPermanent {
                 }))
             }
             // A different object cannot stand in for this spell.
-            DamageRole::DealtToSource | DamageRole::ReceivedFromSource => return None,
+            DamageRole::DealtToSource
+            | DamageRole::DealtToCreature
+            | DamageRole::ReceivedFromSource => return None,
         };
         Some(GameEvent::Damage {
             source: player.map(|_| object),

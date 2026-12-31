@@ -408,6 +408,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             amount: req(o, "amount")?,
             unpreventable: opt_bool(o, "unpreventable")?,
             divided: opt_bool(o, "divided")?,
+            excess_to: opt(o, "excessTo")?,
             choice: opt(o, "choice")?,
         },
         "FIGHT" => I::Fight {

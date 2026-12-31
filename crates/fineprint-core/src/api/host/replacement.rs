@@ -3407,8 +3407,39 @@ impl World {
                                         self.spells_cast_matching(controller, object, filter)?
                                     }
                                     Some(Field::Name(key)) if key == "CREATURES_DIED" => {
-                                        crate::interp::InterpEnv::creatures_died_this_turn(self)
-                                            .len() as i64
+                                        let condition = match set.get("counterFilter") {
+                                            Some(Field::Predicate(filter)) => Some(filter.clone()),
+                                            None => None,
+                                            _ => {
+                                                return Err(unsupported(
+                                                    "invalid entry counter filter",
+                                                ));
+                                            }
+                                        };
+                                        use fineprint_dsl::expr::{
+                                            HistoryQuery, ValueExpressionAST,
+                                        };
+                                        let died =
+                                            HistoryQuery::CreaturesDiedThisTurn { condition };
+                                        crate::interp::eval_value(
+                                            self,
+                                            &self.linked_context(controller, object),
+                                            &ValueExpressionAST::History(Box::new(died)),
+                                        )
+                                        .map_err(|e| failure(e.to_string()))?
+                                    }
+                                    // CR 614.12. Any number that is known as it enters.
+                                    Some(Field::Name(key)) if key == "VALUE" => {
+                                        let Some(Field::Value(value)) = set.get("counterValue")
+                                        else {
+                                            return Err(unsupported("missing entry counter value"));
+                                        };
+                                        crate::interp::eval_value(
+                                            self,
+                                            &self.linked_context(controller, object),
+                                            value,
+                                        )
+                                        .map_err(|e| failure(e.to_string()))?
                                     }
                                     Some(Field::Name(key))
                                         if matches!(

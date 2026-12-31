@@ -230,6 +230,13 @@ pub fn resolve_predicate_words(
             lhs: value(lhs)?,
             rhs: value(rhs)?,
         },
+        PredicateAST::BlockPairThisTurn { role, with } => PredicateAST::BlockPairThisTurn {
+            role: *role,
+            with: match with {
+                Some(p) => Some(Box::new(resolve_predicate_words(p, stream)?)),
+                None => None,
+            },
+        },
         PredicateAST::Controls { selector, player } => PredicateAST::Controls {
             selector: Box::new(resolve_selector_words(selector, stream)?),
             player: player.clone(),
@@ -359,6 +366,26 @@ pub fn resolve_value_words(
                 HistoryQuery::CreaturesDiedThisTurn {
                     condition: pred(condition)?,
                 }
+            }
+            HistoryQuery::ZoneChangesThisTurn {
+                from,
+                to,
+                condition,
+            } => HistoryQuery::ZoneChangesThisTurn {
+                from: *from,
+                to: *to,
+                condition: pred(condition)?,
+            },
+            HistoryQuery::DamageThisTurn(q) => {
+                let part = |p: &Option<Box<PredicateAST>>| match p {
+                    Some(p) => resolve_predicate_words(p, stream).map(|p| Some(Box::new(p))),
+                    None => Ok(None),
+                };
+                HistoryQuery::DamageThisTurn(fineprint_dsl::expr::DamageHistory {
+                    source: part(&q.source)?,
+                    recipient: part(&q.recipient)?,
+                    ..q.clone()
+                })
             }
             HistoryQuery::ManaSpentToCast { reference, color } => HistoryQuery::ManaSpentToCast {
                 reference: reference.clone(),

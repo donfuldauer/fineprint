@@ -313,6 +313,7 @@ impl World {
             cleanup_spells,
             stack_grave_exile,
             attack_history,
+            block_pairs,
             combat_declarations,
             combat_power,
             attacking_players,
@@ -463,6 +464,9 @@ impl World {
                 (paying_on_resolution, announced_sacrifices, delayed_costs),
             ),
         );
+        if !block_pairs.is_empty() {
+            put("block_pairs", block_pairs);
+        }
         if nested_x_limit.is_some() {
             put("nested_x_limit", nested_x_limit);
         }

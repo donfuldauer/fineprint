@@ -382,6 +382,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             source: sel(rng),
             recipients: gen_subject(rng),
             amount: val(rng),
+            excess_to: None,
             divided: flag(rng),
             choice: opt_choice(rng),
         },
@@ -693,6 +694,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
                     source: sel(rng),
                     recipients: gen_subject(rng),
                     amount: val(rng),
+                    excess_to: None,
                     divided: None,
                     choice: None,
                 })

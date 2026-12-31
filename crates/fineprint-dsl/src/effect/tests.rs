@@ -772,6 +772,7 @@ fn req_dsl_010_typed_fields() {
                 slot: 0
             })),
             amount: ValueExpressionAST::Literal(2),
+            excess_to: None,
             divided: None,
             choice: Some(ChoiceSpec::new(ctrl(), ChoiceKind::Division)),
         }
@@ -2135,6 +2136,7 @@ fn req_dsl_010_hand_built_round_trip() {
             source: self_sel(),
             recipients: EventSubject::Players(PlayerGroup::AllPlayers),
             amount: ValueExpressionAST::X,
+            excess_to: None,
             divided: Some(false),
             choice: None,
         },

@@ -75,6 +75,7 @@ fn dispatch<H: EffectHost>(
             amount,
             unpreventable,
             divided,
+            excess_to,
             choice,
         } => deal_damage(
             host,
@@ -85,6 +86,7 @@ fn dispatch<H: EffectHost>(
             amount,
             *unpreventable == Some(true),
             *divided == Some(true),
+            excess_to.as_ref(),
             choice.as_ref(),
         ),
         Instruction::Fight { first, second } => fight(host, choices, ctx, first, second),
@@ -346,6 +348,7 @@ fn deal_damage<H: EffectHost>(
     amount: &ValueExpressionAST,
     unpreventable: bool,
     divided: bool,
+    excess_to: Option<&EventSubject>,
     spec: Option<&ChoiceSpec>,
 ) -> Result<(), Interrupt> {
     // CR 120.2b: the effect names the object that deals the damage; without one there is none.
@@ -387,7 +390,17 @@ fn deal_damage<H: EffectHost>(
             })
             .collect()
     } else {
-        super::recipient_values(host, ctx, amount, targets, damage_referent)?
+        let mut shares: Vec<_> =
+            super::recipient_values(host, ctx, amount, targets, damage_referent)?
+                .into_iter()
+                .filter(|(_, n)| *n > 0)
+                .collect();
+        if let Some(to) = excess_to
+            && let Some(other) = damage_recipients(host, ctx, to)?.first().copied()
+        {
+            move_excess(host, src.id, &mut shares, other)?;
+        }
+        shares
             .into_iter()
             .filter(|(_, n)| *n > 0)
             .map(|(t, n)| damage_event(&src, controller, t, n))
@@ -397,6 +410,35 @@ fn deal_damage<H: EffectHost>(
         host.emit_unpreventable(choices, EventBatch::from_events(events))?;
     } else {
         emit_events(host, choices, events)?;
+    }
+    Ok(())
+}
+
+/// The excess of each share of a permanent is dealt to `other` instead, in the same batch
+/// (CR 120.6, 702.2c), before any replacement effect applies.
+fn move_excess<H: EffectHost>(
+    host: &H,
+    source: ObjectId,
+    shares: &mut Vec<(DamageTarget, i64)>,
+    other: DamageTarget,
+) -> Result<(), Interrupt> {
+    let mut moved = 0_i64;
+    for (target, n) in shares.iter_mut() {
+        if let DamageTarget::Object(id) = *target
+            && *target != other
+        {
+            let excess = host
+                .excess_of(source, id, *n)
+                .ok_or_else(|| super::unsupported("excessTo"))?;
+            *n = n.saturating_sub(excess);
+            moved = moved.saturating_add(excess);
+        }
+    }
+    if moved > 0 {
+        match shares.iter_mut().find(|(target, _)| *target == other) {
+            Some((_, n)) => *n = n.saturating_add(moved),
+            None => shares.push((other, moved)),
+        }
     }
     Ok(())
 }
@@ -428,6 +470,7 @@ fn damage_group<H: EffectHost>(
             recipients,
             amount,
             divided: None | Some(false),
+            excess_to: None,
             choice: None,
             unpreventable: forced,
         } = part
