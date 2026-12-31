@@ -3958,6 +3958,7 @@ fn choice_mode(id: &str, costed: bool, slot: Option<TargetSlotAST>) -> ModeAST {
 fn modal(min: u32, max: u32, modes: Vec<ModeAST>) -> PendingTrigger {
     let mut a = ability("modal", Trigger::Event(matcher(EventKind::Enters)));
     a.modes = Some(ModeSetAST {
+        max_value: None,
         different_targets: None,
         min,
         max,

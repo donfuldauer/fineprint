@@ -383,7 +383,10 @@ impl World {
         // CR 728.1. The mulligans of a game that restarts here are questions of the instruction:
         // the match goes on from the decision before it.
         let last = self.play.last_decision;
-        let result = self.work_scope(|w| w.carry_out(choices, ctx, i));
+        let result = self.work_scope(|w| {
+            w.carry_out(choices, ctx, i)?;
+            w.bent(i, ctx.controller)
+        });
         self.play.last_decision = last;
         result
     }
@@ -1942,6 +1945,19 @@ impl World {
                     .is_some_and(|p| p.designation(label).is_some())
                     && (label != "skipUntap" || self.live_controller(id) == Some(player))
                 {
+                    use crate::state::DesignationValue as Mark;
+                    let left = self.permanents.get(id).and_then(|p| p.designation(label));
+                    if let Some(Mark::Int(n @ 2..)) = left {
+                        let mark = if *n == 2 {
+                            Mark::Flag
+                        } else {
+                            Mark::Int(n - 1)
+                        };
+                        self.permanents
+                            .set_designation(id, label, mark)
+                            .map_err(|e| failure(format!("{e:?}")))?;
+                        continue;
+                    }
                     self.permanents
                         .clear_designation(id, label)
                         .map_err(|e| failure(format!("{e:?}")))?;
@@ -2291,6 +2307,7 @@ impl World {
         for id in attached {
             self.as_becomes(choices, id, fineprint_dsl::ability::EventKind::Attached)?;
         }
+        self.damage_was_prevented(&report.prevented_by_target)?;
         Ok(report)
     }
 }
@@ -2446,6 +2463,9 @@ impl EffectHost for World {
     }
     fn ante_card(&mut self, card: ObjectId) -> Result<(), Interrupt> {
         self.ante_from_library(card)
+    }
+    fn radiation_gives_life(&self, player: PlayerId) -> bool {
+        self.life_rule(player, super::rules::RADIATION_GIVES_LIFE)
     }
     fn supports_live_prevention(&self) -> bool {
         true
@@ -2648,7 +2668,14 @@ impl EffectHost for World {
                                 || self.play.cast.iter().any(|(caster, view)| {
                                     view.id == id && entry.players.contains(caster)
                                 }))
-                            && self.combat_selects(entry, "objects", id)
+                            && (self.combat_selects(entry, "objects", id)
+                                // CR 701.6a. The activated and triggered abilities of `players`.
+                                || entry.modification.params.contains_key("abilities")
+                                    && self.play.stack.iter().any(|e| {
+                                        e.id == id
+                                            && !matches!(e.kind, crate::resolve::EntryKind::Spell(_))
+                                            && entry.players.contains(&e.controller)
+                                    }))
                             // CR 101.2. Only what these spells and abilities do is stopped.
                             && (!entry.modification.params.contains_key("by")
                                 || self
@@ -2719,6 +2746,10 @@ impl EffectHost for World {
                 .remove_from_combat(id)
                 .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
             self.events.markers_mut().heal(id);
+            if self.asks_for(&[crate::interp::REGENERATED]) {
+                let n = self.play.chronicle.regenerated.entry(id).or_default();
+                *n = n.saturating_add(1);
+            }
         }
         Ok(())
     }
@@ -2797,6 +2828,9 @@ impl EffectHost for World {
             self.pay_unless_cost(choices, payer, cost, Some(source))
         };
         self.play.hooks.current = enclosing;
+        if matches!(result, Ok(true)) {
+            self.upkeep_paid(payer)?;
+        }
         let capture = std::mem::replace(&mut self.play.hooks.paid_attributes, outer);
         // CR 702.30a. Only the trigger of echo has this binding.
         if matches!(result, Ok(true)) && context.bindings.contains_key("$echoController") {

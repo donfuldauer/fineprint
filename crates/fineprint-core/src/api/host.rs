@@ -2503,6 +2503,8 @@ mod feat_53_tests;
 #[cfg(test)]
 mod feat_54_tests;
 #[cfg(test)]
+mod feat_55_tests;
+#[cfg(test)]
 mod feat_5_tests;
 #[cfg(test)]
 mod feat_6_tests;

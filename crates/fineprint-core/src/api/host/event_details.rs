@@ -18,13 +18,17 @@ const COUNTERED: &str = "controller.creatureSpellsCounteredByOpponentsThisTurn";
 /// Noncreature permanents of a player that a spell or ability of an opponent destroyed this turn.
 const DESTROYED: &str = "controller.noncreaturePermanentsDestroyedByOpponentsThisTurn";
 
+/// How many of waterbending, earthbending, firebending and airbending a player did this turn.
+pub(super) const BENDS: &str = "controller.bendsThisTurn";
+
 /// The memory keys about this turn that static abilities can read as well.
-pub(crate) const TURN_DEEDS: [&str; 5] = [
+pub(crate) const TURN_DEEDS: [&str; 6] = [
     "controller.cardsPlayedOutsideHandThisTurn",
     "controller.cardsPlayedFromExileThisTurn",
     "controller.exhaustActivationsThisTurn",
     COUNTERED,
     DESTROYED,
+    BENDS,
 ];
 
 fn truth(b: bool) -> EventField {
@@ -199,6 +203,16 @@ impl World {
         })
     }
 
+    /// CR 702.1. The keyword of the triggered ability that is resolving.
+    pub(super) fn resolving_keyword(&self) -> Option<String> {
+        let id = self.play.hooks.resolving?;
+        let entry = self.play.stack.iter().find(|e| e.id == id)?;
+        let EntryKind::Triggered(t) = &entry.kind else {
+            return None;
+        };
+        self.trigger_keyword(entry.source?, &t.ability_id)
+    }
+
     /// CR 715.2d. Whether `a` is the final chapter ability of the Saga `source`.
     pub(super) fn is_final_chapter(&self, source: ObjectId, a: &TriggeredAbilityAST) -> bool {
         let Some(n) = super::sagas::chapter(a) else {
@@ -233,11 +247,107 @@ impl World {
         self.detect_events(&[event])
     }
 
-    /// CR 608.2n. The last instruction of the triggered ability `e` has been carried out.
+    /// CR 603.2. `player` did what a keyword action or keyword stands for.
+    fn player_did(&mut self, kind: EventKind, player: PlayerId) -> Result<(), Interrupt> {
+        if !self.asks_for(&[kind.as_str(), BENDS]) {
+            return Ok(());
+        }
+        self.detect_events(&[TriggerEvent::new(vec![kind]).with_player(player)])
+    }
+
+    /// CR 603.2. The instruction `step` was the last one of an earthbend or airbend action.
+    pub(super) fn bent(
+        &mut self,
+        step: &fineprint_dsl::effect::Instruction,
+        player: PlayerId,
+    ) -> Result<(), Interrupt> {
+        use fineprint_dsl::ability::{StaticEffect, Trigger};
+        use fineprint_dsl::effect::Instruction as I;
+        let kind = match step {
+            I::CreateDelayedTrigger {
+                trigger: Trigger::Event(event),
+                captures: Some(captured),
+                ..
+            } if event.kind == EventKind::Exiled
+                && captured.contains_key(crate::keywords::EARTHBEND_VAR) =>
+            {
+                EventKind::Earthbend
+            }
+            I::CreateContinuousEffect { effects, .. }
+                if effects.iter().any(|effect| {
+                    matches!(effect, StaticEffect::Rule(rule)
+                    if rule.kind == RuleKind::AltCostGrant
+                        && rule.params.get("objects").is_some_and(|objects| {
+                            objects.to_string().contains(crate::keywords::AIRBEND_KEY)
+                        }))
+                }) =>
+            {
+                EventKind::Airbend
+            }
+            _ => return Ok(()),
+        };
+        self.player_did(kind, player)
+    }
+
+    /// CR 702.24a. `player` paid a cost while the ability that is resolving made it.
+    pub(super) fn upkeep_paid(&mut self, player: PlayerId) -> Result<(), Interrupt> {
+        if !self.asks_for(&[EventKind::CumulativeUpkeepPaid.as_str()])
+            || !self.resolves_cumulative_upkeep()
+        {
+            return Ok(());
+        }
+        let source = self.play.hooks.current.as_ref().and_then(|ctx| ctx.source);
+        self.detect_events(&[TriggerEvent::new(vec![EventKind::CumulativeUpkeepPaid])
+            .with_player(player)
+            .with_object(source, source)])
+    }
+
+    /// CR 615.6, 615.13. Damage that one batch would have dealt was prevented, by recipient.
+    pub(super) fn damage_was_prevented(
+        &mut self,
+        prevented: &std::collections::BTreeMap<crate::events::DamageTarget, i64>,
+    ) -> Result<(), Interrupt> {
+        if prevented.is_empty() || !self.asks_for(&[EventKind::DamagePrevented.as_str()]) {
+            return Ok(());
+        }
+        let events: Vec<_> = (prevented.iter())
+            .filter(|(_, n)| **n > 0)
+            .map(|(target, n)| {
+                let event = TriggerEvent::new(vec![EventKind::DamagePrevented])
+                    .with_field("amount", EventField::Value(FilterValue::Int(*n)));
+                match *target {
+                    crate::events::DamageTarget::Player(p) => event.with_player(p),
+                    crate::events::DamageTarget::Object(id) => {
+                        event.with_object(Some(id), Some(id))
+                    }
+                }
+            })
+            .collect();
+        self.detect_events(&events)
+    }
+
+    /// CR 608.2n. The last instruction of the spell or triggered ability `e` has been carried out.
     pub(super) fn trigger_resolved(&mut self, e: &StackEntry) -> Result<(), Interrupt> {
+        // CR 702.174j. The gift of an instant or sorcery is an instruction of the spell.
+        if matches!(e.kind, EntryKind::Spell(_))
+            && let Some(crate::memory::ChoiceValue::Player(_)) =
+                self.memories.get(e.id).and_then(|m| m.choice("gift"))
+        {
+            return self.player_did(EventKind::GiftGiven, e.controller);
+        }
         let EntryKind::Triggered(t) = &e.kind else {
             return Ok(());
         };
+        if let Some(source) = e.source {
+            let kind = match self.trigger_keyword(source, &t.ability_id).as_deref() {
+                Some("GIFT") => Some(EventKind::GiftGiven),
+                Some("FIREBENDING") => Some(EventKind::Firebend),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                self.player_did(kind, e.controller)?;
+            }
+        }
         let Some(source) = e.source.filter(|_| self.uses_turn_fact("RESOLVED")) else {
             return Ok(());
         };
@@ -268,6 +378,28 @@ impl World {
     pub(super) fn count_turn_deeds(&mut self, events: &[TriggerEvent]) -> bool {
         let mut changed = false;
         for event in events {
+            let bend = [
+                EventKind::Waterbend,
+                EventKind::Earthbend,
+                EventKind::Firebend,
+                EventKind::Airbend,
+            ]
+            .into_iter()
+            .find(|kind| event.kinds.contains(kind));
+            if let Some(kind) = bend
+                && let Some(player) = event.subject_player
+                && self.uses_turn_fact(BENDS)
+            {
+                let deeds = &mut self.play.chronicle.deeds;
+                let first =
+                    (deeds.insert((player, format!("bend.{}", kind.as_str())), 1)).is_none();
+                if first {
+                    let n = deeds.entry((player, BENDS.to_owned())).or_default();
+                    *n = n.saturating_add(1);
+                    changed = true;
+                }
+                continue;
+            }
             let own = event.kinds.contains(&EventKind::CardPlayed)
                 || event.kinds.contains(&EventKind::Activated) && is(event, "exhaust");
             changed |= own;

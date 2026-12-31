@@ -79,6 +79,8 @@ pub struct Chronicle {
     pub(crate) activations: BTreeMap<(PlayerId, ObjectId, bool), i64>,
     /// CR 606.3. How often loyalty abilities of each permanent were activated this turn.
     pub(crate) loyalty_uses: BTreeMap<ObjectId, i64>,
+    /// CR 701.19a. How often each permanent regenerated this turn.
+    pub(crate) regenerated: BTreeMap<ObjectId, i64>,
     /// The past facts that hold for everything, in a trial of a card only.
     pub(crate) deemed: BTreeSet<String>,
 
@@ -87,7 +89,7 @@ pub struct Chronicle {
     pub(crate) aims: BTreeSet<(ObjectId, (PlayerId, bool), ObjectId)>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims, regenerated } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -117,6 +119,7 @@ impl Chronicle {
         self.activations.clear();
         self.loyalty_uses.clear();
         self.aims.clear();
+        self.regenerated.clear();
     }
 
     /// Whether `object` attacked or blocked between the last two upkeep steps of `player`.
@@ -293,6 +296,10 @@ impl CanonicalEncode for Chronicle {
         if !self.aims.is_empty() {
             out.extend_from_slice(b"AIMS");
             self.aims.encode_canonical(out);
+        }
+        if !self.regenerated.is_empty() {
+            out.extend_from_slice(b"REGENERATED");
+            self.regenerated.encode_canonical(out);
         }
     }
 }

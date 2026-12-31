@@ -319,6 +319,19 @@ pub(super) fn trigger_modifiers(
         if params.contains_key("keyword") || params.contains_key("rooms") {
             continue;
         }
+        // CR 114.4, 603.2d. The abilities of the emblems that `players` have, and nothing else.
+        let emblems = params.contains_key("emblems");
+        if emblems
+            && !(world.zones.object(registration.source)).is_some_and(|o| {
+                // CR 114.3. An emblem is the only thing there without a name and types.
+                let nameless = (world.defs.get(&o.card)).is_some_and(|def| {
+                    (def.faces.iter()).all(|f| f.name.is_empty() && f.card_types.is_empty())
+                });
+                o.zone == ZoneId::Command && nameless && rule.players.contains(&o.owner)
+            })
+        {
+            continue;
+        }
         if params.get("kinds").is_some_and(|raw| {
             !raw.as_array().is_some_and(|kinds| {
                 event
@@ -358,7 +371,8 @@ pub(super) fn trigger_modifiers(
         match rule.action() {
             Some("SUPPRESS") => return None,
             Some("ADDITIONAL")
-                if (world.permanents.get(registration.source).is_some()
+                if (emblems
+                    || world.permanents.get(registration.source).is_some()
                     // CR 603.2d. A spell on the stack that the rule names has triggered abilities too.
                     || params.contains_key("objects")
                         && (world.zones.object(registration.source))
@@ -3396,6 +3410,19 @@ impl World {
                     i64::try_from(roll).unwrap_or(0),
                 )),
             );
+        }
+        let most = (trigger.modes.as_mut()).and_then(|set| set.max_value.take());
+        if let Some(value) = most {
+            // CR 603.3c, 700.2b. "Choose up to X", worked out now.
+            let mut ctx = trigger.source.map_or_else(
+                || EvalContext::new(trigger.controller),
+                |source| self.linked_context(trigger.controller, source),
+            );
+            bind_fields(&mut ctx, &trigger.bindings);
+            let n = interp::eval_value(self, &ctx, &value).unwrap_or(0);
+            if let Some(set) = &mut trigger.modes {
+                set.max = set.max.min(u32::try_from(n.max(0)).unwrap_or(u32::MAX));
+            }
         }
         if let Some(set) = &mut trigger.modes {
             // The number of modes is X (CR 107.3m, 603.3c).

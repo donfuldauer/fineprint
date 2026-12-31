@@ -29,6 +29,8 @@ pub(crate) const BANDED: &str = "BANDED_WITH_SOURCE";
 pub(crate) const STRUGGLED: &str = "ATTACKED_OR_BLOCKED_SINCE_YOUR_LAST_UPKEEP";
 /// A creature that blocked, or that a creature blocked, in the same time.
 pub(crate) const BLOCKED: &str = "BLOCKED_OR_BEEN_BLOCKED_SINCE_YOUR_LAST_UPKEEP";
+/// The memory key for how often the source regenerated this turn (CR 701.19a).
+pub(crate) const REGENERATED: &str = "source.regeneratedThisTurn";
 
 /// All of them.
 pub(crate) const PAST_FACTS: [&str; 8] = [

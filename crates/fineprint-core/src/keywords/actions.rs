@@ -1918,7 +1918,7 @@ const AIRBEND: ActionMacro = ActionMacro {
 };
 
 /// The memory key of the airbent objects.
-const AIRBEND_KEY: &str = "action.airbend.exiled";
+pub(crate) const AIRBEND_KEY: &str = "action.airbend.exiled";
 
 /// CR 701.65a: exile the objects; for each card exiled this way, for as long as it remains
 /// exiled, its owner may cast it by paying {2} rather than its mana cost.
@@ -1981,7 +1981,7 @@ const EARTHBEND: ActionMacro = ActionMacro {
 };
 
 /// The capture variable of the earthbent land.
-const EARTHBEND_VAR: &str = "$earthbent";
+pub(crate) const EARTHBEND_VAR: &str = "$earthbent";
 
 /// CR 701.66a: the land becomes a 0/0 land creature with haste, gets N +1/+1 counters, and
 /// "when that land dies or is put into exile, return it to the battlefield tapped under your

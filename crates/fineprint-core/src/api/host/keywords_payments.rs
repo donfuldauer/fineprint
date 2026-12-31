@@ -393,11 +393,35 @@ impl World {
         Ok(result)
     }
 
+    /// CR 702.184a. The creature that was tapped for the station ability `id`, if it is one.
+    fn station_event(&self, id: ObjectId, event: TriggerEvent) -> TriggerEvent {
+        use fineprint_dsl::expr::ValueExpressionAST;
+        let stations = self.play.stack.iter().any(|e| {
+            e.id == id
+                && e.instructions.iter().any(|i| {
+                    matches!(i, fineprint_dsl::effect::Instruction::PutCounters {
+                        count: ValueExpressionAST::Memory(key), ..
+                    } if key == "station.counterAmount")
+                })
+        });
+        let tapped = self.memories.get(id).and_then(|m| m.choice("cost.tapped"));
+        let (true, Some(ChoiceValue::Number(tapped))) = (stations, tapped) else {
+            return event;
+        };
+        let tapped = ObjectId::new(tapped.unsigned_abs());
+        event
+            .with_field(
+                "keyword",
+                EventField::Value(FilterValue::Name("STATION".into())),
+            )
+            .with_field("contributors", EventField::Objects(vec![tapped]))
+    }
+
     // CR 702.122b–e, 702.171c. Preserve the payment set on this activation,
     // even when another ability on the same source has also been activated.
     pub(super) fn contributor_event(&self, id: ObjectId, event: TriggerEvent) -> TriggerEvent {
         let Some((key, n)) = self.paid_power(id) else {
-            return event;
+            return self.station_event(id, event);
         };
         let contributors = self
             .memories

@@ -286,7 +286,12 @@ fn object_law_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<S
                 && param("amount")
                     .is_some_and(|n| n.as_u64().is_some_and(|n| (1..=64).contains(&n)))
         }
-        "COUNTER" if rule.kind == RuleKind::Prohibition => param("by").is_none() || selects("by"),
+        "COUNTER" if rule.kind == RuleKind::Prohibition => {
+            (param("by").is_none() || selects("by"))
+                && param("abilities").is_none_or(|v| {
+                    v == true && param("nextCast").or(param("castThisTurn")).is_none()
+                })
+        }
         _ => return None,
     };
     (!sound).then(|| format!("{law}: a wrong kind of rule, or a member that no match reads"))
@@ -377,6 +382,16 @@ fn combat_number_fault(rule: &fineprint_dsl::ability::RuleModification) -> Optio
                 "TRIGGER_RULE: keyword is WARD, to SUPPRESS those of objects, and rooms is true, \
                  with ADDITIONAL"
                     .into()
+            })
+        }
+        RuleKind::TriggerRule if param("emblems").is_some() => {
+            let sound = param("emblems").is_some_and(|v| v == true)
+                && param("action").is_some_and(|a| a == "ADDITIONAL")
+                && param("players").is_some()
+                && selector("causes")
+                && only(&["action", "emblems", "players", "kinds", "causes"]);
+            (!sound).then(|| {
+                "TRIGGER_RULE: emblems is true, with ADDITIONAL, players, kinds and causes".into()
             })
         }
         RuleKind::TriggerRule if param("recipients").is_some() => {

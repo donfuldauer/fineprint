@@ -1115,6 +1115,9 @@ pub struct ModeSetAST {
     pub conditional: Option<ModeBounds>,
     /// `"EXACT"` or `"UP_TO"`: X modes, or up to X. `max` is then only a cap.
     pub x_bound: Option<XBound>,
+    /// Up to this many modes, worked out as the triggered ability is put onto the stack (JSON
+    /// `maxValue`); `max` is then only a cap. With `min` 0 and no other rule about the number.
+    pub max_value: Option<crate::expr::ValueExpressionAST>,
     /// The modes are picked at random as the triggered ability is put onto the stack.
     pub random: Option<bool>,
     /// Every chosen mode needs a target of its own that no other chosen mode has. Only `true`, for
@@ -1161,6 +1164,16 @@ impl ModeSetAST {
             return Err(
                 "xBound of modes is EXACT or UP_TO and needs min 0 and nothing else".into(),
             );
+        }
+        if self.max_value.is_some()
+            && (self.min != 0
+                || self.max == 0
+                || self.x_bound.is_some()
+                || self.random.is_some()
+                || self.repeats_allowed == Some(true)
+                || self.conditional.is_some())
+        {
+            return Err("maxValue of modes needs min 0 and no other bound".into());
         }
         if self.random.is_some()
             && (self.random != Some(true)
@@ -1226,6 +1239,9 @@ impl FromJson for ModeSetAST {
                 .map(ModeBounds::from_json)
                 .transpose()?,
             x_bound: o.opt("xBound")?.map(XBound::from_json).transpose()?,
+            max_value: (o.opt("maxValue")?)
+                .map(crate::expr::ValueExpressionAST::from_json)
+                .transpose()?,
             random: opt_bool(&mut o, "random")?,
             different_targets: opt_bool(&mut o, "differentTargets")?,
             modes: vec_of(o.req("modes")?, "modes", true)?,
@@ -1245,6 +1261,7 @@ impl Members for ModeSetAST {
         put_opt(m, "conditional", self.conditional.as_ref())?;
         put_opt(m, "repeatsAllowed", self.repeats_allowed.as_ref())?;
         put_opt(m, "xBound", self.x_bound.as_ref())?;
+        put_opt(m, "maxValue", self.max_value.as_ref())?;
         put_opt(m, "random", self.random.as_ref())?;
         put_opt(m, "differentTargets", self.different_targets.as_ref())?;
         m.serialize_entry("modes", &self.modes)

@@ -799,6 +799,16 @@ pub(super) fn has_limited_uses(a: &ReplacementAbilityAST) -> bool {
     a.shield.is_some()
 }
 
+/// CR 615.1, 616.1. Whether the optional rule `a` only prevents damage: the player who would be
+/// dealt it (or who controls the permanent) can decline.
+pub(super) fn may_prevent(a: &ReplacementAbilityAST) -> bool {
+    matches!(
+        a.replace_with.as_slice(),
+        [ReplacementOp::Prevent { .. }]
+            | [ReplacementOp::Prevent { .. }, ReplacementOp::Instead { .. }]
+    )
+}
+
 /// CR 615.5. This follow-up is bound to the actual recipient and has no
 /// independent shield, amount, or cost. Reject unrelated event shapes.
 pub(super) fn prevention_counter(a: &ReplacementAbilityAST) -> Option<&str> {
@@ -1005,6 +1015,8 @@ pub(super) struct Entry {
     /// It enters tapped (CR 110.5b, 614.1d).
     tapped: bool,
     /// CR 723.3a. It enters with its prepare spell available.
+    /// It enters attacking (CR 508.4).
+    attacking: bool,
     prepared: bool,
     begin_day: bool,
     /// CR 603.12. The card it copied is exiled by a reflexive trigger.
@@ -1021,7 +1033,7 @@ pub(super) struct Entry {
 /// permanent is controlled.
 pub(super) const COUNTER_IF_REVEAL: &str = "counterIfRevealOrControl";
 
-crate::rename::rename_ids!(Entry { copy, values } keep { form, becomes, unpaid, controller, loyalty_reduction, transformed, flipped, creature_counters, this_turn, copy_ends, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token, face_down });
+crate::rename::rename_ids!(Entry { copy, values } keep { form, becomes, unpaid, controller, loyalty_reduction, transformed, flipped, creature_counters, this_turn, copy_ends, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token, face_down, attacking });
 
 impl Entry {
     pub(super) fn enters_face_down(&self) -> bool {
@@ -1041,6 +1053,7 @@ impl Entry {
             && self.creature_counters.is_empty()
             && self.this_turn.is_empty()
             && !self.tapped
+            && !self.attacking
             && !self.prepared
             && !self.begin_day
             && !self.exile_copied
@@ -1924,6 +1937,12 @@ impl World {
         {
             return false;
         }
+        // CR 702.29a. The card is discarded for its own cycling ability.
+        if let Some(Field::Bool(cycled)) = r.filter("cycled")
+            && *cycled != spell.is_some_and(|id| self.is_being_cycled(id))
+        {
+            return false;
+        }
         if let Some(Field::Zone(zone)) = r.filter("castFrom") {
             let cast =
                 |id| crate::effects::zone_kind(*zone).is_some_and(|z| self.spell_cast_from(id, z));
@@ -2203,6 +2222,32 @@ impl World {
     // CR 121.2, 121.6, 504.1. A skipped draw is not a drawn card.
     // A second draw step resets the exception, as does a shared team's
     // other member drawing their own first card.
+    /// CR 121.1. Whether `p` has drawn a card this turn that wasn't the first one of a draw step of
+    /// their own.
+    fn drew_beyond_step(&self, p: PlayerId) -> bool {
+        let turn = self.game.turn().turn_number();
+        let batches = self.events.log().batches().iter().rev();
+        let mut batches: Vec<_> = batches.take_while(|batch| batch.turn == turn).collect();
+        batches.reverse();
+        let own = crate::interp::InterpEnv::is_active(self, p);
+        let mut fresh = false;
+        for item in batches.into_iter().flat_map(|batch| &batch.events) {
+            match (item.instance.event(), &item.outcome) {
+                (GameEvent::Draw { player }, crate::events::Outcome::ZoneChange(_))
+                    if *player == p =>
+                {
+                    if !std::mem::take(&mut fresh) {
+                        return true;
+                    }
+                }
+                (GameEvent::StepBegins { step }, _) => fresh = own && *step == Step::Draw,
+                (GameEvent::PhaseBegins { .. } | GameEvent::TurnBegins { .. }, _) => fresh = false,
+                _ => (),
+            }
+        }
+        false
+    }
+
     pub(super) fn first_in_own_draw_step(&self, p: PlayerId) -> bool {
         if self.events.step() != Some(Step::Draw) || !crate::interp::InterpEnv::is_active(self, p) {
             return false;
@@ -2386,6 +2431,8 @@ impl World {
                     || !self.rule_condition_holds(r)
                     || (matches!(r.filter("exceptFirstDraw"), Some(Field::Bool(true)))
                         && self.first_in_own_draw_step(p))
+                    || (r.filter(super::past_events::FIRST_THIS_TURN).is_some()
+                        && self.drew_beyond_step(p))
                 {
                     return false;
                 }
@@ -2823,6 +2870,10 @@ impl World {
                         || !self.play.hooks.counter_cost
                             && (self.play.hooks.counter_actor.is_some()
                                 || self.play.hooks.current.is_some()))
+                    && r.filter("keyword").is_none_or(|field| {
+                        matches!(field, Field::Name(word)
+                            if self.resolving_keyword().is_some_and(|k| k == *word))
+                    })
                     && r.filter("byPlayer").is_none_or(|field| match field {
                         Field::Any => true,
                         Field::Predicate(test) => self.play.hooks.counter_actor.is_some_and(|p| {
@@ -4617,6 +4668,9 @@ impl World {
                             if let Some(Field::Bool(tapped)) = set.get("tapped") {
                                 plan.tapped = *tapped;
                             }
+                            if matches!(set.get("attacking"), Some(Field::Bool(true))) {
+                                plan.attacking = true;
+                            }
                             // CR 614.1c. One counter of each kind that the source has now.
                             if matches!(set.get("counterKindsFrom"),Some(Field::Name(n)) if n=="SOURCE")
                                 && let Some(source) = crate::interp::InterpEnv::object(
@@ -5576,6 +5630,9 @@ impl World {
         }
         if plan.prepared {
             self.prepare_permanent(id, false)?;
+        }
+        if plan.attacking {
+            self.put_attacking(c, &[id], None)?;
         }
         self.keep(id, &plan.values);
         for (key, n) in plan.counts {

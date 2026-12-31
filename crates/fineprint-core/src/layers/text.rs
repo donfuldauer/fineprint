@@ -266,7 +266,8 @@ pub fn resolve_predicate_words(
         },
         PredicateAST::HasMost { value: v } => PredicateAST::HasMost { value: value(v)? },
         PredicateAST::Enchants { value: w } => PredicateAST::Enchants { value: word(w)? },
-        PredicateAST::Targets { matches } => PredicateAST::Targets {
+        PredicateAST::Targets { matches, only } => PredicateAST::Targets {
+            only: *only,
             matches: Box::new(resolve_predicate_words(matches, stream)?),
         },
         PredicateAST::HasAttached { selector } => PredicateAST::HasAttached {

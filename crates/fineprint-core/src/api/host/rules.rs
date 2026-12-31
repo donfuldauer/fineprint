@@ -71,6 +71,11 @@ pub(super) fn devotion_fault(a: &fineprint_dsl::ability::StaticAbilityAST) -> Op
         .any(|rule| !plain || !sound(rule))
         .then(|| "DEVOTION_PLUS: an unconditional ZONE_RULE with CONTROLLER and an amount".into())
 }
+/// The LIFE_RULE by which a player gains the life that rad counters would cost.
+pub(super) const RADIATION_GIVES_LIFE: &str = "RADIATION_GIVES_LIFE";
+
+/// The member of an UNTAP_RULE with `nextUntap` for more than one untap step.
+pub(super) const UNTAP_STEPS: &str = "steps";
 
 /// Whether `rule` gives its players a draw in the draw step of each opponent.
 fn along(rule: &RuleModification) -> bool {

@@ -67,6 +67,8 @@ pub struct BusReport {
     pub applications: Vec<EffectId>,
     /// The total damage prevented (CR 615.6).
     pub prevented: i64,
+    /// The same for each recipient (CR 615.13).
+    pub prevented_by_target: BTreeMap<crate::events::DamageTarget, i64>,
     /// The work limits that made the bus leave out an effect, in the order they were hit, each
     /// naming its effect. Always empty from [`process_batch`], which returns the error instead.
     pub left_out: Vec<WorkLimit>,
@@ -513,6 +515,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 executed: Vec::new(),
                 applications: Vec::new(),
                 prevented: 0,
+                prevented_by_target: BTreeMap::new(),
                 left_out: Vec::new(),
             },
             work: 0,
@@ -1990,6 +1993,10 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                     }
                     *amount -= prevented;
                     self.report.prevented = self.report.prevented.saturating_add(prevented);
+                    if prevented > 0 {
+                        let sum = self.report.prevented_by_target.entry(*target).or_default();
+                        *sum = sum.saturating_add(prevented);
+                    }
                     if *amount <= 0 {
                         member.event = None;
                     }

@@ -353,6 +353,32 @@ fn deal_damage<H: EffectHost>(
     excess_to: Option<&EventSubject>,
     spec: Option<&ChoiceSpec>,
 ) -> Result<(), Interrupt> {
+    // CR 120.2b, 608.2f. "Each creature you control deals 1 damage": all of them at once.
+    if let ObjectSelectorAST::Filter(filter) = source
+        && filter.count.is_none()
+        && !divided
+        && excess_to.is_none()
+    {
+        let mut events = Vec::new();
+        for id in objects_of(host, ctx, source)? {
+            let Some(src) = view_of(host, id) else {
+                continue;
+            };
+            let controller = src.controller.unwrap_or(ctx.controller);
+            let targets = damage_recipients(host, ctx, recipients)?;
+            let shares = super::recipient_values(host, ctx, amount, targets, damage_referent)?;
+            events.extend(
+                (shares.into_iter().filter(|(_, n)| *n > 0))
+                    .map(|(target, n)| damage_event(&src, controller, target, n)),
+            );
+        }
+        if unpreventable && !events.is_empty() {
+            host.emit_unpreventable(choices, EventBatch::from_events(events))?;
+        } else {
+            emit_events(host, choices, events)?;
+        }
+        return Ok(());
+    }
     // CR 120.2b: the effect names the object that deals the damage; without one there is none.
     let Some(src) = first_view(host, ctx, source)? else {
         return Ok(());

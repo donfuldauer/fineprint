@@ -750,6 +750,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/rules.rs", "loss_immunity") => kind == "WinLoseRule",
         ("api/host/rules.rs", "damage_floor" | "life_floor_fault") => kind == "LifeRule",
         ("api/host/event_details.rs", "ward_silenced" | "extra_rooms") => kind == "TriggerRule",
+        // Recognizes the instruction of an airbend action; it reads no RuleSet.
+        ("api/host/event_details.rs", "bent") => kind == "AltCostGrant",
         ("api/host/loyalty_window.rs", "boasts_twice" | "exhausts_again" | "power_up_extras") => {
             kind == "TimingPermission"
         }

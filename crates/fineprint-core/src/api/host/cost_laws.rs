@@ -182,9 +182,13 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
             "costKeyword",
             "times",
         ];
-        if !price || each != true || !amount || clash.iter().any(|k| param(k).is_some()) {
+        if !price
+            || !(each == true || is_filter(each))
+            || !amount
+            || clash.iter().any(|k| param(k).is_some())
+        {
             return why(
-                "perTarget is true, in a COST_REDUCTION or COST_INCREASE of mana, or \
+                "perTarget is true or a filter of objects, in a COST_REDUCTION or COST_INCREASE of mana, or \
                  COST_INCREASE of life, for spells",
             );
         }

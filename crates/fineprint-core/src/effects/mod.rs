@@ -254,6 +254,10 @@ pub trait EffectHost: InterpEnv {
     fn referenced_damage_sources(&self) -> Vec<ObjectId> {
         Vec::new()
     }
+    /// Whether `player` gains life rather than lose it from rad counters (CR 614.1a).
+    fn radiation_gives_life(&self, _player: PlayerId) -> bool {
+        false
+    }
     /// Whether the damage bus checks live prevention groups before each batch.
     fn supports_live_prevention(&self) -> bool {
         false
