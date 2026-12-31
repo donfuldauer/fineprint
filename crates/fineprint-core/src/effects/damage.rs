@@ -1034,22 +1034,30 @@ fn prevent<H: EffectHost>(
         combat: combat_only.then_some(true),
         ..EventMatcher::new(BusEventKind::Damage)
     };
+    // CR 615.8. The one use is shared by all of the recipients.
+    let mut shared = BTreeSet::new();
     let matchers: Vec<EventMatcher> = match recipients {
         _ if live.as_ref().is_some_and(|group| group.recipient.is_some()) => vec![base],
         None => vec![base],
         Some(subject) => {
             let (players, objects) = subject_parts(host, ctx, subject)?;
-            players
-                .into_iter()
-                .map(|p| EventMatcher {
-                    affected_player: Some(p),
-                    ..base.clone()
-                })
-                .chain(objects.into_iter().map(|o| EventMatcher {
-                    affected_object: Some(o),
-                    ..base.clone()
-                }))
-                .collect()
+            if next && players.len() + objects.len() > 1 {
+                shared.extend(players.iter().copied().map(DamageTarget::Player));
+                shared.extend(objects.iter().copied().map(DamageTarget::Object));
+                vec![base]
+            } else {
+                players
+                    .into_iter()
+                    .map(|p| EventMatcher {
+                        affected_player: Some(p),
+                        ..base.clone()
+                    })
+                    .chain(objects.into_iter().map(|o| EventMatcher {
+                        affected_object: Some(o),
+                        ..base.clone()
+                    }))
+                    .collect()
+            }
         }
     };
     for matcher in matchers {
@@ -1071,6 +1079,11 @@ fn prevent<H: EffectHost>(
             host.registry_mut()
                 .gain_prevented_life
                 .insert(id, ctx.controller);
+        }
+        if !shared.is_empty() {
+            host.registry_mut()
+                .damage_targets
+                .insert(id, shared.clone());
         }
         if let Some(group) = &live {
             host.registry_mut()

@@ -392,14 +392,18 @@ impl World {
         if cost.life_payment() > 0 && board.pay_life(p, cost.life_payment()).is_err() {
             return false;
         }
-        let mut sources = board.mana_sources(p);
-        if !sources.iter().any(|s| board.is_unsettled(s)) {
-            if prove {
+        let mut listed = board.offer_sources(p);
+        if prove {
+            if !listed
+                .sources
+                .iter()
+                .any(|s| listed.is_unsettled(&board, s))
+            {
                 return false;
             }
-        } else if !prove {
-            sources.retain(|s| !board.is_unsettled(s));
+            listed = listed.all();
         }
+        let sources = listed.usable(&board);
         let moves = |s: &ManaSource| self.mana_ability_uses_up_source(p, s.source, &s.ability_id);
         let pool = board.mana_pool(p).clone();
         let plans = |mana: &casting::ManaComponent, limit| {
@@ -436,11 +440,8 @@ impl World {
             cut |= found.len() >= limit;
             for plan in found {
                 let mut board = board.clone();
-                let made = plan.activations.iter().all(|a| {
-                    board
-                        .activate_mana_ability_with_output(p, a.source, &a.ability_id, a.output)
-                        .is_ok()
-                });
+                let mut steps = plan.activations.iter();
+                let made = steps.all(|a| board.activate_planned(p, a, &listed.answers).is_some());
                 let pool = board.mana_pool(p);
                 let Some(payment) = crate::mana::plan_payment(pool, m, purpose).filter(|_| made)
                 else {

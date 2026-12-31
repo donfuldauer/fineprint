@@ -408,7 +408,7 @@ pub(crate) struct Play {
     pub(crate) back_faces: BTreeSet<ObjectId>,
     pub(super) play_back: Option<ObjectId>,
     pub(super) combat: combat::Combat,
-    pub(super) reversed: bool,
+    pub(in crate::api) reversed: bool,
     pub(super) exiled: BTreeMap<ObjectId, (PlayerId, u64, String)>,
     pub(super) cast: Vec<(PlayerId, crate::interp::ObjectView)>,
     pub(super) died: Vec<crate::interp::ObjectView>,

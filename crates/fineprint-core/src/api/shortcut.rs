@@ -79,7 +79,12 @@ impl Session {
             let mut default_on_timeout = ChoiceResponse::Accept;
             for at_index in 0..round.current_end() {
                 if round.proposal().step_at(at_index)?.player == chooser {
-                    if options.len() == 1 {
+                    // A timeout never takes an action for the player, and choosing something else
+                    // than a pass would be one.
+                    let step = &round.proposal().step_at(at_index)?.choice;
+                    let passes = serde_json::from_str::<ChoiceResponse>(step)
+                        .is_ok_and(|a| a == ChoiceResponse::PassPriority);
+                    if !passes && default_on_timeout == ChoiceResponse::Accept {
                         default_on_timeout = ChoiceResponse::Shorten { at_index };
                     }
                     options.push(ChoiceOption::Number(i64::try_from(at_index).ok()?));

@@ -3099,22 +3099,32 @@ impl World {
     fn check_state_triggers(&mut self) -> Result<(), Interrupt> {
         let mut states = std::mem::take(&mut self.play.state_triggers);
         let mut memory = self.memories.clone();
-        let waiting = states.check_with_memory(
+        let mut rules = None;
+        let suppressible = |rules: &crate::layers::RuleSet| {
+            !rules
+                .entries(fineprint_dsl::ability::RuleKind::TriggerRule)
+                .is_empty()
+        };
+        let waiting = states.check_allowed(
             &Views {
                 before: self,
                 after: self,
             },
             &mut memory,
             self.turn_number(),
+            |reg| match rules.get_or_insert_with(|| self.live_rules()) {
+                Ok(rules) if suppressible(rules) => {
+                    trigger_modifiers(self, rules, reg, &TriggerEvent::new(Vec::new()), None)
+                        .is_some()
+                }
+                _ => true,
+            },
         );
         self.play.state_triggers = states;
         let mut expanded = Vec::new();
-        if !waiting.is_empty() {
-            let rules = self.live_rules()?;
+        if let Some(rules) = rules.transpose()? {
             for trigger in waiting {
-                if !rules
-                    .entries(fineprint_dsl::ability::RuleKind::TriggerRule)
-                    .is_empty()
+                if suppressible(&rules)
                     && let Some(ability) = self.triggered(trigger.source, &trigger.ability_id)
                 {
                     let reg = TriggerRegistration {

@@ -700,7 +700,7 @@ impl World {
         changes: &[(ObjectId, PlayerId)],
         duration: &DurationAST,
         source: Option<ObjectId>,
-    ) -> Result<(), ChoiceError> {
+    ) -> Result<bool, ChoiceError> {
         let mut ctx = self.flow_context()?.clone();
         ctx.source = source;
         let hook = effects::expiry_hook(self, &ctx, duration).map_err(unasked)?;
@@ -710,8 +710,9 @@ impl World {
             .map_err(unasked)?
             .is_some_and(|w| !w.starts)
         {
-            return Ok(());
+            return Ok(false);
         }
+        let mut began = false;
         let timestamp = self.game.stamp_resolved_effect().map_err(err)?;
         for &(object, player) in changes {
             if !self.influence(ctx.controller, player) {
@@ -752,9 +753,11 @@ impl World {
                 .flow
                 .expiry
                 .insert(id, (hook.clone(), ctx.clone()));
+            began = true;
         }
         // CR 611.3a, 613.5. Counts of "creatures you control" change at once.
-        self.refresh_statics(&[]).map_err(unasked)
+        self.refresh_statics(&[]).map_err(unasked)?;
+        Ok(began)
     }
 }
 

@@ -231,6 +231,67 @@ fn useful_units(
         .fold(extra, |acc, _| acc.saturating_add(1))
 }
 
+/// What the outputs of alternative entries can pay, and what the entries have in common.
+type Group = (Option<(ObjectId, bool)>, Vec<Vec<u32>>);
+
+/// Whether the pool and one output per source could cover the demand `d`: for every set of
+/// symbols, the units that can pay one of them must be as many as the symbols. If not, no
+/// candidate is payable, because a source is activated once and makes one of its outputs
+/// (CR 106.6, 118.3, 601.2h).
+fn within_reach(
+    pool: &ManaPool,
+    sources: &[ManaSource],
+    entries: &[Entry],
+    d: &[u64; 8],
+    purpose: &SpendPurpose,
+) -> bool {
+    // The symbols that a unit can pay, one bit each.
+    let pays = |u: &ManaUnit| -> u32 {
+        if !u.allowed_for(purpose) {
+            return 0;
+        }
+        let snow = if u.source_is_snow { 1 << 6 } else { 0 };
+        (1 << u.mana_type.index()) | snow | (1 << 7)
+    };
+    let fixed: Vec<u32> = pool.units().iter().map(pays).collect();
+    // Entries of which only one can be activated are together: those that tap the same source, and
+    // those that use it up.
+    let mut groups: Vec<Group> = Vec::new();
+    for e in entries {
+        let Some(src) = sources.get(e.index) else {
+            continue;
+        };
+        let key = (src.uses_tap || e.last).then_some((src.source, src.uses_tap));
+        let made = e.outputs.iter().filter_map(|&o| {
+            let mut units = Vec::new();
+            produce(src, src.outputs.get(o)?, &mut units);
+            Some(units.iter().map(pays).collect::<Vec<_>>())
+        });
+        match groups.iter_mut().find(|(k, _)| key.is_some() && *k == key) {
+            Some((_, outputs)) => outputs.extend(made),
+            None => groups.push((key, made.collect())),
+        }
+    }
+    let wanted: u32 = (0u32..)
+        .zip(d)
+        .filter(|(_, n)| **n > 0)
+        .map(|(i, _)| 1 << i)
+        .sum();
+    (1..=wanted).filter(|set| set & !wanted == 0).all(|set| {
+        let count = |units: &Vec<u32>| units.iter().filter(|u| **u & set != 0).count();
+        let best = |(_, outputs): &Group| outputs.iter().map(count).max();
+        let units = groups
+            .iter()
+            .filter_map(best)
+            .fold(count(&fixed), usize::saturating_add);
+        let need = (0u32..)
+            .zip(d)
+            .filter(|(i, _)| set & (1 << i) != 0)
+            .fold(0u64, |sum, (_, n)| sum.saturating_add(*n));
+        u64::try_from(units).unwrap_or(u64::MAX) >= need
+    })
+}
+
 /// A usable entry after pruning.
 struct Entry {
     /// Position in the `sources` slice.
@@ -582,7 +643,9 @@ pub(crate) fn preview_auto_tap_with(
     for u in scratch {
         all.add(u);
     }
-    if plan_payment(&all, cost, purpose).is_none() {
+    if plan_payment(&all, cost, purpose).is_none()
+        || !within_reach(pool, considered, &entries, &d, purpose)
+    {
         return Vec::new();
     }
 

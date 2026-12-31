@@ -1002,9 +1002,16 @@ impl Session {
     /// Answers the pending request (already checked against the match-wide id) and advances.
     fn answer(&mut self, response: ChoiceResponse) -> Result<StepResult, ApiError> {
         let request = self.pending().ok_or(ApiError::NoPendingChoice)?;
-        request
-            .validate(&response)
-            .map_err(ApiError::IllegalResponse)?;
+        // A timeout passes also for a player who has to choose differently (CR 733.2c), and a save
+        // repeats that. `submit_action` refuses such an answer.
+        let absent = response == ChoiceResponse::PassPriority
+            && self.excluded.as_ref() == Some(&response)
+            && request.choice_type == ChoiceType::PriorityAction;
+        if !absent {
+            request
+                .validate(&response)
+                .map_err(ApiError::IllegalResponse)?;
+        }
         let events = self.atomically(|s| {
             if s.shortcut.is_some() {
                 s.respond_shortcut(request.chooser, &response)
@@ -1022,6 +1029,7 @@ impl Session {
             .pending()
             .map(|r| (r.request_id, r.chooser))
             .ok_or(ApiError::NoPendingChoice)?;
+        let passed = response == ChoiceResponse::PassPriority;
         let seen = Reported::of(&self.live);
         // Every suspended run writes the tap again, so its content can move.
         let saved = take_tap(&self.tap);
@@ -1035,8 +1043,18 @@ impl Session {
                 other => ApiError::Internal(other.to_string()),
             });
         }
-        self.excluded = None;
+        if passed {
+            self.excluded = None;
+        }
         let settled = self.settle(seen)?;
+        // CR 733.2c, 734.1. The player still has to choose differently while the action is open, and
+        // after it was reversed.
+        let open = self.chunk.as_ref().and_then(Chunk::pending);
+        if !open
+            .is_some_and(|q| q.choice_type != ChoiceType::PriorityAction || self.live.play.reversed)
+        {
+            self.excluded = None;
+        }
         let choice = vec![crate::view::OmniscientEvent::ChoiceMade { player }];
         Ok(self.report(settled, choice))
     }
@@ -2332,6 +2350,11 @@ impl IRulesEngine for RulesEngine {
         s.control
             .check_answerer(&pending, player)
             .map_err(|_| ApiError::NotYourChoice)?;
+        if s.excluded.is_some() {
+            pending
+                .validate(&response)
+                .map_err(ApiError::IllegalResponse)?;
+        }
         let result = s.answer(response.clone())?;
         s.accepted(
             session,
@@ -2372,7 +2395,10 @@ impl IRulesEngine for RulesEngine {
         let result = match s.origin.format.timeout_policy {
             TimeoutPolicy::GameLoss => s.leave(Terminal::TimeoutLoss(player)),
             TimeoutPolicy::AutoPass | TimeoutPolicy::AutoPassThenDefaultChoice => {
-                s.answer(pending.default_on_timeout)
+                s.answer(match pending.choice_type {
+                    ChoiceType::PriorityAction => ChoiceResponse::PassPriority,
+                    _ => pending.default_on_timeout,
+                })
             }
         }?;
         s.accepted(session, player, ReplayAction::Timeout { player }, result)

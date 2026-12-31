@@ -16922,7 +16922,7 @@ taken after agreement, so a proposal cannot probe another seat's private menu.
 A different chooser, illegal action, non-priority choice or game end interrupts
 the shortcut and preserves the prefix, following the #78 interruption decision.
 
-A non-loss timeout during negotiation shortens at zero. After shortening, the
+A non-loss timeout during negotiation shortens at zero (amended by "Bug hunt C034"). After shortening, the
 proposed action is withheld from the next menu when the specified chooser and
 choice are present and another choice exists. The menu defaults to passing when
 available and otherwise its first legal alternative. When passing is the only
@@ -20638,3 +20638,27 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** CR 104.4b, 603.4, 608.2c. Such a condition ends a chain. The cap still lets a real loop repeat its position.
 
 **Alternatives:** the raw counts (hide every real loop).
+
+## Bug hunt C034 — the timeout default of a shortcut vote
+
+**Decision:** A timeout accepts the proposal, but shortens it at the first own step that is not a pass. A timeout at a priority decision always passes, also when the player shortened at a pass and has to choose differently; the player's own answer can't. This amends "#335 FP-194 — Negotiating priority choices".
+
+**Rationale:** REQ-API-002, "#79 FP-077 — Timeout policy semantics", CR 733.2b, 733.2c. A player who shortens at a pass must do something else than pass, so the next timeout cast a spell for an absent player. With "Bug hunt C035" timeouts could even start and cancel the same cast forever. A timeout never acts for a player, also not by accepting an action that somebody else proposed.
+
+**Alternatives:** shortening at the first own step whatever it is (the bug); only a new default for the vote (a player who shortened and then left would still act).
+
+## Bug hunt C035 — a reversed action after a shortened shortcut
+
+**Decision:** The restriction to choose differently lasts until the player has taken an action. It stays while an action is open and after it was reversed, and it is part of the checkpoint during that time.
+
+**Rationale:** CR 733.2c, 734.1. A reversed action was not taken.
+
+**Alternatives:** a second field for the suspended restriction (the same information twice).
+
+## Bug hunt C041 — a chain of "you control" effects
+
+**Decision:** A static effect that gives control to the controller of its source depends on every control effect that applies to that source, also on one that changes nothing at that moment.
+
+**Rationale:** CR 613.1b, 613.8a. In a chain of such Auras, the one in the middle waits for the last one. Without the dependency, the first one was applied by its timestamp with a controller that its source no longer has at the end, so a player kept a creature through an Aura of another player.
+
+**Alternatives:** evaluating layer 2 again until nothing changes (the base controllers stay the same, so the order and the result do too).
