@@ -465,6 +465,11 @@ fn deal<H: GameStartHost + ?Sized>(
     let start_index = stored.iter().position(|p| *p == starting).unwrap_or(0);
     let mut order: Vec<PlayerId> = stored[start_index..].to_vec();
     order.extend_from_slice(&stored[..start_index]);
+    // CR 800.4a. A restarted game deals nothing to the players who had left.
+    order.retain(|&p| {
+        let seat = host.game().player(p);
+        seat.is_none_or(|s| s.designation(crate::sba::LOST_THE_GAME).is_none())
+    });
 
     for &p in &order {
         let size = host.starting_hand_size(p);

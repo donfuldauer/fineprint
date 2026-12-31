@@ -587,6 +587,13 @@ struct StaticEnv<'a> {
     values: Option<&'a CountValues>,
 }
 
+impl StaticEnv<'_> {
+    fn has_left(&self, player: PlayerId) -> bool {
+        let seat = self.board.game.player(player);
+        seat.is_none_or(|p| p.designation(crate::sba::LOST_THE_GAME).is_some())
+    }
+}
+
 impl InterpEnv for StaticEnv<'_> {
     // CR 107.2. A static ability has no X that anyone chose.
     fn undetermined(&self) -> Option<i64> {
@@ -596,7 +603,12 @@ impl InterpEnv for StaticEnv<'_> {
         !crate::format::paired::allied(self.board.game, first, second)
     }
     fn players(&self) -> Vec<PlayerId> {
-        self.board.game.turn_order().to_vec()
+        let seats = self.board.game.turn_order().iter().copied();
+        seats.filter(|&p| !self.has_left(p)).collect()
+    }
+    fn departed_players(&self) -> Vec<PlayerId> {
+        let seats = self.board.game.turn_order().iter().copied();
+        seats.filter(|&p| self.has_left(p)).collect()
     }
     fn active_player(&self) -> Option<PlayerId> {
         self.board.game.turn().active_player()

@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::expr::{
     Cmp, DistinctAttr, HistoryQuery as HistoryAST, MathOp, ObjectAttr, ObjectSelectorAST,
-    PlayerAttr, PlayerSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, WordRef, Zone,
+    PlayerAttr, PlayerGroup, PlayerSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST,
+    WordRef, Zone,
 };
 
 use super::resolve::{resolve_players, resolve_reference, select_objects, view_of};
@@ -1347,9 +1348,11 @@ pub fn eval_value(
             } else {
                 HistoryStat::CardsDrawn
             };
+            // What a player did before leaving the game still counts.
             Ok(env
                 .players()
                 .into_iter()
+                .chain(env.departed_players())
                 .filter(|p| key.starts_with("game.") || env.opponents(ctx.controller, *p))
                 .map(|player| {
                     env.history().query(&LedgerQuery {
@@ -2127,17 +2130,23 @@ fn distinct(attr: DistinctAttr, views: &[ObjectView]) -> i64 {
 /// The distinct players a player selector resolves to, in first-occurrence order (none
 /// resolved: empty). A selector used by a HISTORY query is a set of players: each is counted
 /// once however often the selector names it (REQ-DSL-003; a modelling choice, no CR rule).
+/// What a player did before leaving the game still happened, so those who left are named too.
 fn players_of(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
     sel: &PlayerSelectorAST,
 ) -> Result<Vec<PlayerId>, InterpError> {
+    let found = resolve_players(env, ctx, sel)?;
+    let ignored = found.ignored;
+    let departed = env.departed_players().into_iter().filter(|&p| match sel {
+        PlayerSelectorAST::Ref(ReferenceAST::EachOpponent) => env.opponents(p, ctx.controller),
+        PlayerSelectorAST::Players(PlayerGroup::AllPlayers) => true,
+        PlayerSelectorAST::Players(PlayerGroup::OtherPlayers) => p != ctx.controller,
+        _ => ignored.contains(&Ignored::Gone(Referent::Player(p))),
+    });
     let mut seen = BTreeSet::new();
-    Ok(resolve_players(env, ctx, sel)?
-        .items
-        .into_iter()
-        .filter(|p| seen.insert(*p))
-        .collect())
+    let all = found.items.into_iter().chain(departed);
+    Ok(all.filter(|p| seen.insert(*p)).collect())
 }
 
 /// Whether the player is the monarch or has the initiative.

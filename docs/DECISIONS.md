@@ -20590,3 +20590,27 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** CR 113.7a, 608.2h. The ability is no card, so it has no other owner in the engine.
 
 **Alternatives:** the owner of its source for `OWNER_OF` (the source can have left or have none).
+
+## Bug hunt C026/C028 — players who left, in questions about the past and the present
+
+**Decision:** "Each opponent", "each player" and a named player in a `HISTORY` query, a history predicate or an `opponent.max…ThisTurn/LastTurn` key include players who have left the game. Everything that reads the current game (counts of opponents, life, hands), static abilities included, leaves them out.
+
+**Rationale:** REQ-FMT-003, CR 800.4i, 608.2i. What a player did this turn happened, also when the loss of life is what made that player leave.
+
+**Alternatives:** forgetting them (a spell that defeats an opponent would undo "an opponent lost life this turn").
+
+## Bug hunt C030 — "until the end of your next turn" of a player who left
+
+**Decision:** It ends when that turn would have begun. When the player leaves during that very turn, it ends in the turn's cleanup step.
+
+**Rationale:** CR 800.4j, 800.4k; the same end as "until your next turn" and "until your next upkeep" of a player who left.
+
+**Alternatives:** the cleanup of the turn that takes its place (that turn belongs to somebody else).
+
+## Bug hunt C032/C033 — seats of a restarted game and the multiplayer starting life
+
+**Decision:** A player who had left keeps the seat, marked as having left, and is dealt nothing. Whether a game has more than two players is read from the seats, so a restarted short-leader match keeps 30 life. The 30 replaces only the preset's 25; another configured total stays.
+
+**Rationale:** REQ-TURN-003, REQ-FMT-002, CR 728.1, 800.4a, 903.12. Seat numbers, decks and saved matches refer to every seat.
+
+**Alternatives:** removing the seat (player ids would change), or counting the players left (the starting life would change during a game).

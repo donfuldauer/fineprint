@@ -551,6 +551,13 @@ impl World {
                     ExpiryHook::BeginningOfStep { player, .. } if self.has_lost(*player) => {
                         matches!(event,Some(TurnEvent::TurnBegins{player:p,..}) if p==player)
                     }
+                    // CR 800.4k. The next turn of a player who left doesn't begin.
+                    ExpiryHook::CleanupOfNextTurnOf { player, .. } if self.has_lost(*player) => {
+                        event.is_some_and(|e| {
+                            matches!(e, TurnEvent::TurnBegins { player: p, .. } if p == player)
+                                || effects::hook_expires(hook, e)
+                        })
+                    }
                     _ => event.is_some_and(|e| effects::hook_expires(hook, e)),
                 };
                 if expired {

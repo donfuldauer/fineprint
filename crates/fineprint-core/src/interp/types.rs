@@ -233,8 +233,17 @@ pub trait InterpEnv {
     }
     /// Every player, in seat (turn) order.
     fn players(&self) -> Vec<PlayerId>;
+    /// The players who left the game, in seat order. Only for questions about past events.
+    fn departed_players(&self) -> Vec<PlayerId> {
+        Vec::new()
+    }
     /// The active player, if any.
     fn active_player(&self) -> Option<PlayerId>;
+    /// Who comes first in APNAP order (CR 101.4): the active player or, once that player has
+    /// left, the next one in turn order.
+    fn first_in_order(&self) -> Option<PlayerId> {
+        self.active_player()
+    }
     /// Whether the given player is taking this turn, including shared turns.
     fn is_active(&self, id: PlayerId) -> bool {
         self.active_player() == Some(id)

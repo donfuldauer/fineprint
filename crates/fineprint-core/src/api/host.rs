@@ -303,6 +303,12 @@ impl World {
         if crate::format::raid_boss::enabled(&self.format) && player.get() == 1 {
             40
         } else {
+            // CR 903.12. More than two players start at 30 instead of the preset's 25.
+            let preset = crate::format::short_leader();
+            let more = self.format.format_id == preset.format_id
+                && base == preset.starting_life
+                && self.game.player_count() > 2;
+            let base = if more { 30 } else { base };
             base.saturating_add(self.persona_modifiers(player).1)
         }
     }
@@ -1928,7 +1934,11 @@ impl TurnHost for World {
             .turn_order()
             .iter()
             .copied()
-            .filter(|&p| crate::interp::InterpEnv::is_active(self, p))
+            // CR 800.4j. The turn of a player who left during it is still that player's.
+            .filter(|&p| {
+                crate::interp::InterpEnv::is_active(self, p)
+                    || self.game.turn().active_player() == Some(p)
+            })
             .collect();
         self.fire_hooks(crate::effects::TurnEvent::PlayerCleanup {
             active,

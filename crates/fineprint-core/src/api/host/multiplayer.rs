@@ -366,6 +366,8 @@ impl World {
                 }
             }
         }
+        // CR 611.3a. Static counts read neither the players who left nor their objects.
+        self.refresh_statics(&[])?;
         // CR 603.6c, 610.3d. The simultaneous departures are one event. CR 702.26k: a phased-out
         // permanent triggers nothing.
         let events: Vec<_> = left
