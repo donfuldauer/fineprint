@@ -83,6 +83,8 @@ export interface MatchRequest {
   format: string;
   seed: bigint;
   decks: Deck[];
+  /** Seat that starts, from 0. Left to chance without it. */
+  first?: number | null;
   seats: { human: boolean; difficulty: Difficulty }[];
   preferences: Partial<Preferences>;
 }

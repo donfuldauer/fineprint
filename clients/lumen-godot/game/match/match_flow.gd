@@ -58,6 +58,7 @@ func setup(match_state: MatchState, host: LumenHost, hud: Hud, vfx: Vfx, seat_po
 
 ## Plays until the match is over. `skip` opens a watched match at that decision.
 func play(first: Dictionary, skip := 0) -> void:
+	if state.series.best_of > 1: state.note("Game %d, best of %d" % [state.series.game, state.series.best_of])
 	var frame := first
 	while frame.mode == "auto" and frame.decisions < skip and state.people() == 0:
 		var reply := await _ask(_host.next)
@@ -158,7 +159,7 @@ func _begin_turn(view: TableView) -> void:
 	var active := TableView.text(view.turn, "activePlayerId")
 	var mine := state.is_mine(active)
 	var title := "Turn %d" % view.turn.turnNumber
-	_hud.banner("Your turn" if mine else state.name_of(active) + "’s turn", title, "mine" if mine else "theirs" if state.viewer else "neutral")
+	_hud.banner("Your turn" if mine else state.name_of(active) + "’s turn", ("Game %d · " % state.series.game if state.series.best_of > 1 else "") + title, "mine" if mine else "theirs" if state.viewer else "neutral")
 	UiKit.sfx("turn.mine" if mine else "turn.theirs")
 	state.note("%s: %s" % [title, state.name_of(active)])
 	reported.emit("%s: %s, lives %s" % [title, state.name_of(active), _lives(view)])
@@ -305,9 +306,13 @@ func _break(problem: String) -> void:
 	finish("The rules engine stopped")
 
 func finish(problem := "") -> void:
+	if state.over: return
 	state.over = true
 	_settle()
 	if state.view == null: return finished.emit(0)
+	var winners := PackedInt32Array()
+	if problem == "": for w: Variant in state.frame.over.get("winners", []): winners.append(state.seats.find(state.seat("PLAYER_%s" % w)))
+	state.series.record(winners)
 	refresh()
 	var result := HudWriter.game_over(state, table.director, problem)
 	reported.emit("Match over after %d turns and %d decisions, lives %s: %s" % [state.view.turn.turnNumber, state.frame.decisions, _lives(state.view), problem if problem else result.title])

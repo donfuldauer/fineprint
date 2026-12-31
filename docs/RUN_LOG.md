@@ -1372,3 +1372,10 @@ and one run each, an import went from 67 to 25 seconds in the web client and
 from 62 to 11 seconds in Lumen Godot; most of the gain comes from the engine.
 The next start with these cards took 3.3 and 3.7 seconds. No external card
 data is committed.
+
+## User request — best of 3 with sideboarding in both Lumen clients
+
+P4 T2, Claude Code. With two players, Play offers best of 1 or best of 3 in the
+web client and in Lumen Godot. Between games each person swaps cards with the
+sideboard, and the loser of the last game chooses who starts. The engine and its
+contracts are unchanged. The pull request records the validation results.

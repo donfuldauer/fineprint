@@ -13,11 +13,12 @@ extends Resource
 @export var other_sleeves: PackedStringArray
 
 ## Seats of a match from the player ids of the engine.
-func assign(ids: Array[String], setup: UiTypes.MatchSetup, decks: Array[UiTypes.DeckListing], loadout: UiTypes.Loadout) -> Array[MatchState.Seat]:
+func assign(ids: Array[String], setup: UiTypes.MatchSetup, series: MatchSeries, loadout: UiTypes.Loadout) -> Array[MatchState.Seat]:
 	var out: Array[MatchState.Seat] = []
+	var decks := series.listings
 	var people := setup.seats.filter(func(s: UiTypes.SeatSetup) -> bool: return s.human).size()
 	# The low bits of the seed, which are the same for a negative number.
-	var rival := (setup.seed & 0xffff) % rivals.size()
+	var rival := (series.seed & 0xffff) % rivals.size()
 	for i in ids.size():
 		var seat := MatchState.Seat.new()
 		seat.id = ids[i]

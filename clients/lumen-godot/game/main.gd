@@ -126,7 +126,7 @@ func _quit_in_silence() -> void:
 
 ## Only a match in progress would be lost.
 func _ask_to_quit(host: Control) -> void:
-	if match_flow == null or match_flow.state.over: return quit()
+	if match_flow == null or (match_flow.state.over and not match_flow.state.series.goes_on()): return quit()
 	AskSheet.ask(host, "Exit the game?", "The match in progress ends and is not saved.", "Exit", quit, true)
 
 func _exit_tree() -> void:
@@ -217,6 +217,7 @@ func _watched() -> UiTypes.MatchSetup:
 	setup.seed = options.whole("seed", 7)
 	setup.battlefield = options.text("place", "auto")
 	if setup.battlefield not in SaveFile.BATTLEFIELDS: setup.battlefield = "auto"
+	setup.best_of = 3 if options.whole("best") == 3 else 1
 	for deck in options.text("decks", "0,1").split(","):
 		var seat := UiTypes.SeatSetup.new()
 		seat.deck = deck.to_int()
@@ -395,18 +396,18 @@ func _on_start_requested(setup: UiTypes.MatchSetup) -> void:
 	setup.seed = options.whole("seed", setup.seed)
 	start(setup)
 
-## await. Returns when the first card is dealt.
-func start(setup: UiTypes.MatchSetup) -> void:
+## await. Returns when the first card is dealt. `series` continues a match with its next game.
+func start(setup: UiTypes.MatchSetup, series: MatchSeries = null) -> void:
 	_starts += 1
 	var turn := _starts
 	_dealing = true
-	await _deal(setup, turn)
+	await _deal(setup, series, turn)
 	if turn != _starts: return
 	_dealing = false
 	# No match came of it, so nothing uses the cards before.
 	if _held != null and match_flow == null: _adopt(_held)
 
-func _deal(setup: UiTypes.MatchSetup, turn: int) -> void:
+func _deal(setup: UiTypes.MatchSetup, series: MatchSeries, turn: int) -> void:
 	_end_match()
 	exhibit.show_card(null)
 	_screen = ""
@@ -421,12 +422,19 @@ func _deal(setup: UiTypes.MatchSetup, turn: int) -> void:
 		return menus.error("Build a deck for this format first.")
 	var choices := PackedInt32Array()
 	for s in setup.seats: choices.append(s.deck)
+	# The decks of a match stay as they were when it began, whatever happens in the deck builder.
+	if series == null:
+		var offered: Array[UiTypes.DeckListing] = collection.pack.decks_for(setup.format).decks
+		var listings: Array[UiTypes.DeckListing] = []
+		for i in choices: listings.append(offered[i if i >= 0 and i < offered.size() else 0])
+		series = MatchSeries.create(setup, listings, collection.pack.seat_decks(setup.format, choices))
+	state.series = series
 	var working := [true]
 	get_tree().create_timer(MatchFlow.PATIENCE, true, false, true).timeout.connect(func() -> void: if working[0] and turn == _starts and menus.visible: menus.busy(true))
-	state.gaps = await collection.deck_gaps(setup.format, choices)
+	state.gaps = await collection.gaps_of(series.decks)
 	if turn != _starts: return
 	var reply: LumenReply = await host.wait(host.create({
-		"format": setup.format, "seed": setup.seed, "decks": collection.pack.seat_decks(setup.format, choices),
+		"format": setup.format, "seed": setup.seed, "decks": series.decks, "first": series.first,
 		"seats": setup.seats.map(func(s: UiTypes.SeatSetup) -> Dictionary: return {"human": s.human, "difficulty": s.difficulty}),
 		"preferences": _preferences()}))
 	working[0] = false
@@ -437,12 +445,10 @@ func _deal(setup: UiTypes.MatchSetup, turn: int) -> void:
 		if not menus.visible: menus.show_screen("play", _menu_state())
 		return menus.error(reply.error)
 	var first: Dictionary = reply.value
-	var offered: Array[UiTypes.DeckListing] = collection.pack.decks_for(setup.format).decks
-	var decks: Array[UiTypes.DeckListing] = []
-	for i in choices: decks.append(offered[i if i >= 0 and i < offered.size() else 0])
+	var decks := series.listings
 	var ids: Array[String] = []
 	for p: Dictionary in first.view.players: ids.append(p.playerId)
-	state.seats = SEATS.assign(ids, setup, decks, save.loadout)
+	state.seats = SEATS.assign(ids, setup, series, save.loadout)
 	var home := maxi(0, state.seats.find_custom(func(s: MatchState.Seat) -> bool: return s.human)) if state.people() == 1 else 0
 	if state.people() == 1: state.viewer = state.seats[home].id
 	var place := setup.battlefield if setup.battlefield != "auto" else save.loadout.battlefield if save.loadout.battlefield != "auto" else MenuWriter.home_of(decks[home])
@@ -464,7 +470,7 @@ func _deal(setup: UiTypes.MatchSetup, turn: int) -> void:
 	world.enter(place)
 	world.invite("mine", save.loadout.companion)
 	world.invite("theirs", rival)
-	await Cards.preload_art(_arts(decks))
+	await Cards.preload_art(_arts(series.decks))
 	await world.settle()
 	# The first picture of a new place can take long, so the table waits for it.
 	var rehearsal := Rehearsal.of(stage, table_view.table(_aspect(), state.people() > 0))
@@ -498,10 +504,10 @@ func _open_table(state: MatchState, host: LumenHost, first: Dictionary) -> void:
 	hud.open_hud()
 	flow.play(first, options.whole("skip"))
 
-func _arts(decks: Array[UiTypes.DeckListing]) -> PackedStringArray:
+func _arts(decks: Array[Dictionary]) -> PackedStringArray:
 	var out := PackedStringArray()
 	for d in decks:
-		for c: Dictionary in d.deck.main:
+		for c: Dictionary in d.main:
 			var art := collection.pack.printed(c.cardDefId).art
 			if art and art not in out: out.append(art)
 	return out
@@ -566,11 +572,47 @@ func _save_replay() -> void:
 	dialog.visibility_changed.connect(func() -> void: if not dialog.visible: dialog.queue_free.call_deferred())
 	dialog.popup_centered_ratio(0.7)
 
+## The next game of the match, or a new match after the last one.
 func rematch() -> void:
 	if match_flow == null: return
+	if match_flow.state.series.goes_on():
+		_next_game()
+		return
 	var setup := match_flow.state.setup
 	setup.seed += 1
 	start(setup)
+
+## await. Every person at the table may change cards, one after the other. Then the next game begins.
+func _next_game() -> void:
+	var flow := match_flow
+	var state := flow.state
+	var series := state.series
+	var decks := series.decks.duplicate()
+	# A computer player always wants to start.
+	var first := series.chooser
+	var people := range(state.seats.size()).filter(func(i: int) -> bool: return state.seats[i].human)
+	for i: int in people:
+		var other := state.seats[1 - i].name
+		var ask := UiTypes.SideboardRequest.new()
+		ask.player = state.seats[i].name
+		ask.cover = people.size() > 1
+		ask.title = ("%s: before game %d" % [ask.player, series.game + 1]) if ask.cover else "Before game %d" % (series.game + 1)
+		ask.score = state.score()
+		ask.action = "Start game %d" % (series.game + 1) if i == people[-1] else "Done"
+		ask.deck = decks[i]
+		ask.original = series.original[i]
+		ask.face = collection.pack.printed.bind(null if ask.cover else save.loadout)
+		ask.check = func(deck: Dictionary) -> Dictionary: return await collection.inspect_deck(state.setup.format, deck)
+		if series.chooser == i: ask.opponent = other
+		elif series.chooser < 0: ask.starts = "Chance decides who starts."
+		else: ask.starts = "%s lost the last game and %s." % [other, "chooses who starts" if ask.cover else "goes first"]
+		var answer := await hud.sideboard(ask)
+		if flow != match_flow: return
+		if answer.is_empty(): return leave()
+		decks[i] = answer.deck
+		if series.chooser == i: first = i if answer.first else 1 - i
+	state.setup.seed += 1
+	await start(state.setup, series.next_game(decks, first))
 
 func pause_to_menu() -> void:
 	if match_flow == null: return

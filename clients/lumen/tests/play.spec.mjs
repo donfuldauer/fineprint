@@ -42,6 +42,7 @@ async function until(page, done) {
     const now = await state(page);
     if (done(now)) return now;
     if (seen.at(-1) !== JSON.stringify(now)) seen.push(JSON.stringify(now));
+    if (now.state === "handoff") await button(page, /Show my cards/).click();
     // Discarding has no suggested answer, so the first card goes.
     if (now.choice === "SELECT_OBJECTS_FROM_ZONE") await page.locator(".lx-decision .cards button").first().click();
     if (now.state === "human") await page.keyboard.press("Space");
@@ -92,6 +93,69 @@ test("REQ-CORE-004: a shared device covers the hand between players", async ({ p
   await expect(cover).toBeVisible();
   await cover.getByRole("button").first().click();
   await expect(button(page, /Keep hand/)).toBeVisible();
+});
+
+/** The opening hand covers the menu, so the game goes on until a player may act. */
+async function concede(page) {
+  await until(page, (s) => s.choice === "PRIORITY_ACTION" && s.state === "human");
+  await button(page, "Match menu").click();
+  await button(page, "Concede").click();
+  await expect(page.getByRole("dialog").last()).toContainText("Concede this game?");
+  await button(page, "Concede").last().click();
+  await expect.poll(async () => (await state(page)).state).toBe("over");
+}
+
+test("a match of three games stops for sideboarding and ends with two wins", async ({ page }) => {
+  await open(page, "&seed=5");
+  await button(page, /^Play/).click();
+  await page.getByText("Best of 3", { exact: true }).click();
+  await button(page, /Start the match/).click();
+  await concede(page);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("leads 1–0");
+  await button(page, /Next game/).click();
+  await expect(dialog).toContainText("Before game 2");
+  // The engine checks every change. A main deck that is one card short cannot start.
+  const ready = button(page, /Start game 2/);
+  await expect(ready).toBeEnabled();
+  await button(page, /^Move one .* to the sideboard/).first().click();
+  await expect(dialog).toContainText("Sideboard · 1");
+  await expect(ready).toBeDisabled();
+  await expect(dialog.getByRole("status")).not.toContainText("Checking");
+  await button(page, /^Move one .* to the main deck/).click();
+  await expect(ready).toBeEnabled();
+  await button(page, /^Move one .* to the sideboard/).first().click();
+  await button(page, "Reset to original deck").click();
+  await expect(dialog).toContainText("Sideboard · 0");
+  await expect(ready).toBeEnabled();
+  // The loser of the last game chooses.
+  await dialog.getByText(/ goes first$/).click();
+  await ready.click();
+  await expect(page.locator(".lx-hud")).toContainText("Games won 1");
+  await expect(page.locator(".lx-hud")).toContainText("Game 2, best of 3");
+  await concede(page);
+  await expect(dialog).toContainText("wins the match 2–0");
+  await expect(button(page, /Play again/)).toBeVisible();
+});
+
+test("REQ-CORE-004: sideboarding on a shared device covers each deck", async ({ page }) => {
+  await open(page, "&seed=5");
+  await button(page, /^Play/).click();
+  await page.getByText("Best of 3", { exact: true }).click();
+  await page.getByText("Person", { exact: true }).first().click();
+  await button(page, /Start the match/).click();
+  await expect.poll(async () => (await state(page)).state).toBe("handoff");
+  const dialog = page.getByRole("dialog");
+  await concede(page);
+  await button(page, /Next game/).click();
+  for (const go of [/Done/, /Start game 2/]) {
+    await expect(dialog).toContainText("Pass the device to");
+    await expect(dialog).not.toContainText("Main deck");
+    await button(page, /Show my deck/).click();
+    await expect(dialog).toContainText("Main deck");
+    await button(page, go).click();
+  }
+  await expect.poll(async () => (await state(page)).state).toBe("handoff");
 });
 
 test("computer players finish a match", async ({ page }) => {
