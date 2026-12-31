@@ -788,6 +788,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ),
         // The additional votes of a player (CR 701.38d).
         ("api/host/flow.rs", "extra_votes") => kind == "ZoneRule",
+        ("api/host/rules.rs", "controls_searches") => kind == "ZoneRule",
         // The number of copies that a card allows in a deck; it reads no RuleSet.
         // A limit on counters is read by the checks themselves (CR 704.5r).
         ("api/host/loop_reads.rs", "growth_is_read") => kind == "SbaRule",

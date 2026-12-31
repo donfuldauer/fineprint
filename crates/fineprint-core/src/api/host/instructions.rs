@@ -30,9 +30,13 @@ pub(super) struct MoveEntry {
         fineprint_dsl::ability::Layer,
         crate::layers::LayerModification,
     )>,
+    /// They enter flipped (CR 710.2).
+    pub(super) flipped: bool,
+    /// Counters for those that enter as creatures.
+    pub(super) creature_counters: Vec<(String, i64)>,
 }
 
-crate::rename::rename_ids!(MoveEntry { attached_to, origins } keep { counters, tapped, becomes });
+crate::rename::rename_ids!(MoveEntry { attached_to, origins } keep { counters, tapped, becomes, flipped, creature_counters });
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
@@ -770,8 +774,23 @@ impl World {
                 ..
             } => {
                 let before = self.ability_sources();
+                let stacked: Vec<_> = self.play.stack.iter().map(|e| e.id).collect();
                 effects::execute_damage_instruction(self, choices, ctx, i)?;
                 let sources = self.countered_sources(&before);
+                // CR 608.2c. How many spells and abilities it countered. The other ones stay.
+                let number = format!("{key}.count");
+                if self.uses_turn_fact(&number) {
+                    let gone = |id: &&ObjectId| self.play.stack.iter().all(|e| e.id != **id);
+                    let n = stacked.iter().filter(gone).count() as i64;
+                    effects::FlowHost::remember(
+                        self,
+                        ctx.source,
+                        &number,
+                        fineprint_dsl::effect::MemoryStore::Memory,
+                        effects::Remembered::Value(n),
+                    )
+                    .map_err(Interrupt::Error)?;
+                }
                 effects::FlowHost::remember(
                     self,
                     ctx.source,
@@ -1173,8 +1192,14 @@ impl World {
         let counters = self.entry_amounts(&local, entry_counters.take())?;
         let requested = self.entry_hosts(&local, attached_to.take())?;
         let listed = face_down_as.take().map(|listed| listed.profile());
+        let (mut flipped, mut creature_counters) = (false, vec![]);
         let becomes = match enter_as.take() {
-            Some(new) => self.entry_changes(&local, &new)?,
+            Some(new) => {
+                flipped = new.flipped;
+                let counters = new.counters_if_creature.clone();
+                creature_counters = self.entry_amounts(&local, Some(counters))?;
+                self.entry_changes(&local, &new)?
+            }
             None => vec![],
         };
         let attacking = match attacking.take() {
@@ -1205,6 +1230,8 @@ impl World {
                 counters: counters.clone(),
                 tapped,
                 becomes: becomes.clone(),
+                flipped,
+                creature_counters: creature_counters.clone(),
             };
             let previous = w.play.hooks.entering.replace(seed);
             let moved = w.zone_action(choices, &local, &step);
@@ -1322,6 +1349,8 @@ impl World {
             counters: vec![],
             tapped: true,
             becomes: vec![],
+            flipped: false,
+            creature_counters: vec![],
         });
         let result = run(self);
         self.play.hooks.entering = previous;
@@ -1342,14 +1371,17 @@ impl World {
     > {
         use crate::layers::LayerModification as M;
         use fineprint_dsl::ability::Layer;
-        let mut out = vec![(
-            Layer::L4,
-            M::SetTypes {
-                supertypes: None,
-                card_types: Some(new.card_types.iter().cloned().collect()),
-                subtypes: Some(new.subtypes.iter().cloned().collect()),
-            },
-        )];
+        let mut out = vec![];
+        if !new.card_types.is_empty() {
+            out.push((
+                Layer::L4,
+                M::SetTypes {
+                    supertypes: None,
+                    card_types: Some(new.card_types.iter().cloned().collect()),
+                    subtypes: Some(new.subtypes.iter().cloned().collect()),
+                },
+            ));
+        }
         if new.lose_other_abilities {
             out.push((Layer::L6, M::RemoveAllAbilities));
         }
@@ -1437,6 +1469,8 @@ impl World {
                 counters: counters.clone(),
                 tapped: all_tapped,
                 becomes: vec![],
+                flipped: false,
+                creature_counters: vec![],
             });
             let result = w.zone_action(choices, local, &step);
             w.play.hooks.entering = previous;
@@ -2489,6 +2523,9 @@ impl EffectHost for World {
     }
     fn cant_search(&self, player: PlayerId) -> bool {
         self.search_prohibited(player)
+    }
+    fn search_master(&self, searcher: PlayerId) -> Option<PlayerId> {
+        self.controls_searches(searcher)
     }
     fn can_put_counter(&self, object: ObjectId, kind: &str) -> bool {
         self.counter_placement_allowed(crate::events::CounterTarget::Object(object), kind)

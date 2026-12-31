@@ -857,6 +857,50 @@ fn find_different<H: EffectHost>(
     Ok(found)
 }
 
+/// `SEARCH_LIBRARY.shares`: no two found cards have the same power.
+const NO_POWER: &str = "NO_POWER";
+
+/// `SEARCH_LIBRARY.shares`: the search finds the whole number of cards or none.
+const ALL_OR_NONE: &str = "ALL_OR_NONE";
+
+/// CR 208.1, 701.23b. One card at a time, each with a power that no card before it has.
+fn find_powers<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    pick: ObjectChoice<'_>,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let mut open: BTreeMap<ObjectId, i64> = BTreeMap::new();
+    for id in pick.candidates {
+        if let Some(power) = super::env(host).object(id).and_then(|view| view.power) {
+            open.insert(id, power);
+        }
+    }
+    let mut found = Vec::new();
+    while found.len() < pick.max && !open.is_empty() {
+        let choice = choose_objects(
+            host,
+            choices,
+            ctx,
+            ObjectChoice {
+                candidates: open.keys().copied().collect(),
+                spec: pick.spec,
+                default_chooser: pick.default_chooser,
+                cr: pick.cr,
+                min: 0,
+                max: 1,
+            },
+        )?;
+        let Some(&id) = choice.first() else { break };
+        let power = open
+            .remove(&id)
+            .ok_or_else(|| failure("unknown search pick"))?;
+        open.retain(|_, other| *other != power);
+        found.push(id);
+    }
+    Ok(found)
+}
+
 /// CR 205.3, 701.23b. One card at a time, so that every found card still has a land type or a
 /// creature type that all those before it have. A first card needs no such type.
 fn find_sharing<H: EffectHost>(
@@ -938,10 +982,7 @@ fn search_library<H: EffectHost>(
         None
     };
     if (s.different_names || s.remainder.is_some())
-        && (s.include_graveyard
-            || s.include_hand
-            || s.shuffle_first
-            || s.choice.is_some_and(|c| c.random == Some(true)))
+        && (s.include_hand || s.shuffle_first || s.choice.is_some_and(|c| c.random == Some(true)))
         || s.split_chooser.is_some() && (s.remainder.is_none() || !s.reveal)
     {
         return Err(unsupported("incompatible search options"));
@@ -959,7 +1000,11 @@ fn search_library<H: EffectHost>(
             )
             || !matches!(
                 to,
-                ZoneKind::Hand | ZoneKind::Graveyard | ZoneKind::Exile | ZoneKind::Battlefield
+                ZoneKind::Hand
+                    | ZoneKind::Graveyard
+                    | ZoneKind::Exile
+                    | ZoneKind::Battlefield
+                    | ZoneKind::Library
             ))
     {
         return Err(unsupported("invalid split search destination"));
@@ -1028,15 +1073,31 @@ fn search_library<H: EffectHost>(
         } else {
             public.len().min(n)
         };
+        // CR 701.23. Somebody else may make the choices of the player who searches. Both see the
+        // cards.
+        let searcher = super::chooser_of(host, ctx, s.choice, p)?;
+        let master = host.search_master(searcher);
+        if let Some(master) = master {
+            let zones = host.zones().clone();
+            for id in &looked_at {
+                host.knowledge_mut()
+                    .add_known(&zones, *id, master)
+                    .map_err(knowledge_err)?;
+            }
+        }
+        let asked = s.choice.filter(|_| master.is_none());
+        let decider = master.unwrap_or(p);
         let pick = ObjectChoice {
-            spec: s.choice,
-            default_chooser: p,
+            spec: asked,
+            default_chooser: decider,
             candidates,
             min,
             max: n,
             cr: "CR 701.23a",
         };
-        let mut found = if let Some(kind) = s.shares {
+        let mut found = if s.shares == Some(NO_POWER) {
+            find_powers(host, choices, ctx, pick)?
+        } else if let Some(kind) = s.shares.filter(|kind| *kind != ALL_OR_NONE) {
             find_sharing(host, choices, ctx, pick, kind)?
         } else if s.different_names {
             find_different(host, choices, ctx, pick)?
@@ -1046,7 +1107,12 @@ fn search_library<H: EffectHost>(
         // CR 701.23b. A hidden selection may fill the last slot.
         // If the player stopped short of the limit, any remaining
         // public matches still have to be found to the extent possible.
-        if !optional && found.len() < n && !public.is_empty() {
+        if !optional
+            && !s.different_names
+            && s.shares.is_none()
+            && found.len() < n
+            && !public.is_empty()
+        {
             for id in &found {
                 public.remove(id);
             }
@@ -1056,8 +1122,8 @@ fn search_library<H: EffectHost>(
                 choices,
                 ctx,
                 ObjectChoice {
-                    spec: s.choice,
-                    default_chooser: p,
+                    spec: asked,
+                    default_chooser: decider,
                     candidates: public.into_iter().collect(),
                     min: required,
                     max: required,
@@ -1065,6 +1131,10 @@ fn search_library<H: EffectHost>(
                 },
             )?);
             found.sort_unstable();
+        }
+        // "Exactly two cards": with fewer, none is found.
+        if s.shares == Some(ALL_OR_NONE) && found.len() < n {
+            found.clear();
         }
         plans.push((p, looked_at, found));
     }
@@ -1157,7 +1227,8 @@ fn search_library<H: EffectHost>(
                     id,
                     if first.contains(&id) {
                         MoveRequest {
-                            controller,
+                            // Only a permanent enters under somebody's control.
+                            controller: controller.filter(|_| to == ZoneKind::Battlefield),
                             ..MoveRequest::new(to)
                         }
                     } else {

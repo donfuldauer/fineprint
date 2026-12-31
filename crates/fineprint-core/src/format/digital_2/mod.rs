@@ -22,6 +22,9 @@ pub(crate) enum Action {
         player: Option<PlayerSelectorAST>,
         #[serde(rename = "entryCounters")]
         entry_counters: Option<EntryCounters>,
+        /// The permanent that they enter attached to.
+        #[serde(rename = "attachedTo")]
+        attached_to: Option<ObjectSelectorAST>,
     },
     /// Cards picked at random among the registered ones that match `objects`.
     ConjureRandom {
@@ -43,6 +46,9 @@ pub(crate) enum Action {
         player: Option<PlayerSelectorAST>,
         #[serde(rename = "entryCounters")]
         entry_counters: Option<EntryCounters>,
+        /// The link that names the cards which are exiled (CR 607.2a).
+        #[serde(rename = "linkId")]
+        link_id: Option<String>,
     },
     Seek {
         #[serde(rename = "thenEdit")]
@@ -155,6 +161,8 @@ pub(crate) enum Destination {
     RandomTop(std::num::NonZeroU32),
     Battlefield,
     BattlefieldTapped,
+    /// Tapped and attacking (CR 508.4).
+    BattlefieldAttacking,
     Graveyard,
     Exile,
 }

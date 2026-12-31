@@ -234,6 +234,11 @@ pub trait EffectHost: InterpEnv {
     fn cant_search(&self, _player: PlayerId) -> bool {
         false
     }
+    /// CR 101.2, 701.23. Who makes the choices of `searcher` while that player searches a library,
+    /// if an effect names somebody else.
+    fn search_master(&self, _searcher: PlayerId) -> Option<PlayerId> {
+        None
+    }
     /// Whether a search may find this card: an Aura that must enter attached to a given host has
     /// to be able to enchant it.
     fn may_be_found(&self, _card: ObjectId) -> bool {

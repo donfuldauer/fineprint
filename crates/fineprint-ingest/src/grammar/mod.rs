@@ -256,6 +256,7 @@ impl ParsedAbility {
                     | "native.permanent.flip"
                     | "native.counters.move"
                     | "native.zone.reorder_graveyard"
+                    | "native.link.give"
                     | "native.permanent.unattach"
                     | "native.turn.end_combat"
                     | "native.combat.reselect_attack"

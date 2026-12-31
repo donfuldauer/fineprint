@@ -2703,6 +2703,19 @@ fn compile_with(
                 LayerModification::RemoveKeyword(name.into())
             })
         }
+        // CR 702.16. Only the protection from this one quality.
+        "REMOVE_KEYWORD"
+            if only(&["keyword", "from"])
+                && m.params.get("keyword").is_some_and(|k| k == "PROTECTION") =>
+        {
+            let quality = m.params.get("from").ok_or_else(invalid)?;
+            serde_json::from_value::<fineprint_dsl::expr::ObjectSelectorAST>(quality.clone())
+                .map_err(|_| invalid())?;
+            Ok(LayerModification::RemoveKeyword(format!(
+                "{}{quality}",
+                super::pipeline::PROTECTION_FROM
+            )))
+        }
         "REMOVE_ABILITY" if part.layer == Layer::L6 && only(&["abilityId", "endCost"]) => {
             let ability_id = m
                 .params

@@ -368,6 +368,14 @@ impl CanonicalEncode for CopyException {
                 put_variant(out, 14);
                 colors.bits().encode_canonical(out);
             }
+            CopyException::SetLoyalty(n) => {
+                put_variant(out, 15);
+                n.encode_canonical(out);
+            }
+            CopyException::LoseAbilities(names) => {
+                put_variant(out, 16);
+                names.encode_canonical(out);
+            }
         }
     }
 }

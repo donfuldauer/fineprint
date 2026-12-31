@@ -761,7 +761,7 @@ pub(crate) fn value_exceptions(
     map: &BTreeMap<String, Value>,
     refused: &[&str],
 ) -> Result<Vec<CopyException>, Interrupt> {
-    const VALUES: [&str; 14] = [
+    const VALUES: [&str; 16] = [
         "names",
         "colors",
         "addColors",
@@ -776,6 +776,8 @@ pub(crate) fn value_exceptions(
         "toughness",
         "noManaCost",
         "compiledAbilities",
+        "startingLoyalty",
+        "withoutKeywords",
     ];
     if let Some(key) = map
         .keys()
@@ -862,6 +864,25 @@ fn exceptions_of(
             "power" => CopyException::SetPower(ValueExpressionAST::Literal(int_of(WHAT, key, v)?)),
             "toughness" => {
                 CopyException::SetToughness(ValueExpressionAST::Literal(int_of(WHAT, key, v)?))
+            }
+            // CR 306.5b, 707.9b.
+            "startingLoyalty" => match int_of(WHAT, key, v)? {
+                n if n >= 0 => CopyException::SetLoyalty(n),
+                _ => return Err(bad(WHAT, key, "0 or more")),
+            },
+            "withoutKeywords" => {
+                let names = set_of(strings_of(WHAT, key, v)?);
+                let known = |name: &String| crate::keywords::ALL_KEYWORDS.get(name).is_some();
+                if names.is_empty() || !names.iter().all(known) {
+                    return Err(bad(WHAT, key, "a non-empty array of keywords"));
+                }
+                CopyException::LoseAbilities(names)
+            }
+            "withoutThisAbility" => {
+                if !bool_of(WHAT, key, v)? {
+                    return Err(bad(WHAT, key, "true or absent"));
+                }
+                CopyException::LoseAbilities([crate::layers::THIS_ABILITY.to_owned()].into())
             }
             // CR 202.1b, 707.9b. "It has no mana cost."
             "noManaCost" => {

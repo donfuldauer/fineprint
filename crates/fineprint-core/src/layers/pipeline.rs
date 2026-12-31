@@ -323,6 +323,33 @@ pub(super) fn is_variant_of(candidate: &str, name: &str) -> bool {
         .is_some_and(|param| !param.is_empty() && !param.starts_with(' '))
 }
 
+/// What a removed keyword starts with when only the protection from one quality goes. The quality,
+/// a selector as JSON, follows.
+pub(super) const PROTECTION_FROM: &str = "PROTECTION FROM ";
+
+/// CR 613.1f, 702.16. Takes the quality of `removed` from a protection ability. True if the ability
+/// has no quality left.
+fn loses_quality(ability: &mut AbilityAST, removed: &str) -> bool {
+    let AbilityAST::Keyword(instance) = ability else {
+        return false;
+    };
+    let quality = removed
+        .strip_prefix(PROTECTION_FROM)
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+    let (Some(quality), "PROTECTION") = (quality, instance.keyword.as_str()) else {
+        return false;
+    };
+    let Some(from) = instance.params.as_mut().and_then(|p| p.get_mut("from")) else {
+        return false;
+    };
+    if let Some(list) = from.as_array_mut() {
+        let before = list.len();
+        list.retain(|q| *q != quality);
+        return list.is_empty() && before > 0;
+    }
+    *from == quality
+}
+
 /// Whether `ability` is a keyword ability that removing keyword `keyword` removes (CR 613.1f):
 /// a `KEYWORD` ability whose keyword is [`keyword_id`] of `keyword`, or, when `keyword` is
 /// hexproof, the keyword name of a "hexproof from [quality]" variant: that name, `_`, then a
@@ -1198,6 +1225,9 @@ pub(super) fn apply_effect(
         // CR 613.1f, 702.11e
         LayerModification::RemoveAbility { ability_id, .. } => {
             c.abilities.retain(|a| &a.base().ability_id != ability_id);
+        }
+        LayerModification::RemoveKeyword(k) if k.starts_with(PROTECTION_FROM) => {
+            c.abilities.retain_mut(|a| !loses_quality(a, k));
         }
         LayerModification::RemoveKeyword(k) | LayerModification::ForbidKeyword(k) => {
             c.abilities.retain(|a| !is_keyword(a, k));

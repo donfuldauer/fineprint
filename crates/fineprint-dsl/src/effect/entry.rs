@@ -4,6 +4,8 @@
 
 //! How a card enters (REQ-DSL-010): whom it attacks and what it is face down.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 use serde_json::Value;
@@ -151,6 +153,10 @@ pub struct EnterAs {
     pub abilities: Vec<crate::ability::AbilityAST>,
     /// It loses its other abilities (JSON `loseOtherAbilities`).
     pub lose_other_abilities: bool,
+    /// It enters flipped (CR 710.2).
+    pub flipped: bool,
+    /// Counters with which it enters if it enters as a creature (JSON `countersIfCreature`).
+    pub counters_if_creature: BTreeMap<String, crate::expr::ValueExpressionAST>,
 }
 
 impl FromJson for EnterAs {
@@ -172,7 +178,11 @@ impl FromJson for EnterAs {
             Ok(out)
         };
         let out = EnterAs {
-            card_types: words(o.req("cardTypes")?)?,
+            card_types: o
+                .opt("cardTypes")?
+                .map(words)
+                .transpose()?
+                .unwrap_or_default(),
             subtypes: o
                 .opt("subtypes")?
                 .map(words)
@@ -191,9 +201,32 @@ impl FromJson for EnterAs {
                 Some(Value::Bool(true)) => true,
                 Some(_) => return Err("loseOtherAbilities is true or absent".into()),
             },
+            flipped: match o.opt("flipped")? {
+                None => false,
+                Some(Value::Bool(true)) => true,
+                Some(_) => return Err("flipped is true or absent".into()),
+            },
+            counters_if_creature: match o.opt("countersIfCreature")? {
+                None => BTreeMap::new(),
+                Some(v) => {
+                    let map = v.as_object().filter(|map| !map.is_empty());
+                    map.ok_or("countersIfCreature needs counter kinds")?
+                        .iter()
+                        .map(|(kind, n)| {
+                            if kind.trim().is_empty() {
+                                return Err("countersIfCreature needs counter kinds".into());
+                            }
+                            Ok((kind.clone(), crate::expr::ValueExpressionAST::from_json(n)?))
+                        })
+                        .collect::<JResult<_>>()?
+                }
+            },
         };
         o.finish()?;
-        if out.card_types.is_empty() {
+        let retyped =
+            !out.subtypes.is_empty() || !out.abilities.is_empty() || out.lose_other_abilities;
+        let entry_only = out.flipped || !out.counters_if_creature.is_empty();
+        if out.card_types.is_empty() && (retyped || !entry_only) {
             return Err("enterAs needs a card type".into());
         }
         Ok(out)
@@ -202,7 +235,9 @@ impl FromJson for EnterAs {
 
 impl Members for EnterAs {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
-        m.serialize_entry("cardTypes", &self.card_types)?;
+        if !self.card_types.is_empty() {
+            m.serialize_entry("cardTypes", &self.card_types)?;
+        }
         if !self.subtypes.is_empty() {
             m.serialize_entry("subtypes", &self.subtypes)?;
         }
@@ -211,6 +246,12 @@ impl Members for EnterAs {
         }
         if self.lose_other_abilities {
             m.serialize_entry("loseOtherAbilities", &true)?;
+        }
+        if self.flipped {
+            m.serialize_entry("flipped", &true)?;
+        }
+        if !self.counters_if_creature.is_empty() {
+            m.serialize_entry("countersIfCreature", &self.counters_if_creature)?;
         }
         Ok(())
     }
