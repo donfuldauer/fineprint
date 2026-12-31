@@ -1380,7 +1380,13 @@ impl World {
         by: ObjectId,
         targets: std::collections::BTreeSet<ObjectId>,
     ) -> Result<(), Interrupt> {
-        self.targeted_all(caster, by, targets, std::collections::BTreeSet::new())
+        self.targeted_all(
+            caster,
+            by,
+            targets,
+            std::collections::BTreeSet::new(),
+            false,
+        )
     }
 
     // CR 603.2c. One announcement can have several targets but a single
@@ -1392,6 +1398,7 @@ impl World {
         by: ObjectId,
         targets: std::collections::BTreeSet<ObjectId>,
         players: std::collections::BTreeSet<PlayerId>,
+        placed: bool,
     ) -> Result<(), Interrupt> {
         use fineprint_dsl::ability::{EventKind, FilterValue};
         if targets.is_empty() && players.is_empty() {
@@ -1412,6 +1419,11 @@ impl World {
             }
         };
         let only = all.first().filter(|first| all.iter().all(|t| t == *first));
+        // It has just been put onto the stack, with a single target.
+        let sole = (placed && all.len() == 1).then(|| {
+            let value = EventField::Value(FilterValue::Bool(true));
+            ("soleTarget".to_owned(), value)
+        });
         let spell = self
             .play
             .stack
@@ -1436,6 +1448,7 @@ impl World {
                     .insert("onlyTarget".into(), EventField::Object(target));
             }
             event.fields.extend(ability.iter().cloned());
+            event.fields.extend(sole.clone());
             self.first_target(target, &mut event);
             if track {
                 let first = self
@@ -1462,6 +1475,7 @@ impl World {
                     EventField::Value(FilterValue::Bool(spell)),
                 );
             }
+            event.fields.extend(sole.clone());
             events.push(event);
         }
         self.detect_events(&events)?;
@@ -1565,7 +1579,7 @@ impl World {
                 ChoiceTarget::Object(_) => None,
             })
             .collect();
-        self.targeted_all(player, id, objects, players)?;
+        self.targeted_all(player, id, objects, players, true)?;
         self.check_crime(player, groups)
     }
 

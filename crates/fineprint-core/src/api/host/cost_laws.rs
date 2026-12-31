@@ -377,6 +377,16 @@ impl World {
                     && r.params.get("action").is_some_and(|v| v == "COPY"))
             }))
         };
+        // CR 101.2. An ability says it with a marker among its instructions.
+        let marked = |i: &fineprint_dsl::effect::Instruction| {
+            matches!(i, fineprint_dsl::effect::Instruction::NativeEffect(n)
+                if n.id == "native.ability.uncopyable")
+        };
+        if (self.play.stack.iter().find(|e| e.id == id))
+            .is_some_and(|e| e.instructions.iter().any(marked))
+        {
+            return true;
+        }
         self.zones
             .object(id)
             .is_some_and(|o| o.zone == ZoneId::Stack)

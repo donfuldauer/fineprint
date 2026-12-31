@@ -261,11 +261,23 @@ fn permutations<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
 fn req_dsl_015_registry_keys_ascending_for_every_order() {
     let items = [
         key("native.ability.gain", 1),
+        key("native.ability.resolves_anyway", 1),
+        key("native.ability.share", 1),
+        key("native.ability.uncopyable", 1),
+        key("native.action.sacrifice_each", 1),
         key("native.b", 1),
         key("native.a", 10),
         key("native.a", 2),
         key("native.c.d", 1),
         key("native.choice.numbers", 1),
+        key("native.choice.word", 1),
+        key("native.combat.destroy_blocked", 1),
+        key("native.damage.last_source", 1),
+        key("native.spell.exchange_control", 1),
+        key("native.spell.gain_control", 1),
+        key("native.spell.give_ability", 1),
+        key("native.spell.random_targets", 1),
+        key("native.zone.chosen_pile", 1),
     ];
     let mut want = items.to_vec();
     want.sort();
@@ -338,6 +350,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.spell.set_x", 1),
             key("native.subgame.start", 1),
             key("native.text.change", 1),
+            key("native.trigger.unless_paid", 1),
             key("native.turn.control_player", 1),
             key("native.turn.end_combat", 1),
             key("native.turn.end_turn", 1),

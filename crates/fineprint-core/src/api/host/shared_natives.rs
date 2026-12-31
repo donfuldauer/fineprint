@@ -21,25 +21,28 @@ use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, PredicateAST};
 use fineprint_dsl::text::RewritableCategory;
 use serde::de::DeserializeOwned;
 
-type Params = std::collections::BTreeMap<String, serde_json::Value>;
+pub(super) type Params = std::collections::BTreeMap<String, serde_json::Value>;
 
 const COLOR_WORDS: [&str; 5] = ["white", "blue", "black", "red", "green"];
-const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+pub(super) const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
 
-fn invalid() -> Interrupt {
+pub(super) fn invalid() -> Interrupt {
     broken("invalid parameter of a native effect")
 }
 
-fn read<T: DeserializeOwned>(params: &Params, key: &str) -> Result<T, Interrupt> {
+pub(super) fn read<T: DeserializeOwned>(params: &Params, key: &str) -> Result<T, Interrupt> {
     serde_json::from_value(params.get(key).ok_or_else(invalid)?.clone()).map_err(|_| invalid())
 }
 
 /// The value of an optional member.
-fn read_opt<T: DeserializeOwned>(params: &Params, key: &str) -> Result<Option<T>, Interrupt> {
+pub(super) fn read_opt<T: DeserializeOwned>(
+    params: &Params,
+    key: &str,
+) -> Result<Option<T>, Interrupt> {
     params.get(key).map(|_| read(params, key)).transpose()
 }
 
-fn only(params: &Params, allowed: &[&str]) -> Result<(), Interrupt> {
+pub(super) fn only(params: &Params, allowed: &[&str]) -> Result<(), Interrupt> {
     if params.keys().all(|k| allowed.contains(&k.as_str())) {
         Ok(())
     } else {
@@ -67,7 +70,7 @@ fn words_of(category: RewritableCategory) -> Result<Vec<String>, Interrupt> {
 }
 
 impl World {
-    fn native_objects(
+    pub(super) fn native_objects(
         &self,
         ctx: &EvalContext,
         params: &Params,
@@ -79,7 +82,7 @@ impl World {
             .items)
     }
 
-    fn native_players(
+    pub(super) fn native_players(
         &self,
         ctx: &EvalContext,
         params: &Params,
@@ -186,7 +189,7 @@ impl World {
     }
 
     /// Registers one resolved effect on `objects` that ends with `duration`.
-    fn affect(
+    pub(super) fn affect(
         &mut self,
         ctx: &EvalContext,
         objects: &[ObjectId],
@@ -265,7 +268,7 @@ impl World {
         self.emit_all(choices, events)
     }
 
-    fn emit_all(
+    pub(super) fn emit_all(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         events: Vec<GameEvent>,

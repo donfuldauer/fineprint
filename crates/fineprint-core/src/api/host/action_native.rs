@@ -421,6 +421,21 @@ impl World {
             | "native.zone.random_pile" => {
                 self.run_shared_native(id, choices, &ctx, call.params)?;
             }
+            "native.ability.resolves_anyway"
+            | "native.ability.share"
+            | "native.ability.uncopyable"
+            | "native.action.sacrifice_each"
+            | "native.choice.word"
+            | "native.combat.destroy_blocked"
+            | "native.damage.last_source"
+            | "native.spell.exchange_control"
+            | "native.spell.gain_control"
+            | "native.spell.give_ability"
+            | "native.spell.random_targets"
+            | "native.zone.chosen_pile"
+            | "native.trigger.unless_paid" => {
+                self.run_special_native(id, choices, &ctx, call.params)?;
+            }
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
             "native.choice.store" if call.params.len() == 2 => {
                 self.store_word(choices, &ctx, call.params)?;

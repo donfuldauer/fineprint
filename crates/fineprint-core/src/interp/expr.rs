@@ -1338,6 +1338,10 @@ fn eval_pred(
                     _ => &s.characteristics.supertypes,
                 };
                 set.contains(&word)
+                    || matches!(p, PredicateAST::HasName { .. })
+                        && ctx
+                            .source
+                            .is_some_and(|source| env.counts_as_named(source, s.id, &word))
             }
             Subject::Player(_) => false,
         },
@@ -2366,6 +2370,13 @@ pub fn eval_value(
                 .source
                 .and_then(|id| counts?.get(&id).copied())
                 .unwrap_or(0))
+        }
+        // CR 116.2d. The payments that a rule of the source offers.
+        ValueExpressionAST::Memory(key) if key.starts_with("source.paidThisTurn.") => {
+            Ok(env.offers_paid(ctx, &key["source.paidThisTurn.".len()..], false))
+        }
+        ValueExpressionAST::Memory(key) if key.starts_with("source.hostPaidThisTurn.") => {
+            Ok(env.offers_paid(ctx, &key["source.hostPaidThisTurn.".len()..], true))
         }
         // CR 702.143. The source, or the card in exile that it was cast from. Its controller's
         // turns count.

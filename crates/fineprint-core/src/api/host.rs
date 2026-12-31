@@ -65,6 +65,7 @@ mod loop_state;
 mod loyalty_window;
 mod melding;
 mod multiplayer;
+mod offers;
 mod opening;
 mod outside;
 mod past_events;
@@ -106,6 +107,7 @@ mod sba_facts;
 mod shared_natives;
 mod silent_shapes;
 pub(crate) mod smoke;
+mod special_natives;
 mod specials;
 mod spell_keywords;
 mod stack;
@@ -2015,9 +2017,16 @@ impl TurnHost for World {
         let permanents = self.limit_untaps(active, permanents, choices)?;
         self.return_exiled(choices)?;
         self.clear_untap_restrictions(active)?;
+        let rules = self.live_rules()?;
         let events = permanents
             .iter()
-            .map(|&object| GameEvent::Untap { object })
+            .flat_map(|&object| {
+                let instead = self.counters_instead_of_untap(&rules, active, object);
+                if instead.is_empty() {
+                    return vec![GameEvent::Untap { object }];
+                }
+                instead
+            })
             .collect::<Vec<_>>();
         if events.is_empty() {
             return Ok(());
@@ -2515,6 +2524,8 @@ mod feat_57_tests;
 mod feat_58_tests;
 #[cfg(test)]
 mod feat_5_tests;
+#[cfg(test)]
+mod feat_67_tests;
 #[cfg(test)]
 mod feat_6_tests;
 #[cfg(test)]

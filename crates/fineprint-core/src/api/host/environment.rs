@@ -826,6 +826,23 @@ impl InterpEnv for World {
         let uses = self.play.used_turn.get(&(source, key));
         i64::from(uses.copied().unwrap_or_default())
     }
+    fn counts_as_named(&self, source: ObjectId, card: ObjectId, name: &str) -> bool {
+        self.counts_as_named_for(source, card, name)
+    }
+    fn offers_paid(&self, ctx: &EvalContext, name: &str, host: bool) -> i64 {
+        let Some(source) = ctx.source else {
+            return 0;
+        };
+        let player = if host {
+            match self.permanents.attached_to(source) {
+                Some(crate::permanent::AttachTarget::Permanent(id)) => self.live_controller(id),
+                _ => None,
+            }
+        } else {
+            Some(ctx.controller)
+        };
+        player.map_or(0, |p| i64::from(self.payments_this_turn(source, name, p)))
+    }
     fn unblocked(&self, attacker: ObjectId) -> bool {
         self.permanents.unblocked(attacker)
     }

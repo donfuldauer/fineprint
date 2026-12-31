@@ -484,7 +484,7 @@ impl ActivatedAbilityAST {
                 .map(ActivationPermission::from_json)
                 .transpose()?,
             is_loyalty: opt_bool(o, "isLoyalty")?,
-            targets: opt_targets(o)?,
+            targets: opt_trigger_targets(o)?,
             modes: {
                 let set = ordinary_modes(o)?;
                 check_mode_memory(set.as_ref())?;
@@ -500,6 +500,10 @@ impl ActivatedAbilityAST {
     /// Checks non-empty arrays and the supported scope of printed permissions.
     fn check(&self) -> JResult<()> {
         check_non_empty(&self.cost, "cost")?;
+        let mut slots = self.targets.iter().flatten();
+        if self.modes.is_some() && slots.any(|slot| slot.random.is_some()) {
+            return Err("random targets need an ability without modes".into());
+        }
         if self
             .activation_price
             .as_ref()
