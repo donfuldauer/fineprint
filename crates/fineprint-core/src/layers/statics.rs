@@ -168,6 +168,7 @@ fn supported(p: &PredicateAST) -> bool {
             "EQUIPPED"
                 | "ENCHANTED"
                 | "MODIFIED"
+                | crate::designations::RING_BEARER
                 | "attackedLastTurn"
                 | "dealtDamage"
                 | "dealtCombatDamage"
@@ -512,6 +513,7 @@ fn populate(board: &Board<'_>, subject: &mut ObjectView) {
             "Harnessed",
             "class.level.2",
             "class.level.3",
+            crate::designations::RING_BEARER,
         ] {
             if p.designation(key).is_some() {
                 subject.designations.insert(key.into());
@@ -911,8 +913,8 @@ impl InterpEnv for StaticEnv<'_> {
     fn defending_player(&self, _: ObjectId) -> Option<PlayerId> {
         None
     }
-    fn memory(&self, _: ObjectId) -> Option<&crate::memory::Memory> {
-        None
+    fn memory(&self, id: ObjectId) -> Option<&crate::memory::Memory> {
+        self.board.memories?.get(id)
     }
     fn spells_cast_this_turn(&self) -> Vec<(PlayerId, ObjectView)> {
         self.board
@@ -2428,6 +2430,8 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 }
         ),
         ValueExpressionAST::Literal(_) => true,
+        // CR 400.7d. How the spell that became the permanent was paid for never changes.
+        ValueExpressionAST::Memory(key) if key.starts_with("costPaid.") => true,
         ValueExpressionAST::Math {
             op: MathOp::Mul | MathOp::Add | MathOp::Sub,
             lhs,
@@ -2632,17 +2636,26 @@ fn gate(a: &StaticAbilityAST) -> Option<&PredicateAST> {
 /// The static ability that `ability` is. MAX_SPEED and INFINITY are written as keywords whose
 /// expansion is one conditional static ability that grants another ability to its own object
 /// (CR 702.178a, 702.186b), SOLVED can hold a static ability (CR 702.169b), and LIVING_METAL is one
-/// (CR 702.161a). The keyword stays the ability that generates the effect.
+/// (CR 702.161a). DASH and BLITZ have one with a condition, which gives haste (CR 702.109a,
+/// 702.152a). The keyword stays the ability that generates the effect.
 fn static_of(ability: &AbilityAST) -> Option<Cow<'_, StaticAbilityAST>> {
     match ability {
         AbilityAST::Static(a) => Some(Cow::Borrowed(a)),
         AbilityAST::Keyword(k)
             if is_conditional_grant(&k.keyword)
-                || matches!(k.keyword.as_str(), "SOLVED" | "LIVING_METAL") =>
+                || matches!(
+                    k.keyword.as_str(),
+                    "SOLVED" | "LIVING_METAL" | "DASH" | "BLITZ"
+                ) =>
         {
             let expansion = crate::keywords::ALL_KEYWORDS.expand(k).ok()?;
             expansion.abilities.into_iter().find_map(|a| match a {
-                AbilityAST::Static(a) => Some(Cow::Owned(a)),
+                AbilityAST::Static(a)
+                    if !matches!(k.keyword.as_str(), "DASH" | "BLITZ")
+                        || a.base.condition.is_some() =>
+                {
+                    Some(Cow::Owned(a))
+                }
                 _ => None,
             })
         }
