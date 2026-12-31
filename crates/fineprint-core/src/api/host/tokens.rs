@@ -649,7 +649,11 @@ impl TokenHost for World {
             }
             back = Some(other_face);
         }
-        let fixed = back.is_none().then_some(values);
+        // CR 707.9b. A face holds one name, so names that an exception set are applied too.
+        let renamed = exceptions
+            .iter()
+            .any(|e| matches!(e, CopyException::SetNames(n) if n.len() > 1));
+        let fixed = (back.is_none() || renamed).then_some(values);
         let card = self.issue_token(definition(LayoutBehavior::Token, front, back)?)?;
         self.note_double_faced_copy(card);
         self.play
@@ -790,19 +794,32 @@ impl World {
             };
             p.transformed = transformed;
             let controller = p.controller();
+            let two_faced = self.defs.get(&card).is_some_and(|d| d.faces.len() > 1);
             if let Some(values) = fixed {
                 let timestamp = self
                     .game
                     .stamp_resolved_effect()
                     .map_err(|e| failure(e.to_string()))?;
-                let effect = crate::layers::copiable_effect(
-                    &values,
-                    None,
-                    controller,
-                    EffectOrigin::Resolved,
-                    timestamp,
-                    [id].into(),
-                );
+                // Both faces of a two-faced token stay as printed, apart from the names.
+                let effect = if two_faced {
+                    crate::layers::modification_effect(
+                        &[CopyException::SetNames(values.characteristics.names)],
+                        None,
+                        controller,
+                        EffectOrigin::Resolved,
+                        timestamp,
+                        [id].into(),
+                    )
+                } else {
+                    crate::layers::copiable_effect(
+                        &values,
+                        None,
+                        controller,
+                        EffectOrigin::Resolved,
+                        timestamp,
+                        [id].into(),
+                    )
+                };
                 self.game.register_effect(effect, None).map_err(broken)?;
             }
         }

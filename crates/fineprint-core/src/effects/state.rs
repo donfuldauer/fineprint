@@ -136,6 +136,8 @@ pub trait StateHost: TokenHost {
     fn cannot_turn_face_down(&self, object: ObjectId) -> bool;
     /// True when the card behind the face-down `object` is an instant or sorcery card (CR 701.40g, CR 701.58g).
     fn face_down_is_instant_or_sorcery(&self, object: ObjectId) -> bool;
+    /// CR 406.3: makes the face-down card `object` in exile public. The default does nothing.
+    fn turn_exiled_face_up(&mut self, _object: ObjectId) {}
     /// Sets the layer-1b face-down characteristics of `object` (CR 708.2, CR 613.2b). `profile`: "DEFAULT" (CR 708.2a), "MANIFEST" (CR 701.40a), "CLOAK" (CR 701.58a: 2/2 with ward {2}), or the profile string of the instruction, unchanged.
     ///
     /// # Errors
@@ -607,6 +609,15 @@ fn turn_face_up<H: StateHost>(
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
 ) -> Result<(), Interrupt> {
+    // CR 406.3. A card face down in exile is no permanent: it is turned up, with no event.
+    let exiled: Vec<ObjectId> = objects_of(host, ctx, objects)?
+        .into_iter()
+        .filter(|id| {
+            host.zones()
+                .object(*id)
+                .is_some_and(|r| r.zone == ZoneId::Exile && r.face_down)
+        })
+        .collect();
     let events: Vec<GameEvent> = permanents_of(host, ctx, objects)?
         .into_iter()
         .filter(|id| host.object(*id).is_some_and(|v| v.face_down))
@@ -614,6 +625,9 @@ fn turn_face_up<H: StateHost>(
         .filter(|id| !host.face_down_is_instant_or_sorcery(*id))
         .map(|object| GameEvent::TurnFaceUp { object })
         .collect();
+    for id in exiled {
+        host.turn_exiled_face_up(id);
+    }
     emit_events(host, choices, events)?;
     Ok(())
 }

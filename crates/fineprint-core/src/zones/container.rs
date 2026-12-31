@@ -381,6 +381,18 @@ impl Zones {
         }
     }
 
+    // CR 406.3. Turning up a card that lies face down in exile is not a zone change.
+    pub(crate) fn reveal_exiled(&mut self, id: ObjectId) {
+        if let Some(record) = Arc::make_mut(&mut self.objects).get_mut(&id)
+            && record.zone == ZoneId::Exile
+            && record.face_down
+        {
+            record.face_down = false;
+            self.layer_change
+                .mark(crate::layers::Invalidation::ZoneChange);
+        }
+    }
+
     fn record(&self, id: ObjectId) -> Result<ObjectRecord, ZoneError> {
         self.objects
             .get(&id)
