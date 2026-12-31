@@ -817,11 +817,11 @@ fn structure_lines_that_belong_to_the_one_above() {
     assert_eq!(f.abilities.len(), 2);
     assert_eq!(
         f.abilities[0].body.text,
-        "Roll a die.\n1 | Draw.\n2\u{2013}6 | Gain."
+        "Roll a die.\n1 | Draw.\n2-6 | Gain."
     );
     assert_eq!(
         f.abilities[0].original,
-        "Roll a die.\n1 \u{2014} Draw.\n2\u{2013}6 \u{2014} Gain."
+        "Roll a die.\n1 \u{2014} Draw.\n2-6 \u{2014} Gain."
     );
 }
 

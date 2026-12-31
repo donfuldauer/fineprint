@@ -3201,6 +3201,8 @@ impl World {
             let source = t.source.filter(|_| t.origin == TriggerOrigin::State)?;
             Some(w.limit_key(source, &t.ability_id))
         };
+        // The abilities whose older mode choices are forgotten. Those placed together keep theirs.
+        let mut renewed = std::collections::BTreeSet::new();
         for (n, s) in placement.stacked.iter().enumerate() {
             let t = &s.trigger;
             self.report_costed_modes(t);
@@ -3208,7 +3210,10 @@ impl World {
                 && let Some(source) = t.source
             {
                 let key = self.limit_key(source, &t.ability_id);
-                if period == fineprint_dsl::ability::ModePeriod::LastCombat && !s.modes.is_empty() {
+                if period == fineprint_dsl::ability::ModePeriod::LastCombat
+                    && !s.modes.is_empty()
+                    && renewed.insert((source, key.clone()))
+                {
                     self.play
                         .chosen_modes
                         .retain(|(id, ability, _), _| *id != source || *ability != key);

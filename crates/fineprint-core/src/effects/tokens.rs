@@ -511,7 +511,14 @@ pub(crate) fn chosen_qualities(
             return Err(bad(WHAT, flag, &why));
         }
         let word = match choice(key) {
-            Some(ChoiceValue::Color(name) | ChoiceValue::CreatureType(name)) => vec![name],
+            // A chosen color is kept as its letter.
+            Some(ChoiceValue::Color(letter)) => fineprint_dsl::mana::Color::ALL
+                .iter()
+                .zip(COLOR_WORDS)
+                .filter(|(color, _)| color.letter().to_string() == letter)
+                .map(|(_, word)| word.to_owned())
+                .collect(),
+            Some(ChoiceValue::CreatureType(name)) => vec![name],
             _ => vec![],
         };
         out.insert(list.to_owned(), serde_json::json!(word));

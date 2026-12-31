@@ -281,8 +281,12 @@ fn req_cast_001_linked_cards_once_each_turn() {
 #[test]
 fn req_dsl_015_tokens_created_with_a_permanent() {
     let create = |modifiers: Value| {
-        json!({"op":"CREATE_TOKEN","count":{"LITERAL":1},"controller":me(),
-            "inline":{"cardTypes":["Creature"],"power":1,"toughness":1},"modifiers":modifiers})
+        let mut step = json!({"op":"CREATE_TOKEN","count":{"LITERAL":1},"controller":me(),
+            "inline":{"cardTypes":["Creature"],"power":1,"toughness":1}});
+        if modifiers != json!({}) {
+            step["modifiers"] = modifiers;
+        }
+        step
     };
     let ability = |step: Value| json!([{"kind":"SPELL","abilityId":"a","effect":[step]}]);
     let all = create(json!({"rememberAs":"test.created","rememberAppend":true}));

@@ -19290,13 +19290,14 @@ mana cost: rejected, the others work.
 **Decision.** They are read from the evaluated card: granted keywords and abilities, and
 `ALT_COST_GRANT` rules of other objects whose `objects` names the card in its zone. Printed costs are
 listed first. The ability whose cost is paid stays with the spell and the permanent (CR 400.7a,
-400.7g); otherwise a grant follows no card to a new zone, so a granted foretell or suspend does
-nothing in exile unless it is granted there. A plotted card can be cast without the keyword. A static
+400.7g). A card foretold with a granted foretell keeps that ability in exile, so that its cost can be
+paid. Otherwise a grant follows no card to a new zone, so a granted suspend does nothing in exile
+unless it is granted there. A plotted card can be cast without the keyword. A static
 ability that grants such a keyword to cards in a hand or graveyard stays refused at registration,
 except the keywords that `layers/statics.rs` lists.
 
-**Rationale.** CR 113.1a, 118.9. **Alternatives.** Keep a foretell cost with the exiled card: rejected
-without a rule that says so.
+**Rationale.** CR 113.1a, 118.9. **Alternatives.** Leave a foretold card without the granted cost, as
+before: rejected, since a foretell given to the cards of a hand could then never be used.
 
 ## #487 — At most 64 items in one cost
 

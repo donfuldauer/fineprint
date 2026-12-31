@@ -616,12 +616,13 @@ fn req_dsl_006_007_009_small_closed_sets() {
 // Costs (F)
 
 /// One valid document per cost node, in `CostAST::NAMES` order.
-const COST_DOCS: [&str; 28] = [
+const COST_DOCS: [&str; 29] = [
     r#"{"cost":"PAY_MANA","mana":"{1}{G}"}"#,
     r#"{"cost":"PAY_LIFE","amount":{"LITERAL":2}}"#,
     r#"{"cost":"TAP_SOURCE"}"#,
     r#"{"cost":"UNTAP_SOURCE"}"#,
     r#"{"cost":"TAP_OBJECTS","selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},"count":{"LITERAL":2}}"#,
+    r#"{"cost":"UNTAP_OBJECTS","selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},"count":{"LITERAL":1}}"#,
     r#"{"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}}"#,
     r#"{"cost":"DISCARD","selector":{"zones":["HAND"]},"count":"X","random":true}"#,
     r#"{"cost":"EXILE_FROM_ZONE","zone":"GRAVEYARD","selector":{"zones":["GRAVEYARD"]},"minTotalMV":{"LITERAL":4}}"#,
@@ -647,7 +648,7 @@ const COST_DOCS: [&str; 28] = [
     r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"zones":["EXILE"],"pred":"OWNED_BY","player":{"ref":"EACH_OPPONENT"}}}"#,
 ];
 
-/// REQ-DSL-007: one node for each of the 28 cost names; `name()` matches `cost`.
+/// REQ-DSL-007: one node for each of the 29 cost names; `name()` matches `cost`.
 #[test]
 fn req_dsl_007_every_cost_node() {
     for bad in [
@@ -674,7 +675,7 @@ fn req_dsl_007_every_cost_node() {
         );
         assert!(serde_json::from_str::<CostAST>(&text).is_err());
     }
-    assert_eq!(CostAST::NAMES.len(), 28);
+    assert_eq!(CostAST::NAMES.len(), 29);
     reject::<CostAST>(r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"ref":"SELF"}}"#);
     reject::<CostAST>(r#"{"cost":"EXILE_TO_GRAVEYARD","selector":{"zones":["GRAVEYARD"]}}"#);
     reject::<CostAST>(r#"{"cost":"DETACH","object":{"ref":"EQUIPPED"}}"#);
@@ -2560,7 +2561,7 @@ fn req_dsl_007_pay_one_of_requires_one_finite_choice() {
     let mut repeated = choices(5);
     repeated["options"][4] = payment(1);
     assert!(serde_json::from_value::<CostAST>(repeated).is_err());
-    let group = COST_DOCS[22];
+    let group = COST_DOCS[23];
     let mana = r#"{"cost":"PAY_MANA","mana":"{3}"}"#;
     for list in [
         String::new(),
@@ -2588,7 +2589,7 @@ fn req_dsl_007_pay_one_of_requires_one_finite_choice() {
 /// reference to a specific object can replace the printed quality.
 #[test]
 fn req_dsl_007_behold_requires_both_domains_and_a_quality() {
-    let valid: serde_json::Value = serde_json::from_str(COST_DOCS[23]).unwrap();
+    let valid: serde_json::Value = serde_json::from_str(COST_DOCS[24]).unwrap();
     for invalid in [
         serde_json::json!({"ref":"SELF"}),
         serde_json::json!({"zones":["HAND","BATTLEFIELD"]}),

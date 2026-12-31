@@ -1113,6 +1113,28 @@ impl World {
             .filter(|_| !bound)
             .filter_map(|entry| {
                 let r = &entry.modification;
+                // CR 118.9, 202.3. A price equal to the mana value is for the cards that `objects`
+                // describes where they are cast from, also once the proposal has moved them.
+                if entry.source != Some(object)
+                    && r.params.get("keyword").is_some_and(|v| v == "ALTERNATIVE")
+                    && r.params.contains_key("costFromManaValue")
+                {
+                    let known = |key: &String| {
+                        let known = ["keyword", "players", "objects", "costFromManaValue"];
+                        known.contains(&key.as_str())
+                    };
+                    if !r.params.contains_key("objects") || !r.params.keys().all(known) {
+                        return None;
+                    }
+                    let card =
+                        InterpEnv::object(self, object).or_else(|| InterpEnv::lki(self, object))?;
+                    if !self.covers(entry, &card) {
+                        return None;
+                    }
+                    let mut grant = Self::priced(r.clone(), self.face_at(object, index)?)?;
+                    grant.params.remove("objects");
+                    return Some((entry.source, grant));
+                }
                 if entry.source == Some(object)
                     || !r.params.get("keyword").is_some_and(|v| v == "ALTERNATIVE")
                     || !r.params.keys().all(|key| {

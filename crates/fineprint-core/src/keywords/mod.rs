@@ -165,7 +165,6 @@ pub use deferred::{DEFERRED_KEYWORDS, DeferredKeyword, deferred_keyword};
 pub use evergreen::{EVERGREEN_IDS, register_evergreen};
 pub(crate) use ext_a::HAUNTED;
 pub use ext_a::{EXT_A_IDS, register_ext_a};
-pub(crate) use ext_b::own_miracle;
 pub use ext_b::{EXT_B_IDS, register_ext_b};
 pub use ext_c::{EXT_C_IDS, register_ext_c};
 pub use ext_d::{EXT_D_IDS, register_ext_d};

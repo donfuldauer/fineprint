@@ -560,10 +560,13 @@ impl Instruction {
                 ) {
                     let mut expected =
                         crate::choice::ChoiceSpec::new(choice.chooser.clone(), choice.kind);
+                    // A SELECTOR stands for the most common creature types of those cards.
                     let closed =
                         matches!(choice.kind, ChoiceKind::CreatureType | ChoiceKind::CardType)
                             && matches!(&choice.candidates, Some(ChoiceCandidates::Enum(words))
-                        if !words.is_empty());
+                        if !words.is_empty())
+                            || choice.kind == ChoiceKind::CreatureType
+                                && matches!(choice.candidates, Some(ChoiceCandidates::Selector(_)));
                     if choice.card_name_type().is_some()
                         || closed
                         || choice.kind == ChoiceKind::Color
@@ -1047,6 +1050,9 @@ impl Instruction {
                     put_opt(m, "interveningIf", terms.intervening_if.as_ref())?;
                     put_opt(m, "notThisTurn", terms.not_this_turn.as_ref())?;
                     put_opt(m, "boon", terms.boon.as_ref())?;
+                }
+                if terms.as_ref().is_some_and(|t| t.uses.is_some()) {
+                    return Ok(());
                 }
                 m.serialize_entry("oneShot", one_shot)
             }

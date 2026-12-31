@@ -440,7 +440,8 @@ fn req_cast_003_copy_of_a_spell_gains_abilities() {
 fn req_zone_002_spell_exiled_as_it_resolves() {
     let ability = |objects: Value| {
         json!([{"kind":"TRIGGERED","abilityId":"test.cast",
-            "trigger":{"mode":"EVENT","event":{"kind":"SPELL_CAST","subject":me()}},
+            "trigger":{"mode":"EVENT","event":{"kind":"CAST","subject":me(),
+                "bind":{"object":"$triggerSubject"}}},
             "effect":[lasting(json!({"type":"RULE","kind":"ZONE_RULE",
                 "action":"EXILE_AS_RESOLVES","objects":objects,
                 "entryCounters":{"dream":{"LITERAL":1}}}))]}])

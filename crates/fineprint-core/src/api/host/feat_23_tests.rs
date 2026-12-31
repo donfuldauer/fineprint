@@ -230,7 +230,8 @@ fn req_cast_001_cost_paid_once_for_each_counter() {
     let (mut w, source) = main_phase();
     let step = json!({"op":"UNLESS","cost":[{"cost":"PAY_LIFE","amount":{"LITERAL":2}}],
         "payer":me(),"costTimes":{"ATTR":{"ref":"SELF","attr":{"COUNTERS":"age"}}},
-        "body":[{"op":"SACRIFICE","player":me(),"objects":{"ref":"SELF"}}]});
+        "body":[{"op":"SACRIFICE","player":me(),"selector":{"ref":"SELF"},
+            "count":{"LITERAL":1}}]});
     assert_eq!(serde_json::to_value(op(step.clone())).unwrap(), step);
     add_counters(&mut w, source, "age", 3);
     let before = life(&w, P1);
@@ -270,6 +271,8 @@ fn req_cast_001_untapping_permanents_as_a_cost() {
         "effect":[{"op":"GAIN_LIFE","player":me(),"amount":{"LITERAL":1}}]}]);
     assert!(!refused("Creature", ability.clone()));
     set(&mut w, source, ability);
+    // The permanent of the shared world starts tapped.
+    w.permanents.set_tapped(source, false).unwrap();
     let use_it = ChoiceResponse::Activate {
         object: source,
         ability_id: "test.use".into(),

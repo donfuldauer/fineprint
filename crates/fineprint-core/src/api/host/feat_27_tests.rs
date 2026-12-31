@@ -6,10 +6,10 @@
 //! Also damage that stays, target names, the most common creature type and the ante (REQ-FMT-004).
 //! Synthetic cards only (R5).
 use super::super::test_support::{P1, P2, defs};
-use super::host_tests::world;
+use super::host_tests::{left_out, world};
 use super::*;
 use crate::api::IRulesEngine;
-use crate::choice::ChoiceTarget;
+use crate::choice::{ChoiceResponse, ChoiceTarget};
 use crate::interp::{EvalContext, InterpEnv, Referent};
 use fineprint_dsl::ability::TargetSlotAST;
 use fineprint_dsl::effect::Instruction;
@@ -170,11 +170,12 @@ fn digital_phase() -> (World, ObjectId) {
     (w, source)
 }
 
+/// Whether `step` is left out for its definition, with a fault and without another change.
 fn fails(w: &World, source: ObjectId, step: Value) -> bool {
     let ctx = super::environment::context(P1, source);
-    let mut w = w.clone();
-    w.instruction(&mut ChoiceContext::auto_default(), &ctx, &op(step))
-        .is_err()
+    left_out(&mut w.clone(), |w| {
+        w.instruction(&mut ChoiceContext::auto_default(), &ctx, &op(step))
+    })
 }
 
 fn value(w: &World, source: ObjectId, v: Value) -> i64 {
@@ -411,18 +412,34 @@ fn req_cast_002_alternative_cost_from_the_mana_value() {
         json!({"type":"RULE","kind":"ALT_COST_GRANT","keyword":"ALTERNATIVE",
         "costFromManaValue":true,"cost":[],"objects":of_zone("HAND")}),
     );
+    let mut free = grant.clone();
+    free[0]["effects"][0]["costFromManaValue"] = json!(false);
+    assert!(!refused("Enchantment", grant.clone()));
+    assert!(refused("Enchantment", free));
     let (mut w, source) = main_phase();
     let card = put(&mut w, P1, ZoneKind::Hand, "Creature");
     face(&mut w, card).mana_cost = fineprint_dsl::mana::ManaCostDSL::parse("{1}{U}{U}").ok();
     set(&mut w, source, grant);
     let given = serde_json::to_value(w.granted_alternatives(P1, card, 0)).unwrap();
     assert_eq!(given[0]["cost"][0]["mana"], json!("{3}"), "{given}");
+    let castable = |w: &World| {
+        w.priority_actions(P1).iter().any(|a| {
+            matches!(a, ChoiceResponse::InitiateCast { object, cast_mode, .. }
+                if *object == card && cast_mode == "ALTERNATIVE")
+        })
+    };
+    assert!(!castable(&w));
+    for _ in 0..3 {
+        let mana = crate::mana::ManaUnit::new(crate::mana::ManaType::Colorless, source);
+        crate::casting::PayState::mana_pool_mut(&mut w, P1).add(mana);
+    }
+    assert!(castable(&w));
 }
 
 /// REQ-DSL-003. CR 201.2b. Targets with different names.
 #[test]
 fn req_dsl_003_targets_with_different_names() {
-    let slot: TargetSlotAST = serde_json::from_value(json!({"id":"t0","min":0,"max":2,
+    let slot: TargetSlotAST = serde_json::from_value(json!({"slot":0,"min":0,"max":2,
         "group":"DIFFERENT_NAMES","selector":mine()}))
     .unwrap();
     assert!(slot.distinct_groups());
@@ -464,7 +481,7 @@ fn req_dsl_003_most_common_creature_type() {
     };
     assert!(!fits(cards[0]) && fits(cards[1]));
     let step = json!({"op":"CHOOSE_FROM","choice":{"chooser":me(),"kind":"CREATURE_TYPE",
-        "candidates":{"SELECTOR":library}},"bindAs":"$type",
+        "candidates":{"SELECTOR":library}},"bind":"$type",
         "body":[gain(json!({"LITERAL":1}))]});
     round_trip(&step);
 }
