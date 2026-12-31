@@ -282,6 +282,9 @@ impl crate::layers::statics::StaticFacts for World {
     fn departed(&self, id: ObjectId) -> Option<crate::interp::ObjectView> {
         crate::interp::InterpEnv::lki(self, id)
     }
+    fn cards_moved_with(&self, id: ObjectId) -> &[ObjectId] {
+        self.events.other_cards(id)
+    }
     fn turn_window(&self, player: PlayerId, key: &str) -> Option<i64> {
         crate::interp::InterpEnv::condition_fact(self, player, key)
     }
@@ -337,6 +340,12 @@ impl World {
         if crate::format::raid_boss::enabled(&self.format) && player.get() == 1 {
             40
         } else {
+            // CR 903.12. More than two players start at 30 instead of the preset's 25.
+            let preset = crate::format::short_leader();
+            let more = self.format.format_id == preset.format_id
+                && base == preset.starting_life
+                && self.game.player_count() > 2;
+            let base = if more { 30 } else { base };
             base.saturating_add(self.persona_modifiers(player).1)
         }
     }
@@ -359,6 +368,8 @@ pub(super) struct Board<'a> {
     vocab: Option<&'static RulesVocabulary>,
     /// One object that left its zone, read as it last existed there (CR 608.2h).
     departed: Option<Departed<'a>>,
+    /// The object whose copiable values are read: its flipped status isn't one (CR 707.2).
+    copied: Option<ObjectId>,
 }
 
 /// The last known information of one object, with the permanent state to read it in.
@@ -385,6 +396,15 @@ impl<'a> Board<'a> {
             back_faces: &w.play.back_faces,
             vocab: RulesVocabulary::bundled().ok(),
             departed: None,
+            copied: None,
+        }
+    }
+
+    /// The board to read the copiable values of `original` in.
+    pub(super) fn copying(w: &'a World, original: ObjectId) -> Board<'a> {
+        Board {
+            copied: Some(original),
+            ..Board::of(w)
         }
     }
 }
@@ -463,6 +483,18 @@ pub(crate) fn mana_value_source(
     crate::layers::ManaValueProvenance::plain()
 }
 
+/// CR 202.3c, 713.5c. How the mana value of a melded permanent is derived: from both front faces.
+pub(crate) fn melded_value_source(
+    permanent: Option<&Permanent>,
+    defs: &BTreeMap<CardId, CardDefinitionDSL>,
+    vocab: Option<&RulesVocabulary>,
+) -> Option<crate::layers::ManaValueProvenance> {
+    let parts = &permanent.filter(|p| p.melded)?.components;
+    let pair = crate::layouts::MeldedPair::new(defs.get(parts.first()?)?, defs.get(parts.get(1)?)?);
+    let values = crate::layers::CopiableValues::melded(&pair.ok()?, vocab?);
+    Some(values.ok()?.provenance())
+}
+
 /// Whether a card with this layout has a face on each side. A meld card has not.
 pub(super) fn two_sided(layout: fineprint_dsl::card::LayoutBehavior) -> bool {
     use fineprint_dsl::card::LayoutBehavior;
@@ -506,6 +538,9 @@ impl ObjectWorld for Board<'_> {
             (None, Some(d)) => (d.record.card(), d.record.zone(), d.permanent),
             (None, None) => return crate::layers::ManaValueProvenance::plain(),
         };
+        if let Some(melded) = melded_value_source(permanent, self.defs, self.vocab) {
+            return melded;
+        }
         self.defs
             .get(&card)
             .map_or_else(crate::layers::ManaValueProvenance::plain, |def| {
@@ -537,7 +572,7 @@ impl ObjectWorld for Board<'_> {
             } else {
                 crate::layouts::FaceUp::Front
             },
-            flipped: permanent.is_some_and(|p| p.status().flipped),
+            flipped: self.copied != Some(id) && permanent.is_some_and(|p| p.status().flipped),
             ..LayoutStatus::default()
         };
         let kind = zone.kind();
@@ -703,15 +738,34 @@ impl World {
             _ => None,
         };
         let spell = matches!(top.kind, crate::resolve::EntryKind::Spell(_)).then_some(top.id);
+        let mut unattached = false;
         let entrant = match &top.kind {
-            crate::resolve::EntryKind::Spell(facts)
-                if facts.permanent.is_some()
-                    && !crate::resolve::recheck_targets(self, top).all_illegal() =>
-            {
-                self.zones.object(top.id).map(|r| (top.id, r.card))
+            crate::resolve::EntryKind::Spell(facts) => {
+                use crate::resolve::PermanentSpellKind as Kind;
+                let check = crate::resolve::recheck_targets(self, top);
+                // CR 608.3b, 702.103e, 702.140b. Without a legal target a bestowed or mutating
+                // spell enters as a creature. With one a mutating spell merges.
+                let enters = match facts.permanent {
+                    None => false,
+                    Some(Kind::Plain | Kind::Aura) => !check.all_illegal(),
+                    Some(Kind::BestowedAura) => {
+                        unattached = check.all_illegal();
+                        true
+                    }
+                    Some(Kind::Mutating) => check.legal.is_empty(),
+                };
+                let record = self.zones.object(top.id).filter(|_| enters);
+                record.map(|r| (top.id, r.card))
             }
             _ => None,
         };
+        if unattached
+            && let Some((id, _)) = entrant
+            && let Some((_, effect)) = self.play.cost_layers.remove(&id)
+        {
+            // CR 702.103e. It is no longer an Aura, also for what looks at how it enters.
+            self.game.remove_effect(effect);
+        }
         let named = match spell {
             Some(id) => self.begin_paradigm_name(id, controller),
             None => vec![],
@@ -730,8 +784,11 @@ impl World {
             let outcome = self.assemble_entry(&before, |w| {
                 let outcome = crate::resolve::resolve_top(w, choices)?;
                 let plan = std::mem::take(&mut w.play.entry);
+                let hidden = plan.enters_face_down();
                 if let Some(id) = w.zones.object_of_card(card)
-                    && w.permanents.get(id).is_some_and(|p| !p.status().face_down)
+                    && w.permanents
+                        .get(id)
+                        .is_some_and(|p| p.status().face_down == hidden)
                 {
                     w.complete_entry(choices, id, plan)?;
                 }
@@ -1452,6 +1509,7 @@ impl World {
                 back_faces: &snap.play.back_faces,
                 vocab: RulesVocabulary::bundled().ok(),
                 departed: None,
+                copied: None,
             };
             let env = GameEnvironment::new(ctx.game, &after);
             view(ctx.game.effects(), &env, &view_env);
@@ -1680,6 +1738,17 @@ impl TurnHost for World {
                 .turns
                 .insert(active, self.game.turn().turn_number());
         }
+        // CR 800.4m. What lasts until the next turn of a member who left ends as the team's begins.
+        let seats = self.game.turn_order().to_vec();
+        for player in seats {
+            if self.has_lost(player) && crate::format::paired::allied(&self.game, active, player) {
+                self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
+                    player,
+                    turn: self.game.turn().turn_number(),
+                })?;
+                self.return_exiled_unprompted()?;
+            }
+        }
         Ok(())
     }
 
@@ -1896,8 +1965,10 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return None;
         }
-        self.play
-            .rules
+        // CR 402.2, 514.1. A turn that an effect ended comes here without another refresh.
+        let live = self.live_rules().ok();
+        live.as_ref()
+            .unwrap_or(&self.play.rules)
             .hand_limit_from(player, 7 + i64::from(self.persona_modifiers(player).0))
             .and_then(|n| u64::try_from(n).ok())
     }
@@ -1938,12 +2009,15 @@ impl TurnHost for World {
         }
         let kept = self.damage_kept();
         self.events.markers_mut().clear_damage_except(&kept);
+        let turn_of = self.game.turn().active_player();
         let active = self
             .game
             .turn_order()
             .iter()
             .copied()
-            .filter(|&p| crate::interp::InterpEnv::is_active(self, p))
+            // CR 800.4j, 805.4. The turn of a player who left during it is still that player's,
+            // and the team's.
+            .filter(|&p| turn_of.is_some_and(|t| crate::format::paired::allied(&self.game, t, p)))
             .collect();
         self.fire_hooks(crate::effects::TurnEvent::PlayerCleanup {
             active,

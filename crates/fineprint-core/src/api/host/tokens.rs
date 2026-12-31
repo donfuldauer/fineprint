@@ -7,7 +7,9 @@
 use super::*;
 use crate::choice::DefinitionError;
 use crate::effects::{TokenEntry, TokenFaceSpec, TokenHost, TokenSpec};
-use crate::layers::{CopiableValues, CopyException, EffectOrigin, copiable_values};
+use crate::layers::{
+    CopiableValues, CopyException, EffectOrigin, LayerModification, copiable_values,
+};
 use fineprint_dsl::ability::{AbilityAST, AbilityBase, KeywordInstanceAST};
 use fineprint_dsl::canonical::CanonicalError;
 use fineprint_dsl::card::{
@@ -277,7 +279,50 @@ fn copy_face(v: &CopiableValues) -> CardFaceDSL {
     }
 }
 
-fn definition(
+/// CR 707.8a, 707.9b. What a token with the faces `up` and `other` needs beside its definition: a
+/// face holds one name, and has the colors of its mana cost and color indicator.
+fn beside_faces(
+    up: &CopiableValues,
+    other: Option<&CopiableValues>,
+    exceptions: &[CopyException],
+) -> Option<LayerModification> {
+    // The values of an object that copies something are the same whichever face is up. They keep
+    // the mana value, which that of a back face would replace (CR 202.3b).
+    let Some(other) = other.filter(|other| *other != up) else {
+        return Some(crate::layers::copy_modification(up));
+    };
+    let mut changes = Vec::new();
+    if exceptions
+        .iter()
+        .any(|e| matches!(e, CopyException::SetNames(n) if n.len() > 1))
+    {
+        changes.push(CopyException::SetNames(up.characteristics.names.clone()));
+    }
+    let faces = [up, other];
+    if faces.iter().any(|v| v.colors_pinned()) {
+        let colors = faces.map(|v| {
+            let c = &v.characteristics;
+            let own = crate::objects::base_colors(
+                c.mana_cost.as_ref(),
+                c.color_indicator,
+                crate::objects::CdaColors::None,
+            );
+            (own.bits(), c.colors.bits())
+        });
+        // One change gives both faces their colors: those added to both, or else those set.
+        let added = colors.iter().fold(0, |mask, (own, all)| mask | all & !own);
+        let change = ColorBitmask::new(added)
+            .filter(|_| colors.iter().all(|(own, all)| own | added == *all))
+            .map_or(
+                CopyException::SetColors(up.characteristics.colors),
+                CopyException::AddColors,
+            );
+        changes.push(change);
+    }
+    (!changes.is_empty()).then_some(LayerModification::ApplyCopyExceptions(changes))
+}
+
+pub(super) fn definition(
     layout: LayoutBehavior,
     front: CardFaceDSL,
     back: Option<CardFaceDSL>,
@@ -618,10 +663,14 @@ impl TokenHost for World {
             Some(record) => Some(record.card()),
             None => self.zones.object(source).map(|o| o.card),
         };
+        let changed = |values: CopiableValues| {
+            let exceptions = with_fresh_ids(&values.characteristics.abilities, exceptions);
+            values.copy_with(&values.characteristics, &exceptions)
+        };
         // CR 707.2, 707.9. Freeze layer one only. Never clone the hidden
         // definition, counters or physical status of the original object.
         let snapshot = |world: &World, permanent: Option<&crate::permanent::Permanent>| {
-            let mut board = Board::of(world);
+            let mut board = Board::copying(world, source);
             board.departed = departed
                 .as_ref()
                 .map(|record| Departed { record, permanent });
@@ -632,19 +681,34 @@ impl TokenHost for World {
                 None => copiable_values(world.game.effects(), &env, source)
                     .map_err(|e| ChoiceError::Procedure(e.to_string()))?,
             };
-            if !exceptions
-                .iter()
-                .any(|e| matches!(e, CopyException::GainAbility(_)))
-            {
-                return Ok::<_, ChoiceError>(values.copy_with(&values.characteristics, exceptions));
-            }
-            let exceptions = with_fresh_ids(&values.characteristics.abilities, exceptions);
-            Ok(values.copy_with(&values.characteristics, &exceptions))
+            Ok::<_, ChoiceError>(changed(values))
         };
         let values = snapshot(self, physical.as_ref())?;
         let mut front = copy_face(&values);
-        let mut back = None;
+        let mut other_values = None;
         let mut transformed = false;
+        let (zone, hidden) = match &departed {
+            Some(record) => (Some(record.zone().kind()), record.face_down()),
+            None => {
+                let record = self.zones.object(source);
+                (
+                    record.map(|o| o.zone.kind()),
+                    record.is_some_and(|o| o.face_down),
+                )
+            }
+        };
+        // CR 707.8a: a copy of a transforming card in another zone has both printed faces.
+        if physical.is_none()
+            && !hidden
+            && !matches!(zone, Some(ZoneKind::Stack | ZoneKind::Battlefield))
+            && let Some(def) = card.and_then(|c| self.defs.get(&c))
+            && def.layout == LayoutBehavior::DfcNonmodal
+            && let Some(face) = def.faces.get(1)
+        {
+            let c = crate::objects::Characteristics::from_face(face, self.vocabulary)
+                .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+            other_values = Some(changed(CopiableValues::plain(c)));
+        }
         // CR 707.8a: a copy of a transforming permanent copies both faces.
         if let Some(mut perm) = physical
             && !perm.status().face_down
@@ -661,13 +725,13 @@ impl TokenHost for World {
             if let Ok(live) = other.permanents.get_mut(source) {
                 live.transformed = !transformed;
             }
-            let mut other_face = copy_face(&snapshot(&other, Some(&perm))?);
-            if transformed {
-                std::mem::swap(&mut front, &mut other_face)
-            }
-            back = Some(other_face);
+            other_values = Some(snapshot(&other, Some(&perm))?);
         }
-        let fixed = back.is_none().then_some(values);
+        let mut back = other_values.as_ref().map(copy_face);
+        if transformed && let Some(back) = &mut back {
+            std::mem::swap(&mut front, back);
+        }
+        let fixed = beside_faces(&values, other_values.as_ref(), exceptions);
         let card = self.issue_token(definition(LayoutBehavior::Token, front, back)?)?;
         self.note_double_faced_copy(card);
         self.play
@@ -677,7 +741,7 @@ impl TokenHost for World {
         Ok(Some(card))
     }
     fn grant_subtype(&mut self, id: ObjectId, subtype: &str) -> Result<(), ChoiceError> {
-        use crate::layers::{Affected, ContinuousEffect, LayerModification};
+        use crate::layers::{Affected, ContinuousEffect};
         use fineprint_dsl::ability::Layer;
         // CR 701.47a: an existing Army becomes the amass subtype in
         // addition to its other types. This is not a copiable value.
@@ -808,19 +872,21 @@ impl World {
             };
             p.transformed = transformed;
             let controller = p.controller();
-            if let Some(values) = fixed {
+            if let Some(modification) = fixed {
                 let timestamp = self
                     .game
                     .stamp_resolved_effect()
                     .map_err(|e| failure(e.to_string()))?;
-                let effect = crate::layers::copiable_effect(
-                    &values,
-                    None,
+                let effect = crate::layers::ContinuousEffect {
+                    source: None,
                     controller,
-                    EffectOrigin::Resolved,
                     timestamp,
-                    [id].into(),
-                );
+                    layer: fineprint_dsl::ability::Layer::L1a,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: crate::layers::Affected::Objects([id].into()),
+                    modification,
+                };
                 self.game.register_effect(effect, None).map_err(broken)?;
             }
         }

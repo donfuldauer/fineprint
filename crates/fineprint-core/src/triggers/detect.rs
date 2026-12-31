@@ -495,6 +495,10 @@ fn recipient_group(matcher: &EventMatcher, event: &TriggerEvent) -> Option<Damag
     }
 }
 
+/// The event field with the other new objects of a melded or merged permanent that left the
+/// battlefield (CR 731.3a). `objectAfter` names them too.
+pub(crate) const OTHER_CARDS: &str = "otherCards";
+
 /// The bindings `matcher.bind` captures from `event` in `view`: reserved field `object` is the
 /// subject object's id in the view (a pre-event id under look-back), `player` the subject
 /// player. For zone changes `objectAfter` names the destination incarnation even under
@@ -511,7 +515,22 @@ fn bindings(
     for (field, var) in bind {
         let value = match field.as_str() {
             "object" => subject_object(event, view).map(EventField::Object),
-            "objectAfter" => event.subject_post.map(EventField::Object),
+            "objectAfter" => event
+                .subject_post
+                .map(|id| match event.fields.get(OTHER_CARDS) {
+                    // Each of these cards has an occurrence of its own of these kinds.
+                    Some(EventField::Objects(others))
+                        if !matches!(
+                            matcher.kind,
+                            EventKind::PutIntoGraveyard | EventKind::Exiled
+                        ) =>
+                    {
+                        EventField::Objects(
+                            std::iter::once(id).chain(others.iter().copied()).collect(),
+                        )
+                    }
+                    _ => EventField::Object(id),
+                }),
             "player" => event.subject_player.map(EventField::Player),
             _ => event.fields.get(field).cloned(),
         };
@@ -678,6 +697,7 @@ pub fn detect_with_pre_event_memory(
     detect_in_scope(env, &mut counted, memory, turn, events, |_, _, _| {
         Some(BTreeSet::new())
     })
+    .0
 }
 
 /// Copies to `counted` the trigger-limit counts that `current` holds and `counted` does not yet
@@ -713,7 +733,8 @@ pub(crate) fn carry_limits(counted: &mut MemoryTable, current: &MemoryTable) {
 /// CR 801.7. Filter before grouping occurrences and consuming limits. `counted` is the
 /// `pre_memory` of [`detect_with_pre_event_memory`]; every accepted triggering is recorded in
 /// it, also for a departed source, so that a caller can pass it on to the next batch observed
-/// against the same pre-event state.
+/// against the same pre-event state. The flag says whether a state trigger is registered after the
+/// event (CR 603.8).
 pub(crate) fn detect_in_scope(
     env: &dyn TriggerEnv,
     counted: &mut MemoryTable,
@@ -725,14 +746,17 @@ pub(crate) fn detect_in_scope(
         &TriggerRegistration,
         &TriggerEvent,
     ) -> Option<BTreeSet<EffectId>>,
-) -> Vec<WaitingTrigger> {
+) -> (Vec<WaitingTrigger>, bool) {
     if events.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let pre_list = env.registrations(StateView::PreEvent);
     let post_list = env.registrations(StateView::PostEvent);
     let pre = event_regs(&pre_list);
     let post = event_regs(&post_list);
+    let states = post_list
+        .iter()
+        .any(|r| matches!(r.ability.trigger, Trigger::State(_)));
 
     // CR 603.2, CR 603.10: match every event against the registrations of its view.
     let mut candidates: Vec<Candidate<'_>> = Vec::new();
@@ -875,8 +899,10 @@ pub(crate) fn detect_in_scope(
                     {
                         continue;
                     }
-                    if let EventField::Object(id) = value {
-                        lists.entry(name).or_default().push(id);
+                    match value {
+                        EventField::Object(id) => lists.entry(name).or_default().push(id),
+                        EventField::Objects(ids) => lists.entry(name).or_default().extend(ids),
+                        _ => {}
                     }
                 }
             }
@@ -998,5 +1024,5 @@ pub(crate) fn detect_in_scope(
             });
         }
     }
-    out
+    (out, states)
 }

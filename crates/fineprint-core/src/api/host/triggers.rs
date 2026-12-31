@@ -1335,22 +1335,28 @@ impl World {
         }
         self.detect_events(&events)?;
         for target in targets {
-            self.queue_target_ward(caster, by, target);
+            self.queue_target_ward(caster, by, target)?;
         }
         Ok(())
     }
 
     // CR 702.21a. Preserve the binding through waiting, placement and resolution.
-    fn queue_target_ward(&mut self, caster: PlayerId, by: ObjectId, target: ObjectId) {
+    fn queue_target_ward(
+        &mut self,
+        caster: PlayerId,
+        by: ObjectId,
+        target: ObjectId,
+    ) -> Result<(), Interrupt> {
         let Some(controller) = self.live_controller(target) else {
-            return;
+            return Ok(());
         };
         if !crate::casting::CastState::are_opponents(self, caster, controller) {
-            return;
+            return Ok(());
         }
         let Some(f) = self.combat_object(target) else {
-            return;
+            return Ok(());
         };
+        let event = TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::BecameTarget]);
         let mut pending = vec![];
         for a in &f.characteristics.abilities {
             if let AbilityAST::Keyword(k) = a
@@ -1358,6 +1364,15 @@ impl World {
                 && let Ok(expanded) = crate::keywords::ALL_KEYWORDS.expand(k)
             {
                 for trigger in expanded.triggered() {
+                    let copies = self.trigger_copies(
+                        &TriggerRegistration {
+                            source: target,
+                            controller,
+                            ability: trigger.clone(),
+                        },
+                        &event,
+                        Some(target),
+                    )?;
                     let waiting = WaitingTrigger {
                         source: target,
                         controller,
@@ -1366,14 +1381,29 @@ impl World {
                         event_indices: vec![],
                         bindings: BTreeMap::from([("$wardTarget".into(), EventField::Object(by))]),
                     };
-                    pending.push((
+                    let queued = (
                         PendingTrigger::from_waiting(waiting, trigger, TriggerOrigin::Event),
                         trigger.clone(),
-                    ));
+                    );
+                    pending.extend(std::iter::repeat_n(queued, copies));
                 }
             }
         }
         self.play.waiting.extend(pending);
+        Ok(())
+    }
+
+    /// CR 603.2d. How many times an ability triggers that no event detection found: none if a rule
+    /// says that it doesn't, and once more for each rule that says so.
+    fn trigger_copies(
+        &self,
+        registration: &TriggerRegistration,
+        event: &TriggerEvent,
+        cause: Option<ObjectId>,
+    ) -> Result<usize, Interrupt> {
+        let rules = self.live_rules()?;
+        let extra = trigger_modifiers(self, &rules, registration, event, cause);
+        Ok(extra.map_or(0, |ids| ids.len().saturating_add(1)))
     }
 
     // CR 603.3d, 702.21a. Putting a trigger on the stack can itself
@@ -1713,7 +1743,7 @@ impl World {
         self.designation_events(before, events);
         let mut modifier_rules = [None, None];
         let mut interruption = None;
-        let waiting = detect_in_scope(
+        let (waiting, states) = detect_in_scope(
             &Views {
                 before,
                 after: self,
@@ -1815,6 +1845,10 @@ impl World {
                     .waiting
                     .push((PendingTrigger::from_waiting(t, &a, TriggerOrigin::Event), a));
             }
+        }
+        // CR 603.8. As soon as the state is there, also in the middle of a resolution.
+        if states && self.turn_number() > 0 && !self.play.suppress_triggers {
+            self.check_state_triggers()?;
         }
         Ok(())
     }
@@ -2168,6 +2202,16 @@ impl World {
         } else {
             self.refresh_counts()?;
         }
+        let mut controlled = self.sync_controllers(None)?;
+        if !controlled.is_empty() {
+            let changed: Vec<_> = controlled.iter().filter_map(|e| e.subject_post).collect();
+            self.refresh_statics(&changed)?;
+        }
+        // One that entered under the control effect did not change its controller.
+        controlled.retain(|e| {
+            e.subject_post
+                .is_some_and(|id| before.permanents.get(id).is_some())
+        });
         self.check_ascend()?;
         let mut counters_recorded = false;
         let mut draw_totals = BTreeMap::new();
@@ -2235,7 +2279,14 @@ impl World {
                     let mut observers = vec![];
                     let mut indexed = vec![];
                     let mut shifted = vec![];
-                    if self.play.hooks.revealed_shuffles.remove(&m.old) {
+                    // CR 701.20a. Everyone sees which card leaves a revealed hand.
+                    let revealed_hand = m.from != m.to
+                        && matches!(m.from, ZoneId::Hand(p) if before
+                            .play
+                            .rules
+                            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, p)
+                            .any(|r| r.action() == Some("REVEAL_HAND")));
+                    if self.play.hooks.revealed_shuffles.remove(&m.old) || revealed_hand {
                         observers = self.zones.players();
                     } else if self.play.hooks.revealed_draws.remove(&m.old) {
                         observers = self.zones.players();
@@ -2286,6 +2337,7 @@ impl World {
                 }
             }
             let mut events = events_from_batch_with_lki(batch, &self.lki);
+            events.extend(self.other_arrivals(batch));
             // CR 603.6a, 603.10. Freeze the complete batch before checking
             // intervening conditions, even when a listener just entered.
             if events
@@ -2375,6 +2427,20 @@ impl World {
                 if let Some(player) = controller {
                     e.fields
                         .insert("eventController".into(), EventField::Player(player));
+                }
+                // CR 731.3a. An effect that follows the permanent finds each of its cards.
+                if e.kinds.contains(&EventKind::LeavesBattlefield)
+                    && let Some(id) = e.subject_post
+                {
+                    let zone = self.zones.object(id).map(|o| o.zone);
+                    let mut others = self.events.other_cards(id).to_vec();
+                    others.retain(|&id| self.zones.object(id).map(|o| o.zone) == zone);
+                    if !others.is_empty() {
+                        e.fields.insert(
+                            crate::triggers::OTHER_CARDS.into(),
+                            EventField::Objects(others),
+                        );
+                    }
                 }
                 // CR 702.110b. Only a completed sacrifice during resolution
                 // of this exploit instance counts, including self-sacrifice.
@@ -2577,10 +2643,43 @@ impl World {
                 self.fire_hooks(crate::effects::TurnEvent::LeftBattlefield(id))?;
             }
         }
+        if !controlled.is_empty() && !self.play.suppress_triggers {
+            self.detect_events(&controlled)?;
+        }
         self.play.hooks.entry_lore.append(&mut entries);
         // CR 704.5k. Permanents that come in one after the other do not tie.
         self.refresh_worlds();
         Ok(())
+    }
+
+    /// CR 731.3a, 603.6c. One permanent leaves, but each of its cards is put into the new zone. The
+    /// other cards of the melded or merged permanents in `batch` arrive without any departure: no
+    /// ability that looks back finds these events.
+    fn other_arrivals(&self, batch: &crate::events::ExecutedBatch) -> Vec<TriggerEvent> {
+        use fineprint_dsl::ability::{EventKind, FilterValue};
+        let mut out = Vec::new();
+        for event in &batch.events {
+            let crate::events::Outcome::ZoneChange(m) = event.outcome else {
+                continue;
+            };
+            for &id in self.events.other_cards(m.new) {
+                let Some(zone) = self.zones.object(id).map(|o| o.zone.kind()) else {
+                    continue;
+                };
+                let kind = match zone {
+                    ZoneKind::Graveyard => EventKind::PutIntoGraveyard,
+                    ZoneKind::Exile => EventKind::Exiled,
+                    _ => continue,
+                };
+                let to = EventField::Value(FilterValue::Zone(crate::triggers::dsl_zone(zone)));
+                out.push(
+                    TriggerEvent::new(vec![kind])
+                        .with_object(None, Some(id))
+                        .with_field("to", to),
+                );
+            }
+        }
+        out
     }
 
     /// Reports that one ability of `keyword` on `object` is left out alone.
@@ -2859,7 +2958,9 @@ impl World {
         if at == StepId::End {
             self.end_cost_triggers();
         }
-        if team.is_empty() {
+        // CR 800.4j. With the active player gone, only "each" step of the kind still counts.
+        let absent = team.is_empty();
+        if absent && self.game.turn().active_player().is_none() {
             return;
         }
         let view = Views {
@@ -2868,7 +2969,15 @@ impl World {
         };
         let mut waiting = vec![];
         let mut counted = None;
+        let mut broken = None;
         for r in view.registrations(StateView::PostEvent) {
+            // CR 800.4d.
+            if self.has_lost(r.controller) {
+                continue;
+            }
+            let all = PlayerSelectorAST::Players(PlayerGroup::AllPlayers);
+            let every = absent
+                && matches!(&r.ability.trigger, Trigger::PhaseStep { whose, .. } if *whose == all);
             if let Trigger::PhaseStep { step, whose } = &r.ability.trigger
                 && (*step == at
                     || *step == StepId::Main
@@ -2877,7 +2986,7 @@ impl World {
                     interp::resolve_players(self, &context(r.controller, r.source), whose)
             {
                 let mut players = team.iter().filter(|&p| whose.items.contains(p)).peekable();
-                if players.peek().is_none() {
+                if players.peek().is_none() && !every {
                     continue;
                 }
                 // CR 805.4d. Once for each such player if the ability refers to "that
@@ -2900,29 +3009,50 @@ impl World {
                     if r.ability.intervening_if.as_ref().is_none_or(|pred| {
                         view.condition_holds(StateView::PostEvent, &r, pred, &bindings)
                     }) {
-                        if r.ability.limit.is_some()
-                            && !r.count_if_allowed(
-                                counted.get_or_insert_with(|| self.memories.clone()),
-                                &view.limit_key(StateView::PostEvent, &r),
-                                self.turn_number(),
-                            )
+                        // A delayed trigger is no ability of its source (CR 603.7).
+                        let delayed = &self.play.hooks.flow.delayed;
+                        let copies = if delayed
+                            .captured(r.source, &r.ability.base.ability_id)
+                            .is_some()
                         {
-                            continue;
+                            1
+                        } else {
+                            match self.trigger_copies(&r, &TriggerEvent::new(Vec::new()), None) {
+                                Ok(copies) => copies,
+                                Err(e) => {
+                                    broken = Some(e);
+                                    0
+                                }
+                            }
+                        };
+                        for _ in 0..copies {
+                            if r.ability.limit.is_some()
+                                && !r.count_if_allowed(
+                                    counted.get_or_insert_with(|| self.memories.clone()),
+                                    &view.limit_key(StateView::PostEvent, &r),
+                                    self.turn_number(),
+                                )
+                            {
+                                break;
+                            }
+                            waiting.push(WaitingTrigger {
+                                source: r.source,
+                                controller: r.controller,
+                                ability_id: r.ability.base.ability_id.clone(),
+                                look_back: None,
+                                event_indices: vec![],
+                                bindings: bindings.clone(),
+                            });
                         }
-                        waiting.push(WaitingTrigger {
-                            source: r.source,
-                            controller: r.controller,
-                            ability_id: r.ability.base.ability_id.clone(),
-                            look_back: None,
-                            event_indices: vec![],
-                            bindings,
-                        });
                     }
                 }
             }
         }
         if let Some(memory) = counted {
             self.memories = memory;
+        }
+        if broken.is_some() {
+            self.play.error = broken;
         }
         if !self.play.hooks.flow.delayed.is_empty() {
             self.fire_delayed(&self.clone(), &waiting);
@@ -3097,36 +3227,37 @@ impl World {
         }
     }
 
-    pub(super) fn stack_waiting(
-        &mut self,
-        apnap: &[PlayerId],
-        choices: &mut ChoiceContext<'_>,
-    ) -> Result<TriggerPlacement, Interrupt> {
-        if self.game_over.is_some() {
-            return Ok(TriggerPlacement::default());
-        }
-        if self.play.cursor != self.events.log().len() {
-            self.observe_batches(&self.clone())?;
-            self.place_entry_lore(choices)?;
-        }
+    // CR 603.8. The state triggers whose state is there now, but not those that already wait or
+    // are on the stack.
+    fn check_state_triggers(&mut self) -> Result<(), Interrupt> {
         let mut states = std::mem::take(&mut self.play.state_triggers);
         let mut memory = self.memories.clone();
-        let waiting = states.check_with_memory(
+        let mut rules = None;
+        let suppressible = |rules: &crate::layers::RuleSet| {
+            !rules
+                .entries(fineprint_dsl::ability::RuleKind::TriggerRule)
+                .is_empty()
+        };
+        let waiting = states.check_allowed(
             &Views {
                 before: self,
                 after: self,
             },
             &mut memory,
             self.turn_number(),
+            |reg| match rules.get_or_insert_with(|| self.live_rules()) {
+                Ok(rules) if suppressible(rules) => {
+                    trigger_modifiers(self, rules, reg, &TriggerEvent::new(Vec::new()), None)
+                        .is_some()
+                }
+                _ => true,
+            },
         );
         self.play.state_triggers = states;
         let mut expanded = Vec::new();
-        if !waiting.is_empty() {
-            let rules = self.live_rules()?;
+        if let Some(rules) = rules.transpose()? {
             for trigger in waiting {
-                if !rules
-                    .entries(fineprint_dsl::ability::RuleKind::TriggerRule)
-                    .is_empty()
+                if suppressible(&rules)
                     && let Some(ability) = self.triggered(trigger.source, &trigger.ability_id)
                 {
                     let reg = TriggerRegistration {
@@ -3149,6 +3280,22 @@ impl World {
         }
         self.memories = memory;
         self.enqueue(expanded, TriggerOrigin::State);
+        Ok(())
+    }
+
+    pub(super) fn stack_waiting(
+        &mut self,
+        apnap: &[PlayerId],
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<TriggerPlacement, Interrupt> {
+        if self.game_over.is_some() {
+            return Ok(TriggerPlacement::default());
+        }
+        if self.play.cursor != self.events.log().len() {
+            self.observe_batches(&self.clone())?;
+            self.place_entry_lore(choices)?;
+        }
+        self.check_state_triggers()?;
         if self.play.waiting.is_empty() && self.play.inherent.is_empty() {
             return Ok(TriggerPlacement::default());
         }

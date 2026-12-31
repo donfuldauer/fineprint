@@ -11,7 +11,7 @@ use crate::resolve::{EntryKind, TargetRecord};
 /// The internal mode of a land play offered beside spells while an instruction resolves.
 const PLAY_LAND: &str = "PLAY_LAND";
 
-// CR 113.7a, 608.2h, 707.10. Only a resolving storm or epic trigger may use this source.
+// CR 113.7a, 608.2h, 707.10. Only a trigger that copies the spell it refers to may use this source.
 // Ordinary effects cannot target a spell that has already left the stack.
 #[derive(Debug, Clone)]
 pub(super) struct StormSnapshot {
@@ -20,6 +20,8 @@ pub(super) struct StormSnapshot {
     target_controllers: std::collections::BTreeMap<ObjectId, PlayerId>,
     proposal: Proposal,
     card: CardId,
+    /// What a copy of a face-down or prepared spell is, instead of the definition of `card`.
+    public: Option<Box<fineprint_dsl::card::CardDefinitionDSL>>,
     back: bool,
     mode: Option<String>,
     memory: Option<crate::memory::Memory>,
@@ -28,28 +30,70 @@ pub(super) struct StormSnapshot {
     sneak: Option<Option<crate::permanent::AttackTarget>>,
 }
 
-crate::rename::rename_ids!(StormSnapshot { entry, target_controllers, proposal, card, memory, announced, sneak } keep { slots, back, mode, awaken });
+crate::rename::rename_ids!(StormSnapshot { entry, target_controllers, proposal, card, memory, announced, sneak } keep { slots, public, back, mode, awaken });
+
+/// Whether `v`, an encoded effect, has an instruction that copies the source of the ability, if
+/// that is meant (`own`), or an object bound to one of `vars`.
+fn has_copy_of(v: &serde_json::Value, own: bool, vars: &[&str]) -> bool {
+    match v {
+        serde_json::Value::Array(items) => items.iter().any(|v| has_copy_of(v, own, vars)),
+        serde_json::Value::Object(map) => {
+            let copied = |of: &serde_json::Value| match of["ref"].as_str() {
+                Some("SELF") => own,
+                Some("BOUND") => of["var"].as_str().is_some_and(|var| vars.contains(&var)),
+                _ => false,
+            };
+            map.get("op")
+                .is_some_and(|op| *op == "COPY_SPELL_OR_ABILITY")
+                && map.get("objects").is_some_and(copied)
+                || map.values().any(|v| has_copy_of(v, own, vars))
+        }
+        _ => false,
+    }
+}
+
+/// CR 707.10. Whether the trigger `t` with this `effect` copies `spell`, its source or an object of
+/// its event.
+fn copies_spell(
+    t: &crate::triggers::PendingTrigger,
+    effect: &impl serde::Serialize,
+    spell: ObjectId,
+) -> bool {
+    use crate::triggers::EventField;
+    let own = t.source == Some(spell);
+    if own && t.bindings.contains_key("$storm") {
+        return true;
+    }
+    let names = |field: &EventField| match field {
+        EventField::Object(id) => *id == spell,
+        EventField::Objects(ids) => ids.contains(&spell),
+        _ => false,
+    };
+    let bound = t.bindings.iter().filter(|(_, field)| names(field));
+    let vars: Vec<_> = bound.map(|(var, _)| var.as_str()).collect();
+    (own || !vars.is_empty())
+        && serde_json::to_value(effect).is_ok_and(|v| has_copy_of(&v, own, &vars))
+}
 
 impl World {
-    pub(super) fn has_storm_trigger(&self, source: ObjectId) -> bool {
-        let refers = |t: &crate::triggers::PendingTrigger| {
-            t.source == Some(source) && t.bindings.contains_key("$storm")
-        };
-        self.play
-            .stack
+    /// Whether a trigger on the stack, or one that waits for it, copies `spell`.
+    pub(super) fn has_copy_trigger(&self, spell: ObjectId) -> bool {
+        self.play.stack.iter().any(|e| {
+            matches!(&e.kind, EntryKind::Triggered(t) if copies_spell(t, &e.instructions, spell))
+        }) || self
+            .play
+            .waiting
             .iter()
-            .any(|e| matches!(&e.kind,EntryKind::Triggered(t) if refers(t)))
-            || self.play.waiting.iter().any(|(t, _)| refers(t))
+            .any(|(t, ability)| copies_spell(t, ability, spell))
     }
 
     pub(super) fn departing_storm(&self, id: ObjectId) -> Option<StormSnapshot> {
-        if !self.has_storm_trigger(id) && !self.copied_later(id) {
+        if !self.has_copy_trigger(id) && !self.copied_later(id) {
             return None;
         }
         let record = self.zones.object(id)?;
-        if record.face_down {
-            return None;
-        }
+        let public = self.public_spell_definition(id).ok()?;
+        let whole = public.is_none();
         Some(StormSnapshot {
             entry: self.play.stack.iter().find(|e| e.id == id)?.clone(),
             slots: self.play.slots.get(&id).cloned().unwrap_or_default(),
@@ -61,13 +105,56 @@ impl World {
                 .unwrap_or_default(),
             proposal: self.play.proposals.get(&id).cloned().unwrap_or_default(),
             card: record.card,
-            back: self.play.back_faces.contains(&id),
-            mode: self.play.cost_layers.get(&id).map(|(mode, _)| mode.clone()),
+            public: public.map(Box::new),
+            back: whole && self.play.back_faces.contains(&id),
+            mode: self
+                .play
+                .cost_layers
+                .get(&id)
+                .filter(|_| whole)
+                .map(|(mode, _)| mode.clone()),
             announced: self.play.announced.get(&id).cloned(),
             memory: self.memories.get(id).cloned(),
             awaken: self.play.awaken.get(&id).cloned(),
             sneak: self.play.sneak.get(&id).copied(),
         })
+    }
+
+    /// CR 707.2, 708.2, 723.3c. What a copy of the spell `id` is if that isn't its whole card: a
+    /// face-down spell has only its public values, and a prepared one only its spell face.
+    fn public_spell_definition(
+        &self,
+        id: ObjectId,
+    ) -> Result<Option<fineprint_dsl::card::CardDefinitionDSL>, Interrupt> {
+        self.zones
+            .object(id)
+            .filter(|o| o.face_down || self.events.markers().is_prepare_spell(o.card))
+            .map(|_| self.public_copy_definition(id))
+            .transpose()
+    }
+
+    /// CR 608.2h, 707.10. The spells among `objects`, the source or an object of the event of a
+    /// resolving trigger, that left the stack and are copied as they last existed there.
+    fn departed_originals(&self, ctx: &EvalContext, objects: &ObjectSelectorAST) -> Vec<ObjectId> {
+        use fineprint_dsl::expr::ReferenceAST;
+        let named: Vec<_> = match objects {
+            ObjectSelectorAST::Ref(ReferenceAST::SelfRef) => ctx.source.into_iter().collect(),
+            ObjectSelectorAST::Ref(ReferenceAST::Bound { var }) => ctx
+                .bindings
+                .get(var)
+                .into_iter()
+                .flatten()
+                .filter_map(|r| match r {
+                    interp::Referent::Object(id) => Some(*id),
+                    interp::Referent::Player(_) => None,
+                })
+                .collect(),
+            _ => vec![],
+        };
+        let gone = |id: &ObjectId| {
+            self.play.hooks.storm.contains_key(id) && self.play.stack.iter().all(|e| e.id != *id)
+        };
+        named.into_iter().filter(gone).collect()
     }
 
     fn storm_snapshot(&self, id: ObjectId) -> Option<&StormSnapshot> {
@@ -362,11 +449,11 @@ impl World {
             .cloned()
             .ok_or_else(|| failure("original left stack".into()))?;
         let id = if let EntryKind::Spell(facts) = &mut entry.kind {
-            let (original_card, face_down, back, mode) =
+            let (original_card, public, back, mode) =
                 if let Some(record) = self.zones.object(original) {
                     (
                         record.card,
-                        record.face_down,
+                        self.public_spell_definition(original)?,
                         self.play.back_faces.contains(&original),
                         self.play
                             .cost_layers
@@ -374,17 +461,18 @@ impl World {
                             .map(|(mode, _)| mode.clone()),
                     )
                 } else if let Some(s) = self.storm_snapshot(original) {
-                    (s.card, false, s.back, s.mode.clone())
+                    (s.card, s.public.as_deref().cloned(), s.back, s.mode.clone())
                 } else {
                     return Err(failure("missing original".into()));
                 };
-            let def = if face_down {
-                self.public_copy_definition(original)?
-            } else {
-                self.defs
+            let whole = public.is_none();
+            let def = match public {
+                Some(def) => def,
+                None => self
+                    .defs
                     .get(&original_card)
                     .cloned()
-                    .ok_or_else(|| failure("missing original".into()))?
+                    .ok_or_else(|| failure("missing original".into()))?,
             };
             let card = self
                 .game
@@ -405,10 +493,10 @@ impl World {
                 .map_err(|e| failure(e.to_string()))?;
             self.events.markers_mut().mark_spell_copy(card);
             self.note_double_faced_copy(card);
-            if !face_down && back {
+            if whole && back {
                 self.play.back_faces.insert(id);
             }
-            if !face_down && let Some(mode) = mode {
+            if whole && let Some(mode) = mode {
                 self.cost_layer(id, p, &mode)?;
             }
             facts.is_copy = true;
@@ -423,7 +511,9 @@ impl World {
             .or_else(|| self.storm_snapshot(original)?.memory.as_ref())
             .cloned()
         {
-            *self.memories.get_mut_or_default(id) = memory;
+            let copied = self.memories.get_mut_or_default(id);
+            *copied = memory;
+            copied.set_copied();
         }
         // CR 707.10. The copy was cast for the same awaken cost.
         let awaken = self.play.awaken.get(&original).cloned();
@@ -433,6 +523,10 @@ impl World {
             self.play.awaken.insert(id, chosen);
         }
         self.play.links.entry_copied(original, id);
+        // CR 707.10, 702.6e. A copy of an "equip luminary" ability attaches to a luminary too.
+        if self.play.equip_luminaries.contains(&original) {
+            self.play.equip_luminaries.insert(id);
+        }
         // CR 707.10. What the creature returned to pay the original's cost was attacking.
         let sneak = self.play.sneak.get(&original).copied();
         if let Some(target) = sneak.or_else(|| self.storm_snapshot(original).and_then(|s| s.sneak))
@@ -956,6 +1050,52 @@ impl World {
             .collect()
     }
 
+    /// CR 701.57a. The faces of `object` that `caster` can cast without paying the mana cost, as a
+    /// spell with mana value `limit` or less.
+    pub(super) fn free_options(
+        &self,
+        caster: PlayerId,
+        object: ObjectId,
+        limit: i64,
+    ) -> Result<Vec<(String, CastRequest)>, Interrupt> {
+        let mut probe = self.clone();
+        probe.play.rules = self.live_rules()?;
+        probe.play.nested_cost = Some((object, vec![]));
+        let mut options = probe.nested_options(caster, object, FRONT_OR_CHOSEN);
+        options.retain(|(_, req)| match &req.kind {
+            CastKind::Spell {
+                face_index,
+                cast_mode,
+            } => probe
+                .proposed_view(caster, object, *face_index, cast_mode)
+                .is_some_and(|view| view.mana_value <= limit),
+            _ => false,
+        });
+        Ok(options)
+    }
+
+    /// Casts one of the [`World::free_options`] of `object`.
+    pub(super) fn cast_free_option(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        caster: PlayerId,
+        object: ObjectId,
+        options: &[(String, CastRequest)],
+    ) -> Result<(), Interrupt> {
+        self.play.rules = self.live_rules()?;
+        self.with_cast_cost(object, Some(vec![]), None, |world| match Self::select_cast(
+            choices,
+            caster,
+            Some(object),
+            options,
+            false,
+            false,
+        )? {
+            Some(req) => world.cast_with_timing(req, choices, true),
+            None => Ok(()),
+        })
+    }
+
     // CR 601.2a. Select only from legal spell faces. A printed land
     // face does not prevent the player from casting the other face.
     fn choose_nested_face(
@@ -1083,7 +1223,13 @@ impl World {
         let moved =
             matches!(i, Instruction::CastFrom { .. }).then(|| Self::moved_source(ctx, objects));
         let ctx = moved.as_ref().unwrap_or(ctx);
-        let direct =
+        // CR 608.2h, 707.10. The trigger still copies the spell.
+        let departed = if matches!(i, Instruction::CopySpellOrAbility { .. }) {
+            self.departed_originals(ctx, objects)
+        } else {
+            vec![]
+        };
+        let mut direct =
             if let ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Target { slot }) =
                 objects
             {
@@ -1119,10 +1265,9 @@ impl World {
             } else {
                 Vec::new()
             };
+        direct.extend(&departed);
         let ids = if !direct.is_empty() {
             direct
-        } else if let Some(spell) = self.epic_original(ctx, objects) {
-            vec![spell]
         } else {
             interp::select_objects(self, ctx, objects)
                 .map_err(broken)?
@@ -1171,7 +1316,9 @@ impl World {
                 Some(selector) => crate::effects::players_of(self, ctx, selector)?,
                 None => vec![ctx.controller],
             };
-            let copied = ids.iter().filter(|&&id| self.copy_entry(id).is_some());
+            let copied = ids
+                .iter()
+                .filter(|&id| departed.contains(id) || self.copy_entry(*id).is_some());
             self.reserve_objects(copied.count().saturating_mul(players.len()))?;
             players
         } else {
@@ -1189,6 +1336,8 @@ impl World {
                     grants,
                     ..
                 } => {
+                    let previous = self.play.hooks.active_storm;
+                    let gone = departed.contains(&id).then_some(id).or(previous);
                     let given = grants
                         .iter()
                         .flatten()
@@ -1197,7 +1346,9 @@ impl World {
                     // CR 707.10e. One copy for each other possible target.
                     let requests: Vec<NewTargets> = match for_each_target {
                         Some(wanted) => {
+                            self.play.hooks.active_storm = gone;
                             let others = self.other_targets(ctx, id, wanted);
+                            self.play.hooks.active_storm = previous;
                             self.reserve_objects(others.len())?;
                             others.into_iter().map(NewTargets::Specified).collect()
                         }
@@ -1211,8 +1362,7 @@ impl World {
                         .unwrap_or_default();
                     let epic = self.epic_original(ctx, objects);
                     for new_targets in requests {
-                        let previous = self.play.hooks.active_storm;
-                        self.play.hooks.active_storm = epic.or(previous);
+                        self.play.hooks.active_storm = gone;
                         let result = copy_spell_or_ability(
                             self,
                             choices,
@@ -1367,7 +1517,7 @@ impl World {
             random: None,
         };
         let mut found = self.raw_candidates(ctx, &slot);
-        let entry = self.play.stack.iter().find(|e| e.id == id);
+        let entry = self.copy_entry(id);
         found.retain(|t| entry.is_some_and(|e| e.targets.iter().all(|r| r.target != *t)));
         found.sort();
         found.dedup();

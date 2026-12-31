@@ -1607,7 +1607,7 @@ fn expand_support(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
 // CR 701.63a
 /// ENDURE (CR 701.63a): `n`, `objects` (default SELF): CHOOSE_MODE (the controller, one of two):
 /// `counters` PUT_COUNTERS +1/+1 N on the objects, or `spirit` CREATE_TOKEN an N/N white
-/// Spirit creature token.
+/// Spirit creature token; only the Spirit if the permanent has left the battlefield.
 const ENDURE: ActionMacro = ActionMacro {
     id: "ENDURE",
     name: "Endure",
@@ -1621,68 +1621,57 @@ const ENDURE: ActionMacro = ActionMacro {
 };
 
 /// CR 701.63a: the controller creates an N/N white Spirit creature token unless they put N
-/// +1/+1 counters on the permanent.
+/// +1/+1 counters on the permanent. For a permanent that is gone, its last controller creates the
+/// Spirit (CR 608.2h); a target that is gone is no target any more (CR 608.2b).
 fn expand_endure(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
     let n = count_n(a)?;
     let objects = objects_or_self(a)?;
     let spirit = inline_creature(&["white"], &["Spirit"], literal(n), literal(n), a)?;
-    // CR 701.63a. Resolve control per permanent, not from the spell or
-    // trigger. Use the same bound player for the choice and the token.
-    let id = "$endureObject";
-    let player = "$endurePlayer";
-    let chooser = PlayerSelectorAST::Ref(bound(player));
-    let controlled = filter(
-        &[Zone::Battlefield],
-        PredicateAST::And(vec![
+    let endure = |object: ReferenceAST| {
+        // CR 701.63a. Resolve control per permanent, not from the spell or
+        // trigger. Use the same bound player for the choice and the token.
+        let player = "$endurePlayer";
+        let chooser = PlayerSelectorAST::Ref(bound(player));
+        let present = filter(
+            &[Zone::Battlefield],
             PredicateAST::SameAs {
-                reference: bound(id),
+                reference: object.clone(),
             },
-            PredicateAST::ControlledBy {
-                player: chooser.clone(),
-            },
-        ]),
-    );
-    let choice = choose_one(
-        chooser.clone(),
-        vec![
-            (
-                "counters",
-                vec![put_counters(
-                    ObjectSelectorAST::Ref(bound(id)),
-                    PLUS_ONE,
-                    literal(n),
-                )],
+        );
+        let create = vec![Instruction::CreateToken {
+            token: spirit.clone(),
+            count: literal(1),
+            modifiers: None,
+            controller: Some(chooser.clone()),
+        }];
+        let counters = put_counters(ObjectSelectorAST::Ref(object.clone()), PLUS_ONE, literal(n));
+        let choice = choose_one(
+            chooser,
+            vec![("counters", vec![counters]), ("spirit", create.clone())],
+        );
+        let test = Instruction::If {
+            cond: compare(
+                Cmp::Eq,
+                ValueExpressionAST::Count(Box::new(present)),
+                literal(0),
             ),
-            (
-                "spirit",
-                vec![Instruction::CreateToken {
-                    token: spirit,
-                    count: literal(1),
-                    modifiers: None,
-                    controller: Some(chooser),
-                }],
-            ),
-        ],
-    );
-    let test = Instruction::If {
-        cond: compare(
-            Cmp::Gt,
-            ValueExpressionAST::Count(Box::new(controlled)),
-            literal(0),
-        ),
-        then: vec![choice],
-        otherwise: None,
+            then: create,
+            otherwise: Some(vec![choice]),
+        };
+        let controller = ReferenceAST::ControllerOf {
+            of: Box::new(object),
+        };
+        for_each(ObjectSelectorAST::Ref(controller), player, vec![test])
     };
-    Ok(vec![for_each(
-        objects,
-        id,
-        vec![Instruction::ForEach {
-            include_gone: false,
-            iterator: EventSubject::Players(fineprint_dsl::expr::PlayerGroup::AllPlayers),
-            bind: Some(player.into()),
-            body: vec![test],
-        }],
-    )])
+    Ok(vec![match objects {
+        ObjectSelectorAST::Ref(object @ (ReferenceAST::SelfRef | ReferenceAST::Bound { .. })) => {
+            endure(object)
+        }
+        objects => {
+            let id = "$endureObject";
+            for_each(objects, id, vec![endure(bound(id))])
+        }
+    }])
 }
 
 /// The variable bound to each object to harness.

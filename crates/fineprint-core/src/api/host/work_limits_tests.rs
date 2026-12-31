@@ -120,7 +120,7 @@ fn req_dsl_010_surrounding_instructions_go_on() {
 /// REQ-DSL-010, REQ-EVENT-002; CR 603.12: "if you do" sees an action that wasn't performed.
 #[test]
 fn req_event_002_left_out_action_is_not_performed() {
-    for (n, count) in [(2, 2), (5000, 0)] {
+    for (n, count) in [(2, 1), (5000, 0)] {
         let (w, source) = world(3, 0);
         with_choices(w, |w, c| {
             run(

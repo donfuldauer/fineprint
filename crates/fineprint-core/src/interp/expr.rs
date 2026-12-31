@@ -10,7 +10,7 @@ use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::card::AbilityAST;
 use fineprint_dsl::expr::{
     AbilityKindWanted, Cmp, DistinctAttr, HistoryQuery as HistoryAST, MathOp, ObjectAttr,
-    ObjectSelectorAST, PlayerAttr, PlayerSelectorAST, PredicateAST, ReferenceAST,
+    ObjectSelectorAST, PlayerAttr, PlayerGroup, PlayerSelectorAST, PredicateAST, ReferenceAST,
     ValueExpressionAST, WordRef, Zone,
 };
 
@@ -336,7 +336,8 @@ fn turn_records<'a>(
         .flat_map(|batch| batch.events.iter().rev()))
 }
 
-// CR 400.7. The object is new in its zone, so exactly one move names it.
+// CR 400.7. The object is new in its zone, so exactly one move names it, or names the first card
+// of the permanent that it was a part of.
 fn put_this_turn(
     env: &dyn InterpEnv,
     id: ObjectId,
@@ -350,7 +351,7 @@ fn put_this_turn(
         let Outcome::ZoneChange(m) = record.outcome else {
             continue;
         };
-        if m.new != id || m.old == m.new {
+        if m.old == m.new || m.new != id && !env.cards_moved_with(m.new).contains(&id) {
             continue;
         }
         let origin = crate::triggers::dsl_zone(m.from.kind());
@@ -383,23 +384,39 @@ fn zone_changes_this_turn(
     use crate::zones::ZoneKind;
     let mut count = 0_i64;
     let mut players = BTreeMap::new();
-    for record in turn_records(env, "turn.moves")? {
-        let crate::events::Outcome::ZoneChange(m) = record.outcome else {
-            continue;
+    // CR 731.3a. One permanent leaves the battlefield, but each of its cards is put somewhere.
+    let cards = arrived || from != Some(Zone::Battlefield);
+    let moves = turn_records(env, "turn.moves")?.filter_map(|record| match record.outcome {
+        crate::events::Outcome::ZoneChange(m) => Some(m),
+        _ => None,
+    });
+    let moves = moves.flat_map(|m| {
+        let others = if cards {
+            env.cards_moved_with(m.new)
+        } else {
+            &[]
         };
+        let to = crate::triggers::dsl_zone(m.to.kind());
+        std::iter::once((m, to)).chain(others.iter().map(move |&new| {
+            // A commander among the cards can have gone to another zone than the others.
+            let to = known_view(env, new).map_or(to, |v| v.zone);
+            (crate::zones::Moved { new, ..m }, to)
+        }))
+    });
+    for (m, there) in moves {
         if m.old == m.new
             || from.is_some_and(|z| z != crate::triggers::dsl_zone(m.from.kind()))
-            || to.is_some_and(|z| z != crate::triggers::dsl_zone(m.to.kind()))
+            || to.is_some_and(|z| z != there)
         {
             continue;
         }
         if let Some(pred) = condition {
-            let hidden = |kind| matches!(kind, ZoneKind::Library | ZoneKind::Hand);
+            let hidden = |zone| matches!(zone, Zone::Library | Zone::Hand);
             let view = if m.from.kind() == ZoneKind::Battlefield && !arrived {
                 env.departed(m.old)
-            } else if !hidden(m.to.kind()) {
+            } else if !hidden(there) {
                 known_view(env, m.new)
-            } else if !hidden(m.from.kind()) && !arrived {
+            } else if !hidden(crate::triggers::dsl_zone(m.from.kind())) && !arrived {
                 env.departed(m.old)
             } else {
                 None
@@ -867,6 +884,18 @@ fn eval_pred(
         {
             if let Subject::Object(s) = subject {
                 if s.zone == Zone::Battlefield && env.object(s.id).is_none() {
+                    // CR 608.2h, 700.9. As it last existed.
+                    if let Some(attached) = &s.last_attached {
+                        return Ok((kind == "MODIFIED" && s.counters.values().any(|&n| n > 0))
+                            || attached.iter().any(
+                                |&(item, (equipment, aura, player))| match kind.as_str() {
+                                    "EQUIPPED" => equipment,
+                                    "ENCHANTED" => aura,
+                                    "OTHER_AURA" => aura && Some(item) != ctx.source,
+                                    _ => equipment || (aura && player == s.controller),
+                                },
+                            ));
+                    }
                     // A departed object's attachment graph is unavailable.
                     // Undefined is distinct from a negative (even under NOT).
                     return Err(InterpError::UnboundVariable(kind.clone()));
@@ -1429,9 +1458,11 @@ pub fn eval_value(
             } else {
                 HistoryStat::CardsDrawn
             };
+            // What a player did before leaving the game still counts.
             Ok(env
                 .players()
                 .into_iter()
+                .chain(env.departed_players())
                 .filter(|p| key.starts_with("game.") || env.opponents(ctx.controller, *p))
                 .map(|player| {
                     env.history().query(&LedgerQuery {
@@ -2266,17 +2297,29 @@ fn distinct(attr: DistinctAttr, views: &[ObjectView]) -> i64 {
 /// The distinct players a player selector resolves to, in first-occurrence order (none
 /// resolved: empty). A selector used by a HISTORY query is a set of players: each is counted
 /// once however often the selector names it (REQ-DSL-003; a modelling choice, no CR rule).
+/// What a player did before leaving the game still happened, so those who left are named too.
 fn players_of(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
     sel: &PlayerSelectorAST,
 ) -> Result<Vec<PlayerId>, InterpError> {
+    let found = resolve_players(env, ctx, sel)?;
+    let ignored = found.ignored;
+    let departed = env.departed_players().into_iter().filter(|&p| match sel {
+        PlayerSelectorAST::Ref(ReferenceAST::EachOpponent) => env.opponents(p, ctx.controller),
+        PlayerSelectorAST::Players(PlayerGroup::AllPlayers) => true,
+        PlayerSelectorAST::Players(PlayerGroup::OtherPlayers) => p != ctx.controller,
+        PlayerSelectorAST::Players(PlayerGroup::YourTeam) => {
+            p == ctx.controller || !env.opponents(p, ctx.controller)
+        }
+        PlayerSelectorAST::Players(PlayerGroup::Teammates) => {
+            p != ctx.controller && !env.opponents(p, ctx.controller)
+        }
+        _ => ignored.contains(&Ignored::Gone(Referent::Player(p))),
+    });
     let mut seen = BTreeSet::new();
-    Ok(resolve_players(env, ctx, sel)?
-        .items
-        .into_iter()
-        .filter(|p| seen.insert(*p))
-        .collect())
+    let all = found.items.into_iter().chain(departed);
+    Ok(all.filter(|p| seen.insert(*p)).collect())
 }
 
 /// Whether the player is the monarch or has the initiative.

@@ -450,7 +450,7 @@ impl RulesEngine {
             &context,
             &shown.decks,
         );
-        let names = SecretNames::sample(&mut world, live, viewer, &hidden)?;
+        let names = SecretNames::sample(&mut world, live, waiting, viewer, &hidden)?;
         prune_departed(&mut world, viewer);
         sample_returned(&mut world, &hidden, linked);
         world.prune_digital(&hidden);
@@ -477,6 +477,16 @@ impl RulesEngine {
                 .get(name)
                 .ok_or_else(|| ApiError::UnknownCard(name.clone()))?;
             cards.insert(name.clone(), def.clone());
+        }
+        for name in world
+            .play
+            .companion_options
+            .values()
+            .flat_map(|o| o.values())
+        {
+            if let Some(def) = live.catalog.get(name) {
+                cards.insert(name.clone(), def.clone());
+            }
         }
         World::include_tokens(&mut cards, &self.cards);
         // CR 201.4, 702.106a. The names a player may choose are the same for every player and
@@ -695,11 +705,15 @@ fn resumes(live: &World, chunk: Option<&Chunk>) -> bool {
 /// owner chose secretly (CR 702.106a). Their number follows the sampled card, so it doesn't
 /// tell how many were chosen (CR 702.106f).
 ///
-/// With them, the creature types that stand in for those chosen in secret as a permanent entered
+/// With them, the values that stand in for those chosen in secret as a permanent entered
 /// (REQ-CORE-004), by object and key.
+///
+/// Last, for each player who was asked for a companion or whose sideboard the viewer knows, the
+/// names of the companions that the sample still offers them (CR 103.2b).
 struct SecretNames(
     BTreeMap<ObjectId, Vec<String>>,
     BTreeMap<(ObjectId, String), crate::memory::ChoiceValue>,
+    BTreeMap<PlayerId, BTreeSet<String>>,
 );
 
 impl SecretNames {
@@ -708,6 +722,7 @@ impl SecretNames {
     fn sample(
         world: &mut World,
         live: &World,
+        waiting: Option<&PendingChoiceRequest>,
         viewer: PlayerId,
         hidden: &BTreeSet<CardId>,
     ) -> Result<SecretNames, ApiError> {
@@ -741,9 +756,37 @@ impl SecretNames {
             }
         }
         let types = Self::sample_types(world, live, viewer);
-        let names = SecretNames(names, types);
+        let names = SecretNames(names, types, Self::companions(live, waiting, viewer));
         names.apply(world)?;
         Ok(names)
+    }
+
+    /// The companions that stay on offer. A revealed one is public. What another player could
+    /// reveal tells of a hidden sideboard, and so does that they are still to be asked.
+    fn companions(
+        live: &World,
+        waiting: Option<&PendingChoiceRequest>,
+        viewer: PlayerId,
+    ) -> BTreeMap<PlayerId, BTreeSet<String>> {
+        let subjects = live.play.control.viewing_players(viewer);
+        let mut kept = BTreeMap::new();
+        for p in live.zones.players() {
+            let options = live.play.companion_options.get(&p);
+            let known = live.format.deck_lists_open || subjects.contains(&p);
+            let now = waiting
+                .is_some_and(|r| r.chooser == p && r.choice_type == ChoiceType::PregameAction);
+            if options.is_some() && !known && !now {
+                continue;
+            }
+            let options = options.filter(|_| known).into_iter();
+            let mut names: BTreeSet<_> = options.flat_map(|o| o.values().cloned()).collect();
+            let revealed = live.game.player(p).and_then(|p| p.designation("companion"));
+            if let Some(crate::state::DesignationValue::Text(name)) = revealed {
+                names.insert(name.clone());
+            }
+            kept.insert(p, names);
+        }
+        kept
     }
 
     /// A random value for each choice that the viewer doesn't know, objects and keys ascending,
@@ -844,6 +887,12 @@ impl SecretNames {
 
     /// Replaces the Memory of every such object `world` has. The viewer can see none of it.
     fn apply(&self, world: &mut World) -> Result<(), ApiError> {
+        world.play.companion_options.retain(|p, options| {
+            self.2.get(p).is_some_and(|names| {
+                options.retain(|_, name| names.contains(name));
+                true
+            })
+        });
         let mut changed = false;
         for ((id, key), value) in &self.1 {
             if world.memories.get(*id).is_some() {
@@ -1483,7 +1532,8 @@ fn setup_prefix(
             )
         } else {
             let answer = kept.pop_front().ok_or_else(invalid)?;
-            if private(r) {
+            // CR 103.2b. A companion that was chosen is public.
+            if private(r) && r.reason.cr != "103.2b" {
                 r.default_on_timeout.clone()
             } else {
                 answer
@@ -1619,7 +1669,8 @@ fn sampled_prefix(anchor: &mut World, run: &Rerun<'_>) -> Result<Prefix, ApiErro
 /// viewer knows that it applies. For the menu of another player it applies only if the action is
 /// on the menu, which can depend on hidden cards (REQ-API-004). Passing always is.
 fn known_exclusion(session: &Session, viewer: PlayerId) -> Option<&ChoiceResponse> {
-    let chooser = session.chunk.as_ref()?.pending()?.chooser;
+    // An open action can ask another player.
+    let chooser = session.live.game.turn().priority_player()?;
     let subjects = session.live.play.control.viewing_players(viewer);
     session
         .excluded

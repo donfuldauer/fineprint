@@ -290,8 +290,16 @@ impl Grammar<'_> {
                 }
                 let printed = (printed.0.as_deref(), printed.1.as_deref());
                 let fragments = keywords.fragments.as_slice();
-                self.compile(line, printed, None, fragments, &id, mode_costs)?
-                    .iter()
+                let ast = self.compile(line, printed, None, fragments, &id, mode_costs)?;
+                // Names, doors and chosen words are bound as in a printed line.
+                let ast = super::trigger::bind_doors(ast, record, f)?;
+                let ast = super::zones::bind_search_name(ast, line, record.faces.get(f)?)?;
+                let ast = if super::flow::scoped_words(&ast, &line.original) {
+                    ast
+                } else {
+                    super::chosen::kept_words(ast, &line.original)?
+                };
+                ast.iter()
                     .map(serde_json::to_value)
                     .collect::<Result<_, _>>()
                     .ok()?

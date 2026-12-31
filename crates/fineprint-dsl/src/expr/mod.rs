@@ -1517,6 +1517,13 @@ impl PredicateAST {
                 other => Err(format!("unknown predicate op {other:?}")),
             };
         }
+        Self::take_pred(o)
+    }
+
+    /// A `pred` node. Apart from [`Self::take_from`], so that its large frame isn't on the stack
+    /// for each level of nested `op` nodes.
+    #[inline(never)]
+    fn take_pred(o: &mut Obj<'_>) -> JResult<Self> {
         let value = |o: &mut Obj<'_>| -> JResult<Box<ValueExpressionAST>> {
             ValueExpressionAST::from_json(o.req("value")?).map(Box::new)
         };

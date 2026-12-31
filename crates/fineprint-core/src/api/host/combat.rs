@@ -139,6 +139,9 @@ impl PostLayerEnvironment for World {
     }
 }
 
+/// The variable that `blockedOnlyBy` of an EVASION rule can name the attacker by.
+pub(super) const ATTACKER: &str = "$attacker";
+
 impl World {
     // CR 508.1, 508.4, 608.2i. A declaration counts, putting a creature
     // into combat already attacking does not. Capture before attack triggers.
@@ -536,8 +539,8 @@ impl World {
                 && let Some(limit) = entry.modification.params.remove("limit")
                 && let Some(source) = entry.source
             {
-                let key = format!("turn.accepted.cast.resolved.{}", origin.get());
-                if limit != 1 || self.play.used_turn.contains_key(&(source, key.clone())) {
+                let key = format!("{}{}", super::play::ONE_CAST_IN_ALL, origin.get());
+                if limit != 1 || self.play.used_game.contains_key(&(source, key.clone())) {
                     continue;
                 }
                 entry
@@ -556,12 +559,27 @@ impl World {
         // Share the immutable scan, retaining per-object fallback for unlisted IDs.
         let ids = self.permanents.ids();
         let mut evaluated = (!layers.is_empty()).then(|| self.evaluated_permanents(&ids));
-        for id in ids {
-            if self
-                .permanents
-                .get(id)
-                .is_none_or(|p| p.status().phased_out)
-            {
+        // CR 113.6p, 114.4. Emblems and face-up supplementary cards have rules too.
+        let commands: Vec<_> = self
+            .zones
+            .contents(crate::zones::ZoneId::Command)
+            .into_iter()
+            .filter(|&id| self.zones.object(id).is_some_and(|o| !o.face_down))
+            .filter(|&id| {
+                crate::state::ObjectWorld::base(&board, id).is_some_and(|b| {
+                    b.characteristics.emblem_profile()
+                        || b.characteristics.card_types.iter().any(|ty| {
+                            matches!(
+                                ty.as_str(),
+                                "Plane" | "Phenomenon" | "Scheme" | "Persona" | "Intrigue"
+                            )
+                        })
+                })
+            })
+            .collect();
+        for id in ids.into_iter().chain(commands) {
+            let permanent = self.permanents.get(id);
+            if permanent.is_some_and(|p| p.status().phased_out) {
                 continue;
             }
             let Some(card) = evaluated
@@ -610,7 +628,15 @@ impl World {
                 }
             }
             for ability in &card.characteristics.abilities {
-                let rules = self.functioning_rules(ability, id, controller, Zone::Battlefield);
+                // A supplementary card's ability that names no zone functions in this one.
+                let zone = if permanent.is_some()
+                    || matches!(ability, AbilityAST::Static(s) if s.base.functions_in.is_none())
+                {
+                    Zone::Battlefield
+                } else {
+                    Zone::Command
+                };
+                let rules = self.functioning_rules(ability, id, controller, zone);
                 // CR 702.11, 702.16, 702.18: bind the protected object
                 // and expand the current player set into concrete caster ids.
                 let mut bound = Vec::new();
@@ -1266,6 +1292,16 @@ impl World {
     }
 
     pub(super) fn combat_selects(&self, entry: &RuleEntry, key: &str, id: ObjectId) -> bool {
+        self.combat_selects_in(&Self::rule_context(entry), entry, key, id)
+    }
+
+    fn combat_selects_in(
+        &self,
+        ctx: &EvalContext,
+        entry: &RuleEntry,
+        key: &str,
+        id: ObjectId,
+    ) -> bool {
         if key == "attachments"
             && entry.modification.kind == RuleKind::SbaRule
             && entry
@@ -1286,8 +1322,7 @@ impl World {
         let Ok(selector) = serde_json::from_value::<ObjectSelectorAST>(raw.clone()) else {
             return false;
         };
-        select_objects(self, &Self::rule_context(entry), &selector)
-            .is_ok_and(|r| r.items.contains(&id))
+        select_objects(self, ctx, &selector).is_ok_and(|r| r.items.contains(&id))
     }
 
     /// Whether `sel` selects damage source `id` where it is, or where it last was (CR 608.2h).
@@ -2235,6 +2270,19 @@ impl World {
             choices,
             self.attacking_player(),
             combat::declare_attackers_payload(&options),
+            // REQ-CHOICE-001. A timeout obeys the requirements too.
+            ChoiceResponse::SubmitAttackers {
+                attacks: combat::attack_witness(self)
+                    .into_iter()
+                    .map(|(a, t)| {
+                        let t = match t {
+                            AttackTarget::Player(p) => ChoiceTarget::Player(p),
+                            AttackTarget::Permanent(o) => ChoiceTarget::Object(o),
+                        };
+                        (a, t)
+                    })
+                    .collect(),
+            },
         )?;
         let ChoiceResponse::SubmitAttackers { attacks } = answer else {
             return Err(failure("expected attacks".into()));
@@ -2318,7 +2366,8 @@ impl World {
                 None => defenders.iter().copied().collect(),
             }
             .into_iter()
-            .filter(|&p| !self.has_lost(p))
+            // CR 508.4a. A player named for the entrant has to be an opponent.
+            .filter(|&p| !self.has_lost(p) && crate::interp::InterpEnv::opponents(self, chooser, p))
             .map(ChoiceTarget::Player)
             .collect();
             let mut permanents = AttackHost::luminaries(self);
@@ -2441,7 +2490,8 @@ impl World {
         legal.extend(
             permanents
                 .into_iter()
-                .filter(|(o, p)| defenders.contains(p) && self.live_controller(*o) != own)
+                // CR 310.8. A battle counts by its protector, not by its controller.
+                .filter(|(_, p)| defenders.contains(p) && Some(*p) != own)
                 .map(|(o, _)| ChoiceTarget::Object(o)),
         );
         let now = self.permanents.attack_target(id).map(|t| match t {
@@ -2752,6 +2802,13 @@ impl World {
                 choices,
                 self.defending_player(),
                 combat::declare_blockers_payload(&options),
+                // REQ-CHOICE-001. A timeout obeys the requirements too.
+                ChoiceResponse::SubmitBlockers {
+                    blocks: combat::block_witness(self)
+                        .into_iter()
+                        .map(|(b, set)| (b, set.into_iter().collect()))
+                        .collect(),
+                },
             )?;
             let ChoiceResponse::SubmitBlockers { blocks } = answer else {
                 return Err(failure("expected blocks".into()));
@@ -2800,22 +2857,15 @@ fn ask_declaration(
     choices: &mut ChoiceContext<'_>,
     chooser: PlayerId,
     payload: ChoicePayload,
+    default_on_timeout: ChoiceResponse,
 ) -> Result<ChoiceResponse, Interrupt> {
-    let (choice_type, cr, max, default_on_timeout) = match &payload {
-        ChoicePayload::DeclareAttackers { attackers, .. } => (
-            ChoiceType::DeclareAttackers,
-            "CR 508.1",
-            attackers.len(),
-            ChoiceResponse::SubmitAttackers {
-                attacks: Vec::new(),
-            },
-        ),
-        ChoicePayload::DeclareBlockers { blockers } => (
-            ChoiceType::DeclareBlockers,
-            "CR 509.1",
-            blockers.len(),
-            ChoiceResponse::SubmitBlockers { blocks: Vec::new() },
-        ),
+    let (choice_type, cr, max) = match &payload {
+        ChoicePayload::DeclareAttackers { attackers, .. } => {
+            (ChoiceType::DeclareAttackers, "CR 508.1", attackers.len())
+        }
+        ChoicePayload::DeclareBlockers { blockers } => {
+            (ChoiceType::DeclareBlockers, "CR 509.1", blockers.len())
+        }
         _ => return Err(failure("unexpected combat payload".into())),
     };
     let max = max as u64;
@@ -3365,7 +3415,12 @@ impl BlockHost for World {
                 })
     }
     fn pair_matches(&self, entry: &RuleEntry, blocker: ObjectId, attacker: ObjectId) -> bool {
-        self.combat_selects(entry, "blockedOnlyBy", blocker)
+        let mut ctx = Self::rule_context(entry);
+        ctx.bindings.insert(
+            ATTACKER.to_owned(),
+            vec![crate::interp::Referent::Object(attacker)],
+        );
+        self.combat_selects_in(&ctx, entry, "blockedOnlyBy", blocker)
             || (entry
                 .modification
                 .params
@@ -3786,6 +3841,12 @@ impl World {
                                 .lki
                                 .get(id)
                                 .map(|r| crate::events::damage_keywords(r.characteristics()))
+                        })
+                        .or_else(|| {
+                            // CR 608.2h. A spell has what it was given on the stack.
+                            provider
+                                .characteristics(id)
+                                .map(|c| crate::events::damage_keywords(&c))
                         })
                         .or_else(|| {
                             before.face(id).map(|f| {

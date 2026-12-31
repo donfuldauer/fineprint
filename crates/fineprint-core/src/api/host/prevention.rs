@@ -107,6 +107,12 @@ impl World {
             if let Some(group) = self.replacements.damage_sources.get(&key) {
                 ids.extend(group.iter().copied());
             }
+            if let Some(group) = self.replacements.damage_targets.get(&key) {
+                ids.extend(group.iter().filter_map(|target| match target {
+                    crate::events::DamageTarget::Object(id) => Some(*id),
+                    crate::events::DamageTarget::Player(_) => None,
+                }));
+            }
         }
         // A captured private selection cannot become a public list
         // of cards in a hidden zone. Keep departed source identities.

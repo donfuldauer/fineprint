@@ -783,6 +783,11 @@ type Signature = (Vec<bool>, Vec<(bool, bool, bool)>, Vec<bool>);
 /// CR 508.1d: the exact maximum of the requirements obeyed over every declaration that
 /// disobeys no restriction and needs no cost (dynamic programme, see the module doc).
 fn solve_max(model: &Model<'_>) -> u64 {
+    solve(model, false).0
+}
+
+/// [`solve_max`], and with `trace` a declaration that reaches it.
+fn solve(model: &Model<'_>, trace: bool) -> (u64, Declaration) {
     let host = model.host;
     let creatures: Vec<ObjectId> = model.eligible.iter().copied().collect();
     let creature_count = u64::try_from(creatures.len()).unwrap_or(u64::MAX);
@@ -812,16 +817,18 @@ fn solve_max(model: &Model<'_>) -> u64 {
     let start: Vec<u32> = vec![0; group_start + model.group_requirements.len()];
     let mut states: BTreeMap<Vec<u32>, u64> = BTreeMap::new();
     states.insert(start, 0);
+    // With `trace`, for each creature: how each state after it was reached.
+    let mut trail = Vec::new();
     for &c in &creatures {
         // The options of c, merged by signature (best score kept); staying home changes nothing.
-        let mut options: BTreeMap<Signature, u64> = BTreeMap::new();
+        let mut options: BTreeMap<Signature, (u64, Option<AttackTarget>)> = BTreeMap::new();
         options.insert(
             (
                 vec![false; limits.len()],
                 vec![(false, false, false); alones.len()],
                 vec![false; model.group_requirements.len()],
             ),
-            0,
+            (0, None),
         );
         let scorer = model.scorer(c);
         for t in model.allowed(c) {
@@ -851,12 +858,15 @@ fn solve_max(model: &Model<'_>) -> u64 {
                     .collect(),
             );
             let score = scorer.score(t);
-            let best = options.entry(sig).or_insert(0);
-            *best = (*best).max(score);
+            let best = options.entry(sig).or_insert((score, Some(t)));
+            if score > best.0 {
+                *best = (score, Some(t));
+            }
         }
         let mut next: BTreeMap<Vec<u32>, u64> = BTreeMap::new();
+        let mut back = BTreeMap::new();
         for (state, &value) in &states {
-            'option: for ((counts, alone, groups), &score) in &options {
+            'option: for ((counts, alone, groups), &(score, target)) in &options {
                 let mut s = state.clone();
                 for (k, &member) in counts.iter().enumerate() {
                     if member {
@@ -883,23 +893,39 @@ fn solve_max(model: &Model<'_>) -> u64 {
                         *recorded = 1;
                     }
                 }
+                if trace && next.get(&s).is_none_or(|&best| total > best) {
+                    back.insert(s.clone(), (state.clone(), target.map(|t| (c, t))));
+                }
                 let best = next.entry(s).or_insert(0);
                 *best = (*best).max(total);
             }
         }
         states = next;
+        if trace {
+            trail.push(back);
+        }
     }
-    states
-        .iter()
-        .filter(|(s, _)| {
-            s[limits.len()..group_start]
-                .iter()
-                .zip(&alones)
-                .all(|(&v, (_, company))| company.legal(v))
-        })
-        .map(|(_, &v)| v)
-        .max()
-        .unwrap_or(0)
+    let mut max = 0;
+    let mut end = None;
+    for (s, &v) in &states {
+        let legal = s[limits.len()..group_start]
+            .iter()
+            .zip(&alones)
+            .all(|(&v, (_, company))| company.legal(v));
+        if legal && v > max {
+            (max, end) = (v, Some(s));
+        }
+    }
+    let mut witness = Declaration::new();
+    let mut at = end.cloned();
+    for back in trail.iter().rev() {
+        let Some((from, step)) = at.and_then(|s| back.get(&s)) else {
+            break;
+        };
+        witness.extend(*step);
+        at = Some(from.clone());
+    }
+    (max, witness)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -954,6 +980,13 @@ fn choice_target(target: AttackTarget) -> ChoiceTarget {
 #[must_use]
 pub fn max_requirements(host: &dyn AttackHost) -> u64 {
     solve_max(&Model::new(host))
+}
+
+/// A declaration that obeys [`max_requirements`], disobeys no restriction and needs no attack
+/// cost; empty when the maximum is 0. The same host gives the same one (R3).
+#[must_use]
+pub fn attack_witness(host: &dyn AttackHost) -> Declaration {
+    solve(&Model::new(host), true).1
 }
 
 /// The number of requirements `declaration` obeys (REQ-TURN-002; CR 508.1d, 701.15b-d): one per

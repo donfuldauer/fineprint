@@ -129,6 +129,7 @@ pub(super) fn table(text: &str, delimiter: u8, list: &mut List) -> Result<(), St
         let where_ = board.map(|j| &row[j]).unwrap_or_default();
         let zone = match where_.to_ascii_lowercase().as_str() {
             "1" | "true" | "yes" => Zone::Side,
+            "acquire" => Zone::Ignore,
             _ => where_
                 .split([',', ';', '|'])
                 .find_map(section)

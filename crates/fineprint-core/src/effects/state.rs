@@ -167,6 +167,17 @@ pub trait StateHost: TokenHost {
     /// # Errors
     /// A host failure.
     fn phase_out(&mut self, object: ObjectId, indirect: bool) -> Result<(), ChoiceError>;
+    /// CR 702.26d: phases the `(object, indirect)` pairs out as one event, so that each of them
+    /// sees all of them go. The default phases them out one at a time.
+    ///
+    /// # Errors
+    /// A host failure.
+    fn phase_out_together(&mut self, objects: &[(ObjectId, bool)]) -> Result<(), ChoiceError> {
+        for &(object, indirect) in objects {
+            self.phase_out(object, indirect)?;
+        }
+        Ok(())
+    }
     /// CR 614.1e. Puts on `object` what its own abilities put on it as it is turned face up. The
     /// default is nothing.
     ///
@@ -782,13 +793,17 @@ fn phase_out<H: StateHost>(
             }
         }
     }
-    for id in &indirect {
-        host.phase_out(*id, true).map_err(host_err)?;
-    }
     // CR 702.26h: an object that would phase out directly and indirectly does so indirectly.
-    for id in selected.into_iter().filter(|id| !indirect.contains(id)) {
-        host.phase_out(id, false).map_err(host_err)?;
-        if let Some(source) = source.filter(|_| until_source_leaves) {
+    selected.retain(|id| !indirect.contains(id));
+    let direct = selected.iter().copied();
+    let objects: Vec<_> = indirect
+        .iter()
+        .map(|&id| (id, true))
+        .chain(direct.map(|id| (id, false)))
+        .collect();
+    host.phase_out_together(&objects).map_err(host_err)?;
+    if let Some(source) = source.filter(|_| until_source_leaves) {
+        for id in selected {
             host.hold_phased_out(id, source, tap_on_phase_in)
                 .map_err(host_err)?;
         }
@@ -1297,7 +1312,11 @@ fn connive_one<H: StateHost>(
             emit_events(host, choices, vec![GameEvent::Draw { player: controller }])?;
         }
     }
-    let hand = host.zones().contents(ZoneId::Hand(controller));
+    let mut hand = host.zones().contents(ZoneId::Hand(controller));
+    // CR 101.2.
+    if host.prohibited(&Prohibited::Discard(controller)) {
+        hand.clear();
+    }
     // CR 609.3: as many as there are; an empty hand: no discard.
     let cards = match n.min(hand.len()) {
         0 => Vec::new(),
@@ -1463,7 +1482,8 @@ fn blight<H: StateHost>(
 ) -> Result<(), Interrupt> {
     let player = ctx.controller;
     let n = value_of(host, ctx, n)?;
-    let candidates = controlled_by(host, player, |v| has_type(v, "Creature"));
+    let mut candidates = controlled_by(host, player, |v| has_type(v, "Creature"));
+    candidates.retain(|id| host.can_put_counter(*id, MINUS_ONE));
     // CR 701.68b: unable to put N -1/-1 counters on a creature they control: can't blight.
     let chosen = if n <= 0 || candidates.is_empty() {
         None

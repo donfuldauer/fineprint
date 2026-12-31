@@ -79,7 +79,12 @@ impl Session {
             let mut default_on_timeout = ChoiceResponse::Accept;
             for at_index in 0..round.current_end() {
                 if round.proposal().step_at(at_index)?.player == chooser {
-                    if options.len() == 1 {
+                    // A timeout never takes an action for the player, and choosing something else
+                    // than a pass would be one.
+                    let step = &round.proposal().step_at(at_index)?.choice;
+                    let passes = serde_json::from_str::<ChoiceResponse>(step)
+                        .is_ok_and(|a| a == ChoiceResponse::PassPriority);
+                    if !passes && default_on_timeout == ChoiceResponse::Accept {
                         default_on_timeout = ChoiceResponse::Shorten { at_index };
                     }
                     options.push(ChoiceOption::Number(i64::try_from(at_index).ok()?));
@@ -153,9 +158,12 @@ impl Session {
         until: Option<ShortcutUntil>,
     ) -> Result<StepResult, ApiError> {
         let request = self.pending().ok_or(ApiError::NoPendingChoice)?;
-        if request.chooser != player || self.control.check_answerer(&request, player).is_err() {
+        if self.control.check_answerer(&request, player).is_err() {
             return Err(ApiError::NotYourChoice);
         }
+        // CR 724.5, 733.2a. The player who decides proposes for the seat that has priority,
+        // which is another one under player control.
+        let seat = request.chooser;
         if !matches!(
             request.payload,
             ChoicePayload::PriorityAction {
@@ -195,11 +203,11 @@ impl Session {
                 choice: serde_json::to_string(response).map_err(super::internal)?,
             }));
         }
-        let proposal = propose_shortcut(player, items, None)
+        let proposal = propose_shortcut(seat, items, None)
             .map_err(invalid)?
             .with_until(until);
         let (first, response) = sequence.first().ok_or_else(|| invalid("empty shortcut"))?;
-        if *first != player {
+        if *first != seat {
             return Err(ApiError::NotYourChoice);
         }
         request.validate(response).map_err(invalid)?;

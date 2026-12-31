@@ -108,7 +108,7 @@ pub(super) struct Hooks {
     // Never encoded or hashed, as above.
     pub(super) special_object: Option<ObjectId>,
     pub(super) token_id: Option<String>,
-    pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::CopiableValues>, bool)>,
+    pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::LayerModification>, bool)>,
     pub(super) shields: Vec<(EffectId, ExpiryHook)>,
     pub(super) returns: Vec<(ExileReturn, ExpiryHook)>,
     // Returns whose "until" event happened, with the event log position after
@@ -794,8 +794,17 @@ impl World {
                     )?;
                 }
             }
-            CreateDelayedTrigger { .. } | ReflexiveTrigger { .. } => {
+            CreateDelayedTrigger { .. } => {
                 effects::execute_continuous_instruction(self, choices, ctx, i)?;
+            }
+            ReflexiveTrigger { .. } => {
+                let outer = self.play.hooks.flow.performed.replace(Vec::new());
+                let result = effects::execute_continuous_instruction(self, choices, ctx, i);
+                let inner = std::mem::replace(&mut self.play.hooks.flow.performed, outer);
+                result?;
+                for (action, n) in inner.into_iter().flatten() {
+                    self.play.hooks.flow.count_action(&action, n);
+                }
             }
             // CR 608.2d. An option that can't be carried out isn't offered.
             May { body, .. }
@@ -823,7 +832,12 @@ impl World {
                     .map_err(broken)?
                     .items
                 {
-                    if self.permanents.get(id).is_some() {
+                    // Only a creature can be goaded.
+                    if self.permanents.get(id).is_some()
+                        && self
+                            .object(id)
+                            .is_some_and(|v| v.characteristics.card_types.contains("Creature"))
+                    {
                         self.permanents
                             .set_designation(
                                 id,
@@ -831,6 +845,7 @@ impl World {
                                 crate::state::DesignationValue::Flag,
                             )
                             .map_err(|e| failure(format!("goad: {e:?}")))?;
+                        self.play.hooks.flow.noted = true;
                     }
                 }
             }
@@ -1689,7 +1704,8 @@ impl World {
         };
         let expired = |h: &ExpiryHook| {
             effects::hook_expires(h, &event)
-                || matches!(h,ExpiryHook::BeginningOfStep{player,..} if Some(*player)==absent)
+                || matches!(h,ExpiryHook::BeginningOfStep{player,..}
+                    | ExpiryHook::CleanupOfNextTurnOf{player,..} if Some(*player)==absent)
         };
         self.expire_grants_and_shields(expired);
         let (at, due) = (self.play.cursor, &mut self.play.hooks.due);
@@ -1828,6 +1844,13 @@ impl World {
             },
             ExpiryPoint::EndPhase(Phase::Combat) => {
                 self.finish_combat();
+                // CR 500.5a, 725.2. The phase can end without its end of combat step.
+                for pool in self.play.pools.values_mut() {
+                    for mut unit in pool.empty() {
+                        unit.riders.retain(|r| r.id != "keep_until_end_of_combat");
+                        pool.add(unit);
+                    }
+                }
                 self.fire_hooks(TurnEvent::CombatPhaseEnds)?;
                 return self.return_exiled_unprompted();
             }
@@ -1835,14 +1858,20 @@ impl World {
             _ => return Ok(()),
         };
         if let Some(active_player) = self.active_player() {
-            self.fire_hooks(TurnEvent::StepBegins {
-                step,
-                active_player,
-            })?;
+            // CR 805.4. It is the step of every member of the team.
+            for active_player in crate::format::paired::members(&self.game, active_player) {
+                self.fire_hooks(TurnEvent::StepBegins {
+                    step,
+                    active_player,
+                })?;
+            }
             self.return_exiled_unprompted()?;
             self.phase_triggers(step);
+        } else if self.game.turn().active_player().is_some() {
+            // CR 800.4j. The turn of a player who left goes on without an active player.
+            self.phase_triggers(step);
         }
-        Ok(())
+        self.check_action()
     }
 }
 impl World {
@@ -1996,6 +2025,7 @@ impl World {
             }
         }
         for (id, group) in &registry.live_prevention {
+            registry.damage_targets.remove(id);
             if group.source.is_some() {
                 registry.damage_sources.remove(id);
             }
@@ -2003,7 +2033,6 @@ impl World {
         let rewards = std::mem::take(&mut registry.damage_results);
         let consequences = std::mem::take(&mut registry.consequences);
         let handled = std::mem::take(&mut registry.handled);
-        registry.damage_targets.clear();
         registry.initial_unpreventable = false;
         registry.counter_ceiling = None;
         registry.blocked_regeneration.clear();
@@ -2277,6 +2306,9 @@ impl EffectHost for World {
     fn referenced_damage_sources(&self) -> Vec<ObjectId> {
         self.damage_references()
     }
+    fn other_cards(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.events.other_cards(id).to_vec()
+    }
     fn stack_ability_controller(&self, id: ObjectId) -> Option<PlayerId> {
         self.play
             .stack
@@ -2300,6 +2332,9 @@ impl EffectHost for World {
             .collect()
     }
     fn counter_stack_ability(&mut self, id: ObjectId) {
+        if let Some(player) = self.stack_ability_controller(id) {
+            self.play.hooks.flow.countered.insert(id, player);
+        }
         self.pop_entry(id);
     }
 
@@ -2309,6 +2344,12 @@ impl EffectHost for World {
             .combat_object(source)
             .map(|c| c.characteristics)
             .or_else(|| self.lki.get(source).map(|r| r.characteristics().clone()))
+            // A spell has what it was given on the stack.
+            .or_else(|| {
+                super::Board::of(self)
+                    .live_value(source)
+                    .map(|v| v.characteristics)
+            })
             .is_some_and(|c| crate::events::damage_keywords(&c).deathtouch);
         Some(crate::events::excess_damage(
             &self.combat_object(target)?.characteristics,
@@ -2487,6 +2528,11 @@ impl EffectHost for World {
         r: ExileReturn,
         d: &DurationAST,
     ) -> Result<(), ChoiceError> {
+        // CR 610.3. The source was among the exiled objects: the "until" event has happened too.
+        if self.duration_already_ended(d, r.source) {
+            self.play.hooks.due.push((self.play.cursor, r));
+            return Ok(());
+        }
         let hook = self.hook(d)?;
         self.play.hooks.returns.push((r, hook));
         Ok(())
@@ -2638,7 +2684,10 @@ impl EffectHost for World {
         // to the whole cost, as in the cost of an activated ability.
         let symbols = crate::casting::OwnSymbols::of(self.cost_source(source), cost.other());
         let paying = self.play.own_symbols.replace(symbols);
+        // What a mana ability does for the payment is not the action of a REFLEXIVE_TRIGGER.
+        let performed = self.play.hooks.flow.performed.take();
         let result = optional_payment(self, choices, p, source, &cost);
+        self.play.hooks.flow.performed = performed;
         self.play.own_symbols = paying;
         self.play.paying_on_resolution = resolving;
         self.play.paying_x = with_x;

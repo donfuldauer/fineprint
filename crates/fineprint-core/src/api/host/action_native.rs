@@ -528,7 +528,11 @@ impl World {
             }
             // CR 701.48a. A player may also decline both branches.
             "native.action.learn" if call.params.is_empty() => {
-                let candidates = self.zones.contents(ZoneId::Hand(controller));
+                let mut candidates = self.zones.contents(ZoneId::Hand(controller));
+                // CR 101.2.
+                if self.prohibited(&effects::Prohibited::Discard(controller)) {
+                    candidates.clear();
+                }
                 let chosen = effects::choose_objects(
                     self,
                     choices,

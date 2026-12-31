@@ -150,7 +150,8 @@ pub trait FlowHost: ContinuousHost {
         None
     }
     /// CR 400.7j. A departed permanent and its new public card identity,
-    /// if any. Tokens have no destination binding, and hidden destinations only with `hidden`.
+    /// if any. Tokens have no destination binding, and hidden destinations only with `hidden`. A
+    /// melded or merged permanent has an entry for each of its cards, one after the other.
     fn departures(
         &self,
         _mark: u64,
@@ -270,7 +271,9 @@ fn dispatch<H: FlowHost>(
                         .into_iter()
                         .filter(|(old, _)| entering.as_ref().is_none_or(|e| e.contains(old)))
                         .collect::<Vec<_>>();
-                    moved = Some(changes.len());
+                    let mut old: Vec<_> = changes.iter().map(|(old, _)| *old).collect();
+                    old.dedup();
+                    moved = Some(old.len());
                     let mut ids = changes
                         .into_iter()
                         .filter_map(|(_, new)| new)
@@ -1524,19 +1527,18 @@ fn follow_departures<H: FlowHost>(
                 .insert(key.to_owned(), vec![Referent::Player(id)]);
         }
         let group = groups.remove(&player).unwrap_or_default();
+        let mut departed: Vec<_> = group.iter().map(|(old, _)| *old).collect();
+        departed.dedup();
         scope.chosen.insert(
             "resolution.movedCount".into(),
-            crate::interp::ChosenValue::Number(group.len() as i64),
+            crate::interp::ChosenValue::Number(departed.len() as i64),
         );
         // CR 608.2h. Preserve departed identities even for tokens or a
         // new card that is no longer visible. Only LKI reads can see them.
         if let Some(key) = previous {
             scope.bindings.insert(
                 key.to_owned(),
-                group
-                    .iter()
-                    .map(|(old, _)| Referent::Object(*old))
-                    .collect(),
+                departed.into_iter().map(Referent::Object).collect(),
             );
         }
         scope.bindings.insert(
@@ -1654,7 +1656,10 @@ fn for_each<H: FlowHost>(
     let elements: Vec<Referent> = match iterator {
         EventSubject::Object(ObjectSelectorAST::Ref(r))
             if matches!(r, ReferenceAST::EachOpponent)
-                || matches!(bind, Some("$lifePlayer" | "$villainPlayer")) =>
+                || matches!(
+                    bind,
+                    Some("$lifePlayer" | "$villainPlayer" | "$endurePlayer")
+                ) =>
         {
             // CR 702.116a: "for each opponent other than defending player".
             let defender = if bind == Some("$myriadOpponent") {

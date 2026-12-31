@@ -105,7 +105,8 @@ pub(super) fn quoted(
                 )?;
                 matches!(ability, AbilityAST::Triggered(_)).then_some(ability)
             })
-            .collect();
+            .collect::<Option<_>>()
+            .and_then(|halves| super::trigger::one_decision(id, halves));
     }
     // CR 606.2. A granted loyalty ability can print the loyalty symbol
     // inside brackets. Only normalize that symbol, leaving its full

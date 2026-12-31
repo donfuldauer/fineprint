@@ -26,6 +26,16 @@ impl DemoBot {
         }
     }
 
+    /// As [`DemoBot::answer`], for a request of which the engine has refused `refusals` answers
+    /// (see [`RandomLegal::retry`]).
+    pub fn retry(&mut self, q: &PendingChoiceRequest, refusals: usize) -> Option<R> {
+        if refusals == 0 {
+            self.answer(q)
+        } else {
+            self.fallback.retry(q, refusals)
+        }
+    }
+
     /// Prefer lands, affordable casts and non-mana abilities, then attack with all
     /// eligible creatures. On repeated requests after a rejection, vary the proposal.
     pub fn answer(&mut self, q: &PendingChoiceRequest) -> Option<R> {

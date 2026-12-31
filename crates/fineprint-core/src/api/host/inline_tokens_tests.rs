@@ -2469,7 +2469,9 @@ fn req_ing_008_a_predicate_with_a_target_is_no_target() {
     let mut held = activated("held", aimed(1));
     held["targets"] = json!([slot(0, &["STACK"]),
         {"slot":1,"selector":same(json!(["BATTLEFIELD"])),"min":0,"max":1}]);
-    assert_eq!(fault_of(&held), None);
+    // Not an exile from the stack, but choices that would be offered without the first target.
+    let fault = fault_of(&held).expect("linked slots");
+    assert!(fault.contains("target slot 1 names a target"), "{fault}");
 }
 
 /// REQ-ING-007, REQ-DSL-010, CR 610.3: a target slot is that of the nearest mode or ability that

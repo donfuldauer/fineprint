@@ -29,6 +29,14 @@ pub(crate) fn enabled(format: &FormatConfig) -> bool {
         && format.players.teams == Some(2)
         && format.players.shared_team_turns
 }
+/// Marks the teams of the format at the start of a game.
+pub(crate) fn install_teams(format: &FormatConfig, game: &mut GameState) {
+    if super::raid_boss::enabled(format) {
+        install_raid_boss(game);
+    } else if enabled(format) {
+        install(game);
+    }
+}
 pub(crate) fn install(game: &mut GameState) {
     for id in game.turn_order().to_vec() {
         if let Some(mut p) = game.player_mut(id) {

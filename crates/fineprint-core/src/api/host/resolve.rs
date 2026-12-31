@@ -2113,26 +2113,24 @@ impl World {
         self.play.awaken.remove(&id);
         self.play.links.entry_left(id);
         self.end_stack_reveal(id);
-        let mut storm_source = None;
+        let mut triggered = false;
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
             && let EntryKind::Triggered(t) = &e.kind
-            && let Some(source) = t.source
         {
-            if t.bindings.contains_key("$storm") {
-                storm_source = Some(source);
-            }
+            triggered = true;
             // CR 603.8, 113.2c. The copy that triggered can trigger again, whatever copies the
             // source has now. A copy of the triggered ability itself has no key.
-            if let Some(key) = self.play.state_keys.remove(&id) {
+            if let Some(source) = t.source
+                && let Some(key) = self.play.state_keys.remove(&id)
+            {
                 self.release_state_trigger(source, &key);
             }
         }
         self.play.stack.retain(|e| e.id != id);
-        if let Some(source) = storm_source
-            && !self.has_storm_trigger(source)
-            && !self.copied_later(source)
-        {
-            self.play.hooks.storm.remove(&source);
+        if triggered && !self.play.hooks.storm.is_empty() {
+            let mut storm = std::mem::take(&mut self.play.hooks.storm);
+            storm.retain(|&spell, _| self.has_copy_trigger(spell) || self.copied_later(spell));
+            self.play.hooks.storm = storm;
         }
         self.play.slots.remove(&id);
         self.play.target_controllers.remove(&id);
@@ -2801,10 +2799,18 @@ impl World {
                 }
             }
             if matches!(entry.kind, EntryKind::Spell(_)) {
-                self.finish_spell(choices, *target, SpellDestination::Graveyard)?;
-            } else {
-                self.pop_entry(*target);
+                // CR 701.6a. Countering is no resolution, so triggers and replacements see it.
+                crate::effects::EffectHost::emit(
+                    self,
+                    choices,
+                    EventBatch::from_events(vec![GameEvent::ZoneChange {
+                        object: *target,
+                        request: MoveRequest::new(ZoneKind::Graveyard),
+                        cause: ZoneChangeCause::CounterSpell,
+                    }]),
+                )?;
             }
+            self.pop_entry(*target);
             return self.check_action();
         }
         if self.play.equip_luminaries.contains(&e.id) {
@@ -3064,6 +3070,7 @@ impl ResolveState for World {
         };
         let card = self.zones.object(id).map(|o| o.card);
         let entry = self.stack_entry(id);
+        let resolved = self.play.hooks.resolved_spell == Some(id);
         // CR 702.27a. Buyback is only operative on successful resolution.
         // Any-time leave replacements are gathered by emit on the same batch.
         let mut temporary = None;
@@ -3106,7 +3113,7 @@ impl ResolveState for World {
         if let Some(entry) = entry
             && let Some(new) = card.and_then(|card| self.zones.object_of_card(card))
         {
-            self.after_spell_move(&entry, to, new)?;
+            self.after_spell_move(&entry, to, new, resolved)?;
         }
         self.check_action()
     }
@@ -3125,11 +3132,12 @@ impl ResolveState for World {
             _ => zone,
         };
         let entry = self.stack_entry(id);
+        let resolved = self.play.hooks.resolved_spell == Some(id);
         match self.move_card(id, zone, None, ZoneChangeCause::Other) {
             Err(err) => self.play.error = Some(err),
             Ok(new) => {
                 if let Some(entry) = entry
-                    && let Err(err) = self.after_spell_move(&entry, to, new)
+                    && let Err(err) = self.after_spell_move(&entry, to, new, resolved)
                 {
                     self.play.error = Some(err);
                 }
@@ -3247,9 +3255,11 @@ impl World {
         entry: &StackEntry,
         to: SpellDestination,
         new: ObjectId,
+        resolved: bool,
     ) -> Result<(), Interrupt> {
         let zone = self.zones.object(new).map(|r| r.zone);
-        if to == SpellDestination::Exile
+        if resolved
+            && to == SpellDestination::Exile
             && matches!(entry.kind,EntryKind::Spell(ref s) if s.adventure)
             && zone == Some(ZoneId::Exile)
         {

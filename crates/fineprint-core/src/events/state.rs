@@ -320,6 +320,9 @@ pub struct EventState {
     phase: Option<Phase>,
     step: Option<Step>,
     empty_library_draws: Arc<BTreeSet<PlayerId>>,
+    /// The other cards of each melded or merged permanent that left the battlefield, by the object
+    /// that the log names (CR 731.3a).
+    other_cards: Arc<BTreeMap<ObjectId, Vec<ObjectId>>>,
     /// The caller puts the counters that result from damage itself (CR 120.4c). Set before
     /// every live execution, so it is not game state and is never encoded.
     damage_counters_deferred: bool,
@@ -330,7 +333,7 @@ pub struct EventState {
     saturated: bool,
 }
 
-crate::rename::rename_ids!(EventState { markers, log } keep { history, phase, step, empty_library_draws, damage_counters_deferred, saturates, saturated });
+crate::rename::rename_ids!(EventState { markers, log, other_cards } keep { history, phase, step, empty_library_draws, damage_counters_deferred, saturates, saturated });
 
 impl EventState {
     /// Leaves the counters of CR 120.3b, 120.3d and 120.3g to the caller, which proposes them
@@ -393,6 +396,16 @@ impl EventState {
         &self.history
     }
 
+    /// The other new objects of the melded or merged permanent that became `id` (CR 731.3a).
+    pub(crate) fn other_cards(&self, id: ObjectId) -> &[ObjectId] {
+        self.other_cards.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn add_other_card(&mut self, id: ObjectId, other: ObjectId) {
+        let cards = Arc::make_mut(&mut self.other_cards);
+        cards.entry(id).or_default().push(other);
+    }
+
     /// Write access to the history ledger (for [`History::record_spell_cast`]).
     pub fn history_mut(&mut self) -> &mut History {
         &mut self.history
@@ -435,6 +448,22 @@ impl EventState {
         end: usize,
         mut id: impl FnMut(crate::zones::ZoneId, ObjectId) -> ObjectId,
     ) {
+        // The other cards of a permanent would show which hidden cards moved with it.
+        let batches = self.log.batches();
+        let old: Vec<_> = batches
+            .iter()
+            .take(end)
+            .flat_map(|batch| &batch.events)
+            .filter_map(|event| match event.outcome {
+                super::Outcome::ZoneChange(m) if self.other_cards.contains_key(&m.new) => {
+                    Some(m.new)
+                }
+                _ => None,
+            })
+            .collect();
+        for id in old {
+            Arc::make_mut(&mut self.other_cards).remove(&id);
+        }
         self.log = self.log.mapped(end, |batch| {
             for event in &mut batch.events {
                 let super::Outcome::ZoneChange(moved) = &mut event.outcome else {
@@ -479,6 +508,10 @@ impl CanonicalEncode for EventState {
         self.phase.encode_canonical(out);
         self.step.encode_canonical(out);
         self.empty_library_draws.encode_canonical(out);
+        if !self.other_cards.is_empty() {
+            out.extend_from_slice(b"other-cards");
+            self.other_cards.encode_canonical(out);
+        }
     }
 }
 

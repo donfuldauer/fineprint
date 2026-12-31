@@ -155,7 +155,7 @@ fn later_responder_shortens_at_own_choice() {
     reject_shortening(e.as_mut(), id, &q, 0);
     reject_shortening(e.as_mut(), id, &q, 1);
     let own = ChoiceResponse::Shorten { at_index: 2 };
-    assert_eq!(q.default_on_timeout, own);
+    assert_eq!(q.default_on_timeout, ChoiceResponse::Accept);
     q.validate(&own).unwrap();
     let result = respond(e.as_mut(), id, P3, q.request_id, own).unwrap();
     assert_applied(&result.domain_events, 2);
@@ -169,7 +169,7 @@ fn timeout_after_shortening(policy: TimeoutPolicy) {
     reject_shortening(e.as_mut(), id, &q, 0);
     reject_shortening(e.as_mut(), id, &q, 2);
     let own = ChoiceResponse::Shorten { at_index: 1 };
-    assert_eq!(q.default_on_timeout, own);
+    assert_eq!(q.default_on_timeout, ChoiceResponse::Accept);
     q.validate(&own).unwrap();
     respond(e.as_mut(), id, P2, q.request_id, own).unwrap();
     let last = vote(e.as_ref(), id, P3);

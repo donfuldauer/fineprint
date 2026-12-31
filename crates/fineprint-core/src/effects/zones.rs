@@ -1430,22 +1430,32 @@ fn exile_until<H: EffectHost>(
             let Some(owner) = owners.get(&moved.old) else {
                 continue;
             };
-            // Only an object that actually arrived in exile returns (CR 614.6: a replaced move
-            // never happened).
-            if moved.to != ZoneId::Exile || !scheduled.insert(moved.old) {
+            if !scheduled.insert(moved.old) {
                 continue;
             }
-            host.schedule_exile_return(
-                ExileReturn {
-                    object: moved.new,
-                    owner: *owner,
-                    return_to: moved.from.kind(),
-                    source: ctx.source,
-                    face_down,
-                },
-                duration,
-            )
-            .map_err(Interrupt::Error)?;
+            // Only an object that actually arrived in exile returns (CR 614.6: a replaced move
+            // never happened). CR 731.3a. Every card of a melded or merged permanent does.
+            let mut arrived = host.other_cards(moved.new);
+            arrived.retain(|id| {
+                let object = host.zones().object(*id);
+                object.is_some_and(|o| o.zone == ZoneId::Exile)
+            });
+            if moved.to == ZoneId::Exile {
+                arrived.insert(0, moved.new);
+            }
+            for object in arrived {
+                host.schedule_exile_return(
+                    ExileReturn {
+                        object,
+                        owner: *owner,
+                        return_to: moved.from.kind(),
+                        source: ctx.source,
+                        face_down,
+                    },
+                    duration,
+                )
+                .map_err(Interrupt::Error)?;
+            }
         }
     }
     Ok(())

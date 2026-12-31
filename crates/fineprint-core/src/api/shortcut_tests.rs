@@ -155,7 +155,8 @@ fn req_loop_001_shortcut_shorten_interrupt_and_timeout() {
     for (response, count) in [
         (Some(ChoiceResponse::Shorten { at_index: 1 }), 1),
         (Some(ChoiceResponse::Accept), 1),
-        (None, 1),
+        // A timeout accepts a proposal in which the player only passes.
+        (None, 2),
     ] {
         let (mut e, id, p, other) = setup();
         let next = if response == Some(ChoiceResponse::Accept) {
@@ -181,7 +182,7 @@ fn req_loop_001_shortcut_shorten_interrupt_and_timeout() {
         assert!(
             matches!(step.domain_events.last(),Some(EngineDomainEvent::ShortcutApplied{iterations,..}) if *iterations == count)
         );
-        assert_eq!(pending(&e, id).chooser, if count == 0 { p } else { other });
+        assert_eq!(pending(&e, id).chooser, if count == 1 { other } else { p });
         let bytes = e.serialize_state(id).expect("save");
         let restored = e.deserialize_state(&bytes).expect("restore");
         assert_eq!(pending(&e, id), pending(&e, restored));
@@ -333,7 +334,7 @@ fn req_api_002_shortcut_timeout_after_shortening_past_responders_choice() {
         assert!(first.validate(&zero).is_err());
         assert!(answer(&mut e, id, zero.clone()).is_err());
         let own = ChoiceResponse::Shorten { at_index: 1 };
-        assert_eq!(first.default_on_timeout, own);
+        assert_eq!(first.default_on_timeout, ChoiceResponse::Accept);
         first.validate(&own).expect("can shorten");
         answer(&mut e, id, own).expect("shorten");
         let last = pending(&e, id);

@@ -258,6 +258,8 @@ impl World {
             SandboxCommand::MutatePermanent { .. } | SandboxCommand::SpawnCard { .. }
         ) {
             self.rebuild_statics().map_err(refuse)?;
+            // An edit triggers nothing.
+            self.sync_controllers(None).map_err(refuse)?;
         }
         if let SandboxCommand::JumpToPhaseStep {
             step,

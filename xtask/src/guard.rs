@@ -815,7 +815,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/instructions.rs", "attachment_rules_allow") => kind == "SbaRule",
         // All helpers construct CostStages before the cost is locked.
         ("api/host/payments.rs", "spell_stages") => {
-            matches!(kind, "CostIncrease" | "CostReduction" | "AltCostGrant")
+            matches!(
+                kind,
+                "CostIncrease" | "CostReduction" | "CostMinimum" | "CostSet" | "AltCostGrant"
+            )
         }
         ("api/host/payments.rs", "apply_sacrifice_reduction" | "apply_harmonize_reduction") => {
             kind == "CostReduction"
@@ -851,7 +854,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             "untaps_on_other_step" | "can_untap_in_step" | "limit_untaps" | "may_skip_untap",
         )
         | ("api/host/payments.rs", "mana_instructions") => kind == "UntapRule",
-        ("api/host/combat.rs", "combat_selects")
+        ("api/host/combat.rs", "combat_selects_in")
         | ("api/host/spell_keywords.rs", "check_ascend") => kind == "SbaRule",
         ("api/host/combat.rs", "protection_effects")
         | ("api/host/play.rs", "cast_window")
@@ -895,7 +898,11 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         | ("api/host/rules.rs", "granted_cast_triggers") => kind == "ZoneRule",
         ("api/host/resolve.rs", "filtered_candidates") => kind == "TargetingRule",
         ("api/host/rules.rs", "win_prohibited" | "exempt_players") => kind == "WinLoseRule",
-        ("api/host/triggers.rs", "trigger_modifiers" | "stack_waiting") => kind == "TriggerRule",
+        // Reads the rules from before the move, to see who saw the card in a revealed hand.
+        ("api/host/triggers.rs", "observe_logged") => kind == "ZoneRule",
+        ("api/host/triggers.rs", "trigger_modifiers" | "check_state_triggers") => {
+            kind == "TriggerRule"
+        }
         ("layers/statics.rs", "group_parts") => {
             matches!(kind, "PaymentMethod" | "StationSubstitute")
         }

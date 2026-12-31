@@ -289,6 +289,13 @@ fn submitted_damage(events: &[GameEvent]) -> i64 {
         .sum()
 }
 
+fn source_of(event: &GameEvent) -> Option<ObjectId> {
+    match event {
+        GameEvent::Damage { source, .. } => *source,
+        _ => None,
+    }
+}
+
 fn check_invariants(case: &Case, r: &Run, seed: u64, strategy: Strategy) {
     let ctx = format!("seed {seed}, {strategy:?}");
     let report = match &r.result {
@@ -353,8 +360,28 @@ fn check_invariants(case: &Case, r: &Run, seed: u64, strategy: Strategy) {
             None => assert!(present, "{ctx}: unshielded {:?} removed", effect.id),
             Some(Shield::Uses(u)) => {
                 let u = u as usize;
-                assert!(n <= u, "{ctx}: {:?} used {n} times of {u}", effect.id);
-                assert_eq!(present, n < u, "{ctx}: {:?} used {n} of {u}", effect.id);
+                if matches!(effect.action, Action::Prevent { .. }) {
+                    // CR 615.8: one use covers all the damage that one source deals at this time.
+                    let mut sources: Vec<_> = case.events.iter().filter_map(source_of).collect();
+                    sources.sort_unstable();
+                    let all = sources.len();
+                    sources.dedup();
+                    let shared = all - sources.len();
+                    let left = match r.after.registry.get(effect.id).map(|e| e.shield) {
+                        Some(Some(Shield::Uses(left))) => left as usize,
+                        _ => 0,
+                    };
+                    assert_eq!(present, left > 0, "{ctx}: {:?}", effect.id);
+                    let used = u - left;
+                    assert!(
+                        used <= n && n <= used + shared,
+                        "{ctx}: {:?} spent {used} uses on {n} events",
+                        effect.id
+                    );
+                } else {
+                    assert!(n <= u, "{ctx}: {:?} used {n} times of {u}", effect.id);
+                    assert_eq!(present, n < u, "{ctx}: {:?} used {n} of {u}", effect.id);
+                }
             }
             Some(Shield::Pool(_)) => {
                 // A pool is removed only once drained, which takes at least one application.

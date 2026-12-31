@@ -137,10 +137,28 @@ impl InterpEnv for World {
             })
             .collect()
     }
+    fn departed_players(&self) -> Vec<PlayerId> {
+        let seats = self.game.turn_order().iter().copied();
+        let in_range = |p| {
+            self.play.hooks.current.as_ref().is_none_or(|ctx| {
+                let range = self.limited_influence(ctx.controller);
+                crate::format::leave::within(self.game.turn_order(), ctx.controller, p, range)
+            })
+        };
+        seats.filter(|&p| self.has_lost(p) && in_range(p)).collect()
+    }
     fn active_player(&self) -> Option<PlayerId> {
         self.interp_env()
             .active_player()
             .filter(|&p| !self.has_lost(p))
+    }
+    fn first_in_order(&self) -> Option<PlayerId> {
+        let active = self.game.turn().active_player()?;
+        let seats = self.game.turn_order();
+        let at = seats.iter().position(|&p| p == active)?;
+        let players = InterpEnv::players(self);
+        let mut order = seats[at..].iter().chain(&seats[..at]);
+        order.find(|p| players.contains(p)).copied()
     }
     fn is_active(&self, id: PlayerId) -> bool {
         self.active_player().is_some_and(|active| {
@@ -231,7 +249,7 @@ impl InterpEnv for World {
             | "turn.controllerDraw"
             | "turn.controllerEnd"
             | "turn.controllerCombat" => {
-                let active = self.game.turn().active_player() == Some(player);
+                let active = self.is_active(player);
                 let window = match key {
                     "turn.controllerUpkeep" => {
                         self.events.step() == Some(crate::events::Step::Upkeep)
@@ -248,7 +266,7 @@ impl InterpEnv for World {
                     Some(
                         crate::events::Phase::PrecombatMain | crate::events::Phase::PostcombatMain
                     )
-                ) && self.game.turn().active_player() == Some(player),
+                ) && self.is_active(player),
             )),
             _ if key.starts_with("controller.attackedWith.") => self.attack_fact(player, key),
             "turn.attackers"
@@ -522,11 +540,18 @@ impl InterpEnv for World {
     fn history(&self) -> &History {
         self.events.history()
     }
+    fn cards_moved_with(&self, id: ObjectId) -> &[ObjectId] {
+        self.events.other_cards(id)
+    }
     fn attached_to(&self, id: ObjectId) -> Option<Referent> {
         self.interp_env().attached_to(id)
     }
     fn last_attached_to(&self, id: ObjectId) -> Option<Referent> {
         self.interp_env().last_attached_to(id)
+    }
+    fn ability_controller(&self, id: ObjectId) -> Option<PlayerId> {
+        crate::effects::EffectHost::stack_ability_controller(self, id)
+            .or_else(|| self.play.hooks.flow.countered.get(&id).copied())
     }
     fn attack_target(&self, attacker: ObjectId) -> Option<Referent> {
         self.interp_env().attack_target(attacker)

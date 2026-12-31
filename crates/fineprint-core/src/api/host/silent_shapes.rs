@@ -11,6 +11,7 @@
 //! - targets of a mode of CHOOSE_MODE, which nothing announces;
 //! - a second modal spell ability on one face, which would take the place of the first one's modes;
 //! - target slots with one number, of which only the last one would keep its target;
+//! - a target whose selector names a target;
 //! - a delayed trigger with a STATE trigger, which never triggers;
 //! - a printed power or toughness that can't be worked out;
 //! - a keyword with a special action whose cost can't be paid ([`super::specials`]);
@@ -256,7 +257,9 @@ pub(crate) fn check_mode_counts(d: &CardDefinitionDSL) -> Result<(), String> {
 
 fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
     let shared = |targets: &Option<Vec<TargetSlotAST>>, modes: &Option<ModeSetAST>| {
-        too_many_modes(a).or_else(|| shared_slot(targets.as_deref(), modes.as_ref()))
+        too_many_modes(a)
+            .or_else(|| shared_slot(targets.as_deref(), modes.as_ref()))
+            .or_else(|| linked_slot(targets.as_deref(), modes.as_ref()))
     };
     match a {
         AbilityAST::Replacement(a) if installed => unread(a),
@@ -389,6 +392,36 @@ fn shared_slot(targets: Option<&[TargetSlotAST]>, modes: Option<&ModeSetAST>) ->
     own.into_iter()
         .find(|slot| chosen.contains(slot))
         .map(collision)
+}
+
+/// REQ-ING-008, CR 601.2c. A target whose selector names a target: the choices are offered and
+/// checked without it.
+fn linked_slot(targets: Option<&[TargetSlotAST]>, modes: Option<&ModeSetAST>) -> Option<String> {
+    fn names_target(v: &Value) -> bool {
+        match v {
+            Value::Object(map) => {
+                map.get("ref").and_then(Value::as_str) == Some("TARGET")
+                    || map.values().any(names_target)
+            }
+            Value::Array(list) => list.iter().any(names_target),
+            _ => false,
+        }
+    }
+    let of_modes = modes
+        .iter()
+        .flat_map(|m| m.modes.iter())
+        .flat_map(|m| m.targets.iter().flatten());
+    targets
+        .into_iter()
+        .flatten()
+        .chain(of_modes)
+        .find(|t| serde_json::to_value(&t.selector).is_ok_and(|v| names_target(&v)))
+        .map(|t| {
+            format!(
+                "the selector of target slot {} names a target, which a match doesn't read",
+                t.slot
+            )
+        })
 }
 
 /// REQ-ING-008. What is wrong with the face `f` as a whole: a printed power or toughness that has no

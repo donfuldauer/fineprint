@@ -380,19 +380,45 @@ impl World {
         m: &casting::ManaComponent,
         purpose: &SpendPurpose,
     ) -> bool {
+        // An unsettled source counts only where a way to pay is carried out in full.
+        [false, true]
+            .into_iter()
+            .any(|prove| self.can_pay_special_from(p, id, (cost, m), purpose, prove))
+    }
+
+    /// [`World::can_pay_special`], without the unsettled sources or, with `prove`, with them.
+    fn can_pay_special_from(
+        &self,
+        p: PlayerId,
+        id: ObjectId,
+        (cost, m): (&LockedCost, &casting::ManaComponent),
+        purpose: &SpendPurpose,
+        prove: bool,
+    ) -> bool {
         let mut board = self.clone();
         board.play.hooks.special_object = Some(id);
         if cost.life_payment() > 0 && board.pay_life(p, cost.life_payment()).is_err() {
             return false;
         }
-        let sources = board.mana_sources(p);
+        let mut listed = board.offer_sources(p);
+        if prove {
+            if !listed
+                .sources
+                .iter()
+                .any(|s| listed.is_unsettled(&board, s))
+            {
+                return false;
+            }
+            listed = listed.all();
+        }
+        let sources = listed.usable(&board);
         let moves = |s: &ManaSource| self.mana_ability_uses_up_source(p, s.source, &s.ability_id);
         let pool = board.mana_pool(p).clone();
         let plans = |mana: &casting::ManaComponent, limit| {
             preview_auto_tap_with(&pool, &sources, moves, mana, purpose, limit)
         };
         let items = casting::payment_order(self, p, cost.other());
-        if items.is_empty() {
+        if items.is_empty() && !prove {
             return !plans(m, 1).is_empty();
         }
         board.play.items_ahead = Some(casting::ItemsAhead::nothing());
@@ -406,7 +432,7 @@ impl World {
             true => casting::Mana::Moves,
             false => casting::Mana::Taps,
         };
-        let mut budget = casting::Budget::new();
+        let mut budget = casting::Budget::answering(!prove);
         if casting::outlook(&board, p, id, id, &items, making, &mut budget)
             == casting::Outlook::Hopeless
         {
@@ -422,11 +448,8 @@ impl World {
             cut |= found.len() >= limit;
             for plan in found {
                 let mut board = board.clone();
-                let made = plan.activations.iter().all(|a| {
-                    board
-                        .activate_mana_ability_with_output(p, a.source, &a.ability_id, a.output)
-                        .is_ok()
-                });
+                let mut steps = plan.activations.iter();
+                let made = steps.all(|a| board.activate_planned(p, a, &listed.answers).is_some());
                 let pool = board.mana_pool(p);
                 let Some(payment) = crate::mana::plan_payment(pool, m, purpose).filter(|_| made)
                 else {
@@ -439,7 +462,7 @@ impl World {
             }
         }
         // There may be more ways to make the mana than are looked at: the payment decides.
-        cut
+        cut && !prove
     }
 
     /// Pays for the special action `kind` with `id`. `None` if the payment was undone.

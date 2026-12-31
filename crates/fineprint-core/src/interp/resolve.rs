@@ -31,8 +31,8 @@ pub(super) fn view_of(env: &dyn InterpEnv, id: ObjectId) -> Option<ObjectView> {
 /// no rotation when there is no active player (or it is not seated).
 pub(super) fn apnap_players(env: &dyn InterpEnv) -> Vec<PlayerId> {
     let mut players = env.players();
-    if let Some(active) = env.active_player()
-        && let Some(pos) = players.iter().position(|p| *p == active)
+    if let Some(first) = env.first_in_order()
+        && let Some(pos) = players.iter().position(|p| *p == first)
     {
         players.rotate_left(pos);
     }
@@ -155,14 +155,16 @@ fn resolve_slots(
                     push_player(env, &mut out, *p);
                     continue;
                 }
-                let view = match slot {
+                let id = match slot {
                     Slot::Item(Referent::Object(id))
-                    | Slot::Ignored(Ignored::Gone(Referent::Object(id))) => view_of(env, id),
+                    | Slot::Ignored(Ignored::Gone(Referent::Object(id))) => Some(id),
                     _ => None,
                 };
-                let player = view.and_then(|v| match r {
-                    ReferenceAST::ControllerOf { .. } => v.controller,
-                    _ => Some(v.owner),
+                let player = id.and_then(|id| match (view_of(env, id), r) {
+                    (Some(v), ReferenceAST::ControllerOf { .. }) => v.controller,
+                    (Some(v), _) => Some(v.owner),
+                    // An ability on the stack is no card or permanent: it has no view.
+                    (None, _) => env.ability_controller(id),
                 });
                 if let Some(p) = player {
                     push_player(env, &mut out, p);
