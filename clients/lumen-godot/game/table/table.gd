@@ -265,6 +265,7 @@ func show_status() -> void:
 		var here := view.on_table(id)
 		var status := CardStatus.new()
 		status.halo = halos.get(id, "none")
+		if status.halo == "none" and decision and decision.kind == "PRIORITY_ACTION" and _cards_of(pile_of(id)).any(func(below: Dictionary) -> bool: return below.objectId in halos): status.halo = "playable"
 		if status.halo == "none" and here: status.halo = "attacking" if TableView.attacking(c) else "blocking" if TableView.blocking(c) else "none"
 		if id in _lit: status.halo = "source"
 		status.tapped = here and TableView.is_tapped(c)
@@ -344,6 +345,10 @@ func pile_of(id: String) -> PackedStringArray:
 	for seat: String in view.graveyards: if (view.graveyards[seat] as Array).any(func(c: Dictionary) -> bool: return c.objectId == id): return [seat, "graveyard"]
 	for c: Dictionary in view.exile: if c.objectId == id: return [c.ownerId, "exile"]
 	return []
+
+func _cards_of(pile: PackedStringArray) -> Array:
+	if pile.is_empty(): return []
+	return view.graveyards[pile[0]] if pile[1] == "graveyard" else view.exile_of(pile[0])
 
 ## The pointer is over an object, or over none with "".
 func hover(id: String, at := Vector2.ZERO) -> void:

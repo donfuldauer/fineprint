@@ -20711,3 +20711,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** CR 731.3a. One permanent leaves, but an effect that follows it finds each of its cards, as FOLLOW_MOVE already does.
 
 **Alternatives:** a second trigger for the other card (the permanent died only once).
+
+## Lumen — a click on a graveyard or exile pile
+
+**Decision:** while a player has priority, a click on a graveyard or exile pile opens it, also when its top card can be played. Cards that can be played glow in the open pile and a click plays them. The pile glows on the table when any card in it can be played. While targets are chosen, a click on a glowing top card still chooses it.
+
+**Rationale:** REQ-NFR-003. The top card took every click, so the cards below could only be played from the list of actions, and nothing on the table told that they could be.
+
+**Alternatives:** a separate control to open the pile (the count beside the portrait already is one, and it was missed); one click to play the top card (it hides the pile again).

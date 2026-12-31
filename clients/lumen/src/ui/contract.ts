@@ -253,8 +253,11 @@ export interface Hud {
   inspect(face: CardFace | null, anchor?: { x: number; y: number }, notes?: string[], unread?: string[]): void;
   /** Full-screen card with rules help for its keywords. */
   detail(face: CardFace, notes: string[], unread?: string[]): void;
-  /** `captions` say where each card lies, and `unread` is as above, both with one entry per face. */
-  zone(title: string, faces: CardFace[], captions?: string[], unread?: string[][]): void;
+  /**
+   * `captions` say where each card lies, `unread` is as above, and `plays` holds what a click does
+   * for a card that can be played now. All have one entry per face.
+   */
+  zone(title: string, faces: CardFace[], captions?: string[], unread?: string[][], plays?: ((() => void) | null)[]): void;
   /** Covers everything private until the player confirms. */
   handoff(name: string | null): void;
   /** A call to the engine failed. The player tries again, if that can help, or goes back to the menu. Null closes it. */
