@@ -1208,10 +1208,12 @@ fn sacrifice<H: EffectHost>(
     count: &ValueExpressionAST,
     spec: Option<&ChoiceSpec>,
 ) -> Result<(), Interrupt> {
-    let n = super::count_of(value_of(host, ctx, count)?);
+    // CR 608.2h. The count can be about the player who sacrifices, so each has their own.
+    let counts = super::player_values(host, ctx, player, count)?;
     let matching = objects_of(host, ctx, selector)?;
     let mut chosen = Vec::new();
-    for p in players_of(host, ctx, player)? {
+    for (p, amount) in counts {
+        let n = super::count_of(amount);
         // CR 701.21a: only a permanent the player controls. The controller is the one after
         // layer 2 (CR 613.1b): a control-changing effect does not touch the zone record.
         let candidates: Vec<ObjectId> = matching

@@ -772,7 +772,12 @@ impl World {
                     .map_err(broken)?
                     .items
                 {
-                    if self.permanents.get(id).is_some() {
+                    // Only a creature can be goaded.
+                    if self.permanents.get(id).is_some()
+                        && self
+                            .object(id)
+                            .is_some_and(|v| v.characteristics.card_types.contains("Creature"))
+                    {
                         self.permanents
                             .set_designation(
                                 id,

@@ -1126,7 +1126,11 @@ fn connive_one<H: StateHost>(
     if !host.prohibited(&Prohibited::Draw(controller)) {
         emit_events(host, choices, vec![GameEvent::Draw { player: controller }])?;
     }
-    let hand = host.zones().contents(ZoneId::Hand(controller));
+    let mut hand = host.zones().contents(ZoneId::Hand(controller));
+    // CR 101.2.
+    if host.prohibited(&Prohibited::Discard(controller)) {
+        hand.clear();
+    }
     // CR 609.3: an empty hand: no discard.
     if let Some(card) = choose_one(host, choices, ctx, controller, hand, "CR 701.50a")? {
         let nonland = host.object(card).is_some_and(|v| !has_type(&v, "Land"));
@@ -1262,7 +1266,8 @@ fn blight<H: StateHost>(
 ) -> Result<(), Interrupt> {
     let player = ctx.controller;
     let n = value_of(host, ctx, n)?;
-    let candidates = controlled_by(host, player, |v| has_type(v, "Creature"));
+    let mut candidates = controlled_by(host, player, |v| has_type(v, "Creature"));
+    candidates.retain(|id| host.can_put_counter(*id, MINUS_ONE));
     // CR 701.68b: unable to put N -1/-1 counters on a creature they control: can't blight.
     let chosen = if n <= 0 || candidates.is_empty() {
         None

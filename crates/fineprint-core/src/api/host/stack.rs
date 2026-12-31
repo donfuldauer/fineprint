@@ -1015,6 +1015,52 @@ impl World {
             .collect()
     }
 
+    /// CR 701.57a. The faces of `object` that `caster` can cast without paying the mana cost, as a
+    /// spell with mana value `limit` or less.
+    pub(super) fn free_options(
+        &self,
+        caster: PlayerId,
+        object: ObjectId,
+        limit: i64,
+    ) -> Result<Vec<(String, CastRequest)>, Interrupt> {
+        let mut probe = self.clone();
+        probe.play.rules = self.live_rules()?;
+        probe.play.nested_cost = Some((object, vec![]));
+        let mut options = probe.nested_options(caster, object, FRONT_OR_CHOSEN);
+        options.retain(|(_, req)| match &req.kind {
+            CastKind::Spell {
+                face_index,
+                cast_mode,
+            } => probe
+                .proposed_view(caster, object, *face_index, cast_mode)
+                .is_some_and(|view| view.mana_value <= limit),
+            _ => false,
+        });
+        Ok(options)
+    }
+
+    /// Casts one of the [`World::free_options`] of `object`.
+    pub(super) fn cast_free_option(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        caster: PlayerId,
+        object: ObjectId,
+        options: &[(String, CastRequest)],
+    ) -> Result<(), Interrupt> {
+        self.play.rules = self.live_rules()?;
+        self.with_cast_cost(object, Some(vec![]), None, |world| match Self::select_cast(
+            choices,
+            caster,
+            Some(object),
+            options,
+            false,
+            false,
+        )? {
+            Some(req) => world.cast_with_timing(req, choices, true),
+            None => Ok(()),
+        })
+    }
+
     // CR 601.2a. Select only from legal spell faces. A printed land
     // face does not prevent the player from casting the other face.
     fn choose_nested_face(

@@ -1236,7 +1236,7 @@ fn create_copy<H: TokenHost>(
     if let Some(selector) = &extras.creator {
         extras.creators = token_creators(host, ctx, selector, extras.include_controller)?;
         if extras.creators.is_empty() {
-            return Ok(());
+            return remember_none(host, ctx, &extras);
         }
     }
     // CR 702.116a, 508.5: "for each opponent other than defending player".
@@ -1245,13 +1245,13 @@ fn create_copy<H: TokenHost>(
         && let Some(source) = ctx.source
         && host.defending_player(source) == Some(bound_player(ctx, var)?)
     {
-        return Ok(());
+        return remember_none(host, ctx, &extras);
     }
     // CR 608.2h. Evaluate once before creating anything. Make all copies
     // of each distinct source in ascending object order (FP-058).
     let n = token_count(host, ctx, count, "CREATE_COPY_TOKEN")?;
     if n == 0 {
-        return Ok(());
+        return remember_none(host, ctx, &extras);
     }
     let mut sources = copy_originals(host, ctx, of)?;
     sources.sort_unstable();
@@ -1289,6 +1289,20 @@ fn create_copy<H: TokenHost>(
             .map_err(Interrupt::Error)?;
     }
     Ok(())
+}
+
+/// No copy was made: the key of `rememberAs` names nothing, not the tokens of an earlier use.
+fn remember_none<H: TokenHost>(
+    host: &mut H,
+    ctx: &EvalContext,
+    extras: &Extras,
+) -> Result<(), Interrupt> {
+    match &extras.remember {
+        Some(key) if !extras.append => host
+            .remember_tokens(ctx.source, key, Vec::new())
+            .map_err(Interrupt::Error),
+        _ => Ok(()),
+    }
 }
 
 /// CR 608.2h, 707.2. The objects of `of` that can be copied: those that are still there, and the ones
