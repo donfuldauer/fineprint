@@ -986,7 +986,8 @@ fn expand_melee(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// `ENTERS` (subject S). Effect: `CHOOSE_MODE{chooser: CONTROLLER, min 1, max 1, modes:
 /// [{"id":"counters", effect: [PUT_COUNTERS{S, "+1/+1", N}]}, {"id":"servos", effect:
 /// [CREATE_TOKEN{inline {"cardTypes":["Artifact","Creature"],"subtypes":["Servo"],"colors":[],
-/// "power":1,"toughness":1}, count: N}]}]}`. Each instance triggers separately (CR 702.123b).
+/// "power":1,"toughness":1}, count: N}]}]}`, or only the tokens if S has left the battlefield. Each
+/// instance triggers separately (CR 702.123b).
 const FABRICATE: KeywordMacro = KeywordMacro {
     id: "FABRICATE",
     name: "Fabricate",
@@ -998,10 +999,12 @@ const FABRICATE: KeywordMacro = KeywordMacro {
 };
 
 /// CR 702.123a: "you may put N +1/+1 counters on it. If you don't, create N 1/1 colorless Servo
-/// artifact creature tokens."
+/// artifact creature tokens." Nobody can put counters on a creature that is gone, so then the
+/// tokens are created without a question.
 fn expand_fabricate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let n = count_n(a)?;
     let servo = inline_token(&["Artifact", "Creature"], &["Servo"], &[], &[]);
+    let servos = vec![create_tokens(servo, literal(n))];
     let choose = Instruction::ChooseMode {
         random: None,
         hidden: None,
@@ -1019,9 +1022,21 @@ fn expand_fabricate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                 id: "servos".to_owned(),
                 condition: None,
                 targets: None,
-                effect: vec![create_tokens(servo, literal(n))],
+                effect: servos.clone(),
             },
         ],
+    };
+    let present = on_battlefield(PredicateAST::SameAs {
+        reference: ReferenceAST::SelfRef,
+    });
+    let choose = Instruction::If {
+        cond: compare(
+            Cmp::Gt,
+            ValueExpressionAST::Count(Box::new(present)),
+            literal(0),
+        ),
+        then: vec![choose],
+        otherwise: Some(servos),
     };
     Ok(expansion(vec![AbilityAST::Triggered(triggered(
         a,

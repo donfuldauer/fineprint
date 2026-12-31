@@ -186,6 +186,10 @@ impl CharacteristicsProvider for LkiProvider<'_> {
         self.inner.base_size(id)
     }
 
+    fn fixed_mana_value(&self, id: ObjectId) -> Option<i64> {
+        self.inner.fixed_mana_value(id)
+    }
+
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
         self.inner.characteristics(id)
     }
@@ -815,7 +819,8 @@ impl EventContext<'_> {
                         } else {
                             request
                         };
-                        self.zones.create_object(self.ids, part, owner, dest)?;
+                        let other = self.zones.create_object(self.ids, part, owner, dest)?;
+                        self.events.add_other_card(moved.new, other);
                     }
                 }
             }

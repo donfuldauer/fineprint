@@ -5,6 +5,7 @@
 //! Live turn-control seams (REQ-TURN-003).
 use super::*;
 use crate::turn::{EndTurnHost, PlayerControl, RestartHost};
+use crate::zones::OutsidePool;
 use std::collections::BTreeSet;
 
 impl crate::native::NativeHost for World {
@@ -89,8 +90,32 @@ impl RestartHost for World {
         }
         game.set_turn_order(seats.to_vec())
             .map_err(|e| failure(e.to_string()))?;
+        crate::format::paired::install_teams(&self.format, &mut game);
+        // CR 800.4a. Who left the match takes no part in the new game.
+        for &p in seats.iter().filter(|&&p| self.has_lost(p)) {
+            if let Some(mut seat) = game.player_mut(p) {
+                seat.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
+            }
+        }
         let mut zones = Zones::new(seats, self.zones.config());
         let mut defs = BTreeMap::new();
+        // CR 728.2. Old card ids to new ones, for what the match knows about single cards.
+        let mut cards = BTreeMap::new();
+        let mut command = std::mem::take(&mut self.play.command);
+        let mut supplements = std::mem::take(&mut self.play.variants.decks);
+        for card in supplements.values_mut().flatten() {
+            let def = self
+                .defs
+                .get(card)
+                .ok_or_else(|| failure("missing restart definition".into()))?;
+            let new = game.issue_card_id().map_err(|e| failure(e.to_string()))?;
+            defs.insert(new, def.clone());
+            *card = new;
+        }
+        let carnival = crate::format::ext_carnival::enabled(&self.format);
+        let shared_command = carnival
+            || crate::format::world_tour::enabled(&self.format)
+            || crate::format::raid_boss::enabled(&self.format);
         for old in self.zones.all_object_ids() {
             let obj = self
                 .zones
@@ -99,13 +124,49 @@ impl RestartHost for World {
             if self.events.markers().is_token(obj.card) {
                 continue;
             }
+            let (owner, old_card) = (obj.owner, obj.card);
+            let in_command = obj.zone == ZoneId::Command;
             let def = self
                 .defs
                 .get(&obj.card)
                 .ok_or_else(|| failure("missing restart definition".into()))?;
+            // An emblem is no card, so the new game does not have it.
+            if in_command
+                && def.faces.first().is_some_and(|f| {
+                    f.name.is_empty() && f.card_types.is_empty() && !f.abilities.is_empty()
+                })
+            {
+                continue;
+            }
             let card = game.issue_card_id().map_err(|e| failure(e.to_string()))?;
             defs.insert(card, def.clone());
-            let destination = if exempt.contains(&old) {
+            cards.insert(old_card, card);
+            let leader = command.leaders.contains_key(&old_card)
+                || command.signatures.contains_key(&old_card);
+            // Dungeons and supplementary cards go back to where the match keeps them.
+            let pool = if World::dungeon_data(def).is_some() {
+                Some(OutsidePool::Dungeon)
+            } else if crate::format::persona_intrigue::supplementary(def) {
+                Some(OutsidePool::Sideboard)
+            } else {
+                None
+            };
+            if let Some(pool) = pool {
+                zones
+                    .add_outside_card(owner, pool, card)
+                    .map_err(|e| failure(e.to_string()))?;
+                continue;
+            }
+            if !leader
+                && shared_command
+                && (in_command || carnival && crate::format::ext_carnival::supplementary(def))
+            {
+                supplements.entry(owner).or_default().push(card);
+                continue;
+            }
+            let destination = if leader {
+                ZoneKind::Command
+            } else if exempt.contains(&old) {
                 ZoneKind::Exile
             } else {
                 ZoneKind::Library
@@ -121,6 +182,76 @@ impl RestartHost for World {
             game.stamp_object(id, crate::layers::StampReason::EntersZone)
                 .map_err(|e| failure(e.to_string()))?;
         }
+        // CR 400.11a. The cards outside the game stay there.
+        let mut companion_options = std::mem::take(&mut self.play.companion_options);
+        let companions = std::mem::take(&mut self.play.companions);
+        let mut lessons = std::mem::take(&mut self.play.lessons);
+        for &owner in seats {
+            // CR 103.2b. A companion that was not taken can be revealed again.
+            let untaken = companions.get(&owner).copied();
+            for pool in [
+                OutsidePool::Sideboard,
+                OutsidePool::Companion,
+                OutsidePool::Lesson,
+                OutsidePool::VenueDeck,
+                OutsidePool::DeviceDeck,
+                OutsidePool::Spellbook,
+                OutsidePool::Dungeon,
+            ] {
+                for old in self.zones.outside_cards(owner, pool) {
+                    let def = self
+                        .defs
+                        .get(&old)
+                        .ok_or_else(|| failure("missing restart definition".into()))?;
+                    if let Some((handle, _)) = untaken.filter(|&(_, card)| card == old) {
+                        let id = def.card_def_id.clone();
+                        if World::lessons_allowed(&self.format) {
+                            lessons.entry(owner).or_default().push(id.clone());
+                        }
+                        companion_options
+                            .entry(owner)
+                            .or_default()
+                            .insert(handle, id);
+                        continue;
+                    }
+                    let card = game.issue_card_id().map_err(|e| failure(e.to_string()))?;
+                    defs.insert(card, def.clone());
+                    cards.insert(old, card);
+                    zones
+                        .add_outside_card(owner, pool, card)
+                        .map_err(|e| failure(e.to_string()))?;
+                }
+            }
+        }
+        for deck in supplements.values_mut() {
+            game.prng_mut().shuffle(deck);
+        }
+        // CR 903.3. Leaders keep their designation; casts and damage start over.
+        command.leaders = command
+            .leaders
+            .iter()
+            .filter_map(|(old, &p)| Some((*cards.get(old)?, p)))
+            .collect();
+        command.signatures = command
+            .signatures
+            .into_iter()
+            .filter_map(|(old, id)| Some((*cards.get(&old)?, id)))
+            .collect();
+        command.casts.clear();
+        command.announcing.clear();
+        command.on_stack.clear();
+        command.damage.clear();
+        command.forget_checked();
+        let brought = std::mem::take(&mut self.play.brought)
+            .into_iter()
+            .filter_map(|(old, v)| Some((*cards.get(&old)?, v)))
+            .collect();
+        let parent_cards = std::mem::take(&mut self.play.parent_cards)
+            .into_iter()
+            .filter_map(|(old, parent)| Some((*cards.get(&old)?, parent)))
+            .collect();
+        let sticker_sheets = std::mem::take(&mut self.play.sticker_sheets);
+        let reveal_offers = self.play.reveal_offers;
         // REQ-API-005. The replay header still pins the definitions that end here.
         self.note_definitions();
         self.game = game;
@@ -135,6 +266,8 @@ impl RestartHost for World {
         self.starting_player = None;
         // CR 800.4a. A departure during this resolution is still to be applied in the new game.
         let departures = std::mem::take(&mut self.play.nested_departures);
+        let departed = std::mem::take(&mut self.play.departed);
+        let drawn = std::mem::take(&mut self.play.drawn);
         // REQ-API-004. A determinized fork stays one.
         let viewers = self.play.viewers.take();
         let mut deals = std::mem::take(&mut self.play.deals);
@@ -144,12 +277,22 @@ impl RestartHost for World {
         self.play = Play {
             unfinished,
             nested_departures: departures,
+            departed,
+            drawn,
             viewers,
             restarts: self.play.restarts.saturating_add(1),
             deals,
             digital: self.play.digital.restarted(),
+            command,
+            companion_options,
+            lessons,
+            brought,
+            parent_cards,
+            sticker_sheets,
+            reveal_offers,
             ..Play::default()
         };
+        self.play.variants.decks = supplements;
         Ok(())
     }
     // CR 728.4. Further instructions continue on this world before untap.

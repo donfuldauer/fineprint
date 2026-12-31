@@ -401,8 +401,8 @@ fn env<H: DesignationHost>(host: &H) -> &dyn InterpEnv {
 /// Every player in APNAP order (CR 101.4): seat order rotated so the active player is first.
 fn apnap(env: &dyn InterpEnv) -> Vec<PlayerId> {
     let mut players = env.players();
-    if let Some(active) = env.active_player()
-        && let Some(pos) = players.iter().position(|p| *p == active)
+    if let Some(first) = env.first_in_order()
+        && let Some(pos) = players.iter().position(|p| *p == first)
     {
         players.rotate_left(pos);
     }

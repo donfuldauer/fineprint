@@ -209,6 +209,7 @@ pub use cache::{
     evaluated_digest,
 };
 pub use compile::{compile_text_effect, compile_text_modification};
+pub(crate) use copy::copy_modification;
 pub use copy::{
     CopiableValues, CopiedCharacteristic, CopyException, THIS_ABILITY, ValueSource,
     copiable_characteristics, copiable_effect, copiable_values, merge_effect, modification_effect,

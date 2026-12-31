@@ -35,18 +35,20 @@ impl ExtraTurns {
     }
 }
 
-/// REQ-ING-008. What keeps a `SKIP` rule about turns or steps from being carried out.
+/// REQ-ING-008. What keeps a `SKIP` rule from being carried out: only the draw step, the
+/// upkeep step and extra
+/// turns can be skipped by a rule.
 pub(super) fn skipped_turn_fault(rule: &RuleModification) -> Option<String> {
-    if rule.kind == RuleKind::Skip
-        && let Some(step) = rule.params.get("step")
-    {
-        let known = step == "DRAW" || step == "UPKEEP";
-        return (!known).then(|| "SKIP: the step is DRAW or UPKEEP".into());
+    if rule.kind != RuleKind::Skip {
+        return None;
     }
-    let turn = rule
-        .params
-        .get(TURN)
-        .filter(|_| rule.kind == RuleKind::Skip)?;
+    let Some(turn) = rule.params.get(TURN) else {
+        let known = rule
+            .params
+            .get("step")
+            .is_some_and(|s| s == "DRAW" || s == "UPKEEP");
+        return (!known).then(|| "SKIP: it needs step DRAW or UPKEEP, or turn EXTRA".into());
+    };
     let mut keys = rule.params.keys();
     let sound = turn == EXTRA && keys.all(|k| matches!(k.as_str(), TURN | "players"));
     (!sound).then(|| "SKIP of turns: it needs turn EXTRA and players, and nothing else".into())

@@ -44,6 +44,7 @@ pub(crate) trait StaticFacts {
     fn turn_events(&self) -> &crate::events::EventLog;
     /// CR 608.2i. An object as it last was, only for questions about this turn's events.
     fn departed(&self, id: ObjectId) -> Option<ObjectView>;
+    fn cards_moved_with(&self, id: ObjectId) -> &[ObjectId];
     fn command_casts(&self, player: PlayerId) -> i64;
     /// CR 903.4. The colors in the identity of the player's leaders, as a mask.
     fn leader_identity(&self, player: PlayerId) -> u8;
@@ -386,6 +387,7 @@ fn supported(p: &PredicateAST) -> bool {
             "EQUIPPED"
                 | "ENCHANTED"
                 | "MODIFIED"
+                | crate::designations::RING_BEARER
                 | "attackedLastTurn"
                 | "attackedBattleThisTurn"
                 | "dealtDamage"
@@ -765,8 +767,7 @@ fn populate(board: &Board<'_>, subject: &mut ObjectView) {
     subject.was_cast = board
         .memories
         .and_then(|memories| memories.get(id))
-        .and_then(|m| m.spell_history())
-        .is_some();
+        .is_some_and(crate::memory::Memory::was_cast);
     if let Some(facts) = board.starting {
         for key in facts.chronicle().designations(id, subject.controller) {
             subject.designations.insert(key.into());
@@ -787,6 +788,7 @@ fn populate(board: &Board<'_>, subject: &mut ObjectView) {
             "Harnessed",
             "class.level.2",
             "class.level.3",
+            crate::designations::RING_BEARER,
         ] {
             if p.designation(key).is_some() {
                 subject.designations.insert(key.into());
@@ -869,6 +871,13 @@ struct StaticEnv<'a> {
     values: Option<&'a CountValues>,
 }
 
+impl StaticEnv<'_> {
+    fn has_left(&self, player: PlayerId) -> bool {
+        let seat = self.board.game.player(player);
+        seat.is_none_or(|p| p.designation(crate::sba::LOST_THE_GAME).is_some())
+    }
+}
+
 impl InterpEnv for StaticEnv<'_> {
     // CR 107.2. A static ability has no X that anyone chose.
     fn undetermined(&self) -> Option<i64> {
@@ -878,7 +887,12 @@ impl InterpEnv for StaticEnv<'_> {
         !crate::format::paired::allied(self.board.game, first, second)
     }
     fn players(&self) -> Vec<PlayerId> {
-        self.board.game.turn_order().to_vec()
+        let seats = self.board.game.turn_order().iter().copied();
+        seats.filter(|&p| !self.has_left(p)).collect()
+    }
+    fn departed_players(&self) -> Vec<PlayerId> {
+        let seats = self.board.game.turn_order().iter().copied();
+        seats.filter(|&p| self.has_left(p)).collect()
     }
     fn active_player(&self) -> Option<PlayerId> {
         self.board.game.turn().active_player()
@@ -1019,6 +1033,11 @@ impl InterpEnv for StaticEnv<'_> {
     }
     fn event_log(&self) -> Option<&crate::events::EventLog> {
         self.board.starting.map(|facts| facts.turn_events())
+    }
+    fn cards_moved_with(&self, id: ObjectId) -> &[ObjectId] {
+        self.board
+            .starting
+            .map_or(&[], |facts| facts.cards_moved_with(id))
     }
     fn history(&self) -> &crate::events::History {
         self.board.history
@@ -3185,6 +3204,8 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
         ),
         ValueExpressionAST::Literal(_) => true,
         ValueExpressionAST::Count(sel) if settled_players(sel) => true,
+        // CR 400.7d. How the spell that became the permanent was paid for never changes.
+        ValueExpressionAST::Memory(key) if key.starts_with("costPaid.") => true,
         // CR 607.2d. What was chosen for the source.
         ValueExpressionAST::Memory(key) if key == "chosenNumber" => true,
         ValueExpressionAST::PlayerAttr {
@@ -3648,17 +3669,26 @@ fn settled_by_count(condition: &PredicateAST, effects: &[StaticEffect]) -> bool 
 /// The static ability that `ability` is. MAX_SPEED and INFINITY are written as keywords whose
 /// expansion is one conditional static ability that grants another ability to its own object
 /// (CR 702.178a, 702.186b), SOLVED can hold a static ability (CR 702.169b), and LIVING_METAL is one
-/// (CR 702.161a). The keyword stays the ability that generates the effect.
+/// (CR 702.161a). DASH and BLITZ have one with a condition, which gives haste (CR 702.109a,
+/// 702.152a). The keyword stays the ability that generates the effect.
 fn static_of(ability: &AbilityAST) -> Option<Cow<'_, StaticAbilityAST>> {
     match ability {
         AbilityAST::Static(a) => Some(Cow::Borrowed(a)),
         AbilityAST::Keyword(k)
             if is_conditional_grant(&k.keyword)
-                || matches!(k.keyword.as_str(), "SOLVED" | "LIVING_METAL") =>
+                || matches!(
+                    k.keyword.as_str(),
+                    "SOLVED" | "LIVING_METAL" | "DASH" | "BLITZ"
+                ) =>
         {
             let expansion = crate::keywords::ALL_KEYWORDS.expand(k).ok()?;
             expansion.abilities.into_iter().find_map(|a| match a {
-                AbilityAST::Static(a) => Some(Cow::Owned(a)),
+                AbilityAST::Static(a)
+                    if !matches!(k.keyword.as_str(), "DASH" | "BLITZ")
+                        || a.base.condition.is_some() =>
+                {
+                    Some(Cow::Owned(a))
+                }
                 _ => None,
             })
         }

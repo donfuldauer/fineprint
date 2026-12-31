@@ -174,6 +174,7 @@ impl World {
     pub(super) fn refresh_chapters(&mut self) {
         self.sba_env.saga_final_chapter.clear();
         self.sba_env.chapter_pending.clear();
+        let mut laws = None;
         for id in self.permanents.ids() {
             let Some(saga) = self.saga(id) else {
                 continue;
@@ -183,6 +184,15 @@ impl World {
             let Some(n) = saga.abilities.iter().map(|(n, _)| *n).max() else {
                 continue;
             };
+            // CR 101.2, 704.5s. A Saga that can't be sacrificed stays. The cached rules can be older
+            // than what just resolved.
+            let laws = laws.get_or_insert_with(|| self.live_rules().ok());
+            if laws
+                .as_ref()
+                .is_some_and(|laws| self.banned_for(laws, "SACRIFICE", id))
+            {
+                continue;
+            }
             self.sba_env.saga_final_chapter.insert(id, n);
             // CR 704.5s. Only a chapter ability defers the sacrifice. Another trigger of the
             // Saga can carry the same ability id, so the ability itself decides.

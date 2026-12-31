@@ -822,6 +822,23 @@ fn select(kind: &str, another: bool) -> Option<Value> {
     Some(selector)
 }
 
+/// Whether the slot takes players and nothing else.
+fn holds_player(slot: &Value) -> bool {
+    let sel = &slot["selector"];
+    sel["pred"] == "IS_PLAYER" || sel["op"] == "AND" && sel["conditions"][0]["pred"] == "IS_PLAYER"
+}
+
+/// "Another target creature", but not "another target", which can be a player.
+fn another_object(target: &str) -> bool {
+    target.strip_prefix("another target ").is_some_and(|noun| {
+        !["player", "opponent"].iter().any(|who| {
+            noun.starts_with(who)
+                || noun.contains(&format!(" or {who}"))
+                || noun.contains(&format!(", {who}"))
+        })
+    })
+}
+
 // Reading the last controller of a destroyed permanent does not move
 // it or permit a later action to use the new object in its graveyard.
 // Require the noun to agree with the entire previous target selector.
@@ -1076,11 +1093,14 @@ impl Targets {
         {
             return None;
         }
-        let sel = &last["selector"];
-        (!player
-            || sel["pred"] == "IS_PLAYER"
-            || sel["op"] == "AND" && sel["conditions"][0]["pred"] == "IS_PLAYER")
-            .then_some(())
+        (!player || holds_player(last)).then_some(())
+    }
+
+    /// Whether every target announced so far is a player.
+    fn only_players(&self) -> bool {
+        self.slots
+            .get(self.first_slot..)
+            .is_some_and(|slots| slots.iter().all(holds_player))
     }
 
     // CR 110.1, 112.1, 115.5. Only card objects in these two zones
@@ -1171,13 +1191,15 @@ impl Targets {
         // CR 115.3, 601.2c. An initial "another" excludes the source.
         // When a prior target is explicitly named, the second target
         // must differ from that one, even when both may be the source.
+        // After players only, another object is again one other than the source.
         if let Some(distinct) = target
             .strip_prefix("a different ")
             .or_else(|| target.strip_prefix("different "))
             .or_else(|| {
-                (self.slots.len() > self.first_slot)
-                    .then(|| target.strip_prefix("another "))
-                    .flatten()
+                (self.slots.len() > self.first_slot
+                    && !(self.only_players() && another_object(target)))
+                .then(|| target.strip_prefix("another "))
+                .flatten()
             })
             && distinct.starts_with("target ")
         {

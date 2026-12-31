@@ -564,6 +564,35 @@ impl<'r, 's, 'e> Relation<'r, 's, 'e> {
         exists(before) != exists(after)
     }
 
+    /// CR 613.8a. Whether `i` gives control to the controller of its source, and `j` says who that
+    /// is. It waits also if `j` changes nothing yet, because what `j` itself waits for can change
+    /// that ("you control" on an Aura that another Aura takes).
+    fn gives_controller(&self, i: usize, j: usize) -> bool {
+        let ((_, step), _) = self.steps[self.remaining[i]];
+        let ((_, other), _) = self.steps[self.remaining[j]];
+        let gives = |step: &Step<'_>, resolved: bool| match step {
+            Step::Effect(_, e) => match e.modification {
+                LayerModification::SetSourceController => true,
+                LayerModification::SetController(_) => resolved,
+                _ => false,
+            },
+            Step::Counter(..) => false,
+        };
+        gives(&step, false)
+            && gives(&other, true)
+            && generator(&step).is_some_and(|(_, source)| {
+                self.board.slots.get(&source).is_some_and(|slot| {
+                    step_applies(
+                        &other,
+                        &self.board,
+                        source,
+                        &slot.scratch.state,
+                        &slot.locks,
+                    )
+                })
+            })
+    }
+
     fn depends(&mut self, i: usize, j: usize) -> bool {
         let ((_, step_a), _) = self.steps[self.remaining[j]];
         let ((_, step_b), owner_b) = self.steps[self.remaining[i]];
@@ -573,7 +602,7 @@ impl<'r, 's, 'e> Relation<'r, 's, 'e> {
         if i == j || owner_b.is_some() || is_cda(&step_a) != is_cda(&step_b) {
             return false;
         }
-        if self.existence_changes(i, j) {
+        if self.existence_changes(i, j) || self.gives_controller(i, j) {
             return true;
         }
         self.prepare(j);

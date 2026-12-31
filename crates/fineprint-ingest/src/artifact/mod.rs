@@ -289,6 +289,13 @@ fn run(args: &[OsString]) -> Result<String, String> {
     };
     let readings = match args.get("--readings") {
         Some(path) => {
+            if report_aliases_records(path, &output)
+                || report
+                    .as_ref()
+                    .is_some_and(|r| report_aliases_records(path, r))
+            {
+                return Err("readings input and output paths conflict".into());
+            }
             let bytes = read_capped(path, MAX_INPUT_BYTES).map_err(|_| "cannot read readings")?;
             Readings::from_json(&bytes)?
         }

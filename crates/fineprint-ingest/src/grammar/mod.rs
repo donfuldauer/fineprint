@@ -1274,7 +1274,8 @@ impl<'a> Grammar<'a> {
                 .iter()
                 .enumerate()
                 .map(|(i, head)| compile(&format!("{id}e{i}"), &format!("{head}, {body}")))
-                .collect();
+                .collect::<Option<_>>()
+                .and_then(|halves| trigger::one_decision(id, halves));
         }
         compile(id, &text)
             .or_else(|| {

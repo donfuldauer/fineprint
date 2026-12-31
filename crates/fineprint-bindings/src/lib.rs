@@ -15,7 +15,7 @@ use fineprint_bot::{DemoBot, RandomLegal};
 use fineprint_core::{
     api::{
         ApiError, CardDatabaseArtifact, GameOver, IRulesEngine, MatchConfig, MatchSessionId,
-        PlayerAction, RulesEngine, StepResult, UNSUPPORTED, Viewer,
+        PlayerAction, RegistrationIssue, RulesEngine, StepResult, UNSUPPORTED, Viewer,
         artifact::{DatabaseImport, ImportStep},
     },
     choice::{ChoiceResponse, RequestId, ShortcutUntil},
@@ -23,7 +23,7 @@ use fineprint_core::{
     format::{ALL_PRESET_IDS, DeckSubmission, FormatConfig, preset},
     replay::{ReplayLog, ReplayRecorder},
 };
-use fineprint_dsl::card::CardDefinitionDSL;
+use fineprint_dsl::card::{CardDefinitionDSL, CardDefinitionError};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -398,10 +398,10 @@ impl Engine {
         if state.0 != seed || matches!(state.1, Bot::Demo(_)) != demo {
             *state = (seed, Bot::new(seed, demo));
         }
-        for _ in 0..512 {
+        for refusals in 0..512 {
             let response = match &mut state.1 {
-                Bot::Random(bot) => bot.answer(&q),
-                Bot::Demo(bot) => bot.answer(&q),
+                Bot::Random(bot) => bot.retry(&q, refusals),
+                Bot::Demo(bot) => bot.retry(&q, refusals),
             }
             .ok_or("no legal answer")?;
             let a = PlayerAction::Respond {
@@ -450,14 +450,32 @@ impl Engine {
                 self.load(&decode::<Vec<u8>>(bytes.clone())?, decode(n.clone())?)
             }
             ("registerCardDefinitions", [Value::Array(cards)]) => {
-                let defs = cards
-                    .iter()
-                    .map(|card| {
-                        CardDefinitionDSL::from_json(&serde_json::to_vec(card).map_err(err)?)
-                            .map_err(err)
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
-                Ok(json!(e.register_card_definitions(defs)))
+                let mut defs = Vec::new();
+                let mut refused = Vec::new();
+                for card in cards {
+                    let bytes = serde_json::to_vec(card).map_err(err)?;
+                    match (
+                        CardDefinitionDSL::from_json(&bytes),
+                        card["cardDefId"].as_str(),
+                    ) {
+                        (Ok(def), _) => defs.push(def),
+                        // A well-formed card of another version or content is refused alone.
+                        (
+                            Err(
+                                e @ (CardDefinitionError::Version(_)
+                                | CardDefinitionError::HashMismatch { .. }),
+                            ),
+                            Some(id),
+                        ) => refused.push(RegistrationIssue {
+                            card_def_id: id.to_owned(),
+                            reason: e.to_string(),
+                        }),
+                        (Err(e), _) => return Err(err(e)),
+                    }
+                }
+                let mut report = e.register_card_definitions(defs);
+                report.rejected.extend(refused);
+                Ok(json!(report))
             }
             ("configureCardDatabase", [options]) => {
                 let options: ImportOptions = decode(options.clone())?;

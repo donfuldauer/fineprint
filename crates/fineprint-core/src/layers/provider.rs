@@ -42,6 +42,13 @@ impl CharacteristicsProvider for LayeredProvider<'_> {
         super::pipeline::base_size(self.effects, self.env, id)
     }
 
+    fn fixed_mana_value(&self, id: ObjectId) -> Option<i64> {
+        evaluate(self.effects, self.env, id)
+            .ok()?
+            .mana_value_provenance
+            .fixed_mana_value()
+    }
+
     /// The environment's counters on `id` with an amount of at least 1.
     fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
         self.env

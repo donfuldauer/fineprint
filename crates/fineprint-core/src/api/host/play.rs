@@ -59,6 +59,8 @@ fn encode_entrant(view: &crate::interp::ObjectView, out: &mut Vec<u8>) {
 
 /// The most mana that one activation of a mana ability adds. Definitions are untrusted.
 const MAX_MANA_UNITS: usize = 4096;
+/// The use keys of resolved permissions for one cast in all. They last past the turn.
+pub(super) const ONE_CAST_IN_ALL: &str = "turn.accepted.cast.resolved.";
 
 /// Why the live host can't run an activated ability as a mana ability
 /// ([`World::fixed_production`]).
@@ -408,7 +410,7 @@ pub(crate) struct Play {
     pub(crate) back_faces: BTreeSet<ObjectId>,
     pub(super) play_back: Option<ObjectId>,
     pub(super) combat: combat::Combat,
-    pub(super) reversed: bool,
+    pub(in crate::api) reversed: bool,
     pub(super) exiled: BTreeMap<ObjectId, (PlayerId, u64, String)>,
     pub(super) cast: Vec<(PlayerId, crate::interp::ObjectView)>,
     pub(super) died: Vec<crate::interp::ObjectView>,
@@ -495,6 +497,14 @@ impl Play {
 }
 
 impl Play {
+    /// CR 601.3. Notes a cast with a limited permission. A turn's permission is free again next
+    /// turn, a permission for one cast in all is not.
+    fn use_cast_permission(&mut self, key: &(ObjectId, String)) {
+        if key.1.starts_with(ONE_CAST_IN_ALL) {
+            self.used_game.insert(key.clone(), 1);
+        }
+        self.used_turn.insert(key.clone(), 1);
+    }
     /// The part `open-action` of the match checkpoint. Every determinized fork has the part
     /// `open-action-sample` instead, wherever it was made.
     pub(in crate::api) fn encode_open(&self, out: &mut Vec<u8>) {
@@ -1605,8 +1615,20 @@ impl World {
             } else {
                 times
             };
+            let player = self.live_controller(object)?;
+            // CR 605.3b, 608.2h. The amount is counted once {T} has been paid.
+            let untapped = |o: &crate::permanent::Permanent| !o.status().tapped;
+            if ability.cost.contains(&CostAST::TapSource)
+                && self.permanents.get(object).is_some_and(untapped)
+            {
+                let mut trial = self.clone();
+                trial.permanents.set_tapped(object, true).ok()?;
+                return trial
+                    .counted_units(player, object, times, &units)
+                    .map(|(units, _)| units);
+            }
             return self
-                .counted_units(self.live_controller(object)?, object, times, &units)
+                .counted_units(player, object, times, &units)
                 .map(|(units, _)| units);
         }
         Some(units)
@@ -3570,7 +3592,7 @@ impl World {
                 self.play.used_turn.insert(key, 1);
             }
             if let Some((key, _)) = &limited {
-                self.play.used_turn.insert(key.clone(), 1);
+                self.play.use_cast_permission(key);
             }
             self.spend_grant(req.caster, spent_grant);
             if exile || limited.is_some_and(|(_, redirect)| redirect) {
@@ -4152,7 +4174,7 @@ impl World {
         // flashback, face choices and active grants from resolution.
         let mut ordinary = self.clone();
         for (key, _) in &routes {
-            ordinary.play.used_turn.insert(key.clone(), 1);
+            ordinary.play.use_cast_permission(key);
         }
         ordinary
             .play

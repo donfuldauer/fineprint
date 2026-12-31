@@ -498,7 +498,7 @@ pub enum EngineDomainEvent {
     StackResolved {
         /// The controller.
         controller_id: String,
-        /// The object.
+        /// `OBJ_<n>` of the stack entry, which has left the stack.
         object_id: Option<String>,
     },
     /// An attacker and its attack target.
@@ -906,9 +906,10 @@ impl Sight {
                 announcement: self.announcement(announcement.as_ref()),
             },
             OmniscientEvent::StackResolved { controller, object } => {
+                // The stack is public, and the entry has left it by now.
                 EngineDomainEvent::StackResolved {
                     controller_id: player_wire(*controller),
-                    object_id: self.id(*object),
+                    object_id: Some(object_wire(*object)),
                 }
             }
             OmniscientEvent::AttackDeclared { attacker, target } => {

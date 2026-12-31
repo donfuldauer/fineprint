@@ -15002,10 +15002,10 @@ every STATIC has exactly one effect; `PAID(k)` = `{"pred":"COMPARE","cmp":"GE","
 | :--- | :--- | :--- |
 | BARGAIN (702.166) | none | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true}` + cost `[{"cost":"SACRIFICE","selector":{"zones":["BATTLEFIELD"],"op":"OR","conditions":[HAS_CARD_TYPE Artifact, HAS_CARD_TYPE Enchantment, IS_TOKEN]},"count":{"LITERAL":1}}]`] |
 | BESTOW (702.103) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"castMode":"BESTOW"}` + C] |
-| BLITZ (702.152) | `cost` | k0 STATIC [`ALT_COST_GRANT` C]; k1 ETB(blitz, [NEXT_END($blitzPermanent, SACRIFICE{"player":{"ref":"CONTROLLER"},"selector":B,"count":{"LITERAL":1}})]); k2 STATIC, `condition` PAID(blitz), [`HASTE_AS_THOUGH` `{}`]; k3 TRIGGERED, `condition` PAID(blitz), EVENT `PUT_INTO_GRAVEYARD` subject S filters `{"from":"BATTLEFIELD"}`, effect `[DRAW{"player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]` |
+| BLITZ (702.152) | `cost` | k0 STATIC [`ALT_COST_GRANT` C]; k1 ETB(blitz, [NEXT_END($blitzPermanent, SACRIFICE{"player":{"ref":"CONTROLLER"},"selector":B,"count":{"LITERAL":1}})]); k2 STATIC, `condition` PAID(blitz), [CHAR layer 6 `ADD_KEYWORD HASTE` on S]; k3 TRIGGERED, `condition` PAID(blitz), EVENT `PUT_INTO_GRAVEYARD` subject S filters `{"from":"BATTLEFIELD"}`, effect `[DRAW{"player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]` |
 | BUYBACK (702.27) | `cost` | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true}` + C]; k1 REPLACEMENT, `condition` PAID(buyback), match `{"event":"ZONE_CHANGE","filters":{"from":"STACK","to":"GRAVEYARD","resolving":true},"affected":S}`, `replaceWith [MODIFY_EVENT {"to":"HAND"}]` |
 | CASUALTY (702.153) | `n` (1..=2^53-1) | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true}` + cost `[SACRIFICE{"selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[IS_CREATURE,{"pred":"POWER","cmp":"GE","value":{"LITERAL":N}}]},"count":{"LITERAL":1}}]`]; k1 TRIGGERED EVENT `CAST` subject S, `interveningIf` PAID(casualty), effect `[COPY_SPELL_OR_ABILITY{"objects":S,"newTargets":true}]` |
-| DASH (702.109) | `cost` | k0 STATIC [`ALT_COST_GRANT` C]; k1 ETB(dash, [NEXT_END($dashPermanent, MOVE{"objects":B,"toZone":"HAND"})]); k2 STATIC, `condition` PAID(dash), [`HASTE_AS_THOUGH` `{}`] |
+| DASH (702.109) | `cost` | k0 STATIC [`ALT_COST_GRANT` C]; k1 ETB(dash, [NEXT_END($dashPermanent, MOVE{"objects":B,"toZone":"HAND"})]); k2 STATIC, `condition` PAID(dash), [CHAR layer 6 `ADD_KEYWORD HASTE` on S] |
 | DISTURB (702.146) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"from":["GRAVEYARD"],"castMode":"TRANSFORMED"}` + C]; no exile rider |
 | ENTWINE (702.42) | `cost` | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true,"allModes":true}` + C] |
 | ESCALATE (702.120) | `cost` | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":false,"perExtraMode":true}` + C] |
@@ -16922,7 +16922,7 @@ taken after agreement, so a proposal cannot probe another seat's private menu.
 A different chooser, illegal action, non-priority choice or game end interrupts
 the shortcut and preserves the prefix, following the #78 interruption decision.
 
-A non-loss timeout during negotiation shortens at zero. After shortening, the
+A non-loss timeout during negotiation shortens at zero (amended by "Bug hunt C034"). After shortening, the
 proposed action is withheld from the next menu when the specified chooser and
 choice are present and another choice exists. The menu defaults to passing when
 available and otherwise its first legal alternative. When passing is the only
@@ -20405,3 +20405,309 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** the lines that were left mostly lacked one of about eighty such things. A general member unlocks several cards and stays testable with invented ones.
 
 **Alternatives:** a native effect for each card (R4 forbids it, and nobody could check them all); wait for more grammar (it can't say what the engine can't do).
+
+## Bug hunt B007, B037 — Entry abilities come from the projected entrant
+
+**Decision:** the entry replacements of permanents are read after the layers. Those of the entrant itself apply only if it would still have them on the battlefield, and the entry keywords that an effect or its own static ability would give it are added. Each granted instance of a keyword gets its own identifier for this. An ability that is missing from the base characteristics of the entrant for another reason than an effect stays as before.
+
+**Rationale:** CR 614.12, 702.136b.
+
+**Alternatives:** read the printed abilities and skip them under known effects (misses new effects).
+
+## Bug hunt B005, B009 — Face-down cards enter with the replacements of other permanents
+
+**Decision:** the entry of a card that is cast or put face down is planned with the characteristics of a face-down permanent, without the entry abilities of its card. A card that an effect puts there face down is planned with the default profile, without ward.
+
+**Rationale:** CR 614.12, 708.2a, 708.3.
+
+**Alternatives:** pass the profile through the move request (a wider change for a filter on ward alone).
+
+## Bug hunt B008 — Counter rules of an entrant
+
+**Decision:** "that many plus one" and similar rules don't change the counters that a permanent enters with if they come from that permanent, unless they are about it alone, or from one that enters at the same time.
+
+**Rationale:** CR 614.12.
+
+**Alternatives:** apply them because the permanent is already on the battlefield when the engine places the counters (an artefact of the implementation).
+
+## Bug hunt B001, B002, B003 — The stored controller follows layer 2
+
+**Decision:** a permanent keeps the controller that layer 2 gives it, also when a static ability gives it. After each observed batch of events and when permanents phase in, the kept controller is brought up to date: summoning sickness starts anew, the permanent leaves combat, and the control change can trigger. Its base controller is kept apart while the two differ or a control effect lasts. A permanent that enters under such an effect triggers no control change. A phased-out permanent changes when it phases in. A sandbox edit triggers nothing.
+
+**Rationale:** CR 302.6, 506.4, 613.1b, 702.26b, 702.26f. A static ability changes control just as a resolved effect does. Without a static control effect or a changed controller the step reads the list of effects and nothing else.
+
+**Alternatives:** ask layer 2 at each reader of the controller (summoning sickness, combat and triggers need the moment of the change).
+
+## Bug hunt B004 — "For as long as this remains on the battlefield" and phasing
+
+**Decision:** `WHILE_SOURCE_ON_BATTLEFIELD` of a continuous effect or a play permission ends when its source phases out. An effect on the source alone goes on, and so does the exile of `EXILE_UNTIL`.
+
+**Rationale:** CR 611.2b, 702.26f, 702.26k. A phased-out permanent has not left the battlefield, so "until it leaves" has not ended. The definitions also give this duration to effects without a stated end on the source itself, such as becoming an Aura; those last until it is another object.
+
+**Alternatives:** a duration of its own for "until this leaves the battlefield" (a DSL change; until then a continuous effect worded so ends at phasing too).
+
+## Bug hunt B019 — Trigger rules at the beginning of a step and for ward
+
+**Decision:** `TRIGGER_RULE` also applies to abilities that trigger at the beginning of a step and to ward, whose event is `BECAME_TARGET` with the targeted permanent as its cause. A rule with `kinds` or `causes` never fits the beginning of a step. A delayed trigger is neither doubled nor suppressed there.
+
+**Rationale:** CR 603.2d, 702.21a. The beginning of a step is no event kind of the DSL.
+
+**Alternatives:** suppressing delayed triggers too (they were not suppressed before, and a promised return or sacrifice would get lost).
+
+## Bug hunt B020 — Combat damage of one batch is one loss of life
+
+**Decision:** the combat damage that one batch deals to a player gives one `LIFE_LOST` occurrence, after the first `DAMAGE_DEALT`, with the total. It names a source only if there is just one. `DAMAGE_DEALT` and the life gained from lifelink stay one for each source, and so does damage outside combat. This refines "#30 FP-029 CR round 1", item 2.
+
+**Rationale:** CR 510.2, 603.2c. The player loses the life at the same time.
+
+**Alternatives:** naming the first source (an arbitrary one); merging the damage of a spell or ability too (it is not decided whether its parts are one event).
+
+## Bug hunt B021, B022 — What counts as an occurrence for "when you do"
+
+**Decision:** the host counts how often each instruction inside `ifActionTaken` was performed, not its events, and the reflexive trigger triggers as often as the most frequent one. Three milled cards are one occurrence, `REPEAT` 2 of it is two, and "mill three cards and draw a card" is one. An instruction without a logged event counts if the host noted that it changed something; one that can't fail, such as `SHUFFLE`, always counts. The payment of a cost and what happens inside an instruction don't count. `INCREASE_SPEED`, `REMOVE_FROM_COMBAT`, `BECOME_BLOCKED`, `PUT_STICKER`, `CHANGE_TARGETS`, `VOTE` and `NATIVE_EFFECT` still never count.
+
+**Rationale:** CR 603.12, 603.12a.
+
+**Alternatives:** adding up all instructions (one "sacrifice and draw" would trigger twice); an event for every action (a change of the event contract).
+
+## Bug hunt B023 — Steps of a turn whose player left
+
+**Decision:** the delayed triggers of a player who leaves are dropped. In the rest of that player's turn, a step still triggers the abilities of the others that name the step of `ALL_PLAYERS`, but none that need the active player ("that player").
+
+**Rationale:** CR 800.4d, 800.4j. The turn goes on without an active player, and "the next end step" is its end step.
+
+**Alternatives:** no triggers in such a turn (as before: a permanent exiled until the next end step came back a turn late).
+
+## Bug hunt B024 — State triggers are checked with every observed event
+
+**Decision:** whenever events are checked for triggers and a state trigger is registered, the state triggers are checked too, besides the check when triggers are put on the stack.
+
+**Rationale:** CR 603.8. A state that lasts only for a part of a resolution also counts. The registrations were already listed for the events, so a match without state triggers does no more work.
+
+**Alternatives:** a check after each instruction (misses states inside one).
+
+## Bug hunt B027 — What one "next time" prevention covers
+**Decision:** A use of a `Uses` prevention effect on damage covers every damage event of that source in the same batch, and queues its follow-up events once. The effect goes when the batch ends.
+**Rationale:** CR 615.8: the next time a source deals damage, all of that simultaneous damage is prevented.
+**Alternatives:** A shield-less effect that expires after the batch (needs the sources to be known when it is registered).
+
+## Bug hunt B029 — Timeout answer of a combat declaration
+**Decision:** The default stays the empty declaration where that is legal. Otherwise it is one declaration that meets the maximum of requirements, taken from the solver (ascending ids, not acting preferred on ties) and needing no cost.
+**Rationale:** A timeout must give a legal answer, the same one in every replay (R3).
+**Alternatives:** Rejecting the timeout, or asking again, which leaves the match stuck.
+
+## Bug hunt B015, B016, B017 — Mana sources whose output isn't certain
+
+**Decision:** offers also count mana abilities with a counted amount, abilities that tap and sacrifice their source for a choice of colors, and triggered mana with a choice. Such a source makes a cost payable only if a payment with it has been carried out in full on a scratch board; when the search reaches its limit, it doesn't count. The search for all other sources is unchanged. The colors of triggered mana are picked only in that preview: `mana_sources`, and with it every suggested payment, still leaves such a source out. A sacrificed source of any color is now asked for its output by number in the payment window, as a tapped one is.
+
+**Rationale:** CR 601.2g, 605.4a, 608.2h. Another activation can change a count, and three sacrificed sources of any color alone give more ways than the search looks at, so "maybe" would offer spells that can't be paid for.
+
+**Alternatives:** trust the listed output (offers spells that can't be paid for); answer the color choice automatically (the choice is the player's).
+
+## Bug hunt B018 — How often a repeatable cost is offered
+
+**Decision:** the bound is the mana the player can make, plus the objects for convoke, delve and improvise, plus what reductions take off, of which at most 64 count.
+
+**Rationale:** CR 601.2b, 601.2f. A bound may be too high, because the payment decides, but not too low. A definition can state any reduction (R12).
+
+**Alternatives:** try every number of payments (one search for each).
+
+## Bug hunt B039 — A spell's own minimum and set cost
+
+**Decision:** they join the effects of other objects on the total cost: every minimum first, then what sets the cost.
+
+**Rationale:** the order that `RuleSet::cost_stages` already uses.
+
+**Alternatives:** the spell's own effects last (a second order for the same effects).
+
+## Bug hunt B031/B032 — what a restarted game keeps of cards outside the game
+
+**Decision:** A restart puts leaders and signature spells into the command zone, keeps every outside-the-game pool, returns dungeons and persona/intrigue cards to their pools and supplementary command-zone cards to a reshuffled supplementary deck, and drops emblems. A companion that was revealed and not taken can be revealed again. A player who revealed none, or already took theirs, is not asked again.
+
+**Rationale:** REQ-TURN-003, CR 728.2, 903.3, 400.11a. The match keeps no deck list, so the companion candidates a player declined are gone after the pregame.
+
+**Alternatives:** keep the candidates in the match state for the whole game (more hidden state that forks would have to resample).
+
+## Bug hunt B035 — who proposes a shortcut under player control
+
+**Decision:** The player who decides calls the proposal; its proposer and first step are the seat that has priority.
+
+**Rationale:** CR 724.5, 733.2a. Steps are matched against the original chooser when the shortcut is applied.
+
+**Alternatives:** not offering shortcuts under player control.
+
+## Bug hunt B038 — a target selector that names a target
+
+**Decision:** Registration refuses it (the card is UNSUPPORTED).
+
+**Rationale:** REQ-ING-008. Targets are offered and rechecked without the other slots bound, so the restriction was ignored or nothing was legal.
+
+**Alternatives:** binding earlier targets in the announcement and the recheck (a feature of its own).
+
+## Bug hunt C009 — copying a spell that left the stack
+
+**Decision:** A spell that leaves the stack is kept as it last existed there while a waiting or stacked trigger copies it as its source or as an object of its event. A copy instruction with a target gets nothing once the target has left. Abilities and spells of a player who left the game are not kept.
+
+**Rationale:** CR 608.2h, 707.10. Storm and epic already worked this way; the trigger's instructions and bindings say which spell is meant.
+
+**Alternatives:** keeping every departed spell, which would also let effects that name a target copy it.
+
+## Bug hunt C014 — colors of a two-faced token copy
+
+**Decision:** A color exception of a two-faced token is one layer 1a change over both faces: the added colors if that gives each face its colors, or else the set colors. If both faces have the same copiable values, because the original copies something else, the token gets those values whole, with their mana value (C015).
+
+**Rationale:** CR 202.3b, 707.8a, 707.9b. The faces of a definition hold only the colors of a mana cost and a color indicator.
+
+**Alternatives:** writing the colors to the color indicator, which can't remove those of the mana cost.
+
+## Bug hunt C023 — whether the copy of a spell was cast
+
+**Decision:** The copy keeps the copied spell history, so costs, X and modes read as before, and its memory records that the history is a copied one. WAS_CAST is false for it, also after it became a token and after that left.
+
+**Rationale:** CR 400.7d, 601.2i, 707.10. The marker of a spell copy ends when the copy becomes a token, and a token that comes from a cast copy of a card was cast.
+
+**Alternatives:** testing for a token, which is wrong for a cast copy of a card.
+
+## Bug hunt C017 — the events of the other cards of a melded or merged permanent
+
+**Decision:** When a melded or merged permanent leaves the battlefield, its first card has the whole zone-change event. Each other card only has a "put into a graveyard" or "exiled" event without an origin, which no ability that looks back sees. Effects that follow the move, and "exile until", find every card; the number of moved objects counts the permanent once.
+
+**Rationale:** CR 731.3a, 603.6c. One permanent leaves and dies once, but each card is put into the new zone.
+
+**Alternatives:** a full zone-change event for each card (leaves-the-battlefield abilities would trigger once per card). Replacement effects still see only the permanent.
+
+## Bug hunt C022 — attachments in last known information
+
+**Decision:** The record of a departed permanent keeps, for each attachment, whether it was an Equipment or an Aura and who controlled it at that moment.
+
+**Rationale:** CR 608.2h, 700.9, REQ-CORE-003. An attachment can change or leave later.
+
+**Alternatives:** reading the attachments when the question is asked (wrong after they changed).
+
+## Bug hunt C024 — the owner of an ability on the stack
+
+**Decision:** `CONTROLLER_OF` and `OWNER_OF` an ability on the stack both name its controller, also after the same effect countered it.
+
+**Rationale:** CR 113.7a, 608.2h. The ability is no card, so it has no other owner in the engine.
+
+**Alternatives:** the owner of its source for `OWNER_OF` (the source can have left or have none).
+
+## Bug hunt C026/C028 — players who left, in questions about the past and the present
+
+**Decision:** "Each opponent", "each player" and a named player in a `HISTORY` query, a history predicate or an `opponent.max…ThisTurn/LastTurn` key include players who have left the game. Everything that reads the current game (counts of opponents, life, hands), static abilities included, leaves them out.
+
+**Rationale:** REQ-FMT-003, CR 800.4i, 608.2i. What a player did this turn happened, also when the loss of life is what made that player leave.
+
+**Alternatives:** forgetting them (a spell that defeats an opponent would undo "an opponent lost life this turn").
+
+## Bug hunt C030 — "until the end of your next turn" of a player who left
+
+**Decision:** It ends when that turn would have begun. When the player leaves during that very turn, it ends in the turn's cleanup step.
+
+**Rationale:** CR 800.4j, 800.4k; the same end as "until your next turn" and "until your next upkeep" of a player who left.
+
+**Alternatives:** the cleanup of the turn that takes its place (that turn belongs to somebody else).
+
+## Bug hunt C032/C033 — seats of a restarted game and the multiplayer starting life
+
+**Decision:** A player who had left keeps the seat, marked as having left, and is dealt nothing. Whether a game has more than two players is read from the seats, so a restarted short-leader match keeps 30 life. The 30 replaces only the preset's 25; another configured total stays.
+
+**Rationale:** REQ-TURN-003, REQ-FMT-002, CR 728.1, 800.4a, 903.12. Seat numbers, decks and saved matches refer to every seat.
+
+**Alternatives:** removing the seat (player ids would change), or counting the players left (the starting life would change during a game).
+
+## Bug hunt C001 — the Ring emblem
+
+**Decision:** the emblem is an ordinary emblem in the command zone. The number of temptations decides how many of its four abilities its definition has. An EVASION rule can name the attacker as `$attacker` in `blockedOnlyBy`.
+
+**Rationale:** REQ-SUB-003, CR 701.54c. The Ring-bearer has none of these abilities itself, so losing its abilities doesn't matter.
+
+**Alternatives:** giving the Ring-bearer SKULK (it could lose it); abilities that each test the count (the view would show abilities the emblem doesn't have yet).
+
+## Bug hunt C002/C003 — endure and fabricate without the permanent
+
+**Decision:** if SELF or a bound permanent has left the battlefield, nobody is asked and the tokens are created. An illegal target of an effect that endures is still skipped.
+
+**Rationale:** CR 701.63a, 702.123a, 608.2b, 608.2h. Counters can't be put on a permanent that is gone.
+
+**Alternatives:** still asking (one of the answers does nothing).
+
+## Bug hunt C037/C038 — history and resolution counts in the loop position
+
+**Decision:** the `conditions` component also holds the distance of comparisons that read the turn's history or the number of times the ability has resolved this turn, with the same cap as remembered numbers.
+
+**Rationale:** CR 104.4b, 603.4, 608.2c. Such a condition ends a chain. The cap still lets a real loop repeat its position.
+
+**Alternatives:** the raw counts (hide every real loop).
+
+## Bug hunt C034 — the timeout default of a shortcut vote
+
+**Decision:** A timeout accepts the proposal, but shortens it at the first own step that is not a pass. A timeout at a priority decision always passes, also when the player shortened at a pass and has to choose differently; the player's own answer can't. This amends "#335 FP-194 — Negotiating priority choices".
+
+**Rationale:** REQ-API-002, "#79 FP-077 — Timeout policy semantics", CR 733.2b, 733.2c. A player who shortens at a pass must do something else than pass, so the next timeout cast a spell for an absent player. With "Bug hunt C035" timeouts could even start and cancel the same cast forever. A timeout never acts for a player, also not by accepting an action that somebody else proposed.
+
+**Alternatives:** shortening at the first own step whatever it is (the bug); only a new default for the vote (a player who shortened and then left would still act).
+
+## Bug hunt C035 — a reversed action after a shortened shortcut
+
+**Decision:** The restriction to choose differently lasts until the player has taken an action. It stays while an action is open and after it was reversed, and it is part of the checkpoint during that time.
+
+**Rationale:** CR 733.2c, 734.1. A reversed action was not taken.
+
+**Alternatives:** a second field for the suspended restriction (the same information twice).
+
+## Bug hunt C041 — a chain of "you control" effects
+
+**Decision:** A static effect that gives control to the controller of its source depends on every control effect that applies to that source, also on one that changes nothing at that moment.
+
+**Rationale:** CR 613.1b, 613.8a. In a chain of such Auras, the one in the middle waits for the last one. Without the dependency, the first one was applied by its timestamp with a controller that its source no longer has at the end, so a player kept a creature through an Aura of another player.
+
+**Alternatives:** evaluating layer 2 again until nothing changes (the base controllers stay the same, so the order and the result do too).
+
+## Bug hunt D001 — entry bonuses that ask about other casts
+
+**Decision:** "~ enters with [counters] if you didn't cast it" and "if you cast it from your graveyard" or "from exile" stay unread. Only "if you cast it" and "if you cast it from your hand" are read.
+
+**Rationale:** REQ-ING-006. The entry replacement matcher knows a cast by the controller, from the hand or from anywhere. It has no negated test and no other origin, and an unread line is better than one read as its opposite.
+
+**Alternatives:** new matcher filters like those of enters triggers (an engine extension, not a fix of the reading).
+
+## Bug hunt D010, D011 — a bot whose answers are refused
+
+**Decision:** `RandomLegal::retry` and `DemoBot::retry` take the number of refusals of the open request. Every second refused number and every sixteenth other refused answer is followed by the request's own default. `play`, the bindings and the CLI use them.
+
+**Rationale:** REQ-TEST-001. The chance that a random answer is legal falls exponentially with the number of creatures that must attack or block. The default is legal by construction, and the same seed still gives the same answers.
+
+**Alternatives:** counting inside `answer` (it can't tell a refusal from a caller that draws many samples of one request, which must stay uniform); a larger budget.
+
+## Bug hunt D025 — companions in a determinized fork
+
+**Decision:** A fork for one player offers another player only companions that are public: the revealed one, or all with open deck lists. If that player is being asked, the question stays with an empty offer. If they are still to be asked, the fork doesn't ask them.
+
+**Rationale:** REQ-API-004, REQ-CORE-004, CR 103.2b. The host prior describes no sideboard, so nothing can be sampled. An offer, or a later question, would tell something of the real sideboard.
+
+**Alternatives:** an invented companion from the registered cards (most decks have none); hiding the options in the views only (the question itself still offered an id that the fork couldn't use).
+
+## Bug hunt D026 — the id in `StackResolvedEvent`
+
+**Decision:** `objectId` is always the id of the entry that left the stack, for every viewer.
+
+**Rationale:** REQ-NET-004, REQ-CORE-004. Events are redacted against the state after the call, where the entry is gone, so the id was always `null`. Everybody saw the entry with its id on the stack. For a face-down spell the event holds the id only.
+
+**Alternatives:** redacting against the state before the call (it lacks entries that were put on the stack and resolved in the same call).
+
+## Bug hunt D023 — rules that skip a step
+
+**Decision:** a static `SKIP` rule is reported as a fault at registration unless it names the step `DRAW` or the turn `EXTRA`.
+
+**Rationale:** REQ-ING-008. Only those two are carried out. Any other step registered without a fault and did nothing.
+
+**Alternatives:** carrying out every step (new behaviour that no parsed text asks for); leaving the definition silent (the bug).
+
+## Bug hunt D039/D040 — both cards of a melded permanent that left
+
+**Decision:** `objectAfter` of a leaves-the-battlefield event names every card of a melded or merged permanent that went to the same zone. A history query counts one permanent when it asks what moved from the battlefield, and every card when it asks what was put into a zone (`from` missing or `as: "ARRIVED"`).
+
+**Rationale:** CR 731.3a. One permanent leaves, but an effect that follows it finds each of its cards, as FOLLOW_MOVE already does.
+
+**Alternatives:** a second trigger for the other card (the permanent died only once).

@@ -656,6 +656,7 @@ No floats; enum values are UPPER_SNAKE. `HolderView` is `{kind: "OBJECT" | "PLAY
 | `TriggerPutOnStackEvent` | `controllerId`, `sourceId`, `stackObjectId`, `abilityId`, `announcement` |
 | `SpellCastEvent` | `playerId`, `objectId`, `announcement` |
 | `AbilityActivatedEvent` | `playerId`, `sourceId`, `stackObjectId` (`null` for a mana ability), `announcement` |
+| `StackResolvedEvent` | `controllerId`, `objectId` (the entry that left the stack) |
 | `TriggerRemovedEvent` | `controllerId`, `sourceId`, `abilityId`, `reason` (`INTERVENING_IF_FALSE`, `NO_LEGAL_TARGETS`) |
 | `CostPaidEvent` | `playerId`, `sourceId`, `costKinds`, `objectIds`, `withheldObjectCount` |
 | `DesignationChangedEvent` | `designation`, `holder`, `value` (`true`, an integer or a text) |
@@ -684,6 +685,7 @@ the command zone), and *identified* iff visible with its card. Player ids are al
 |---|---|
 | TriggerPutOnStack, TriggerRemoved | controller and reason always; `sourceId` / `stackObjectId` iff visible; `abilityId` iff the source is identified |
 | `announcement` of an event or of a stack entry in a view: `{abilityId, modes, targets: [{slot, target: HolderView}]}` | everybody if the source was public information when the announcement was complete, else only the players who could identify the source and the controller; otherwise `null` in an event and omitted in a view. `abilityId` is `null` for a spell; a target's `id` is `null` if the object isn't visible. Never for what a sandbox command injected or put on the stack |
+| StackResolved | everything always: ids of stack entries are public |
 | CostPaid | player and cost kinds always; `sourceId` iff visible; `objectIds` the visible ones in order, `withheldObjectCount` the rest |
 | DesignationChanged | player holder: all shown; visible object: all shown; hidden object: `designation` and `value` null, `holder` `{OBJECT, null}` |
 | Transform | `objectId` iff visible; `faceIndex` iff identified |

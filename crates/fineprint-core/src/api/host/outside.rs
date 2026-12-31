@@ -610,6 +610,7 @@ impl World {
                 return Ok(());
             };
             let request = MoveRequest::new(ZoneKind::Exile);
+            let companion = self.play.companions.get(&player).copied();
             let Some(id) = self.bring_in(choices, player, &open[at], request)? else {
                 return Ok(());
             };
@@ -623,10 +624,16 @@ impl World {
                 .object(id)
                 .is_some_and(|o| o.zone == ZoneId::Exile)
             {
-                let card = self
-                    .zones
-                    .send_outside(id, OutsidePool::Lesson)
-                    .map_err(broken)?;
+                let pool = match open[at].place {
+                    Place::Pool(pool, _) => pool,
+                    _ => OutsidePool::Lesson,
+                };
+                let card = self.zones.send_outside(id, pool).map_err(broken)?;
+                if pool == OutsidePool::Companion
+                    && let Some(entry) = companion
+                {
+                    self.play.companions.insert(player, entry);
+                }
                 declined.insert(card);
             }
         }

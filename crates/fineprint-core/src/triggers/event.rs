@@ -625,6 +625,9 @@ pub fn events_from_batch(batch: &ExecutedBatch) -> Vec<TriggerEvent> {
 /// life change) and same-zone repositions that keep their id (CR 400.7) produce none; damage
 /// dealt to a player produces the damage occurrence followed by its life-loss occurrence
 /// (CR 120.3a), unless the executor reports [`Outcome::DamageWithoutLifeLoss`] (CR 120.3b).
+/// The combat damage dealt to one player in the batch causes a single life-loss occurrence, after
+/// the first damage occurrence, with the total; its subject is the source only if there is just one
+/// (CR 510.2).
 ///
 /// After an event's own occurrences come its lost attachment links
 /// ([`ExecutedEvent::unattached`]): one `UNATTACHED` occurrence per record, in record order,
@@ -639,8 +642,38 @@ pub fn events_from_batch(batch: &ExecutedBatch) -> Vec<TriggerEvent> {
 #[must_use]
 pub fn events_from_batch_with_lki(batch: &ExecutedBatch, lki: &LkiStore) -> Vec<TriggerEvent> {
     let mut out = Vec::new();
+    // Where in `out` the loss of life of each player dealt combat damage is.
+    let mut losses: BTreeMap<PlayerId, usize> = BTreeMap::new();
     for executed in &batch.events {
+        let start = out.len();
         trigger_events(executed, lki, &mut out);
+        if matches!(
+            executed.instance.event(),
+            GameEvent::Damage { combat: true, .. }
+        ) && let Some(at) = (start..out.len()).find(|&i| out[i].kinds == [EventKind::LifeLost])
+            && let Some(player) = out[at].subject_player
+        {
+            let Some(&first) = losses.get(&player) else {
+                losses.insert(player, at);
+                continue;
+            };
+            // CR 510.2, 603.2c. The simultaneous combat damage makes the player lose life once.
+            let more = out.remove(at);
+            let total = [&out[first], &more]
+                .into_iter()
+                .filter_map(|e| match e.fields.get("amount") {
+                    Some(EventField::Value(FilterValue::Int(n))) => Some(*n),
+                    _ => None,
+                })
+                .fold(0, i64::saturating_add);
+            let merged = out[first].clone().with_int("amount", total);
+            // No single source caused it.
+            out[first] = if merged.subject_pre == more.subject_pre {
+                merged
+            } else {
+                merged.with_object(None, None)
+            };
+        }
     }
     out
 }

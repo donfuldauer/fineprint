@@ -498,8 +498,7 @@ func _arts(decks: Array[UiTypes.DeckListing]) -> PackedStringArray:
 	return out
 
 func _on_finished(result: int) -> void:
-	# Effects that start now would still run as the program ends.
-	if options.text("quit") == "end": return quit()
+	if options.text("quit") == "end": quit()
 	if match_flow.state.view == null: return leave()
 	vfx.victory(result)
 	Sound.sfx("victory" if result > 0 else "defeat" if result < 0 else "draw.game")

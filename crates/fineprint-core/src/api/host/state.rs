@@ -182,6 +182,8 @@ impl World {
                 .push(TriggerEvent::new(vec![EventKind::PhasedIn]).with_object(Some(id), Some(id)));
         }
         self.refresh_statics(&changed)?;
+        // CR 702.26f. A control effect can have ended in the meantime.
+        events.extend(self.sync_controllers(None)?);
         for id in returning {
             self.prepare_permanent(id, true)?;
         }
@@ -280,6 +282,7 @@ impl World {
         indirect: bool,
         controller: Option<PlayerId>,
     ) -> Result<(), ChoiceError> {
+        self.play.hooks.flow.noted = true;
         if let Some(player) = controller {
             self.play.phased_under.insert(id, player);
         }
@@ -491,6 +494,7 @@ impl StateHost for World {
     fn flip_face(&mut self, id: ObjectId, convert: bool) -> Result<(), ChoiceError> {
         let p = self.permanents.get_mut(id).map_err(err)?;
         p.transformed = !p.transformed;
+        self.play.hooks.flow.noted = true;
         self.game
             .stamp_object(id, crate::layers::StampReason::TransformedOrConverted)
             .map_err(err)?;
@@ -609,6 +613,24 @@ impl StateHost for World {
         )
         .map_err(unasked)
     }
+    fn phase_out_together(&mut self, objects: &[(ObjectId, bool)]) -> Result<(), ChoiceError> {
+        if objects.is_empty() {
+            return Ok(());
+        }
+        // CR 702.26d. One event, with one pre-event board for lookback.
+        let before = self.clone();
+        let mut ids = Vec::new();
+        let mut events = Vec::new();
+        for &(id, indirect) in objects {
+            self.apply_phase_out(id, indirect, before.live_controller(id))?;
+            ids.push(id);
+            events.push(
+                TriggerEvent::new(vec![EventKind::PhasedOut]).with_object(Some(id), Some(id)),
+            );
+        }
+        self.refresh_statics(&ids).map_err(unasked)?;
+        self.observe(&before, &events).map_err(unasked)
+    }
     fn change_control(
         &mut self,
         changes: &[(ObjectId, PlayerId)],
@@ -617,7 +639,7 @@ impl StateHost for World {
     ) -> Result<(), ChoiceError> {
         let held = |w: &World, id| w.permanents.get(id).map(|p| p.controller());
         let before: Vec<_> = changes.iter().map(|&(id, _)| held(self, id)).collect();
-        self.change_controllers(changes, duration, source)?;
+        self.play.hooks.flow.noted |= self.change_controllers(changes, duration, source)?;
         // An effect that gives a player what they already control is no control change.
         let former = changes
             .iter()
@@ -745,6 +767,9 @@ impl StateHost for World {
         Ok(onto)
     }
     fn note_keyword_action(&mut self, action: KeywordAction) -> Result<(), ChoiceError> {
+        // CR 603.12. A player who could not blight has not done it.
+        self.play.hooks.flow.noted |=
+            !matches!(action, KeywordAction::Blighted { creature: None, .. });
         if let KeywordAction::Mutated { object } = action {
             self.record_mutation(object);
         }
@@ -823,6 +848,7 @@ impl StateHost for World {
     ) -> Result<(), ChoiceError> {
         use crate::triggers::EventField;
         use fineprint_dsl::ability::FilterValue;
+        self.play.hooks.flow.noted = true;
         let mut event = TriggerEvent::new(vec![EventKind::Explore])
             .with_player(controller)
             .with_object(Some(object), Some(object));
@@ -901,16 +927,16 @@ impl StateHost for World {
         limit: i64,
     ) -> Result<bool, Interrupt> {
         use crate::choice::*;
-        if !self.object(card).is_some_and(|o| o.mana_value <= limit)
-            || !self.face(card).is_some_and(|f| {
-                !play::has_type(f, "Land") && self.free_spell_supported(p, card, f)
-            })
-        {
+        let options = self.free_options(p, card, limit)?;
+        let Some((_, first)) = options.first() else {
             return Ok(false);
-        }
+        };
+        let crate::casting::CastKind::Spell { face_index, .. } = first.kind else {
+            return Ok(false);
+        };
         let action = ChoiceResponse::InitiateCast {
             object: card,
-            face_index: 0,
+            face_index,
             cast_mode: "DISCOVER".into(),
         };
         let request = PendingChoiceRequest {
@@ -942,7 +968,7 @@ impl StateHost for World {
         if response != action {
             return Ok(false);
         }
-        self.cast_nested(c, p, card, Some(vec![]))?;
+        self.cast_free_option(c, p, card, &options)?;
         Ok(!self.play.reversed && self.zones.object(card).is_none())
     }
 }

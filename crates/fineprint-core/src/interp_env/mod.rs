@@ -147,7 +147,7 @@ impl<W: ObjectWorld> StateInterpEnv<'_, W> {
                 v.designations.insert("TRANSFORMED".into());
             }
         }
-        v.was_cast = self.memory(id).and_then(Memory::spell_history).is_some();
+        v.was_cast = self.memory(id).is_some_and(Memory::was_cast);
         v.counters = self.events.markers().counters(id);
         Some(complete(v))
     }
@@ -213,20 +213,23 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
         // CR 111.6. Token marks are per card and outlive the object. A spell copy only
         // became a token after it left the stack.
         v.is_token = r.zone().kind() != ZoneKind::Stack && self.events.markers().is_token(r.card());
-        v.mana_value = r
-            .characteristics()
-            .mana_value(mana_context(r.zone().kind(), Some(r.memory())));
+        v.mana_value = r.fixed_mana_value().unwrap_or_else(|| {
+            r.characteristics()
+                .mana_value(mana_context(r.zone().kind(), Some(r.memory())))
+        });
         if let Some(p) = r.permanent() {
             v.tapped = p.status().tapped;
             v.attacking = matches!(p.combat().attack, AttackState::Attacking(_));
             v.blocking = !p.combat().blocking.is_empty();
+            v.entered_this_turn = p.entered_turn() == self.turn_number();
+            v.last_attached = Some(r.attached_as());
             v.designations = p.designations().keys().cloned().collect();
             // CR 701.27h: a double-faced permanent with its back face up.
             if p.transformed {
                 v.designations.insert("TRANSFORMED".into());
             }
         }
-        v.was_cast = r.memory().spell_history().is_some();
+        v.was_cast = r.memory().was_cast();
         Some(complete(v))
     }
     fn player_stat(&self, p: PlayerId, stat: &PlayerStat) -> Option<i64> {
@@ -277,6 +280,9 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
     }
     fn history(&self) -> &History {
         self.events.history()
+    }
+    fn cards_moved_with(&self, id: ObjectId) -> &[ObjectId] {
+        self.events.other_cards(id)
     }
     fn attached_to(&self, id: ObjectId) -> Option<Referent> {
         Some(referent(self.permanents.get(id)?.attached_to()?))

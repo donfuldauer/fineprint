@@ -541,6 +541,11 @@ impl CopiableValues {
         }
     }
 
+    /// Whether the colors were set or kept by a copy exception (CR 707.9b).
+    pub(crate) fn colors_pinned(&self) -> bool {
+        self.colors_pinned
+    }
+
     /// Copiable values from characteristics and a mana-value provenance, for example those of
     /// an [`Evaluated`] ([`Evaluated::mana_value_provenance`]); [`copiable_values`] builds them
     /// this way. The inverse of [`CopiableValues::provenance`].
@@ -745,7 +750,7 @@ pub fn copiable_effect(
 
 /// The layer-1a modification of `values`: plain values as [`LayerModification::CopyValues`],
 /// any other provenance as [`LayerModification::CopyValuesWithProvenance`].
-fn copy_modification(values: &CopiableValues) -> LayerModification {
+pub(crate) fn copy_modification(values: &CopiableValues) -> LayerModification {
     let characteristics = Box::new(values.characteristics.clone());
     let provenance = values.provenance();
     if provenance.is_plain() {

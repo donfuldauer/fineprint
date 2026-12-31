@@ -152,9 +152,11 @@ pub struct ObjectView {
     pub designations: BTreeSet<String>,
     /// Counters on the object by kind.
     pub counters: BTreeMap<String, i64>,
+    /// For last known information: what was attached to the object as it left.
+    pub(crate) last_attached: Option<Vec<(ObjectId, crate::memory::AttachedAs)>>,
 }
 
-crate::rename::rename_ids!(ObjectView { id, timestamp } keep { zone, owner, controller, characteristics, mana_value, power, toughness, loyalty, defense, zone_position, is_token, face_down, tapped, attacking, blocking, entered_this_turn, was_cast, keywords, designations, counters });
+crate::rename::rename_ids!(ObjectView { id, timestamp, last_attached } keep { zone, owner, controller, characteristics, mana_value, power, toughness, loyalty, defense, zone_position, is_token, face_down, tapped, attacking, blocking, entered_this_turn, was_cast, keywords, designations, counters });
 
 impl ObjectView {
     /// A view with the given identity and characteristics (REQ-DSL-003): controller `None`;
@@ -190,6 +192,7 @@ impl ObjectView {
             keywords: BTreeSet::new(),
             designations: BTreeSet::new(),
             counters: BTreeMap::new(),
+            last_attached: None,
         }
     }
 }
@@ -234,8 +237,17 @@ pub trait InterpEnv {
     }
     /// Every player, in seat (turn) order.
     fn players(&self) -> Vec<PlayerId>;
+    /// The players who left the game, in seat order. Only for questions about past events.
+    fn departed_players(&self) -> Vec<PlayerId> {
+        Vec::new()
+    }
     /// The active player, if any.
     fn active_player(&self) -> Option<PlayerId>;
+    /// Who comes first in APNAP order (CR 101.4): the active player or, once that player has
+    /// left, the next one in turn order.
+    fn first_in_order(&self) -> Option<PlayerId> {
+        self.active_player()
+    }
     /// Whether the given player is taking this turn, including shared turns.
     fn is_active(&self, id: PlayerId) -> bool {
         self.active_player() == Some(id)
@@ -329,12 +341,22 @@ pub trait InterpEnv {
     fn event_log(&self) -> Option<&crate::events::EventLog> {
         None
     }
+    /// The new objects of the other cards of the melded or merged permanent that became `id`
+    /// (CR 731.3a).
+    fn cards_moved_with(&self, _id: ObjectId) -> &[ObjectId] {
+        &[]
+    }
     /// The object or player `object` is attached to, if any (an Aura or similar can be
     /// attached to a player). `ENCHANTED`, `EQUIPPED` and `ATTACHED_TO` all read this.
     fn attached_to(&self, object: ObjectId) -> Option<Referent>;
     /// What an object that has gone was attached to when it left (CR 608.2h), for `ATTR` only.
     /// `None` for an object that is still there. The default knows no such host.
     fn last_attached_to(&self, _object: ObjectId) -> Option<Referent> {
+        None
+    }
+    /// The controller of the ability `_id` on the stack, or of one that left it during the effect
+    /// being carried out (CR 113.7a, 608.2h). The default knows no abilities on the stack.
+    fn ability_controller(&self, _id: ObjectId) -> Option<PlayerId> {
         None
     }
     /// The defending player `attacker`'s abilities refer to (CR 508.5): the player `attacker`

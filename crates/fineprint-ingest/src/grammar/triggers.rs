@@ -4216,6 +4216,23 @@ fn once_when_accepted(envelope: &mut Value) -> Option<()> {
     Some(())
 }
 
+/// CR 603.2h. The two abilities that `disjoint_heads` makes of one printed ability `id` share its
+/// one decision in a turn.
+pub(super) fn one_decision(
+    id: &str,
+    halves: Vec<fineprint_dsl::ability::AbilityAST>,
+) -> Option<Vec<fineprint_dsl::ability::AbilityAST>> {
+    let mut nodes = serde_json::to_string(&halves).ok()?;
+    if !nodes.contains("turn.accepted.") {
+        return Some(halves);
+    }
+    let shared = format!("\"turn.accepted.{id}\"");
+    for i in 0..halves.len() {
+        nodes = nodes.replace(&format!("\"turn.accepted.{id}e{i}\""), &shared);
+    }
+    serde_json::from_str(&nodes).ok()
+}
+
 // CR 400.7, 611.2c, 614.12. Lock the grant on the stack object
 // only. A spell copy and the later permanent have fresh identities.
 pub(super) fn cast_entry(pair: Pair<'_, Rule>, envelope: &mut Value) -> Option<Value> {

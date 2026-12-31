@@ -18,15 +18,15 @@ pub mod damage;
 
 pub use attack::{
     AttackCandidate, AttackHost, AttackIllegal, AttackOptions, AttackOutcome, AttackState,
-    Declaration, apply_protector_changes, attack_costs, attack_options, check_declaration,
-    declare_attackers, declare_attackers_payload, max_requirements, requirements_obeyed,
-    total_attack_cost,
+    Declaration, apply_protector_changes, attack_costs, attack_options, attack_witness,
+    check_declaration, declare_attackers, declare_attackers_payload, max_requirements,
+    requirements_obeyed, total_attack_cost,
 };
 pub use block::{
     BlockCandidate, BlockDeclaration, BlockEvents, BlockHost, BlockIllegal, BlockOptions,
     BlockOutcome, BlockState, apply_blocks, block_costs, block_options, block_requirements_obeyed,
-    check_block_declaration, declare_blockers, declare_blockers_payload, max_block_requirements,
-    total_block_cost,
+    block_witness, check_block_declaration, declare_blockers, declare_blockers_payload,
+    max_block_requirements, total_block_cost,
 };
 pub use damage::{
     Assignment, Attacked, CombatDamage, CombatantFacts, DamageHost, DamageIllegal, DamageOutcome,

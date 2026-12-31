@@ -311,7 +311,7 @@ pub fn model(o: &EvOracle, ev: &OmniscientEvent) -> EngineDomainEvent {
         },
         OmniscientEvent::StackResolved { controller, object } => EngineDomainEvent::StackResolved {
             controller_id: pstr(*controller),
-            object_id: vis_id(o, *object),
+            object_id: Some(ostr(*object)),
         },
         OmniscientEvent::AttackDeclared { attacker, target } => EngineDomainEvent::AttackDeclared {
             attacker_id: vis_id(o, *attacker),
