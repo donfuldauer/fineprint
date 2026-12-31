@@ -6,7 +6,7 @@
 mod colored_mana;
 mod land_mana;
 use crate::choice::Decided;
-pub(super) use land_mana::{Made, OwnOutput, Recipient};
+pub(super) use land_mana::{Made, OwnOutput, Recipient, with_paid_x};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::payments::CostFault;
@@ -59,7 +59,7 @@ fn encode_entrant(view: &crate::interp::ObjectView, out: &mut Vec<u8>) {
 }
 
 /// The most mana that one activation of a mana ability adds. Definitions are untrusted.
-const MAX_MANA_UNITS: usize = 4096;
+pub(super) const MAX_MANA_UNITS: usize = 4096;
 /// The use keys of resolved permissions for one cast in all. They last past the turn.
 pub(super) const ONE_CAST_IN_ALL: &str = "turn.accepted.cast.resolved.";
 
@@ -2248,7 +2248,9 @@ impl World {
                 || has_type(face, "Creature"),
                 |v| v.characteristics.card_types.contains("Creature"),
             );
-            if controller != Some(p) {
+            // CR 605.3a. A rule can let a player tap what others control for mana.
+            let anothers = controller != Some(p);
+            if anothers && !self.may_tap_anothers(p, id) {
                 continue;
             }
             for s in self.intrinsic_types(id, live.as_ref()) {
@@ -2266,6 +2268,9 @@ impl World {
             }
             for a in self.activated_abilities(id, live.as_ref()) {
                 let name = &a.base.ability_id;
+                if anothers && !Self::only_taps(&a) {
+                    continue;
+                }
                 // CR 107.6. A {Q} can untap the source for its {T}.
                 if (!perm.status().tapped
                     || !a.cost.contains(&CostAST::TapSource)
@@ -5332,6 +5337,20 @@ impl World {
                 });
             }
         }
+        let ignorable = self.ignore_routes(p).into_iter().map(|(id, _)| id);
+        for object in ignorable.collect::<BTreeSet<_>>() {
+            if !self
+                .payable_routes(p, object, super::specials::IGNORE)
+                .is_empty()
+            {
+                out.push(SpecialCandidate {
+                    kind: super::specials::IGNORE.into(),
+                    object,
+                    could_begin_to_cast: false,
+                    available: true,
+                });
+            }
+        }
         if let Some(&(object, _)) = self.play.companions.get(&p)
             && !self.payable_routes(p, object, "COMPANION").is_empty()
         {
@@ -5420,6 +5439,9 @@ impl World {
         };
         if let Some(stamp) = route.end_group {
             return self.end_resolved_group(id, p, stamp);
+        }
+        if action_kind == super::specials::IGNORE {
+            return self.ignore_named(p, id, route);
         }
         if action_kind == "COMPANION" {
             return self.take_companion(p, id);

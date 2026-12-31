@@ -237,6 +237,8 @@ wire_enum! {
         SameGraveyard => "SAME_GRAVEYARD",
         /// All of them have one creature type in common (CR 205.3m).
         SharedCreatureType => "SHARED_CREATURE_TYPE",
+        /// All of them have one color in common (CR 105.2).
+        SharedColor => "SHARED_COLOR",
         /// They share a card type.
         SharesCardType => "SHARES_CARD_TYPE",
         /// Any number of them up to `count`, also none.
@@ -269,6 +271,7 @@ impl CostGroup {
                 | CostGroup::SameGraveyard
                 | CostGroup::SharesCardType
                 | CostGroup::SharedCreatureType
+                | CostGroup::SharedColor
                 | CostGroup::UpTo
         )
     }
@@ -649,6 +652,10 @@ impl CostAST {
                 count: Some(Literal(2..)),
                 ..
             } => (selector, *zone),
+            CostAST::RevealMany {
+                selector,
+                count: Literal(2..),
+            } => (selector, Zone::Hand),
             _ => return false,
         };
         matches!(selector, ObjectSelectorAST::Filter(_))

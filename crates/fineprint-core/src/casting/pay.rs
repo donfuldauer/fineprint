@@ -383,6 +383,9 @@ pub trait PayState: crate::txn::Transactional {
     /// CR 601.2i: the spell becomes cast; records `history` in its Memory (SRS 2.6).
     fn record_cast(&mut self, player: PlayerId, stack_object: ObjectId, history: SpellHistory);
 
+    /// Notes the mana spent on a cost that is not one of a spell or an activated ability.
+    fn mana_spent_otherwise(&mut self, _spent: &[crate::mana::ManaUnit]) {}
+
     /// CR 106.6a, 601.2h. Apply effects carried by the actual spent
     /// units after all costs succeed and before detecting cast triggers.
     /// A state without such effects needs no extra work.
@@ -787,6 +790,10 @@ fn pay_in_place<S: PayState>(
     }
     txn.state_mut().set_items_ahead(None);
 
+    // CR 118.12. What a payment during a resolution took.
+    if !matches!(payment, PaymentUse::Announcement(_)) {
+        txn.state_mut().mana_spent_otherwise(&spent);
+    }
     // CR 601.2i: step 9, the spell becomes cast.
     if let PaymentUse::Announcement(mut history) = payment {
         history.costs_paid.extend(costs_paid);

@@ -1309,6 +1309,10 @@ impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
         self.inner.record_cast(player, stack_object, history);
     }
 
+    fn mana_spent_otherwise(&mut self, spent: &[crate::mana::ManaUnit]) {
+        self.inner.mana_spent_otherwise(spent);
+    }
+
     fn mana_spent_on_cast(
         &mut self,
         player: PlayerId,

@@ -55,6 +55,12 @@ pub(super) fn counts_for(event: &TriggerEvent, key: &str) -> bool {
     }
 }
 
+/// The field with how much mana of the type `mana` was spent: `mana.{B}` for black.
+pub(super) fn upkeep_mana(mana: crate::mana::ManaType) -> String {
+    let symbol = mana.color().map_or('C', |color| color.letter());
+    format!("{}{{{symbol}}}", crate::triggers::SPENT_MANA)
+}
+
 impl World {
     /// CR 601.2i. What triggers can ask about the spell `id` as it was cast.
     pub(super) fn cast_details(&self, event: &mut TriggerEvent, id: ObjectId) {
@@ -318,9 +324,18 @@ impl World {
             return Ok(());
         }
         let source = self.play.hooks.current.as_ref().and_then(|ctx| ctx.source);
-        self.detect_events(&[TriggerEvent::new(vec![EventKind::CumulativeUpkeepPaid])
+        let mut event = TriggerEvent::new(vec![EventKind::CumulativeUpkeepPaid])
             .with_player(player)
-            .with_object(source, source)])
+            .with_object(source, source);
+        // CR 702.24a. How much mana of each type the whole payment took.
+        let paid = self.play.hooks.paid_attributes.as_ref();
+        for mana in crate::mana::ManaType::ALL {
+            let key = upkeep_mana(mana);
+            let n = paid.and_then(|(_, attrs)| attrs.get(&key).copied());
+            let n = EventField::Value(FilterValue::Int(n.unwrap_or(0)));
+            event = event.with_field(&key, n);
+        }
+        self.detect_events(&[event])
     }
 
     /// CR 615.6, 615.13. Damage that one batch would have dealt was prevented, by recipient.

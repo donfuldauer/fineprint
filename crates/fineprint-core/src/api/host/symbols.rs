@@ -100,6 +100,10 @@ fn value_zone(cost: &CostAST) -> Option<Zone> {
             count: Some(V::Literal(1)),
             ..
         } => (*zone, selector),
+        CostAST::Sacrifice {
+            selector,
+            count: V::Literal(1),
+        } => (Zone::Battlefield, selector),
         _ => return None,
     };
     let ObjectSelectorAST::Filter(filter) = selector else {
@@ -148,8 +152,9 @@ pub(super) fn has_x(nodes: &[CostAST]) -> bool {
 fn lock_amounts(nodes: &mut [CostAST], x: Option<u64>) -> Option<()> {
     for node in nodes.iter_mut().filter(|n| counted_x(n)) {
         if value_zone(node).is_some() {
-            let (CostAST::Discard { selector, .. } | CostAST::ExileFromZone { selector, .. }) =
-                node
+            let (CostAST::Discard { selector, .. }
+            | CostAST::Sacrifice { selector, .. }
+            | CostAST::ExileFromZone { selector, .. }) = node
             else {
                 return None;
             };
@@ -484,6 +489,10 @@ pub(super) struct XLaw {
 
 /// What a rule can say about the payment of the spell or ability that states it.
 const X_LAWS: [&str; 5] = ["xMin", "xMax", "xOnly", "manaOnlyFrom", "manaOnlyColor"];
+/// The value of `xOnly` for colored mana of which no two are of the same color.
+pub(super) const EACH_COLOR_ONCE: &str = "EACH_COLOR_ONCE";
+/// The member with the keyword of the additional cost without which `xMin` says nothing.
+pub(super) const IF_ADDITIONAL: &str = "ifAdditional";
 
 /// The qualities of a source of mana that `manaOnlyFrom` can name.
 const ONLY_FROM: [&str; 7] = [
@@ -530,6 +539,7 @@ pub(super) fn x_law_fault(rule: &RuleModification) -> Option<String> {
         Some("ACTIVATE") => text("ability").is_some() && !rule.params.contains_key("castMode"),
         _ => false,
     };
+    let casts = text("action") == Some("CAST");
     let sound = scope
         && states_x(rule)
         && rule.cost.is_none()
@@ -542,10 +552,16 @@ pub(super) fn x_law_fault(rule: &RuleModification) -> Option<String> {
             .params
             .get("xMax")
             .is_none_or(|v| serde_json::from_value::<V>(v.clone()).is_ok())
-        && rule
-            .params
-            .get("xOnly")
-            .is_none_or(|v| v.as_str().is_some_and(|c| only_color(c).is_some()))
+        && rule.params.get("xOnly").is_none_or(|v| {
+            v.as_str()
+                .is_some_and(|c| only_color(c).is_some() || c == EACH_COLOR_ONCE && casts)
+        })
+        && rule.params.get(IF_ADDITIONAL).is_none_or(|v| {
+            v.as_str().is_some_and(|k| !k.is_empty())
+                && casts
+                && rule.params.len() == 4
+                && rule.params.contains_key("xMin")
+        })
         && rule.params.get("castMode").is_none_or(|v| v.is_string())
         && rule.params.get("manaOnlyFrom").is_none_or(|v| {
             v.as_str().is_some_and(|q| ONLY_FROM.contains(&q))
@@ -556,8 +572,10 @@ pub(super) fn x_law_fault(rule: &RuleModification) -> Option<String> {
             .get("manaOnlyColor")
             .is_none_or(|v| v == "CHOSEN" && !rule.params.contains_key("castMode"))
         && rule.params.keys().all(|key| {
-            matches!(key.as_str(), "action" | "objects" | "ability" | "castMode")
-                || X_LAWS.contains(&key.as_str())
+            matches!(
+                key.as_str(),
+                "action" | "objects" | "ability" | "castMode" | IF_ADDITIONAL
+            ) || X_LAWS.contains(&key.as_str())
         });
     (!sound).then(|| {
         "PROHIBITION xMin, xMax, xOnly, manaOnlyFrom, manaOnlyColor: they need the action CAST, \
@@ -596,6 +614,10 @@ impl World {
         modes: &[u32],
         costs: &CostChoice,
     ) -> Vec<CostAST> {
+        self.payable_with_life(req.caster, self.added_nodes(req, modes, costs))
+    }
+
+    fn added_nodes(&self, req: &CastRequest, modes: &[u32], costs: &CostChoice) -> Vec<CostAST> {
         let mut extra = vec![];
         let rules = self.additional_rules(req);
         // CR 118.8, 601.2h. "Any number" is one payment of a set,
@@ -617,6 +639,10 @@ impl World {
                         }
                         | CostAST::ExileFromZone {
                             count: Some(V::Literal(n)),
+                            ..
+                        }
+                        | CostAST::RemoveSelectedCounters {
+                            amount: V::Literal(n),
                             ..
                         },
                     ) = extra.get_mut(index)
@@ -782,6 +808,10 @@ impl World {
             prop.costs.x,
             &mut answers,
         ));
+        if self.breaks_cost_law(req, &prop.costs) {
+            return (unpayable(), vec![]);
+        }
+        self.settle_evidence(req, prop, &mut extra);
         // CR 601.2f, 602.2b. Determine fractional life charges together.
         // Paying the first item cannot change the price of a later one.
         for part in std::iter::once(&mut basis).chain(extra.iter_mut()) {
@@ -893,6 +923,7 @@ impl World {
                 };
                 let text = |key: &str| rule.params.get(key).and_then(serde_json::Value::as_str);
                 if !states_x(rule)
+                    || rule.params.contains_key(IF_ADDITIONAL)
                     || text("ability") != ability
                     || text("castMode").is_some_and(|m| Some(m) != mode)
                 {
@@ -911,6 +942,10 @@ impl World {
                     law.max = Some(law.max.map_or(n, |old| old.min(n)));
                 }
                 law.only = law.only.or_else(|| text("xOnly").and_then(only_color));
+                if text("xOnly") == Some(EACH_COLOR_ONCE) {
+                    // CR 105.1. There are five colors.
+                    law.max = Some(law.max.map_or(5, |old| old.min(5)));
+                }
             }
         }
         law
@@ -953,15 +988,16 @@ impl World {
     }
 
     fn payment_values(&self, player: PlayerId, zone: Zone) -> impl Iterator<Item = u64> + '_ {
-        let z = if zone == Zone::Hand {
-            ZoneId::Hand(player)
-        } else {
-            ZoneId::Graveyard(player)
+        let ids = match zone {
+            Zone::Hand => self.zones.contents(ZoneId::Hand(player)),
+            Zone::Battlefield => {
+                let mut ids = self.permanents.ids();
+                ids.retain(|id| self.live_controller(*id) == Some(player));
+                ids
+            }
+            _ => self.zones.contents(ZoneId::Graveyard(player)),
         };
-        self.zones
-            .contents(z)
-            .into_iter()
-            .map(|id| CostHost::mana_value(self, id))
+        ids.into_iter().map(|id| CostHost::mana_value(self, id))
     }
 
     fn announcement_nodes(

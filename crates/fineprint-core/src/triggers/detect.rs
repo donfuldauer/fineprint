@@ -29,6 +29,8 @@ pub const BATCH_PLAYER: &str = "$batch.player";
 
 /// Numeric amount of an event, independent of the source's X.
 pub(crate) const EVENT_AMOUNT: &str = "$eventAmount";
+/// The start of the fields with the mana of one type that was spent.
+pub(crate) const SPENT_MANA: &str = "mana.";
 /// The start of the names of the numbers that a resolution notes for its own instructions.
 pub(crate) const RESOLUTION_NUMBER: &str = "resolution.";
 
@@ -1098,6 +1100,24 @@ pub(crate) fn detect_in_scope(
             let Some(total) = total else {
                 continue;
             };
+            binds.insert(
+                EVENT_AMOUNT.into(),
+                EventField::Value(FilterValue::Int(total)),
+            );
+        }
+        // The mana of all the types that are bound to the amount.
+        let bound = cand.reg.matcher.bind.iter().flatten();
+        let types: Vec<_> = bound
+            .filter(|(key, var)| key.starts_with(SPENT_MANA) && *var == EVENT_AMOUNT)
+            .map(|(key, _)| key)
+            .collect();
+        if !types.is_empty() {
+            let fields = cand.indices.iter().map(|&index| &events[index].fields);
+            let spent = fields.flat_map(|fields| types.iter().filter_map(|key| fields.get(*key)));
+            let total = spent.fold(0i64, |sum, field| match field {
+                EventField::Value(FilterValue::Int(n)) => sum.saturating_add(*n),
+                _ => sum,
+            });
             binds.insert(
                 EVENT_AMOUNT.into(),
                 EventField::Value(FilterValue::Int(total)),

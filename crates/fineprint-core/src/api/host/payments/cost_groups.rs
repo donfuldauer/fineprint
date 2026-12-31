@@ -162,6 +162,11 @@ impl World {
                     [self.zones.object(id)?.owner.get().to_string()].into()
                 } else if group == CostGroup::SharesCardType {
                     self.object(id)?.characteristics.card_types
+                } else if group == CostGroup::SharedColor {
+                    let colors = self.object(id)?.characteristics.colors;
+                    let has = |(i, _): &(usize, Color)| colors.bits() & (1 << i) != 0;
+                    let named = Color::ALL.into_iter().enumerate().filter(has);
+                    named.map(|(_, c)| c.letter().to_string()).collect()
                 } else if group == CostGroup::SharedCreatureType {
                     let object = self.object(id)?;
                     let types = object.characteristics.subtypes.iter();

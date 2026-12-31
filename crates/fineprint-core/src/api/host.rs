@@ -1915,6 +1915,7 @@ impl TurnHost for World {
         let combat = self.events.phase() == Some(Phase::Combat)
             && self.events.step() != Some(Step::EndOfCombat);
         let turn = self.events.step() != Some(Step::Cleanup);
+        let mut lost = BTreeMap::new();
         self.play.pools.retain(|&p, pool| {
             for mut unit in pool.empty() {
                 let mut retained = false;
@@ -1933,13 +1934,17 @@ impl TurnHost for World {
                     // CR 106.4. It isn't lost, so it stays with what else is said about it.
                     unit.mana_type = mana;
                     pool.add(unit);
+                } else {
+                    let n: &mut i64 = lost.entry(p).or_default();
+                    *n = n.saturating_add(1);
                 }
             }
             // Preserve the canonical empty-pool entries of the existing
             // combat and unrestricted retention paths.
             combat || !pool.is_empty() || Self::keep_mana(&rules, p, None)
         });
-        self.refresh_unspent()
+        self.refresh_unspent()?;
+        self.lose_life_for_mana(&rules, lost)
     }
 
     fn apply_phasing(&mut self, active: PlayerId) -> Result<(), Interrupt> {
@@ -2519,6 +2524,8 @@ mod feat_57_tests;
 mod feat_58_tests;
 #[cfg(test)]
 mod feat_5_tests;
+#[cfg(test)]
+mod feat_61_tests;
 #[cfg(test)]
 mod feat_6_tests;
 #[cfg(test)]
