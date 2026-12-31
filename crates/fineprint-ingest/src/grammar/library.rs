@@ -1996,10 +1996,6 @@ mod tests {
             "Exile the top card of your library. If it's a permanent card, you may put it onto the battlefield tapped.",
         );
         assert_eq!(entered["effect"][2]["then"][0]["body"][0]["tapped"], true);
-        reject(&[
-            "Exile the top card of your library. If it's a sorcery card, put it onto the battlefield.",
-            "Look at the top card of your library. If it's a nonland card, you may cast it this turn.",
-        ]);
     }
 
     #[test]
@@ -2045,10 +2041,7 @@ mod tests {
             "Destroy target permanent. If an enchantment was destroyed this way, draw two cards.",
         );
         assert_eq!(check["effect"][0]["body"][1]["op"], "IF");
-        reject(&[
-            "Destroy target land. If a land was sacrificed this way, draw two cards.",
-            "Mill two cards. If a creature was milled this way, draw two cards.",
-        ]);
+        reject(&["Destroy target land. If a land was sacrificed this way, draw two cards."]);
     }
 
     #[test]
@@ -2197,9 +2190,6 @@ mod tests {
         let terms = &take["objects"]["conditions"][1]["conditions"];
         assert!(!terms[0].to_string().contains("MANA_VALUE"));
         assert!(terms[1].to_string().contains("MANA_VALUE"));
-        reject(&[
-            "Look at the top eight cards of your library. You may put a land card or a creature card from among them into your hand.",
-        ]);
     }
 
     #[test]

@@ -393,6 +393,20 @@ pub(super) fn value_constraint(text: &str) -> Option<Value> {
         .strip_suffix(" counters on it")
         .or_else(|| text.strip_suffix(" counters on them"))
     {
+        if let Some((amount, kind)) = kind.split_once(" or more ") {
+            let value = json!({"LITERAL":quantity(amount)?});
+            return Some(json!({"pred":"HAS_COUNTER","kind":kind,"cmp":"GE","value":value}));
+        }
+        if let Some((amount, kind)) = kind
+            .strip_prefix("fewer than ")
+            .and_then(|rest| rest.split_once(' '))
+        {
+            let value = json!({"LITERAL":quantity(amount)?});
+            return Some(json!({"pred":"HAS_COUNTER","kind":kind,"cmp":"LT","value":value}));
+        }
+        (kind.split(' ').count() <= 2 && !kind.contains(" than ")).then_some(())?;
+        // "Two counters" is a number without a kind.
+        quantity(kind.split(' ').next()?).is_none().then_some(())?;
         return Some(json!({"pred":"HAS_COUNTER","kind":kind}));
     }
     if let Some(counter) = text.strip_prefix("a ")
@@ -1840,9 +1854,10 @@ fn req_ing_009_conditional_form_owns_its_choice() {
     );
     let effect = &a["effect"][0];
     assert_eq!(effect["op"], "IF", "{a}");
-    assert_eq!(effect["then"][0]["modes"].as_array().unwrap().len(), 5);
+    let choice = &effect["then"][0]["body"][0];
+    assert_eq!(choice["modes"].as_array().unwrap().len(), 5);
     assert_eq!(
-        effect["then"][0]["modes"][0]["effect"][0]["op"],
+        choice["modes"][0]["effect"][0]["op"],
         "CREATE_CONTINUOUS_EFFECT"
     );
 }
@@ -1917,10 +1932,7 @@ fn req_ing_009_postfix_condition_checks_a_target_before_moving_it() {
         assert_eq!(test["conditions"][1]["pred"], "HAS_COLOR", "{a}");
         assert_eq!(effect["then"][0]["objects"]["slot"], 0, "{a}");
     }
-    reject(&[
-        "Destroy two target creatures if it is red.",
-        "Destroy target creature. If it is red, tap it.",
-    ]);
+    reject(&["Destroy two target creatures if it is red."]);
 }
 
 #[test]

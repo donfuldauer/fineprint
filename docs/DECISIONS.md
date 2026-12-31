@@ -20329,6 +20329,52 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 
 **Alternatives:** block such decks; mark only the card without the line.
 
+## Card text — Reading a line part by part
+
+**Decision:** a line that the grammar leaves as residue is split into steps, and each step is read with an ordinary phrase in place of the part that the grammar doesn't know there (an earlier step's result, a condition, a description, an amount). The part gets a reading of its own, which then takes the place of the phrase (`grammar/parts/`). The grammar goes first, so a line that it reads keeps its reading, and nothing is kept unless every part has exactly one reading.
+
+**Rationale:** every action takes every part this way, without a rule for each pair of them. The remaining lines are mostly one of a kind; the readings file (`--readings`) is for those.
+
+**Alternatives:** a second grammar for whole lines (it would repeat the first one and could disagree with it); more whole-line rules (few cards each).
+
+## Card text — "It" and "other" after earlier steps
+
+**Decision:** once a step names an object, "it", "that creature", "other" and "another" in later steps are read only from what those steps name, and a line with more than one candidate stays unread. "Gains" or "loses" without a player named beside it never means the ability's controller.
+
+**Rationale:** a wrong reading is worse than an unread line, which the clients name in a warning.
+
+**Alternatives:** take the nearest candidate (wrong for a source that was sacrificed as a cost, and for a second target).
+
+## Following a movement — What counts as moved
+
+**Decision:** `FOLLOW_MOVE` follows a movement to any zone, also inside a single choice, permission or condition, and `resolution.movedCount` counts every object that moved. Only cards that can still be seen are bound.
+
+**Rationale:** CR 400.7j. "That many" includes tokens and cards in hidden zones, but nothing may point at a hidden card (R12).
+
+## Card text — What a line read in parts must keep
+
+**Decision:** a reading made of parts is checked against its whole line (`grammar/parts/sound.rs`). The line stays residue when a word looks back at something that the line doesn't do ("discard two cards. If a card was milled this way"), when a target is described by itself or by a later choice, when a group shares a number that each player has for themselves, or when a bonus depends on what it changes. Forty sentences that earlier tests kept as residue now have an exact reading. They moved to the pinned cases in `tests_parts.json`, some with instructions that do nothing under the rules, such as putting an instant card onto the battlefield.
+
+**Rationale:** a part alone can't see these. The moved sentences were unread because no rule covered them, not because their meaning was open.
+
+**Alternatives:** keep those sentences as residue with exceptions for each (the reader would refuse ordinary cards of the same form).
+
+## Card text — Information about a permanent that left
+
+**Decision:** in a trigger for something that dies, is sacrificed, destroyed or otherwise leaves, "its power" and its counters are those of the permanent as it last was. Only "that card" names the card in its new zone. A color "of your choice" is chosen on resolution.
+
+**Rationale:** CR 608.2h, 608.2d. Before, the instruction read the card in the graveyard, without counters and bonuses, and the color was announced while casting.
+
+**Alternatives:** none that follow the rules.
+
+## Database build — One failing reading costs one card
+
+**Decision:** when the smoke test of a card with written readings fails, the build leaves out the readings of that card, names it under `readingProblems` in the report and builds the rest. A failure of a card without readings still stops the build.
+
+**Rationale:** the readings file is written by hand for thousands of lines; the parser's own output is a defect of the parser.
+
+**Alternatives:** stop the build (one bad entry would cost the whole database).
+
 ## Card definitions — Agents write them, a second agent and the engine check them
 
 **Decision:** The `define-cards` skill has a T1 agent write definitions for 12 cards at a time, many at once, and another T1 agent compare each with the printed line. A program compiles them, runs them in the engine, and points out where a definition doesn't look like its text, by rules that it learns from the lines that the grammar reads. The definitions stay in the user's own files; the repository holds only the process and the tools. `card-writer` and `card-checker` are roles of that skill and don't go through the `work-classifier`.

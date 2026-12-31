@@ -1054,7 +1054,8 @@ grammar doesn't read: `{"version":1,"lines":[{"sourceId","face","ability","textH
 with `abilities` (an array of ability nodes whose ids start with `@`) in place of `words` where no
 words do. `textHash` is the SHA-256 of the normalized printed line, so a reading stops counting when
 the line changes. The grammar always goes first, and a build without the file works. Nodes that
-aren't in the definition language are listed under `readingProblems` in the printed summary. A
+aren't in the definition language are listed under `readingProblems` in the printed summary. A card
+whose readings fail its generated trial is listed there too, and is built without them. A
 readings file is card data: keep it out of this repository. The `define-cards` skill
 (`.claude/skills/define-cards/SKILL.md`) writes one with agents; its engine side is
 `cargo run --release -p fineprint-ingest --example card_definitions`. The command emits a deterministic

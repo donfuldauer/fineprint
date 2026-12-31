@@ -1130,6 +1130,13 @@ pub(super) fn compile(
         .or_else(|| super::damage_forms::mark(text).and_then(|text| read(&text)))
         .or_else(|| super::damage_forms::printed(vocab, id, span, anchor, text))
         .or_else(|| super::quantity_forms::other_reading(text, read))
+        .or_else(|| {
+            super::parts::compile(
+                text,
+                &|text| read(text).or_else(|| super::reword::second_reading(text, read)),
+                &|text| compile(vocab, id, span, None, text, (None, None)),
+            )
+        })
 }
 
 fn compile_once(

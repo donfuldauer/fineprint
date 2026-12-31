@@ -20,6 +20,5 @@
   {"type":"Sorcery","text":"Create a token that's a copy of target artifact, except it's a 3/3 green Elf.","abilities":null},
   {"type":"Sorcery","text":"Look at the top three cards of your library. Put one of them into your hand and the rest into your graveyard. Draw a card. If you didn't put a card into your hand this way, you gain 3 life.","abilities":null},
   {"type":"Enchantment","text":"You may look at the top card of your library any time. You may cast artifact spells from the top of your library as long as you control a creature.","abilities":null},
-  {"type":"Sorcery","text":"Mill two cards, then you may put up to two land cards from among the milled cards on top of your library.","abilities":null},
   {"type":"Sorcery","text":"Mill five cards, then you may return a creature card from among them into your hand.","abilities":null}
 ]}

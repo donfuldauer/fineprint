@@ -244,6 +244,23 @@ fn entry_keywords(ability: &AbilityAST) -> Option<Vec<String>> {
     )
 }
 
+/// "Exile this card", alone or as the movement that further instructions follow.
+fn exiles_itself(op: &fineprint_dsl::effect::Instruction) -> bool {
+    use fineprint_dsl::{
+        effect::Instruction,
+        expr::{ObjectSelectorAST, ReferenceAST, Zone},
+    };
+    match op {
+        Instruction::Move {
+            objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+            to_zone: Zone::Exile,
+            ..
+        } => true,
+        Instruction::FollowMove { body, .. } => body.iter().any(exiles_itself),
+        _ => false,
+    }
+}
+
 // The prepaid hand contains only the subject. If it goes back to hand
 // immediately before a required discard, the spell itself must be discarded.
 fn discards_returned_spell(ability: &AbilityAST) -> bool {
@@ -428,14 +445,7 @@ fn generate(
                 // The trial casts on the caster's own turn.
                 || matches!(op, Instruction::If { cond, then, .. }
                     if caster_turn(cond) && then.iter().any(ends_turn))
-                || matches!(
-                    op,
-                    Instruction::Move {
-                        objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
-                        to_zone: Zone::Exile,
-                        ..
-                    }
-                )
+                || exiles_itself(op)
                     })
             }
             _ => false,

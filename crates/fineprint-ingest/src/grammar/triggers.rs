@@ -3802,6 +3802,12 @@ fn departing_references(value: &mut Value, copy_permanent: bool) {
     {
         value["of"]["var"] = json!("$departedSubject");
     }
+    // "Its power" is that of the permanent as it last was, counters and bonuses included
+    // (CR 608.2h). The card that it became has only what is printed on it.
+    if copy_permanent && value["var"] == "$triggerSubject" && !value["attr"].is_null() {
+        value["var"] = json!("$departedSubject");
+        return;
+    }
     if value["ref"] == "CONTROLLER_OF" && value["of"]["var"] == "$triggerSubject" {
         value["of"]["var"] = json!("$departedSubject");
         return;
@@ -3816,6 +3822,25 @@ fn departing_references(value: &mut Value, copy_permanent: bool) {
             .filter(|v| same_scope(v))
             .for_each(|v| departing_references(v, copy_permanent)),
         _ => (),
+    }
+}
+
+/// The same for an ability whose instructions were read part by part.
+pub(super) fn last_known(ability: &mut Value, body: &str) {
+    let event = &ability["trigger"]["event"];
+    let departs = matches!(
+        event["kind"].as_str(),
+        Some("DIES" | "SACRIFICED" | "LEAVES_BATTLEFIELD" | "DESTROYED" | "RETURNED_TO_HAND")
+    );
+    if !departs
+        || event["bind"]["objectAfter"] != "$triggerSubject"
+        || !event["bind"]["object"].is_null()
+    {
+        return;
+    }
+    departing_references(&mut ability["effect"], !body.contains("that card"));
+    if reads(&ability["effect"], "var", "$departedSubject") {
+        ability["trigger"]["event"]["bind"]["object"] = json!("$departedSubject");
     }
 }
 

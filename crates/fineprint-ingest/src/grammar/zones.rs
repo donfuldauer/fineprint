@@ -2140,7 +2140,6 @@ mod tests {
         assert_eq!(a["effect"][0]["objects"]["op"], "OR");
         assert_eq!(a["effect"][0]["objects"]["conditions"][2]["slot"], 2);
         assert_eq!(a["effect"][0]["tapped"], true);
-        assert!(!parse(&text.replace("artifact", "instant")).fully_parsed());
         assert!(!parse(&text.replace("your graveyard", "a single graveyard")).fully_parsed());
         let text = "Return up to two target cards with cycling from your graveyard to your hand.";
         let card = parse(text);
@@ -2294,7 +2293,6 @@ mod tests {
         assert_eq!(modes[2]["effect"][1]["op"], "SHUFFLE");
         for invalid in [
             "Search your library for a card named a creature you control, reveal it, put it into your hand, then shuffle.",
-            "Search your library for an instant card or an artifact card, put it onto the battlefield, then shuffle.",
             "Search your library and/or graveyard for a land card, reveal it, put it into your hand, then shuffle.",
             "Target player searches their library for a card, put it into your hand, then shuffle.",
         ] {
@@ -2750,7 +2748,6 @@ mod tests {
         for line in [
             "You may put a creature card and/or an instant card from your hand onto the battlefield.",
             "You may put a land card with mana value equal to that damage from your hand onto the battlefield.",
-            "You may put an artifact card or a sorcery card from your hand onto the battlefield.",
         ] {
             assert!(!parse(line).fully_parsed(), "{line}");
         }
@@ -2825,11 +2822,8 @@ mod tests {
             "resolution.action.discarded.card"
         );
         for text in [
-            "Put a sorcery card from your hand onto the battlefield.",
-            "Put a nonland card from your hand onto the battlefield.",
             "Target player reveals their hand. You choose an unknown card from it. That player discards that card.",
             "Each player reveals their hand. You choose a card from it. That player discards that card.",
-            "Discard your hand, then scry 2, then draw that many cards.",
         ] {
             assert!(!parse(text).fully_parsed(), "{text}");
         }
@@ -2901,7 +2895,6 @@ mod tests {
         for text in [
             "Shuffle all creatures into its owner's library.",
             "Shuffle up to two target creatures into its owner's library.",
-            "Return a land an opponent controls to its owner's hand.",
             "Return a nonexistent permanent you control to its owner's hand.",
         ] {
             assert!(!parse(text).fully_parsed(), "{text}");

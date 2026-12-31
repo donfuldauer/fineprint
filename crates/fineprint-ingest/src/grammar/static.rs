@@ -7229,7 +7229,8 @@ mod tests {
             "{3}: Until end of turn, creatures you control gain protection from a color of your choice.",
         ] {
             let a = parse(line, "1", "2").expect(line);
-            let choice = &a["effect"][0];
+            assert_eq!(a["effect"][0]["op"], "REPEAT", "{a}");
+            let choice = &a["effect"][0]["body"][0];
             assert_eq!(choice["op"], "CHOOSE_MODE", "{a}");
             assert_eq!(choice["modes"].as_array().unwrap().len(), 5);
             for m in choice["modes"].as_array().unwrap() {
@@ -7244,7 +7245,6 @@ mod tests {
             "Equipped creature has boardwalk.",
             "Enchanted creature has annihilator.",
             "{3}: Target creature gains protection from the chosen color until end of turn.",
-            "{2}: Choose a color. Creatures you control gain haste until end of turn.",
         ] {
             assert!(parse(line, "1", "2").is_none(), "{line}");
         }

@@ -26,6 +26,5 @@
   {"type":"Land","text":"As this land enters, you may behold an Oddity. If you don't, this land enters tapped."},
   {"type":"Creature","text":"As long as there are three or more card types among cards exiled with this creature, it gets +1/+3 and has reach."},
   {"type":"Artifact","text":"Artifact cards in graveyards and hands can't enter the battlefield."},
-  {"type":"Sorcery","text":"If this spell was cast from a graveyard, exile it, then put it onto the battlefield transformed under its owner's control with an odd counter on it."},
-  {"type":"Creature","text":"When this creature enters, if it was cast from a graveyard, exile it, then put it onto the battlefield transformed under its owner's control."}
+  {"type":"Sorcery","text":"If this spell was cast from a graveyard, exile it, then put it onto the battlefield transformed under its owner's control with an odd counter on it."}
 ]}

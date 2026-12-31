@@ -1722,6 +1722,46 @@ fn req_dsl_010_departures_keep_prior_controllers() {
     }
 }
 
+/// REQ-DSL-010. CR 400.7j. A choice or a condition around a movement doesn't hide what moved, and
+/// cards that go to a hidden zone still count.
+#[test]
+fn req_dsl_010_follow_move_counts_every_destination() {
+    for (zone, visible) in [("GRAVEYARD", 2), ("EXILE", 2), ("HAND", 0)] {
+        let (w, id) = world(3, 0);
+        let before = w.player_stat(P1, &PlayerStat::Life).unwrap();
+        let step: Instruction = serde_json::from_value(json!({
+            "op":"FOLLOW_MOVE","bind":"$after","body":[
+                {"op":"IF","cond":{"pred":"COMPARE","cmp":"EQ","lhs":{"LITERAL":1},"rhs":{"LITERAL":1}},
+                    "then":[{"op":"MOVE","toZone":zone,"objects":{"zones":["LIBRARY"],
+                        "pred":"OWNED_BY","player":{"ref":"CONTROLLER"},"count":{"LITERAL":2},
+                        "ordering":{"by":"ZONE_POSITION","direction":"ASC"}}}]},
+                {"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},
+                    "amount":{"MEMORY":"resolution.movedCount"}},
+                {"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"MATH":{"op":"MUL",
+                    "lhs":{"LITERAL":10},"rhs":{"COUNT":{"ref":"BOUND","var":"$after"}}}}}
+            ]
+        }))
+        .unwrap();
+        let ctx = environment::context(P1, id);
+        let run = |w: &mut World, c: &mut ChoiceContext<'_>| w.instruction(c, &ctx, &step);
+        let mut session = ChoiceSession::start(w, run).unwrap();
+        // The owner orders cards that reach a graveyard together.
+        if let Some(request) = session.pending() {
+            assert_eq!(zone, "GRAVEYARD");
+            let (key, order) = (request.request_id, request.default_on_timeout.clone());
+            session.submit(key, order).unwrap();
+        }
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unexpected question")
+        };
+        assert_eq!(
+            state.player_stat(P1, &PlayerStat::Life),
+            Some(before + 2 + 10 * visible),
+            "{zone}"
+        );
+    }
+}
+
 /// REQ-DSL-010, REQ-CORE-004. CR 400.2, 701.23a–e. Hand and library
 /// have one shared search limit. Only graveyard matches raise the floor.
 #[test]

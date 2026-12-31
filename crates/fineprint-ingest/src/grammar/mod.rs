@@ -43,6 +43,7 @@ mod joined_forms;
 mod library;
 mod library_forms;
 mod modal;
+mod parts;
 mod postponed;
 mod quantity_forms;
 mod readings;
@@ -75,6 +76,8 @@ mod tests_group_forms;
 mod tests_joined_forms;
 #[cfg(test)]
 mod tests_library_forms;
+#[cfg(test)]
+mod tests_parts;
 #[cfg(test)]
 mod tests_quantity_forms;
 #[cfg(test)]

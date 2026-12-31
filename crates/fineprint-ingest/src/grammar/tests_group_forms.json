@@ -63,6 +63,5 @@
   {"type":"Instant","text":"Tap target creature if its toughness is less than or equal to its power."},
   {"type":"Sorcery","text":"You gain 9 life for each card revealed this way."},
   {"type":"Sorcery","text":"Discard any number of cards. You gain 9 life for each Golem tapped this way."},
-  {"type":"Sorcery","text":"Tap any number of untapped creatures you control. You gain 9 life for each Golem tapped this way."},
-  {"type":"Sorcery","text":"Destroy target creature. Exile target creature card from a graveyard. You gain life equal to that card's power."}
+  {"type":"Sorcery","text":"Tap any number of untapped creatures you control. You gain 9 life for each Golem tapped this way."}
 ]}

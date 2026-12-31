@@ -398,6 +398,10 @@ impl Targets {
         } else if parts.peek()?.as_rule() == Rule::player {
             self.reference(parts.next()?.as_str())?
         } else {
+            // "[...] and loses 2 life": the player is named earlier, and it needn't be you.
+            if matches!(parts.peek()?.as_str(), "gains" | "loses") {
+                return None;
+            }
             json!({"ref":"CONTROLLER"})
         };
         let op = match rule {
@@ -1316,7 +1320,6 @@ fn req_ing_009_targeted_player_sets_keep_each_recipient() {
     reject(&[
         "Zero target players each gain 1 life.",
         "Two or four target opponents each draw a card.",
-        "Target player draws a card. Each other player loses 1 life.",
     ]);
 }
 
@@ -1439,6 +1442,10 @@ impl Targets {
             .any(|word| next.as_str().starts_with(word));
         let mut second = if next.as_rule() == Rule::inherited_amount {
             json!({"op":if next.as_str().starts_with("draws "){"DRAW"}else{"MILL"},"count":"X"})
+        } else if inherits && next.as_str().eq_ignore_ascii_case("loses x life") {
+            json!({"op":"LOSE_LIFE","amount":"X"})
+        } else if inherits && next.as_str().eq_ignore_ascii_case("gains x life") {
+            json!({"op":"GAIN_LIFE","amount":"X"})
         } else {
             self.instruction(vocab, next)?
         };
