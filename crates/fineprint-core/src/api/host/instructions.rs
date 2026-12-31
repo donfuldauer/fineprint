@@ -2143,6 +2143,9 @@ impl EffectHost for World {
         self.pop_entry(id);
     }
 
+        if let Some(player) = self.stack_ability_controller(id) {
+            self.play.hooks.flow.countered.insert(id, player);
+        }
     fn excess_of(&self, source: ObjectId, target: ObjectId, amount: i64) -> Option<i64> {
         let markers = self.events.markers();
         let deathtouch = self

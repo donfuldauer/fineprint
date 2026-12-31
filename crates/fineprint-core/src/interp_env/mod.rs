@@ -220,6 +220,8 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
             v.tapped = p.status().tapped;
             v.attacking = matches!(p.combat().attack, AttackState::Attacking(_));
             v.blocking = !p.combat().blocking.is_empty();
+            v.entered_this_turn = p.entered_turn() == self.turn_number();
+            v.last_attached = Some(r.attached_as());
             v.designations = p.designations().keys().cloned().collect();
             // CR 701.27h: a double-faced permanent with its back face up.
             if p.transformed {

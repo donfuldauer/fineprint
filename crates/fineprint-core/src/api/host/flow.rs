@@ -39,6 +39,8 @@ pub(super) struct Flow {
     // Where in the event log the effect being carried out began. A choice restarts the
     // resolution, which finds the same position again: never encoded or hashed.
     pub(super) effect_start: Option<usize>,
+    // The controllers of the abilities countered by this resolution, for the same time.
+    pub(super) countered: BTreeMap<ObjectId, PlayerId>,
     // How often each action of the running REFLEXIVE_TRIGGER was performed (CR 603.12a), and
     // whether the running action did something that is no logged event. Both only live during
     // one instruction: never encoded or hashed.
@@ -50,7 +52,7 @@ pub(super) struct Flow {
     pub(super) links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
 }
 
-crate::rename::rename_ids!(Flow { post, delayed, base_controllers, control_effects, unlocked, expiry, cast_expiry, links } keep { work, life_lost, effect_start, performed, noted });
+crate::rename::rename_ids!(Flow { post, delayed, base_controllers, control_effects, unlocked, expiry, cast_expiry, links, countered } keep { work, life_lost, effect_start, performed, noted });
 
 /// Where the records of a match stood before an action.
 struct ActionMark {
@@ -128,6 +130,7 @@ impl Flow {
     pub(super) fn begin_resolution(&mut self, log: usize) {
         self.effect_start = Some(log);
         self.life_lost = 0;
+        self.countered.clear();
     }
 
     /// CR 611.2b. The conditions that end a resolved effect ("for as long as ...").
@@ -204,6 +207,7 @@ impl Flow {
     pub(super) fn end_resolution(&mut self) {
         self.effect_start = None;
         self.life_lost = 0;
+        self.countered.clear();
     }
 }
 

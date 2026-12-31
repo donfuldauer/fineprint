@@ -796,6 +796,18 @@ fn eval_pred(
         {
             if let Subject::Object(s) = subject {
                 if s.zone == Zone::Battlefield && env.object(s.id).is_none() {
+                    // CR 608.2h, 700.9. As it last existed.
+                    if let Some(attached) = &s.last_attached {
+                        return Ok((kind == "MODIFIED" && s.counters.values().any(|&n| n > 0))
+                            || attached.iter().any(
+                                |&(item, (equipment, aura, player))| match kind.as_str() {
+                                    "EQUIPPED" => equipment,
+                                    "ENCHANTED" => aura,
+                                    "OTHER_AURA" => aura && Some(item) != ctx.source,
+                                    _ => equipment || (aura && player == s.controller),
+                                },
+                            ));
+                    }
                     // A departed object's attachment graph is unavailable.
                     // Undefined is distinct from a negative (even under NOT).
                     return Err(InterpError::UnboundVariable(kind.clone()));

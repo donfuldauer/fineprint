@@ -73,6 +73,9 @@ pub trait CharacteristicsProvider {
     }
 }
 
+/// What an attachment was as its host left: an Equipment, an Aura, and who controlled it.
+pub(crate) type AttachedAs = (bool, bool, Option<PlayerId>);
+
 /// The last known information of one object: the object as it last existed in the zone it
 /// left, captured immediately before the event (REQ-CORE-003, CR 603.10, CR 608.2h, glossary
 /// "Last Known Information").
@@ -90,14 +93,21 @@ pub struct LkiRecord {
     characteristics: Characteristics,
     counters: BTreeMap<String, i64>,
     attached_here: Vec<ObjectId>,
+    attached_as: Vec<AttachedAs>,
     permanent: Option<Permanent>,
     memory: Memory,
     base_size: Option<(Option<i64>, Option<i64>)>,
 }
 
-crate::rename::rename_ids!(LkiRecord { object, card, attached_here, permanent, memory } keep { base_size, owner, controller, zone, face_down, characteristics, counters });
+crate::rename::rename_ids!(LkiRecord { object, card, attached_here, permanent, memory } keep { attached_as, base_size, owner, controller, zone, face_down, characteristics, counters });
 
 impl LkiRecord {
+    /// Each object that was attached to it, with what that object was then (CR 608.2h).
+    pub(crate) fn attached_as(&self) -> Vec<(ObjectId, AttachedAs)> {
+        let ids = self.attached_here.iter().copied();
+        ids.zip(self.attached_as.iter().copied()).collect()
+    }
+
     /// The base power and toughness it had, if they were not its power and toughness.
     pub(crate) fn base_size(&self) -> Option<(Option<i64>, Option<i64>)> {
         self.base_size
@@ -242,6 +252,11 @@ impl CanonicalEncode for LkiRecord {
         if let Some((power, toughness)) = self.base_size {
             power.encode_canonical(out);
             toughness.encode_canonical(out);
+        }
+        // An attachment without a known subtype adds nothing to `attached_here`.
+        if self.attached_as.iter().any(|a| a.0 || a.1) {
+            out.extend_from_slice(b"attached-as");
+            self.attached_as.encode_canonical(out);
         }
     }
 }
@@ -412,6 +427,17 @@ pub fn capture_lki_on_move(
     let mut attached_here = provider.attached_here(id);
     attached_here.sort_unstable();
     attached_here.dedup();
+    let attached_as = attached_here
+        .iter()
+        .map(|&item| {
+            let there = permanents.get(item).is_some_and(|p| !p.status().phased_out);
+            let c = provider.characteristics(item).filter(|_| there);
+            let is = |kind: &str| c.as_ref().is_some_and(|c| c.subtypes.contains(kind));
+            let stored = || permanents.get(item).map(Permanent::controller);
+            let controller = provider.controller(item).or_else(stored);
+            (is("Equipment"), is("Aura"), controller)
+        })
+        .collect();
     let permanent = if record.zone == ZoneId::Battlefield {
         permanents.get(id).cloned()
     } else {
@@ -437,6 +463,7 @@ pub fn capture_lki_on_move(
         characteristics,
         counters,
         attached_here,
+        attached_as,
         permanent,
         memory: memories.get(id).cloned().unwrap_or_default(),
         base_size,
