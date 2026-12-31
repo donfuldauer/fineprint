@@ -621,7 +621,7 @@ impl World {
         }
     }
 
-    /// CR 706.1. Works out again what depends on the number of dice, after [`World::count_die`].
+    /// CR 706. Works out again what depends on the number of dice, after [`World::count_die`].
     pub(super) fn refresh_dice(&mut self, events: &[TriggerEvent]) -> Result<(), Interrupt> {
         let rolled = |e: &TriggerEvent| e.kinds.contains(&EventKind::RolledDie);
         if events.iter().any(rolled) && (self.reads_dice() || self.uses_fact_prefix(ROLLED)) {

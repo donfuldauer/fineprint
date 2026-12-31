@@ -241,7 +241,7 @@ pub enum ReferenceAST {
     Owner,
     /// `ACTIVE_PLAYER`.
     ActivePlayer,
-    /// `LEFT_OPPONENT`: the first opponent after the controller in turn order (CR 102.1).
+    /// `LEFT_OPPONENT`: the first opponent after the controller in turn order.
     LeftOpponent,
     /// `DEFENDING_PLAYER`.
     DefendingPlayer,

@@ -104,7 +104,7 @@ impl World {
         self.return_library(&excluded)
     }
 
-    /// CR 104.3, 104.4. The players of this child game who don't win it: everyone in a draw.
+    /// CR 104. The players of this child game who don't win it: everyone in a draw.
     /// `leaving` ends it by leaving the game now.
     pub(in crate::api) fn not_winners(
         &self,

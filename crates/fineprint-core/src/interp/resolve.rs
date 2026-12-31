@@ -207,7 +207,7 @@ fn resolve_slots(
             }
         }
         ReferenceAST::LeftOpponent => {
-            // CR 102.1. The players are listed in turn order, which goes to the left.
+            // The players are listed in turn order, which goes to the left.
             let seats = env.players();
             let own = seats.iter().position(|p| *p == ctx.controller);
             let (before, after) = seats.split_at(own.map_or(0, |n| n + 1));

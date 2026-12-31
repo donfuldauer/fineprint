@@ -4,7 +4,7 @@
 
 //! Costs whose parts depend on what else is announced: one of several additional costs, an X that
 //! only an additional cost has, evidence for the targets, and mana of different colors for X
-//! (CR 601.2b, 601.2c, 601.2f). Also mana that is equal to a mana cost (CR 106.1).
+//! (CR 601.2b, 601.2c, 601.2f). Also mana that is equal to a mana cost (CR 106).
 
 use super::*;
 use crate::mana::ManaType;
@@ -150,7 +150,7 @@ impl World {
         }
     }
 
-    /// CR 106.1, 107.4. Adds mana equal to the mana cost of an object. Its player chooses for each
+    /// CR 106, 107.4. Adds mana equal to the mana cost of an object. Its player chooses for each
     /// symbol with two halves. {X} is 0 there (CR 107.3).
     pub(in crate::api::host) fn add_mana_of_cost(
         &mut self,

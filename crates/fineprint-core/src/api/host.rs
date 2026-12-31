@@ -273,7 +273,7 @@ impl crate::layers::statics::StaticFacts for World {
             }
             _ if key.starts_with(crate::interp::ROLLED) => Some(self.turn_start_count(player, key)),
             _ if TURN_DEEDS.contains(&key) => self.deed_count(player, key),
-            // CR 104.3. Everyone who has lost, also those who have left the game.
+            // CR 104. Everyone who has lost, also those who have left the game.
             "game.playersLost" => {
                 let lost = |p: &&crate::state::PlayerState| p.designation(LOST_THE_GAME).is_some();
                 i64::try_from(self.game.players().filter(lost).count()).ok()
