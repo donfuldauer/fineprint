@@ -3947,7 +3947,7 @@ impl World {
 
     /// CR 111.7, 614.12. A token whose own replacement exiles it instead of letting it enter never
     /// reaches the battlefield, and it ceases to exist in exile. No mana was spent on a token.
-    fn without_exiled_tokens(&self, batch: EventBatch) -> EventBatch {
+    fn without_self_exiled_tokens(&self, batch: EventBatch) -> EventBatch {
         let unpaid = serde_json::json!({"pred":"COMPARE","cmp":"EQ",
             "lhs":{"HISTORY":{"MANA_SPENT_TO_CAST":{"ref":"SELF"}}},"rhs":{"LITERAL":0}});
         let exiled = |ability: &AbilityAST| {
@@ -3992,7 +3992,7 @@ impl World {
         c: &mut ChoiceContext<'_>,
         batch: EventBatch,
     ) -> Result<EventBatch, Interrupt> {
-        let batch = self.without_exiled_tokens(batch);
+        let batch = self.without_self_exiled_tokens(batch);
         let mut prices = BTreeMap::new();
         for event in batch.events() {
             let GameEvent::CreateToken {

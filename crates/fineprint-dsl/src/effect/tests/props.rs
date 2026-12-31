@@ -386,6 +386,7 @@ enter_as: None,
             choice: opt_choice(rng),
         },
         9 => I::ExileUntil {
+            host: None,
             objects: sel(rng),
             duration: gen_duration(rng),
             face_down: flag(rng),
