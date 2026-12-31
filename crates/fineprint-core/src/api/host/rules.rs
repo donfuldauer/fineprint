@@ -37,8 +37,54 @@ pub(super) fn life_floor_fault(rule: &fineprint_dsl::ability::RuleModification) 
         .then(|| "LIFE_RULE floor is a positive number, for DAMAGE_LEAVES_ONE".into())
 }
 
+/// The LIFE_RULE action by which players who pay life exile as many cards from the top of their
+/// library instead, while it has that many.
+const LIFE_FROM_LIBRARY: &str = "PAY_FROM_LIBRARY";
+
 /// The action of a `ZONE_RULE` whose players reveal each card that they draw.
 pub(super) const REVEAL_DRAWS: &str = "REVEAL_DRAWS";
+
+/// The action of a `ZONE_RULE` whose players reveal the first card that they draw each turn.
+pub(super) const REVEAL_FIRST_DRAW: &str = "REVEAL_FIRST_DRAW";
+/// The action of a static ability that functions in the hand: any time its player could mulligan,
+/// they may exile their hand and draw as many cards (CR 103.5).
+const EXILE_HAND_TO_REDRAW: &str = "EXILE_HAND_TO_REDRAW";
+/// The member of a `REVEAL_FIRST_DRAW` whose player may reveal the card instead of having to.
+const MAY: &str = "may";
+
+/// REQ-ING-008. What keeps a rule that raises a devotion from being counted: it applies all the
+/// time while its source is on the battlefield, to the controller, with a fixed amount.
+pub(super) fn devotion_fault(a: &fineprint_dsl::ability::StaticAbilityAST) -> Option<String> {
+    let mut rules = a.effects.iter().filter_map(|e| match e {
+        fineprint_dsl::ability::StaticEffect::Rule(rule)
+            if rule
+                .params
+                .get("action")
+                .is_some_and(|v| v == crate::interp::DEVOTION_PLUS) =>
+        {
+            Some(rule)
+        }
+        _ => None,
+    });
+    let own = serde_json::json!({"ref":"CONTROLLER"});
+    let sound = |rule: &RuleModification| {
+        rule.kind == RuleKind::ZoneRule
+            && rule.cost.is_none()
+            && rule.params.len() == 3
+            && rule.params.get("players") == Some(&own)
+            && (rule.params.get("amount").and_then(|n| n.as_i64()))
+                .is_some_and(|n| (1..=64).contains(&n))
+    };
+    let plain = a.base.condition.is_none() && a.base.functions_in.is_none();
+    rules
+        .any(|rule| !plain || !sound(rule))
+        .then(|| "DEVOTION_PLUS: an unconditional ZONE_RULE with CONTROLLER and an amount".into())
+}
+/// The LIFE_RULE by which a player gains the life that rad counters would cost.
+pub(super) const RADIATION_GIVES_LIFE: &str = "RADIATION_GIVES_LIFE";
+
+/// The member of an UNTAP_RULE with `nextUntap` for more than one untap step.
+pub(super) const UNTAP_STEPS: &str = "steps";
 
 /// Whether `rule` gives its players a draw in the draw step of each opponent.
 fn along(rule: &RuleModification) -> bool {
@@ -51,10 +97,17 @@ pub(super) fn action_only_fault(rule: &RuleModification) -> Option<String> {
     let action = rule.params.get("action")?.as_str()?;
     let kind = match action {
         "OPPONENTS_DRAW_STEP" => RuleKind::DrawRule,
-        REVEAL_DRAWS | CHOOSE_VOTES => RuleKind::ZoneRule,
+        LIFE_FROM_LIBRARY => RuleKind::LifeRule,
+        REVEAL_DRAWS | REVEAL_FIRST_DRAW | CHOOSE_VOTES | COPY_ONCE_MORE | EXILE_HAND_TO_REDRAW => {
+            RuleKind::ZoneRule
+        }
         _ => return None,
     };
-    let known = |k: &String| matches!(k.as_str(), "action" | "players");
+    let known = |k: &String| match k.as_str() {
+        "action" | "players" => true,
+        MAY => action == REVEAL_FIRST_DRAW && rule.params[MAY] == true,
+        _ => false,
+    };
     let sound = rule.kind == kind && rule.cost.is_none() && rule.params.keys().all(known);
     (!sound).then(|| {
         format!(
@@ -66,6 +119,25 @@ pub(super) fn action_only_fault(rule: &RuleModification) -> Option<String> {
 
 /// The action of a `ZONE_RULE` whose controller chooses the votes of its players.
 pub(super) const CHOOSE_VOTES: &str = "CHOOSE_VOTES";
+
+/// The action of a `ZONE_RULE` whose players, whenever they would copy a spell, copy it once more.
+pub(super) const COPY_ONCE_MORE: &str = "COPY_SPELLS_ONCE_MORE";
+/// Whether the rule lets a player exchange the hand before a mulligan.
+pub(super) fn hand_exchange(rule: &RuleModification) -> bool {
+    (rule.params.get("action")).is_some_and(|v| v == EXILE_HAND_TO_REDRAW)
+}
+
+/// Whether a card with this face lets its player exchange the hand before a mulligan.
+fn exchanges_hand(face: &fineprint_dsl::card::CardFaceDSL) -> bool {
+    use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+    use fineprint_dsl::expr::Zone;
+    face.abilities.iter().any(|a| {
+        matches!(a, AbilityAST::Static(s)
+            if s.base.functions_in.as_deref().is_some_and(|zones| zones.contains(&Zone::Hand))
+                && s.effects.iter().any(|e| matches!(e, StaticEffect::Rule(rule)
+                    if hand_exchange(rule))))
+    })
+}
 
 /// The parameter of a resolved ban on casting that starts only after so many more spells.
 pub(super) const MORE_SPELLS: &str = "moreSpells";
@@ -89,6 +161,25 @@ pub(super) fn further_spells_fault(
             .into()
     })
 }
+
+/// The action of a rule by which players draw from the bottom of their library (CR 121.1).
+pub(super) const DRAW_FROM_BOTTOM: &str = "DRAW_FROM_BOTTOM";
+/// The action of a rule whose players search only the top `count` cards of a library (CR 614.1a).
+pub(super) const SEARCH_TOP: &str = "SEARCH_TOP";
+/// The action of a rule by which its controller creates the tokens of other players (CR 111.2).
+pub(super) const TAKE_TOKENS: &str = "TAKE_TOKENS";
+/// The action of a rule by which players face each villainous choice once more (CR 701.55c).
+pub(super) const EXTRA_VILLAINOUS_CHOICE: &str = "EXTRA_VILLAINOUS_CHOICE";
+/// The action of a rule by which searching players exile the cards that they find in their library.
+/// Its `linkId` files them under the source of the rule.
+pub(super) const EXILE_FOUND_CARDS: &str = "EXILE_FOUND_CARDS";
+/// The action of a `ZONE_RULE` that notes the greatest mana value of the cards of its `players` that
+/// were put into exile this turn, for its source under `key` (`turn.greatest.<name>`).
+pub(super) const NOTE_EXILED: &str = "NOTE_EXILED";
+/// The value of `causes` for what the triggered abilities of the player themself do.
+pub(super) const OWN_TRIGGERS: &str = "OWN_TRIGGERS";
+/// The action of a rule about lands among the cards exiled by cascade (CR 702.85a).
+pub(super) const CASCADE_LAND: &str = "CASCADE_LAND";
 
 impl World {
     /// CR 611.2a. Fixes the ban of a resolving effect to the spells cast before it.
@@ -119,6 +210,41 @@ impl World {
             player: Some(player),
             scope: HistoryScope::Turn(self.game.turn().turn_number()),
         }) as u64
+    }
+
+    /// CR 614.1a, 707.10. How many copies `copier` makes in addition to those of the spell
+    /// `original` that an instruction makes: one for each effect that says so, whatever the number.
+    pub(super) fn more_copies(&self, copier: PlayerId, original: ObjectId) -> usize {
+        let spell = (self.copy_entry(original))
+            .is_some_and(|e| matches!(e.kind, crate::resolve::EntryKind::Spell(_)));
+        if !spell || self.play.hooks.copies_held {
+            return 0;
+        }
+        self.live_rules().map_or(0, |rules| {
+            let own = rules.applying(RuleKind::ZoneRule, copier);
+            own.filter(|e| e.action() == Some(COPY_ONCE_MORE)).count()
+        })
+    }
+
+    /// CR 707.10c. Makes the copies of [`World::more_copies`]. Their targets can be new ones.
+    pub(super) fn copy_once_more(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        copier: PlayerId,
+        original: ObjectId,
+    ) -> Result<(), Interrupt> {
+        let more = self.more_copies(copier, original);
+        self.reserve_objects(more)?;
+        for _ in 0..more {
+            let request = crate::casting::CopyRequest {
+                original,
+                copier,
+                new_targets: crate::casting::NewTargets::MayChoose,
+            };
+            crate::casting::copy_spell_or_ability(self, choices, &request)?;
+            self.check_action()?;
+        }
+        Ok(())
     }
 
     // CR 101.2, 122.6. This is a prohibition on placement, not
@@ -156,6 +282,18 @@ impl World {
                 && !e.modification.params.contains_key("causes")
                 && self.live_controller(id).is_none_or(|p| e.applies_to(p))
                 && self.combat_selects(e, "objects", id)
+        })
+    }
+
+    /// CR 101.2. Whether an effect says that other players can't gain control of the permanent `id`,
+    /// and `player` is one of them.
+    pub(super) fn control_banned(&self, id: ObjectId, player: PlayerId) -> bool {
+        self.live_rules().is_ok_and(|rules| {
+            rules.entries(RuleKind::Prohibition).iter().any(|e| {
+                e.action() == Some("GAIN_CONTROL")
+                    && e.controller != player
+                    && self.combat_selects(e, "objects", id)
+            })
         })
     }
 
@@ -280,6 +418,51 @@ impl World {
         })
     }
 
+    /// CR 121.1. Tells the events who draws from the bottom of their library now.
+    pub(super) fn note_bottom_draws(&mut self) {
+        let players = self.zones.players().into_iter().filter(|&p| {
+            let mut own = self.play.rules.applying(RuleKind::ZoneRule, p);
+            own.any(|e| e.action() == Some(DRAW_FROM_BOTTOM))
+        });
+        let players = players.collect();
+        self.events.set_bottom_draws(players);
+    }
+
+    /// CR 111.2, 614.1. Who creates a token that `player` would create: the controller of the
+    /// newest effect that takes the tokens over.
+    pub(super) fn token_taker(&self, player: PlayerId) -> Option<PlayerId> {
+        let rules = self.live_rules().ok()?;
+        let newest = rules
+            .applying(RuleKind::ZoneRule, player)
+            .filter(|e| e.action() == Some(TAKE_TOKENS))
+            .last()?;
+        Some(newest.controller).filter(|&p| p != player)
+    }
+
+    /// CR 701.55c. How many more times the player who faces the villainous choice `i` faces it.
+    pub(super) fn more_villainous_choices(
+        &self,
+        ctx: &crate::interp::EvalContext,
+        i: &fineprint_dsl::effect::Instruction,
+    ) -> usize {
+        let fineprint_dsl::effect::Instruction::ChooseMode { chooser, modes, .. } = i else {
+            return 0;
+        };
+        if (modes.first()).is_none_or(|m| m.id != crate::keywords::VILLAINOUS_A) {
+            return 0;
+        }
+        let Ok(who) = crate::interp::resolve_players(self, ctx, chooser) else {
+            return 0;
+        };
+        let (Some(&player), Ok(rules)) = (who.items.first(), self.live_rules()) else {
+            return 0;
+        };
+        rules
+            .applying(RuleKind::ZoneRule, player)
+            .filter(|e| e.action() == Some(EXTRA_VILLAINOUS_CHOICE))
+            .count()
+    }
+
     /// Who makes the choices of `searcher` during a search: the controller of the newest effect.
     pub(super) fn controls_searches(&self, searcher: PlayerId) -> Option<PlayerId> {
         let rules = self.live_rules().ok()?;
@@ -288,6 +471,16 @@ impl World {
             .filter(|e| e.action() == Some("CONTROL_SEARCHES"))
             .last()?;
         Some(newest.controller).filter(|&p| p != searcher)
+    }
+
+    /// CR 614.1a. How many of the top cards of a library `searcher` searches instead of all of it.
+    pub(super) fn searched_top(&self, searcher: PlayerId) -> Option<usize> {
+        let rules = self.live_rules().ok()?;
+        rules
+            .applying(RuleKind::ZoneRule, searcher)
+            .filter(|e| e.action() == Some(SEARCH_TOP))
+            .filter_map(|e| usize::try_from(e.modification.params.get("count")?.as_u64()?).ok())
+            .min()
     }
 
     /// Whether the rule covers what is resolving now. Without `causes` it covers everything.
@@ -303,6 +496,15 @@ impl World {
                 cause != player && crate::interp::InterpEnv::opponents(self, cause, player)
             }
             Some("CONTROLLER") => cause == player,
+            Some(OWN_TRIGGERS) => {
+                cause == player
+                    && self.play.hooks.resolving.is_some_and(|id| {
+                        let mut stack = self.play.stack.iter();
+                        stack.any(|e| {
+                            e.id == id && matches!(e.kind, crate::resolve::EntryKind::Triggered(_))
+                        })
+                    })
+            }
             _ => false,
         }
     }
@@ -325,6 +527,127 @@ impl World {
                     && (!e.modification.params.contains_key("objects")
                         || object.is_some_and(|id| self.combat_selects(e, "objects", id)))
             })
+    }
+
+    /// CR 101.2, 122.1. Whether a rule keeps the counters of `kind` on the permanent `id`.
+    pub(super) fn counters_locked(&self, id: ObjectId, kind: &str) -> bool {
+        self.play
+            .rules
+            .entries(RuleKind::Prohibition)
+            .iter()
+            .any(|e| {
+                e.action() == Some("REMOVE_COUNTERS")
+                    && (e.modification.params.get("counterKind")).is_some_and(|k| k == kind)
+                    && self.combat_selects(e, "objects", id)
+            })
+    }
+
+    /// Tells the events which counters can't be removed now.
+    pub(super) fn note_locked_counters(&mut self) {
+        let kinds: std::collections::BTreeSet<String> = self
+            .play
+            .rules
+            .entries(RuleKind::Prohibition)
+            .iter()
+            .filter(|e| e.action() == Some("REMOVE_COUNTERS"))
+            .filter_map(|e| {
+                Some(
+                    e.modification
+                        .params
+                        .get("counterKind")?
+                        .as_str()?
+                        .to_owned(),
+                )
+            })
+            .collect();
+        let mut locked = std::collections::BTreeSet::new();
+        for kind in kinds {
+            for id in self.permanents.ids() {
+                if self.counters_locked(id, &kind) {
+                    locked.insert((id, kind.clone()));
+                }
+            }
+        }
+        self.events.set_locked_counters(locked);
+    }
+
+    /// CR 614.1a, 701.23a. Exiles the cards that `searcher` found in their own library if a rule
+    /// says so. Whether it did: nothing else happens to the cards then.
+    pub(super) fn exile_found_cards(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        searcher: PlayerId,
+        found: &[ObjectId],
+    ) -> Result<bool, Interrupt> {
+        use fineprint_dsl::effect::Instruction;
+        let rules = self.live_rules()?;
+        let rule = rules
+            .applying(RuleKind::ZoneRule, searcher)
+            .find(|e| e.action() == Some(EXILE_FOUND_CARDS) && e.source.is_some());
+        let Some(rule) = rule.filter(|_| !found.is_empty()) else {
+            return Ok(false);
+        };
+        let (Some(source), Some(link)) = (rule.source, rule.modification.params.get("linkId"))
+        else {
+            return Ok(false);
+        };
+        let exiled = serde_json::json!({"ref":"BOUND","var":"$exiled"});
+        let mut body = serde_json::json!([{"op":"FOLLOW_MOVE","bind":"$exiled","body":[
+            {"op":"MOVE","objects":{"ref":"BOUND","var":"$found"},"toZone":"EXILE"},
+            {"op":"REMEMBER","into":"LINKED","key":link,"objects":exiled}]}]);
+        // CR 611.2b. The permission lasts as long as the card is exiled, also without the source.
+        if let Some(permission) = rule.modification.params.get("permission")
+            && let Some(steps) = body[0]["body"].as_array_mut()
+        {
+            steps.push(
+                serde_json::json!({"op":"PLAY_PERMISSION_GRANT","objects":exiled,
+                "duration":{"kind":"PERMANENT"},"who":{"ref":"CONTROLLER"},"alsoAs":permission}),
+            );
+        }
+        let body: Vec<Instruction> =
+            serde_json::from_value(body).map_err(|e| failure(e.to_string()))?;
+        let mut ctx = self.linked_context(rule.controller, source);
+        ctx.that_player = Some(searcher);
+        let found = found.iter().copied().map(crate::interp::Referent::Object);
+        ctx.bindings.insert("$found".into(), found.collect());
+        self.perform_replacement(choices, ctx, "rule.found", &body)?;
+        Ok(true)
+    }
+
+    /// CR 202.3, 607.2. Notes the mana values of `exiled` for each permanent with a rule that says
+    /// so ([`NOTE_EXILED`]). A face-down card has none.
+    pub(super) fn note_exiled(&mut self, exiled: &[ObjectId]) -> Result<(), Interrupt> {
+        if exiled.is_empty() || !self.asks_for(&[NOTE_EXILED]) {
+            return Ok(());
+        }
+        let mut cards = Vec::new();
+        for &id in exiled {
+            let Some(record) = self.zones.object(id) else {
+                continue;
+            };
+            let markers = self.events.markers();
+            if !markers.is_token(record.card)
+                && !markers.is_copy(record.card)
+                && let Some(view) = InterpEnv::object(self, id)
+            {
+                cards.push((record.owner, view.mana_value));
+            }
+        }
+        let rules = self.live_rules()?;
+        for (owner, n) in cards {
+            let n = u32::try_from(n.max(0)).unwrap_or(u32::MAX);
+            for rule in rules.applying(RuleKind::ZoneRule, owner) {
+                let key = rule.modification.params.get("key").and_then(|k| k.as_str());
+                if rule.action() == Some(NOTE_EXILED)
+                    && let (Some(source), Some(key)) = (rule.source, key)
+                {
+                    let noted = self.play.used_turn.entry((source, key.to_owned()));
+                    let noted = noted.or_default();
+                    *noted = n.max(*noted);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// CR 504.1, 101.3. The draws that a `DRAW_RULE` with the action `OPPONENTS_DRAW_STEP` gives the
@@ -355,10 +678,74 @@ impl World {
         Ok(())
     }
 
+    /// How many cards `player` drew in the batches of the log from number `from` on.
+    pub(super) fn draws_from(&self, from: usize, player: PlayerId) -> i64 {
+        let since = u64::try_from(from).unwrap_or(u64::MAX);
+        let events = self
+            .events
+            .log()
+            .batches_since(since)
+            .into_iter()
+            .flat_map(|b| &b.events);
+        let drawn = events.filter(|e| {
+            matches!(e.instance.event(), GameEvent::Draw { player: p } if *p == player)
+                && matches!(e.outcome, crate::events::Outcome::ZoneChange(_))
+        });
+        drawn.count() as i64
+    }
+
+    /// CR 119.4, 614.1a. `player`, who can pay `n` life, exiles cards from the library instead if a
+    /// rule says so. Whether that happened.
+    pub(super) fn paid_from_library(
+        &mut self,
+        player: PlayerId,
+        n: i64,
+    ) -> Result<bool, Interrupt> {
+        if n <= 0 || !self.life_rule(player, LIFE_FROM_LIBRARY) {
+            return Ok(false);
+        }
+        let library = self.zones.contents(ZoneId::Library(player));
+        let Some(top) = usize::try_from(n).ok().and_then(|n| library.get(..n)) else {
+            return Ok(false);
+        };
+        let exile = |&object: &ObjectId| GameEvent::ZoneChange {
+            object,
+            request: MoveRequest::new(ZoneKind::Exile),
+            cause: ZoneChangeCause::Exile,
+        };
+        self.execute(top.iter().map(exile).collect())?;
+        Ok(true)
+    }
+
+    /// How many cards `player` has drawn this turn.
+    pub(super) fn drawn_this_turn(&self, player: PlayerId) -> i64 {
+        self.events.history().query(&HistoryQuery {
+            stat: HistoryStat::CardsDrawn,
+            player: Some(player),
+            scope: HistoryScope::Turn(self.game.turn().turn_number()),
+        })
+    }
+
+    /// Whether a rule makes `player` reveal the first card that they draw each turn, or with
+    /// `may` lets them.
+    pub(super) fn shows_first_draw(&self, player: PlayerId, may: bool) -> bool {
+        (self.play.rules.applying(RuleKind::ZoneRule, player)).any(|r| {
+            r.action() == Some(REVEAL_FIRST_DRAW) && r.modification.params.contains_key(MAY) == may
+        })
+    }
+
     /// CR 701.20a. Reveals the drawn card `id` if a rule lets `player` reveal every card drawn.
-    pub(super) fn show_draw(&mut self, player: PlayerId, id: ObjectId) -> Result<(), Interrupt> {
+    /// `first` is whether it is the first card that the player draws this turn.
+    pub(super) fn show_draw(
+        &mut self,
+        player: PlayerId,
+        id: ObjectId,
+        first: bool,
+    ) -> Result<(), Interrupt> {
         let shown = (self.play.rules.applying(RuleKind::ZoneRule, player))
-            .any(|r| r.action() == Some(REVEAL_DRAWS));
+            .any(|r| r.action() == Some(REVEAL_DRAWS))
+            || first && self.shows_first_draw(player, false)
+            || self.play.hooks.shown_on_draw.contains(&id);
         if shown && self.zones.object(id).is_some() {
             self.play
                 .knowledge
@@ -396,19 +783,44 @@ impl World {
             // Every player is asked about every first draw once a card of the match offers the
             // reveal: whether the question comes up must not depend on the hidden card.
             let may = self.may_reveal_draw(id);
-            if !may && !self.play.reveal_offers {
+            let show = self.shows_first_draw(player, true) && !self.shows_first_draw(player, false);
+            if !may && !self.play.reveal_offers && !show {
                 continue;
             }
             let here = draws.iter().filter(|(p, _)| *p == player).count() as i64;
-            let total = self.events.history().query(&HistoryQuery {
-                stat: HistoryStat::CardsDrawn,
-                player: Some(player),
-                scope: HistoryScope::Turn(self.game.turn().turn_number()),
-            });
-            if total != here {
+            if self.drawn_this_turn(player) != here {
                 continue;
             }
             let name = self.face(id).map(|f| f.name.clone()).unwrap_or_default();
+            // CR 701.20a. A rule lets the player reveal it, whatever card it is.
+            if show {
+                let request = PendingChoiceRequest {
+                    request_id: choices.next_request_id(),
+                    chooser: player,
+                    choice_type: ChoiceType::ChooseOptionalTrigger,
+                    reason: ChoiceReason {
+                        cr: "CR 701.20a".into(),
+                        source: Some(id),
+                    },
+                    min: 1,
+                    max: 1,
+                    hidden: true,
+                    reveal_to: vec![],
+                    default_on_timeout: ChoiceResponse::No,
+                    options: ChoiceOptions::Enumerated(vec![ChoiceOption::Yes, ChoiceOption::No]),
+                    payload: ChoicePayload::ChooseOptionalTrigger {
+                        description: format!("Reveal {name} as the first card drawn this turn"),
+                    },
+                };
+                let answer = choices.ask(request.clone())?;
+                request.validate(&answer).map_err(failure)?;
+                if answer == ChoiceResponse::Yes {
+                    self.play.hooks.shown_on_draw.insert(id);
+                }
+            }
+            if !may && !self.play.reveal_offers {
+                continue;
+            }
             let request = PendingChoiceRequest {
                 request_id: choices.next_request_id(),
                 chooser: player,
@@ -443,6 +855,62 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// CR 103.5. While a card in the hand lets its player exchange the hand, asks whether they do.
+    /// If such a card is in the match, every player is asked, so that the question tells nothing.
+    pub(in crate::api) fn offer_new_hand(
+        &mut self,
+        player: PlayerId,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        let offers = |d: &CardDefinitionDSL| d.faces.first().is_some_and(exchanges_hand);
+        if !self.defs.values().any(offers) {
+            return Ok(());
+        }
+        loop {
+            let hand = self.zones.contents(ZoneId::Hand(player));
+            let with = hand
+                .iter()
+                .copied()
+                .find(|&id| self.face(id).is_some_and(exchanges_hand));
+            let request = PendingChoiceRequest {
+                request_id: choices.next_request_id(),
+                chooser: player,
+                choice_type: ChoiceType::ChooseOptionalTrigger,
+                reason: ChoiceReason {
+                    cr: "CR 103.5".into(),
+                    source: with,
+                },
+                min: 1,
+                max: 1,
+                hidden: true,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::No,
+                options: ChoiceOptions::Enumerated(if with.is_some() {
+                    vec![ChoiceOption::Yes, ChoiceOption::No]
+                } else {
+                    vec![ChoiceOption::No]
+                }),
+                payload: ChoicePayload::ChooseOptionalTrigger {
+                    description: "Exile your hand and draw as many cards".into(),
+                },
+            };
+            let answer = choices.ask(request.clone())?;
+            request.validate(&answer).map_err(failure)?;
+            if answer != ChoiceResponse::Yes {
+                return Ok(());
+            }
+            let exile = |&object: &ObjectId| GameEvent::ZoneChange {
+                object,
+                request: MoveRequest::new(ZoneKind::Exile),
+                cause: ZoneChangeCause::Exile,
+            };
+            self.execute(hand.iter().map(exile).collect())?;
+            for _ in &hand {
+                self.execute_one(GameEvent::Draw { player })?;
+            }
+        }
     }
 
     // Whether a static ability of the card in hand offers the reveal of CR 702.94a.
@@ -606,6 +1074,14 @@ impl World {
                 if from != Some(expected) {
                     return false;
                 }
+            }
+        }
+        // CR 106.3. The spells that some mana from such a source was spent on.
+        if let Some(quality) = params.get("manaFrom") {
+            let history = self.memories.get(id).and_then(|m| m.spell_history());
+            let quality = quality.as_str().unwrap_or_default();
+            if history.is_none_or(|h| h.mana_from(quality) == 0) {
+                return false;
             }
         }
         let Some(ObjectSelectorAST::Filter(filter)) = params

@@ -15,7 +15,7 @@ use super::{Instruction, NativeEffectAST, RememberSource, TokenSource, instr_lis
 use crate::ability::CostAST;
 use crate::expr::ObjectSelectorAST;
 use crate::expr::json::{
-    FromJson, JResult, Obj, bool_of, check_bound_var, free_str, int_of, str_of, u32_of,
+    FromJson, JResult, Obj, array_of, bool_of, check_bound_var, free_str, int_of, str_of, u32_of,
 };
 
 /// Decodes the required non-empty instruction list `key` (rule A4).
@@ -112,7 +112,7 @@ fn take_op(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
 /// `CREATE_DELAYED_TRIGGER` (CR 603.7).
 fn take_delayed_trigger(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::CreateDelayedTrigger {
-        targets: crate::ability::opt_targets(o)?,
+        targets: crate::ability::opt_trigger_targets(o)?,
         trigger: req(o, "trigger")?,
         effect: instrs(o, "effect")?,
         captures: o.opt("captures")?.map(captures).transpose()?,
@@ -127,6 +127,14 @@ fn take_delayed_trigger(o: &mut Obj<'_>) -> JResult<Instruction> {
                 intervening_if: opt(o, "interveningIf")?,
                 not_this_turn: opt_bool(o, "notThisTurn")?,
                 boon: opt_bool(o, "boon")?,
+                or_triggers: (o.opt("orTriggers")?)
+                    .map(|v| {
+                        array_of(v, "orTriggers")?
+                            .iter()
+                            .map(crate::ability::Trigger::from_json)
+                            .collect::<JResult<Vec<_>>>()
+                    })
+                    .transpose()?,
             };
             (terms != super::DelayedTerms::default()).then(|| Box::new(terms))
         },
@@ -143,11 +151,24 @@ fn take_reflexive_trigger(o: &mut Obj<'_>) -> JResult<Instruction> {
     } else {
         instrs(o, "ifActionTaken")?
     };
+    let modes = (o.opt("modes")?)
+        .map(crate::ability::ModeSetAST::from_json)
+        .transpose()?
+        .map(Box::new);
+    // With modes, `targets` and `effect` are those of the modes; strict decoding refuses others.
+    let (targets, effect) = match &modes {
+        Some(_) => (None, vec![]),
+        None => (
+            crate::ability::opt_trigger_targets(o)?,
+            instrs(o, "effect")?,
+        ),
+    };
     Ok(Instruction::ReflexiveTrigger {
-        targets: crate::ability::opt_targets(o)?,
+        targets,
         payment,
         if_action_taken,
-        effect: instrs(o, "effect")?,
+        effect,
+        modes,
     })
 }
 
@@ -231,6 +252,8 @@ fn take_follow_move(o: &mut Obj<'_>) -> JResult<Instruction> {
         controller_bind: opt_string(o, "controllerBind")?,
         previous_bind: opt_string(o, "previousBind")?,
         bind_hidden: opt_bool(o, "bindHidden")?,
+        arrived_in: opt(o, "arrivedIn")?,
+        every_player: only_true(o, "everyPlayer")?,
         bind: string(o, "bind")?,
         body: instrs(o, "body")?,
     })
@@ -245,6 +268,7 @@ fn take_choose_from(o: &mut Obj<'_>) -> JResult<Instruction> {
             .map(|v| non_empty_vec(v, "alsoChoose"))
             .transpose()?,
         start_with_controller: opt_bool(o, "startWithController")?,
+        each: only_true(o, "each")?,
         pile_chooser: opt(o, "pileChooser")?,
         choice: req(o, "choice")?,
         bind: string(o, "bind")?,
@@ -399,6 +423,12 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             different_names: opt_bool(o, "differentNames")?,
             shares: opt_string(o, "shares")?,
             max_total_mana_value: opt(o, "maxTotalManaValue")?,
+            one_of_each: o
+                .opt("oneOfEach")?
+                .map(|v| non_empty_vec(v, "oneOfEach"))
+                .transpose()?,
+            named_as_each: opt(o, "namedAsEach")?,
+            aura_for: opt(o, "auraFor")?,
             remainder_zone: opt(o, "remainderZone")?,
             split_chooser: opt(o, "splitChooser")?,
             split_count: o
@@ -440,6 +470,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             objects: req(o, "objects")?,
             duration: req(o, "duration")?,
             face_down: opt_bool(o, "faceDown")?,
+            host: opt(o, "whileOnBattlefield")?,
         },
         "PLAY_PERMISSION_GRANT" => I::PlayPermissionGrant {
             limit: o.opt("limit")?.map(max_iter).transpose()?,
@@ -510,6 +541,8 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             to: req(o, "to")?,
             duration: req(o, "duration")?,
             amount: opt(o, "amount")?,
+            live_group: only_true(o, "liveGroup")?,
+            optional: only_true(o, "optional")?,
         },
         "EXCHANGE_LIFE" => I::ExchangeLife {
             first: req(o, "first")?,
@@ -548,6 +581,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
                 .opt("maximumTotal")?
                 .map(|n| u32_of(n, "maximumTotal"))
                 .transpose()?,
+            up_to: only_true(o, "upTo")?,
             divided: opt_bool(o, "divided")?,
             objects: req(o, "objects")?,
             kind: crate::expr::counter_kind(o.req("kind")?)?,
@@ -603,6 +637,14 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         "CREATE_EMBLEM" => I::CreateEmblem {
             player: req(o, "player")?,
             abilities: non_empty_vec(o.req("abilities")?, "abilities")?,
+            until_end_of_turn: match opt_bool(o, "untilEndOfTurn")? {
+                Some(false) => return Err("untilEndOfTurn is true or absent".into()),
+                other => other.is_some(),
+            },
+            linked_to_source: match opt_bool(o, "linkedToSource")? {
+                Some(false) => return Err("linkedToSource is true or absent".into()),
+                other => other.is_some(),
+            },
         },
         "CREATE_PREDEFINED_TOKEN" => I::CreatePredefinedToken {
             kind: string(o, "kind")?,
@@ -657,6 +699,8 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             objects: req(o, "objects")?,
             without_paying: opt_bool(o, "withoutPaying")?,
             alt_cost: opt_costs(o, "altCost")?,
+            alt_cost_keyword: opt_string(o, "altCostKeyword")?,
+            additional_cost: opt_costs(o, "additionalCost")?,
             transformed: opt_bool(o, "transformed")?,
         },
         // State and designations
@@ -705,8 +749,15 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             if tap_on_phase_in && !until_source_leaves {
                 return Err("PHASE_OUT tapOnPhaseIn needs until".into());
             }
+            let until_visit_roll = (o.opt("untilVisitRoll")?)
+                .map(|n| int_of(n, "untilVisitRoll"))
+                .transpose()?;
+            if until_visit_roll.is_some_and(|n| until_source_leaves || !(1..6).contains(&n)) {
+                return Err("PHASE_OUT untilVisitRoll is 1 to 5, without until".into());
+            }
             I::PhaseOut {
                 objects,
+                until_visit_roll,
                 until_source_leaves,
                 until_source_untaps,
                 tap_on_phase_in,

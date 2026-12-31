@@ -13,6 +13,7 @@ use crate::mana::{ManaSource, SpendPurpose, preview_auto_tap_with};
 use crate::state::DesignationValue;
 use crate::txn::Transactions;
 use fineprint_dsl::ability::{AbilityAST, CostAST, KeywordInstanceAST};
+use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::mana::ManaCostDSL;
 
 pub(super) struct Route {
@@ -22,9 +23,31 @@ pub(super) struct Route {
     pub(super) end_group: Option<fineprint_base::ids::Timestamp>,
     pub(super) counters: Option<i64>,
     minimum_x: Option<u64>,
+    pub(super) offer: Option<Offer>,
+}
+
+/// A payment that a rule offers: its name, and the delayed trigger that it ends.
+pub(super) struct Offer {
+    pub(super) name: String,
+    pub(super) delayed: Option<u64>,
+    /// The source of the rule, also if it is gone.
+    pub(super) source: ObjectId,
+    /// What the payment does at once, and what the rule knew.
+    pub(super) then: Option<Box<(Vec<Instruction>, crate::interp::EvalContext)>>,
 }
 
 impl Route {
+    pub(super) fn offered(route_kind: &str, costs: Vec<CostAST>, offer: Offer) -> Self {
+        Self {
+            route_kind: format!("{route_kind}.{}", offer.name),
+            costs: flat(costs),
+            mega: false,
+            end_group: None,
+            counters: None,
+            minimum_x: None,
+            offer: Some(offer),
+        }
+    }
     fn mana(route_kind: &str, mana: ManaCostDSL) -> Self {
         Self {
             route_kind: route_kind.into(),
@@ -33,6 +56,7 @@ impl Route {
             end_group: None,
             counters: None,
             minimum_x: None,
+            offer: None,
         }
     }
     fn lock(&self, x: Option<u64>, answers: &[u32]) -> Option<LockedCost> {
@@ -56,6 +80,23 @@ impl Route {
             },
         }
     }
+}
+
+/// The member of a PROHIBITION with the costs for which a player ignores it until end of turn.
+pub(super) const IGNORE_COST: &str = "ignoreCost";
+/// The member of a live rule that names the ability which is ignored.
+pub(super) const IGNORED_KEY: &str = "ignoredKey";
+
+/// The costs of [`IGNORE_COST`], if they can be paid for a special action.
+pub(super) fn ignore_cost(rule: &fineprint_dsl::ability::RuleModification) -> Option<Vec<CostAST>> {
+    let raw = rule.params.get(IGNORE_COST)?.clone();
+    let costs = flat(serde_json::from_value(raw).ok()?);
+    (!costs.is_empty() && fault_in(&costs, false).is_none()).then_some(costs)
+}
+
+/// The key under which the turn remembers that `p` ignores the ability `key`.
+pub(super) fn ignored_by(key: &str, p: PlayerId) -> String {
+    format!("{key}.{}", p.get())
 }
 
 /// The keywords whose cost is that of a special action, or of the cast that one allows.
@@ -127,6 +168,34 @@ pub(super) fn special_fault(k: &KeywordInstanceAST) -> Option<String> {
     let permanent = matches!(k.keyword.as_str(), "MORPH" | "DISGUISE");
     let cost = fault_in(&costs, permanent)?;
     Some(format!("the cost {cost} of {} can't be paid", k.keyword))
+}
+
+/// The kind of the special action that pays to ignore a static ability (CR 116.2d).
+pub(super) const IGNORE: &str = "IGNORE_STATIC_EFFECT";
+/// The action of the ZONE_RULE that offers it, and the parameter with the name of what is ignored.
+const PAY_TO_IGNORE: &str = "PAY_TO_IGNORE";
+const NAMED: &str = "named";
+
+/// REQ-ING-008. Why nobody could ever take the special action that a PAY_TO_IGNORE rule offers.
+pub(super) fn ignore_rule_fault(
+    rule: &fineprint_dsl::ability::RuleModification,
+    resolved: bool,
+) -> Option<String> {
+    if rule.params.get("action")? != PAY_TO_IGNORE {
+        return None;
+    }
+    let name = rule.params.get(NAMED).and_then(|v| v.as_str());
+    let sound = !resolved
+        && rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
+        && name.is_some_and(|name| !name.is_empty() && name.len() <= 64)
+        && rule.params.contains_key("players")
+        && rule.params.len() == 3
+        && rule.cost.as_deref().is_some_and(|cost| {
+            !cost.is_empty() && fault_in(cost, false).is_none() && !super::symbols::has_x(cost)
+        });
+    (!sound).then(|| {
+        "ZONE_RULE PAY_TO_IGNORE: a static ability with players, a cost without X and named".into()
+    })
 }
 
 /// The parameter of a cost change that is about the first card foretold in each turn.
@@ -224,10 +293,121 @@ impl World {
             })
     }
 
+    /// CR 116.2d. The abilities that `p` can pay to ignore, one route for each.
+    pub(super) fn ignore_routes(&self, p: PlayerId) -> Vec<(ObjectId, Route)> {
+        let mut routes = self.named_routes(p);
+        routes.extend(self.ban_routes(p));
+        routes
+    }
+
+    /// CR 116.2d. The static abilities that `p` can pay to ignore for the rest of the turn, each
+    /// with the object that has it.
+    fn named_routes(&self, p: PlayerId) -> Vec<(ObjectId, Route)> {
+        let rules = &self.play.rules;
+        let offers = rules
+            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, p)
+            .filter(|e| e.action() == Some(PAY_TO_IGNORE));
+        offers
+            .filter_map(|e| {
+                let id = e.source.filter(|id| self.permanents.get(*id).is_some())?;
+                let name = e.modification.params.get(NAMED)?.as_str()?;
+                let paid = self.play.chronicle.ignored.get(&id);
+                if paid.is_some_and(|all| all.contains(&(p, name.to_owned()))) {
+                    return None;
+                }
+                let route = Route {
+                    route_kind: name.to_owned(),
+                    costs: e.modification.cost.clone()?,
+                    mega: false,
+                    end_group: None,
+                    counters: None,
+                    minimum_x: None,
+                    offer: None,
+                };
+                Some((id, route))
+            })
+            .collect()
+    }
+
+    /// CR 116.2d. `p` ignores the static ability of `id` with the name of `route` this turn.
+    pub(super) fn ignore_named(
+        &mut self,
+        p: PlayerId,
+        id: ObjectId,
+        route: Route,
+    ) -> Result<(), Interrupt> {
+        let all = self.play.chronicle.ignored.entry(id).or_default();
+        all.insert((p, route.route_kind));
+        self.rebuild_statics()?;
+        self.refresh_rules()
+    }
+
+    // CR 116.2d. The bans that `p` can pay to ignore, one route for each.
+    fn ban_routes(&self, p: PlayerId) -> Vec<(ObjectId, Route)> {
+        use fineprint_dsl::ability::RuleKind;
+        let mut routes: Vec<(ObjectId, Route)> = Vec::new();
+        for entry in self.play.rules.applying(RuleKind::Prohibition, p) {
+            let rule = &entry.modification;
+            let (Some(source), Some(costs), Some(key)) = (
+                entry.source,
+                ignore_cost(rule),
+                rule.params.get(IGNORED_KEY).and_then(|k| k.as_str()),
+            ) else {
+                continue;
+            };
+            let route_kind = format!("{IGNORE}.{key}");
+            // One ability can forbid several things.
+            if routes
+                .iter()
+                .any(|(id, r)| *id == source && r.route_kind == route_kind)
+            {
+                continue;
+            }
+            let route = Route {
+                route_kind,
+                costs,
+                mega: false,
+                end_group: None,
+                counters: None,
+                minimum_x: None,
+                offer: None,
+            };
+            routes.push((source, route));
+        }
+        routes
+    }
+
+    /// CR 116.2d. `p` paid by `route` to ignore an ability of `id`. `false` for another route.
+    pub(super) fn ignore_paid(
+        &mut self,
+        p: PlayerId,
+        id: ObjectId,
+        route: &Route,
+    ) -> Result<bool, Interrupt> {
+        let key = route.route_kind.strip_prefix(IGNORE);
+        let Some(key) = key.and_then(|k| k.strip_prefix('.')) else {
+            return Ok(false);
+        };
+        self.play.used_turn.insert((id, ignored_by(key, p)), 1);
+        self.refresh_rules()?;
+        Ok(true)
+    }
+
     fn action_routes(&self, p: PlayerId, id: ObjectId, kind: &str) -> Vec<Route> {
+        if kind == IGNORE {
+            let routes = self.ignore_routes(p).into_iter();
+            return routes
+                .filter_map(|(object, route)| (id == object).then_some(route))
+                .collect();
+        }
         if kind == "END_EFFECT" {
             return self
                 .end_routes(p)
+                .filter_map(|(object, route)| (id == object).then_some(route))
+                .collect();
+        }
+        if kind == super::offers::PAY_COST {
+            return (self.offered_payments(p).into_iter())
                 .filter_map(|(object, route)| (id == object).then_some(route))
                 .collect();
         }
@@ -290,6 +470,7 @@ impl World {
             .zones
             .object(id)
             .is_some_and(|o| o.zone == ZoneId::Hand(p))
+            && (kind != "PLOT" || self.plottable_top(p) != Some(id))
         {
             return routes;
         }
@@ -376,6 +557,7 @@ impl World {
                 None
             };
             routes.push(Route {
+                offer: None,
                 minimum_x,
                 route_kind: k.keyword.clone(),
                 costs,
@@ -385,6 +567,17 @@ impl World {
             });
         }
         routes
+    }
+
+    /// The cost of the first ability `keyword` that the card `id` has or was given.
+    pub(super) fn own_keyword_cost(&self, id: ObjectId, keyword: &str) -> Option<Vec<CostAST>> {
+        let granted = self.granted_keywords(id, &[keyword]);
+        let face = self.face(id)?;
+        let mut all = face.abilities.iter().chain(&granted);
+        all.find_map(|a| match a {
+            AbilityAST::Keyword(k) if k.keyword == keyword => keyword_costs(k),
+            _ => None,
+        })
     }
 
     /// CR 601.2f, 709.5f. The cost `mana` of the special action of `p` with the object `id`, after
@@ -518,7 +711,7 @@ impl World {
         if crate::layouts::actions::parse_unlock_kind(kind).is_some() {
             purpose.tags.insert("special:unlock".into());
         }
-        self.spending_permissions(p, &mut purpose, None);
+        self.spending_permissions(p, &mut purpose, None, None);
         purpose
     }
 
@@ -665,6 +858,8 @@ impl World {
                 reason: ChoiceReason {
                     cr: if kind == "END_EFFECT" {
                         "CR 116.2c"
+                    } else if kind == IGNORE {
+                        "CR 116.2d"
                     } else {
                         "CR 116.2b"
                     }

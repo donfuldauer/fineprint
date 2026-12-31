@@ -28,6 +28,8 @@ pub(crate) enum RevealedUntil {
     Placed,
     /// CR 702.49b, 702.94b: until this ability leaves the stack.
     LeavesStack(ObjectId),
+    /// CR 701.20a: while an effect says that the card is played with revealed.
+    Ruled,
 }
 
 impl crate::rename::Rename for RevealedUntil {
@@ -36,7 +38,7 @@ impl crate::rename::Rename for RevealedUntil {
             Self::LeavesStack(a) => {
                 a.rename(to);
             }
-            Self::UpkeepEnds | Self::Placed => (),
+            Self::UpkeepEnds | Self::Placed | Self::Ruled => (),
         }
     }
 }
@@ -108,6 +110,21 @@ impl Knowledge {
         }
     }
 
+    /// Ends the reason `Ruled` of every card that isn't one of `cards`.
+    pub(crate) fn keep_ruled(&mut self, cards: &BTreeSet<ObjectId>) {
+        let over = |open: &Revealed| {
+            open.reasons.contains(&RevealedUntil::Ruled) && !cards.contains(&open.object)
+        };
+        if self.revealed.values().any(over) {
+            Arc::make_mut(&mut self.revealed).retain(|_, open| {
+                if over(open) {
+                    open.reasons.remove(&RevealedUntil::Ruled);
+                }
+                !open.reasons.is_empty()
+            });
+        }
+    }
+
     /// Drops the records of objects that are no longer in a hand (CR 400.7, 800.4a).
     pub(crate) fn prune_reveals(&mut self, zones: &Zones) {
         let held = |open: &Revealed| {
@@ -165,6 +182,7 @@ impl Knowledge {
                         put_variant(out, 2);
                         ability.encode_canonical(out);
                     }
+                    RevealedUntil::Ruled => put_variant(out, 3),
                 }
             }
         }

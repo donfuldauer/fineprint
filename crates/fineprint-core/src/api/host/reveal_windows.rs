@@ -8,7 +8,19 @@
 use super::*;
 use crate::events::Step;
 use crate::knowledge::RevealedUntil;
+use crate::layers::RuleSet;
 use fineprint_dsl::ability::{Trigger, TriggeredAbilityAST};
+
+/// The action of a `ZONE_RULE` for players who play with their hands revealed. With `objects` it
+/// is about these cards in their hands only.
+const REVEAL_HAND: &str = "REVEAL_HAND";
+
+/// Whether the whole hand of `player` is revealed.
+pub(super) fn shows_hand(rules: &RuleSet, player: PlayerId) -> bool {
+    rules
+        .applying(fineprint_dsl::ability::RuleKind::ZoneRule, player)
+        .any(|e| e.action() == Some(REVEAL_HAND) && !e.modification.params.contains_key("objects"))
+}
 
 impl World {
     fn keep_revealed(&mut self, card: ObjectId, until: RevealedUntil) -> Result<(), Interrupt> {
@@ -16,6 +28,31 @@ impl World {
             .knowledge
             .reveal_until(&self.zones, card, until)
             .map_err(|e| failure(e.to_string()))
+    }
+
+    /// CR 701.20a. The single cards that `players` play with revealed stay so as long as a rule
+    /// says it.
+    pub(super) fn show_single_cards(&mut self, players: &[PlayerId]) -> Result<(), Interrupt> {
+        let mut shown = std::collections::BTreeSet::new();
+        for &p in players {
+            let rules = self
+                .play
+                .rules
+                .applying(fineprint_dsl::ability::RuleKind::ZoneRule, p)
+                .filter(|e| {
+                    e.action() == Some(REVEAL_HAND) && e.modification.params.contains_key("objects")
+                });
+            for rule in rules {
+                let mut cards = self.zones.contents(ZoneId::Hand(p));
+                cards.retain(|&id| self.combat_selects(rule, "objects", id));
+                shown.extend(cards);
+            }
+        }
+        for &card in &shown {
+            self.keep_revealed(card, RevealedUntil::Ruled)?;
+        }
+        self.play.knowledge.keep_ruled(&shown);
+        Ok(())
     }
 
     /// CR 702.49b, 702.57b. The ability `ability_id` of `source` was put onto the stack as

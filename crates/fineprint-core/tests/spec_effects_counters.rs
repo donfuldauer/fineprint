@@ -22,6 +22,7 @@ const COUNTER: Family = Family::Counter;
 fn put(objects: ObjectSelectorAST, kind: &str, n: i64) -> Instruction {
     Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects,
         kind: kind.to_string(),
@@ -188,6 +189,7 @@ fn req_dsl_010_cr_608_2h_put_counters_count_read_once() {
     };
     let instr = Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects: sel("x"),
         kind: "test.kind".to_string(),

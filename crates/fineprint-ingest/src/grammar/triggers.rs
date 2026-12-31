@@ -38,6 +38,34 @@ pub(super) fn visit(
         .collect()
 }
 
+/// The written abilities of a "Visit" line. One that triggers on the die roll of its own venue
+/// without a number stands for one ability for each of the `lights` of the card.
+pub(super) fn visits_by_light(
+    nodes: Vec<serde_json::Value>,
+    lights: Option<&[u8]>,
+) -> Option<Vec<serde_json::Value>> {
+    let mut out = Vec::new();
+    for node in nodes {
+        let event = &node["trigger"]["event"];
+        if event["kind"] != "ROLLED_DIE"
+            || event["subject"] != json!({"ref":"SELF"})
+            || !event["filters"]["variant"].is_null()
+        {
+            out.push(node);
+            continue;
+        }
+        let lights = lights.filter(|l| !l.is_empty() && l.iter().all(|n| (1..=6).contains(n)))?;
+        let id = node["abilityId"].as_str()?;
+        for n in lights {
+            let mut one = node.clone();
+            one["abilityId"] = json!(format!("{id}.light{n}"));
+            one["trigger"]["event"]["filters"]["variant"] = json!(format!("VISIT_{n}"));
+            out.push(one);
+        }
+    }
+    Some(out)
+}
+
 /// The ability of a venue that triggers when its prize is claimed.
 pub(super) fn prize(
     vocab: &super::RulesVocabulary,

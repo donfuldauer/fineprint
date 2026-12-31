@@ -50,6 +50,8 @@ enum P {
     Effect,
     /// `n`: an integer in 1..=2^53-1.
     N,
+    /// CRAFT `sharingCardType`: an integer in 2..=2^53-1, never together with `atLeast`.
+    Sharing,
     /// PROTOTYPE power / toughness: an integer in 0..=2^53-1.
     NZero,
     /// `ability`: one AbilityAST object.
@@ -251,6 +253,7 @@ const TABLE: &[Row] = &[
             COST,
             ("materials", true, P::Materials),
             ("atLeast", false, P::N),
+            ("sharingCardType", false, P::Sharing),
         ],
         kinds: &[A],
         redundant: false,
@@ -333,7 +336,7 @@ fn valid(param: &str, p: P) -> Value {
         P::Cost => cost_a(),
         P::Condition => json!("test.condition.even_mana_values"),
         P::Effect => json!([draw(1)]),
-        P::N => json!(3),
+        P::N | P::Sharing => json!(3),
         P::NZero => {
             if param == "power" {
                 json!(4)
@@ -369,6 +372,15 @@ fn wrong(p: P) -> Vec<Value> {
             json!(true),
             json!(0),
             json!(1u64 << 53),
+            json!(u64::MAX),
+        ],
+        P::Sharing => vec![
+            json!("2"),
+            json!(-1),
+            json!(2.5),
+            json!(true),
+            json!(0),
+            json!(1),
             json!(u64::MAX),
         ],
         P::NZero => vec![
@@ -625,10 +637,10 @@ fn check_params(id: &str) {
     for k in t.kinds {
         assert!(ks.contains(k), "{id}: expansion {ks:?} contains {k}");
     }
-    // Every optional param too.
+    // Every optional param too, except the one that another excludes.
     let mut all = valid_params(id);
     for (n, req, p) in t.params {
-        if !req {
+        if !req && !matches!(p, P::Sharing) {
             all.insert((*n).to_owned(), valid(n, *p));
         }
     }
@@ -682,11 +694,15 @@ fn check_params(id: &str) {
         // n bounds (REQ-DSL-014 parameter convention).
         let accepted: &[u64] = match class {
             P::N => &[1, MAX_N],
+            P::Sharing => &[2, MAX_N],
             P::NZero => &[0, 1, MAX_N],
             _ => &[],
         };
         for v in accepted {
             let mut p = all.clone();
+            if matches!(class, P::Sharing) {
+                p.remove("atLeast");
+            }
             p.insert((*n).to_owned(), json!(*v));
             assert!(try_ex(id, p).is_ok(), "{id}: {n} = {v} is accepted");
         }

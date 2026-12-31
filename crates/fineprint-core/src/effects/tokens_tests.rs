@@ -945,6 +945,7 @@ fn wrong_family_error_text() {
     let h = THost::new();
     let ins = Instruction::PutCounters {
         maximum_total: None,
+        up_to: false,
         divided: None,
         objects: objs(),
         kind: "test.kind".to_owned(),

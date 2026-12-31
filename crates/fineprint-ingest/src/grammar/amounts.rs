@@ -1068,6 +1068,12 @@ pub(super) fn check_paid_references(
         {
             kicked.extend_from_slice(costs);
         }
+        // CR 702.119a, 702.153a. The cost of the keyword sacrifices one creature.
+        if let fineprint_dsl::ability::AbilityAST::Keyword(k) = item
+            && matches!(k.keyword.as_str(), "EMERGE" | "CASUALTY")
+        {
+            kicked.push(json!({"cost":"SACRIFICE","count":{"LITERAL":1}}));
+        }
         if !matches!(item, fineprint_dsl::ability::AbilityAST::Static(_)) {
             continue;
         }
@@ -1147,6 +1153,8 @@ pub(super) fn check_paid_references(
                         Some("tapped") => "TAP_OBJECTS",
                         Some("exiled") => "EXILE_FROM_ZONE",
                         Some("revealed") => "REVEAL",
+                        Some("milled") => "MILL",
+                        Some("rolled") => "ROLL_DIE",
                         Some("returned") => "RETURN_TO_HAND",
                         Some("countersRemoved") => "REMOVE_COUNTERS",
                         _ => return false,
@@ -1166,6 +1174,22 @@ pub(super) fn check_paid_references(
                     let Some(cost) = items.next() else {
                         return false;
                     };
+                    // CR 706.3. The result of the one die that the cost rolls.
+                    if kind == "ROLL_DIE" && suffix == "rolled.result" {
+                        match items.next() {
+                            None => continue,
+                            Some(_) => return false,
+                        }
+                    }
+                    // A cost that says what its objects have together is read as a whole.
+                    if kind == "MILL" && cost["amount"] == json!({"LITERAL":1})
+                        || matches!(
+                            suffix,
+                            "revealed.count" | "sacrificed.cardTypes" | "sacrificed.count"
+                        )
+                    {
+                        continue;
+                    }
                     if items.next().is_some()
                         || cost["count"] != json!({"LITERAL":1})
                             && (!matches!(kind, "REVEAL" | "RETURN_TO_HAND")

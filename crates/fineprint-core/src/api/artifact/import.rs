@@ -165,9 +165,11 @@ impl Checks {
     /// Tries up to `budget` definitions. False when nothing is left to try.
     fn attempt(&mut self, budget: usize, threads: Threads) -> Result<bool, RegistrationIssue> {
         let cards: Vec<_> = self.tries.by_ref().take(budget).collect();
-        // A digital card can need cards registered before it.
+        // A digital card, or one that copies cards by name, can need cards registered before it.
         let trials = each(threads, &cards, |card| {
-            (!card.digital_only).then(|| crate::support::smoke::run(card))
+            let alone =
+                !card.digital_only && (crate::support::smoke::named_cards(card).next()).is_none();
+            alone.then(|| crate::support::smoke::run(card))
         });
         let left = !cards.is_empty();
         for (card, trial) in cards.into_iter().zip(trials) {

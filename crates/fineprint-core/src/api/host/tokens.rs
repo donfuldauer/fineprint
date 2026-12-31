@@ -19,6 +19,11 @@ use fineprint_dsl::card::{
 use fineprint_dsl::effect::{Instruction, TokenSource};
 use fineprint_dsl::expr::ValueExpressionAST;
 
+/// The mark in the memory of an emblem that is there only until end of turn.
+pub(super) const BRIEF_EMBLEM: &str = "emblem.untilEndOfTurn";
+/// Where the memory of an emblem has the object whose links its abilities read too.
+pub(super) const EMBLEM_MAKER: &str = "emblem.maker";
+
 impl World {
     /// Include only reachable definitions in the origin, including tokens
     /// created by other tokens. This also bounds cyclic references.
@@ -26,6 +31,17 @@ impl World {
         cards: &mut BTreeMap<String, CardDefinitionDSL>,
         catalog: &BTreeMap<String, CardDefinitionDSL>,
     ) {
+        // CR 201.4. The cards that a card copies by name, and those that they copy in turn.
+        let named = crate::support::smoke::named_cards;
+        let mut wanted: Vec<String> = cards.values().flat_map(named).collect();
+        while let Some(id) = wanted.pop() {
+            if let Some(card) = catalog.get(&id)
+                && !cards.contains_key(&id)
+            {
+                wanted.extend(named(card));
+                cards.insert(id, card.clone());
+            }
+        }
         let mut todo = cards.keys().cloned().collect::<Vec<_>>();
         while let Some(key) = todo.pop() {
             let Some(d) = catalog.get(&key) else {
@@ -99,8 +115,11 @@ impl World {
                         ReflexiveTrigger {
                             if_action_taken,
                             effect,
+                            modes,
                             ..
                         } => {
+                            let chosen = modes.iter().flat_map(|set| &set.modes);
+                            pending.extend(chosen.flat_map(|m| &m.effect));
                             pending.extend(if_action_taken);
                             pending.extend(effect);
                         }
@@ -251,8 +270,8 @@ pub(super) fn listed_profile(profile: &str) -> crate::layouts::FaceDownProfile {
         return plain;
     };
     let mut c = plain.characteristics().clone();
-    c.power = Some(Literal(listed.power));
-    c.toughness = Some(Literal(listed.toughness));
+    c.power = listed.power.map(Literal);
+    c.toughness = listed.toughness.map(Literal);
     c.card_types = listed.card_types.into_iter().collect();
     c.subtypes = listed.subtypes.into_iter().collect();
     crate::layouts::FaceDownProfile::custom(c)
@@ -811,9 +830,10 @@ impl World {
         &mut self,
         players: &[PlayerId],
         abilities: &[AbilityAST],
-    ) -> Result<(), Interrupt> {
+    ) -> Result<Vec<ObjectId>, Interrupt> {
+        let mut made = vec![];
         if players.is_empty() {
-            return Ok(());
+            return Ok(made);
         }
         let face = CardFaceDSL {
             face_kind: FaceKind::Main,
@@ -846,6 +866,50 @@ impl World {
                 .map_err(|e| failure(e.to_string()))?;
             self.game
                 .stamp_object(id, crate::layers::StampReason::EntersZone)
+                .map_err(|e| failure(e.to_string()))?;
+            made.push(id);
+        }
+        self.rebuild_statics()?;
+        Ok(made)
+    }
+
+    /// CR 400.7, 614.12. An emblem made as its maker entered belongs with the permanent that the
+    /// maker has become.
+    pub(super) fn settle_emblem_makers(&mut self) {
+        for id in self.zones.contents(ZoneId::Command) {
+            let memory = self.memories.get(id);
+            let Some(crate::memory::ChoiceValue::Object(maker)) =
+                memory.and_then(|m| m.choice(EMBLEM_MAKER))
+            else {
+                continue;
+            };
+            let old = self
+                .lki
+                .get(*maker)
+                .filter(|r| r.zone() != ZoneId::Battlefield);
+            let new = old.and_then(|r| self.zones.object_of_card(r.card()));
+            let Some(new) = new.filter(|new| self.permanents.get(*new).is_some()) else {
+                continue;
+            };
+            let maker = crate::memory::ChoiceValue::Object(new);
+            let memory = self.memories.get_mut_or_default(id);
+            memory.set_choice(EMBLEM_MAKER, maker);
+        }
+    }
+
+    /// CR 514.2. Ends what [`BRIEF_EMBLEM`] marks.
+    pub(super) fn end_brief_emblems(&mut self) -> Result<(), Interrupt> {
+        let mut brief = self.zones.contents(ZoneId::Command);
+        brief.retain(|&id| {
+            let memory = self.memories.get(id);
+            memory.is_some_and(|m| m.choice(BRIEF_EMBLEM).is_some())
+        });
+        if brief.is_empty() {
+            return Ok(());
+        }
+        for id in brief {
+            self.zones
+                .cease_to_exist(id)
                 .map_err(|e| failure(e.to_string()))?;
         }
         self.rebuild_statics()

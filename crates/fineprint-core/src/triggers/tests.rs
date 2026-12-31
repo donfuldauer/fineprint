@@ -129,7 +129,11 @@ fn limited(
     per_turn: Option<u32>,
     per_game: Option<u32>,
 ) -> TriggerRegistration {
-    r.ability.limit = Some(ActivationLimit { per_turn, per_game });
+    r.ability.limit = Some(ActivationLimit {
+        group: None,
+        per_turn,
+        per_game,
+    });
     r
 }
 
@@ -3927,6 +3931,7 @@ fn target_slot(min: u32, max: u32) -> TargetSlotAST {
         x_bound: None,
         single_graveyard: None,
         per_opponent: None,
+        per_player: None,
         only_as_chosen: None,
         group: None,
         total: None,
@@ -3957,7 +3962,10 @@ fn choice_mode(id: &str, costed: bool, slot: Option<TargetSlotAST>) -> ModeAST {
 fn modal(min: u32, max: u32, modes: Vec<ModeAST>) -> PendingTrigger {
     let mut a = ability("modal", Trigger::Event(matcher(EventKind::Enters)));
     a.modes = Some(ModeSetAST {
+        max_value: None,
         different_targets: None,
+        or_none: None,
+        once_group: None,
         min,
         max,
         once_per: None,

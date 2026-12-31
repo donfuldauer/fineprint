@@ -70,6 +70,11 @@ impl World {
         Some(card)
     }
 
+    /// CR 702.29a. Whether `id` is the card that is discarded now for its own cycling ability.
+    pub(super) fn is_being_cycled(&self, id: ObjectId) -> bool {
+        self.play.cycling.discarding == Some(id)
+    }
+
     /// CR 702.29d. Makes the discard of the card being cycled, if `event` is it, the one
     /// occurrence that is both.
     pub(super) fn mark_cycled(&mut self, event: &mut TriggerEvent) {

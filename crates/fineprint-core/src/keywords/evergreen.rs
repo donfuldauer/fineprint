@@ -127,6 +127,8 @@ const KEEP_ATTACHED: &str = "keepAttached";
 const ATTACHMENT: &str = "attachment";
 /// `"object"`: the enchant parameter and the enchant rule's object selector.
 const OBJECT: &str = "object";
+/// `"onlyAsChosen"`: the condition for the choice of what an Aura spell enchants.
+pub(crate) const ONLY_AS_CHOSEN: &str = "onlyAsChosen";
 /// `"player"`: the player form of enchant and protection.
 const PLAYER: &str = "player";
 /// `"cost"`: the ward and equip cost.
@@ -1039,11 +1041,19 @@ const ENCHANT: KeywordMacro = KeywordMacro {
     name: "Enchant",
     cr_ref: "702.5",
     cr_rules: &["702.5a", "702.5c", "702.5d"],
-    params: &[ParamSpec {
-        name: OBJECT,
-        kind: ParamKind::Selector,
-        required: true,
-    }],
+    params: &[
+        ParamSpec {
+            name: OBJECT,
+            kind: ParamKind::Selector,
+            required: true,
+        },
+        // CR 115.1. What the target must also be as it is chosen, but not later.
+        ParamSpec {
+            name: ONLY_AS_CHOSEN,
+            kind: ParamKind::Selector,
+            required: false,
+        },
+    ],
     multiplicity: Multiplicity::Independent,
     expand: expand_enchant,
 };
@@ -1051,6 +1061,13 @@ const ENCHANT: KeywordMacro = KeywordMacro {
 /// CR 702.5a, 702.5c, 702.5d.
 fn expand_enchant(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let v = a.raw(OBJECT).ok_or_else(|| a.missing(OBJECT))?;
+    if let Some(also) = a.selector(ONLY_AS_CHOSEN)?
+        && (player_form(v).is_some()
+            || !matches!(also, ObjectSelectorAST::Filter(f)
+                if f.predicate.is_some() && f.zones.is_none() && f.count.is_none()))
+    {
+        return Err(a.bad(ONLY_AS_CHOSEN, "must be a predicate about an object"));
+    }
     let mut params = vec![
         (RULE, Value::String(ENCHANT.id.to_owned())),
         (ATTACHMENT, json(a, OBJECT, &self_ref())?),
@@ -1190,8 +1207,13 @@ fn expand_equip(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     };
     let per_turn = limit("perTurn")?;
     let per_game = limit("perGame")?;
-    let limits = (per_turn.is_some() || per_game.is_some())
-        .then(|| vec![fineprint_dsl::ability::ActivationLimit { per_turn, per_game }]);
+    let limits = (per_turn.is_some() || per_game.is_some()).then(|| {
+        vec![fineprint_dsl::ability::ActivationLimit {
+            group: None,
+            per_turn,
+            per_game,
+        }]
+    });
     let activation_price = a
         .raw("activationPrice")
         .map(|price| {
@@ -1212,6 +1234,7 @@ fn expand_equip(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             x_bound: None,
             single_graveyard: None,
             per_opponent: None,
+            per_player: None,
             only_as_chosen: None,
             group: None,
             total: None,

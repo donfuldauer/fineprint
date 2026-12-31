@@ -318,7 +318,7 @@ fn req_dsl_005_different_targets_after_optional_ones() {
     assert!(!refused("Sorcery", spell));
 }
 
-/// REQ-DSL-003. CR 102.1. The opponent to the left is the next one in turn order.
+/// REQ-DSL-003. The opponent to the left is the next one in turn order.
 #[test]
 fn req_dsl_003_the_opponent_to_the_left() {
     let (mut w, source) = main_phase();

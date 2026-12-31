@@ -56,6 +56,16 @@ pub enum ExpiryHook {
         /// Whose step.
         player: PlayerId,
     },
+    /// UNTIL{step, whose, afterThisTurn}: ends as that step of a turn of `player` after turn number
+    /// `after_turn` begins.
+    BeginningOfLaterStep {
+        /// The step or main phase.
+        step: StepId,
+        /// Whose step.
+        player: PlayerId,
+        /// The turn in which the effect was created.
+        after_turn: u64,
+    },
     /// UNTIL_YOUR_NEXT_TURN: ends as the next turn of `player` that begins after turn number
     /// `after_turn` begins (docs/DECISIONS.md "#63 FP-061 - UNTIL_YOUR_NEXT_TURN end point";
     /// nearest rules CR 724.1 and CR 701.15a).
@@ -69,6 +79,11 @@ pub enum ExpiryHook {
     CleanupOfNextTurnOf {
         /// The player whose turn is observed.
         player: PlayerId,
+        /// Turn on which the effect began.
+        after_turn: u64,
+    },
+    /// At cleanup of the next turn, whoever takes it.
+    CleanupOfNextTurn {
         /// Turn on which the effect began.
         after_turn: u64,
     },
@@ -92,6 +107,19 @@ pub enum ExpiryHook {
         /// The controlled object (the effect's source).
         object: ObjectId,
     },
+    /// UNTIL_EVENT{event, orEndOfTurn}: the host ends the effect when such an event happens;
+    /// [`hook_expires`] knows only the end of the turn.
+    EventHappens {
+        /// The event, read for the source and the controller of the effect.
+        event: Box<fineprint_dsl::ability::EventMatcher>,
+        /// Ends at the cleanup step too.
+        or_end_of_turn: bool,
+    },
+    /// UNTIL_BECOMES_MONARCH{player}: ends as one of `players` becomes the monarch.
+    BecomesMonarch {
+        /// The players, fixed as the effect began.
+        players: Vec<PlayerId>,
+    },
     /// PERMANENT and PERPETUAL: never ends (CR 611.2a for "no duration stated"; PERPETUAL is an
     /// extension, docs/DECISIONS.md "#63 FP-061 - PERPETUAL never expires").
     Never,
@@ -107,8 +135,15 @@ impl crate::rename::Rename for ExpiryHook {
                 object.rename(to);
             }
             Self::EndOfTurnCleanup
+            | Self::CleanupOfNextTurn { after_turn: _ }
+            | Self::EventHappens { .. }
             | Self::EndOfCombatPhase
             | Self::BeginningOfStep { step: _, player: _ }
+            | Self::BeginningOfLaterStep {
+                step: _,
+                player: _,
+                after_turn: _,
+            }
             | Self::BeginningOfNextTurnOf {
                 player: _,
                 after_turn: _,
@@ -122,6 +157,7 @@ impl crate::rename::Rename for ExpiryHook {
                 after_turn: _,
             }
             | Self::WhilePredicateHolds(_)
+            | Self::BecomesMonarch { players: _ }
             | Self::Never => (),
         }
     }
@@ -130,6 +166,8 @@ impl crate::rename::Rename for ExpiryHook {
 /// A game moment the host reports to [`hook_expires`] (CR 514.2, 500.4, 500.5a).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurnEvent {
+    /// A player has become the monarch.
+    BecameMonarch(PlayerId),
     /// The cleanup step's simultaneous actions (CR 514.2).
     CleanupStep,
     /// The cleanup of a specific turn, including each active teammate.
@@ -154,6 +192,15 @@ pub enum TurnEvent {
         step: StepId,
         /// The active player of that turn.
         active_player: PlayerId,
+    },
+    /// The same moment as [`TurnEvent::StepBegins`], with the number of the turn.
+    TurnStepBegins {
+        /// The step or main phase.
+        step: StepId,
+        /// The active player of that turn.
+        active_player: PlayerId,
+        /// The number of that turn.
+        turn: u64,
     },
     /// A turn begins.
     TurnBegins {
@@ -212,15 +259,24 @@ fn hook_of<H: EffectHost>(
             player: ctx.controller,
             after_turn: host.turn_number(),
         },
+        DurationAST::UntilEndOfNextTurn => ExpiryHook::CleanupOfNextTurn {
+            after_turn: host.turn_number(),
+        },
         DurationAST::UntilEndOfNextTurnOf {
             player,
             ends_with_combat: true,
+            or_this_turn,
             ..
-        } => ExpiryHook::CombatOfNextTurnOf {
-            player: first_player(host, ctx, player)?
-                .ok_or_else(|| broken("UNTIL_END_OF_NEXT_TURN_OF names no player"))?,
-            after_turn: host.turn_number(),
-        },
+        } => {
+            let player = first_player(host, ctx, player)?
+                .ok_or_else(|| broken("UNTIL_END_OF_NEXT_TURN_OF names no player"))?;
+            // CR 500.1. A combat phase of the turn in progress that is still to come is the next.
+            let now = *or_this_turn && host.combat_ahead(player);
+            ExpiryHook::CombatOfNextTurnOf {
+                player,
+                after_turn: host.turn_number().saturating_sub(u64::from(now)),
+            }
+        }
         DurationAST::UntilEndOfNextTurnOf { player, .. } => ExpiryHook::CleanupOfNextTurnOf {
             player: first_player(host, ctx, player)?
                 .ok_or_else(|| broken("UNTIL_END_OF_NEXT_TURN_OF names no player"))?,
@@ -228,6 +284,11 @@ fn hook_of<H: EffectHost>(
         },
         DurationAST::UntilYourNextTurn => ExpiryHook::BeginningOfNextTurnOf {
             player: ctx.controller,
+            after_turn: host.turn_number(),
+        },
+        DurationAST::UntilNextTurnOf { player } => ExpiryHook::BeginningOfNextTurnOf {
+            player: first_player(host, ctx, player)?
+                .ok_or_else(|| broken("UNTIL_YOUR_NEXT_TURN names no player"))?,
             after_turn: host.turn_number(),
         },
         // CR 500.5a: at the end of the combat phase, not the beginning of the end of combat
@@ -242,6 +303,12 @@ fn hook_of<H: EffectHost>(
                 player,
             }
         }
+        DurationAST::UntilLater { step, whose } => ExpiryHook::BeginningOfLaterStep {
+            step: *step,
+            player: first_player(host, ctx, whose)?
+                .ok_or_else(|| broken("UNTIL names no player"))?,
+            after_turn: host.turn_number(),
+        },
         // CR 611.2b: the host re-checks the condition.
         DurationAST::ForAsLongAs { predicate } => {
             ExpiryHook::WhilePredicateHolds(predicate.clone())
@@ -258,7 +325,17 @@ fn hook_of<H: EffectHost>(
                 .ok_or_else(|| broken("WHILE_CONTROLLED_BY names no player"))?;
             ExpiryHook::PlayerStopsControlling { player, object }
         }
+        DurationAST::UntilBecomesMonarch { player } => ExpiryHook::BecomesMonarch {
+            players: super::players_of(host, ctx, player)?,
+        },
         // CR 611.2a: no stated end lasts until the end of the game; PERPETUAL is an extension.
+        DurationAST::UntilEvent {
+            event,
+            or_end_of_turn,
+        } => ExpiryHook::EventHappens {
+            event: event.clone(),
+            or_end_of_turn: *or_end_of_turn,
+        },
         DurationAST::Permanent | DurationAST::Perpetual => ExpiryHook::Never,
     })
 }
@@ -276,18 +353,28 @@ pub fn hook_expires(hook: &ExpiryHook, event: &TurnEvent) -> bool {
     match (hook, event) {
         // CR 514.2.
         (
-            ExpiryHook::EndOfTurnCleanup,
+            ExpiryHook::EndOfTurnCleanup
+            | ExpiryHook::EventHappens {
+                or_end_of_turn: true,
+                ..
+            },
             TurnEvent::CleanupStep | TurnEvent::PlayerCleanup { .. },
         ) => true,
         (
             ExpiryHook::CleanupOfNextTurnOf { player, after_turn },
             TurnEvent::PlayerCleanup { active, turn },
         ) => turn > after_turn && active.contains(player),
+        (ExpiryHook::CleanupOfNextTurn { after_turn }, TurnEvent::PlayerCleanup { turn, .. }) => {
+            turn > after_turn
+        }
         (
             ExpiryHook::CombatOfNextTurnOf { player, after_turn },
             TurnEvent::PlayerCombatEnds { active, turn }
             | TurnEvent::PlayerCleanup { active, turn },
         ) => turn > after_turn && active.contains(player),
+        (ExpiryHook::BecomesMonarch { players }, TurnEvent::BecameMonarch(p)) => {
+            players.contains(p)
+        }
         // CR 500.5a.
         (ExpiryHook::EndOfCombatPhase, TurnEvent::CombatPhaseEnds) => true,
         // CR 500.4.
@@ -298,6 +385,18 @@ pub fn hook_expires(hook: &ExpiryHook, event: &TurnEvent) -> bool {
                 active_player,
             },
         ) => step == s && player == active_player,
+        (
+            ExpiryHook::BeginningOfLaterStep {
+                step,
+                player,
+                after_turn,
+            },
+            TurnEvent::TurnStepBegins {
+                step: s,
+                active_player,
+                turn,
+            },
+        ) => step == s && player == active_player && turn > after_turn,
         (
             ExpiryHook::BeginningOfNextTurnOf { player, after_turn },
             TurnEvent::TurnBegins { player: p, turn },
@@ -471,15 +570,19 @@ fn dispatch<H: FlowHost>(
             payment,
             effect,
             targets,
-        } => reflexive(
-            host,
-            choices,
-            ctx,
-            if_action_taken,
-            payment.as_deref(),
-            effect,
-            targets.as_deref(),
-        ),
+            modes,
+        } => {
+            let mut ability = delayed_ability(&reflexive_placeholder(), effect, targets.as_deref());
+            ability.modes = modes.as_deref().cloned();
+            reflexive(
+                host,
+                choices,
+                ctx,
+                if_action_taken,
+                payment.as_deref(),
+                ability,
+            )
+        }
         other => Err(wrong_family("continuous", other.name())),
     }
 }
@@ -792,6 +895,45 @@ const LIVE_NUMBERS: [&str; 3] = [
 /// (CR 603.7c, CR 400.7). Capture naming: the first one under `name`, the k-th (k >= 1) under
 /// `name#k`, players after objects and by ascending id (DECISIONS "#63 FP-061 - Delayed-trigger
 /// capture naming" and "#407").
+/// CR 603.7c, 608.2h. A word chosen for the source is, in a delayed trigger, what it is as the
+/// trigger is created: the source can leave, or get another choice, before the event.
+fn fix_chosen_words<H: ContinuousHost>(
+    host: &H,
+    source: ObjectId,
+    ability: TriggeredAbilityAST,
+) -> TriggeredAbilityAST {
+    use serde_json::Value;
+    fn fix(node: &mut Value, word: &dyn Fn(&str) -> Option<String>) -> bool {
+        match node {
+            Value::Object(fields) => {
+                let key = fields.get("textToken").and_then(Value::as_str);
+                if let Some(now) = key.filter(|_| fields.len() == 1).and_then(word) {
+                    *node = serde_json::json!({"name": now});
+                    return true;
+                }
+                let parts = fields.values_mut();
+                parts.fold(false, |fixed, part| fix(part, word) | fixed)
+            }
+            Value::Array(parts) => {
+                let parts = parts.iter_mut();
+                parts.fold(false, |fixed, part| fix(part, word) | fixed)
+            }
+            _ => false,
+        }
+    }
+    let word = |key: &str| {
+        let chosen = key.starts_with("chosen");
+        chosen.then(|| env(host).text_token_value(source, key))?
+    };
+    let Ok(mut node) = serde_json::to_value(&ability) else {
+        return ability;
+    };
+    if !fix(&mut node, &word) {
+        return ability;
+    }
+    serde_json::from_value(node).unwrap_or(ability)
+}
+
 fn create_delayed<H: ContinuousHost>(
     host: &mut H,
     ctx: &EvalContext,
@@ -861,9 +1003,11 @@ fn create_delayed<H: ContinuousHost>(
                 lifetime.kind().into(),
             )),
         );
-        if let DurationAST::UntilEndOfNextTurnOf { player, .. } = lifetime {
+        if let DurationAST::UntilEndOfNextTurnOf { player, .. }
+        | DurationAST::UntilNextTurnOf { player } = lifetime
+        {
             let player = first_player(host, ctx, player)?
-                .ok_or_else(|| broken("UNTIL_END_OF_NEXT_TURN_OF names no player"))?;
+                .ok_or_else(|| broken("the turn of a duration names no player"))?;
             captured.insert(
                 crate::triggers::TURN_PLAYER.into(),
                 EventField::Player(player),
@@ -875,7 +1019,7 @@ fn create_delayed<H: ContinuousHost>(
             EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true)),
         );
     }
-    let mut ability = delayed_ability(trigger, effect, targets);
+    let mut ability = fix_chosen_words(host, source, delayed_ability(trigger, effect, targets));
     // CR 603.7c, 608.2h. A number of this resolution is what it is now, also if the trigger
     // resolves much later. Without such a number the trigger keeps its recorded form.
     if let Ok(text) = serde_json::to_string(&ability)
@@ -883,6 +1027,13 @@ fn create_delayed<H: ContinuousHost>(
     {
         let names = |key: &str| text.contains(&format!("\"{key}\""));
         capture_numbers(ctx, &names, &mut captured);
+        for key in text.split('"') {
+            if key.starts_with(crate::interp::COUNTERS_PUT) {
+                let n = value_of(host, ctx, &ValueExpressionAST::Memory(key.to_owned()))?;
+                let n = fineprint_dsl::ability::FilterValue::Int(n);
+                captured.insert(key.to_owned(), EventField::Value(n));
+            }
+        }
         for key in LIVE_NUMBERS {
             if names(key) {
                 let n = value_of(host, ctx, &ValueExpressionAST::Memory(key.into()))?;
@@ -891,13 +1042,28 @@ fn create_delayed<H: ContinuousHost>(
             }
         }
     }
+    // CR 603.7c. A trigger at a step has no amount of its own: it keeps the amount of the event that
+    // this instruction follows.
+    if matches!(trigger, Trigger::PhaseStep { .. })
+        && let Some(crate::interp::ChosenValue::Number(n)) =
+            ctx.chosen.get(crate::triggers::EVENT_AMOUNT)
+        && serde_json::to_string(&ability).is_ok_and(|text| text.contains("event.amount"))
+    {
+        captured.insert(
+            crate::triggers::EVENT_AMOUNT.to_owned(),
+            EventField::Value(fineprint_dsl::ability::FilterValue::Int(*n)),
+        );
+    }
     let mut controllers = vec![ctx.controller];
+    let mut others: &[Trigger] = &[];
     if let Some(terms) = terms {
+        others = terms.or_triggers.as_deref().unwrap_or_default();
         use fineprint_dsl::ability::{ActivationLimit, FilterValue};
         let flag = || EventField::Value(FilterValue::Bool(true));
         ability.intervening_if.clone_from(&terms.intervening_if);
         if let Some(uses) = terms.uses {
             ability.limit = Some(ActivationLimit {
+                group: None,
                 per_turn: None,
                 per_game: Some(uses),
             });
@@ -921,9 +1087,21 @@ fn create_delayed<H: ContinuousHost>(
     }
     // CR 603.7a: it exists (and can trigger) only from now on; the host's store owns that.
     for controller in controllers {
-        let (ability, captured) = (ability.clone(), captured.clone());
-        host.register_delayed_trigger(source, controller, ability, captured, one_shot)
-            .map_err(host_err)?;
+        for (i, event) in std::iter::once(trigger).chain(others).enumerate() {
+            let (mut ability, mut captured) = (ability.clone(), captured.clone());
+            ability.trigger = event.clone();
+            // The words of this trigger and of the terms are settled as well.
+            ability = fix_chosen_words(host, source, ability);
+            if !others.is_empty() {
+                let place = i64::try_from(i).unwrap_or(i64::MAX);
+                captured.insert(
+                    crate::triggers::ONE_OF.into(),
+                    EventField::Value(fineprint_dsl::ability::FilterValue::Int(place)),
+                );
+            }
+            host.register_delayed_trigger(source, controller, ability, captured, one_shot)
+                .map_err(host_err)?;
+        }
     }
     Ok(())
 }
@@ -940,15 +1118,17 @@ fn reflexive_placeholder() -> Trigger {
 }
 
 /// One reflexive trigger of `source` for something that has already happened (CR 603.12), with
-/// the object it refers to as `$copied`.
+/// the object it refers to as `$copied` and the player as `$player`.
 pub(crate) fn reflexive_on(
     source: ObjectId,
     controller: PlayerId,
     effect: &[Instruction],
     object: ObjectId,
+    player: Option<PlayerId>,
 ) -> Vec<PendingTrigger> {
     let ability = delayed_ability(&reflexive_placeholder(), effect, None);
-    let captured = BTreeMap::from([("$copied".to_owned(), EventField::Object(object))]);
+    let mut captured = BTreeMap::from([("$copied".to_owned(), EventField::Object(object))]);
+    captured.extend(player.map(|p| ("$player".to_owned(), EventField::Player(p))));
     reflexive_triggers(source, controller, &ability, captured, 1, false)
 }
 
@@ -1032,8 +1212,7 @@ fn reflexive<H: FlowHost>(
     ctx: &EvalContext,
     if_action_taken: &[Instruction],
     payment: Option<&[fineprint_dsl::ability::CostAST]>,
-    effect: &[Instruction],
-    targets: Option<&[TargetSlotAST]>,
+    ability: TriggeredAbilityAST,
 ) -> Result<(), Interrupt> {
     // CR 603.12 follows CR 603.7d-e for the source and controller.
     let source = ctx
@@ -1054,7 +1233,6 @@ fn reflexive<H: FlowHost>(
         }
         host.action_occurrences_since(mark, if_action_taken)
     };
-    let ability = delayed_ability(&reflexive_placeholder(), effect, targets);
     // CR 603.12a: once per occurrence.
     // A payment does not introduce a new object antecedent. Preserve
     // the outer event's identities under their lexical names, without

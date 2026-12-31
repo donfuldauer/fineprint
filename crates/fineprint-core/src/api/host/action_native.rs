@@ -16,6 +16,111 @@ fn invalid() -> Interrupt {
     broken("invalid keyword action parameter")
 }
 
+/// The objects that a resolving GAIN_ACTIVATIONS names one by one, if it does.
+fn donors_of(
+    c: &fineprint_dsl::ability::CharacteristicEffect,
+) -> Option<fineprint_dsl::expr::ObjectSelectorAST> {
+    use fineprint_dsl::expr::ObjectSelectorAST as Selector;
+    if c.modification.op != "GAIN_ACTIVATIONS" || c.modification.params.len() != 1 {
+        return None;
+    }
+    let cards = c.modification.params.get("cards")?;
+    let donors: Selector = serde_json::from_value(cards.clone()).ok()?;
+    matches!(donors, Selector::Ref(_)).then_some(donors)
+}
+
+/// The turn in which the permanent adapts once as though it had no +1/+1 counters.
+const BLIND_ADAPT: &str = "adapt.blind";
+
+impl World {
+    /// CR 701.46a. The permanent `source` adapts now. Whether it does as though it had no +1/+1
+    /// counters, which an effect allows for one time.
+    pub(super) fn takes_blind_adapt(&mut self, source: Option<ObjectId>) -> bool {
+        let turn = ChoiceValue::Number(i64::try_from(self.turn_number()).unwrap_or(i64::MAX));
+        let Some(id) = source else { return false };
+        let marked = (self.memories.get(id)).is_some_and(|m| m.choice(BLIND_ADAPT) == Some(&turn));
+        if marked {
+            let memory = self.memories.get_mut_or_default(id);
+            memory.set_choice(BLIND_ADAPT, ChoiceValue::Number(0));
+        }
+        marked
+    }
+}
+
+/// The key by which [`World::kept_choice`] knows the kind of choice of `native.choice.each`.
+fn each_key(spec: &fineprint_dsl::choice::ChoiceSpec) -> &'static str {
+    if spec.kind == fineprint_dsl::choice::ChoiceKind::Number {
+        "chosenNumber"
+    } else {
+        "chosenWord"
+    }
+}
+
+/// The players, the choice and the name of its numbers of `native.choice.each`, if they are sound.
+fn each_choice(
+    params: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Option<(
+    Vec<fineprint_dsl::expr::PlayerSelectorAST>,
+    fineprint_dsl::choice::ChoiceSpec,
+    String,
+)> {
+    use fineprint_dsl::choice::{ChoiceKind, ChoiceSpec};
+    let mut players = vec![serde_json::from_value(params.get("players")?.clone()).ok()?];
+    // "You and target opponent each": the choices of both are revealed together.
+    if let Some(more) = params.get("andPlayers") {
+        players.push(serde_json::from_value(more.clone()).ok()?);
+    }
+    let mut spec: ChoiceSpec = serde_json::from_value(params.get("choice")?.clone()).ok()?;
+    // CR 101.4. In the open, a later player knows what the earlier ones chose.
+    let open = params.get("open");
+    if open.is_some_and(|v| *v != true) {
+        return None;
+    }
+    spec.hidden = open.is_none().then_some(true);
+    let store = params.get("store")?.as_str()?;
+    let word = !store.is_empty() && store.chars().all(|c| c.is_ascii_alphanumeric());
+    let sound = params.len() == 2 + players.len() + usize::from(open.is_some())
+        && word
+        && matches!(spec.kind, ChoiceKind::Number | ChoiceKind::Mode)
+        && super::entry_choices::fault(&spec, each_key(&spec)).is_none();
+    sound.then(|| (players, spec, store.to_owned()))
+}
+
+/// The name of the high bid of `native.choice.bid`, if it is sound, and whether the first bidder
+/// starts with a bid of any number.
+fn bid_store(
+    params: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Option<(String, bool)> {
+    let store = params.get("store")?.as_str()?;
+    let word = !store.is_empty() && store.chars().all(|c| c.is_ascii_alphanumeric());
+    let any = match params.get("start") {
+        None => false,
+        Some(start) => (start == "ANY").then_some(true)?,
+    };
+    (params.len() == 1 + usize::from(any) && word).then(|| (store.to_owned(), any))
+}
+
+/// REQ-ING-008. Why play can't let each player choose, or bid, as the call says.
+pub(super) fn each_choice_fault(
+    call: &serde_json::Map<String, serde_json::Value>,
+) -> Option<String> {
+    let id = call.get("id")?.as_str()?;
+    if !matches!(id, "native.choice.each" | "native.choice.bid") {
+        return None;
+    }
+    let params = call.get("params").and_then(|p| p.as_object());
+    let params = params.map(|p| p.clone().into_iter().collect());
+    if id == "native.choice.bid" {
+        let sound = params.and_then(|p| bid_store(&p)).is_some();
+        return (!sound).then(|| {
+            "native.choice.bid: needs a `store` word, and `start` can only be ANY".into()
+        });
+    }
+    params.and_then(|p| each_choice(&p)).is_none().then(|| {
+        "native.choice.each: needs `players`, a NUMBER or MODE `choice` and a `store` word".into()
+    })
+}
+
 impl World {
     pub(in crate::api) fn lessons_allowed(format: &crate::format::FormatConfig) -> bool {
         !format
@@ -102,6 +207,7 @@ impl World {
             id,
             (owner, self.game.turn().turn_number(), "FORETELL".to_owned()),
         );
+        self.record_foretold(id);
         Ok(())
     }
 
@@ -111,6 +217,148 @@ impl World {
             .reveal_to_all(&self.zones, object)
             .map_err(|_| invalid())?;
         self.publish(Domain::CardRevealed { object });
+        Ok(())
+    }
+
+    /// CR 608.2d. A bidding that the controller of the effect starts at 0. In turn order, each player
+    /// may top the high bid, until it stands. The Memory of the source keeps the high bidder as
+    /// `chosenPlayer` and the bid as the number `<store>`.
+    fn life_bid(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        params: &std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), Interrupt> {
+        use crate::memory::ChoiceValue as Stored;
+        let (store, any) = bid_store(params).ok_or_else(invalid)?;
+        let mut seats = self.game.turn_order().to_vec();
+        seats.retain(|p| !self.has_lost(*p));
+        let mut at = seats
+            .iter()
+            .position(|p| *p == ctx.controller)
+            .ok_or_else(invalid)?;
+        let (mut leader, mut high, mut passed) = (ctx.controller, 0i64, 1usize);
+        if any {
+            high = self.bid_of(choices, ctx, 0)?;
+        }
+        while passed < seats.len() && high < i64::MAX && !self.work_spent() {
+            at = (at + 1) % seats.len();
+            let player = seats[at];
+            let mut own = ctx.clone();
+            own.controller = player;
+            if !effects::ask_yes_no(choices, &own, player, "CR 608.2d")? {
+                passed += 1;
+                continue;
+            }
+            high = self.bid_of(choices, &own, high + 1)?;
+            (leader, passed) = (player, 1);
+        }
+        if let Some(source) = ctx.source {
+            let memory = self.memories.get_mut_or_default(source);
+            memory.set_choice("chosenPlayer", Stored::Player(leader));
+            memory.set_choice(&store, Stored::Number(high));
+        }
+        Ok(())
+    }
+
+    /// The public bid of the controller of `ctx`, `least` or more.
+    fn bid_of(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        least: i64,
+    ) -> Result<i64, Interrupt> {
+        let raw = serde_json::json!({"chooser":{"ref":"CONTROLLER"},"kind":"NUMBER",
+            "min":{"LITERAL":least}});
+        let spec = serde_json::from_value(raw).map_err(|_| invalid())?;
+        let kept = self.kept_choice(choices, ctx, (&spec, "chosenNumber"), None, None)?;
+        let Some((_, ChoiceValue::Number(n), _)) = kept.first() else {
+            return Err(invalid());
+        };
+        self.publish(Domain::VoteCast {
+            player: ctx.controller,
+            target: None,
+            label: Some(n.to_string()),
+            known_to: None,
+        });
+        Ok(*n)
+    }
+
+    /// CR 101.4, 608.2d. Each of several players chooses a number or a word in secret. When they all
+    /// have, the choices become public and are kept as numbers in the Memory of the source:
+    /// `<store>.player.<id>` for each player, a word as its place in the list, `<store>.max` and
+    /// `<store>.min` for numbers, `<store>.count.<word>` for words.
+    fn choices_of_each(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        params: &std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), Interrupt> {
+        use crate::memory::ChoiceValue as Stored;
+        use fineprint_dsl::choice::ChoiceCandidates;
+        let (players, spec, store) = each_choice(params).ok_or_else(invalid)?;
+        let mut seats = Vec::new();
+        for players in &players {
+            let found = interp::resolve_players(self, ctx, players).map_err(|_| invalid())?;
+            seats.extend(found.items);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        seats.retain(|p| seen.insert(*p) && !self.has_lost(*p));
+        let mut chosen = Vec::new();
+        for player in seats {
+            let mut own = ctx.clone();
+            own.controller = player;
+            let kept = self.kept_choice(choices, &own, (&spec, each_key(&spec)), None, None)?;
+            chosen.extend(kept.into_iter().map(|(_, value, _)| (player, value)));
+        }
+        let words: &[String] = match &spec.candidates {
+            Some(ChoiceCandidates::Enum(words)) => words,
+            _ => &[],
+        };
+        let mut numbers = std::collections::BTreeMap::new();
+        for word in words {
+            numbers.insert(format!("{store}.count.{word}"), 0);
+        }
+        for (player, value) in chosen {
+            let (n, label) = match value {
+                Stored::Number(n) => {
+                    let top = numbers.entry(format!("{store}.max")).or_insert(n);
+                    *top = n.max(*top);
+                    let least = numbers.entry(format!("{store}.min")).or_insert(n);
+                    *least = n.min(*least);
+                    (n, n.to_string())
+                }
+                Stored::Anchor(word) => {
+                    if let Some(count) = numbers.get_mut(&format!("{store}.count.{word}")) {
+                        *count += 1;
+                    }
+                    let chose = crate::memory::CHOSE;
+                    numbers.insert(format!("{store}{chose}{word}.player.{}", player.get()), 1);
+                    let at = words.iter().position(|w| *w == word).unwrap_or(0);
+                    (i64::try_from(at + 1).unwrap_or(0), word)
+                }
+                _ => return Err(invalid()),
+            };
+            numbers.insert(format!("{store}.player.{}", player.get()), n);
+            self.publish(Domain::VoteCast {
+                player,
+                target: None,
+                label: Some(label),
+                known_to: None,
+            });
+        }
+        if words.is_empty() {
+            for end in ["max", "min"] {
+                numbers.entry(format!("{store}.{end}")).or_insert(0);
+            }
+        }
+        if let Some(source) = ctx.source {
+            for (key, n) in numbers {
+                self.memories
+                    .get_mut_or_default(source)
+                    .set_choice(&key, Stored::Number(n));
+            }
+        }
         Ok(())
     }
 
@@ -140,7 +388,10 @@ impl World {
             return Ok(());
         }
         let stored: fn(String) -> Stored = match (spec.kind, key) {
-            (ChoiceKind::CardName, "chosenName") => Stored::CardName,
+            // Names chosen one after another, so that a later ability can read all of them.
+            (ChoiceKind::CardName, "chosenName" | "chosenName2" | "chosenName3") => {
+                Stored::CardName
+            }
             (ChoiceKind::Color, "chosenColor") => Stored::Color,
             (ChoiceKind::CreatureType, "chosenType") => Stored::CreatureType,
             (ChoiceKind::CardType, "chosenType") => Stored::CardType,
@@ -214,10 +465,62 @@ impl World {
             return Err(unsupported(id));
         }
         match id {
+            "native.ability.gain"
+            | "native.action.discard_or_sacrifice"
+            | "native.choice.divided"
+            | "native.choice.numbers"
+            | "native.control.pass"
+            | "native.copy.abilities"
+            | "native.stack.choose_new_targets"
+            | "native.zone.return_in_untap_step"
+            | "native.zone.sacrifice_and_return"
+            | "native.life.redistribute"
+            | "native.permanent.reveal_face_down"
+            | "native.player.keep"
+            | "native.text.change"
+            | "native.zone.random_pile" => {
+                self.run_shared_native(id, choices, &ctx, call.params)?;
+            }
+            id if super::table_natives::TABLE_NATIVES.contains(&id) => {
+                self.run_table_native(id, choices, &ctx, call.params)?;
+            }
+            "native.attach.return_auras"
+            | "native.choice.guess"
+            | "native.choice.offer"
+            | "native.combat.exchange_blocks"
+            | "native.control.spell"
+            | "native.zone.exile_noted"
+            | "native.zone.return_noted"
+            | "native.zone.split_piles" => {
+                self.run_procedure(id, choices, &ctx, call.params)?;
+            }
+            "native.ability.resolves_anyway"
+            | "native.ability.share"
+            | "native.ability.uncopyable"
+            | "native.action.sacrifice_each"
+            | "native.choice.cast_spell"
+            | "native.choice.word"
+            | "native.combat.destroy_blocked"
+            | "native.damage.last_source"
+            | "native.spell.exchange_control"
+            | "native.spell.gain_control"
+            | "native.spell.give_ability"
+            | "native.spell.random_targets"
+            | "native.spell.to_library_instead"
+            | "native.zone.chosen_pile"
+            | "native.trigger.unless_paid" => {
+                self.run_special_native(id, choices, &ctx, call.params)?;
+            }
+            "native.card.change_owner" => self.change_owners(choices, &ctx, call.params)?,
+            "native.note.creature_type" => {
+                self.note_creature_type(choices, &ctx, call.params)?;
+            }
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
             "native.choice.store" if call.params.len() == 2 => {
                 self.store_word(choices, &ctx, call.params)?;
             }
+            "native.choice.bid" => self.life_bid(choices, &ctx, call.params)?,
+            "native.choice.each" => self.choices_of_each(choices, &ctx, call.params)?,
             // CR 607.2d, 701.20a. What was chosen in secret for the source becomes public.
             "native.choice.reveal" if call.params.len() == 1 => {
                 let key = call.params.get("store").and_then(|v| v.as_str());
@@ -263,6 +566,76 @@ impl World {
                             .get_mut_or_default(id)
                             .set_spell_history(history);
                     }
+                }
+            }
+            // CR 107.3a. The X of a spell or of an activated ability on the stack becomes a number.
+            "native.spell.set_x"
+                if call.params.len() == 2 && call.params.contains_key("objects") =>
+            {
+                let value = call.params.get("value").and_then(serde_json::Value::as_i64);
+                let value = value.filter(|n| *n >= 0).ok_or_else(invalid)?;
+                let raw = serde_json::from_value(call.params["objects"].clone())
+                    .map_err(|_| invalid())?;
+                for id in self.stack_entries_of(&ctx, &raw)? {
+                    self.set_stack_x(id, value);
+                }
+            }
+            // CR 508.4, 508.4a. Creatures that are on the battlefield are attacking from now on.
+            // They were never declared as attackers.
+            "native.combat.become_attacking"
+                if call.params.len() == 2
+                    && call.params.contains_key("objects")
+                    && call.params.contains_key("defender") =>
+            {
+                let who = serde_json::from_value(call.params["defender"].clone())
+                    .map_err(|_| invalid())?;
+                let who = crate::effects::players_of(self, &ctx, &who)?;
+                let [defender] = who.as_slice() else {
+                    return Ok(out);
+                };
+                let attacking = crate::combat::DamageHost::attackers(self);
+                let mut joining = objects(self, "objects")?;
+                joining.retain(|id| !attacking.contains(id));
+                self.put_attacking(choices, &joining, Some(*defender))?;
+            }
+            // CR 122.1. For each kind of counter among some objects, a counter of that kind on one
+            // of the others.
+            "native.counters.each_kind"
+                if call.params.len() == 2
+                    && call.params.contains_key("from")
+                    && call.params.contains_key("to") =>
+            {
+                let mut kinds = std::collections::BTreeSet::new();
+                for id in objects(self, "from")? {
+                    let held = effects::TokenHost::object_counters(self, id);
+                    kinds.extend(
+                        held.into_iter()
+                            .filter(|(_, n)| *n > 0)
+                            .map(|(kind, _)| kind),
+                    );
+                }
+                let to = objects(self, "to")?;
+                for kind in kinds {
+                    let mut candidates = to.clone();
+                    candidates.retain(|&id| effects::EffectHost::can_put_counter(self, id, &kind));
+                    let chosen = effects::choose_objects(
+                        self,
+                        choices,
+                        &ctx,
+                        ObjectChoice {
+                            spec: None,
+                            default_chooser: controller,
+                            candidates,
+                            min: 1,
+                            max: 1,
+                            cr: "CR 608.2h",
+                        },
+                    )?;
+                    batch.extend(chosen.first().map(|&id| GameEvent::AddCounters {
+                        target: crate::events::CounterTarget::Object(id),
+                        kind,
+                        amount: 1,
+                    }));
                 }
             }
             // CR 702.26. Permanents phase in and others phase out in one event.
@@ -352,10 +725,18 @@ impl World {
                 self.claim_prize(controller, ctx.source)?
             }
             "native.action.roll_to_visit_your_venues" if call.params.is_empty() => {
-                self.visit_roll(controller)?
+                self.chosen_visit_roll(choices, controller)?;
             }
-            crate::format::subgames::START if call.params.is_empty() => {
-                self.start_subgame(controller, choices)?
+            crate::format::subgames::START => {
+                let store: Option<String> = super::shared_natives::read_opt(call.params, "store")?;
+                super::shared_natives::only(call.params, &["store"])?;
+                let sound =
+                    |s: &String| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric());
+                if store.as_ref().is_some_and(|s| !sound(s)) {
+                    return Err(super::shared_natives::invalid());
+                }
+                let kept = ctx.source.zip(store.as_deref());
+                self.start_subgame(controller, choices, kept)?
             }
             // CR 701.69a. This is not regeneration and does not remove the permanent from combat.
             "native.action.heal" | "native.damage.remove_all" if call.params.len() == 1 => {
@@ -532,6 +913,22 @@ impl World {
             "native.permanent.become_copy" => {
                 self.become_copy_native(&ctx, call.params)?;
             }
+            // CR 508.4. They attack without being declared as attackers.
+            "native.combat.become_attacking"
+                if call
+                    .params
+                    .keys()
+                    .all(|k| k == "objects" || k == "onlyAttacked") =>
+            {
+                let attacked = match call.params.get("onlyAttacked") {
+                    None => false,
+                    Some(v) if *v == true => true,
+                    Some(_) => return Err(invalid()),
+                };
+                for id in objects(self, "objects")? {
+                    self.become_attacking(choices, controller, id, attacked)?;
+                }
+            }
             "native.combat.reselect_attack"
                 if call
                     .params
@@ -545,6 +942,17 @@ impl World {
                 };
                 for id in objects(self, "objects")? {
                     self.reselect_attack(choices, controller, id, None, only_players)?;
+                }
+            }
+            // CR 701.46a. The mark is gone with the turn, or with the next time that it adapts.
+            "native.counters.ignore_to_adapt" if call.params.len() == 1 => {
+                let turn =
+                    ChoiceValue::Number(i64::try_from(self.turn_number()).unwrap_or(i64::MAX));
+                for id in objects(self, "objects")? {
+                    if self.permanents.get(id).is_some() {
+                        let memory = self.memories.get_mut_or_default(id);
+                        memory.set_choice(BLIND_ADAPT, turn.clone());
+                    }
                 }
             }
             // CR 508.7a. The effect names the player whom they attack from now on.
@@ -567,6 +975,73 @@ impl World {
                         batch.push(GameEvent::UnattachFrom { attachment, host });
                     }
                 }
+            }
+            // CR 101.4, 118.12a, 701.21a. Every player chooses, then every player may pay, and then
+            // what nobody paid for is sacrificed at the same time.
+            "native.action.sacrifice_unless_paid" if call.params.len() == 3 => {
+                if call
+                    .params
+                    .get("greatest")
+                    .is_none_or(|v| v != "MANA_VALUE")
+                {
+                    return Err(invalid());
+                }
+                let raw = call.params.get("players").ok_or_else(invalid)?;
+                let players = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+                let players = crate::effects::players_of(self, &ctx, &players)?;
+                let all = objects(self, "objects")?;
+                let mut chosen = vec![];
+                for p in players {
+                    let own: Vec<_> = all
+                        .iter()
+                        .filter(|id| self.live_controller(**id) == Some(p))
+                        .filter_map(|id| Some((*id, self.object(*id)?.mana_value)))
+                        .collect();
+                    let most = own.iter().map(|(_, value)| *value).max();
+                    let tied = own.into_iter().filter(|(_, value)| Some(*value) == most);
+                    let picked = effects::choose_objects(
+                        self,
+                        choices,
+                        &ctx,
+                        ObjectChoice {
+                            spec: None,
+                            default_chooser: p,
+                            candidates: tied.map(|(id, _)| id).collect(),
+                            min: 1,
+                            max: 1,
+                            cr: "CR 701.21a",
+                        },
+                    )?;
+                    chosen.extend(picked.first().map(|id| (p, *id)));
+                }
+                let mut unpaid = vec![];
+                for (p, object) in chosen {
+                    // CR 118.6. What has no mana cost can't be paid for. An X is 0 (CR 107.3g).
+                    let cost = self
+                        .object(object)
+                        .and_then(|view| view.characteristics.mana_cost)
+                        .and_then(|cost| {
+                            let symbols = cost.symbols().iter().copied();
+                            let fixed = symbols.filter(|s| {
+                                !matches!(s, fineprint_dsl::mana::ManaSymbol::Variable(_))
+                            });
+                            fineprint_dsl::mana::ManaCostDSL::new(fixed.collect()).ok()
+                        });
+                    if let Some(mana) = cost {
+                        let items = [fineprint_dsl::ability::CostAST::PayMana { mana }];
+                        if self.pay_unless_cost(choices, p, &items, ctx.source)? {
+                            continue;
+                        }
+                    }
+                    unpaid.push((p, object));
+                }
+                // A payment can have moved one of them. No one sacrifices what they don't control.
+                unpaid.retain(|(p, object)| self.live_controller(*object) == Some(*p));
+                batch.extend(unpaid.into_iter().map(|(_, object)| GameEvent::ZoneChange {
+                    object,
+                    request: MoveRequest::new(ZoneKind::Graveyard),
+                    cause: crate::events::ZoneChangeCause::Sacrifice,
+                }));
             }
             // CR 701.4a, 701.4b. Snapshot the selected quality before the reveal.
             "native.action.behold" if call.params.len() == 1 => {
@@ -719,7 +1194,19 @@ impl World {
                 self.detect_events(&events)?;
             }
             // CR 701.48a. A player may also decline both branches.
+            "native.action.learn"
+                if call.params.is_empty()
+                    && self.action_instead(
+                        choices,
+                        fineprint_dsl::ability::EventKind::Learned,
+                        None,
+                        controller,
+                    )? => {}
             "native.action.learn" if call.params.is_empty() => {
+                self.note_deeds(
+                    fineprint_dsl::ability::EventKind::Learned,
+                    &[(controller, None)],
+                )?;
                 let mut candidates = self.zones.contents(ZoneId::Hand(controller));
                 // CR 101.2.
                 if self.prohibited(&effects::Prohibited::Discard(controller)) {
@@ -834,13 +1321,48 @@ impl World {
             }
             "native.mana.add" => self.add_native_mana(call, &ctx)?,
             // CR 106.4. The player loses all unspent mana.
-            "native.mana.lose" if call.params.len() == 1 => {
+            "native.mana.lose"
+                if call.params.keys().all(|key| {
+                    matches!(
+                        key.as_str(),
+                        "player" | "activateLands" | "giveTo" | "countAs"
+                    )
+                }) =>
+            {
                 let raw = call.params.get("player").ok_or_else(invalid)?;
                 let sel: PlayerSelectorAST =
                     serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
                 let players = interp::resolve_players(self, &ctx, &sel)
                     .map_err(|_| invalid())?
                     .items;
+                match call.params.get("activateLands") {
+                    None => {}
+                    Some(v) if v == true => {
+                        for &p in &players {
+                            self.activate_each_land(choices, p)?;
+                        }
+                    }
+                    Some(_) => return Err(invalid()),
+                }
+                let taker = match call.params.get("giveTo") {
+                    None => None,
+                    Some(raw) => {
+                        let sel: PlayerSelectorAST =
+                            serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+                        let found = interp::resolve_players(self, &ctx, &sel);
+                        found.map_err(|_| invalid())?.items.first().copied()
+                    }
+                };
+                let key = match call.params.get("countAs") {
+                    None => None,
+                    Some(raw) => Some(
+                        raw.as_str()
+                            .filter(|key| !key.is_empty())
+                            .ok_or_else(invalid)?,
+                    ),
+                };
+                let (mut count, mut given) = (0, vec![]);
+                let mut gone = BTreeMap::new();
                 let rules = self.live_rules()?;
                 for p in players {
                     let becomes = super::cost_laws::lost_becomes(&rules, p);
@@ -848,6 +1370,13 @@ impl World {
                         continue;
                     };
                     let lost = pool.empty();
+                    // Mana that becomes other mana instead is not lost.
+                    if becomes.is_none() {
+                        let n = i64::try_from(lost.len()).unwrap_or(i64::MAX);
+                        gone.insert(p, n);
+                        count += i64::try_from(lost.len()).unwrap_or(i64::MAX);
+                        given.extend(lost.iter().map(|unit| unit.mana_type));
+                    }
                     if let Some(mana) = becomes {
                         for mut unit in lost {
                             unit.mana_type = mana;
@@ -855,8 +1384,30 @@ impl World {
                         }
                     }
                 }
+                if let Some(p) = taker {
+                    let source = ctx.source.ok_or_else(invalid)?;
+                    let pool = self.play.pools.entry(p).or_default();
+                    for mana in given {
+                        pool.add(crate::mana::ManaUnit::new(mana, source));
+                    }
+                }
+                if let Some(key) = key {
+                    use crate::effects::FlowHost;
+                    self.remember(
+                        ctx.source,
+                        key,
+                        fineprint_dsl::effect::MemoryStore::Memory,
+                        effects::Remembered::Value(count),
+                    )
+                    .map_err(Interrupt::Error)?;
+                }
                 self.refresh_unspent()?;
+                self.lose_life_for_mana(&rules, gone)?;
             }
+            "native.mana.note_spent" if call.params.is_empty() => {
+                self.note_spent_mana(ctx.source.ok_or_else(invalid)?);
+            }
+            "native.mana.add_cost_of" => self.add_mana_of_cost(choices, &ctx, call.params)?,
             _ => return Err(invalid()),
         }
         if !batch.is_empty() {
@@ -864,6 +1415,31 @@ impl World {
                 .push(self.emit(choices, EventBatch::from_events(batch))?);
         }
         Ok(out)
+    }
+
+    /// CR 605.3a. The player activates a mana ability of each land they control that has one they
+    /// can activate now.
+    fn activate_each_land(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        p: PlayerId,
+    ) -> Result<(), Interrupt> {
+        for land in self.lands_and_types(Some(p)).into_keys() {
+            let mut names = self.mana_abilities(p);
+            names.retain(|(id, _)| *id == land);
+            let index = if names.len() > 1 {
+                let labels = names.iter().map(|(_, name)| name.clone()).collect();
+                let picks = Self::payment_modes(choices, p, land, "CR 605.3a", labels, 1)?;
+                picks.first().map_or(0, |pick| *pick as usize)
+            } else {
+                0
+            };
+            if let Some((_, name)) = names.get(index) {
+                // One whose costs turn out not to be payable is not activated.
+                let _ = self.activate_mana_atomically(choices, p, land, name, None)?;
+            }
+        }
+        Ok(())
     }
 
     // CR 106.3, 702.189a. Limit per-call expansion just as the fixed mana ability adapter does.
@@ -902,13 +1478,20 @@ impl World {
         if symbols.len().saturating_mul(output.amount.get() as usize) > 4096 {
             return Err(invalid());
         }
+        let made: Option<Vec<ManaType>> = (0..output.amount.get())
+            .flat_map(|_| symbols)
+            .map(|symbol| match symbol {
+                ManaSymbol::Colored(c) => Some(ManaType::from_color(*c)),
+                ManaSymbol::Colorless => Some(ManaType::Colorless),
+                _ => None,
+            })
+            .collect();
+        // CR 106.4, 614.1a. What a spell or an ability without a tap adds can be replaced too.
+        let made = self
+            .output_law(source, false)
+            .apply(made.ok_or_else(invalid)?);
         for p in players {
-            for symbol in (0..output.amount.get()).flat_map(|_| symbols) {
-                let t = match symbol {
-                    ManaSymbol::Colored(c) => ManaType::from_color(*c),
-                    ManaSymbol::Colorless => ManaType::Colorless,
-                    _ => return Err(invalid()),
-                };
+            for &t in &made {
                 let mut unit = ManaUnit::new(t, source);
                 if let Some(r) = &restriction {
                     unit = unit.restricted(r.clone());
@@ -964,6 +1547,33 @@ impl World {
                     crate::layers::statics::split_grants(c).map_err(DefinitionError::new)?
             {
                 out.extend(grants.into_iter().map(StaticEffect::Char));
+                continue;
+            }
+            // CR 608.2h, 613.1f. "Gains all activated abilities of target creature": the abilities
+            // that it has now, for the duration.
+            if let StaticEffect::Char(c) = part
+                && let Some(donors) = donors_of(c)
+            {
+                let ids = interp::select_objects(self, ctx, &donors)
+                    .map_err(|_| invalid())?
+                    .items;
+                let mut given = Vec::new();
+                for id in ids {
+                    if let Some(card) = self.combat_object(id) {
+                        let abilities = &card.characteristics.abilities;
+                        crate::layers::statics::collect_activations(id, abilities, &mut given);
+                    }
+                }
+                for one in given {
+                    let crate::layers::LayerModification::AddAbility(ability) = one else {
+                        continue;
+                    };
+                    let ability = serde_json::to_value(ability).map_err(|_| invalid())?;
+                    let mut own = c.clone();
+                    own.modification = fineprint_dsl::ability::Modification::new("ADD_ABILITY");
+                    own.modification.params.insert("ability".into(), ability);
+                    out.push(StaticEffect::Char(own));
+                }
                 continue;
             }
             let StaticEffect::Rule(r) = part else {
@@ -1079,15 +1689,32 @@ impl World {
                     }
                     _ => return Err(invalid()),
                 };
+                // CR 502.3. "During its controller's next two untap steps".
+                let steps = match r.params.get(super::rules::UNTAP_STEPS) {
+                    None => 1,
+                    Some(n) => n
+                        .as_i64()
+                        .filter(|n| (2..=64).contains(n))
+                        .ok_or_else(invalid)?,
+                };
                 let raw = r.params.get("objects").ok_or_else(invalid)?;
                 let objects = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
                 for id in interp::select_objects(self, ctx, &objects)
                     .map_err(|_| invalid())?
                     .items
                 {
-                    if self.permanents.get(id).is_some() {
+                    if let Some(state) = self.permanents.get(id) {
+                        use crate::state::DesignationValue as Mark;
+                        let before = match state.designation(&label) {
+                            Some(Mark::Int(n)) => *n,
+                            _ => 1,
+                        };
+                        let mark = match steps.max(before) {
+                            1 => Mark::Flag,
+                            n => Mark::Int(n),
+                        };
                         self.permanents
-                            .set_designation(id, &label, crate::state::DesignationValue::Flag)
+                            .set_designation(id, &label, mark)
                             .map_err(|_| invalid())?;
                     }
                 }
@@ -1290,6 +1917,18 @@ impl World {
         Ok(Some(step))
     }
 
+    /// CR 701.22a. How many cards were put on the bottom of a library since `mark`.
+    fn put_on_bottom_since(&self, mark: u64) -> i64 {
+        let batches = self.events.log().batches_since(mark).into_iter();
+        let lowered = batches.flat_map(|batch| &batch.events).filter(|entry| {
+            matches!(entry.instance.event(), GameEvent::ZoneChange { request, .. }
+                if request.to == ZoneKind::Library
+                    && request.position == crate::zones::Position::Bottom)
+                && matches!(entry.outcome, crate::events::Outcome::ZoneChange(_))
+        });
+        i64::try_from(lowered.count()).unwrap_or(i64::MAX)
+    }
+
     // CR 400.7, 701.65a, 701.70a. Capture card identities immediately
     // before the move and link only the objects created in the expected zone.
     pub(super) fn zone_action(
@@ -1324,7 +1963,9 @@ impl World {
                 .map_err(broken)?
                 .items;
             let looked = ctx.linked.get(key).map_or(0, Vec::len);
+            let mark = self.events.log().len() as u64;
             effects::execute_zone_instruction(self, choices, ctx, i)?;
+            let lowered = self.put_on_bottom_since(mark);
             if kind == EventKind::Surveil
                 && let Some(cards) = ctx.linked.get(key)
             {
@@ -1343,6 +1984,12 @@ impl World {
                     crate::triggers::TriggerEvent::new(vec![kind])
                         .with_player(p)
                         .with_field("amount", amount.clone())
+                        .with_field(
+                            "toBottom",
+                            crate::triggers::EventField::Value(
+                                fineprint_dsl::ability::FilterValue::Int(lowered),
+                            ),
+                        )
                 })
                 .collect::<Vec<_>>();
             return self.detect_events(&events);

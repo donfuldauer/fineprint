@@ -22,9 +22,11 @@ pub(crate) struct Supplements {
     abandoned: std::collections::BTreeSet<ObjectId>,
     pub(super) cranks: BTreeMap<PlayerId, i64>,
     pub(super) upkeep: Option<PlayerId>,
+    /// The player who is about to roll to visit venues and may change the result.
+    pub(super) visiting: Option<PlayerId>,
 }
 
-crate::rename::rename_ids!(Supplements { decks, seen, plane, schemes, abandoned } keep { controller, rolls, cranks, upkeep });
+crate::rename::rename_ids!(Supplements { decks, seen, plane, schemes, abandoned } keep { controller, rolls, cranks, upkeep, visiting });
 impl Supplements {
     pub(in crate::api) fn planar(&self) -> Option<(ObjectId, PlayerId)> {
         self.plane.zip(self.controller)
@@ -37,6 +39,10 @@ impl Supplements {
             out.extend_from_slice(b"cranks");
             self.cranks.encode_canonical(out);
             self.upkeep.encode_canonical(out);
+        }
+        if self.visiting.is_some() {
+            out.extend_from_slice(b"visiting");
+            self.visiting.encode_canonical(out);
         }
         if !self.decks.is_empty() {
             out.extend_from_slice(b"supplement");

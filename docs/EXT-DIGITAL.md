@@ -30,7 +30,8 @@ privately offers the controller one to conjure into hand.
 
 [June 2022 release notes](https://magic.wizards.com/en/news/mtg-arena/mtg-arena-announcements-june-22-2022)
 describe SPECIALIZE, DOUBLE_TEAM and BOON. Specialization permanently replaces
-the underlying definition with the chosen variant. Printed mana and discard
+the underlying definition with the chosen variant. UNSPECIALIZE gives the card the
+definition back that it had before; perpetual changes stay, and it can specialize again. Printed mana and discard
 costs belong to the enclosing ability. Put double team on an attack trigger.
 A nontoken makes a fresh duplicate in hand, then both physical cards lose that
 ability. A card that is given double team later has it again until it is used.
@@ -70,6 +71,7 @@ Unrecognized fields and unknown kinds fail the instruction.
 | CONJURE_FROM_BOOK | spellbook, pool, random (required boolean), optional zone, all, count, filter, player, entryCounters and thenEdit |
 | INTENSIFY | group (SELF, CHORUS or SAME_NAME), optional amount |
 | SPECIALIZE | objects and variants mapping labels to definition keys, optional paymentOrder |
+| UNSPECIALIZE | objects; only those that are specialized change |
 | INTENSITY | objects, initial and delta, exposed as MEMORY intensity |
 | DOUBLE_TEAM | none, binds to the trigger's source |
 | HEIST | player |

@@ -538,6 +538,7 @@ pub(super) fn anchored(
         "boast" | "exhaust" if a.base.functions_in.is_none() && a.limits.is_none() => {
             let boast = word.eq_ignore_ascii_case("boast");
             a.limits = Some(vec![ActivationLimit {
+                group: None,
                 per_turn: boast.then_some(1),
                 per_game: (!boast).then_some(1),
             }]);
@@ -1912,6 +1913,7 @@ fn mana_factor(text: &str) -> Option<fineprint_dsl::expr::ValueExpressionAST> {
                     | "controller.totalPower"
                     | "controller.greatestPower"
                     | "controller.partySize"
+                    | "controller.attackedOpponents"
             )
         )
         || value["HISTORY"].get("LIFE_GAINED_THIS_TURN").is_some()

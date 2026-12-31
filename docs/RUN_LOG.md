@@ -1386,6 +1386,6 @@ P4 T2, Claude Code. The web client and Lumen Godot get a decks page and a rebuil
 deck builder: sharp cards at every size, one wall with filters and typed searches,
 legality of each card, mana curve and lands, sideboard by click or drag, undo,
 drafts, piles, sample hands and export as text. The bindings gain one call,
-`getCardCatalog` (CR-405). With a private list of 36,000 cards on a cloud machine,
+`getCardCatalog` (CR-408). With a private list of 36,000 cards on a cloud machine,
 a search in Lumen Godot takes about 0.1 seconds. No external card data is
 committed. The pull request records the validation results.

@@ -30,6 +30,9 @@ wire_enum! {
         EnchantedController => "ENCHANTED_CONTROLLER",
         /// Only the player whom the source is attacking (CR 508.6).
         AttackedPlayer => "ATTACKED_PLAYER",
+        /// Only the player who controlled the resolving effect that gave the ability, and only
+        /// while that player controls the permanent.
+        Granter => "GRANTER",
     }
 }
 
@@ -116,6 +119,9 @@ pub struct ActivationPrice {
     pub amount: ValueExpressionAST,
     /// The whole change, in place of `amount`, which is then not written (JSON `mana`).
     pub mana: Option<ManaCostDSL>,
+    /// The activation costs the mana cost of this object, X in it being 0 (JSON `manaCostOf`), in
+    /// place of `amount`. Without such an object or a mana cost it can't be paid (CR 118.6).
+    pub mana_cost_of: Option<crate::expr::ReferenceAST>,
     /// Bind TARGET zero and test the sole targeted permanent instead of the source.
     pub on_target: Option<bool>,
     /// If present, test this condition on the source or selected object.
@@ -129,14 +135,19 @@ impl FromJson for ActivationPrice {
         if mana.as_ref().is_some_and(|m| m.symbols().is_empty()) {
             return Err("mana of an activation price names symbols".into());
         }
-        let amount = match (&mana, o.opt("amount")?) {
-            (None, Some(amount)) => ValueExpressionAST::from_json(amount)?,
-            (Some(_), None) => ValueExpressionAST::Literal(1),
-            _ => return Err("an activation price has either amount or mana".into()),
+        let mana_cost_of = o
+            .opt("manaCostOf")?
+            .map(crate::expr::ReferenceAST::from_json)
+            .transpose()?;
+        let amount = match (&mana, &mana_cost_of, o.opt("amount")?) {
+            (None, None, Some(amount)) => ValueExpressionAST::from_json(amount)?,
+            (Some(_), None, None) | (None, Some(_), None) => ValueExpressionAST::Literal(1),
+            _ => return Err("an activation price has one of amount, mana and manaCostOf".into()),
         };
         let out = Self {
             op: PriceOperation::from_json(o.req("op")?)?,
             mana,
+            mana_cost_of,
             amount,
             on_target: o
                 .opt("onTarget")?
@@ -148,6 +159,13 @@ impl FromJson for ActivationPrice {
                 .transpose()?,
         };
         o.finish()?;
+        if out.mana_cost_of.is_some()
+            && (out.op != PriceOperation::Increase
+                || out.on_target.is_some()
+                || out.condition.is_some())
+        {
+            return Err("manaCostOf is an INCREASE without onTarget and condition".into());
+        }
         Ok(out)
     }
 }
@@ -155,9 +173,10 @@ impl FromJson for ActivationPrice {
 impl Members for ActivationPrice {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         m.serialize_entry("op", &self.op)?;
-        match &self.mana {
-            Some(mana) => m.serialize_entry("mana", mana)?,
-            None => m.serialize_entry("amount", &self.amount)?,
+        match (&self.mana, &self.mana_cost_of) {
+            (Some(mana), _) => m.serialize_entry("mana", mana)?,
+            (None, Some(of)) => m.serialize_entry("manaCostOf", of)?,
+            (None, None) => m.serialize_entry("amount", &self.amount)?,
         }
         put_opt(m, "onTarget", self.on_target.as_ref())?;
         put_opt(m, "condition", self.condition.as_ref())
@@ -171,13 +190,16 @@ impl Serialize for ActivationPrice {
 }
 
 /// How often an ability may be activated or may trigger (REQ-DSL-007, REQ-DSL-006):
-/// `{"perTurn"?: n, "perGame"?: n}` with `n >= 1` and at least one member.
+/// `{"perTurn"?: n, "perGame"?: n, "group"?: n}` with `n >= 1` and at least one member.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActivationLimit {
     /// At most this many times each turn.
     pub per_turn: Option<u32>,
     /// At most this many times each game.
     pub per_game: Option<u32>,
+    /// Triggered abilities of one object whose limits have the same group share one count (JSON
+    /// `group`): one printed ability that needs several matchers.
+    pub group: Option<u8>,
 }
 
 impl ActivationLimit {
@@ -205,6 +227,13 @@ impl FromJson for ActivationLimit {
                 .opt("perGame")?
                 .map(|n| u32_of(n, "perGame"))
                 .transpose()?,
+            group: o
+                .opt("group")?
+                .map(|n| {
+                    u8::try_from(u32_of(n, "group")?)
+                        .map_err(|_| "group is a number up to 255".to_owned())
+                })
+                .transpose()?,
         };
         o.finish()?;
         out.check()?;
@@ -216,7 +245,8 @@ impl Members for ActivationLimit {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         ser_check(self.check())?;
         put_opt(m, "perTurn", self.per_turn.as_ref())?;
-        put_opt(m, "perGame", self.per_game.as_ref())
+        put_opt(m, "perGame", self.per_game.as_ref())?;
+        put_opt(m, "group", self.group.as_ref())
     }
 }
 
@@ -235,6 +265,59 @@ wire_enum! {
         DifferentNames => "DIFFERENT_NAMES",
         /// All of them are in the graveyard of one player.
         SameGraveyard => "SAME_GRAVEYARD",
+        /// All of them have one creature type in common (CR 205.3m).
+        SharedCreatureType => "SHARED_CREATURE_TYPE",
+        /// All of them have one color in common (CR 105.2).
+        SharedColor => "SHARED_COLOR",
+        /// They share a card type.
+        SharesCardType => "SHARES_CARD_TYPE",
+        /// Any number of them up to `count`, also none.
+        UpTo => "UP_TO",
+        /// Their total mana value is `minTotalMV`, not more.
+        ExactTotal => "EXACT_TOTAL",
+        /// `minTotalMV` counts the card types among them instead of their mana value.
+        CardTypes => "CARD_TYPES",
+        /// `minTotalMV` counts the white mana symbols in their mana costs.
+        WhiteSymbols => "WHITE_SYMBOLS",
+        /// The same for blue.
+        BlueSymbols => "BLUE_SYMBOLS",
+        /// The same for black.
+        BlackSymbols => "BLACK_SYMBOLS",
+        /// The same for red.
+        RedSymbols => "RED_SYMBOLS",
+        /// The same for green.
+        GreenSymbols => "GREEN_SYMBOLS",
+    }
+}
+
+impl CostGroup {
+    /// Whether any number of objects pay, up to a total that `minTotalMV` states.
+    #[must_use]
+    pub const fn is_total(self) -> bool {
+        !matches!(
+            self,
+            CostGroup::SharedName
+                | CostGroup::DifferentNames
+                | CostGroup::SameGraveyard
+                | CostGroup::SharesCardType
+                | CostGroup::SharedCreatureType
+                | CostGroup::SharedColor
+                | CostGroup::UpTo
+        )
+    }
+
+    /// The color whose mana symbols are counted.
+    #[must_use]
+    pub const fn symbols_of(self) -> Option<crate::mana::Color> {
+        use crate::mana::Color;
+        match self {
+            CostGroup::WhiteSymbols => Some(Color::White),
+            CostGroup::BlueSymbols => Some(Color::Blue),
+            CostGroup::BlackSymbols => Some(Color::Black),
+            CostGroup::RedSymbols => Some(Color::Red),
+            CostGroup::GreenSymbols => Some(Color::Green),
+            _ => None,
+        }
     }
 }
 
@@ -258,10 +341,17 @@ pub enum CostAST {
     UntapSource,
     /// `EXERT_SOURCE`. Exert the activating source for its payer.
     ExertSource,
+    /// `REVEAL_CHOICE{store}`: what was chosen in secret for the source under this name becomes
+    /// public (CR 701.20a). It can't be paid if nothing was chosen.
+    RevealChoice {
+        /// The name of the choice, such as `chosenType`.
+        store: String,
+    },
     /// `DETACH{object}`: unattach the specified permanent as a cost.
     Detach {
-        /// The source or the attachment which granted this ability.
-        object: crate::expr::ReferenceAST,
+        /// The source, the attachment which granted this ability, or a filter for one attachment
+        /// of the source that the player chooses (CR 701.3d).
+        object: ObjectSelectorAST,
     },
     /// `TAP_OBJECTS{selector,count}`.
     TapObjects {
@@ -432,6 +522,24 @@ pub enum CostAST {
     },
     /// `FORAGE`.
     Forage,
+    /// `PUT_IN_LIBRARY{zone, selector, bottom, count}` with the group `SAME_GRAVEYARD`: so many
+    /// cards from one graveyard, each to its owner's library.
+    PutManyInLibrary {
+        /// `GRAVEYARD`.
+        zone: Zone,
+        /// Which cards qualify.
+        selector: ObjectSelectorAST,
+        /// Whether they go to the bottom.
+        bottom: bool,
+        /// How many, two or more.
+        count: ValueExpressionAST,
+    },
+    /// `ROLL_DIE{sides}`: roll a die as the cost is paid (CR 706, 601.2h). The ability reads the
+    /// result as the memory `cost.object.rolled.result`.
+    RollDie {
+        /// Number of sides, 2 to 1000.
+        sides: u32,
+    },
     /// `WATERBEND{mana}`.
     Waterbend {
         /// The mana part.
@@ -465,7 +573,7 @@ impl CostAST {
     }
 
     /// Every cost node name, in declaration order (REQ-DSL-007).
-    pub const NAMES: [&'static str; 29] = [
+    pub const NAMES: [&'static str; 30] = [
         "PAY_MANA",
         "PAY_LIFE",
         "TAP_SOURCE",
@@ -489,6 +597,7 @@ impl CostAST {
         "LOYALTY",
         "COMPOSITE",
         "EXERT_SOURCE",
+        "REVEAL_CHOICE",
         "PAY_ONE_OF",
         "BEHOLD",
         "PUT_IN_LIBRARY",
@@ -506,6 +615,7 @@ impl CostAST {
             CostAST::TapSource => "TAP_SOURCE",
             CostAST::UntapSource => "UNTAP_SOURCE",
             CostAST::ExertSource => "EXERT_SOURCE",
+            CostAST::RevealChoice { .. } => "REVEAL_CHOICE",
             CostAST::Detach { .. } => "DETACH",
             CostAST::PayOneOf { .. } => "PAY_ONE_OF",
             CostAST::Grouped { cost, .. } => cost.name(),
@@ -518,7 +628,7 @@ impl CostAST {
             CostAST::RemoveSelectedCounters { .. } => "REMOVE_SELECTED_COUNTERS",
             CostAST::PutCounters { .. } => "PUT_COUNTERS",
             CostAST::ReturnToHand { .. } | CostAST::ReturnManyToHand { .. } => "RETURN_TO_HAND",
-            CostAST::PutInLibrary { .. } => "PUT_IN_LIBRARY",
+            CostAST::PutInLibrary { .. } | CostAST::PutManyInLibrary { .. } => "PUT_IN_LIBRARY",
             CostAST::ExileToGraveyard { .. } => "EXILE_TO_GRAVEYARD",
             CostAST::Reveal { .. } | CostAST::RevealMany { .. } => "REVEAL",
             CostAST::Behold { .. } | CostAST::BeholdMany { .. } => "BEHOLD",
@@ -528,6 +638,7 @@ impl CostAST {
             CostAST::Mill { .. } => "MILL",
             CostAST::CollectEvidence { .. } => "COLLECT_EVIDENCE",
             CostAST::Forage => "FORAGE",
+            CostAST::RollDie { .. } => "ROLL_DIE",
             CostAST::Waterbend { .. } => "WATERBEND",
             CostAST::Loyalty { .. } => "LOYALTY",
             CostAST::Composite { .. } => "COMPOSITE",
@@ -546,6 +657,39 @@ impl CostAST {
     /// Whether `group` can be asked of the objects that pay `self`.
     fn can_group(&self, group: CostGroup) -> bool {
         use ValueExpressionAST::Literal;
+        if group.is_total() {
+            return matches!(self, CostAST::ExileFromZone {
+                zone: Zone::Battlefield | Zone::Graveyard | Zone::Hand,
+                selector: ObjectSelectorAST::Filter(_),
+                count: None,
+                min_total_mv: Some(least),
+            } if matches!(least, Literal(1..))
+                || group == CostGroup::ExactTotal && *least == ValueExpressionAST::X);
+        }
+        if group == CostGroup::UpTo {
+            return matches!(
+                self,
+                CostAST::Sacrifice {
+                    selector: ObjectSelectorAST::Filter(_),
+                    count: Literal(1..),
+                } | CostAST::TapObjects {
+                    selector: ObjectSelectorAST::Filter(_),
+                    count: Literal(1..),
+                } | CostAST::Discard {
+                    selector: ObjectSelectorAST::Filter(_),
+                    count: Literal(1..),
+                    random: None | Some(false),
+                } | CostAST::RevealMany {
+                    selector: ObjectSelectorAST::Filter(_),
+                    count: Literal(1..),
+                } | CostAST::ExileFromZone {
+                    zone: Zone::Battlefield | Zone::Graveyard | Zone::Hand,
+                    selector: ObjectSelectorAST::Filter(_),
+                    count: Some(Literal(1..)),
+                    ..
+                }
+            );
+        }
         let (selector, zone) = match self {
             CostAST::Sacrifice {
                 selector,
@@ -566,6 +710,24 @@ impl CostAST {
                 count: Some(Literal(2..)),
                 ..
             } => (selector, *zone),
+            CostAST::RevealMany {
+                selector,
+                count: Literal(2..),
+            } => (selector, Zone::Hand),
+            CostAST::PutManyInLibrary {
+                zone: Zone::Graveyard,
+                selector,
+                count: Literal(2..),
+                ..
+            } => {
+                return group == CostGroup::SameGraveyard
+                    && matches!(selector, ObjectSelectorAST::Filter(_));
+            }
+            // CR 701.4a. From the hand and the battlefield, so not from one graveyard.
+            CostAST::BeholdMany {
+                selector,
+                count: Literal(2..),
+            } => (selector, Zone::Battlefield),
             _ => return false,
         };
         matches!(selector, ObjectSelectorAST::Filter(_))
@@ -579,18 +741,20 @@ impl CostAST {
             CostAST::Detach { object }
                 if !matches!(
                     object,
-                    crate::expr::ReferenceAST::SelfRef
-                        | crate::expr::ReferenceAST::GrantSource { .. }
+                    ObjectSelectorAST::Ref(
+                        crate::expr::ReferenceAST::SelfRef
+                            | crate::expr::ReferenceAST::GrantSource { .. }
+                    ) | ObjectSelectorAST::Filter(_)
                 ) =>
             {
-                Err("DETACH must name SELF or GRANT_SOURCE".into())
+                Err("DETACH must name SELF or GRANT_SOURCE, or filter attachments".into())
             }
             CostAST::Grouped { group, cost } => {
                 cost.check()?;
                 if cost.can_group(*group) {
                     Ok(())
                 } else {
-                    Err("group needs a cost of two or more chosen objects of a fitting zone".into())
+                    Err("group needs a cost of two or more chosen objects of a fitting zone, or minTotalMV".into())
                 }
             }
             CostAST::TapPower { selector, least } => {
@@ -648,15 +812,18 @@ impl CostAST {
             }
             CostAST::Behold { selector, .. } | CostAST::BeholdMany { selector, .. } => {
                 if matches!(selector, ObjectSelectorAST::Filter(f)
-                    if matches!(f.zones.as_deref(), Some([Zone::Hand,Zone::Battlefield] | [Zone::Battlefield,Zone::Hand]))
+                    if f.zones.as_deref().is_some_and(behold_zones)
                         && f.count.is_none() && f.ordering.is_none() && f.predicate.is_some())
                 {
                     Ok(())
                 } else {
-                    Err("BEHOLD requires a quality in hand and on the battlefield".into())
+                    Err("BEHOLD requires a quality on the battlefield and in hand or exile".into())
                 }
             }
             CostAST::Composite { costs } => check_non_empty(costs, "COMPOSITE costs"),
+            CostAST::RollDie { sides } if !(2..=1000).contains(sides) => {
+                Err("ROLL_DIE needs a die with 2 to 1000 sides".into())
+            }
             CostAST::PayOneOf { options } => {
                 use ValueExpressionAST::Literal;
                 let fixed = |c: &Self| match c {
@@ -694,6 +861,14 @@ impl CostAST {
     }
 }
 
+/// Whether an object for BEHOLD is looked for in the hand and on the battlefield, or also in exile.
+fn behold_zones(zones: &[Zone]) -> bool {
+    let known = [Zone::Hand, Zone::Battlefield, Zone::Exile];
+    zones.len() > 1
+        && zones.contains(&Zone::Battlefield)
+        && (zones.iter().enumerate()).all(|(i, z)| known.contains(z) && !zones[..i].contains(z))
+}
+
 /// Decodes a mana cost symbol string.
 fn mana_of(v: &Value) -> JResult<ManaCostDSL> {
     ManaCostDSL::parse(str_of(v, "mana")?).map_err(|e| format!("mana: {e}"))
@@ -723,8 +898,17 @@ impl FromJson for CostAST {
             "TAP_SOURCE" => CostAST::TapSource,
             "UNTAP_SOURCE" => CostAST::UntapSource,
             "EXERT_SOURCE" => CostAST::ExertSource,
+            "REVEAL_CHOICE" => {
+                let store = str_of(o.req("store")?, "store")?;
+                if store.trim().is_empty() {
+                    return Err("REVEAL_CHOICE needs the name of a choice".into());
+                }
+                CostAST::RevealChoice {
+                    store: store.to_owned(),
+                }
+            }
             "DETACH" => CostAST::Detach {
-                object: crate::expr::ReferenceAST::from_json(o.req("object")?)?,
+                object: sel_req(&mut o, "object")?,
             },
             "PAY_ONE_OF" => CostAST::PayOneOf {
                 options: vec_of(o.req("options")?, "PAY_ONE_OF options", true)?,
@@ -789,11 +973,27 @@ impl FromJson for CostAST {
             "EXILE_TO_GRAVEYARD" => CostAST::ExileToGraveyard {
                 selector: sel_req(&mut o, "selector")?,
             },
-            "PUT_IN_LIBRARY" => CostAST::PutInLibrary {
-                zone: Zone::from_json(o.req("zone")?)?,
-                selector: sel_req(&mut o, "selector")?,
-                bottom: bool_of(o.req("bottom")?, "bottom")?,
-            },
+            "PUT_IN_LIBRARY" => {
+                let zone = Zone::from_json(o.req("zone")?)?;
+                let selector = sel_req(&mut o, "selector")?;
+                let bottom = bool_of(o.req("bottom")?, "bottom")?;
+                match o.opt("count")? {
+                    Some(_) if group.is_none() => {
+                        return Err("PUT_IN_LIBRARY with count needs a group".into());
+                    }
+                    Some(count) => CostAST::PutManyInLibrary {
+                        zone,
+                        selector,
+                        bottom,
+                        count: ValueExpressionAST::from_json(count)?,
+                    },
+                    None => CostAST::PutInLibrary {
+                        zone,
+                        selector,
+                        bottom,
+                    },
+                }
+            }
             "RETURN_TO_HAND" => {
                 let selector = sel_req(&mut o, "selector")?;
                 match o.opt("count")? {
@@ -844,6 +1044,11 @@ impl FromJson for CostAST {
                 n: value_req(&mut o, "n")?,
             },
             "FORAGE" => CostAST::Forage,
+            "ROLL_DIE" => CostAST::RollDie {
+                sides: (o.req("sides")?.as_u64())
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or("ROLL_DIE needs a number of sides")?,
+            },
             "WATERBEND" => CostAST::Waterbend {
                 mana: mana_of(o.req("mana")?)?,
             },
@@ -961,6 +1166,17 @@ impl Members for CostAST {
                 m.serialize_entry("selector", selector)?;
                 m.serialize_entry("bottom", bottom)
             }
+            CostAST::PutManyInLibrary {
+                zone,
+                selector,
+                bottom,
+                count,
+            } => {
+                m.serialize_entry("zone", zone)?;
+                m.serialize_entry("selector", selector)?;
+                m.serialize_entry("bottom", bottom)?;
+                m.serialize_entry("count", count)
+            }
             CostAST::ReturnToHand { selector } | CostAST::Reveal { selector } => {
                 m.serialize_entry("selector", selector)
             }
@@ -977,6 +1193,8 @@ impl Members for CostAST {
                 m.serialize_entry("amount", amount)
             }
             CostAST::CollectEvidence { n } => m.serialize_entry("n", n),
+            CostAST::RevealChoice { store } => m.serialize_entry("store", store),
+            CostAST::RollDie { sides } => m.serialize_entry("sides", sides),
             CostAST::Loyalty { delta } => m.serialize_entry("delta", delta),
             CostAST::Composite { costs } => m.serialize_entry("costs", costs),
             CostAST::PayOneOf { options } => m.serialize_entry("options", options),

@@ -188,6 +188,7 @@ fn req_obj_002_live_transform_convert_and_phasing() {
             c,
             &ctx,
             &Instruction::PhaseOut {
+                until_visit_roll: None,
                 objects,
                 until_source_leaves: false,
                 until_source_untaps: false,

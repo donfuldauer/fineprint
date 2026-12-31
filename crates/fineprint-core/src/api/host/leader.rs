@@ -84,6 +84,18 @@ impl World {
             })
     }
 
+    /// CR 202.3, 903.3. The greatest mana value among the leaders of `player`, by the front faces of
+    /// the cards wherever they are; 0 without a leader.
+    pub(super) fn greatest_leader(&self, player: PlayerId) -> i64 {
+        let leaders = self.play.command.leaders.iter();
+        leaders
+            .filter(|(_, owner)| **owner == player)
+            .filter_map(|(card, _)| self.defs.get(card)?.faces.first())
+            .map(crate::format::printed_mana_value)
+            .max()
+            .unwrap_or(0)
+    }
+
     pub(super) fn is_leader(&self, id: ObjectId) -> bool {
         !self.play.command.leaders.is_empty()
             && self
@@ -117,7 +129,7 @@ impl World {
             })
     }
     /// The card that `id` is or was in the command zone, and how often it was cast from there.
-    fn taxed_card(&self, id: ObjectId) -> Option<(CardId, u64)> {
+    pub(super) fn taxed_card(&self, id: ObjectId) -> Option<(CardId, u64)> {
         let command = &self.play.command;
         let card = command.announcing.get(&id).copied().or_else(|| {
             self.zones

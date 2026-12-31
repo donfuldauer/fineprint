@@ -93,7 +93,7 @@ pub(crate) use damage::subject_parts;
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
 pub(crate) use flow::MAX_REPEAT;
 pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
-pub(crate) use flow::{ask_yes_no, choose_word};
+pub(crate) use flow::{ask_yes_no, choose_word, coin_side, roll_one};
 pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
 #[cfg(test)]
 pub(crate) use tokens::inline_spec;
@@ -225,6 +225,8 @@ pub trait EffectHost: InterpEnv {
     fn ante_card(&mut self, _card: ObjectId) -> Result<(), Interrupt> {
         Err(unsupported("MOVE to ANTE"))
     }
+    /// Notes how much excess damage the running DEAL_DAMAGE instruction deals elsewhere.
+    fn record_excess_moved(&mut self, _amount: i64) {}
     /// How much of `amount` damage from `source` to the permanent `target` would be excess damage.
     /// `None` for a host that can't tell.
     fn excess_of(&self, _source: ObjectId, _target: ObjectId, _amount: i64) -> Option<i64> {
@@ -238,6 +240,15 @@ pub trait EffectHost: InterpEnv {
     /// if an effect names somebody else.
     fn search_master(&self, _searcher: PlayerId) -> Option<PlayerId> {
         None
+    }
+    /// CR 614.1a. How many of the top cards of a library `searcher` searches instead of all of it.
+    fn search_depth(&self, _searcher: PlayerId) -> Option<usize> {
+        None
+    }
+    /// CR 303.4, 608.2h. Whether the card `_aura` is an Aura that could enchant `_host`, as it is or
+    /// as it last existed on the battlefield.
+    fn aura_could_go_on(&self, _aura: ObjectId, _host: ObjectId) -> bool {
+        false
     }
     /// Whether a search may find this card: an Aura that must enter attached to a given host has
     /// to be able to enchant it.
@@ -254,6 +265,15 @@ pub trait EffectHost: InterpEnv {
     fn referenced_damage_sources(&self) -> Vec<ObjectId> {
         Vec::new()
     }
+    /// Whether `player` gains life rather than lose it from rad counters (CR 614.1a).
+    fn radiation_gives_life(&self, _player: PlayerId) -> bool {
+        false
+    }
+    /// Whether it is `player`'s turn, before its first combat phase.
+    fn combat_ahead(&self, _player: PlayerId) -> bool {
+        false
+    }
+
     /// Whether the damage bus checks live prevention groups before each batch.
     fn supports_live_prevention(&self) -> bool {
         false
@@ -308,6 +328,32 @@ pub trait EffectHost: InterpEnv {
     fn cards_to_draw(&mut self, _player: PlayerId, count: usize) -> usize {
         count
     }
+    /// Whether the cards that `searcher` just found in their own library were exiled instead of
+    /// being found.
+    ///
+    /// # Errors
+    /// A choice or a failure of the exile.
+    fn exile_found(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _searcher: PlayerId,
+        _found: &[ObjectId],
+    ) -> Result<bool, Interrupt> {
+        Ok(false)
+    }
+    /// Whether something else happens instead of the whole instruction by which `player` would draw
+    /// `n` cards. It has happened then.
+    ///
+    /// # Errors
+    /// A choice or a failure of what happens instead.
+    fn whole_draw_replaced(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _player: PlayerId,
+        _n: usize,
+    ) -> Result<bool, Interrupt> {
+        Ok(false)
+    }
     /// The same for the cards of a mill instruction (CR 614.1a, 701.17a).
     fn cards_to_mill(&mut self, _player: PlayerId, count: usize) -> usize {
         count
@@ -345,6 +391,19 @@ pub trait EffectHost: InterpEnv {
         Err(ChoiceError::Procedure(
             "cannot exclude found cards from shuffle".into(),
         ))
+    }
+    /// CR 614.1a. Which of `_spells` an effect controlled by `_player` still counters, after the
+    /// rules that make something else happen to them.
+    ///
+    /// # Errors
+    /// A pending choice, or a rule that can't be carried out.
+    fn replace_countering(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _player: PlayerId,
+        spells: Vec<ObjectId>,
+    ) -> Result<Vec<ObjectId>, Interrupt> {
+        Ok(spells)
     }
     /// Whether a static "can't" effect forbids `what` (CR 101.2).
     fn prohibited(&self, what: &Prohibited) -> bool;
@@ -724,6 +783,16 @@ pub(crate) fn choose_objects<H: EffectHost>(
     let mut cands = c.candidates;
     cands.sort_unstable();
     cands.dedup();
+    if let Some(total) = c.spec.and_then(|s| s.total.as_ref()) {
+        return choose_within(
+            host,
+            choices,
+            ctx,
+            c.spec.cloned(),
+            total,
+            (cands, c.max, c.cr),
+        );
+    }
     let n = cands.len();
     // CR 609.3: an effect does only as much as possible.
     let max = c.max.min(n);
@@ -775,6 +844,61 @@ pub(crate) fn choose_objects<H: EffectHost>(
             _ => Err(failure("expected an object selection")),
         },
     }
+}
+
+/// CR 608.2d. Objects that together have at most a total. Each question offers what still fits, so
+/// that every answer is legal; an empty one ends the choice.
+fn choose_within<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    mut spec: Option<ChoiceSpec>,
+    total: &fineprint_dsl::choice::ChoiceTotal,
+    (candidates, max, cr): (Vec<ObjectId>, usize, &'static str),
+) -> Result<Vec<ObjectId>, Interrupt> {
+    if let Some(s) = &mut spec {
+        s.total = None;
+    }
+    let mut left = value_of(host, ctx, &total.max)?;
+    let mut open: Vec<(ObjectId, i64)> = candidates
+        .into_iter()
+        .filter_map(|id| {
+            let o = host.object(id)?;
+            let n = match total.metric.as_str() {
+                "POWER" => o.power.unwrap_or_default(),
+                "TOUGHNESS" => o.toughness.unwrap_or_default(),
+                _ => o.mana_value,
+            };
+            Some((id, n))
+        })
+        .collect();
+    let mut out = Vec::new();
+    while out.len() < max {
+        let picked = choose_objects(
+            host,
+            choices,
+            ctx,
+            ObjectChoice {
+                spec: spec.as_ref(),
+                default_chooser: ctx.controller,
+                candidates: (open.iter().filter(|(_, n)| *n <= left))
+                    .map(|(id, _)| *id)
+                    .collect(),
+                min: 0,
+                max: 1,
+                cr,
+            },
+        )?;
+        let Some(&id) = picked.first() else {
+            break;
+        };
+        if let Some(at) = open.iter().position(|(o, _)| *o == id) {
+            left = left.saturating_sub(open.remove(at).1);
+        }
+        out.push(id);
+    }
+    out.sort_unstable();
+    Ok(out)
 }
 
 /// REQ-CORE-004, REQ-API-004. A question shows its answer to the players that `revealTo` names, so

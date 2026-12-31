@@ -73,16 +73,20 @@ pub(super) struct Combat {
     // Only on the private damage-assignment transaction. No permanent,
     // trigger, checkpoint or subsequent damage step sees these choices.
     as_unblocked: BTreeSet<ObjectId>,
+    /// Those whose damage is divided among the defending player and their creatures.
+    divided: BTreeSet<ObjectId>,
     assign_toughness: BTreeSet<ObjectId>,
     assign_none: BTreeSet<ObjectId>,
     /// Those that assign damage as though their power were positive.
     assign_positive: BTreeSet<ObjectId>,
+    /// The creature to which each of these unblocked attackers assigns its damage.
+    assign_to: BTreeMap<ObjectId, ObjectId>,
     /// The link id of the optional attack cost being paid by tapping and its attacker, set only
     /// during that payment: never encoded or hashed.
     pub(super) paying: Option<(String, ObjectId)>,
 }
 
-crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, assign_toughness, assign_none, assign_positive, paying } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
+crate::rename::rename_ids!(Combat { seen_blocked, blocked_by, luminaries, attacked_types, bands, first, rules, triggers, damage, as_unblocked, divided, assign_toughness, assign_none, assign_positive, paying, assign_to } keep { active, defender, single_defender, declared, attacked_this_step, blockers_step_begun });
 
 fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
     card.characteristics
@@ -117,6 +121,10 @@ pub(super) fn names_affected(raw: &serde_json::Value) -> bool {
         serde_json::Value::Object(map) => {
             // In `ATTR` it is the object that the rule judges, not its player.
             map.get("ref").is_some_and(|r| r == "AFFECTED")
+                || map
+                    .get("MEMORY")
+                    .and_then(|key| key.as_str())
+                    .is_some_and(|key| key.starts_with("affected."))
                 || map
                     .iter()
                     .any(|(key, v)| key != "ATTR" && names_affected(v))
@@ -172,6 +180,19 @@ impl PostLayerEnvironment for World {
 
 /// The variable that `blockedOnlyBy` of an EVASION rule can name the attacker by.
 pub(super) const ATTACKER: &str = "$attacker";
+
+/// The card types of which each player chooses one in the untap step (`chosenCardType` of an
+/// UNTAP_RULE); only permanents of that type untap in it.
+pub(super) fn chosen_card_types(rule: &RuleModification) -> Option<Vec<String>> {
+    let types: Vec<String> =
+        serde_json::from_value(rule.params.get("chosenCardType")?.clone()).ok()?;
+    let vocab = fineprint_dsl::vocab::RulesVocabulary::bundled().ok()?;
+    (types.len() > 1 && types.iter().all(|t| vocab.card_types.contains(t))).then_some(types)
+}
+/// The damage filter that tests the source while `$damageRecipient` names what it would damage.
+pub(super) const SOURCE_OF_RECIPIENT: &str = "sourceOfRecipient";
+/// The damage filter of what a spell or ability causes that targets the recipient.
+pub(super) const CAUSE_TARGETS_RECIPIENT: &str = "causeTargetsRecipient";
 
 impl World {
     // CR 508.1, 508.4, 608.2i. A declaration counts, putting a creature
@@ -576,6 +597,22 @@ impl World {
                 })
             })
     }
+    /// The effect that counts the use of the resolved permission `entry` for one land: that of the
+    /// permission to cast which the same instruction made.
+    fn shared_permission(&self, entry: &crate::layers::RuleEffect) -> Option<EffectId> {
+        if entry.modification.kind != RuleKind::PlayPermission {
+            return None;
+        }
+        let mut rules = self.play.hooks.flow.post.rule_effects();
+        rules.find_map(|(id, rule)| {
+            let same = rule.modification.kind == RuleKind::CastPermission
+                && rule.modification.params.contains_key("limit")
+                && rule.source == entry.source
+                && rule.timestamp == entry.timestamp
+                && rule.controller == entry.controller;
+            same.then_some(id)
+        })
+    }
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
         let mut effects = self.live_player_effects()?;
         for (origin, rule) in self.play.hooks.flow.post.rule_effects() {
@@ -607,10 +644,14 @@ impl World {
                     .insert("resolvedPriceId".into(), origin.get().into());
             }
             // CR 601.3. One cast in all: the use belongs to this effect.
-            if entry.modification.kind == RuleKind::CastPermission
-                && let Some(limit) = entry.modification.params.remove("limit")
+            // A permission to play lands that the same instruction gave shares it.
+            if matches!(
+                entry.modification.kind,
+                RuleKind::CastPermission | RuleKind::PlayPermission
+            ) && let Some(limit) = entry.modification.params.remove("limit")
                 && let Some(source) = entry.source
             {
+                let origin = self.shared_permission(&entry).unwrap_or(origin);
                 let key = format!("{}{}", super::play::ONE_CAST_IN_ALL, origin.get());
                 if limit != 1 || self.play.used_game.contains_key(&(source, key.clone())) {
                     continue;
@@ -649,7 +690,20 @@ impl World {
                 })
             })
             .collect();
-        for id in ids.into_iter().chain(commands) {
+        // CR 113.6b, 401.5. An ability can function while its card is the top card of a library.
+        let tops: Vec<ObjectId> = (self.zones.players().into_iter())
+            .filter_map(|p| {
+                (self.zones.contents(crate::zones::ZoneId::Library(p)))
+                    .first()
+                    .copied()
+            })
+            .filter(|&id| {
+                crate::state::ObjectWorld::base(&board, id).is_some_and(|b| {
+                    super::open_zones::works_in_library(&b.characteristics.abilities)
+                })
+            })
+            .collect();
+        for id in ids.into_iter().chain(commands).chain(tops.iter().copied()) {
             let permanent = self.permanents.get(id);
             if permanent.is_some_and(|p| p.status().phased_out) {
                 continue;
@@ -661,7 +715,13 @@ impl World {
             else {
                 continue;
             };
-            let Some(controller) = card.controller else {
+            let on_library = tops.contains(&id);
+            let owner = self
+                .zones
+                .object(id)
+                .filter(|_| on_library)
+                .map(|o| o.owner);
+            let Some(controller) = card.controller.or(owner) else {
                 continue;
             };
             if self
@@ -701,7 +761,9 @@ impl World {
             }
             for ability in &card.characteristics.abilities {
                 // A supplementary card's ability that names no zone functions in this one.
-                let zone = if permanent.is_some()
+                let zone = if on_library {
+                    Zone::Library
+                } else if permanent.is_some()
                     || matches!(ability, AbilityAST::Static(s) if s.base.functions_in.is_none())
                 {
                     Zone::Battlefield
@@ -714,6 +776,13 @@ impl World {
                 let mut bound = Vec::new();
                 let mut described_for: Vec<(PlayerId, RuleModification)> = Vec::new();
                 for mut m in rules {
+                    // CR 611.3a. Only as long as the top card of the library is such a card.
+                    if m.params.contains_key(super::open_zones::TOP_CARD) {
+                        if !self.top_card_meets(&m, controller, id) {
+                            continue;
+                        }
+                        m.params.remove(super::open_zones::TOP_CARD);
+                    }
                     // CR 118.9a, 400.7. A single-use alternative is a
                     // payment route, independent of zone permissions.
                     if m.kind == RuleKind::AltCostGrant {
@@ -747,6 +816,27 @@ impl World {
                         }
                         m.params.insert("usageKey".into(), key.into());
                     }
+                    // CR 305.1, 601.3. One card each turn: a permission to cast in the same ability
+                    // has the same key, so either of them uses up both.
+                    if m.kind == RuleKind::PlayPermission
+                        && (m.params.contains_key("oncePerTurn")
+                            || m.params.contains_key("onceOnYourTurn"))
+                    {
+                        let own = m.params.contains_key("onceOnYourTurn");
+                        if super::play::free_exile_fault(&m).is_some()
+                            || super::play::follow_up_fault(&m).is_some()
+                            || own && !crate::interp::InterpEnv::is_active(self, controller)
+                        {
+                            continue;
+                        }
+                        m.params.remove("oncePerTurn");
+                        m.params.remove("onceOnYourTurn");
+                        let key = format!("turn.accepted.cast.{}.grant", ability.base().ability_id);
+                        if self.play.used_turn.contains_key(&(id, key.clone())) {
+                            continue;
+                        }
+                        m.params.insert("usageKey".into(), key.into());
+                    }
                     // CR 601.3, 400.7. The grant belongs to this ability
                     // on this permanent, independently of the chosen card.
                     if m.kind == RuleKind::CastPermission && m.params.contains_key("onceOnYourTurn")
@@ -760,13 +850,31 @@ impl World {
                                 ),
                                 (Some("GRAVEYARD"), None)
                                     | (
-                                        Some("HAND" | "LIBRARY"),
+                                        Some("HAND" | "LIBRARY" | "EXILE"),
                                         Some(serde_json::Value::String(_))
                                     )
                             )
                             || m.params
                                 .get("onlyMode")
                                 .is_some_and(|m| m != "WITHOUT_PAYING")
+                        {
+                            continue;
+                        }
+                        let key = format!("turn.accepted.cast.{}.grant", ability.base().ability_id);
+                        if self.play.used_turn.contains_key(&(id, key.clone())) {
+                            continue;
+                        }
+                        m.params.insert("usageKey".into(), key.into());
+                    }
+                    // CR 305.1, 601.3. The same for a land. A land and a spell that one ability
+                    // allows count together.
+                    if m.kind == RuleKind::PlayPermission && m.params.contains_key("onceOnYourTurn")
+                    {
+                        let zone = m.params.get("zone").and_then(serde_json::Value::as_str);
+                        let counted = matches!(zone, Some("GRAVEYARD" | "EXILE" | "LIBRARY"));
+                        if m.params.remove("onceOnYourTurn") != Some(true.into())
+                            || !crate::interp::InterpEnv::is_active(self, controller)
+                            || !counted
                         {
                             continue;
                         }
@@ -904,7 +1012,7 @@ impl World {
                                 };
                                 of_type
                             }
-                            ("chosenName", Some(ChoiceValue::CardName(name))) => {
+                            ("chosenName" | "chosenName2", Some(ChoiceValue::CardName(name))) => {
                                 PredicateAST::HasName {
                                     value: WordRef::Name(name.clone()),
                                 }
@@ -950,6 +1058,22 @@ impl World {
                             .insert("keepGrantingAura".into(), origin.get().into());
                     }
                     if m.kind == RuleKind::TargetingRule {
+                        // CR 702.16a. "From the chosen card name": the name that the source keeps.
+                        let named = serde_json::json!({"pred":"HAS_NAME",
+                            "value":{"textToken":"chosenName"}});
+                        let quality = m.params.get("quality").and_then(|q| q.as_str());
+                        if quality.is_some_and(|q| {
+                            serde_json::from_str::<serde_json::Value>(q).is_ok_and(|q| q == named)
+                        }) {
+                            let kept = self.memories.get(id).and_then(|w| w.choice("chosenName"));
+                            let Some(crate::memory::ChoiceValue::CardName(name)) = kept else {
+                                continue;
+                            };
+                            let quality =
+                                serde_json::json!({"pred":"HAS_NAME","value":{"name":name}});
+                            m.params
+                                .insert("quality".into(), quality.to_string().into());
+                        }
                         // CR 115.1. Expand the affected group or attachment
                         // on this view, before the target is rechecked.
                         if let Some(raw) = m.params.remove("objects") {
@@ -1141,6 +1265,35 @@ impl World {
                         Some(p) => PlayerAffected::Fixed([p].into()),
                         None => players,
                     };
+                    // CR 116.2d. A player who paid for it ignores the ability this turn.
+                    let (mut players, mut modification) = (players, modification);
+                    if modification
+                        .params
+                        .contains_key(super::specials::IGNORE_COST)
+                    {
+                        let key = format!("turn.ignored.{}", ability.base().ability_id);
+                        let affected = |p: &PlayerId| match &players {
+                            PlayerAffected::Fixed(all) => all.contains(p),
+                            PlayerAffected::Selector(sel) => {
+                                self.matches_player(sel, controller, Some(id), *p)
+                            }
+                        };
+                        let ignores = |p: &PlayerId| {
+                            let key = super::specials::ignored_by(&key, *p);
+                            self.play.used_turn.contains_key(&(id, key))
+                        };
+                        players = PlayerAffected::Fixed(
+                            self.game
+                                .turn_order()
+                                .iter()
+                                .copied()
+                                .filter(|p| affected(p) && !ignores(p))
+                                .collect(),
+                        );
+                        modification
+                            .params
+                            .insert(super::specials::IGNORED_KEY.into(), key.into());
+                    }
                     let effect = RuleEffect {
                         source: Some(id),
                         controller,
@@ -1219,6 +1372,35 @@ impl World {
             })
     }
 
+    /// CR 502.3, 614.1a. The counters that leave the permanent `id` in its controller's untap step,
+    /// if a rule puts this in the place of its untapping.
+    pub(super) fn counters_instead_of_untap(
+        &self,
+        rules: &RuleSet,
+        active: PlayerId,
+        id: ObjectId,
+    ) -> Vec<GameEvent> {
+        if self.live_controller(id) != Some(active) {
+            return vec![];
+        }
+        for entry in rules.applying(RuleKind::UntapRule, active) {
+            let kind = (entry.modification.params)
+                .get("insteadRemoveCounters")
+                .and_then(|v| v.as_str());
+            if let Some(kind) = kind
+                && self.combat_selects(entry, "objects", id)
+                && self.events.markers().counter(id, kind) > 0
+            {
+                return vec![GameEvent::RemoveCounters {
+                    target: crate::events::CounterTarget::Object(id),
+                    kind: kind.to_owned(),
+                    amount: self.events.markers().counter(id, kind),
+                }];
+            }
+        }
+        vec![]
+    }
+
     /// CR 502.3. This restriction is on the turn-based action only. The
     /// selector is live, so it follows the attachment and current controller.
     pub(super) fn can_untap_in_step(&self, rules: &RuleSet, id: ObjectId) -> bool {
@@ -1246,6 +1428,23 @@ impl World {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<Vec<ObjectId>, Interrupt> {
         let rules = self.live_rules()?;
+        let mut permanents = permanents.to_vec();
+        for rule in rules.applying(RuleKind::UntapRule, active) {
+            let Some(types) = chosen_card_types(&rule.modification) else {
+                continue;
+            };
+            if let (false, Some(source)) = (permanents.is_empty(), rule.source) {
+                let chosen =
+                    super::replacement::text(choices, active, source, "ANCHOR_WORD", types)?;
+                permanents.retain(|&id| {
+                    self.live_controller(id) != Some(active)
+                        || self
+                            .combat_object(id)
+                            .is_some_and(|o| o.characteristics.card_types.contains(&chosen))
+                });
+            }
+        }
+        let permanents = permanents.as_slice();
         let mut limits = Vec::new();
         for rule in rules.applying(RuleKind::UntapRule, active) {
             let Some(max) = rule
@@ -1434,7 +1633,9 @@ impl World {
         };
         let mut filter = filter.clone();
         filter.zones.get_or_insert_with(|| vec![view.zone]);
-        select_filtered(self, ctx, &filter, departed.as_ref()).is_ok_and(|r| r.items.contains(&id))
+        let mut ctx = ctx.clone();
+        (ctx.bindings).insert(crate::interp::AS_SOURCE.into(), vec![]);
+        select_filtered(self, &ctx, &filter, departed.as_ref()).is_ok_and(|r| r.items.contains(&id))
     }
 
     /// CR 615.1a, 615.2, 615.10. Recompute printed prevention against
@@ -1582,7 +1783,7 @@ impl World {
             };
             if rule.matcher.event != EventKind::DamageDealt
                 || super::replacement::has_limited_uses(rule)
-                || rule.optional == Some(true)
+                || rule.optional == Some(true) && !super::replacement::may_prevent(rule)
                 || rule
                     .base
                     .functions_in
@@ -1605,6 +1806,8 @@ impl World {
             let mut matcher = EventMatcher::new(BusEventKind::Damage);
             matcher.amount_below = raised;
             let mut sources = None;
+            let mut related = None;
+            let mut caused = false;
             let mut leave = None;
             let mut half = None;
             let source_zone = rule
@@ -1633,6 +1836,8 @@ impl World {
                     ("amountAtLeast", FilterValue::Int(n)) if *n > 0 => {
                         matcher.amount_at_least = Some(*n)
                     }
+                    (SOURCE_OF_RECIPIENT, FilterValue::Predicate(p)) => related = Some(p),
+                    (CAUSE_TARGETS_RECIPIENT, FilterValue::Bool(true)) => caused = true,
                     ("sourceZone", FilterValue::Zone(Zone::Stack | Zone::Battlefield))
                         if rule.matcher.filters.as_ref().is_some_and(|f| {
                             matches!(f.get("source"), Some(FilterValue::Predicate(_)))
@@ -1676,6 +1881,7 @@ impl World {
                             .filter(|&source| {
                                 self.object(source)
                                     .or_else(|| self.lki(source))
+                                    .map(|view| self.as_damage_source(view))
                                     .is_some_and(|view| {
                                         !matches!(source_zone,Some(FilterValue::Zone(zone)) if *zone!=view.zone) &&
                                         crate::interp::eval_predicate_object(
@@ -1739,7 +1945,28 @@ impl World {
                         .map(DamageTarget::Object),
                 )
                 .collect();
+            // CR 115.1. Only what the spell or ability that is resolving targets.
+            let recipients: BTreeSet<_> = if caused {
+                let named = self.current_targets();
+                recipients
+                    .into_iter()
+                    .filter(|r| named.contains(r))
+                    .collect()
+            } else {
+                recipients
+            };
             if recipients.is_empty() {
+                continue;
+            }
+            let pairs = related.map(|p| {
+                self.related_damage(
+                    ctx,
+                    p,
+                    sources.as_ref().unwrap_or(damage_sources),
+                    &recipients,
+                )
+            });
+            if pairs.as_ref().is_some_and(BTreeSet::is_empty) {
                 continue;
             }
             while registry.get(EffectId::new(*next)).is_some() {
@@ -1757,8 +1984,23 @@ impl World {
                 .with_source(id)
                 .with_description(rule.base.ability_id.clone());
             registry.add(effect).map_err(|e| failure(e.to_string()))?;
+            // CR 615.1. "You may prevent": the controller of the ability can decline.
+            if rule.optional == Some(true) {
+                registry.redirects.insert(
+                    key,
+                    crate::replacement::Redirect {
+                        source: id,
+                        optional: Some(rule.base.ability_id.clone()),
+                        asks: Some(ctx.controller),
+                        reoffer: false,
+                    },
+                );
+            }
             if let Some(allowed) = &sources {
                 registry.damage_sources.insert(key, allowed.clone());
+            }
+            if let Some(pairs) = pairs {
+                registry.damage_pairs.insert(key, pairs);
             }
             if let Some(n) = limit {
                 registry
@@ -1785,6 +2027,53 @@ impl World {
         Ok(())
     }
 
+    /// What the spell or ability that is resolving targets.
+    fn current_targets(&self) -> BTreeSet<DamageTarget> {
+        let Some(ctx) = &self.play.hooks.current else {
+            return BTreeSet::new();
+        };
+        let rest = ctx.bindings.iter();
+        let rest = rest
+            .filter(|(name, _)| name.starts_with("$target.rest."))
+            .flat_map(|(_, items)| items);
+        (ctx.targets.iter().flatten().chain(rest))
+            .map(|target| match *target {
+                crate::interp::Referent::Object(id) => DamageTarget::Object(id),
+                crate::interp::Referent::Player(p) => DamageTarget::Player(p),
+            })
+            .collect()
+    }
+
+    /// The pairs of a source and an object for which `test` holds for the source while
+    /// `$damageRecipient` is the object.
+    fn related_damage(
+        &self,
+        ctx: &EvalContext,
+        test: &fineprint_dsl::expr::PredicateAST,
+        sources: &BTreeSet<ObjectId>,
+        recipients: &BTreeSet<DamageTarget>,
+    ) -> BTreeSet<(ObjectId, DamageTarget)> {
+        use crate::interp::InterpEnv;
+        let mut pairs = BTreeSet::new();
+        for &recipient in recipients {
+            let mut ctx = ctx.clone();
+            let named = match recipient {
+                DamageTarget::Object(id) => crate::interp::Referent::Object(id),
+                DamageTarget::Player(p) => crate::interp::Referent::Player(p),
+            };
+            ctx.bindings.insert("$damageRecipient".into(), vec![named]);
+            for &source in sources {
+                let view = self.object(source).or_else(|| self.lki(source));
+                if view.is_some_and(|view| {
+                    crate::interp::eval_predicate_object(self, &ctx, test, &view) == Ok(true)
+                }) {
+                    pairs.insert((source, recipient));
+                }
+            }
+        }
+        pairs
+    }
+
     // CR 702.16e, 615.1: compile prevention only for this batch. Register it
     // on the replacement bus so other applicable effects still compete.
     pub(super) fn protection_effects(
@@ -1806,6 +2095,13 @@ impl World {
         // and combat status in the proposal. Do not remove prevention
         // effects. Their other instructions still apply.
         let rules = self.live_rules()?;
+        let dealers = (batch.events().iter())
+            .filter_map(|e| match e.event() {
+                GameEvent::Damage { source, .. } => Some(*source),
+                _ => None,
+            })
+            .collect();
+        registry.firm_recipients = self.firm_recipients(&rules, &dealers);
         for event in batch.events() {
             let GameEvent::Damage { source, combat, .. } = event.event() else {
                 continue;
@@ -1824,7 +2120,8 @@ impl World {
                 !params.contains_key("objects")
                     || source.is_some_and(|id| {
                         use crate::interp::InterpEnv;
-                        self.object(id).or_else(|| self.lki(id)).is_some_and(|v| {
+                        let view = self.object(id).or_else(|| self.lki(id));
+                        view.map(|v| self.as_damage_source(v)).is_some_and(|v| {
                             self.influence(entry.controller, v.controller.unwrap_or(v.owner))
                                 && self.covers(entry, &v)
                         })
@@ -1847,6 +2144,30 @@ impl World {
         // applicable source-specific protection too.
         let mut next = u64::MAX;
         self.register_damage_rules(&batch_sources, registry, &mut next, &mut ids)?;
+        // CR 113.6p, 114.4. The abilities of an emblem function in the command zone.
+        for id in self.zones.contents(crate::zones::ZoneId::Command) {
+            let Some(controller) = self.zones.object(id).map(|o| o.controller) else {
+                continue;
+            };
+            let mut abilities = self.face(id).map_or(vec![], |f| f.abilities.clone());
+            abilities.retain_mut(|a| match a {
+                AbilityAST::Replacement(r) => {
+                    (r.base.functions_in.take()).is_some_and(|zones| zones.contains(&Zone::Command))
+                }
+                _ => false,
+            });
+            if !abilities.is_empty() {
+                let ctx = self.linked_context(controller, id);
+                self.printed_damage_replacements(
+                    &ctx,
+                    &abilities,
+                    &batch_sources,
+                    registry,
+                    &mut next,
+                    &mut ids,
+                )?;
+            }
+        }
         for id in self.permanents.ids() {
             let Some(card) = self.combat_object(id) else {
                 continue;
@@ -1902,7 +2223,9 @@ impl World {
                     let EventSubject::Object(sel) = &r.matcher.affected else {
                         continue;
                     };
-                    let Ok(mut sources) = select_objects(self, &ctx, sel) else {
+                    let mut named = ctx.clone();
+                    (named.bindings).insert(crate::interp::AS_SOURCE.into(), vec![]);
+                    let Ok(mut sources) = select_objects(self, &named, sel) else {
                         continue;
                     };
                     sources.items.extend(
@@ -1959,6 +2282,25 @@ impl World {
             }
         }
         Ok(ids)
+    }
+
+    /// CR 506.2, 508.5. Whether `player` is a defending player: one whom a creature attacks, or
+    /// whose permanent it attacks, and before attackers are declared the only one that could be.
+    pub(super) fn is_defending(&self, player: PlayerId) -> bool {
+        if self.events.phase() != Some(crate::events::Phase::Combat) {
+            return false;
+        }
+        let mut attacked = self
+            .permanents
+            .ids()
+            .into_iter()
+            .filter_map(|id| self.permanents.attack_target(id))
+            .filter_map(|target| self.defense(target))
+            .peekable();
+        if attacked.peek().is_some() {
+            return attacked.any(|p| p == player);
+        }
+        self.defending_seats() == [player]
     }
 
     fn defending_seats(&self) -> Vec<PlayerId> {
@@ -2295,7 +2637,10 @@ impl World {
             }
         }
         for id in DamageHost::attackers(self) {
-            if !participants.contains(&id) || !self.is_blocked(id) {
+            if participants.contains(&id) && !self.is_blocked(id) {
+                self.aim_unblocked(choices, entries, id)?;
+            }
+            if !participants.contains(&id) {
                 continue;
             }
             let Some(f) = DamageHost::facts(self, id) else {
@@ -2311,6 +2656,20 @@ impl World {
                         && self.combat_selects(e, "objects", id)
                 })
             };
+            if applies("MAY_DIVIDE_AMONG_DEFENDERS")
+                && f.power > 0
+                && self.combat_defender(id).is_some_and(|p| !self.has_lost(p))
+            {
+                let mut ctx = EvalContext::new(f.controller);
+                ctx.source = Some(id);
+                if crate::effects::ask_yes_no(choices, &ctx, f.controller, "CR 510.1c")? {
+                    self.play.combat.divided.insert(id);
+                    continue;
+                }
+            }
+            if !self.is_blocked(id) {
+                continue;
+            }
             let mandatory = applies("AS_UNBLOCKED");
             if !mandatory && !applies("MAY_AS_UNBLOCKED") {
                 continue;
@@ -2323,6 +2682,54 @@ impl World {
             if mandatory || crate::effects::ask_yes_no(choices, &ctx, f.controller, "CR 510.1b")? {
                 self.play.combat.as_unblocked.insert(id);
             }
+        }
+        Ok(())
+    }
+
+    /// CR 510.1b. The controller of the unblocked attacker `id` may have it assign its damage to a
+    /// creature of the defending player, if a rule says so.
+    fn aim_unblocked(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        entries: &[RuleEntry],
+        id: ObjectId,
+    ) -> Result<(), Interrupt> {
+        let (Some(f), Some(defender)) = (DamageHost::facts(self, id), self.combat_defender(id))
+        else {
+            return Ok(());
+        };
+        let applies = entries.iter().any(|e| {
+            let assignment = e.modification.params.get("assignment");
+            e.applies_to(f.controller)
+                && assignment.is_some_and(|s| s == "MAY_TO_CREATURE")
+                && self.combat_selects(e, "objects", id)
+        });
+        if !applies || f.power <= 0 {
+            return Ok(());
+        }
+        let mut candidates = self.permanents.ids();
+        candidates.retain(|&c| {
+            self.combat_object(c).is_some_and(|o| {
+                o.controller == Some(defender) && o.characteristics.card_types.contains("Creature")
+            })
+        });
+        let mut ctx = EvalContext::new(f.controller);
+        ctx.source = Some(id);
+        let picked = crate::effects::choose_objects(
+            self,
+            choices,
+            &ctx,
+            crate::effects::ObjectChoice {
+                spec: None,
+                default_chooser: f.controller,
+                candidates,
+                min: 0,
+                max: 1,
+                cr: "CR 510.1b",
+            },
+        )?;
+        if let Some(&creature) = picked.first() {
+            self.play.combat.assign_to.insert(id, creature);
         }
         Ok(())
     }
@@ -2379,6 +2786,7 @@ impl World {
             return Ok(true);
         }
         let options = combat::attack_options(self);
+        self.record_able_attackers(options.attackers.iter().map(|(id, _)| *id));
         let answer = ask_declaration(
             choices,
             self.declaring_player(true),
@@ -2523,6 +2931,13 @@ impl World {
                     .set_blocked(id, false)
                     .map_err(|e| failure(e.to_string()))?;
             }
+            let entered = EventKind::EnteredAttacking;
+            if self.asks_for(&[entered.as_str()]) {
+                let event = crate::triggers::TriggerEvent::new(vec![entered])
+                    .with_player(chooser)
+                    .with_object(Some(id), Some(id));
+                self.detect_events(&[event])?;
+            }
         }
         Ok(())
     }
@@ -2635,6 +3050,81 @@ impl World {
                 ChoiceTarget::Object(o) => AttackTarget::Permanent(o),
             },
         );
+        Ok(())
+    }
+
+    /// CR 508.4. The creature `id` of the attacking player, which neither attacks nor blocks, is
+    /// attacking from now on, without having been declared. `chooser` says whom or what it attacks;
+    /// with `attacked` only what another creature attacks can be named.
+    pub(super) fn become_attacking(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        chooser: PlayerId,
+        id: ObjectId,
+        attacked: bool,
+    ) -> Result<(), Interrupt> {
+        let attackers = DamageHost::attackers(self);
+        let own = self.live_controller(id);
+        let fits = self.combat_object(id).is_some_and(|card| {
+            let types = &card.characteristics.card_types;
+            types.contains("Creature") && !types.contains("Battle")
+        }) && crate::format::paired::members(&self.game, self.attacking_player())
+            .any(|p| Some(p) == own)
+            && !attackers.contains(&id)
+            && self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.combat().blocking.is_empty());
+        if self.events.phase() != Some(crate::events::Phase::Combat) || !fits {
+            return Ok(());
+        }
+        let targets: BTreeSet<_> = attackers
+            .iter()
+            .filter_map(|&a| self.permanents.attack_target(a))
+            .collect();
+        let defenders = AttackHost::defending_players(self);
+        let mut permanents = AttackHost::luminaries(self);
+        permanents.extend(self.battles());
+        permanents.sort_unstable();
+        let mut legal: Vec<ChoiceTarget> = defenders
+            .iter()
+            .copied()
+            .filter(|&p| !self.has_lost(p) && Some(p) != own)
+            .filter(|&p| !attacked || targets.contains(&AttackTarget::Player(p)))
+            .map(ChoiceTarget::Player)
+            .collect();
+        legal.extend(
+            permanents
+                .into_iter()
+                .filter(|(o, p)| defenders.contains(p) && self.live_controller(*o) != own)
+                .filter(|(o, _)| !attacked || targets.contains(&AttackTarget::Permanent(*o)))
+                .map(|(o, _)| ChoiceTarget::Object(o)),
+        );
+        let target = match legal.as_slice() {
+            [] => return Ok(()),
+            &[only] => only,
+            _ => Self::ask_attacked(choices, chooser, id, "CR 508.4", legal)?,
+        };
+        self.set_attacking(
+            id,
+            match target {
+                ChoiceTarget::Player(p) => AttackTarget::Player(p),
+                ChoiceTarget::Object(o) => AttackTarget::Permanent(o),
+            },
+        );
+        if matches!(
+            self.events.step(),
+            Some(
+                Step::DeclareBlockers
+                    | Step::FirstStrikeDamage
+                    | Step::CombatDamage
+                    | Step::EndOfCombat
+            )
+        ) {
+            self.permanents
+                .set_blocked(id, false)
+                .map_err(|e| failure(e.to_string()))?;
+        }
         Ok(())
     }
 
@@ -2768,6 +3258,104 @@ impl World {
                 .set_blocked(member, true)
                 .map_err(|e| failure(e.to_string()))?;
             self.play.combat.seen_blocked.insert(member);
+        }
+        self.detect_events(&events)
+    }
+
+    /// CR 510.1c. Whether a rule of `defender` says that they, and not the attacking player, divide
+    /// the combat damage of `attacker`, which attacks them directly, among its blockers.
+    fn assigned_by_defender(&self, attacker: ObjectId, defender: PlayerId) -> bool {
+        self.permanents.attack_target(attacker) == Some(AttackTarget::Player(defender))
+            && self.live_rules().is_ok_and(|rules| {
+                rules
+                    .entries(RuleKind::DamageAssignment)
+                    .iter()
+                    .any(|entry| {
+                        let params = &entry.modification.params;
+                        params.get("assignment").is_some_and(|v| v == "BY_DEFENDER")
+                            && entry.applies_to(defender)
+                            && self.combat_selects(entry, "objects", attacker)
+                    })
+            })
+    }
+
+    /// Whether each of `blockers` could block all of `attackers` (CR 509.1a, 509.1b), by the rules
+    /// that hold now.
+    fn could_all_block(
+        &self,
+        blockers: &BTreeSet<ObjectId>,
+        attackers: &BTreeSet<ObjectId>,
+    ) -> Result<bool, Interrupt> {
+        let mut probe = self.clone();
+        probe.play.combat.rules = self.live_rules()?;
+        Ok(blockers.iter().all(|&blocker| {
+            probe.play.combat.defender = self.live_controller(blocker);
+            combat::could_block_all(&probe, blocker, attackers)
+        }))
+    }
+
+    /// CR 509.1, 509.3. Two creatures of one player that block, or two that are blocked, change
+    /// places, if that would be a legal block for each creature. Nothing becomes unblocked.
+    pub(super) fn exchange_blocks(&mut self, a: ObjectId, b: ObjectId) -> Result<(), Interrupt> {
+        let attacking = DamageHost::attackers(self);
+        let (one, two) = (DamageHost::blocking(self, a), DamageHost::blocking(self, b));
+        let mut changes: Vec<(ObjectId, BTreeSet<ObjectId>)> = Vec::new();
+        let mut events = Vec::new();
+        if !one.is_empty() && !two.is_empty() {
+            let (left, right) = (BTreeSet::from([a]), BTreeSet::from([b]));
+            if self.live_controller(a) != self.live_controller(b)
+                || !self.could_all_block(&left, &two)?
+                || !self.could_all_block(&right, &one)?
+            {
+                return Ok(());
+            }
+            // CR 509.3a. Both were removed from combat, so both block anew.
+            events.extend([a, b].map(|id| combat_event(EventKind::Blocks, id)));
+            changes.extend([(a, two), (b, one)]);
+        } else if attacking.contains(&a) && attacking.contains(&b) {
+            let (by_a, by_b) = (
+                DamageHost::blockers_of(self, a),
+                DamageHost::blockers_of(self, b),
+            );
+            let blocked = self.permanents.blocked(a) && self.permanents.blocked(b);
+            if !blocked
+                || !self.could_all_block(&by_b, &BTreeSet::from([a]))?
+                || !self.could_all_block(&by_a, &BTreeSet::from([b]))?
+            {
+                return Ok(());
+            }
+            for (from, to, by) in [(a, b, by_a), (b, a, by_b)] {
+                for blocker in by {
+                    let mut blocks = DamageHost::blocking(self, blocker);
+                    if !blocks.contains(&to) {
+                        blocks.remove(&from);
+                        blocks.insert(to);
+                        changes.push((blocker, blocks));
+                    }
+                }
+            }
+        }
+        for (blocker, blocks) in changes {
+            let before = DamageHost::blocking(self, blocker);
+            for &attacker in blocks.difference(&before) {
+                self.note_blocker(attacker, blocker);
+                // CR 509.3c, 509.3d. The attacker was blocked before.
+                events.push(
+                    combat_event(EventKind::BecomesBlocked, attacker)
+                        .with_field(
+                            "alreadyBlocked",
+                            EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true)),
+                        )
+                        .with_field("by", EventField::Object(blocker)),
+                );
+            }
+            let blocks: Vec<_> = blocks.into_iter().collect();
+            self.permanents
+                .set_blocking(blocker, &blocks)
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        if events.is_empty() {
+            return Ok(());
         }
         self.detect_events(&events)
     }
@@ -2916,7 +3504,13 @@ impl World {
                     .params
                     .contains_key(combat::attack::DECLARED_BY)
             })
-            .map(|e| e.controller)
+            .map(|e| {
+                // CR 509.1. "The attacking player chooses how each creature blocks."
+                match e.modification.params.get(combat::attack::DECLARED_BY) {
+                    Some(who) if who["ref"] == "ACTIVE_PLAYER" => self.attacking_player(),
+                    _ => e.controller,
+                }
+            })
             .filter(|&p| !self.has_lost(p))
             .last()
             .unwrap_or(own)
@@ -3223,6 +3817,16 @@ impl AttackHost for World {
         if let Some(store) = entry.modification.params.get(combat::attack::ONLY_NEAREST) {
             return !self.nearest_attack(entry, store.as_str(), creature, target);
         }
+        // Only an attack on such a player, not one on a permanent.
+        if let Some(predicate) = entry
+            .modification
+            .params
+            .get("attackTarget")
+            .and_then(|raw| raw.get("attackedPlayer"))
+        {
+            return matches!(target, AttackTarget::Player(p)
+                if self.defender_matches(entry, predicate, p));
+        }
         if let Some(predicate) = entry
             .modification
             .params
@@ -3449,6 +4053,7 @@ impl AttackState for World {
         self.record_attacked(declaration);
         self.record_attacks_now(declaration);
         self.record_struggles(declaration.keys().copied());
+        let powers = self.attack_powers(declaration);
         // CR 508.3. Compare object identities before recording this batch.
         // A new controller does not grant another first attack.
         let first_attacks = self.uses_turn_fact("firstAttack").then(|| {
@@ -3492,6 +4097,13 @@ impl AttackState for World {
             );
             if let Some(controller) = self.live_controller(id) {
                 event = event.with_field("attackingPlayer", EventField::Player(controller));
+                if let Some((before, now)) = powers.get(&controller) {
+                    let number =
+                        |n: i64| EventField::Value(fineprint_dsl::ability::FilterValue::Int(n));
+                    event = event
+                        .with_field(crate::triggers::ATTACK_POWER, number(*now))
+                        .with_field(crate::triggers::ATTACK_POWER_BEFORE, number(*before));
+                }
             }
             if let Some(first) = &first_attacks {
                 event = event.with_field(
@@ -3716,7 +4328,10 @@ impl BlockState for World {
         // Each pair has its own "by" binding. The detector groups ONE_OR_MORE
         // registrations across the simultaneous declaration, including multiple blockers.
         let previous = self.play.combat.seen_blocked.clone();
-        if !events.blocked_by.is_empty() && self.uses_turn_fact("BLOCK_PAIR_THIS_TURN") {
+        if !events.blocked_by.is_empty()
+            && (self.uses_turn_fact("BLOCK_PAIR_THIS_TURN")
+                || self.uses_text(&["\"blockedByIt\"", "\"native.combat.destroy_blocked\""]))
+        {
             for &(attacker, blocker) in &events.blocked_by {
                 let view = |id| crate::interp::InterpEnv::object(self, id);
                 if let (Some(attacker), Some(blocker)) = (view(attacker), view(blocker)) {
@@ -3815,6 +4430,10 @@ impl DamageHost for World {
         })
     }
     fn attacked(&self, attacker: ObjectId) -> Attacked {
+        if let Some(&id) = self.play.combat.assign_to.get(&attacker) {
+            // All of its damage is assigned to that permanent, as to an attacked battle.
+            return Attacked::Battle { id };
+        }
         match self.permanents.get(attacker).map(|p| p.combat().attack) {
             Some(Attacking::Attacking(Some(AttackTarget::Player(player)))) => {
                 // CR 800.4e. The attacker remains attacking but assigns no player damage.
@@ -3871,12 +4490,29 @@ impl DamageHost for World {
             .map(|p| p.combat().blocking.clone())
             .unwrap_or_default()
     }
-    fn banding_chooser(&self, attacker: ObjectId) -> Option<PlayerId> {
-        let blockers = self.blockers_of(attacker);
-        if blockers.is_empty() || !self.banding_right(&blockers, false) {
+    fn divided(&self, attacker: ObjectId) -> Option<Vec<DamageTarget>> {
+        if !self.play.combat.divided.contains(&attacker) {
             return None;
         }
-        self.combat_defender(attacker)
+        let player = self.combat_defender(attacker)?;
+        let creatures = self.permanents.ids().into_iter().filter(|&id| {
+            self.live_controller(id) == Some(player)
+                && self
+                    .combat_object(id)
+                    .is_some_and(|o| o.characteristics.card_types.contains("Creature"))
+        });
+        let mut all = vec![DamageTarget::Player(player)];
+        all.extend(creatures.map(DamageTarget::Object));
+        Some(all)
+    }
+    fn banding_chooser(&self, attacker: ObjectId) -> Option<PlayerId> {
+        let blockers = self.blockers_of(attacker);
+        if blockers.is_empty() {
+            return None;
+        }
+        let defender = self.combat_defender(attacker)?;
+        (self.assigned_by_defender(attacker, defender) || self.banding_right(&blockers, false))
+            .then_some(defender)
     }
     fn blocks_banding(&self, blocker: ObjectId) -> bool {
         let attackers = self.blocking(blocker);

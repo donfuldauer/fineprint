@@ -66,8 +66,15 @@ fn bodies(i: &Instruction) -> Vec<&[Instruction]> {
         ReflexiveTrigger {
             if_action_taken,
             effect,
+            modes,
             ..
-        } => vec![if_action_taken, effect],
+        } => {
+            let chosen = modes.iter().flat_map(|set| &set.modes);
+            [if_action_taken.as_slice(), effect]
+                .into_iter()
+                .chain(chosen.map(|m| m.effect.as_slice()))
+                .collect()
+        }
         _ => vec![],
     }
 }

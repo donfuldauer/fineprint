@@ -200,6 +200,7 @@ impl PassReplacements for LiveRedirects<'_> {
                 Redirect {
                     source: rule.source,
                     optional: (rule.ability.optional == Some(true)).then_some(ability),
+                    asks: None,
                     reoffer: rule.ability.overrides_614_5 == Some(true),
                 },
             );
@@ -391,6 +392,7 @@ impl World {
             if self.has_lost(rule.controller) {
                 continue;
             }
+            self.use_up_rule(&rule)?;
             // CR 614.5. As in `run_instead`, the ability can't replace its own body.
             self.play
                 .hooks

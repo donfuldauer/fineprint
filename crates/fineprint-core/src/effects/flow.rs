@@ -74,6 +74,9 @@ pub trait FlowHost: ContinuousHost {
         Vec::new()
     }
 
+    /// The resolving spell or ability had a player make piles (CR 700.3).
+    fn note_piles(&mut self) {}
+
     /// Registered face names meeting a requirement on types and supertypes (CR 201.4).
     fn card_names_of_type(&self, _filter: &fineprint_dsl::expr::PredicateAST) -> Vec<String> {
         Vec::new()
@@ -149,6 +152,69 @@ pub trait FlowHost: ContinuousHost {
     fn extra_dice(&self, _player: PlayerId) -> usize {
         0
     }
+    /// CR 706.3. `_player` rolled `_results` with dice of `_faces` faces. Rules can let the player
+    /// roll some of them again.
+    ///
+    /// # Errors
+    /// The host's error, or a decision that is still open.
+    fn reroll(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _player: PlayerId,
+        _faces: u32,
+        _results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+    /// CR 706.3. The same for rules that let the player change a result.
+    ///
+    /// # Errors
+    /// The host's error, or a decision that is still open.
+    fn change_results(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _player: PlayerId,
+        _results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+    /// CR 614.1a. `_player` may change the `_results` of dice with `_faces` sides that were rolled
+    /// at once.
+    ///
+    /// # Errors
+    /// An unanswered choice, or a failure of the live match.
+    fn exchange_results(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _player: PlayerId,
+        _faces: u32,
+        _results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+    /// CR 614.1a. Uses up what makes the next roll of `_player` one of one die more, and gives the
+    /// players who choose which of the dice to ignore, each with the source of the effect.
+    ///
+    /// # Errors
+    /// Failures of a live match.
+    fn take_ignoring(&mut self, _player: PlayerId) -> Result<Vec<(PlayerId, ObjectId)>, Interrupt> {
+        Ok(vec![])
+    }
+    /// The place of the die among `_results` that `_chooser` ignores.
+    ///
+    /// # Errors
+    /// Suspension for the choice.
+    fn ignored_die(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _chooser: (PlayerId, ObjectId),
+        _results: &[i64],
+    ) -> Result<usize, Interrupt> {
+        Ok(0)
+    }
+    /// CR 614.1a. While `_held`, a copy is one of several of the same instruction, so an effect that
+    /// adds one more copy waits for the last of them.
+    fn hold_more_copies(&mut self, _held: bool) {}
     /// CR 614.1a. How many more coins `_player` flips for each flip, all but one of which the
     /// player ignores.
     fn extra_coins(&self, _player: PlayerId) -> usize {
@@ -179,6 +245,14 @@ pub trait FlowHost: ContinuousHost {
         _hidden: bool,
     ) -> Option<Vec<(ObjectId, Option<ObjectId>)>> {
         None
+    }
+    /// CR 614.6. The objects, as they were before, that a zone change since `mark` put into `zone`.
+    fn arrivals(
+        &self,
+        _mark: u64,
+        _zone: crate::zones::ZoneKind,
+    ) -> std::collections::BTreeSet<ObjectId> {
+        std::collections::BTreeSet::new()
     }
     /// CR 608.2c. Read a completed adjacent action in this body only.
     /// A host without an executed-event log cannot supply these measurements.
@@ -244,14 +318,20 @@ fn dispatch<H: FlowHost>(
             controller_bind,
             previous_bind,
             bind_hidden: _,
-        } if before.is_some() || controller_bind.is_some() || previous_bind.is_some() => {
+            arrived_in,
+            every_player,
+        } if before.is_some()
+            || controller_bind.is_some()
+            || previous_bind.is_some()
+            || arrived_in.is_some() =>
+        {
             follow_departures(
                 host,
                 choices,
                 ctx,
                 bind,
                 body,
-                before.as_ref(),
+                (before.as_ref(), *arrived_in, *every_player),
                 (controller_bind.as_deref(), previous_bind.as_deref()),
             )
         }
@@ -331,6 +411,34 @@ fn dispatch<H: FlowHost>(
             each_chooser: Some(_),
             ..
         } => gather_objects(host, choices, ctx, instruction),
+        // CR 122.1. Every kind of counter in turn, without a question.
+        Instruction::ChooseFrom {
+            each: true,
+            choice,
+            bind,
+            body,
+            ..
+        } => {
+            let Some(ChoiceCandidates::Selector(selector)) = &choice.candidates else {
+                return Err(broken("each kind of counter needs a SELECTOR"));
+            };
+            for kind in counter_kinds(host, ctx, selector)? {
+                let mut inner = ctx.clone();
+                // CR 122.6. How many of that kind the event of the trigger put.
+                if let ObjectSelectorAST::Ref(ReferenceAST::Bound { var }) = selector
+                    && let Some(put @ crate::interp::ChosenValue::Number(_)) =
+                        ctx.chosen.get(&crate::triggers::event_kind_key(var, &kind))
+                {
+                    let key = format!("resolution.number.{bind}");
+                    inner.chosen.insert(key, put.clone());
+                }
+                inner
+                    .chosen
+                    .insert(bind.clone(), crate::interp::ChosenValue::Word(kind));
+                run_body(host, choices, &inner, body)?;
+            }
+            Ok(())
+        }
         Instruction::ChooseFrom {
             choice,
             bind,
@@ -642,6 +750,7 @@ fn gather_objects<H: FlowHost>(
         also_choose,
         start_with_controller,
         pile_chooser: None,
+        each: _,
     } = instruction
     else {
         return Err(broken("expected per-player selections"));
@@ -692,9 +801,49 @@ fn gather_objects<H: FlowHost>(
     run_body(host, choices, &result, body)
 }
 
+/// CR 122.1. The kinds of counters on the objects and players of `selector` now. The variable that a
+/// trigger bound to the `kinds` of its event names those kinds instead (CR 603.2c).
+fn counter_kinds<H: FlowHost>(
+    host: &mut H,
+    ctx: &EvalContext,
+    selector: &ObjectSelectorAST,
+) -> Result<std::collections::BTreeSet<String>, Interrupt> {
+    if let ObjectSelectorAST::Ref(ReferenceAST::Bound { var }) = selector {
+        let prefix = crate::triggers::event_kind_key(var, "");
+        let put: std::collections::BTreeSet<String> = (ctx.chosen.keys())
+            .filter_map(|key| key.strip_prefix(&prefix))
+            .map(str::to_owned)
+            .collect();
+        if !put.is_empty() {
+            return Ok(put);
+        }
+    }
+    let mut kinds = std::collections::BTreeSet::new();
+    for id in objects_of(host, ctx, selector)? {
+        if let Some(view) = host.object(id) {
+            let held = view.counters.into_iter().filter(|(_, n)| *n > 0);
+            kinds.extend(held.map(|(kind, _)| kind));
+        }
+    }
+    // A reference can name a player, who has counters too.
+    if let ObjectSelectorAST::Ref(reference) = selector {
+        let named = crate::interp::resolve_reference(super::env(host), ctx, reference)
+            .map_err(super::interp_err)?;
+        for item in named.items {
+            if let Referent::Player(p) = item {
+                kinds.extend(host.player_counter_kinds(p));
+            }
+        }
+    }
+    Ok(kinds)
+}
+
 /// CR 115.10, 608.2d, 608.2h. A single resolution decision, independent
 /// of target legality. Fix the group before entering the nested instructions.
 /// The outer context never acquires the inner binding.
+/// The variable of the source of damage that a player chooses.
+const PICKED_SOURCE: &str = "$pickedSource";
+
 fn choose_from<H: FlowHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -768,28 +917,7 @@ fn choose_from<H: FlowHost>(
     if let (ChoiceKind::CounterKind, Some(ChoiceCandidates::Selector(selector))) =
         (spec.kind, &spec.candidates)
     {
-        // CR 122.1. The kinds that are on the objects as the choice is made.
-        let mut kinds = std::collections::BTreeSet::new();
-        for id in objects_of(host, ctx, selector)? {
-            if let Some(view) = host.object(id) {
-                kinds.extend(
-                    view.counters
-                        .into_iter()
-                        .filter(|(_, n)| *n > 0)
-                        .map(|(k, _)| k),
-                );
-            }
-        }
-        // A reference can name a player, who has counters too.
-        if let ObjectSelectorAST::Ref(reference) = selector {
-            let named = crate::interp::resolve_reference(super::env(host), ctx, reference)
-                .map_err(super::interp_err)?;
-            for item in named.items {
-                if let crate::interp::Referent::Player(p) = item {
-                    kinds.extend(host.player_counter_kinds(p));
-                }
-            }
-        }
+        let kinds = counter_kinds(host, ctx, selector)?;
         let Some(chooser) = first_player(host, ctx, &spec.chooser)? else {
             return Ok(());
         };
@@ -872,7 +1000,13 @@ fn choose_from<H: FlowHost>(
     let Some(ChoiceCandidates::Selector(selector)) = &spec.candidates else {
         return Err(unsupported("CHOOSE_FROM needs object candidates"));
     };
-    let mut candidates = objects_of(host, ctx, selector)?;
+    // CR 609.7. "A source of your choice" is chosen for what it is as a source of damage.
+    let as_source = (bind == PICKED_SOURCE).then(|| {
+        let mut ctx = ctx.clone();
+        ctx.bindings.insert(crate::interp::AS_SOURCE.into(), vec![]);
+        ctx
+    });
+    let mut candidates = objects_of(host, as_source.as_ref().unwrap_or(ctx), selector)?;
     if chooses_damage_source(spec, body) {
         // CR 609.7a. A source can also be what an object on the stack or a waiting trigger
         // refers to, wherever it is now.
@@ -897,6 +1031,7 @@ fn choose_from<H: FlowHost>(
         let Some(divider) = first_player(host, ctx, &spec.chooser)? else {
             return Ok(());
         };
+        host.note_piles();
         let mut inner = ctx.clone();
         inner.bindings.insert(
             bind.to_owned(),
@@ -1187,6 +1322,17 @@ fn flip<H: FlowHost>(
     Ok(Throw { result, heads })
 }
 
+/// CR 705.1. Whether a coin that `who` flips without a call comes up heads.
+pub(crate) fn coin_side<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    who: PlayerId,
+) -> Result<bool, Interrupt> {
+    let sure = host.coins_are_heads(who);
+    Ok(flip(host, choices, ctx, who, (false, sure))?.heads)
+}
+
 fn record<H: FlowHost>(
     host: &mut H,
     ctx: &EvalContext,
@@ -1223,8 +1369,10 @@ fn roll<H: FlowHost>(
     }
     // "Instead roll that many dice plus one and ignore the lowest roll", once for each source.
     let extra = host.extra_dice(who);
+    // "The next time that player would roll": one more die for each, and someone ignores one.
+    let ignoring = host.take_ignoring(who)?;
     let mut naturals = Vec::new();
-    for _ in 0..count.saturating_add(extra) {
+    for _ in 0..count.saturating_add(extra).saturating_add(ignoring.len()) {
         let raw = i64::try_from(host.random_below(u64::from(faces)))
             .map_err(|_| broken("invalid die face"))?;
         naturals.push(raw + 1);
@@ -1232,6 +1380,12 @@ fn roll<H: FlowHost>(
     for _ in 0..extra {
         let lowest = (0..naturals.len()).min_by_key(|&i| naturals[i]);
         naturals.remove(lowest.unwrap_or_default());
+    }
+    for chooser in ignoring {
+        let ignored = host.ignored_die(choices, chooser, &naturals)?;
+        if ignored < naturals.len() {
+            naturals.remove(ignored);
+        }
     }
     let mut other = None;
     match keep {
@@ -1257,14 +1411,31 @@ fn roll<H: FlowHost>(
         None => {}
     }
     let mut throws = Vec::new();
-    for raw in naturals {
-        let result = raw.saturating_add(add);
+    host.reroll(choices, who, faces, &mut naturals)?;
+    let mut results: Vec<i64> = naturals.iter().map(|n| n.saturating_add(add)).collect();
+    host.change_results(choices, who, &mut results)?;
+    host.exchange_results(choices, who, faces, &mut results)?;
+    let highest = results.iter().copied().max().unwrap_or(0);
+    let sum = results.iter().fold(0_i64, |sum, n| sum.saturating_add(*n));
+    let last = naturals.len().saturating_sub(1);
+    for (at, (raw, result)) in naturals.into_iter().zip(results).enumerate() {
         let event = TriggerEvent::new(vec![EventKind::RolledDie])
             .with_field("natural", EventField::Value(FilterValue::Int(raw)))
             .with_field(
                 "highestNatural",
                 EventField::Value(FilterValue::Bool(raw == i64::from(faces))),
             )
+            // CR 706.3. For "whenever you roll one or more dice": once for each roll.
+            .with_field(
+                "lastOfRoll",
+                EventField::Value(FilterValue::Bool(at == last)),
+            )
+            .with_field(
+                "highestResult",
+                EventField::Value(FilterValue::Int(highest)),
+            )
+            // CR 706.3. The results of all dice of the roll together.
+            .with_field("rollTotal", EventField::Value(FilterValue::Int(sum)))
             .with_field(
                 "sides",
                 EventField::Value(FilterValue::Int(i64::from(faces))),
@@ -1275,7 +1446,33 @@ fn roll<H: FlowHost>(
             heads: false,
         });
     }
+    host.note_deeds(EventKind::ChanceDecided, &[(who, None)])?;
     Ok((throws, other))
+}
+
+/// CR 706.3. The result of one die with `faces` faces that `who` rolls.
+pub(crate) fn roll_one<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    who: PlayerId,
+    faces: u32,
+) -> Result<i64, Interrupt> {
+    let (throws, _) = roll(host, choices, ctx, who, faces, (1, None, 0))?;
+    throws
+        .first()
+        .map(|t| t.result)
+        .ok_or_else(|| broken("a die without a result"))
+}
+
+/// CR 706. The results N whose number `body` reads as `trial.count.N`.
+fn counted_results(body: &[Instruction]) -> std::collections::BTreeSet<i64> {
+    const KEY: &str = "\"trial.count.";
+    let text = serde_json::to_string(body).unwrap_or_default();
+    text.split(KEY)
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next()?.parse().ok())
+        .collect()
 }
 
 // CR 705–706. Evaluate a modifier once and distinguish the natural
@@ -1287,6 +1484,7 @@ fn random_trial<H: FlowHost>(
     step: &Instruction,
 ) -> Result<(), Interrupt> {
     use crate::interp::ChosenValue;
+    use fineprint_dsl::ability::EventKind;
     use fineprint_dsl::effect::TrialAction;
     let Instruction::RandomTrial {
         player,
@@ -1315,6 +1513,7 @@ fn random_trial<H: FlowHost>(
     if many.is_some_and(|n| n > MOST_THROWS) {
         return Err(unsupported("too many dice or coins"));
     }
+    let counted = counted_results(body);
     for who in players_of(host, ctx, player)? {
         if host.work_exhausted() {
             break;
@@ -1332,6 +1531,7 @@ fn random_trial<H: FlowHost>(
                 let one = flip(host, choices, ctx, who, (true, sure && throws.is_empty()))?;
                 let lost = one.result == 0;
                 throws.push(one);
+                host.note_deeds(EventKind::ChanceDecided, &[(who, None)])?;
                 if lost || throws.len() >= MOST_THROWS || host.work_exhausted() {
                     break;
                 }
@@ -1345,6 +1545,9 @@ fn random_trial<H: FlowHost>(
                         who,
                         (*uncalled != Some(true), sure),
                     )?);
+                }
+                if !throws.is_empty() {
+                    host.note_deeds(EventKind::ChanceDecided, &[(who, None)])?;
                 }
             }
         }
@@ -1377,6 +1580,9 @@ fn random_trial<H: FlowHost>(
                 tell("highest", results.iter().copied().max().unwrap_or(0));
                 tell("even", number(&|t| t.result % 2 == 0));
                 tell("odd", number(&|t| t.result % 2 != 0));
+                for face in &counted {
+                    tell(&format!("count.{face}"), number(&|t| t.result == *face));
+                }
             }
             TrialAction::FlipCoin => {
                 if *uncalled != Some(true) {
@@ -1541,7 +1747,11 @@ fn follow_departures<H: FlowHost>(
     ctx: &EvalContext,
     bind: &str,
     body: &[Instruction],
-    before: Option<&PredicateAST>,
+    (before, arrived_in, every_player): (
+        Option<&PredicateAST>,
+        Option<fineprint_dsl::expr::Zone>,
+        bool,
+    ),
     (controller, previous): (Option<&str>, Option<&str>),
 ) -> Result<(), Interrupt> {
     use fineprint_dsl::expr::{SelectorFilter, Zone};
@@ -1567,8 +1777,17 @@ fn follow_departures<H: FlowHost>(
     let records = host
         .departures(mark, action, false)
         .ok_or_else(|| unsupported("missing departure journal"))?;
+    // CR 614.6. Only those that really came to that zone, tokens too.
+    let arrived = match arrived_in.map(|zone| super::zone_kind(zone).ok_or(zone)) {
+        None => None,
+        Some(Ok(zone)) => Some(host.arrivals(mark, zone)),
+        Some(Err(_)) => return Err(unsupported("arrivedIn")),
+    };
     let mut groups = BTreeMap::<Option<PlayerId>, Vec<(ObjectId, Option<ObjectId>)>>::new();
     for (old, new) in records {
+        if arrived.as_ref().is_some_and(|a| !a.contains(&old)) {
+            continue;
+        }
         let owner = candidates.get(&old);
         // Only a filter or a group for each controller needs a permanent.
         if owner.is_none() && (before.is_some() || controller.is_some()) {
@@ -1583,7 +1802,7 @@ fn follow_departures<H: FlowHost>(
         apnap(env(host))
             .into_iter()
             .map(Some)
-            .filter(|p| groups.contains_key(p))
+            .filter(|p| every_player || groups.contains_key(p))
             .collect()
     } else {
         vec![None]
@@ -1833,11 +2052,20 @@ fn repeat<H: FlowHost>(
     } else {
         ctx
     };
-    for _ in 0..n.max(0) {
+    // CR 614.1a, 707.10. "Copy it twice" is one action.
+    let copying = matches!(body, [Instruction::CopySpellOrAbility { .. }]);
+    for left in (0..n.max(0)).rev() {
         if host.work_exhausted() {
             break;
         }
-        run_body(host, choices, ctx, body)?;
+        if copying {
+            host.hold_more_copies(left > 0);
+        }
+        let done = run_body(host, choices, ctx, body);
+        if copying {
+            host.hold_more_copies(false);
+        }
+        done?;
     }
     Ok(())
 }
@@ -2312,8 +2540,9 @@ fn remember<H: FlowHost>(
         RememberSource::Value(v) => Remembered::Value(value_of(host, ctx, v)?),
         RememberSource::Objects(sel) => Remembered::Objects(sorted_objects(host, ctx, sel)?),
     };
-    // A number for each player has a key of its own.
-    let own = crate::interp::key_of_player(ctx, key).filter(|_| into == MemoryStore::Memory);
+    // A number for each player has a key of its own, and so have the cards of a permission.
+    let own = crate::interp::key_of_player(ctx, key)
+        .filter(|_| into == MemoryStore::Memory || key.ends_with(crate::interp::OF_PERMITTED));
     let key = own.as_deref().unwrap_or(key);
     host.remember(ctx.source, key, into, value)
         .map_err(Interrupt::Error)
