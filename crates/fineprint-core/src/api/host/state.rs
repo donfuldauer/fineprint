@@ -761,6 +761,13 @@ impl StateHost for World {
             let record = self.memories.get_mut_or_default(source);
             record.set_choice(crate::interp::DISCOVERED, n);
         }
+        if let KeywordAction::Blighted {
+            creature: Some(creature),
+            ..
+        } = action
+        {
+            self.note_action_objects(super::instructions::BLIGHTED, &[creature])?;
+        }
         let event = match action {
             // CR 702.140d: observe the resulting creature after the merge.
             KeywordAction::Mutated { object } => TriggerEvent::new(vec![EventKind::Mutated])

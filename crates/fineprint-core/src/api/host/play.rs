@@ -1024,6 +1024,16 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
             step.as_str().encode_canonical(out);
             player.encode_canonical(out);
         }
+        ExpiryHook::BeginningOfLaterStep {
+            step,
+            player,
+            after_turn,
+        } => {
+            out.push(10);
+            step.as_str().encode_canonical(out);
+            player.encode_canonical(out);
+            after_turn.encode_canonical(out);
+        }
         ExpiryHook::BeginningOfNextTurnOf { player, after_turn } => {
             out.push(3);
             player.encode_canonical(out);

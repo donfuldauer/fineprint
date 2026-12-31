@@ -82,6 +82,61 @@ pub(crate) fn stated_copy_limit(rule: &fineprint_dsl::ability::RuleModification)
     sound.then_some(limit)
 }
 
+/// The cards that a deck may have whatever their colors if this card is its leader, if `rule` is
+/// about that: a `ZONE_RULE` with the action `DECK_COLORS` and `cards`, a list of objects with
+/// `supertypes`, `cardTypes` and `subtypes`. A card has to have everything that one of them names
+/// (CR 903.4).
+pub(crate) fn stated_free_cards(
+    rule: &fineprint_dsl::ability::RuleModification,
+) -> Option<Vec<FreeCards>> {
+    let sound = rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
+        && rule.params.get("action")? == "DECK_COLORS"
+        && rule.cost.is_none()
+        && rule.params.len() == 2;
+    let cards: Vec<FreeCards> = serde_json::from_value(rule.params.get("cards")?.clone()).ok()?;
+    let named = |c: &FreeCards| {
+        let mut words = (c.supertypes.iter())
+            .chain(&c.card_types)
+            .chain(&c.subtypes)
+            .peekable();
+        words.peek().is_some() && words.all(|word| !word.is_empty())
+    };
+    (sound && !cards.is_empty() && cards.iter().all(named)).then_some(cards)
+}
+
+/// One description in a `DECK_COLORS` rule.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub(crate) struct FreeCards {
+    supertypes: Vec<String>,
+    card_types: Vec<String>,
+    subtypes: Vec<String>,
+}
+
+impl FreeCards {
+    /// Whether `face` has everything that this names.
+    pub(crate) fn fit(&self, face: &fineprint_dsl::card::CardFaceDSL) -> bool {
+        self.supertypes.iter().all(|t| face.supertypes.contains(t))
+            && self.card_types.iter().all(|t| face.card_types.contains(t))
+            && self.subtypes.iter().all(|t| face.subtypes.contains(t))
+    }
+}
+
+/// What a leader says about the colors of the cards in its deck.
+pub(crate) fn free_cards(card: &fineprint_dsl::card::CardDefinitionDSL) -> Vec<FreeCards> {
+    use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+    let abilities = card.faces.iter().flat_map(|f| &f.abilities);
+    let effects = abilities.filter_map(|a| match a {
+        AbilityAST::Static(a) => Some(&a.effects),
+        _ => None,
+    });
+    let stated = effects.flatten().filter_map(|e| match e {
+        StaticEffect::Rule(rule) => stated_free_cards(rule),
+        _ => None,
+    });
+    stated.flatten().collect()
+}
+
 /// What the card says about the number of its copies in a deck. It never lowers the limit of the
 /// format.
 fn own_copy_limit(card: &fineprint_dsl::card::CardDefinitionDSL) -> Option<u64> {

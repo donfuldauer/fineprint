@@ -712,7 +712,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("layers/post/rules.rs", "procedure") => true,
         ("api/host/extra_turns.rs", "skips_step") => kind == "Skip",
         // Deck construction (CR 100.2a), which no match reads.
-        ("format/validate.rs", "stated_copy_limit") => kind == "ZoneRule",
+        ("format/validate.rs", "stated_copy_limit" | "stated_free_cards") => kind == "ZoneRule",
         ("api/host/rules.rs", "night_banned") => kind == "Prohibition",
         // Only refuses definitions.
         ("api/host/silent_shapes.rs", "combat_number_fault") => matches!(

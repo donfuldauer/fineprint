@@ -301,6 +301,10 @@ pub trait InterpEnv {
     fn banded_with(&self, _attacker: ObjectId) -> Vec<ObjectId> {
         Vec::new()
     }
+    /// The creature that `creature` is paired with (CR 702.95b).
+    fn partner_of(&self, _creature: ObjectId) -> Option<ObjectId> {
+        None
+    }
     /// The number of the turn in which the permanent entered.
     fn entered_turn(&self, _object: ObjectId) -> Option<u64> {
         None

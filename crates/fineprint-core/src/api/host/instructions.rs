@@ -364,6 +364,16 @@ pub(super) fn supported(i: &Instruction) -> bool {
     unsupported_in(i).is_none()
 }
 
+/// The memory keys under which the source of a resolving spell or ability finds what its last
+/// instruction of a kind acted on, if a card of the match reads them.
+pub(super) const BLIGHTED: &str = "action.blighted";
+const PROLIFERATED: &str = "action.proliferated";
+const CAST: &str = "action.cast";
+/// The memory key for the creature that a permanent copied as it entered.
+pub(super) const ENTRY_COPIED: &str = "entry.copied";
+/// The memory key for the excess damage that `excessTo` moved elsewhere.
+const EXCESS_MOVED: &str = "damage.excessMoved";
+
 use super::replacement::AfterMove;
 use super::work_limits::fault_in;
 
@@ -637,8 +647,20 @@ impl World {
                 }
             }
             Meld { objects } => self.meld_cards(choices, ctx, objects, false)?,
-            CopySpellOrAbility { .. } | ChangeTargets { .. } | CastFrom { .. } => {
+            CopySpellOrAbility { .. } | ChangeTargets { .. } => {
                 self.stack_instruction(choices, ctx, i)?
+            }
+            CastFrom { .. } => {
+                let there: std::collections::BTreeSet<_> =
+                    self.play.stack.iter().map(|e| e.id).collect();
+                self.stack_instruction(choices, ctx, i)?;
+                // CR 601.2i, 608.2g. The spells that this instruction let a player cast.
+                let cast: Vec<_> = (self.play.stack.iter())
+                    .filter(|e| matches!(e.kind, crate::resolve::EntryKind::Spell(_)))
+                    .map(|e| e.id)
+                    .filter(|id| !there.contains(id))
+                    .collect();
+                self.note_action_objects(CAST, &cast)?;
             }
             // CR 500.7, 608.2b, 614.10. Resolve symbols while the full
             // effect context (including legal targets) is still in scope.
@@ -1009,7 +1031,9 @@ impl World {
                     return self.check_action();
                 }
                 // CR 701.34. Choosing nothing still completes the action.
+                let mark = self.events.log().len() as u64;
                 effects::execute_counter_instruction(self, choices, ctx, i)?;
+                self.note_proliferated(mark)?;
                 self.detect_events(&[crate::triggers::TriggerEvent::new(vec![
                     fineprint_dsl::ability::EventKind::Proliferated,
                 ])
@@ -1801,7 +1825,7 @@ impl World {
         };
         let expired = |h: &ExpiryHook| {
             effects::hook_expires(h, &event)
-                || matches!(h,ExpiryHook::BeginningOfStep{player,..} if Some(*player)==absent)
+                || matches!(h,ExpiryHook::BeginningOfStep{player,..}|ExpiryHook::BeginningOfLaterStep{player,..} if Some(*player)==absent)
         };
         self.expire_grants_and_shields(expired);
         let (at, due) = (self.play.cursor, &mut self.play.hooks.due);
@@ -1958,6 +1982,11 @@ impl World {
             self.fire_hooks(TurnEvent::StepBegins {
                 step,
                 active_player,
+            })?;
+            self.fire_hooks(TurnEvent::TurnStepBegins {
+                step,
+                active_player,
+                turn: self.game.turn().turn_number(),
             })?;
             self.return_exiled_unprompted()?;
             self.phase_triggers(step);
@@ -2372,6 +2401,60 @@ impl World {
     }
 }
 
+impl World {
+    /// CR 608.2h. The source of the resolving spell or ability remembers `ids` under `key`, one of
+    /// the names above, if a card of the match asks for it. They replace what was there.
+    pub(super) fn note_action_objects(
+        &mut self,
+        key: &str,
+        ids: &[ObjectId],
+    ) -> Result<(), ChoiceError> {
+        let source = self.play.hooks.current.as_ref().and_then(|ctx| ctx.source);
+        self.note_objects_for(source, key, ids)
+    }
+
+    /// The same for the memory of `source`.
+    pub(super) fn note_objects_for(
+        &mut self,
+        source: Option<ObjectId>,
+        key: &str,
+        ids: &[ObjectId],
+    ) -> Result<(), ChoiceError> {
+        if source.is_none() || !self.uses_turn_fact(key) {
+            return Ok(());
+        }
+        let mut ids: Vec<_> = (ids.iter().copied())
+            .filter(|id| self.zones.object(*id).is_some())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        effects::FlowHost::remember(
+            self,
+            source,
+            key,
+            fineprint_dsl::effect::MemoryStore::Memory,
+            effects::Remembered::Objects(ids),
+        )
+    }
+
+    /// CR 701.34a. The permanents that got a counter since `mark`, when a proliferation began.
+    fn note_proliferated(&mut self, mark: u64) -> Result<(), ChoiceError> {
+        let mut given = Vec::new();
+        for batch in self.events.log().batches_since(mark) {
+            for entry in &batch.events {
+                if let GameEvent::AddCounters {
+                    target: crate::events::CounterTarget::Object(id),
+                    ..
+                } = entry.instance.event()
+                {
+                    given.push(*id);
+                }
+            }
+        }
+        self.note_action_objects(PROLIFERATED, &given)
+    }
+}
+
 impl EffectHost for World {
     fn note_deeds(
         &mut self,
@@ -2444,6 +2527,15 @@ impl EffectHost for World {
             deathtouch,
             amount,
         ))
+    }
+    fn record_excess_moved(&mut self, amount: i64) {
+        if self.uses_turn_fact(EXCESS_MOVED)
+            && let Some(source) = self.play.hooks.current.as_ref().and_then(|ctx| ctx.source)
+        {
+            self.memories
+                .get_mut_or_default(source)
+                .set_choice(EXCESS_MOVED, crate::memory::ChoiceValue::Number(amount));
+        }
     }
     fn record_life_lost(&mut self, amount: i64) {
         self.play.hooks.flow.life_lost = amount;

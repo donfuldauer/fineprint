@@ -194,6 +194,7 @@ pub(super) fn validate(
     if !ok {
         return Err(invalid);
     }
+    let free: Vec<_> = leaders.iter().flat_map(|c| super::free_cards(c)).collect();
     let mut names = BTreeSet::new();
     let mut basic = None;
     for e in d.main.iter().chain(&d.sideboard) {
@@ -206,6 +207,7 @@ pub(super) fn validate(
         let colors = mask(c);
         if f.deck.enforce_color_identity
             && colors & !identity != 0
+            && !free.iter().any(|stated| stated.fit(face))
             && !(f.format_id == "short-leader"
                 && identity == 0
                 && land

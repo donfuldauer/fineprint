@@ -202,6 +202,9 @@ pub trait TriggerEnv {
     }
 }
 
+/// The names in `bind` of numbers about all the matching events together.
+const BATCH_NUMBERS: [&str; 3] = ["totalPower", "totalToughness", "hurtPlayers"];
+
 /// A triggered ability that has triggered and waits to be put on the stack (REQ-EVENT-002,
 /// CR 603.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -954,6 +957,37 @@ pub(crate) fn detect_in_scope(
                 .and_then(|b| b.get("batchCount"))
         {
             let total = i64::try_from(cand.indices.len()).unwrap_or(i64::MAX);
+            binds.insert(var.clone(), EventField::Value(FilterValue::Int(total)));
+        }
+        // CR 603.2c, 603.10a. The total size of the objects of this occurrence, as they last
+        // existed, and how many different players it dealt damage to.
+        for total_of in BATCH_NUMBERS {
+            let bound = cand.reg.matcher.bind.as_ref();
+            let Some(var) = bound.and_then(|b| b.get(total_of)) else {
+                continue;
+            };
+            let matched = || cand.indices.iter().map(|&index| &events[index]);
+            let total = if total_of == "hurtPlayers" {
+                let hurt: std::collections::BTreeSet<_> = matched()
+                    .filter_map(|e| match e.fields.get("recipient") {
+                        Some(EventField::Player(p)) => Some(*p),
+                        _ => None,
+                    })
+                    .collect();
+                i64::try_from(hurt.len()).unwrap_or(i64::MAX)
+            } else {
+                let field = if total_of == "totalPower" {
+                    "lastPower"
+                } else {
+                    "lastToughness"
+                };
+                let sum = matched().fold(0i64, |sum, e| match e.fields.get(field) {
+                    Some(EventField::Value(FilterValue::Int(n))) => sum.saturating_add(*n),
+                    _ => sum,
+                });
+                // CR 107.1b.
+                sum.max(0)
+            };
             binds.insert(var.clone(), EventField::Value(FilterValue::Int(total)));
         }
         // CR 508.6, 603.2c. All the players that the creatures of this occurrence attack.

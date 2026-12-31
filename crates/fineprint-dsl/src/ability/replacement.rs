@@ -120,6 +120,8 @@ pub enum ReplacementOp {
     EnterAs {
         /// Two or more forms with distinct names.
         forms: Vec<EntryForm>,
+        /// `Some(true)`: chance picks the form instead (JSON `random`).
+        random: Option<bool>,
     },
     /// `MODIFY_EVENT{set}`: overwrite event fields (non-empty).
     ModifyEvent {
@@ -382,7 +384,10 @@ impl ReplacementOp {
                     None => Ok(()),
                 }
             }
-            ReplacementOp::EnterAs { forms } => {
+            ReplacementOp::EnterAs { forms, random } => {
+                if *random == Some(false) || *random == Some(true) && forms.len() < 2 {
+                    return Err("ENTER_AS random is true or absent and needs two forms".into());
+                }
                 let mut ids = std::collections::BTreeSet::new();
                 for form in forms {
                     check_free_str(&form.id, "ENTER_AS form id")?;
@@ -469,6 +474,11 @@ impl FromJson for ReplacementOp {
             }
             "ENTER_AS" => ReplacementOp::EnterAs {
                 forms: vec_of(o.req("forms")?, "ENTER_AS forms", true)?,
+                random: match o.opt("random")? {
+                    None => None,
+                    Some(Value::Bool(flag)) => Some(*flag),
+                    Some(_) => return Err("ENTER_AS random is true or absent".into()),
+                },
             },
             "MODIFY_EVENT" => ReplacementOp::ModifyEvent {
                 set: filters_from(o.req("set")?, "set", false)?,
@@ -530,7 +540,10 @@ impl Members for ReplacementOp {
                 }
                 put_opt(m, "thisTurn", this_turn.as_ref())
             }
-            ReplacementOp::EnterAs { forms } => m.serialize_entry("forms", forms),
+            ReplacementOp::EnterAs { forms, random } => {
+                m.serialize_entry("forms", forms)?;
+                put_opt(m, "random", random.as_ref())
+            }
             ReplacementOp::ModifyEvent { set } => m.serialize_entry("set", set),
             ReplacementOp::Instead { instructions } => {
                 m.serialize_entry("instructions", instructions)

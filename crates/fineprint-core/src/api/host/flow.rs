@@ -476,7 +476,10 @@ impl World {
                     ExpiryHook::PlayerStopsControlling { object, player } => {
                         self.combat_object(*object).and_then(|e| e.controller) != Some(*player)
                     }
-                    ExpiryHook::BeginningOfStep { player, .. } if self.has_lost(*player) => {
+                    ExpiryHook::BeginningOfStep { player, .. }
+                    | ExpiryHook::BeginningOfLaterStep { player, .. }
+                        if self.has_lost(*player) =>
+                    {
                         matches!(event,Some(TurnEvent::TurnBegins{player:p,..}) if p==player)
                     }
                     _ => event.is_some_and(|e| effects::hook_expires(hook, e)),

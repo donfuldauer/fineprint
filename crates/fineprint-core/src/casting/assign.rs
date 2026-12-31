@@ -546,6 +546,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::HasMost { .. }
         | PredicateAST::Enchants { .. }
         | PredicateAST::BandedWith { .. }
+        | PredicateAST::PairedWith { .. }
         | PredicateAST::ExploitedBy { .. }
         | PredicateAST::DrawnThisTurn { .. }
         | PredicateAST::EnteredSinceYourLastTurn

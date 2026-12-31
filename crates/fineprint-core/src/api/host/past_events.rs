@@ -20,6 +20,8 @@ const COMPLETED: &str = "controller.completedDungeon.";
 
 /// The start of the memory key for the spells with one name that the player cast this game.
 const CAST_NAMED: &str = "controller.spellsCastThisGame.";
+/// The same for the cards with one name that the player cycled this game (CR 702.29a).
+const CYCLED_NAMED: &str = "controller.cyclesThisGame.";
 /// The memory key for the cards in a player's hand as the turn began.
 const HAND_AT_START: &str = "controller.handAtTurnStart";
 
@@ -548,7 +550,11 @@ impl World {
                 continue;
             };
             if event.kinds.contains(&EventKind::Cast) && self.uses_fact_prefix(CAST_NAMED) {
-                self.count_cast_name(player, event.subject_post);
+                self.count_name(CAST_NAMED, player, event.subject_post);
+            }
+            if event.kinds.contains(&EventKind::Cycled) && self.uses_fact_prefix(CYCLED_NAMED) {
+                let card = event.subject_post.or(event.subject_pre);
+                self.count_name(CYCLED_NAMED, player, card);
             }
             for (kind, key) in DEEDS {
                 let counts =
@@ -571,13 +577,15 @@ impl World {
         }
     }
 
-    /// CR 201.2, 601.2i. Counts the spell for the keys that name one of its names.
-    fn count_cast_name(&mut self, player: PlayerId, spell: Option<ObjectId>) {
-        let Some(view) = spell.and_then(|id| InterpEnv::object(self, id)) else {
+    /// CR 201.2, 601.2i. Counts the card for the keys that begin with `prefix` and end with one of
+    /// its names.
+    fn count_name(&mut self, prefix: &str, player: PlayerId, card: Option<ObjectId>) {
+        let seen = |id| InterpEnv::object(self, id).or_else(|| self.lki(id));
+        let Some(view) = card.and_then(seen) else {
             return;
         };
         for name in view.characteristics.names {
-            let key = format!("{CAST_NAMED}{name}");
+            let key = format!("{prefix}{name}");
             if self.uses_turn_fact(&key) {
                 let n = self.play.chronicle.deeds_ever.entry((player, key));
                 let n = n.or_default();
@@ -638,7 +646,9 @@ impl World {
 
     /// The number that [`World::count_deeds`] or [`World::record_dungeon`] keeps under `key`.
     pub(super) fn deed_count(&self, player: PlayerId, key: &str) -> Option<i64> {
-        let named = key.starts_with(COMPLETED) || key.starts_with(CAST_NAMED);
+        let named = [COMPLETED, CAST_NAMED, CYCLED_NAMED]
+            .iter()
+            .any(|start| key.starts_with(start));
         if !named
             && DEEDS.iter().all(|(_, known)| *known != key)
             && !super::TURN_DEEDS.contains(&key)

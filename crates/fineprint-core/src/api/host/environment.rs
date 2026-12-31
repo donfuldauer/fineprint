@@ -338,7 +338,8 @@ impl InterpEnv for World {
             | "controller.exploresThisTurn"
             | "controller.loyaltyActivationsThisTurn" => self.deed_count(player, key),
             _ if key.starts_with("controller.completedDungeon.")
-                || key.starts_with("controller.spellsCastThisGame.") =>
+                || key.starts_with("controller.spellsCastThisGame.")
+                || key.starts_with("controller.cyclesThisGame.") =>
             {
                 self.deed_count(player, key)
             }
@@ -851,6 +852,9 @@ impl InterpEnv for World {
     fn banded_with(&self, attacker: ObjectId) -> Vec<ObjectId> {
         let band = crate::combat::BlockState::attacking_band(self, attacker);
         band.into_iter().filter(|id| *id != attacker).collect()
+    }
+    fn partner_of(&self, creature: ObjectId) -> Option<ObjectId> {
+        self.paired_with(creature)
     }
     fn entered_turn(&self, id: ObjectId) -> Option<u64> {
         self.permanents.get(id).map(|p| p.entered_turn())

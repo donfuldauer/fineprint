@@ -135,6 +135,13 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
         let sound = crate::format::stated_copy_limit(rule).is_some();
         return (!sound).then(|| "DECK_LIMIT: a ZONE_RULE with max, a number or ANY".into());
     }
+    if param("action").is_some_and(|a| a == DECK_COLORS) {
+        let sound = crate::format::stated_free_cards(rule).is_some();
+        return (!sound).then(|| {
+            "DECK_COLORS: a ZONE_RULE with cards, a list of supertypes, cardTypes and subtypes"
+                .into()
+        });
+    }
     if let Some(why) = combat_number_fault(rule) {
         return Some(why);
     }
@@ -272,6 +279,8 @@ fn object_law_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<S
 
 /// The action of the rule about the number of copies in a deck, which no match reads.
 const DECK_LIMIT: &str = "DECK_LIMIT";
+/// The action of the rule about the colors of the cards in a deck, which no match reads.
+const DECK_COLORS: &str = "DECK_COLORS";
 
 /// REQ-ING-008. What keeps a number of blockers, a requirement that waits for an attacker or a
 /// filter of a TRIGGER_RULE from being carried out.

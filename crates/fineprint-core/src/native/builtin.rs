@@ -60,7 +60,9 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.action.travel",
             "native.choice.reveal",
             "native.choice.store",
+            "native.combat.become_attacking",
             "native.combat.reselect_attack",
+            "native.counters.each_kind",
             "native.counters.move",
             "native.damage.remove_all",
             "native.digital",
@@ -76,6 +78,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.permanent.flip",
             "native.permanent.unattach",
             "native.spell.double_x",
+            "native.spell.set_x",
             "native.subgame.start",
             "native.zone.reorder_graveyard",
         ]

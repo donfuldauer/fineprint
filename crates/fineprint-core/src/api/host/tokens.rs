@@ -249,8 +249,8 @@ pub(super) fn listed_profile(profile: &str) -> crate::layouts::FaceDownProfile {
         return plain;
     };
     let mut c = plain.characteristics().clone();
-    c.power = Some(Literal(listed.power));
-    c.toughness = Some(Literal(listed.toughness));
+    c.power = listed.power.map(Literal);
+    c.toughness = listed.toughness.map(Literal);
     c.card_types = listed.card_types.into_iter().collect();
     c.subtypes = listed.subtypes.into_iter().collect();
     crate::layouts::FaceDownProfile::custom(c)

@@ -816,6 +816,11 @@ pub enum PredicateAST {
         /// The other creature.
         reference: ReferenceAST,
     },
+    /// `PAIRED_WITH`: the creature is paired with that one (CR 702.95).
+    PairedWith {
+        /// The other creature.
+        reference: ReferenceAST,
+    },
     /// `EXPLOITED_BY`: the creature was sacrificed this turn to the exploit ability of that one
     /// (CR 702.110).
     ExploitedBy {
@@ -1615,6 +1620,7 @@ impl PredicateAST {
             PredicateAST::HasMost { .. } => "HAS_MOST",
             PredicateAST::Enchants { .. } => "ENCHANTS",
             PredicateAST::BandedWith { .. } => "BANDED_WITH",
+            PredicateAST::PairedWith { .. } => "PAIRED_WITH",
             PredicateAST::ExploitedBy { .. } => "EXPLOITED_BY",
             PredicateAST::DrawnThisTurn { .. } => "DRAWN_THIS_TURN",
             PredicateAST::ControlledSinceYourTurnBegan => "CONTROLLED_SINCE_YOUR_TURN_BEGAN",
@@ -1687,11 +1693,13 @@ impl PredicateAST {
             "PROTECTED_BY" => PredicateAST::ProtectedBy { player: player(o)? },
             "HAS_MOST" => PredicateAST::HasMost { value: value(o)? },
             "ENCHANTS" => PredicateAST::Enchants { value: word(o)? },
-            link @ ("BANDED_WITH" | "EXPLOITED_BY") => {
+            link @ ("BANDED_WITH" | "PAIRED_WITH" | "EXPLOITED_BY") => {
                 let reference = ReferenceAST::take_from(o)?;
                 ReferenceAST::object_name(reference.name())?;
                 if link == "BANDED_WITH" {
                     PredicateAST::BandedWith { reference }
+                } else if link == "PAIRED_WITH" {
+                    PredicateAST::PairedWith { reference }
                 } else {
                     PredicateAST::ExploitedBy { reference }
                 }
@@ -2040,6 +2048,7 @@ impl Members for PredicateAST {
             | PredicateAST::CouldBeTargetOf { reference }
             | PredicateAST::CouldBeEnchantedBy { reference }
             | PredicateAST::BandedWith { reference }
+            | PredicateAST::PairedWith { reference }
             | PredicateAST::ExploitedBy { reference }
             | PredicateAST::CrewedThisTurn { reference } => {
                 ser_check(ReferenceAST::object_name(reference.name()))?;

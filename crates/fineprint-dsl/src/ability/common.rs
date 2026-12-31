@@ -384,6 +384,8 @@ crate::expr::json::wire_enum! {
         Name => "NAME",
         /// The opposite of `CREATURE_TYPE`: no creature type is in both.
         NoCreatureType => "NO_CREATURE_TYPE",
+        /// One of the card types artifact, creature and land.
+        ArtifactCreatureOrLand => "ARTIFACT_CREATURE_OR_LAND",
     }
 }
 

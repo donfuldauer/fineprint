@@ -141,6 +141,27 @@ impl World {
                 found.push(("owner", EventField::Player(o.owner)));
             }
         }
+        // CR 603.10a, 608.2h. Its size as it last existed, for a total over several.
+        if has(EventKind::ZoneChange)
+            && self.asks_for(&["totalPower", "totalToughness"])
+            && let Some(view) = e.subject_pre.and_then(|id| InterpEnv::object(before, id))
+        {
+            for (key, n) in [("lastPower", view.power), ("lastToughness", view.toughness)] {
+                let n = n.map(|n| (key, EventField::Value(FilterValue::Int(n))));
+                found.extend(n);
+            }
+        }
+        // CR 506.5. It was the only attacking or the only blocking creature.
+        if has(EventKind::Dies)
+            && self.uses_turn_fact("foughtAlone")
+            && let Some(id) = e.subject_pre
+        {
+            use crate::combat::{BlockHost, DamageHost};
+            let attacking = BlockHost::attackers(before);
+            let blocking = DamageHost::blockers(before);
+            let alone = attacking == [id] || blocking == [id];
+            found.push(("foughtAlone", truth(alone)));
+        }
         if has(EventKind::DamageDealt)
             && let Some(EventField::Object(hurt)) = e.fields.get("recipient")
         {
@@ -380,6 +401,8 @@ pub(super) fn detail_fault(kind: EventKind, key: &str, value: &FilterValue) -> b
     let test = matches!(value, FilterValue::Predicate(_));
     match key {
         "hasTargets" | "modal" | "putIntoHandThisTurn" => !flag || kind != K::Cast,
+        "foughtAlone" => !flag || kind != K::Dies,
+        "lastOfRoll" => value != &FilterValue::Bool(true) || kind != K::RolledDie,
         "landPlayed" => !flag || kind != K::Enters,
         "equalsToughness" | "onlyTargetOfSource" => !flag || kind != K::DamageDealt,
         "finalChapter" => {

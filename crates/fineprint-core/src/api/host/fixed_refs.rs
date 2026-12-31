@@ -205,6 +205,7 @@ impl Fixing<'_> {
             | PredicateAST::CouldBeTargetOf { reference }
             | PredicateAST::CouldBeEnchantedBy { reference }
             | PredicateAST::BandedWith { reference }
+            | PredicateAST::PairedWith { reference }
             | PredicateAST::ExploitedBy { reference }
             | PredicateAST::CrewedThisTurn { reference } => self.reference(reference),
             PredicateAST::Shares {

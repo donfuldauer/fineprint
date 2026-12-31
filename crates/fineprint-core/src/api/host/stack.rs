@@ -1071,6 +1071,61 @@ impl World {
         out
     }
 
+    /// The spells and abilities on the stack that `selector` names. An ability has no object in the
+    /// stack zone: only a target or a captured variable can name it (CR 602.2a).
+    pub(super) fn stack_entries_of(
+        &self,
+        ctx: &EvalContext,
+        selector: &ObjectSelectorAST,
+    ) -> Result<Vec<ObjectId>, Interrupt> {
+        use fineprint_dsl::expr::ReferenceAST as R;
+        let named: Vec<interp::Referent> = match selector {
+            ObjectSelectorAST::Ref(R::Target { slot }) => {
+                ctx.slot_targets(*slot as usize).collect()
+            }
+            ObjectSelectorAST::Ref(R::Bound { var }) => {
+                (ctx.bindings.get(var).into_iter().flatten().copied()).collect()
+            }
+            _ => (interp::select_objects(self, ctx, selector)
+                .map_err(broken)?
+                .items)
+                .into_iter()
+                .map(interp::Referent::Object)
+                .collect(),
+        };
+        let mut found: Vec<_> = (named.into_iter())
+            .filter_map(|r| match r {
+                interp::Referent::Object(id) => Some(id),
+                _ => None,
+            })
+            .filter(|id| self.play.stack.iter().any(|e| e.id == *id))
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        Ok(found)
+    }
+
+    /// CR 107.3a. The X of the spell or activated ability `id` becomes `n` if it has one.
+    pub(super) fn set_stack_x(&mut self, id: ObjectId, n: i64) {
+        let old = self
+            .memories
+            .get(id)
+            .and_then(|m| m.spell_history().cloned());
+        if let Some(mut history) = old
+            && history.x_value.is_some()
+        {
+            history.x_value = Some(n);
+            self.memories
+                .get_mut_or_default(id)
+                .set_spell_history(history);
+        }
+        if let Some(p) = self.play.proposals.get_mut(&id)
+            && p.costs.x.is_some()
+        {
+            p.costs.x = u64::try_from(n).ok();
+        }
+    }
+
     pub(super) fn stack_instruction(
         &mut self,
         choices: &mut ChoiceContext<'_>,

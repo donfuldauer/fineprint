@@ -449,7 +449,7 @@ fn enters_with_stats(ability: &fineprint_dsl::card::AbilityAST) -> bool {
     };
     a.base.condition.is_none()
         && a.replace_with.iter().any(|op| {
-            matches!(op, ReplacementOp::EnterAs { forms } if forms.iter().all(|form| {
+            matches!(op, ReplacementOp::EnterAs { forms, .. } if forms.iter().all(|form| {
                 ["power", "toughness"].iter().all(|key| form.except.contains_key(*key))
             }))
         })
