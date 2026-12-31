@@ -1953,6 +1953,14 @@ pub fn eval_value(
                 _ => 0,
             })
         }
+        // CR 607.2d. Whether one player chose one word for the source. Without a choice, no.
+        ValueExpressionAST::Memory(key) if key.contains(crate::memory::CHOSE) => {
+            let memory = ctx.source.and_then(|id| env.memory(id));
+            Ok(match memory.and_then(|m| m.choice(key)) {
+                Some(ChoiceValue::Number(n)) => *n,
+                _ => 0,
+            })
+        }
         // The ability has its own controller, even after the permanent
         // changes hands or leaves play. Read the current turn at each check.
         ValueExpressionAST::Memory(key) if key == "intensity" => {

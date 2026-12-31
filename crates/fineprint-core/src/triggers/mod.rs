@@ -94,6 +94,7 @@ pub use place::{
 pub use queue::WaitingTriggers;
 pub use sourceless::{SourcelessAbility, SourcelessKind, SourcelessTriggers};
 pub use state::StateTriggers;
+pub(crate) use state::{STATE_OBJECT_MARK, state_key};
 
 #[cfg(doc)]
 use fineprint_dsl::ability::{EventKind, EventMatcher};

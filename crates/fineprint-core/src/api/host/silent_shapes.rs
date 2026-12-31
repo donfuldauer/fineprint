@@ -415,6 +415,9 @@ fn object_law_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<S
                 && param("counterKind").is_some_and(|k| k.as_str().is_some_and(|k| !k.is_empty()))
                 && param("limit").is_some_and(|n| n.as_i64().is_some_and(|n| n >= 0))
         }
+        "GAIN_CONTROL" => {
+            rule.kind == RuleKind::Prohibition && only(&["action", "objects"]) && selects("objects")
+        }
         "SURVEIL_EXTRA" => {
             zone && only(&["action", "players", "amount"])
                 && param("amount")

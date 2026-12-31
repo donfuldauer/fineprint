@@ -745,6 +745,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         (
             "api/host/rules.rs",
             "search_prohibited"
+            | "control_banned"
             | "monarchy_prohibited"
             | "venture_prohibited"
             | "further_spells_fault",
@@ -989,6 +990,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             "offer_fault"
             | "name_fault"
             | "offered_payments"
+            | "offer_each_roll"
             | "paid_roll_offers"
             | "next_roll_fault"
             | "next_roll_choosers"

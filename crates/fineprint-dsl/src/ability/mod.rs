@@ -675,7 +675,19 @@ impl ReplacementAbilityAST {
             .any(|o| matches!(o, ReplacementOp::CopyEntry { .. }))
         {
             use crate::expr::{ObjectSelectorAST, ReferenceAST};
-            if self.replace_with.len() != 1
+            // Instructions can set apart what is copied, and entry counters can depend on the rest.
+            let alone = matches!(
+                self.replace_with.as_slice(),
+                [_] | [
+                    ReplacementOp::Instead { .. },
+                    ReplacementOp::CopyEntry { .. }
+                ] | [
+                    ReplacementOp::Instead { .. },
+                    ReplacementOp::CopyEntry { .. },
+                    ReplacementOp::ModifyEvent { .. },
+                ]
+            );
+            if !alone
                 || self.matcher.event != EventKind::Enters
                 || !matches!(
                     self.matcher.affected,

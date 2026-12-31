@@ -754,6 +754,8 @@ pub(crate) struct LivePrevention {
     pub source_zone: Option<fineprint_dsl::expr::Zone>,
     pub recipient: Option<Box<fineprint_dsl::expr::PredicateAST>>,
     pub include_controller: bool,
+    /// The controller is asked for each event and can decline.
+    pub optional: bool,
 }
 
 impl CanonicalEncode for LivePrevention {
@@ -763,6 +765,9 @@ impl CanonicalEncode for LivePrevention {
         crate::layers::put_typed(out, &self.source_zone);
         crate::layers::put_typed(out, &self.recipient);
         self.include_controller.encode_canonical(out);
+        if self.optional {
+            out.extend_from_slice(b"optional");
+        }
     }
 }
 
