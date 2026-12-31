@@ -522,6 +522,24 @@ pub enum CostAST {
     },
     /// `FORAGE`.
     Forage,
+    /// `PUT_IN_LIBRARY{zone, selector, bottom, count}` with the group `SAME_GRAVEYARD`: so many
+    /// cards from one graveyard, each to its owner's library.
+    PutManyInLibrary {
+        /// `GRAVEYARD`.
+        zone: Zone,
+        /// Which cards qualify.
+        selector: ObjectSelectorAST,
+        /// Whether they go to the bottom.
+        bottom: bool,
+        /// How many, two or more.
+        count: ValueExpressionAST,
+    },
+    /// `ROLL_DIE{sides}`: roll a die as the cost is paid (CR 706, 601.2h). The ability reads the
+    /// result as the memory `cost.object.rolled.result`.
+    RollDie {
+        /// Number of sides, 2 to 1000.
+        sides: u32,
+    },
     /// `WATERBEND{mana}`.
     Waterbend {
         /// The mana part.
@@ -610,7 +628,7 @@ impl CostAST {
             CostAST::RemoveSelectedCounters { .. } => "REMOVE_SELECTED_COUNTERS",
             CostAST::PutCounters { .. } => "PUT_COUNTERS",
             CostAST::ReturnToHand { .. } | CostAST::ReturnManyToHand { .. } => "RETURN_TO_HAND",
-            CostAST::PutInLibrary { .. } => "PUT_IN_LIBRARY",
+            CostAST::PutInLibrary { .. } | CostAST::PutManyInLibrary { .. } => "PUT_IN_LIBRARY",
             CostAST::ExileToGraveyard { .. } => "EXILE_TO_GRAVEYARD",
             CostAST::Reveal { .. } | CostAST::RevealMany { .. } => "REVEAL",
             CostAST::Behold { .. } | CostAST::BeholdMany { .. } => "BEHOLD",
@@ -620,6 +638,7 @@ impl CostAST {
             CostAST::Mill { .. } => "MILL",
             CostAST::CollectEvidence { .. } => "COLLECT_EVIDENCE",
             CostAST::Forage => "FORAGE",
+            CostAST::RollDie { .. } => "ROLL_DIE",
             CostAST::Waterbend { .. } => "WATERBEND",
             CostAST::Loyalty { .. } => "LOYALTY",
             CostAST::Composite { .. } => "COMPOSITE",
@@ -695,6 +714,15 @@ impl CostAST {
                 selector,
                 count: Literal(2..),
             } => (selector, Zone::Hand),
+            CostAST::PutManyInLibrary {
+                zone: Zone::Graveyard,
+                selector,
+                count: Literal(2..),
+                ..
+            } => {
+                return group == CostGroup::SameGraveyard
+                    && matches!(selector, ObjectSelectorAST::Filter(_));
+            }
             // CR 701.4a. From the hand and the battlefield, so not from one graveyard.
             CostAST::BeholdMany {
                 selector,
@@ -793,6 +821,9 @@ impl CostAST {
                 }
             }
             CostAST::Composite { costs } => check_non_empty(costs, "COMPOSITE costs"),
+            CostAST::RollDie { sides } if !(2..=1000).contains(sides) => {
+                Err("ROLL_DIE needs a die with 2 to 1000 sides".into())
+            }
             CostAST::PayOneOf { options } => {
                 use ValueExpressionAST::Literal;
                 let fixed = |c: &Self| match c {
@@ -942,11 +973,27 @@ impl FromJson for CostAST {
             "EXILE_TO_GRAVEYARD" => CostAST::ExileToGraveyard {
                 selector: sel_req(&mut o, "selector")?,
             },
-            "PUT_IN_LIBRARY" => CostAST::PutInLibrary {
-                zone: Zone::from_json(o.req("zone")?)?,
-                selector: sel_req(&mut o, "selector")?,
-                bottom: bool_of(o.req("bottom")?, "bottom")?,
-            },
+            "PUT_IN_LIBRARY" => {
+                let zone = Zone::from_json(o.req("zone")?)?;
+                let selector = sel_req(&mut o, "selector")?;
+                let bottom = bool_of(o.req("bottom")?, "bottom")?;
+                match o.opt("count")? {
+                    Some(_) if group.is_none() => {
+                        return Err("PUT_IN_LIBRARY with count needs a group".into());
+                    }
+                    Some(count) => CostAST::PutManyInLibrary {
+                        zone,
+                        selector,
+                        bottom,
+                        count: ValueExpressionAST::from_json(count)?,
+                    },
+                    None => CostAST::PutInLibrary {
+                        zone,
+                        selector,
+                        bottom,
+                    },
+                }
+            }
             "RETURN_TO_HAND" => {
                 let selector = sel_req(&mut o, "selector")?;
                 match o.opt("count")? {
@@ -997,6 +1044,11 @@ impl FromJson for CostAST {
                 n: value_req(&mut o, "n")?,
             },
             "FORAGE" => CostAST::Forage,
+            "ROLL_DIE" => CostAST::RollDie {
+                sides: (o.req("sides")?.as_u64())
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or("ROLL_DIE needs a number of sides")?,
+            },
             "WATERBEND" => CostAST::Waterbend {
                 mana: mana_of(o.req("mana")?)?,
             },
@@ -1114,6 +1166,17 @@ impl Members for CostAST {
                 m.serialize_entry("selector", selector)?;
                 m.serialize_entry("bottom", bottom)
             }
+            CostAST::PutManyInLibrary {
+                zone,
+                selector,
+                bottom,
+                count,
+            } => {
+                m.serialize_entry("zone", zone)?;
+                m.serialize_entry("selector", selector)?;
+                m.serialize_entry("bottom", bottom)?;
+                m.serialize_entry("count", count)
+            }
             CostAST::ReturnToHand { selector } | CostAST::Reveal { selector } => {
                 m.serialize_entry("selector", selector)
             }
@@ -1131,6 +1194,7 @@ impl Members for CostAST {
             }
             CostAST::CollectEvidence { n } => m.serialize_entry("n", n),
             CostAST::RevealChoice { store } => m.serialize_entry("store", store),
+            CostAST::RollDie { sides } => m.serialize_entry("sides", sides),
             CostAST::Loyalty { delta } => m.serialize_entry("delta", delta),
             CostAST::Composite { costs } => m.serialize_entry("costs", costs),
             CostAST::PayOneOf { options } => m.serialize_entry("options", options),

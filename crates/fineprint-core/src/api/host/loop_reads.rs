@@ -868,6 +868,7 @@ impl Reads<'_> {
             | CostAST::ReturnManyToHand { selector, count }
             | CostAST::Sacrifice { selector, count } => self.objects(selector) || self.value(count),
             CostAST::PutInLibrary { selector, .. }
+            | CostAST::PutManyInLibrary { selector, .. }
             | CostAST::ExileToGraveyard { selector }
             | CostAST::ReturnToHand { selector } => self.objects(selector),
             // CR 119.4, 122.1. Whether they can be paid depends on a life total or on counters.
@@ -881,6 +882,7 @@ impl Reads<'_> {
             | CostAST::RemoveSelectedCounters { .. }
             | CostAST::Blight { .. }
             | CostAST::Mill { .. }
+            | CostAST::RollDie { .. }
             | CostAST::PutCounters { .. }
             | CostAST::Behold { .. }
             | CostAST::Reveal { .. }

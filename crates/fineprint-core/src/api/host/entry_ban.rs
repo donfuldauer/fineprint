@@ -12,6 +12,8 @@ use fineprint_dsl::ability::{RuleKind, RuleModification};
 use fineprint_dsl::expr::{ObjectSelectorAST, Zone};
 
 const ENTER_BATTLEFIELD: &str = "ENTER_BATTLEFIELD";
+/// The card type whose tokens can't be created either. A token has no zone to come from.
+const TOKEN_TYPE: &str = "tokenType";
 
 /// REQ-ING-008. What keeps an `ENTER_BATTLEFIELD` prohibition from being carried out.
 pub(super) fn entry_ban_fault(rule: &RuleModification) -> Option<String> {
@@ -40,9 +42,14 @@ pub(super) fn entry_ban_fault(rule: &RuleModification) -> Option<String> {
         _ => false,
     };
     let sound = || {
+        let typed = |t: &serde_json::Value| {
+            fineprint_dsl::vocab::RulesVocabulary::bundled()
+                .is_ok_and(|v| v.card_types.iter().any(|known| t == known.as_str()))
+        };
         rule.params
             .keys()
-            .all(|k| matches!(k.as_str(), "action" | "objects"))
+            .all(|k| matches!(k.as_str(), "action" | "objects" | TOKEN_TYPE))
+            && rule.params.get(TOKEN_TYPE).is_none_or(typed)
             && rule
                 .params
                 .get("objects")
@@ -51,7 +58,7 @@ pub(super) fn entry_ban_fault(rule: &RuleModification) -> Option<String> {
     };
     (ours && !sound()).then(|| {
         "PROHIBITION ENTER_BATTLEFIELD: it needs objects in a graveyard, library, hand, exile or command zone, \
-         and nothing else"
+         and at most a tokenType besides"
             .into()
     })
 }
@@ -89,7 +96,9 @@ impl World {
             } if request.to == ZoneKind::Battlefield => Some(*object),
             _ => None,
         };
-        if !batch.events().iter().any(|e| entrant(e.event()).is_some()) {
+        let token = |e: &GameEvent| matches!(e, GameEvent::CreateToken { .. });
+        let enters = |e: &GameEvent| entrant(e).is_some() || token(e);
+        if !batch.events().iter().any(|e| enters(e.event())) {
             return Ok(batch);
         }
         let rules = self.live_rules()?;
@@ -105,10 +114,24 @@ impl World {
             self.object(id)
                 .is_some_and(|view| bans.iter().any(|ban| self.covers(ban, &view)))
         };
+        let types: Vec<&str> = bans
+            .iter()
+            .filter_map(|ban| ban.modification.params.get(TOKEN_TYPE)?.as_str())
+            .collect();
+        // CR 111.1, 101.2. A token of that type isn't created.
+        let unmade = |e: &GameEvent| match e {
+            GameEvent::CreateToken { card, .. } => {
+                let copies = &self.play.hooks.token_copies;
+                let back = copies.get(card).is_some_and(|(_, back)| *back);
+                let face = (self.defs.get(card)).and_then(|d| d.faces.get(usize::from(back)));
+                face.is_some_and(|f| f.card_types.iter().any(|t| types.contains(&t.as_str())))
+            }
+            _ => false,
+        };
         let kept = batch
             .events()
             .iter()
-            .filter(|e| !entrant(e.event()).is_some_and(banned))
+            .filter(|e| !entrant(e.event()).is_some_and(banned) && !unmade(e.event()))
             .cloned()
             .collect();
         Ok(EventBatch::new(kept))

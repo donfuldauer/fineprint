@@ -286,6 +286,11 @@ fn hook_of<H: EffectHost>(
             player: ctx.controller,
             after_turn: host.turn_number(),
         },
+        DurationAST::UntilNextTurnOf { player } => ExpiryHook::BeginningOfNextTurnOf {
+            player: first_player(host, ctx, player)?
+                .ok_or_else(|| broken("UNTIL_YOUR_NEXT_TURN names no player"))?,
+            after_turn: host.turn_number(),
+        },
         // CR 500.5a: at the end of the combat phase, not the beginning of the end of combat
         // step.
         DurationAST::UntilEndOfCombat => ExpiryHook::EndOfCombatPhase,
@@ -998,9 +1003,11 @@ fn create_delayed<H: ContinuousHost>(
                 lifetime.kind().into(),
             )),
         );
-        if let DurationAST::UntilEndOfNextTurnOf { player, .. } = lifetime {
+        if let DurationAST::UntilEndOfNextTurnOf { player, .. }
+        | DurationAST::UntilNextTurnOf { player } = lifetime
+        {
             let player = first_player(host, ctx, player)?
-                .ok_or_else(|| broken("UNTIL_END_OF_NEXT_TURN_OF names no player"))?;
+                .ok_or_else(|| broken("the turn of a duration names no player"))?;
             captured.insert(
                 crate::triggers::TURN_PLAYER.into(),
                 EventField::Player(player),

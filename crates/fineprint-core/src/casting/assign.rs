@@ -256,6 +256,7 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
         | CostAST::ReturnManyToHand { count, .. }
         | CostAST::RevealMany { count, .. }
         | CostAST::BeholdMany { count, .. }
+        | CostAST::PutManyInLibrary { count, .. }
         | CostAST::ExileFromZone {
             count: Some(count),
             min_total_mv: None,
@@ -275,6 +276,7 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
         | CostAST::UntapSource
         | CostAST::ExertSource
         | CostAST::RevealChoice { .. }
+        | CostAST::RollDie { .. }
         | CostAST::PayLife { .. }
         | CostAST::PayEnergy { .. }
         | CostAST::PlayersGainLife { .. } => Some(0),
@@ -616,6 +618,7 @@ fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
         | CostAST::ReturnToHand { selector }
         | CostAST::ReturnManyToHand { selector, .. }
         | CostAST::PutInLibrary { selector, .. }
+        | CostAST::PutManyInLibrary { selector, .. }
         | CostAST::ExileToGraveyard { selector }
         | CostAST::Behold { selector, .. }
         | CostAST::Reveal { selector }
@@ -629,7 +632,9 @@ fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
 
 fn amount_of(node: &CostAST) -> Option<&ValueExpressionAST> {
     match node.ungrouped() {
-        CostAST::TapPower { least: v, .. } | CostAST::BeholdMany { count: v, .. } => Some(v),
+        CostAST::TapPower { least: v, .. }
+        | CostAST::BeholdMany { count: v, .. }
+        | CostAST::PutManyInLibrary { count: v, .. } => Some(v),
         CostAST::PayLife { amount: v }
         | CostAST::PayEnergy { amount: v }
         | CostAST::PlayersGainLife { amount: v, .. }
@@ -679,7 +684,7 @@ fn zones_of(node: &CostAST) -> (Vec<Zone>, &'static [Zone]) {
             from.push(Zone::Exile);
             &[Zone::Graveyard]
         }
-        CostAST::PutInLibrary { zone, .. } => {
+        CostAST::PutInLibrary { zone, .. } | CostAST::PutManyInLibrary { zone, .. } => {
             from.push(*zone);
             &[Zone::Library]
         }
@@ -981,6 +986,16 @@ fn try_evaluate<'a, S: CostHost>(
             pick(action, Some(selector), Goal::Count(1))
         }
         shown if shown_choice(shown).is_some() => Item::Nothing,
+        CostAST::PutManyInLibrary {
+            zone,
+            selector,
+            bottom,
+            count: k,
+        } => {
+            let (zone, bottom) = (*zone, *bottom);
+            let action = CostAction::PutInLibrary { zone, bottom };
+            pick(action, Some(selector), Goal::Count(count(k)?))
+        }
         CostAST::Reveal { selector } => pick(CostAction::Reveal, Some(selector), Goal::Count(1)),
         CostAST::RevealMany { selector, count: k } => {
             pick(CostAction::Reveal, Some(selector), Goal::Count(count(k)?))
@@ -1006,6 +1021,8 @@ fn try_evaluate<'a, S: CostHost>(
                 Item::Unpayable
             }
         }
+        // Nothing of it can be planned, and nothing prevents it.
+        CostAST::RollDie { .. } => Item::Nothing,
         CostAST::Mill { amount } => match count(amount)? {
             0 => Item::Nothing,
             _ => Item::Mill,

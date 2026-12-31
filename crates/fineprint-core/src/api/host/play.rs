@@ -513,7 +513,7 @@ impl Play {
 impl Play {
     /// CR 601.3. Notes a cast with a limited permission. A turn's permission is free again next
     /// turn, a permission for one cast in all is not.
-    fn use_cast_permission(&mut self, key: &(ObjectId, String)) {
+    pub(super) fn use_cast_permission(&mut self, key: &(ObjectId, String)) {
         if key.1.starts_with(ONE_CAST_IN_ALL) {
             self.used_game.insert(key.clone(), 1);
         }
@@ -2967,7 +2967,7 @@ impl World {
                     .applying(RuleKind::ZoneRule, p)
                     .any(|e| e.action() == Some(action))
             };
-            if reveal("REVEAL_HAND") {
+            if super::reveal_windows::shows_hand(&self.play.rules, p) {
                 for card in self.zones.contents(ZoneId::Hand(p)) {
                     self.play
                         .knowledge
@@ -2994,6 +2994,7 @@ impl World {
                 }
             }
         }
+        self.show_single_cards(&players)?;
         // CR 406.3. "You may look at cards exiled with this", with the permission to play them.
         let mut looks = vec![];
         for id in self.zones.contents(ZoneId::Exile) {
@@ -3942,6 +3943,9 @@ pub(super) fn tapped_permission_fault(
 /// REQ-ING-008. Why play wouldn't read the limit `oncePerTurn` of a cast permission: it is `EACH`, for
 /// casts of the named cards in exile without paying their costs.
 pub(super) fn free_exile_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    if super::outside::plays_outside(rule) {
+        return super::outside::outside_fault(rule);
+    }
     if rule.kind == RuleKind::PlayPermission {
         // CR 305.1, 601.3. A permission to cast in the same ability shares this one use.
         let (each, own) = (
@@ -4142,6 +4146,9 @@ const THEN: &str = "then";
 /// REQ-ING-008. What keeps [`THEN`] of a permission, or the limit of a permission for lands, from
 /// being read.
 pub(super) fn follow_up_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    if super::outside::plays_outside(rule) {
+        return super::outside::outside_fault(rule);
+    }
     let once = rule.params.get("onceOnYourTurn").is_some_and(|v| v == true);
     // The limit of each turn, whoever's it is.
     let each = rule.params.get("oncePerTurn").is_some_and(|v| v == "EACH");

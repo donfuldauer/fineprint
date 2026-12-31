@@ -37,6 +37,7 @@ fn moves_itself(cost: &CostAST) -> bool {
         | CostAST::ReturnToHand { selector }
         | CostAST::ReturnManyToHand { selector, .. }
         | CostAST::PutInLibrary { selector, .. }
+        | CostAST::PutManyInLibrary { selector, .. }
         | CostAST::ExileToGraveyard { selector }
         | CostAST::ExileFromZone { selector, .. }
         | CostAST::Behold {
@@ -169,8 +170,10 @@ fn payable_item(cost: &CostAST, zone: Zone) -> bool {
         | CostAST::TapPower { .. }
         | CostAST::BeholdMany { .. }
         | CostAST::PutInLibrary { .. }
+        | CostAST::PutManyInLibrary { .. }
         | CostAST::ExileToGraveyard { .. }
         | CostAST::Mill { .. }
+        | CostAST::RollDie { .. }
         | CostAST::Waterbend { .. }
         | CostAST::PlayersGainLife { .. }
         | CostAST::Loyalty { .. }

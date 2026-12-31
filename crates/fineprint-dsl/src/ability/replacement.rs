@@ -125,6 +125,9 @@ pub enum ReplacementOp {
         forms: Vec<EntryForm>,
         /// `Some(true)`: chance picks the form instead (JSON `random`).
         random: Option<bool>,
+        /// `Some(true)`: the controller flips a coin, heads for the first of two forms and
+        /// tails for the second (CR 705.1, JSON `flipCoin`).
+        flip_coin: Option<bool>,
     },
     /// `MODIFY_EVENT{set}`: overwrite event fields (non-empty).
     ModifyEvent {
@@ -394,7 +397,17 @@ impl ReplacementOp {
                     None => Ok(()),
                 }
             }
-            ReplacementOp::EnterAs { forms, random } => {
+            ReplacementOp::EnterAs {
+                forms,
+                random,
+                flip_coin,
+            } => {
+                let coin = *flip_coin == Some(true) && forms.len() == 2 && random.is_none();
+                if flip_coin.is_some() && !coin {
+                    return Err(
+                        "ENTER_AS flipCoin is true or absent, needs two forms and no random".into(),
+                    );
+                }
                 if *random == Some(false) || *random == Some(true) && forms.len() < 2 {
                     return Err("ENTER_AS random is true or absent and needs two forms".into());
                 }
@@ -501,6 +514,11 @@ impl FromJson for ReplacementOp {
                     Some(Value::Bool(flag)) => Some(*flag),
                     Some(_) => return Err("ENTER_AS random is true or absent".into()),
                 },
+                flip_coin: match o.opt("flipCoin")? {
+                    None => None,
+                    Some(Value::Bool(flag)) => Some(*flag),
+                    Some(_) => return Err("ENTER_AS flipCoin is true or absent".into()),
+                },
             },
             "MODIFY_EVENT" => ReplacementOp::ModifyEvent {
                 set: filters_from(o.req("set")?, "set", false)?,
@@ -567,9 +585,14 @@ impl Members for ReplacementOp {
                     .map(|(when, except)| serde_json::json!({"if":when,"except":except}));
                 put_opt(m, "exceptIf", more.as_ref())
             }
-            ReplacementOp::EnterAs { forms, random } => {
+            ReplacementOp::EnterAs {
+                forms,
+                random,
+                flip_coin,
+            } => {
                 m.serialize_entry("forms", forms)?;
-                put_opt(m, "random", random.as_ref())
+                put_opt(m, "random", random.as_ref())?;
+                put_opt(m, "flipCoin", flip_coin.as_ref())
             }
             ReplacementOp::ModifyEvent { set } => m.serialize_entry("set", set),
             ReplacementOp::Instead { instructions } => {

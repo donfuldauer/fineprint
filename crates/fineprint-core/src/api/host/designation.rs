@@ -311,7 +311,10 @@ impl World {
     /// CR 702.145b-g. What daybound and nightbound do as soon as it can happen, outside
     /// state-based actions: it becomes day or night while it is neither, and each permanent
     /// whose face belongs to the other designation transforms.
-    pub(super) fn apply_daybound(&mut self) -> Result<(), Interrupt> {
+    pub(super) fn apply_daybound(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
         use crate::effects::StateHost;
         const KEYWORD: &str = "DAYBOUND_AND_NIGHTBOUND";
         let printed = |d: &fineprint_dsl::card::CardDefinitionDSL| {
@@ -355,6 +358,8 @@ impl World {
                     .is_some_and(|d| !d.other_face_is_instant_or_sorcery)
             {
                 self.flip_face(id, false).map_err(Interrupt::Error)?;
+                // CR 614.1e. What it does as it transforms, however it does.
+                self.as_transformed(choices, id, false)?;
             }
         }
         self.check_action()

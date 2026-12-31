@@ -472,7 +472,7 @@ fn req_dsl_015_shapes_of_list_six() {
     assert!(!refused("Creature", when(lost, gain(1))));
     let shown = rule(
         json!({"type":"RULE","kind":"ZONE_RULE","action":"REVEAL_FIRST_DRAW",
-        "players":me(),"optional":true}),
+        "players":me(),"may":true}),
     );
     assert!(!refused("Creature", shown));
     let less = native(
@@ -529,7 +529,7 @@ fn req_ing_008_malformed_shapes_of_list_six() {
         rule(zone_rule("COLORLESS_SOURCES", json!({}))),
         rule(zone_rule(
             "REVEAL_FIRST_DRAW",
-            json!({"players":me(),"optional":false}),
+            json!({"players":me(),"may":false}),
         )),
         on_stack(zone_rule("CHOOSE_AT_CAST", json!({"choose":"COLOR"}))),
         on_stack(zone_rule(

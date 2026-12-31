@@ -87,8 +87,8 @@ pub(super) struct Hooks {
     // next, so neither outlives one emitted batch.
     pub(super) resolved_spell: Option<ObjectId>,
     pub(super) revealed_on_draw: std::collections::BTreeSet<ObjectId>,
-    /// First cards of a turn that their player chose to reveal as they were drawn.
-    pub(super) first_draws_shown: std::collections::BTreeSet<ObjectId>,
+    // CR 701.20a. The first draws that their players chose to show because of a rule.
+    pub(super) shown_on_draw: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,
     // The card that is being played as a land (CR 116.2a), only while it enters. Never encoded or
     // hashed: a choice made meanwhile starts the action again.
@@ -144,7 +144,7 @@ pub(super) struct Hooks {
     pub(super) open_zones: Vec<(super::open_zones::OpenZone, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, open_zones, playing_land, restart_keeps, first_draws_shown, entered_then } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced, copies_held });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, emerging, token_copies, shields, returns, due, grants, open_zones, playing_land, restart_keeps, entered_then, shown_on_draw } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced, copies_held });
 
 pub(super) use crate::interp::moved_key;
 
@@ -440,6 +440,8 @@ const PROLIFERATED: &str = "action.proliferated";
 const CAST: &str = "action.cast";
 /// The memory key for the creature that a permanent copied as it entered.
 pub(super) const ENTRY_COPIED: &str = "entry.copied";
+/// The memory key under which a permanent finds what was tapped this turn to pay for its abilities.
+const TAPPED_FOR_ABILITIES: &str = "cost.tappedThisTurn";
 /// The memory key for the excess damage that `excessTo` moved elsewhere.
 const EXCESS_MOVED: &str = "damage.excessMoved";
 
@@ -582,7 +584,7 @@ impl World {
             self.refresh_statics(&[])?;
         }
         // CR 702.145c, 702.145d. Immediately, before the next instruction.
-        self.apply_daybound()?;
+        self.apply_daybound(choices)?;
         // CR 506.4. A later instruction can give the lost card type back.
         self.leave_combat_by_type()
     }
@@ -2697,6 +2699,44 @@ impl World {
             fineprint_dsl::effect::MemoryStore::Memory,
             effects::Remembered::Objects(ids),
         )
+    }
+
+    /// CR 602.2b. `objects` were tapped to pay for an ability of `source`.
+    pub(super) fn note_tapped_for(
+        &mut self,
+        source: ObjectId,
+        objects: &[ObjectId],
+    ) -> Result<(), ChoiceError> {
+        if !self.uses_turn_fact(TAPPED_FOR_ABILITIES) {
+            return Ok(());
+        }
+        let mut before = EvalContext::new(PlayerId::new(0));
+        self.install_links_of(&mut before, source);
+        let mut ids = objects.to_vec();
+        for one in before
+            .linked
+            .get(TAPPED_FOR_ABILITIES)
+            .into_iter()
+            .flatten()
+        {
+            if let interp::Referent::Object(id) = one {
+                ids.push(*id);
+            }
+        }
+        self.note_objects_for(Some(source), TAPPED_FOR_ABILITIES, &ids)
+    }
+
+    /// A new turn begins, so nothing was tapped in it yet.
+    pub(super) fn forget_tapped_for(&mut self) -> Result<(), ChoiceError> {
+        let links = self.play.hooks.flow.links.iter();
+        let noted: Vec<ObjectId> = links
+            .filter(|(_, names)| names.contains_key(TAPPED_FOR_ABILITIES))
+            .map(|(source, _)| *source)
+            .collect();
+        for source in noted {
+            self.note_objects_for(Some(source), TAPPED_FOR_ABILITIES, &[])?;
+        }
+        Ok(())
     }
 
     /// CR 701.34a. The permanents that got a counter since `mark`, when a proliferation began.

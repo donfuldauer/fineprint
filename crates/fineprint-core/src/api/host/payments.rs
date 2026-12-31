@@ -99,6 +99,12 @@ pub(super) const REVEALED_COUNT: &str = "cost.object.revealed.count";
 const TAPPED_COUNT: &str = "cost.object.tapped.count";
 /// Where the payment stores the id of that permanent.
 pub(super) const TAPPED_PERMANENT: &str = "cost.object.tapped.card";
+/// Where the payment stores the result of a ROLL_DIE cost.
+pub(super) const ROLLED: &str = "cost.object.rolled.result";
+/// The variable for the one object that a BEHOLD cost without exile showed, where it is.
+const COST_BEHELD: &str = "$costBeheld";
+/// Where the payment stores the id of that object.
+pub(super) const BEHELD_OBJECT: &str = "cost.object.beheld.card";
 
 /// The variables for all permanents that a TAP_OBJECTS cost tapped and for all cards that an
 /// EXILE_FROM_ZONE cost exiled, as they are in exile, and for what was attached to the permanents
@@ -124,6 +130,7 @@ pub(super) fn bind_sacrificed(ctx: &mut EvalContext) {
         (COST_SACRIFICED, SACRIFICED_CARD),
         (COST_EXILED, EXILED_CARD),
         (COST_TAPPED, TAPPED_PERMANENT),
+        (COST_BEHELD, BEHELD_OBJECT),
         (SACRIFICED_BEFORE, SACRIFICED_PERMANENT),
         (EXILED_BEFORE, EXILED_PERMANENT),
     ] {
@@ -3916,6 +3923,7 @@ impl World {
                         | CostAST::RevealMany { .. }
                         | CostAST::ExileFromZone { .. }
                         | CostAST::PutInLibrary { .. }
+                        | CostAST::PutManyInLibrary { .. }
                         | CostAST::ExileToGraveyard { .. }
                         | CostAST::CollectEvidence { .. }
                         | CostAST::Forage
@@ -5655,6 +5663,9 @@ impl PayState for World {
         {
             return Err(PayError::Unpayable);
         }
+        if (self.paid_from_library(p, n)).map_err(|_| PayError::Unpayable)? {
+            return Ok(());
+        }
         // CR 119.4. Paid life is lost life, whatever it pays for.
         let paying = std::mem::replace(&mut self.play.hooks.paying_life, true);
         let lost = self.execute_one(GameEvent::LifeChange {
@@ -6347,7 +6358,11 @@ impl CostHost for World {
                         obj.zone == *zone
                             && match zone {
                                 Zone::Battlefield => self.live_controller(*id) == Some(p),
-                                Zone::Graveyard | Zone::Hand => obj.owner == p,
+                                // CR 118.3. A cost can name cards in the graveyards of all players.
+                                Zone::Graveyard => {
+                                    obj.owner == p || selector.is_some_and(of_every_graveyard)
+                                }
+                                Zone::Hand => obj.owner == p,
                                 _ => false,
                             }
                     }
@@ -6466,6 +6481,9 @@ impl CostHost for World {
     ) -> Result<(), PayError> {
         let (target, kind): (_, String) = match res {
             CostResource::Life => {
+                if (self.paid_from_library(p, -delta)).map_err(|_| PayError::Unpayable)? {
+                    return Ok(());
+                }
                 // CR 119.4. As in `pay_life`.
                 let paying = std::mem::replace(&mut self.play.hooks.paying_life, delta < 0);
                 let done = self.execute_one(GameEvent::LifeChange { player: p, delta });
@@ -6779,6 +6797,7 @@ impl World {
                 )
                 .is_empty()
             }),
+            CostAST::RollDie { .. } => true,
             CostAST::Forage => {
                 self.zones.contents(ZoneId::Graveyard(p)).len() >= 3 || !self.foods(p).is_empty()
             }
@@ -7084,6 +7103,13 @@ impl World {
                 )?;
             }
             return Ok(paid);
+        }
+        // CR 706.3, 601.2h. The result is known before anyone can respond to the ability.
+        if let CostAST::RollDie { sides } = item {
+            let rolling = self.linked_context(p, source);
+            let result = crate::effects::roll_one(self, ctx, &rolling, p, *sides)?;
+            self.note_paid_number(id, ROLLED, result);
+            return Ok(Ok(ManaActivation::default()));
         }
         // CR 701.17b. The complete mill must be payable before
         // revealing even the first card. No player chooses the cards.
@@ -7421,6 +7447,7 @@ impl World {
             CostAST::Sacrifice { selector, .. }
             | CostAST::ReturnToHand { selector }
             | CostAST::PutInLibrary { selector, .. }
+            | CostAST::PutManyInLibrary { selector, .. }
             | CostAST::ExileToGraveyard { selector }
             | CostAST::Behold { selector, .. }
             | CostAST::ReturnManyToHand { selector, .. }
@@ -7614,6 +7641,16 @@ impl World {
                     }
                 }
             }
+            if paid.is_ok()
+                && matches!(action, CostAction::Tap)
+                && matches!(
+                    item.ungrouped(),
+                    CostAST::TapObjects { .. } | CostAST::TapPower { .. }
+                )
+            {
+                self.note_tapped_for(source, &objects)
+                    .map_err(Interrupt::Error)?;
+            }
             // CR 608.2h. The permanent as it last was.
             if paid.is_ok()
                 && let Some((var, key)) = match (&action, item) {
@@ -7710,12 +7747,15 @@ impl World {
                     (CostAction::Tap, CostAST::TapObjects { .. }) => {
                         Some((COST_TAPPED, TAPPED_PERMANENT))
                     }
+                    (CostAction::Behold { exile: false }, CostAST::Behold { .. }) => {
+                        Some((COST_BEHELD, BEHELD_OBJECT))
+                    }
                     _ => None,
                 }
                 && let [object] = objects.as_slice()
                 && self.uses_text(&[&format!("\"{var}\"")])
             {
-                let n = if card_key == TAPPED_PERMANENT {
+                let n = if matches!(card_key, TAPPED_PERMANENT | BEHELD_OBJECT) {
                     i64::try_from(object.get()).unwrap_or_default()
                 } else {
                     self.card_after_payment(

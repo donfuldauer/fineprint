@@ -1322,6 +1322,17 @@ fn flip<H: FlowHost>(
     Ok(Throw { result, heads })
 }
 
+/// CR 705.1. Whether a coin that `who` flips without a call comes up heads.
+pub(crate) fn coin_side<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    who: PlayerId,
+) -> Result<bool, Interrupt> {
+    let sure = host.coins_are_heads(who);
+    Ok(flip(host, choices, ctx, who, (false, sure))?.heads)
+}
+
 fn record<H: FlowHost>(
     host: &mut H,
     ctx: &EvalContext,

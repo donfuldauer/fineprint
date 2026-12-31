@@ -1416,7 +1416,7 @@ impl<S: PayState + CostHost> LoyaltyMerge<S> {
 pub fn cost_node_is_late(node: &CostAST) -> bool {
     match node {
         CostAST::Discard { random, .. } => *random == Some(true),
-        CostAST::Mill { .. } => true,
+        CostAST::Mill { .. } | CostAST::RollDie { .. } => true,
         CostAST::ExileFromZone { zone, .. } => *zone == Zone::Library,
         CostAST::Composite { costs } => costs.iter().any(cost_node_is_late),
         _ => false,
@@ -1490,6 +1490,15 @@ pub(crate) fn group_action(
         CostAST::RevealMany { selector, count } => (CostAction::Reveal, selector, count),
         CostAST::BeholdMany { selector, count } => {
             (CostAction::Behold { exile: false }, selector, count)
+        }
+        CostAST::PutManyInLibrary {
+            zone,
+            selector,
+            bottom,
+            count,
+        } => {
+            let (zone, bottom) = (*zone, *bottom);
+            (CostAction::PutInLibrary { zone, bottom }, selector, count)
         }
         _ => return None,
     };
@@ -1854,6 +1863,10 @@ pub(super) fn pay_node<S: CostHost + PayState>(
         ),
         // CR 601.2b. Only the announced branch may enter payment.
         CostAST::PayOneOf { .. } => Err(PayError::Unpayable),
+        // Only as part of a group, which picks the graveyard.
+        CostAST::PutManyInLibrary { .. } => Err(PayError::Unpayable),
+        // CR 706. Always possible. The host rolls it as it pays the real cost.
+        CostAST::RollDie { .. } => Ok(done),
         CostAST::Forage => {
             if let Some(picked) = planned {
                 let action = foraged(picked.len());

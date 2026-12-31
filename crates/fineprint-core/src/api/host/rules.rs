@@ -37,14 +37,20 @@ pub(super) fn life_floor_fault(rule: &fineprint_dsl::ability::RuleModification) 
         .then(|| "LIFE_RULE floor is a positive number, for DAMAGE_LEAVES_ONE".into())
 }
 
+/// The LIFE_RULE action by which players who pay life exile as many cards from the top of their
+/// library instead, while it has that many.
+const LIFE_FROM_LIBRARY: &str = "PAY_FROM_LIBRARY";
+
 /// The action of a `ZONE_RULE` whose players reveal each card that they draw.
 pub(super) const REVEAL_DRAWS: &str = "REVEAL_DRAWS";
 
 /// The action of a `ZONE_RULE` whose players reveal the first card that they draw each turn.
 pub(super) const REVEAL_FIRST_DRAW: &str = "REVEAL_FIRST_DRAW";
-
+/// The action of a static ability that functions in the hand: any time its player could mulligan,
+/// they may exile their hand and draw as many cards (CR 103.5).
+const EXILE_HAND_TO_REDRAW: &str = "EXILE_HAND_TO_REDRAW";
 /// The member of a `REVEAL_FIRST_DRAW` whose player may reveal the card instead of having to.
-const MAY: &str = "optional";
+const MAY: &str = "may";
 
 /// REQ-ING-008. What keeps a rule that raises a devotion from being counted: it applies all the
 /// time while its source is on the battlefield, to the controller, with a fixed amount.
@@ -91,12 +97,16 @@ pub(super) fn action_only_fault(rule: &RuleModification) -> Option<String> {
     let action = rule.params.get("action")?.as_str()?;
     let kind = match action {
         "OPPONENTS_DRAW_STEP" => RuleKind::DrawRule,
-        REVEAL_DRAWS | REVEAL_FIRST_DRAW | CHOOSE_VOTES | COPY_ONCE_MORE => RuleKind::ZoneRule,
+        LIFE_FROM_LIBRARY => RuleKind::LifeRule,
+        REVEAL_DRAWS | REVEAL_FIRST_DRAW | CHOOSE_VOTES | COPY_ONCE_MORE | EXILE_HAND_TO_REDRAW => {
+            RuleKind::ZoneRule
+        }
         _ => return None,
     };
-    let known = |k: &String| {
-        matches!(k.as_str(), "action" | "players")
-            || action == REVEAL_FIRST_DRAW && k == MAY && rule.params[k] == true
+    let known = |k: &String| match k.as_str() {
+        "action" | "players" => true,
+        MAY => action == REVEAL_FIRST_DRAW && rule.params[MAY] == true,
+        _ => false,
     };
     let sound = rule.kind == kind && rule.cost.is_none() && rule.params.keys().all(known);
     (!sound).then(|| {
@@ -112,6 +122,22 @@ pub(super) const CHOOSE_VOTES: &str = "CHOOSE_VOTES";
 
 /// The action of a `ZONE_RULE` whose players, whenever they would copy a spell, copy it once more.
 pub(super) const COPY_ONCE_MORE: &str = "COPY_SPELLS_ONCE_MORE";
+/// Whether the rule lets a player exchange the hand before a mulligan.
+pub(super) fn hand_exchange(rule: &RuleModification) -> bool {
+    (rule.params.get("action")).is_some_and(|v| v == EXILE_HAND_TO_REDRAW)
+}
+
+/// Whether a card with this face lets its player exchange the hand before a mulligan.
+fn exchanges_hand(face: &fineprint_dsl::card::CardFaceDSL) -> bool {
+    use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+    use fineprint_dsl::expr::Zone;
+    face.abilities.iter().any(|a| {
+        matches!(a, AbilityAST::Static(s)
+            if s.base.functions_in.as_deref().is_some_and(|zones| zones.contains(&Zone::Hand))
+                && s.effects.iter().any(|e| matches!(e, StaticEffect::Rule(rule)
+                    if hand_exchange(rule))))
+    })
+}
 
 /// The parameter of a resolved ban on casting that starts only after so many more spells.
 pub(super) const MORE_SPELLS: &str = "moreSpells";
@@ -668,6 +694,29 @@ impl World {
         drawn.count() as i64
     }
 
+    /// CR 119.4, 614.1a. `player`, who can pay `n` life, exiles cards from the library instead if a
+    /// rule says so. Whether that happened.
+    pub(super) fn paid_from_library(
+        &mut self,
+        player: PlayerId,
+        n: i64,
+    ) -> Result<bool, Interrupt> {
+        if n <= 0 || !self.life_rule(player, LIFE_FROM_LIBRARY) {
+            return Ok(false);
+        }
+        let library = self.zones.contents(ZoneId::Library(player));
+        let Some(top) = usize::try_from(n).ok().and_then(|n| library.get(..n)) else {
+            return Ok(false);
+        };
+        let exile = |&object: &ObjectId| GameEvent::ZoneChange {
+            object,
+            request: MoveRequest::new(ZoneKind::Exile),
+            cause: ZoneChangeCause::Exile,
+        };
+        self.execute(top.iter().map(exile).collect())?;
+        Ok(true)
+    }
+
     /// How many cards `player` has drawn this turn.
     pub(super) fn drawn_this_turn(&self, player: PlayerId) -> i64 {
         self.events.history().query(&HistoryQuery {
@@ -677,57 +726,12 @@ impl World {
         })
     }
 
-    /// Whether `player` reveals `id`, the first card that they draw this turn: a rule makes them,
-    /// or lets them and they chose to.
-    pub(super) fn shows_first_draw(&self, player: PlayerId, id: Option<ObjectId>) -> bool {
-        let agreed = id.is_some_and(|id| self.play.hooks.first_draws_shown.contains(&id));
+    /// Whether a rule makes `player` reveal the first card that they draw each turn, or with
+    /// `may` lets them.
+    pub(super) fn shows_first_draw(&self, player: PlayerId, may: bool) -> bool {
         (self.play.rules.applying(RuleKind::ZoneRule, player)).any(|r| {
-            r.action() == Some(REVEAL_FIRST_DRAW)
-                && (agreed || !r.modification.params.contains_key(MAY))
+            r.action() == Some(REVEAL_FIRST_DRAW) && r.modification.params.contains_key(MAY) == may
         })
-    }
-
-    /// CR 121.1, 701.20a. Asks `player` whether they reveal `id`, the first card that they draw this
-    /// turn, if a rule lets them. The question is asked for every card.
-    fn offer_first_draw(
-        &mut self,
-        choices: &mut ChoiceContext<'_>,
-        player: PlayerId,
-        id: ObjectId,
-    ) -> Result<(), Interrupt> {
-        let rule = (self.play.rules.applying(RuleKind::ZoneRule, player)).find(|r| {
-            r.action() == Some(REVEAL_FIRST_DRAW) && r.modification.params.contains_key(MAY)
-        });
-        let Some(source) = rule.map(|r| r.source) else {
-            return Ok(());
-        };
-        if self.shows_first_draw(player, None) {
-            return Ok(());
-        }
-        let request = PendingChoiceRequest {
-            request_id: choices.next_request_id(),
-            chooser: player,
-            choice_type: ChoiceType::ChooseOptionalTrigger,
-            reason: ChoiceReason {
-                cr: "CR 121.1".into(),
-                source,
-            },
-            min: 1,
-            max: 1,
-            hidden: true,
-            reveal_to: vec![],
-            default_on_timeout: ChoiceResponse::No,
-            options: ChoiceOptions::Enumerated(vec![ChoiceOption::Yes, ChoiceOption::No]),
-            payload: ChoicePayload::ChooseOptionalTrigger {
-                description: "Reveal the first card drawn this turn".into(),
-            },
-        };
-        let answer = choices.ask(request.clone())?;
-        request.validate(&answer).map_err(failure)?;
-        if answer == ChoiceResponse::Yes {
-            self.play.hooks.first_draws_shown.insert(id);
-        }
-        Ok(())
     }
 
     /// CR 701.20a. Reveals the drawn card `id` if a rule lets `player` reveal every card drawn.
@@ -738,9 +742,10 @@ impl World {
         id: ObjectId,
         first: bool,
     ) -> Result<(), Interrupt> {
-        let shown = first && self.shows_first_draw(player, Some(id))
-            || (self.play.rules.applying(RuleKind::ZoneRule, player))
-                .any(|r| r.action() == Some(REVEAL_DRAWS));
+        let shown = (self.play.rules.applying(RuleKind::ZoneRule, player))
+            .any(|r| r.action() == Some(REVEAL_DRAWS))
+            || first && self.shows_first_draw(player, false)
+            || self.play.hooks.shown_on_draw.contains(&id);
         if shown && self.zones.object(id).is_some() {
             self.play
                 .knowledge
@@ -775,14 +780,11 @@ impl World {
             if !seen.insert(player) {
                 continue;
             }
-            let here = draws.iter().filter(|(p, _)| *p == player).count() as i64;
-            if self.drawn_this_turn(player) == here {
-                self.offer_first_draw(choices, player, id)?;
-            }
             // Every player is asked about every first draw once a card of the match offers the
             // reveal: whether the question comes up must not depend on the hidden card.
             let may = self.may_reveal_draw(id);
-            if !may && !self.play.reveal_offers {
+            let show = self.shows_first_draw(player, true) && !self.shows_first_draw(player, false);
+            if !may && !self.play.reveal_offers && !show {
                 continue;
             }
             let here = draws.iter().filter(|(p, _)| *p == player).count() as i64;
@@ -790,6 +792,35 @@ impl World {
                 continue;
             }
             let name = self.face(id).map(|f| f.name.clone()).unwrap_or_default();
+            // CR 701.20a. A rule lets the player reveal it, whatever card it is.
+            if show {
+                let request = PendingChoiceRequest {
+                    request_id: choices.next_request_id(),
+                    chooser: player,
+                    choice_type: ChoiceType::ChooseOptionalTrigger,
+                    reason: ChoiceReason {
+                        cr: "CR 701.20a".into(),
+                        source: Some(id),
+                    },
+                    min: 1,
+                    max: 1,
+                    hidden: true,
+                    reveal_to: vec![],
+                    default_on_timeout: ChoiceResponse::No,
+                    options: ChoiceOptions::Enumerated(vec![ChoiceOption::Yes, ChoiceOption::No]),
+                    payload: ChoicePayload::ChooseOptionalTrigger {
+                        description: format!("Reveal {name} as the first card drawn this turn"),
+                    },
+                };
+                let answer = choices.ask(request.clone())?;
+                request.validate(&answer).map_err(failure)?;
+                if answer == ChoiceResponse::Yes {
+                    self.play.hooks.shown_on_draw.insert(id);
+                }
+            }
+            if !may && !self.play.reveal_offers {
+                continue;
+            }
             let request = PendingChoiceRequest {
                 request_id: choices.next_request_id(),
                 chooser: player,
@@ -824,6 +855,62 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// CR 103.5. While a card in the hand lets its player exchange the hand, asks whether they do.
+    /// If such a card is in the match, every player is asked, so that the question tells nothing.
+    pub(in crate::api) fn offer_new_hand(
+        &mut self,
+        player: PlayerId,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        let offers = |d: &CardDefinitionDSL| d.faces.first().is_some_and(exchanges_hand);
+        if !self.defs.values().any(offers) {
+            return Ok(());
+        }
+        loop {
+            let hand = self.zones.contents(ZoneId::Hand(player));
+            let with = hand
+                .iter()
+                .copied()
+                .find(|&id| self.face(id).is_some_and(exchanges_hand));
+            let request = PendingChoiceRequest {
+                request_id: choices.next_request_id(),
+                chooser: player,
+                choice_type: ChoiceType::ChooseOptionalTrigger,
+                reason: ChoiceReason {
+                    cr: "CR 103.5".into(),
+                    source: with,
+                },
+                min: 1,
+                max: 1,
+                hidden: true,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::No,
+                options: ChoiceOptions::Enumerated(if with.is_some() {
+                    vec![ChoiceOption::Yes, ChoiceOption::No]
+                } else {
+                    vec![ChoiceOption::No]
+                }),
+                payload: ChoicePayload::ChooseOptionalTrigger {
+                    description: "Exile your hand and draw as many cards".into(),
+                },
+            };
+            let answer = choices.ask(request.clone())?;
+            request.validate(&answer).map_err(failure)?;
+            if answer != ChoiceResponse::Yes {
+                return Ok(());
+            }
+            let exile = |&object: &ObjectId| GameEvent::ZoneChange {
+                object,
+                request: MoveRequest::new(ZoneKind::Exile),
+                cause: ZoneChangeCause::Exile,
+            };
+            self.execute(hand.iter().map(exile).collect())?;
+            for _ in &hand {
+                self.execute_one(GameEvent::Draw { player })?;
+            }
+        }
     }
 
     // Whether a static ability of the card in hand offers the reveal of CR 702.94a.

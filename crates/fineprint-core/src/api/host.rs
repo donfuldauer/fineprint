@@ -1230,6 +1230,14 @@ impl GameStartHost for World {
         Ok(())
     }
 
+    fn before_mulligan(
+        &mut self,
+        player: PlayerId,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        self.offer_new_hand(player, choices)
+    }
+
     fn return_hand_to_library(&mut self, player: PlayerId) -> Result<(), Interrupt> {
         let hand = self.zones.contents(ZoneId::Hand(player));
         self.put_library_bottom(&hand)
@@ -1492,7 +1500,7 @@ impl World {
             }
         }
         self.return_exiled(choices)?;
-        self.apply_daybound()?;
+        self.apply_daybound(choices)?;
         let returned =
             self.carnival_sba(choices)? | self.variant_sba()? | self.command_returns(choices)?;
         self.refresh_dungeons();
@@ -1807,6 +1815,7 @@ impl TurnHost for World {
             return Ok(());
         }
         self.play.hooks.flow.delayed.expire_turn();
+        self.forget_tapped_for().map_err(Interrupt::Error)?;
         self.planar_turn(active)?;
         self.play.seats_at_turn_start = self
             .game
@@ -1987,6 +1996,14 @@ impl TurnHost for World {
     }
 
     fn check_day_night(&mut self, previous_active: Option<PlayerId>) -> Result<(), Interrupt> {
+        self.check_day_night_asking(previous_active, &mut ChoiceContext::auto_default())
+    }
+
+    fn check_day_night_asking(
+        &mut self,
+        previous_active: Option<PlayerId>,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
         if let Some(player) = previous_active {
             // CR 502.2a. One count per member of the previous active team, also of a member
             // who has lost since. A player without an entry cast nothing.
@@ -1998,7 +2015,7 @@ impl TurnHost for World {
                 .map(|(_, &n)| n)
                 .collect();
             crate::designations::apply_untap_day_night_check(self, &counts);
-            self.apply_daybound()?;
+            self.apply_daybound(choices)?;
         }
         self.check_action()
     }
@@ -2639,6 +2656,8 @@ mod feat_75_tests;
 mod feat_76_tests;
 #[cfg(test)]
 mod feat_77_tests;
+#[cfg(test)]
+mod feat_78_tests;
 #[cfg(test)]
 mod feat_7_tests;
 #[cfg(test)]
