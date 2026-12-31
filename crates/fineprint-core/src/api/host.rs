@@ -325,6 +325,8 @@ pub(super) struct Board<'a> {
     vocab: Option<&'static RulesVocabulary>,
     /// One object that left its zone, read as it last existed there (CR 608.2h).
     departed: Option<Departed<'a>>,
+    /// The object whose copiable values are read: its flipped status isn't one (CR 707.2).
+    copied: Option<ObjectId>,
 }
 
 /// The last known information of one object, with the permanent state to read it in.
@@ -351,6 +353,15 @@ impl<'a> Board<'a> {
             back_faces: &w.play.back_faces,
             vocab: RulesVocabulary::bundled().ok(),
             departed: None,
+            copied: None,
+        }
+    }
+
+    /// The board to read the copiable values of `original` in.
+    pub(super) fn copying(w: &'a World, original: ObjectId) -> Board<'a> {
+        Board {
+            copied: Some(original),
+            ..Board::of(w)
         }
     }
 }
@@ -429,6 +440,18 @@ pub(crate) fn mana_value_source(
     crate::layers::ManaValueProvenance::plain()
 }
 
+/// CR 202.3c, 713.5c. How the mana value of a melded permanent is derived: from both front faces.
+pub(crate) fn melded_value_source(
+    permanent: Option<&Permanent>,
+    defs: &BTreeMap<CardId, CardDefinitionDSL>,
+    vocab: Option<&RulesVocabulary>,
+) -> Option<crate::layers::ManaValueProvenance> {
+    let parts = &permanent.filter(|p| p.melded)?.components;
+    let pair = crate::layouts::MeldedPair::new(defs.get(parts.first()?)?, defs.get(parts.get(1)?)?);
+    let values = crate::layers::CopiableValues::melded(&pair.ok()?, vocab?);
+    Some(values.ok()?.provenance())
+}
+
 impl ObjectWorld for Board<'_> {
     fn has_adventure(&self, id: ObjectId) -> bool {
         self.zones
@@ -452,6 +475,9 @@ impl ObjectWorld for Board<'_> {
             (None, Some(d)) => (d.record.card(), d.record.zone(), d.permanent),
             (None, None) => return crate::layers::ManaValueProvenance::plain(),
         };
+        if let Some(melded) = melded_value_source(permanent, self.defs, self.vocab) {
+            return melded;
+        }
         self.defs
             .get(&card)
             .map_or_else(crate::layers::ManaValueProvenance::plain, |def| {
@@ -483,7 +509,7 @@ impl ObjectWorld for Board<'_> {
             } else {
                 crate::layouts::FaceUp::Front
             },
-            flipped: permanent.is_some_and(|p| p.status().flipped),
+            flipped: self.copied != Some(id) && permanent.is_some_and(|p| p.status().flipped),
             ..LayoutStatus::default()
         };
         let kind = zone.kind();
@@ -1420,6 +1446,7 @@ impl World {
                 back_faces: &snap.play.back_faces,
                 vocab: RulesVocabulary::bundled().ok(),
                 departed: None,
+                copied: None,
             };
             let env = GameEnvironment::new(ctx.game, &after);
             view(ctx.game.effects(), &env, &view_env);

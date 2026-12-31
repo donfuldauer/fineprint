@@ -147,7 +147,7 @@ impl<W: ObjectWorld> StateInterpEnv<'_, W> {
                 v.designations.insert("TRANSFORMED".into());
             }
         }
-        v.was_cast = self.memory(id).and_then(Memory::spell_history).is_some();
+        v.was_cast = self.memory(id).is_some_and(Memory::was_cast);
         v.counters = self.events.markers().counters(id);
         Some(complete(v))
     }
@@ -226,7 +226,7 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
                 v.designations.insert("TRANSFORMED".into());
             }
         }
-        v.was_cast = r.memory().spell_history().is_some();
+        v.was_cast = r.memory().was_cast();
         Some(complete(v))
     }
     fn player_stat(&self, p: PlayerId, stat: &PlayerStat) -> Option<i64> {

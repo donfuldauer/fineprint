@@ -20542,3 +20542,27 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** REQ-ING-008. Targets are offered and rechecked without the other slots bound, so the restriction was ignored or nothing was legal.
 
 **Alternatives:** binding earlier targets in the announcement and the recheck (a feature of its own).
+
+## Bug hunt C009 — copying a spell that left the stack
+
+**Decision:** A spell that leaves the stack is kept as it last existed there while a waiting or stacked trigger copies it as its source or as an object of its event. A copy instruction with a target gets nothing once the target has left. Abilities and spells of a player who left the game are not kept.
+
+**Rationale:** CR 608.2h, 707.10. Storm and epic already worked this way; the trigger's instructions and bindings say which spell is meant.
+
+**Alternatives:** keeping every departed spell, which would also let effects that name a target copy it.
+
+## Bug hunt C014 — colors of a two-faced token copy
+
+**Decision:** A color exception of a two-faced token is one layer 1a change over both faces: the added colors if that gives each face its colors, or else the set colors. If both faces have the same copiable values, because the original copies something else, the token gets those values whole, with their mana value (C015).
+
+**Rationale:** CR 202.3b, 707.8a, 707.9b. The faces of a definition hold only the colors of a mana cost and a color indicator.
+
+**Alternatives:** writing the colors to the color indicator, which can't remove those of the mana cost.
+
+## Bug hunt C023 — whether the copy of a spell was cast
+
+**Decision:** The copy keeps the copied spell history, so costs, X and modes read as before, and its memory records that the history is a copied one. WAS_CAST is false for it, also after it became a token and after that left.
+
+**Rationale:** CR 400.7d, 601.2i, 707.10. The marker of a spell copy ends when the copy becomes a token, and a token that comes from a cast copy of a card was cast.
+
+**Alternatives:** testing for a token, which is wrong for a cast copy of a card.

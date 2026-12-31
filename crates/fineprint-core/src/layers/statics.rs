@@ -493,8 +493,7 @@ fn populate(board: &Board<'_>, subject: &mut ObjectView) {
     subject.was_cast = board
         .memories
         .and_then(|memories| memories.get(id))
-        .and_then(|m| m.spell_history())
-        .is_some();
+        .is_some_and(crate::memory::Memory::was_cast);
     if let Some(facts) = board.starting {
         for key in facts.chronicle().designations(id, subject.controller) {
             subject.designations.insert(key.into());

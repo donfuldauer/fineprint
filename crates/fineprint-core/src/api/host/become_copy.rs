@@ -123,7 +123,7 @@ impl World {
                 .clone();
             return Ok(Some(CopiableValues::plain(profile)));
         }
-        let mut board = Board::of(self);
+        let mut board = Board::copying(self, original);
         board.departed = departed.map(|record| Departed { record, permanent });
         let env = GameEnvironment::new(&self.game, &board);
         copiable_values(self.game.effects(), &env, original)
@@ -165,12 +165,9 @@ impl World {
         if params.contains_key(KEEP_THIS) {
             except.push(CopyException::GainAbility(self.ability_kept(ctx)?));
         }
-        let values = if except.is_empty() {
-            values
-        } else {
-            let except = super::tokens::with_fresh_ids(&values.characteristics.abilities, &except);
-            values.copy_with(&values.characteristics, &except)
-        };
+        // CR 202.3b, 202.3c. Also without exceptions: a copy of a back face has mana value 0.
+        let except = super::tokens::with_fresh_ids(&values.characteristics.abilities, &except);
+        let values = values.copy_with(&values.characteristics, &except);
         let timestamp = self
             .game
             .stamp_resolved_effect()

@@ -78,11 +78,16 @@ impl ObjectWorld for Board<'_> {
         else {
             return crate::layers::ManaValueProvenance::plain();
         };
+        let permanent = self.src.permanents.get(id);
+        if let Some(melded) = crate::api::melded_value_source(permanent, self.src.defs, self.vocab)
+        {
+            return melded;
+        }
         crate::api::mana_value_source(
             def,
             record.zone.kind(),
             self.src.back_faces.is_some_and(|s| s.contains(&id)),
-            self.src.permanents.get(id),
+            permanent,
             self.src
                 .events
                 .is_some_and(|e| e.markers().is_copy(record.card)),

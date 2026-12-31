@@ -97,7 +97,7 @@ pub(super) struct Hooks {
     // Never encoded or hashed, as above.
     pub(super) special_object: Option<ObjectId>,
     pub(super) token_id: Option<String>,
-    pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::CopiableValues>, bool)>,
+    pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::LayerModification>, bool)>,
     pub(super) shields: Vec<(EffectId, ExpiryHook)>,
     pub(super) returns: Vec<(ExileReturn, ExpiryHook)>,
     // Returns whose "until" event happened, with the event log position after
