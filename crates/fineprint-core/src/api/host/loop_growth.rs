@@ -316,6 +316,7 @@ impl World {
             stack_enters_tapped,
             attack_history,
             block_pairs,
+            chronicle,
             combat_declarations,
             combat_power,
             attacking_players,
@@ -479,6 +480,9 @@ impl World {
                 ),
             ),
         );
+        if !chronicle.is_empty() {
+            put("chronicle", chronicle);
+        }
         if !block_pairs.is_empty() {
             put("block_pairs", block_pairs);
         }

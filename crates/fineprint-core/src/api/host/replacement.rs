@@ -6224,6 +6224,7 @@ mod entry_tests {
                         var: "spell".into(),
                     }),
                     unless: None,
+                    remember_sources: None,
                 }],
             };
             let mut session = ChoiceSession::start(w, move |w, c| {

@@ -549,6 +549,7 @@ fn self_event(kind: EventKind, filters: Option<BTreeMap<String, FilterValue>>) -
         bind: None,
         batch: None,
         batch_by: None,
+        or_kinds: None,
     })
 }
 

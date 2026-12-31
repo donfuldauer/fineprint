@@ -977,6 +977,7 @@ fn expand_ward(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         bind: Some(bind),
         batch: None,
         batch_by: None,
+        or_kinds: None,
     });
     let ward = TriggeredAbilityAST {
         base: a.base(0),
@@ -994,6 +995,7 @@ fn expand_ward(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                 var: WARD_VAR.to_owned(),
             }),
             unless: Some(cost),
+            remember_sources: None,
         }],
     };
     Ok(Expansion {

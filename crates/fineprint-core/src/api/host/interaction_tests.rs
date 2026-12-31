@@ -1080,6 +1080,7 @@ fn req_api_002_counter_unless_paid() {
         unless: Some(vec![CostAST::PayLife {
             amount: ValueExpressionAST::Literal(2),
         }]),
+        remember_sources: None,
     };
     for pay in [false, true] {
         let mut session =

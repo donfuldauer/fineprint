@@ -450,6 +450,7 @@ face_down_as: None,
             generic_unless: None,
             objects: sel(rng),
             unless: maybe(rng, gen_costs),
+            remember_sources: None,
         },
         22 => {
             let divided = flag(rng);

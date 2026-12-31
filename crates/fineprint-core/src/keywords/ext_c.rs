@@ -349,6 +349,7 @@ fn self_event(
         bind,
         batch: None,
         batch_by: None,
+        or_kinds: None,
     })
 }
 
@@ -644,6 +645,7 @@ fn expand_extort(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         bind: None,
         batch: None,
         batch_by: None,
+        or_kinds: None,
     });
     Ok(expansion(vec![AbilityAST::Triggered(triggered(
         a, 0, cast, effect,

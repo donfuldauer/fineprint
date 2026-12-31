@@ -1488,6 +1488,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             generic_unless: None,
             objects: self_sel(),
             unless: Some(vec![]),
+            remember_sources: None,
         },
         Instruction::CastFrom {
             caster: None,

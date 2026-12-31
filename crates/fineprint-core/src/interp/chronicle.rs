@@ -1,0 +1,107 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! What a match writes down for the questions about past events that the event log can't answer
+//! (REQ-DSL-003, CR 608.2i). A record is made only in a match with a card that asks for it.
+use fineprint_base::encode::CanonicalEncode;
+use fineprint_base::ids::{ObjectId, PlayerId};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Who attacked whom in one turn: the creature and the player it attacked directly.
+pub type Attacks = BTreeSet<(ObjectId, Option<PlayerId>)>;
+
+/// The records of one match.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Chronicle {
+    /// CR 702.122, 702.171. This turn's permanents with the creatures tapped to crew or saddle.
+    pub(crate) crewed: BTreeSet<(ObjectId, ObjectId)>,
+    /// The permanents of which a crew or saddle ability has resolved this turn.
+    pub(crate) crews_resolved: BTreeSet<ObjectId>,
+    /// CR 122.6. The counters put on each object this turn, by kind and by who put them.
+    pub(crate) counters: BTreeMap<(ObjectId, String, Option<PlayerId>), i64>,
+    /// How often each player scried (`false`) or surveilled (`true`) this turn.
+    pub(crate) looks: BTreeMap<(PlayerId, bool), i64>,
+    /// CR 115.1. The objects that became targets this turn.
+    pub(crate) targeted: BTreeSet<ObjectId>,
+    /// CR 508.1. The declared attacks of each player's last ended turn.
+    pub(crate) attacks: BTreeMap<PlayerId, Attacks>,
+    /// CR 702.140. How often each permanent has mutated.
+    pub(crate) mutations: BTreeMap<ObjectId, i64>,
+    /// CR 120.1. The sources that have dealt damage, with whether it was combat damage.
+    pub(crate) dealt: BTreeSet<(ObjectId, bool)>,
+}
+
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt } keep { looks });
+
+impl Chronicle {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Chronicle::default()
+    }
+
+    /// Forgets what counts for one turn only.
+    pub(crate) fn begin_turn(&mut self) {
+        self.crewed.clear();
+        self.crews_resolved.clear();
+        self.counters.clear();
+        self.looks.clear();
+        self.targeted.clear();
+    }
+
+    /// The number of counters put on `object` this turn, of `kind` and by one of `by` if given.
+    pub(crate) fn counters_on(
+        &self,
+        object: ObjectId,
+        kind: Option<&str>,
+        by: Option<&[PlayerId]>,
+    ) -> i64 {
+        self.counters
+            .iter()
+            .filter(|((id, k, who), _)| {
+                *id == object
+                    && kind.is_none_or(|kind| kind == k)
+                    && by.is_none_or(|by| who.is_some_and(|p| by.contains(&p)))
+            })
+            .fold(0, |sum, (_, n)| sum.saturating_add(*n))
+    }
+
+    /// Whether `object` attacked during the last ended turn of `player`.
+    pub(crate) fn attacked_last_turn(&self, player: PlayerId, object: ObjectId) -> bool {
+        self.attacks
+            .get(&player)
+            .is_some_and(|all| all.iter().any(|(id, _)| *id == object))
+    }
+
+    /// The designations that `object` has by these records under the control of `controller`.
+    pub(crate) fn designations(
+        &self,
+        object: ObjectId,
+        controller: Option<PlayerId>,
+    ) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if controller.is_some_and(|p| self.attacked_last_turn(p, object)) {
+            out.push("attackedLastTurn");
+        }
+        let combat = self.dealt.contains(&(object, true));
+        if combat {
+            out.push("dealtCombatDamage");
+        }
+        if combat || self.dealt.contains(&(object, false)) {
+            out.push("dealtDamage");
+        }
+        out
+    }
+}
+
+impl CanonicalEncode for Chronicle {
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.crewed.encode_canonical(out);
+        self.crews_resolved.encode_canonical(out);
+        self.counters.encode_canonical(out);
+        self.looks.encode_canonical(out);
+        self.targeted.encode_canonical(out);
+        self.attacks.encode_canonical(out);
+        self.mutations.encode_canonical(out);
+        self.dealt.encode_canonical(out);
+    }
+}

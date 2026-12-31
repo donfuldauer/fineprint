@@ -670,6 +670,10 @@ impl FlowHost for World {
         self.detect_events(&[occurrence])
     }
 
+    fn vote_finished(&mut self, votes: &[(PlayerId, VoteChoice)]) -> Result<(), Interrupt> {
+        self.detect_vote(votes)
+    }
+
     fn record_vote(
         &mut self,
         voter: PlayerId,

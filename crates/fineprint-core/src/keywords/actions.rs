@@ -2010,6 +2010,7 @@ fn expand_earthbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordErro
             bind: None,
             batch: None,
             batch_by: None,
+            or_kinds: None,
         }),
         effect: vec![Instruction::Move {
             attached_to: None,

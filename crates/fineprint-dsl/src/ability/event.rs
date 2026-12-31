@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::common::{check_no_lookback, object_of, put_opt};
 use crate::expr::json::{
-    AsMap, FromJson, JResult, Members, Obj, check_bound_var, check_free_str, check_int,
+    AsMap, FromJson, JResult, Members, Obj, array_of, check_bound_var, check_free_str, check_int,
     deserialize_via_from_json, int_of, ser_check, str_of, tagged, wire_enum,
 };
 use crate::expr::{
@@ -167,6 +167,10 @@ wire_enum! {
         StickerPlaced => "STICKER_PLACED",
         /// CR 702.170. A card in exile became plotted, by the special action or by an effect.
         Plotted => "PLOTTED",
+        /// CR 701.50f. The subject connived.
+        Connived => "CONNIVED",
+        /// CR 701.38. The players finished one vote (binds `sameVote` and `otherVote`).
+        Voted => "VOTED",
         /// CR 701.30. A player clashed: one occurrence for each of the two (filter `won`).
         Clashed => "CLASHED",
     }
@@ -421,6 +425,9 @@ fn check_bind(bind: &BTreeMap<String, String>) -> JResult<()> {
 pub struct EventMatcher {
     /// The event.
     pub kind: EventKind,
+    /// Other kinds that trigger it as well (JSON `orKinds`): not empty and without repeats, one
+    /// ability for "whenever you gain or lose life". They all have the same kind of subject.
+    pub or_kinds: Option<Vec<EventKind>>,
     /// Whose event it is.
     pub subject: Option<EventSubject>,
     /// Field tests, by event field name (may be empty when present).
@@ -441,12 +448,23 @@ impl EventMatcher {
     pub fn new(kind: EventKind) -> EventMatcher {
         EventMatcher {
             kind,
+            or_kinds: None,
             subject: None,
             filters: None,
             bind: None,
             batch: None,
             batch_by: None,
         }
+    }
+
+    /// Whether an event of `kinds` is one that this matcher listens for.
+    #[must_use]
+    pub fn listens_for(&self, kinds: &[EventKind]) -> bool {
+        kinds.contains(&self.kind)
+            || self
+                .or_kinds
+                .as_ref()
+                .is_some_and(|others| others.iter().any(|k| kinds.contains(k)))
     }
 
     /// Checks E5, the `bind` variable shape and that `batchBy` has a `ONE_OR_MORE` batch.
@@ -456,6 +474,26 @@ impl EventMatcher {
         }
         if let Some(b) = &self.bind {
             check_bind(b)?;
+        }
+        if let Some(others) = &self.or_kinds {
+            use EventKind as K;
+            // Events of a player, with nothing but the player and an amount to tell.
+            const GROUPS: [[EventKind; 2]; 2] =
+                [[K::LifeGained, K::LifeLost], [K::Scry, K::Surveil]];
+            let sound = !others.is_empty()
+                && others
+                    .iter()
+                    .enumerate()
+                    .all(|(i, k)| *k != self.kind && !others[..i].contains(k))
+                && GROUPS
+                    .iter()
+                    .any(|g| g.contains(&self.kind) && others.iter().all(|k| g.contains(k)));
+            if !sound {
+                return Err(format!("{:?} can't be joined with {others:?}", self.kind));
+            }
+            if self.filters.is_some() {
+                return Err("`orKinds` has no `filters`".to_owned());
+            }
         }
         if self.batch_by == Some(BatchBy::AttackingPlayer) && self.kind != EventKind::Attacks {
             return Err("ATTACKING_PLAYER requires ATTACKS".to_owned());
@@ -471,6 +509,15 @@ impl FromJson for EventMatcher {
     fn from_json(v: &Value) -> JResult<Self> {
         let mut o = Obj::new(v, "event matcher")?;
         let kind = EventKind::from_json(o.req("kind")?)?;
+        let or_kinds = o
+            .opt("orKinds")?
+            .map(|v| {
+                array_of(v, "orKinds")?
+                    .iter()
+                    .map(EventKind::from_json)
+                    .collect::<JResult<Vec<_>>>()
+            })
+            .transpose()?;
         let subject = o.opt("subject")?.map(EventSubject::from_json).transpose()?;
         let filters = o
             .opt("filters")?
@@ -490,6 +537,7 @@ impl FromJson for EventMatcher {
         o.finish()?;
         let out = EventMatcher {
             kind,
+            or_kinds,
             subject,
             filters,
             bind,
@@ -505,6 +553,7 @@ impl Members for EventMatcher {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         ser_check(self.check())?;
         m.serialize_entry("kind", &self.kind)?;
+        put_opt(m, "orKinds", self.or_kinds.as_ref())?;
         put_opt(m, "subject", self.subject.as_ref())?;
         put_opt(m, "filters", self.filters.as_ref())?;
         put_opt(m, "bind", self.bind.as_ref())?;

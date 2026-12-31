@@ -357,6 +357,8 @@ pub(crate) struct Play {
     /// CR 509.1g, 608.2i. Each attacker and blocker of this turn's blocks as they were then, kept
     /// only in a match with a card that asks for them.
     pub(super) block_pairs: Vec<(crate::interp::ObjectView, crate::interp::ObjectView)>,
+    /// CR 608.2i. Other past events that a card in the match asks about.
+    pub(super) chronicle: crate::interp::Chronicle,
     /// CR 508.1, 608.2i. Power of each player's declared attackers this combat.
     pub(super) combat_power: BTreeMap<PlayerId, Option<i64>>,
     /// Players who declared attackers this turn, fixed at declaration time.
@@ -466,7 +468,7 @@ pub(crate) struct Play {
     pub(super) links: super::keyword_links::KeywordLinks,
 }
 
-crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -610,6 +612,10 @@ impl Play {
         if !self.attack_history.is_empty() {
             out.extend_from_slice(b"attack-history");
             self.attack_history.encode_canonical(out);
+        }
+        if !self.chronicle.is_empty() {
+            out.extend_from_slice(b"chronicle");
+            self.chronicle.encode_canonical(out);
         }
         if !self.block_pairs.is_empty() {
             out.extend_from_slice(b"block-pairs-this-turn");
@@ -3286,7 +3292,11 @@ impl World {
                     "harmonize.tappedPower",
                     crate::memory::ChoiceValue::Number(power),
                 );
-            txn.state_mut().execute_one(GameEvent::Tap { object: id })?;
+            let actor = txn.state().play.hooks.tap_actor;
+            txn.state_mut().play.hooks.tap_actor = Some((req.caster, false));
+            let tapped = txn.state_mut().execute_one(GameEvent::Tap { object: id });
+            txn.state_mut().play.hooks.tap_actor = actor;
+            tapped?;
             txn.state_mut().play.hooks.tapped_for_cost.insert(id);
         }
         for power in teamwork {

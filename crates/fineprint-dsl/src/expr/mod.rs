@@ -246,6 +246,12 @@ pub enum ReferenceAST {
     ThatPlayer,
     /// `EACH_OPPONENT`.
     EachOpponent,
+    /// `DESIGNATED_PLAYER` with member `kind`: the player who is the monarch or has the initiative,
+    /// nobody while no player does.
+    DesignatedPlayer {
+        /// One of [`PLAYER_DESIGNATIONS`].
+        kind: String,
+    },
     /// `TARGET` with member `slot`: the target in that slot.
     Target {
         /// Target slot index.
@@ -286,6 +292,17 @@ pub enum ReferenceAST {
         /// The object whose owner is requested.
         of: Box<ReferenceAST>,
     },
+}
+
+/// The designations that `DESIGNATED_PLAYER` can ask for (REQ-DSL-003): one player has each.
+pub const PLAYER_DESIGNATIONS: [&str; 2] = ["monarch", "initiative"];
+
+fn check_player_designation(kind: &str) -> JResult<()> {
+    if PLAYER_DESIGNATIONS.contains(&kind) {
+        Ok(())
+    } else {
+        Err(format!("no single player has the designation {kind:?}"))
+    }
 }
 
 /// Selects players (REQ-DSL-003): a reference (`{"ref":...}`) or a group
@@ -406,6 +423,35 @@ wire_enum! {
 }
 
 wire_enum! {
+    /// The turns that `DAMAGE_THIS_TURN` looks at instead of this one (REQ-DSL-003).
+    DamageTurns {
+        /// Only the turn before this one.
+        LastTurn => "LAST_TURN",
+        /// Every turn after the last ended turn of the controller of the effect, with this one; all
+        /// turns of the game if there was none.
+        SinceYourLastTurn => "SINCE_YOUR_LAST_TURN",
+    }
+}
+
+wire_enum! {
+    /// Whose numbers a history query keeps apart: it gives the greatest one (REQ-DSL-003).
+    HistoryPer {
+        /// Each opponent of the controller of the effect.
+        Opponent => "OPPONENT",
+    }
+}
+
+wire_enum! {
+    /// What a player did, for `SCRIED_OR_SURVEILLED_THIS_TURN` (REQ-DSL-003).
+    LibraryLook {
+        /// Scried.
+        Scry => "SCRY",
+        /// Surveilled.
+        Surveil => "SURVEIL",
+    }
+}
+
+wire_enum! {
     /// What `DAMAGE_THIS_TURN` counts instead of damage (REQ-DSL-003).
     DamageCount {
         /// The different sources.
@@ -431,6 +477,8 @@ pub struct DamageHistory {
     pub per: Option<DamagePer>,
     /// The number of sources or recipients instead of damage.
     pub count: Option<DamageCount>,
+    /// Other turns than this one.
+    pub turns: Option<DamageTurns>,
 }
 
 /// A test on an object or player (REQ-DSL-003, SRS §14.4.0): a boolean `op` node or a `pred`
@@ -510,6 +558,27 @@ pub enum PredicateAST {
         /// The other creature, as it was then.
         with: Option<Box<PredicateAST>>,
     },
+    /// `CREWED_THIS_TURN`: the creature was tapped to crew or saddle that permanent this turn.
+    CrewedThisTurn {
+        /// The permanent whose crew or saddle ability it was tapped for.
+        reference: ReferenceAST,
+    },
+    /// `COUNTERS_PUT_THIS_TURN`: a counter was put on this very object this turn.
+    CountersPutThisTurn {
+        /// Only counters of this kind.
+        kind: Option<String>,
+        /// Only counters that one of these players put.
+        by: Option<PlayerSelectorAST>,
+    },
+    /// `ATTACKED_LAST_TURN`: the player attacked one of these players directly during the last
+    /// turn that the player had.
+    AttackedLastTurn {
+        /// Who was attacked.
+        defender: PlayerSelectorAST,
+    },
+    /// `CONTROLLED_SINCE_TURN_BEGAN`: the permanent's controller has controlled it continuously
+    /// since the current turn began.
+    ControlledSinceTurnBegan,
     /// `CAST_FROM_ZONE`: the spell, or the spell that became the permanent, was cast from there.
     CastFromZone {
         /// The zone it was cast from.
@@ -802,6 +871,24 @@ pub enum HistoryQuery {
     PermanentsEnteredThisTurn {
         /// Predicate on each permanent as it entered (JSON member `where`).
         condition: Option<PredicateAST>,
+        /// The greatest number under one player's control instead of the sum.
+        per: Option<HistoryPer>,
+    },
+    /// `COUNTERS_PUT_THIS_TURN` with optional `kind`, `by` and `where`: the number of counters.
+    CountersPutThisTurn {
+        /// Only counters of this kind.
+        kind: Option<String>,
+        /// Only counters that one of these players put.
+        by: Option<PlayerSelectorAST>,
+        /// On which objects (JSON member `where`), as each is now or as it last was.
+        condition: Option<PredicateAST>,
+    },
+    /// `SCRIED_OR_SURVEILLED_THIS_TURN` with required `player` and optional `action`: how often.
+    ScriedOrSurveilledThisTurn {
+        /// The player.
+        player: PlayerSelectorAST,
+        /// Only one of the two.
+        action: Option<LibraryLook>,
     },
     /// `CREATURES_DIED_THIS_TURN` with optional `where`.
     CreaturesDiedThisTurn {
@@ -820,6 +907,9 @@ pub enum HistoryQuery {
         /// Which objects (JSON member `where`): a permanent as it left the battlefield, any other
         /// object as it arrived.
         condition: Option<PredicateAST>,
+        /// The greatest number of one player instead of the sum: of the controller for a
+        /// permanent that left the battlefield, else of the owner.
+        per: Option<HistoryPer>,
     },
     /// `DAMAGE_THIS_TURN`.
     DamageThisTurn(DamageHistory),
@@ -962,6 +1052,7 @@ impl ReferenceAST {
             ReferenceAST::AttachedTo => "ATTACHED_TO",
             ReferenceAST::ThatPlayer => "THAT_PLAYER",
             ReferenceAST::EachOpponent => "EACH_OPPONENT",
+            ReferenceAST::DesignatedPlayer { .. } => "DESIGNATED_PLAYER",
             ReferenceAST::ControllerOf { .. } => "CONTROLLER_OF",
             ReferenceAST::AttackTargetOf { .. } => "ATTACK_TARGET_OF",
             ReferenceAST::OwnerOf { .. } => "OWNER_OF",
@@ -1006,6 +1097,11 @@ impl ReferenceAST {
             "ATTACHED_TO" => ReferenceAST::AttachedTo,
             "THAT_PLAYER" => ReferenceAST::ThatPlayer,
             "EACH_OPPONENT" => ReferenceAST::EachOpponent,
+            "DESIGNATED_PLAYER" => {
+                let kind = free_str(o.req("kind")?, "kind")?;
+                check_player_designation(&kind)?;
+                ReferenceAST::DesignatedPlayer { kind }
+            }
             "CONTROLLER_OF" | "OWNER_OF" | "ATTACK_TARGET_OF" => {
                 let value = o.req("of")?;
                 // Reject nested relations before descending.
@@ -1055,6 +1151,10 @@ impl Members for ReferenceAST {
         m.serialize_entry("ref", self.name())?;
         match self {
             ReferenceAST::Target { slot } => m.serialize_entry("slot", slot),
+            ReferenceAST::DesignatedPlayer { kind } => {
+                ser_check(check_player_designation(kind))?;
+                m.serialize_entry("kind", kind)
+            }
             ReferenceAST::GrantSource { object: Some(id) } => m.serialize_entry("grantObject", id),
             ReferenceAST::ControllerOf { of }
             | ReferenceAST::OwnerOf { of }
@@ -1289,6 +1389,10 @@ impl PredicateAST {
             PredicateAST::DamageThisTurn { .. } => "DAMAGE_THIS_TURN",
             PredicateAST::PutIntoZoneThisTurn { .. } => "PUT_INTO_ZONE_THIS_TURN",
             PredicateAST::BlockPairThisTurn { .. } => "BLOCK_PAIR_THIS_TURN",
+            PredicateAST::CrewedThisTurn { .. } => "CREWED_THIS_TURN",
+            PredicateAST::CountersPutThisTurn { .. } => "COUNTERS_PUT_THIS_TURN",
+            PredicateAST::AttackedLastTurn { .. } => "ATTACKED_LAST_TURN",
+            PredicateAST::ControlledSinceTurnBegan => "CONTROLLED_SINCE_TURN_BEGAN",
             PredicateAST::CastFromZone { .. } => "CAST_FROM_ZONE",
             PredicateAST::WasCast => "WAS_CAST",
             PredicateAST::HasManaSymbol { .. } => "HAS_MANA_SYMBOL",
@@ -1392,6 +1496,19 @@ impl PredicateAST {
                     .map(|v| PredicateAST::from_json(v).map(Box::new))
                     .transpose()?,
             },
+            "CREWED_THIS_TURN" => {
+                let reference = ReferenceAST::take_from(o)?;
+                ReferenceAST::object_name(reference.name())?;
+                PredicateAST::CrewedThisTurn { reference }
+            }
+            "COUNTERS_PUT_THIS_TURN" => PredicateAST::CountersPutThisTurn {
+                kind: o.opt("kind")?.map(|v| free_str(v, "kind")).transpose()?,
+                by: o.opt("by")?.map(PlayerSelectorAST::from_json).transpose()?,
+            },
+            "ATTACKED_LAST_TURN" => PredicateAST::AttackedLastTurn {
+                defender: PlayerSelectorAST::from_json(o.req("defender")?)?,
+            },
+            "CONTROLLED_SINCE_TURN_BEGAN" => PredicateAST::ControlledSinceTurnBegan,
             "CAST_FROM_ZONE" => {
                 let zone = Zone::from_json(o.req("zone")?)?;
                 let player = o
@@ -1593,7 +1710,20 @@ impl Members for PredicateAST {
                 m.serialize_entry("cmp", cmp)?;
                 m.serialize_entry("value", value)
             }
-            PredicateAST::Blocks { reference } | PredicateAST::BlockedBy { reference } => {
+            PredicateAST::CountersPutThisTurn { kind, by } => {
+                if let Some(kind) = kind {
+                    ser_check(check_free_str(kind, "kind"))?;
+                    m.serialize_entry("kind", kind)?;
+                }
+                if let Some(by) = by {
+                    m.serialize_entry("by", by)?;
+                }
+                Ok(())
+            }
+            PredicateAST::AttackedLastTurn { defender } => m.serialize_entry("defender", defender),
+            PredicateAST::Blocks { reference }
+            | PredicateAST::BlockedBy { reference }
+            | PredicateAST::CrewedThisTurn { reference } => {
                 ser_check(ReferenceAST::object_name(reference.name()))?;
                 reference.members(m)
             }
@@ -1791,6 +1921,8 @@ impl HistoryQuery {
             HistoryQuery::CardsDrawnThisTurn { .. } => "CARDS_DRAWN_THIS_TURN",
             HistoryQuery::PermanentsSacrificedThisTurn { .. } => "PERMANENTS_SACRIFICED_THIS_TURN",
             HistoryQuery::PermanentsEnteredThisTurn { .. } => "PERMANENTS_ENTERED_THIS_TURN",
+            HistoryQuery::CountersPutThisTurn { .. } => "COUNTERS_PUT_THIS_TURN",
+            HistoryQuery::ScriedOrSurveilledThisTurn { .. } => "SCRIED_OR_SURVEILLED_THIS_TURN",
             HistoryQuery::CreaturesDiedThisTurn { .. } => "CREATURES_DIED_THIS_TURN",
             HistoryQuery::ZoneChangesThisTurn { .. } => "ZONE_CHANGES_THIS_TURN",
             HistoryQuery::DamageThisTurn(_) => "DAMAGE_THIS_TURN",
@@ -1836,6 +1968,16 @@ impl FromJson for HistoryQuery {
             },
             "PERMANENTS_ENTERED_THIS_TURN" => HistoryQuery::PermanentsEnteredThisTurn {
                 condition: condition(&mut o)?,
+                per: o.opt("per")?.map(HistoryPer::from_json).transpose()?,
+            },
+            "COUNTERS_PUT_THIS_TURN" => HistoryQuery::CountersPutThisTurn {
+                kind: o.opt("kind")?.map(|v| free_str(v, "kind")).transpose()?,
+                by: o.opt("by")?.map(PlayerSelectorAST::from_json).transpose()?,
+                condition: condition(&mut o)?,
+            },
+            "SCRIED_OR_SURVEILLED_THIS_TURN" => HistoryQuery::ScriedOrSurveilledThisTurn {
+                player: player(&mut o)?,
+                action: o.opt("action")?.map(LibraryLook::from_json).transpose()?,
             },
             "CREATURES_DIED_THIS_TURN" => HistoryQuery::CreaturesDiedThisTurn {
                 condition: condition(&mut o)?,
@@ -1854,6 +1996,7 @@ impl FromJson for HistoryQuery {
                     to,
                     arrived: form.is_some(),
                     condition,
+                    per: o.opt("per")?.map(HistoryPer::from_json).transpose()?,
                 }
             }
             "DAMAGE_THIS_TURN" => {
@@ -1874,6 +2017,7 @@ impl FromJson for HistoryQuery {
                     excess: excess.is_some(),
                     per: o.opt("per")?.map(DamagePer::from_json).transpose()?,
                     count: o.opt("count")?.map(DamageCount::from_json).transpose()?,
+                    turns: o.opt("turns")?.map(DamageTurns::from_json).transpose()?,
                 };
                 query.check()?;
                 HistoryQuery::DamageThisTurn(query)
@@ -1931,8 +2075,40 @@ impl Members for HistoryBody<'_> {
             HistoryQuery::LifeLostThisTurn { player }
             | HistoryQuery::LifeGainedThisTurn { player }
             | HistoryQuery::CardsDrawnThisTurn { player } => m.serialize_entry("player", player),
+            HistoryQuery::PermanentsEnteredThisTurn { condition, per } => {
+                if let Some(c) = condition {
+                    m.serialize_entry("where", c)?;
+                }
+                if let Some(per) = per {
+                    m.serialize_entry("per", per)?;
+                }
+                Ok(())
+            }
+            HistoryQuery::CountersPutThisTurn {
+                kind,
+                by,
+                condition,
+            } => {
+                if let Some(kind) = kind {
+                    ser_check(check_free_str(kind, "kind"))?;
+                    m.serialize_entry("kind", kind)?;
+                }
+                if let Some(by) = by {
+                    m.serialize_entry("by", by)?;
+                }
+                if let Some(c) = condition {
+                    m.serialize_entry("where", c)?;
+                }
+                Ok(())
+            }
+            HistoryQuery::ScriedOrSurveilledThisTurn { player, action } => {
+                m.serialize_entry("player", player)?;
+                if let Some(action) = action {
+                    m.serialize_entry("action", action)?;
+                }
+                Ok(())
+            }
             HistoryQuery::PermanentsSacrificedThisTurn { condition }
-            | HistoryQuery::PermanentsEnteredThisTurn { condition }
             | HistoryQuery::CreaturesDiedThisTurn { condition } => match condition {
                 Some(c) => m.serialize_entry("where", c),
                 None => Ok(()),
@@ -1942,6 +2118,7 @@ impl Members for HistoryBody<'_> {
                 to,
                 arrived,
                 condition,
+                per,
             } => {
                 ser_check(check_arrived(*arrived, condition.as_ref()))?;
                 if let Some(zone) = from {
@@ -1955,6 +2132,9 @@ impl Members for HistoryBody<'_> {
                 }
                 if let Some(c) = condition {
                     m.serialize_entry("where", c)?;
+                }
+                if let Some(per) = per {
+                    m.serialize_entry("per", per)?;
                 }
                 Ok(())
             }
@@ -1977,6 +2157,9 @@ impl Members for HistoryBody<'_> {
                 }
                 if let Some(count) = query.count {
                     m.serialize_entry("count", &count)?;
+                }
+                if let Some(turns) = query.turns {
+                    m.serialize_entry("turns", &turns)?;
                 }
                 Ok(())
             }

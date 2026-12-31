@@ -151,6 +151,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
     match a {
         AbilityAST::Replacement(a) if installed => unread(a),
         AbilityAST::Static(a) if installed => unread_entry_grant(&a.effects, true)
+            .or_else(|| super::past_events::goaded_fault(a))
             .or_else(|| super::cast_facts::cast_fact_fault(a))
             .or_else(|| {
                 a.effects.iter().find_map(|e| match e {

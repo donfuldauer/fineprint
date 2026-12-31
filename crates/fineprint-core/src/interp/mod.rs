@@ -30,6 +30,7 @@
 //! **Hidden information (R12).** [`ObjectView`], Memory and LKI data are omniscient; nothing here
 //! is shown to a player except through the redacted view (REQ-CORE-004).
 
+mod chronicle;
 mod expr;
 mod resolve;
 mod types;
@@ -37,6 +38,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub use chronicle::{Attacks, Chronicle};
 pub(crate) use expr::{
     CARRYING_OUT, FORMER_HOST, SOURCE_OBJECTS, eval_of_x, information_counters,
     information_sources, last_known_key, mana_color_key, moved_key, symbol_has_color,

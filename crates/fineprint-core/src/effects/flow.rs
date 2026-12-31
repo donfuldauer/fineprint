@@ -114,6 +114,13 @@ pub trait FlowHost: ContinuousHost {
     ) -> Result<(), Interrupt> {
         Ok(())
     }
+    /// CR 701.38. A vote whose votes everybody knows has ended.
+    ///
+    /// # Errors
+    /// Propagates trigger detection failures from the live match.
+    fn vote_finished(&mut self, _votes: &[(PlayerId, VoteChoice)]) -> Result<(), Interrupt> {
+        Ok(())
+    }
     /// CR 701.38. Tell the players how `voter` voted. `known_to` names the players who may know
     /// a secret vote, and is `None` for an open one.
     fn record_vote(
@@ -2068,13 +2075,21 @@ fn vote<H: FlowHost>(
             .map_err(Interrupt::Error)?;
         }
     }
+    // An event with secret votes would tell of them (REQ-CORE-004).
+    let open =
+        choice.hidden != Some(true) || env(host).players().iter().all(|p| reveal_to.contains(p));
+    let told = if open { votes.clone() } else { Vec::new() };
     host.remember(
         ctx.source,
         store,
         MemoryStore::Memory,
         Remembered::Votes(votes),
     )
-    .map_err(Interrupt::Error)
+    .map_err(Interrupt::Error)?;
+    if told.is_empty() {
+        return Ok(());
+    }
+    host.vote_finished(&told)
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -154,7 +154,11 @@ impl Fixing<'_> {
             | PredicateAST::AttackingLuminary { player }
             | PredicateAST::ControlledBy { player }
             | PredicateAST::OwnedBy { player }
-            | PredicateAST::PlayerHasMaxSpeed { player } => self.players(player),
+            | PredicateAST::PlayerHasMaxSpeed { player }
+            | PredicateAST::AttackedLastTurn { defender: player }
+            | PredicateAST::CountersPutThisTurn {
+                by: Some(player), ..
+            } => self.players(player),
             PredicateAST::BlockPairThisTurn {
                 with: Some(with), ..
             } => self.predicate(with),
@@ -163,6 +167,7 @@ impl Fixing<'_> {
                 ..
             } => self.players(player),
             PredicateAST::SameAs { reference }
+            | PredicateAST::CrewedThisTurn { reference }
             | PredicateAST::Shares {
                 with: reference, ..
             } => self.reference(reference),
@@ -218,14 +223,24 @@ impl Fixing<'_> {
                 HistoryQuery::ManaSpentToCast { .. } => true,
                 HistoryQuery::LifeLostThisTurn { player }
                 | HistoryQuery::LifeGainedThisTurn { player }
-                | HistoryQuery::CardsDrawnThisTurn { player } => of_players(player),
+                | HistoryQuery::CardsDrawnThisTurn { player }
+                | HistoryQuery::ScriedOrSurveilledThisTurn { player, .. } => of_players(player),
+                HistoryQuery::CountersPutThisTurn { by, condition, .. } => {
+                    if let Some(by) = by {
+                        self.players(by);
+                    }
+                    if let Some(p) = condition {
+                        self.predicate(p);
+                    }
+                    false
+                }
                 HistoryQuery::SpellsCastThisTurn {
                     player: Some(player),
                     ..
                 } if of_players(player) => true,
                 HistoryQuery::SpellsCastThisTurn { condition, .. }
                 | HistoryQuery::PermanentsSacrificedThisTurn { condition }
-                | HistoryQuery::PermanentsEnteredThisTurn { condition }
+                | HistoryQuery::PermanentsEnteredThisTurn { condition, .. }
                 | HistoryQuery::ZoneChangesThisTurn { condition, .. }
                 | HistoryQuery::CreaturesDiedThisTurn { condition } => {
                     if let Some(p) = condition {

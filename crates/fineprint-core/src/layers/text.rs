@@ -366,11 +366,21 @@ pub fn resolve_value_words(
                     condition: pred(condition)?,
                 }
             }
-            HistoryQuery::PermanentsEnteredThisTurn { condition } => {
+            HistoryQuery::PermanentsEnteredThisTurn { condition, per } => {
                 HistoryQuery::PermanentsEnteredThisTurn {
                     condition: pred(condition)?,
+                    per: *per,
                 }
             }
+            HistoryQuery::CountersPutThisTurn {
+                kind,
+                by,
+                condition,
+            } => HistoryQuery::CountersPutThisTurn {
+                kind: kind.clone(),
+                by: by.clone(),
+                condition: pred(condition)?,
+            },
             HistoryQuery::CreaturesDiedThisTurn { condition } => {
                 HistoryQuery::CreaturesDiedThisTurn {
                     condition: pred(condition)?,
@@ -381,11 +391,13 @@ pub fn resolve_value_words(
                 to,
                 arrived,
                 condition,
+                per,
             } => HistoryQuery::ZoneChangesThisTurn {
                 from: *from,
                 to: *to,
                 arrived: *arrived,
                 condition: pred(condition)?,
+                per: *per,
             },
             HistoryQuery::DamageThisTurn(q) => {
                 let part = |p: &Option<Box<PredicateAST>>| match p {

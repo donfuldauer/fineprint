@@ -2636,6 +2636,7 @@ impl World {
             generic_unless: None,
             objects: ObjectSelectorAST::Ref(ReferenceAST::Bound { var }),
             unless,
+            remember_sources: None,
         } = &e.instructions[index]
             && let Some([Referent::Object(target)]) = ctx.bindings.get(var).map(Vec::as_slice)
         {

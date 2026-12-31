@@ -127,6 +127,7 @@ fn counter(var: &str, unless: Option<Vec<CostAST>>) -> Instruction {
         generic_unless: None,
         objects: sel(var),
         unless,
+        remember_sources: None,
     }
 }
 

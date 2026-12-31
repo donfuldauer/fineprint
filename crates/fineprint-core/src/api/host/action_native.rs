@@ -840,10 +840,19 @@ impl World {
             let viewers = interp::resolve_players(self, ctx, player)
                 .map_err(broken)?
                 .items;
+            let looked = ctx.linked.get(key).map_or(0, Vec::len);
             effects::execute_zone_instruction(self, choices, ctx, i)?;
+            self.record_looks(&viewers, kind == EventKind::Surveil)?;
+            let amount = crate::triggers::EventField::Value(
+                fineprint_dsl::ability::FilterValue::Int(i64::try_from(looked).unwrap_or(i64::MAX)),
+            );
             let events = viewers
                 .into_iter()
-                .map(|p| crate::triggers::TriggerEvent::new(vec![kind]).with_player(p))
+                .map(|p| {
+                    crate::triggers::TriggerEvent::new(vec![kind])
+                        .with_player(p)
+                        .with_field("amount", amount.clone())
+                })
                 .collect::<Vec<_>>();
             return self.detect_events(&events);
         }

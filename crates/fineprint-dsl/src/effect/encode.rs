@@ -236,6 +236,15 @@ impl Instruction {
                 ..
             } => Err("choose only one counter payment".into()),
             I::CounterSpell {
+                abilities: None | Some(super::CounterAbilities::Also(false)),
+                remember_sources: Some(_),
+                ..
+            } => Err("rememberSources needs abilities".into()),
+            I::CounterSpell {
+                remember_sources: Some(key),
+                ..
+            } if key.is_empty() => Err("rememberSources is empty".into()),
+            I::CounterSpell {
                 abilities: Some(super::CounterAbilities::Also(true) | super::CounterAbilities::Only),
                 destination: Some(_),
                 ..
@@ -1279,12 +1288,14 @@ impl Instruction {
                 abilities,
                 destination,
                 generic_unless,
+                remember_sources,
             } => {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "abilities", abilities.as_ref())?;
                 put_opt(m, "destination", destination.as_ref())?;
                 put_opt(m, "genericUnless", generic_unless.as_ref())?;
-                put_opt(m, "unless", unless.as_ref())
+                put_opt(m, "unless", unless.as_ref())?;
+                put_opt(m, "rememberSources", remember_sources.as_ref())
             }
             I::PutCounters {
                 maximum_total,

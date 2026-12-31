@@ -4,7 +4,7 @@
 
 //! Predicates and integer value expressions (REQ-DSL-003, REQ-CORE-006).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::expr::{
@@ -356,9 +356,11 @@ fn zone_changes_this_turn(
     (from, to): (Option<Zone>, Option<Zone>),
     arrived: bool,
     condition: Option<&PredicateAST>,
+    per: Option<fineprint_dsl::expr::HistoryPer>,
 ) -> Result<i64, InterpError> {
     use crate::zones::ZoneKind;
     let mut count = 0_i64;
+    let mut players = BTreeMap::new();
     for record in turn_records(env, "turn.moves")? {
         let crate::events::Outcome::ZoneChange(m) = record.outcome else {
             continue;
@@ -388,12 +390,77 @@ fn zone_changes_this_turn(
                 continue;
             }
         }
+        if per.is_some() {
+            // CR 608.2i. Whose permanent it was, else whose card or token it is. No view of the
+            // object in its new zone is needed for that, so nothing hidden is looked at.
+            let left = m.from.kind() == ZoneKind::Battlefield && !arrived;
+            let Some(view) = env.departed(m.old).or_else(|| known_view(env, m.new)) else {
+                continue;
+            };
+            let player = if left { view.controller } else { None };
+            let n: &mut i64 = players.entry(player.unwrap_or(view.owner)).or_default();
+            *n = n.saturating_add(1);
+        }
         count = count.saturating_add(1);
     }
-    Ok(count)
+    Ok(match per {
+        Some(per) => greatest(env, ctx, per, &players),
+        None => count,
+    })
 }
 
-// CR 120.1, 608.2i. The damage of this turn that the query describes.
+/// The greatest number of one of the players that `per` names.
+fn greatest(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    per: fineprint_dsl::expr::HistoryPer,
+    numbers: &BTreeMap<PlayerId, i64>,
+) -> i64 {
+    let fineprint_dsl::expr::HistoryPer::Opponent = per;
+    numbers
+        .iter()
+        .filter(|(p, _)| env.opponents(**p, ctx.controller))
+        .map(|(_, n)| *n)
+        .max()
+        .unwrap_or(0)
+}
+
+/// CR 608.2i. The first and the last turn whose damage `turns` asks for.
+fn damage_turns(
+    env: &dyn InterpEnv,
+    ctx: &EvalContext,
+    log: &crate::events::EventLog,
+    turns: Option<fineprint_dsl::expr::DamageTurns>,
+) -> (u64, u64) {
+    use crate::events::GameEvent;
+    use fineprint_dsl::expr::DamageTurns;
+    let now = env.turn_number();
+    match turns {
+        None => (now, now),
+        Some(DamageTurns::LastTurn) => match now.checked_sub(1) {
+            Some(last) => (last, last),
+            None => (now.saturating_add(1), now),
+        },
+        Some(DamageTurns::SinceYourLastTurn) => {
+            // A batch that begins a turn holds the number of the turn in its outcome.
+            let own = log
+                .batches()
+                .iter()
+                .rev()
+                .flat_map(|batch| batch.events.iter().rev())
+                .find_map(|record| match (record.instance.event(), &record.outcome) {
+                    (
+                        GameEvent::TurnBegins { player },
+                        crate::events::Outcome::TurnBegan { turn },
+                    ) if *turn < now && !env.opponents(*player, ctx.controller) => Some(*turn),
+                    _ => None,
+                });
+            (own.map_or(0, |turn| turn.saturating_add(1)), now)
+        }
+    }
+}
+
+// CR 120.1, 608.2i. The damage of these turns that the query describes.
 fn damage_history(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
@@ -405,7 +472,18 @@ fn damage_history(
     let mut sources: std::collections::BTreeMap<ObjectId, i64> = std::collections::BTreeMap::new();
     let mut recipients: std::collections::BTreeMap<DamageTarget, i64> =
         std::collections::BTreeMap::new();
-    for record in turn_records(env, "turn.damage")? {
+    let log = env
+        .event_log()
+        .ok_or_else(|| InterpError::UnboundVariable("turn.damage".into()))?;
+    let (first, last) = damage_turns(env, ctx, log, q.turns);
+    let records = log
+        .batches()
+        .iter()
+        .rev()
+        .skip_while(|batch| batch.turn > last)
+        .take_while(|batch| batch.turn >= first)
+        .flat_map(|batch| batch.events.iter().rev());
+    for record in records {
         let GameEvent::Damage {
             source,
             source_controller,
@@ -618,6 +696,36 @@ fn eval_pred(
             Subject::Object(s) => block_pair(env, ctx, s.id, *role, with.as_deref())?,
             Subject::Player(_) => false,
         },
+        PredicateAST::CrewedThisTurn { reference } => match (subject, env.chronicle()) {
+            (Subject::Object(s), Some(record)) => information_sources(env, ctx, reference)?
+                .iter()
+                .any(|r| matches!(r, Referent::Object(id) if record.crewed.contains(&(*id, s.id)))),
+            _ => false,
+        },
+        PredicateAST::CountersPutThisTurn { kind, by } => {
+            let by = match by {
+                Some(by) => Some(players_of(env, ctx, by)?),
+                None => None,
+            };
+            match (subject, env.chronicle()) {
+                (Subject::Object(s), Some(record)) => {
+                    record.counters_on(s.id, kind.as_deref(), by.as_deref()) > 0
+                }
+                _ => false,
+            }
+        }
+        // CR 508.1b. Attacking a permanent that the player controls or protects doesn't count.
+        PredicateAST::AttackedLastTurn { defender } => {
+            let who = players_of(env, ctx, defender)?;
+            match (subject, env.chronicle()) {
+                (Subject::Player(p), Some(record)) => record.attacks.get(&p).is_some_and(|all| {
+                    all.iter()
+                        .any(|(_, to)| to.is_some_and(|to| who.contains(&to)))
+                }),
+                _ => false,
+            }
+        }
+        PredicateAST::ControlledSinceTurnBegan => obj(&|s| env.controlled_since_turn_began(s.id)),
         // CR 601.2a, 400.7d.
         PredicateAST::CastFromZone { zone, player } => match subject {
             Subject::Object(s) => match env.spell_origin(s.id) {
@@ -691,7 +799,14 @@ fn eval_pred(
         PredicateAST::HasDesignation { kind } if kind == "HAS_COUNTERS" => {
             obj(&|s| s.counters.values().any(|&n| n > 0))
         }
-        PredicateAST::HasDesignation { kind } => obj(&|s| s.designations.contains(kind)),
+        // CR 701.15b. Goaded by anybody, or as it last was.
+        PredicateAST::HasDesignation { kind } if kind == "GOADED" => {
+            obj(&|s| s.designations.iter().any(|d| d.starts_with("goadedBy")) || env.goaded(s.id))
+        }
+        PredicateAST::HasDesignation { kind } => match subject {
+            Subject::Object(s) => s.designations.contains(kind),
+            Subject::Player(p) => holds_designation(env, p, kind),
+        },
         PredicateAST::HasCounter { kind, compare: c } => match subject {
             Subject::Object(s) => {
                 let n = ctx
@@ -1305,6 +1420,7 @@ pub fn eval_value(
                     | "controller.startingLife"
                     | "controller.permanentLeft"
                     | "controller.descended"
+                    | "controller.landsPlayed"
                     | "turn.firstCombat"
                     | "turn.controllerMain"
                     | "turn.controllerUpkeep"
@@ -1430,6 +1546,14 @@ pub fn eval_value(
                 "controller.totalPower" => Ok(sat_sum(creatures.filter_map(|v| v.power))),
                 _ => Ok(creatures.filter_map(|v| v.power).max().unwrap_or(0)),
             }
+        }
+        // CR 702.140. The permanent keeps its count, also as it last was.
+        ValueExpressionAST::Memory(key) if key == "source.mutations" => {
+            let counts = env.chronicle().map(|record| &record.mutations);
+            Ok(ctx
+                .source
+                .and_then(|id| counts?.get(&id).copied())
+                .unwrap_or(0))
         }
         // CR 613.1d, 613.5. Read current attachments and their evaluated
         // subtypes. A dual-typed object counts once in the union.
@@ -1954,6 +2078,16 @@ fn players_of(
         .collect())
 }
 
+/// Whether the player is the monarch or has the initiative.
+pub(super) fn holds_designation(env: &dyn InterpEnv, player: PlayerId, kind: &str) -> bool {
+    let key = match kind {
+        "monarch" => "controller.monarch",
+        "initiative" => "controller.initiative",
+        _ => return false,
+    };
+    env.condition_fact(player, key).is_some_and(|n| n > 0)
+}
+
 /// The verb of `cost.object.<verb>.type.<name>`, for the payments that record a type.
 fn paid_type_verb(key: &str) -> Option<&str> {
     let (verb, rest) = key.strip_prefix("cost.object.")?.split_once('.')?;
@@ -2025,7 +2159,57 @@ fn eval_history(
             }
             Ok(count)
         }
-        HistoryAST::PermanentsEnteredThisTurn { condition } => {
+        HistoryAST::CountersPutThisTurn {
+            kind,
+            by,
+            condition,
+        } => {
+            let by = match by {
+                Some(by) => Some(players_of(env, ctx, by)?),
+                None => None,
+            };
+            let Some(record) = env.chronicle() else {
+                return Ok(0);
+            };
+            let objects: BTreeSet<ObjectId> =
+                record.counters.keys().map(|(id, _, _)| *id).collect();
+            let mut count = 0_i64;
+            for id in objects {
+                if let Some(pred) = condition {
+                    let Some(view) = known_view(env, id) else {
+                        continue;
+                    };
+                    if !eval_predicate_object(env, ctx, pred, &view)? {
+                        continue;
+                    }
+                }
+                count =
+                    count.saturating_add(record.counters_on(id, kind.as_deref(), by.as_deref()));
+            }
+            Ok(count)
+        }
+        HistoryAST::ScriedOrSurveilledThisTurn { player, action } => {
+            use fineprint_dsl::expr::LibraryLook;
+            let who = players_of(env, ctx, player)?;
+            Ok(env.chronicle().map_or(0, |record| {
+                sat_sum(
+                    record
+                        .looks
+                        .iter()
+                        .filter(|((p, surveil), _)| {
+                            who.contains(p)
+                                && match action {
+                                    None => true,
+                                    Some(LibraryLook::Scry) => !surveil,
+                                    Some(LibraryLook::Surveil) => *surveil,
+                                }
+                        })
+                        .map(|(_, n)| *n),
+                )
+            }))
+        }
+        HistoryAST::PermanentsEnteredThisTurn { condition, per } => {
+            let mut players = BTreeMap::new();
             let mut count = 0_i64;
             for view in env.permanents_entered_this_turn() {
                 if let Some(pred) = condition
@@ -2033,9 +2217,16 @@ fn eval_history(
                 {
                     continue;
                 }
+                if let Some(p) = view.controller {
+                    let n: &mut i64 = players.entry(p).or_default();
+                    *n = n.saturating_add(1);
+                }
                 count = count.saturating_add(1);
             }
-            Ok(count)
+            Ok(match per {
+                Some(per) => greatest(env, ctx, *per, &players),
+                None => count,
+            })
         }
         HistoryAST::CreaturesDiedThisTurn { condition } => {
             let mut n = 0_i64;
@@ -2055,7 +2246,8 @@ fn eval_history(
             to,
             arrived,
             condition,
-        } => zone_changes_this_turn(env, ctx, (*from, *to), *arrived, condition.as_ref()),
+            per,
+        } => zone_changes_this_turn(env, ctx, (*from, *to), *arrived, condition.as_ref(), *per),
         HistoryAST::DamageThisTurn(query) => damage_history(env, ctx, query),
         HistoryAST::ManaSpentToCast {
             reference,

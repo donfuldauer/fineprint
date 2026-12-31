@@ -277,6 +277,18 @@ pub trait InterpEnv {
     fn departed(&self, id: ObjectId) -> Option<ObjectView> {
         self.lki(id)
     }
+    /// The records of past events that the log doesn't have, if the host keeps any.
+    fn chronicle(&self) -> Option<&super::chronicle::Chronicle> {
+        None
+    }
+    /// Whether the permanent has been under its controller's control since this turn began.
+    fn controlled_since_turn_began(&self, _object: ObjectId) -> bool {
+        false
+    }
+    /// CR 701.15b. Whether an effect that applies now goads the permanent.
+    fn goaded(&self, _object: ObjectId) -> bool {
+        false
+    }
     /// Each attacker and creature that blocked it this turn, as they were then.
     fn block_pairs_this_turn(&self) -> &[(ObjectView, ObjectView)] {
         &[]
