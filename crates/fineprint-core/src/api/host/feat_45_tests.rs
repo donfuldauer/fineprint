@@ -494,7 +494,7 @@ fn req_event_001_life_gain_replaced() {
     let cards = instead(draw(json!({"MEMORY":"event.amount"})));
     accept(
         "Enchantment",
-        &[cards.clone()],
+        std::slice::from_ref(&cards),
         &[instead(gain(json!({"MEMORY":"event.amount"})))],
     );
     let (mut w, source) = main_phase();

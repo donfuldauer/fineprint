@@ -240,7 +240,7 @@ fn plays_shared(ability: usize, text: &str) -> Value {
     line(ability, text, ("abilities", json!([node])))
 }
 
-const EXILES: &str = "When this creature enters, exile target card from a graveyard.";
+const EXILES: &str = "When this creature enters, exile target land card from a graveyard.";
 
 /// REQ-ING-007, CR 607.2a. The event filter for cards "exiled with" the source gets the name of the
 /// link, and a line that only names the zone exiles nothing.

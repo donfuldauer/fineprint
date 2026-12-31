@@ -149,9 +149,7 @@ impl World {
         &self,
         id: ObjectId,
     ) -> Option<fineprint_dsl::ability::CostAST> {
-        if self.format.leader.is_none() {
-            return None;
-        }
+        self.format.leader.as_ref()?;
         let (card, n) = self.taxed_card(id).filter(|(_, n)| *n > 0)?;
         let life = i64::try_from(n.saturating_mul(self.tax_life(card)?)).ok()?;
         Some(fineprint_dsl::ability::CostAST::PayLife {

@@ -130,7 +130,7 @@ impl World {
                 && to == id
             {
                 let n = by_source.entry(source).or_default();
-                *n = n.saturating_add(i64::try_from(amount).unwrap_or(i64::MAX));
+                *n = n.saturating_add(amount);
             }
         }
         let most = by_source.into_values().max().unwrap_or(0);

@@ -4303,7 +4303,7 @@ impl World {
                             let mut own = Vec::new();
                             except.retain(|key, value| {
                                 let kept = *value == "OWN";
-                                own.extend(kept.then(|| match key.as_str() {
+                                own.extend(kept.then_some(match key.as_str() {
                                     "power" => crate::layers::CopiedCharacteristic::Power,
                                     _ => crate::layers::CopiedCharacteristic::Toughness,
                                 }));

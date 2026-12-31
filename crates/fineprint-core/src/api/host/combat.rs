@@ -3582,7 +3582,7 @@ impl BlockHost for World {
             .combat_creatures(BlockHost::defending_player(self))
             .map(|(id, _)| id)
             .collect();
-        let all = entry.modification.params.get("blockers").is_none();
+        let all = !entry.modification.params.contains_key("blockers");
         let ids = self.permanents.ids().into_iter().filter(|&id| {
             let blocks = self
                 .permanents

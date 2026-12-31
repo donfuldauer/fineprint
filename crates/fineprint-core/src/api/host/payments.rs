@@ -3016,12 +3016,11 @@ impl World {
                     return false;
                 }
                 // CR 709.5f. The cost of a special action is no cost of a spell or an ability.
-                if let Some(name) = entry.modification.params.get("costKeyword") {
-                    if super::specials::is_special_cost(name)
-                        || !matches!(req.kind, CastKind::Spell { .. })
-                    {
-                        return false;
-                    }
+                if let Some(name) = entry.modification.params.get("costKeyword")
+                    && (super::specials::is_special_cost(name)
+                        || !matches!(req.kind, CastKind::Spell { .. }))
+                {
+                    return false;
                 }
                 // CR 702.6. Test the actual activation, including granted
                 // instances and distinct abilities on the same source.
