@@ -128,7 +128,7 @@ theme_override_constants/separation = 4
 [node name="Report" type="Label" parent="Scroll/Page/Column"]
 unique_name_in_owner = true
 theme_type_variation = &"Hint"
-text = "Click an arrow to move a card."
+text = "Click or drag a card to move it."
 horizontal_alignment = 1
 autowrap_mode = 3
 accessibility_live = 1

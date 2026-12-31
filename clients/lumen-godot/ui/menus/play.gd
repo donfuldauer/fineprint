@@ -18,7 +18,7 @@ var _gaps := {}
 
 func build() -> void:
 	(%BuildDeck as UiButton).visible = not state.formats.is_empty() and state.store_deck.is_valid()
-	(%BuildDeck as UiButton).pressed.connect(menus.go.bind("builder"))
+	(%BuildDeck as UiButton).pressed.connect(func() -> void: menus.edit(Menus.Opening.new(_plan.format, _decks[_plan.seats[0].deck] if _decks else null)))
 	(%Start as PrimaryButton).pressed.connect(_begin)
 	(%Unread as UiButton).pressed.connect(func() -> void: GapSheet.show_gaps(menus, _gaps, state.cards))
 	if state.formats.is_empty():
@@ -69,7 +69,11 @@ func build() -> void:
 		UiKit.sfx("card.shuffle"))
 	_seats()
 
-func _safe(n: int) -> int: return n if n >= 0 and n < _decks.size() else 0
+## The deck itself, or the first one that can be played.
+func _safe(n: int) -> int:
+	if n >= 0 and n < _decks.size() and not _decks[n].unfinished: return n
+	return maxi(0, _decks.find_custom(func(d: UiTypes.DeckListing) -> bool: return not d.unfinished))
+func _ready_to_play() -> bool: return _plan.seats.all(func(s: UiTypes.SeatSetup) -> bool: return s.deck < _decks.size() and not _decks[s.deck].unfinished)
 func _seat(i: int) -> UiTypes.SeatSetup:
 	var s := UiTypes.SeatSetup.new()
 	s.human = i == 0
@@ -79,7 +83,10 @@ func _seat(i: int) -> UiTypes.SeatSetup:
 func _shelf() -> void:
 	var cards: Array[UiButton] = []
 	for i in _decks.size():
-		var card := (DECK.instantiate() as DeckCard).fill(_decks[i])
+		var card := (DECK.instantiate() as DeckCard).fill(_decks[i], DeckCatalog.of(state.cards).face_of(_decks[i].cover) if _decks[i].cover else null)
+		if _decks[i].unfinished:
+			card.disabled = true
+			card.modulate.a = 0.55
 		card.mouse_entered.connect(_preview.bind(i))
 		cards.append(card)
 		%Shelf.add_child(card)
@@ -123,7 +130,7 @@ func _change_format(id: Variant) -> void:
 	var at := state.formats.find_custom(func(f: UiTypes.FormatInfo) -> bool: return f.id == id)
 	var next: Dictionary = state.decks_for.call(id)
 	var mine := _decks[_plan.seats[0].deck].name if _decks else ""
-	var kept: int = next.decks.find_custom(func(d: UiTypes.DeckListing) -> bool: return d.name == mine)
+	var kept: int = next.decks.find_custom(func(d: UiTypes.DeckListing) -> bool: return d.name == mine and not d.unfinished)
 	var seats: Array[UiTypes.SeatSetup] = []
 	for i in state.formats[at].min_players:
 		var old: UiTypes.SeatSetup = _plan.seats[i] if i < _plan.seats.size() else null
@@ -155,7 +162,7 @@ func _seats() -> void:
 	(%LengthRow as Control).visible = _plan.seats.size() == 2
 	(%Others as Divider).text = "Opponents" if _plan.seats.size() > 2 else "Opponent"
 	for i in range(1, _plan.seats.size()):
-		var row := (SEAT.instantiate() as SeatRow).fill(_plan.seats[i], i + 1, _decks, size.x < 390)
+		var row := (SEAT.instantiate() as SeatRow).fill(_plan.seats[i], i + 1, _decks, size.x < 390, state.cards)
 		row.changed.connect(_say)
 		row.fit(UiKit.narrow(self))
 		%Seats.add_child(row)
@@ -164,7 +171,7 @@ func _seats() -> void:
 func _say() -> void:
 	var people := _plan.seats.filter(func(s: UiTypes.SeatSetup) -> bool: return s.human).size()
 	var mine := _decks[_plan.seats[0].deck].name if _decks else ""
-	(%Start as PrimaryButton).say("Start the match", "Watch the bots play" if people == 0 else "Shared device: hands stay hidden between turns" if people > 1 else mine, _seed_ok and not _decks.is_empty())
+	(%Start as PrimaryButton).say("Start the match", "Watch the bots play" if people == 0 else "Shared device: hands stay hidden between turns" if people > 1 else mine, _seed_ok and _ready_to_play())
 	_look_for_gaps()
 
 ## Tells which cards of these decks the engine doesn't fully know. It never holds up the match.

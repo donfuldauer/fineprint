@@ -6231,3 +6231,9 @@ Change:
   - PROTECTION parameter keepAttached.
   - PROHIBITION CAST moreSpells.
   - DAMAGE_RULE LEAVE_ONE_LOYALTY.
+
+## CR-405 — Card catalog for deck builders
+Requested by: bindings (REQ-BND-001, REQ-FMT-001)   Kind: additive   Status: open
+Change:
+- **Engine API:** `getCardCatalog()` lists the printed cards of the loaded database. `formats` names the formats, and `cards` gives each card id one letter for each of them and one for how much of the card is read.
+- **Reason:** a client can hide cards that a format does not allow, and can mark cards with unread lines, before it starts a match. Nothing else changes: deck validation and the ban list that a client may supply stay as they are.

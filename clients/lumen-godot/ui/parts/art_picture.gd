@@ -35,6 +35,16 @@ func portrait() -> ArtPicture:
 	radius = 9999
 	return self
 
+## The front of a deck: its illustration, or a detail of its leading card.
+func show_front(deck: UiTypes.DeckListing, card: CardFace = null) -> void:
+	slug = deck.hero if deck else ""
+	if texture or card == null or not UiKit.portrait.is_valid(): return
+	var painted: Texture2D = await UiKit.portrait.call(card, 640)
+	if painted == null or slug != (deck.hero if deck else ""): return
+	focus = Vector2(0.5, 0.21)
+	zoom = 1.3
+	texture = painted
+
 func _set_slug(v: String) -> void:
 	slug = v
 	if v: texture = UiKit.art.call(v) if UiKit.art.is_valid() else null

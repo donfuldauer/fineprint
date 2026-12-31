@@ -58,25 +58,32 @@ fn req_api_002_catalog_lists_every_card() {
     let mut card = cards[0].clone();
     card["cardDefId"] = json!("test.catalog");
     card["supportStatus"] = json!("PARTIAL");
-    card["legalities"] = json!({"alpha":"BANNED","beta":"RESTRICTED","gamma":"NOT_LEGAL","delta":"LEGAL"});
+    card["legalities"] =
+        json!({"alpha":"BANNED","beta":"RESTRICTED","gamma":"NOT_LEGAL","delta":"LEGAL"});
     let card: CardDefinitionDSL = serde_json::from_value(card).unwrap();
     let report = engine
-        .call(
-            "registerCardDefinitions",
-            json!([[card.seal().unwrap()]]),
-        )
+        .call("registerCardDefinitions", json!([[card.seal().unwrap()]]))
         .unwrap();
     assert_eq!(report["accepted"], json!(["test.catalog"]), "{report}");
     let catalog = engine.call("getCardCatalog", json!([])).unwrap();
     let formats = catalog["formats"].as_array().unwrap();
-    let row: Vec<char> = catalog["cards"]["test.catalog"].as_str().unwrap().chars().collect();
+    let row: Vec<char> = catalog["cards"]["test.catalog"]
+        .as_str()
+        .unwrap()
+        .chars()
+        .collect();
     assert_eq!(row.len(), formats.len() + 1);
     let at = |id: &str| row[formats.iter().position(|f| f == id).unwrap()];
-    assert_eq!([at("alpha"), at("beta"), at("gamma"), at("delta")], ['B', 'R', 'N', 'L']);
+    assert_eq!(
+        [at("alpha"), at("beta"), at("gamma"), at("delta")],
+        ['B', 'R', 'N', 'L']
+    );
     assert_eq!(row[formats.len()], 'P');
     assert_eq!(catalog["cards"].as_object().unwrap().len(), 3);
     // A card that doesn't name a format isn't legal there.
-    let other = catalog["cards"][cards[1]["cardDefId"].as_str().unwrap()].as_str().unwrap();
+    let other = catalog["cards"][cards[1]["cardDefId"].as_str().unwrap()]
+        .as_str()
+        .unwrap();
     let alpha = formats.iter().position(|f| f == "alpha").unwrap();
     assert_eq!(other.as_bytes()[alpha], b'N');
 }

@@ -62,7 +62,7 @@ var _pool: Array[CardNode] = []
 var _arts := PrintCache.new(40)
 var _inks := PrintCache.new(14)
 var _tiles := PrintCache.new(40)
-var _portraits := PrintCache.new(260)
+var _portraits := PrintCache.new(160)
 ## Slug to whether there is an illustration.
 var _known := {}
 static var _reliefs: Dictionary[String, Texture2D] = {}

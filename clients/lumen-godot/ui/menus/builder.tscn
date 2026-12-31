@@ -4,7 +4,12 @@
 [ext_resource type="Theme" path="res://ui/theme.tres" id="2_theme"]
 [ext_resource type="Script" path="res://ui/parts/ui_button.gd" id="3_ui_button"]
 
-[ext_resource type="Script" path="res://ui/parts/auto_grid.gd" id="4_grid"]
+[ext_resource type="PackedScene" path="res://ui/parts/search_field.tscn" id="4_search"]
+[ext_resource type="Script" path="res://ui/parts/segments.gd" id="5_segments"]
+[ext_resource type="Script" path="res://ui/parts/card_wall.gd" id="6_wall"]
+[ext_resource type="Script" path="res://ui/parts/deck_piles.gd" id="7_piles"]
+[ext_resource type="Script" path="res://ui/parts/glass_panel.gd" id="8_glass"]
+[ext_resource type="ShaderMaterial" path="res://ui/materials/glass.tres" id="9_glass"]
 
 [node name="Builder" type="Control"]
 script = ExtResource("1_builder")
@@ -32,33 +37,98 @@ theme_override_constants/margin_right = 12
 
 [node name="Frame" type="VBoxContainer" parent="Gutter"]
 unique_name_in_owner = true
-theme_override_constants/separation = 12
+theme_override_constants/separation = 10
 
 [node name="Header" type="HBoxContainer" parent="Gutter/Frame"]
 unique_name_in_owner = true
+theme_override_constants/separation = 8
 
 [node name="Cancel" type="Button" parent="Gutter/Frame/Header"]
 unique_name_in_owner = true
 script = ExtResource("3_ui_button")
-text = "Cancel"
+theme_type_variation = &"RoundButton"
+least = Vector2(36, 36)
+symbol = "back"
+symbol_size = 17
+icon_alignment = 1
+accessibility_name = "Close deck builder"
+tooltip_text = "Close deck builder"
+size_flags_vertical = 4
+sfx = "ui.back"
 
-[node name="Title" type="Label" parent="Gutter/Frame/Header"]
-unique_name_in_owner = true
-theme_type_variation = &"Heading"
+[node name="NameBox" type="PanelContainer" parent="Gutter/Frame/Header"]
+theme_type_variation = &"FieldBox"
 size_flags_horizontal = 3
-text = "Deck builder"
+size_flags_stretch_ratio = 2.0
+
+[node name="NameEdit" type="LineEdit" parent="Gutter/Frame/Header/NameBox"]
+unique_name_in_owner = true
+placeholder_text = "Name your deck"
+max_length = 80
+accessibility_name = "Deck name"
+
+[node name="Formats" type="OptionButton" parent="Gutter/Frame/Header"]
+unique_name_in_owner = true
+fit_to_longest_item = false
 clip_text = true
+accessibility_name = "Deck format"
+tooltip_text = "Deck format"
+size_flags_horizontal = 3
+
+[node name="Gap" type="Control" parent="Gutter/Frame/Header"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 3.0
+mouse_filter = 2
+
+[node name="Undo" type="Button" parent="Gutter/Frame/Header"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+least = Vector2(36, 36)
+symbol = "undo"
+symbol_size = 17
+icon_alignment = 1
+accessibility_name = "Undo"
+tooltip_text = "Undo"
+size_flags_vertical = 4
+
+[node name="Redo" type="Button" parent="Gutter/Frame/Header"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"RoundButton"
+least = Vector2(36, 36)
+symbol = "undo"
+symbol_size = 17
+icon_alignment = 1
+accessibility_name = "Redo"
+tooltip_text = "Redo"
+size_flags_vertical = 4
+
+[node name="Discard" type="Button" parent="Gutter/Frame/Header"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Discard changes"
+least = Vector2(0, 36)
 
 [node name="Import" type="Button" parent="Gutter/Frame/Header"]
 unique_name_in_owner = true
 script = ExtResource("3_ui_button")
 text = "Import list"
+least = Vector2(0, 36)
+
+[node name="Copy" type="Button" parent="Gutter/Frame/Header"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Copy list"
+least = Vector2(0, 36)
 
 [node name="Save" type="Button" parent="Gutter/Frame/Header"]
 unique_name_in_owner = true
-theme_type_variation = &"PrimaryButton"
 script = ExtResource("3_ui_button")
+theme_type_variation = &"PrimaryButton"
 text = "Save deck"
+least = Vector2(0, 36)
 
 [node name="Incoming" type="HBoxContainer" parent="Gutter/Frame"]
 unique_name_in_owner = true
@@ -77,33 +147,11 @@ unique_name_in_owner = true
 script = ExtResource("3_ui_button")
 text = "Cancel import"
 
-[node name="Source" type="HBoxContainer" parent="Gutter/Frame"]
+[node name="Resumed" type="Label" parent="Gutter/Frame"]
 unique_name_in_owner = true
-
-[node name="Formats" type="OptionButton" parent="Gutter/Frame/Source"]
-unique_name_in_owner = true
-size_flags_horizontal = 3
-fit_to_longest_item = false
-clip_text = true
-accessibility_name = "Format"
-
-[node name="Starting" type="OptionButton" parent="Gutter/Frame/Source"]
-unique_name_in_owner = true
-size_flags_horizontal = 3
-fit_to_longest_item = false
-clip_text = true
-accessibility_name = "Starting deck"
-
-[node name="New" type="Button" parent="Gutter/Frame/Source"]
-unique_name_in_owner = true
-script = ExtResource("3_ui_button")
-text = "New deck"
-
-[node name="Delete" type="Button" parent="Gutter/Frame/Source"]
-unique_name_in_owner = true
-theme_type_variation = &"DangerButton"
-script = ExtResource("3_ui_button")
-text = "Delete"
+theme_type_variation = &"Hint"
+text = "Your unsaved changes are back."
+visible = false
 
 [node name="Pages" type="HBoxContainer" parent="Gutter/Frame"]
 unique_name_in_owner = true
@@ -120,7 +168,7 @@ unique_name_in_owner = true
 clip_text = true
 size_flags_horizontal = 3
 script = ExtResource("3_ui_button")
-text = "Draft"
+text = "Your deck"
 
 [node name="Body" type="HBoxContainer" parent="Gutter/Frame"]
 unique_name_in_owner = true
@@ -130,147 +178,196 @@ theme_override_constants/separation = 16
 [node name="Catalog" type="VBoxContainer" parent="Gutter/Frame/Body"]
 unique_name_in_owner = true
 size_flags_horizontal = 3
-size_flags_stretch_ratio = 1.55
+theme_override_constants/separation = 8
 
-[node name="Search" type="LineEdit" parent="Gutter/Frame/Body/Catalog"]
-unique_name_in_owner = true
-placeholder_text = "Search by name, type or rules"
-accessibility_name = "Search cards"
-clear_button_enabled = true
-max_length = 200
+[node name="Finder" type="HFlowContainer" parent="Gutter/Frame/Body/Catalog"]
+theme_override_constants/h_separation = 10
+theme_override_constants/v_separation = 8
 
-[node name="Filters" type="HBoxContainer" parent="Gutter/Frame/Body/Catalog"]
-unique_name_in_owner = true
-
-[node name="Color" type="OptionButton" parent="Gutter/Frame/Body/Catalog/Filters"]
+[node name="Search" parent="Gutter/Frame/Body/Catalog/Finder" instance=ExtResource("4_search")]
 unique_name_in_owner = true
 size_flags_horizontal = 3
-fit_to_longest_item = false
-clip_text = true
-accessibility_name = "Color"
+custom_minimum_size = Vector2(230, 38.4)
 
-[node name="Type" type="OptionButton" parent="Gutter/Frame/Body/Catalog/Filters"]
+[node name="Views" type="PanelContainer" parent="Gutter/Frame/Body/Catalog/Finder"]
 unique_name_in_owner = true
-size_flags_horizontal = 3
-fit_to_longest_item = false
-clip_text = true
-accessibility_name = "Type"
+script = ExtResource("5_segments")
+theme_type_variation = &"SegmentsBox"
+size_flags_vertical = 4
 
-[node name="Reset" type="Button" parent="Gutter/Frame/Body/Catalog/Filters"]
+[node name="Help" type="Button" parent="Gutter/Frame/Body/Catalog/Finder"]
 unique_name_in_owner = true
 script = ExtResource("3_ui_button")
-text = "Reset"
+text = "?"
+least = Vector2(0, 36)
+accessibility_name = "Typed searches"
+tooltip_text = "Typed searches"
+size_flags_vertical = 4
 
-[node name="Pager" type="HBoxContainer" parent="Gutter/Frame/Body/Catalog"]
+[node name="Size" type="HSlider" parent="Gutter/Frame/Body/Catalog/Finder"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 0)
+size_flags_vertical = 4
+min_value = 96.0
+max_value = 420.0
+step = 4.0
+value = 176.0
+accessibility_name = "Card size"
+tooltip_text = "Card size"
 
-[node name="Prev" type="Button" parent="Gutter/Frame/Body/Catalog/Pager"]
+[node name="Filters" type="HFlowContainer" parent="Gutter/Frame/Body/Catalog"]
 unique_name_in_owner = true
-script = ExtResource("3_ui_button")
-text = "Previous"
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
 
-[node name="Matches" type="Label" parent="Gutter/Frame/Body/Catalog/Pager"]
+[node name="Matches" type="Label" parent="Gutter/Frame/Body/Catalog"]
 unique_name_in_owner = true
 theme_type_variation = &"Hint"
-size_flags_horizontal = 3
-horizontal_alignment = 1
 clip_text = true
-
-[node name="Next" type="Button" parent="Gutter/Frame/Body/Catalog/Pager"]
-unique_name_in_owner = true
-script = ExtResource("3_ui_button")
-text = "Next"
+accessibility_live = 1
 
 [node name="Wall" type="ScrollContainer" parent="Gutter/Frame/Body/Catalog"]
 unique_name_in_owner = true
+script = ExtResource("6_wall")
 size_flags_vertical = 3
-horizontal_scroll_mode = 0
-follow_focus = true
+accessibility_name = "Collection results"
 
-[node name="Cards" type="Container" parent="Gutter/Frame/Body/Catalog/Wall"]
+[node name="Nothing" type="CenterContainer" parent="Gutter/Frame/Body/Catalog"]
 unique_name_in_owner = true
-size_flags_horizontal = 3
-script = ExtResource("4_grid")
-columns = 3
-fill = true
-gap = Vector2(12, 12)
+visible = false
+size_flags_vertical = 3
+
+[node name="Empty" type="VBoxContainer" parent="Gutter/Frame/Body/Catalog/Nothing"]
+
+[node name="Text" type="Label" parent="Gutter/Frame/Body/Catalog/Nothing/Empty"]
+theme_type_variation = &"Empty"
+text = "No card fits."
+horizontal_alignment = 1
+
+[node name="ResetToo" type="Button" parent="Gutter/Frame/Body/Catalog/Nothing/Empty"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+text = "Reset filters"
+least = Vector2(0, 36)
+
+[node name="Piles" type="ScrollContainer" parent="Gutter/Frame/Body/Catalog"]
+unique_name_in_owner = true
+visible = false
+script = ExtResource("7_piles")
+size_flags_vertical = 3
+accessibility_name = "Deck as pictures"
 
 [node name="Panel" type="PanelContainer" parent="Gutter/Frame/Body"]
 unique_name_in_owner = true
-theme_type_variation = &"Glass"
-size_flags_horizontal = 3
+script = ExtResource("8_glass")
+theme_type_variation = &"GlassSlim"
+material = ExtResource("9_glass")
 
 [node name="Editor" type="VBoxContainer" parent="Gutter/Frame/Body/Panel"]
 unique_name_in_owner = true
+theme_override_constants/separation = 7
 
-[node name="NameEdit" type="LineEdit" parent="Gutter/Frame/Body/Panel/Editor"]
+[node name="Front" type="HBoxContainer" parent="Gutter/Frame/Body/Panel/Editor"]
 unique_name_in_owner = true
-placeholder_text = "Deck name"
-max_length = 80
-accessibility_name = "Deck name"
+theme_override_constants/separation = 12
 
-[node name="Zones" type="HBoxContainer" parent="Gutter/Frame/Body/Panel/Editor"]
+[node name="Cover" type="Button" parent="Gutter/Frame/Body/Panel/Editor/Front"]
 unique_name_in_owner = true
-
-[node name="Main" type="Button" parent="Gutter/Frame/Body/Panel/Editor/Zones"]
-unique_name_in_owner = true
-clip_text = true
-size_flags_horizontal = 3
 script = ExtResource("3_ui_button")
-text = "Main"
+theme_type_variation = &"Flat"
+least = Vector2(58, 58)
+accessibility_name = "Choose the picture of the deck"
+tooltip_text = "Choose the picture of the deck"
+size_flags_vertical = 4
 
-[node name="Sideboard" type="Button" parent="Gutter/Frame/Body/Panel/Editor/Zones"]
-unique_name_in_owner = true
-clip_text = true
+[node name="Words" type="VBoxContainer" parent="Gutter/Frame/Body/Panel/Editor/Front"]
 size_flags_horizontal = 3
-script = ExtResource("3_ui_button")
-text = "Sideboard"
+size_flags_vertical = 4
+theme_override_constants/separation = 1
 
-[node name="Command" type="Button" parent="Gutter/Frame/Body/Panel/Editor/Zones"]
+[node name="Report" type="Label" parent="Gutter/Frame/Body/Panel/Editor/Front/Words"]
 unique_name_in_owner = true
-clip_text = true
-size_flags_horizontal = 3
-script = ExtResource("3_ui_button")
-text = "Command"
-
-[node name="Preset" type="Label" parent="Gutter/Frame/Body/Panel/Editor"]
-unique_name_in_owner = true
-theme_type_variation = &"Hint"
+theme_type_variation = &"Strong"
 autowrap_mode = 3
-
-[node name="Makeup" type="Label" parent="Gutter/Frame/Body/Panel/Editor"]
-unique_name_in_owner = true
-theme_type_variation = &"Hint"
-clip_text = true
-
-[node name="Validation" type="ScrollContainer" parent="Gutter/Frame/Body/Panel/Editor"]
-unique_name_in_owner = true
-horizontal_scroll_mode = 0
-follow_focus = true
-custom_minimum_size = Vector2(0, 58)
-
-[node name="Checked" type="VBoxContainer" parent="Gutter/Frame/Body/Panel/Editor/Validation"]
-size_flags_horizontal = 3
-
-[node name="Report" type="Label" parent="Gutter/Frame/Body/Panel/Editor/Validation/Checked"]
-unique_name_in_owner = true
-theme_type_variation = &"Hint"
-size_flags_horizontal = 3
-autowrap_mode = 3
+max_lines_visible = 3
+text_overrun_behavior = 3
 accessibility_live = 1
 
-[node name="Findings" type="VBoxContainer" parent="Gutter/Frame/Body/Panel/Editor/Validation/Checked"]
+[node name="Makeup" type="Label" parent="Gutter/Frame/Body/Panel/Editor/Front/Words"]
 unique_name_in_owner = true
+theme_type_variation = &"Hint"
+autowrap_mode = 3
+
+[node name="Curve" type="HBoxContainer" parent="Gutter/Frame/Body/Panel/Editor"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 78)
+theme_override_constants/separation = 2
+accessibility_name = "Mana curve"
+
+[node name="Mana" type="HFlowContainer" parent="Gutter/Frame/Body/Panel/Editor"]
+unique_name_in_owner = true
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 2
+
+[node name="Basics" type="HFlowContainer" parent="Gutter/Frame/Body/Panel/Editor"]
+unique_name_in_owner = true
+theme_override_constants/h_separation = 5
+theme_override_constants/v_separation = 5
+accessibility_name = "Basic lands"
+
+[node name="Orders" type="HFlowContainer" parent="Gutter/Frame/Body/Panel/Editor"]
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
+
+[node name="Grouping" type="OptionButton" parent="Gutter/Frame/Body/Panel/Editor/Orders"]
+unique_name_in_owner = true
+fit_to_longest_item = false
+clip_text = true
+accessibility_name = "Group the deck by"
+tooltip_text = "Group the deck by"
 size_flags_horizontal = 3
-visible = false
+custom_minimum_size = Vector2(110, 0)
+
+[node name="Suggest" type="Button" parent="Gutter/Frame/Body/Panel/Editor/Orders"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"ChipSmall"
+text = "Suggest lands"
+least = Vector2(0, 36)
+
+[node name="Hand" type="Button" parent="Gutter/Frame/Body/Panel/Editor/Orders"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+theme_type_variation = &"ChipSmall"
+text = "Sample hand"
+least = Vector2(0, 36)
 
 [node name="List" type="ScrollContainer" parent="Gutter/Frame/Body/Panel/Editor"]
 unique_name_in_owner = true
 size_flags_vertical = 3
 horizontal_scroll_mode = 0
 follow_focus = true
+accessibility_name = "Deck contents"
 
 [node name="Rows" type="VBoxContainer" parent="Gutter/Frame/Body/Panel/Editor/List"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="More" type="Button" parent="Gutter/Frame/Body/Panel/Editor"]
+unique_name_in_owner = true
+script = ExtResource("3_ui_button")
+least = Vector2(0, 36)
+visible = false
+toggle_mode = true
+
+[node name="Validation" type="ScrollContainer" parent="Gutter/Frame/Body/Panel/Editor"]
+unique_name_in_owner = true
+visible = false
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Findings" type="VBoxContainer" parent="Gutter/Frame/Body/Panel/Editor/Validation"]
 unique_name_in_owner = true
 size_flags_horizontal = 3
 
@@ -279,9 +376,15 @@ unique_name_in_owner = true
 wait_time = 0.15
 one_shot = true
 
-[node name="Confirm" type="ConfirmationDialog" parent="."]
+[node name="Typing" type="Timer" parent="."]
 unique_name_in_owner = true
-title = "Deck builder"
+wait_time = 0.12
+one_shot = true
+
+[node name="Keeping" type="Timer" parent="."]
+unique_name_in_owner = true
+wait_time = 0.4
+one_shot = true
 
 [node name="Importer" type="ConfirmationDialog" parent="."]
 unique_name_in_owner = true

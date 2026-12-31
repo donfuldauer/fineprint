@@ -35,7 +35,8 @@ var _text := "Card name"
 
 func show_face(face: CardFace, _status: CardStatus) -> void:
 	var lines := RegEx.create_from_string("\\s+")
-	_text = lines.sub(String(face.get(field)), " ", true).left(120)
+	# A card with two sides has room for the name of its front only.
+	_text = lines.sub(DeckCatalog.front_name(face.name) if field == "name" else String(face.get(field)), " ", true).left(120)
 	if uppercase: _text = _text.to_upper()
 	if in_paper_ink: color = CardPalette.ink(CardPalette.hues(face)[0])
 	if blur_in_mana: blur_color = Color(CardPalette.shared().mana[CardPalette.hues(face)[0]], blur_color.a)

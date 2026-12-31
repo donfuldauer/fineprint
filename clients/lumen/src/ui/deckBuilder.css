@@ -220,3 +220,5 @@ dialog.lx-builder { padding: max(var(--edge), env(safe-area-inset-top)) max(var(
   .db-filters .group { flex-wrap: wrap; }
   .db-menu .drop { left: 0; right: auto; }
 }
+/* The field has its own button for this. */
+.lx-builder input[type="search"]::-webkit-search-cancel-button { display: none; }

@@ -34,6 +34,8 @@ extends Resource
 ## Empty for a land that makes none.
 @export var land_colors := PackedStringArray()
 @export var token := false
+## Code of the set, in upper case. Empty when it is not known.
+@export var edition := ""
 
 ## What a filter by color goes by: the card's own colors, else the mana it makes, else colorless.
 func shown_colors() -> PackedStringArray:

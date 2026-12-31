@@ -25,6 +25,8 @@ For a custom asset path call `await init(url)`, or pass the bytes directly. The 
 exports `@fineprint/wasm/fineprint.wasm`. Register a client-built unsigned database with
 `registerCardDatabase(bytes)` or load sealed synthetic definitions with
 `registerCardDefinitions(cards)`. Submit overrides and behavioral evidence before creating a match.
+`getCardCatalog()` tells for each printed card whether it is legal in each format of its database and
+whether the engine reads all of its lines.
 Pass a complete format, a list of decks and an optional starting player to `createMatch`.
 A large database can be imported in parts, so that a page stays responsive and shows progress:
 `beginCardDatabase(bytes, { receipt })`, then `continueCardDatabase(budget)` until the step is

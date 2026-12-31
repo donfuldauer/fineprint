@@ -76,25 +76,45 @@ presentation data get a generated picture and no invented text.
 
 ### Deck builder
 
-Open **Deck builder** from the main menu, **Play** or **Gallery**. Choose a format, then start
-from a copy of a preset, a saved deck or **New deck**. Search names, card types and rules text,
-filter by color or type, and select a card picture to inspect it. **Add** puts a copy on the
-active **Main**, **Sideboard** or **Command zone** tab. In Leader formats, the crown on a main-deck
-card puts it in the command zone too. It still counts toward the main total. Scheme, plane and
-venue decks live in the command zone alone and may repeat cards.
+**Deck builder** in the main menu opens the decks of a format. Each one shows a picture, its colors
+and its size, and whether it is unfinished. **New deck** starts from nothing and **Import list** from
+a list. A supplied deck opens as a copy. Your own decks can be edited, copied and deleted. **Play**
+and **Gallery** lead here too.
 
-**Import list** accepts [pasted lists](../decklist/README.md) or files up to 2 MiB. Use UTF-8 or UTF-16 with a byte
-order mark for local files. Lumen detects the list format and matches
-names or IDs against the loaded collection. Check the preview and any printing or sideboard
-warnings before replacing a draft. A missing or ambiguous card needs a matching collection or
-a specific ID. Use **Settings** to load a different collection.
+**Finding cards.** The collection is one long wall, and a slider sets the size of its cards.
 
-The engine checks edits for the chosen format. Every finding stands on its card with the rule
-behind it and with what the engine cannot do yet. Resolve errors before saving. The ban list is not
-checked. A format that no supplied deck fits starts with an empty deck. **Save deck** selects the deck for play and stores it in this
-browser for this database and format. Reload the same database to see its saved decks. Saving
-requires local storage and a secure context such as localhost or HTTPS. **Cancel** or Escape
-leaves the original deck untouched.
+- Type a name, a type or words of the rules text. The closest names come first.
+- Colors, mana values, types, rarity and set are buttons that you can combine. **Only these** leaves
+  out cards with other colors. The list sorts by color, mana value, name, rarity or most copies.
+- Cards that are not legal in the format stay hidden until you turn that off. **Fully read only**
+  hides the cards with lines that the engine does not read.
+- Typed searches work in the same field, such as `t:elf mv<=2`, `o:draw`, `c:rg`, `pow>=4`,
+  `r>=rare`, `s:abc`, `-t:elf` or `t:elf or t:orc`. The **?** button lists them. Lumen names the
+  words that it does not understand.
+
+**Building the deck.** Click a card to add it, and right-click it, or hold it on a touch screen, to
+see it large. A badge counts the copies in the deck. Click a row of the deck to take one copy out.
+Rest the pointer on a row to see its card. The sideboard and, where the format has one, the command
+zone are below the main deck. Click the name of a section to send new cards there, or drag cards
+between the sections. In Leader formats, a leader in the command zone still counts toward the main
+total. Scheme, plane and venue decks live in the command zone alone and may repeat cards.
+
+The deck shows its mana curve, and the mana it needs beside the lands that make it. Click a bar to see
+only those cards. **Suggest lands** fills the deck up with basic lands. **My deck** shows the deck as
+piles of cards, and **Sample hand** draws an opening hand. Undo and redo take back every change
+(Ctrl or Cmd with Z). **Copy list** puts the deck on the clipboard as text.
+
+**Import list** accepts [pasted lists](../decklist/README.md) or files up to 2 MiB. Use UTF-8 or
+UTF-16 with a byte order mark for local files. Lumen detects the list format and matches names or IDs
+against the loaded collection. Check the preview and any printing or sideboard warnings before
+replacing a draft. A missing or ambiguous card needs a matching collection or a specific ID.
+
+**Checks and saving.** The engine checks every change for the chosen format. Each finding stands on
+its card with the rule behind it and with what the engine cannot do yet. Cards that the database marks
+as banned, restricted or not legal get a warning, which does not stop you from playing the deck.
+**Save deck** stores the deck in this browser for this database and format, also while it is
+unfinished. Only a finished deck can be chosen for play. Leaving the page keeps the draft, and the
+next visit continues it. Saving requires local storage and a secure context such as localhost or HTTPS.
 
 ## Layout
 

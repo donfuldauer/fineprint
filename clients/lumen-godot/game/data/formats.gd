@@ -8,7 +8,7 @@ extends Resource
 ## Format id to [name, description].
 @export var texts: Dictionary[String, PackedStringArray] = {}
 
-func describe(id: String, least: int, most: int) -> UiTypes.FormatInfo:
+func describe(id: String, least: int, most: int, size := 60) -> UiTypes.FormatInfo:
 	var info := UiTypes.FormatInfo.new()
 	var text: PackedStringArray = texts.get(id, PackedStringArray([CardPack.words(id), "Rules preset supplied by the engine."]))
 	info.id = id
@@ -16,4 +16,5 @@ func describe(id: String, least: int, most: int) -> UiTypes.FormatInfo:
 	info.blurb = text[1]
 	info.min_players = least
 	info.max_players = most
+	info.size = size
 	return info

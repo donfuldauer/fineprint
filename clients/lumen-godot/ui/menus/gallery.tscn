@@ -224,4 +224,4 @@ least_width = 169.6
 [node name="BuildDeck" type="Button" parent="Frame/Bar/Row"]
 unique_name_in_owner = true
 script = ExtResource("3_ui_button")
-text = "Build deck"
+text = "Decks"
