@@ -130,7 +130,7 @@ impl RestartHost for World {
                 .defs
                 .get(&obj.card)
                 .ok_or_else(|| failure("missing restart definition".into()))?;
-            // CR 114.1. An emblem is no card, so the new game does not have it.
+            // An emblem is no card, so the new game does not have it.
             if in_command
                 && def.faces.first().is_some_and(|f| {
                     f.name.is_empty() && f.card_types.is_empty() && !f.abilities.is_empty()
