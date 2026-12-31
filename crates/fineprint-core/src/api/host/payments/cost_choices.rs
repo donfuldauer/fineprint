@@ -26,6 +26,14 @@ pub(super) fn one_of(rule: &RuleModification) -> Option<&str> {
     .then_some(name)
 }
 
+/// The least X that `rule` allows with the `chosen` additional costs, if it says anything of them.
+fn least_with(rule: &RuleModification, chosen: &[&RuleModification]) -> Option<u64> {
+    let name = rule.params.get(super::super::symbols::IF_ADDITIONAL)?;
+    let paid = |r: &&RuleModification| r.params.get("keyword") == Some(name);
+    chosen.iter().any(paid).then_some(())?;
+    rule.params.get("xMin")?.as_u64()
+}
+
 /// The rules of `face` about its own X.
 fn x_rules(face: &CardFaceDSL) -> impl Iterator<Item = &RuleModification> {
     let effects = face.abilities.iter().flat_map(|a| match a {
@@ -103,14 +111,29 @@ impl World {
         let Some(face) = self.spell_face(req.object, *face_index, cast_mode) else {
             return false;
         };
-        x_rules(face).any(|rule| {
-            let Some(name) = rule.params.get(super::super::symbols::IF_ADDITIONAL) else {
-                return false;
-            };
-            let least = rule.params.get("xMin").and_then(Value::as_u64);
-            least.is_some_and(|n| costs.x.unwrap_or(0) < n)
-                && chosen.iter().any(|r| r.params.get("keyword") == Some(name))
-        })
+        x_rules(face)
+            .any(|rule| least_with(rule, &chosen).is_some_and(|least| costs.x.unwrap_or(0) < least))
+    }
+
+    /// CR 107.3a. The least X from `low` on that the spell allows with the `additional` costs.
+    pub(super) fn least_x(&self, req: &CastRequest, additional: &[u32], low: u64) -> u64 {
+        let CastKind::Spell {
+            cast_mode,
+            face_index,
+        } = &req.kind
+        else {
+            return low;
+        };
+        let Some(face) = self.spell_face(req.object, *face_index, cast_mode) else {
+            return low;
+        };
+        let rules = self.additional_rules(req);
+        let chosen: Vec<_> = additional
+            .iter()
+            .filter_map(|&slot| additional_at(&rules, slot as usize))
+            .collect();
+        let needed = x_rules(face).filter_map(|rule| least_with(rule, &chosen));
+        needed.fold(low, u64::max)
     }
 
     /// CR 601.2c, 601.2f, 701.59a. Fixes how much evidence is collected, if that is counted. The

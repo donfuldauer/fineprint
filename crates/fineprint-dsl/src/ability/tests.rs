@@ -374,7 +374,7 @@ fn req_dsl_005_kind_selects_variant() {
 /// REQ-DSL-006: EventKind is closed with exactly the 70 names, in order.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
-    const NAMES: [&str; 92] = [
+    const NAMES: [&str; 93] = [
         "ZONE_CHANGE",
         "ENTERS",
         "DIES",

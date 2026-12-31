@@ -2401,7 +2401,9 @@ impl World {
                         costs: CostChoice {
                             alternative,
                             additional: additional.to_vec(),
-                            x: spec.x_range.map(|(low, _)| low),
+                            x: spec
+                                .x_range
+                                .map(|(low, _)| board.least_x(req, additional, low)),
                             harmonize,
                             ..CostChoice::default()
                         },
@@ -13747,6 +13749,22 @@ mod printed_cost_tests {
                     .sum();
                 let mut session = ChoiceSession::start(w.clone(), run).unwrap();
                 let first = session.pending().unwrap();
+                let crate::choice::ChoicePayload::ChooseCostsAndX {
+                    additional_costs, ..
+                } = &first.payload
+                else {
+                    panic!("cost announcement")
+                };
+                // Three mana: a repeated cost is listed as often as it can be paid.
+                let listed = if multi && fees[0] == "{2}" {
+                    1
+                } else {
+                    labels.len()
+                };
+                assert_eq!(additional_costs.len(), listed);
+                if slots.len() > listed {
+                    continue;
+                }
                 let mut answer = first.default_on_timeout.clone();
                 let ChoiceResponse::ConfigureCosts { additional, .. } = &mut answer else {
                     panic!("cost announcement")
@@ -13763,12 +13781,6 @@ mod printed_cost_tests {
                 };
                 let replay = ChoiceSession::replay(w.clone(), run, session.answers()).unwrap();
                 assert_eq!(replay.state_hash(), session.state_hash());
-                if cost > 3 {
-                    assert!(state.play.stack.is_empty());
-                    assert!(state.zones.contents(ZoneId::Hand(PLAYER)).contains(&id));
-                    assert_eq!(state.mana_pool(PLAYER).len(), 3);
-                    continue;
-                }
                 assert_eq!(state.mana_pool(PLAYER).len(), 3 - cost);
                 let history = state
                     .memories
