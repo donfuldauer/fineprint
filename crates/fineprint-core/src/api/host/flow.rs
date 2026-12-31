@@ -437,6 +437,25 @@ impl World {
             payer,
             spell,
         ));
+        // CR 601.3b. The next spell uses the timing up, whenever it is cast.
+        for entry in self
+            .play
+            .rules
+            .applying(fineprint_dsl::ability::RuleKind::TimingPermission, payer)
+        {
+            let params = &entry.modification.params;
+            if entry.action() == Some("CAST")
+                && params.get("nextCast").is_some_and(|v| *v == true)
+                && let Some(raw) = params
+                    .get("resolvedPriceId")
+                    .and_then(serde_json::Value::as_u64)
+                && (!params.contains_key("objects")
+                    || interp::InterpEnv::object(self, spell)
+                        .is_some_and(|view| self.covers(entry, &view)))
+            {
+                forced.push(EffectId::new(raw));
+            }
+        }
         if !forced.is_empty() {
             self.expire_flow_with(None, forced)?;
             self.play.rules = self.live_rules()?;
@@ -789,6 +808,10 @@ impl FlowHost for World {
         self.detect_events(&[occurrence])
     }
 
+    fn vote_finished(&mut self, votes: &[(PlayerId, VoteChoice)]) -> Result<(), Interrupt> {
+        self.detect_vote(votes)
+    }
+
     fn record_vote(
         &mut self,
         voter: PlayerId,
@@ -851,10 +874,29 @@ impl FlowHost for World {
                 ..
             } => ZoneChangeCause::Exile,
             Instruction::Move { .. } => ZoneChangeCause::Other,
+            Instruction::CounterSpell { .. } => ZoneChangeCause::CounterSpell,
+            Instruction::SearchLibrary {
+                to_zone: fineprint_dsl::expr::Zone::Exile,
+                ..
+            } => ZoneChangeCause::Exile,
+            Instruction::SearchLibrary { .. } => ZoneChangeCause::Other,
             _ => return None,
         };
+        // CR 701.23. A found card that stays in a library keeps its identity there.
+        let stays = matches!(
+            action,
+            Instruction::SearchLibrary {
+                to_zone: fineprint_dsl::expr::Zone::Library,
+                ..
+            }
+        );
         let arrival = |to: ZoneId| match action {
-            Instruction::Move { to_zone, .. } => {
+            // CR 614.6, 701.6a. "Exile it instead" follows it only into exile.
+            Instruction::CounterSpell {
+                destination: Some(fineprint_dsl::effect::CounterDestination::Exile),
+                ..
+            } => to == ZoneId::Exile,
+            Instruction::Move { to_zone, .. } | Instruction::SearchLibrary { to_zone, .. } => {
                 use fineprint_dsl::expr::Zone;
                 match to_zone {
                     Zone::Battlefield => to == ZoneId::Battlefield,
@@ -880,8 +922,8 @@ impl FlowHost for World {
                 // a replacement sent it to another public zone. Exiling
                 // requires actual arrival in exile. Only this incarnation
                 // can be seen, even if the card has already moved again.
-                if *cause == expected && m.old != m.new && arrival(m.to) {
-                    let public = self.zones.is_public_info(m.new) == Some(true)
+                if *cause == expected && (m.old != m.new || stays) && arrival(m.to) {
+                    let public = (stays || self.zones.is_public_info(m.new) == Some(true))
                         && self.object(m.new).is_some_and(|o| !o.is_token);
                     ids.insert(m.old, public.then_some(m.new));
                 }

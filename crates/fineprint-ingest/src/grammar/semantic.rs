@@ -1297,6 +1297,8 @@ fn compile_once(
     if targets.event
         && !targets.departure
         && body.as_str().contains("return ~ from your graveyard ")
+        // CR 603.10a. The Aura is still on the battlefield as the enchanted permanent dies.
+        && envelope["trigger"]["event"]["subject"]["ref"] != "ENCHANTED"
     {
         envelope["functionsIn"] = json!(["GRAVEYARD"]);
     }

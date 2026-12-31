@@ -365,6 +365,14 @@ mod tests {
                 .count(),
             2
         );
+        // CR 500.10. A step after a phase comes in a phase of its own.
+        let (_, r) = resolve(
+            "extra_step",
+            json!({"afterPhase":"PrecombatMain","step":"Upkeep"}),
+        );
+        let upkeeps = r.segments.iter();
+        let upkeeps = upkeeps.filter(|s| s.segment == Segment::Step(Step::Upkeep));
+        assert_eq!(upkeeps.count(), 2);
         let (_, r) = resolve("skip", json!({"player":1,"step":"Draw"}));
         assert!(
             !r.segments

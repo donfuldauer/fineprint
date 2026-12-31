@@ -302,6 +302,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.action.time_travel", 1),
             key("native.action.travel", 1),
             key("native.choice.store", 1),
+            key("native.combat.reselect_attack", 1),
             key("native.copy.cast_copy_of_card", 1),
             key("native.damage.remove_all", 1),
             key("native.digital", 1),

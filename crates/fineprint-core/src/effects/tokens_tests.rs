@@ -631,8 +631,9 @@ fn copy_token_exceptions_mapped() {
     }
 }
 
-/// REQ-DSL-010 (CR 111.12, CR 111.5): a gone source, an uncopyable source and an instant or
-/// sorcery source give no token.
+/// REQ-DSL-010 (CR 111.12, CR 111.5): a gone source without last known copiable values, an
+/// uncopyable source and an instant or sorcery source give no token. A gone target isn't copied at
+/// all (CR 608.2b).
 #[test]
 fn copy_token_impossible_sources() {
     let mut h = THost::new();
@@ -651,7 +652,7 @@ fn copy_token_impossible_sources() {
     );
     let refused = h.creature(1);
     h.uncopyable.insert(refused);
-    let ctx = ctx_refs(
+    let mut ctx = ctx_refs(
         1,
         vec![
             Referent::Object(gone),
@@ -664,7 +665,18 @@ fn copy_token_impossible_sources() {
     r.unwrap();
     assert!(h2.tokens().is_empty());
     assert!(h2.submitted().is_empty());
-    assert_eq!(h2.copy_calls, vec![(refused, vec![])]);
+    // CR 608.2h. The host is asked for the gone source too: it could know its last values.
+    assert_eq!(h2.copy_calls, vec![(gone, vec![]), (refused, vec![])]);
+    ctx.targets = vec![Some(Referent::Object(gone))];
+    let target = Instruction::CreateCopyToken {
+        count: None,
+        of: ObjectSelectorAST::Ref(ReferenceAST::Target { slot: 0 }),
+        except: None,
+    };
+    let (h2, r) = tdirect(token_exec, &h, &ctx, &target);
+    r.unwrap();
+    assert!(h2.tokens().is_empty());
+    assert!(h2.copy_calls.is_empty());
 }
 
 /// REQ-DSL-010 (CR 701.7a): several sources give one token each, in ascending object order,

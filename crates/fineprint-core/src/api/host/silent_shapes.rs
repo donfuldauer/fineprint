@@ -46,10 +46,15 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
             ability.base().ability_id
         ));
     }
-    match map.get("op")?.as_str()? {
+    let op = map.get("op")?.as_str()?;
+    if let Some(why) = lasting_fault(v) {
+        return Some(format!("{op}: {why}"));
+    }
+    match op {
         "ADD_ABILITY" | "ADD_ABILITIES" => late_grant(map),
         "ADD_KEYWORD" => granted_keyword(map),
         "CHOOSE_MODE" => mode_targets(map),
+        "PLAY_PERMISSION_GRANT" => super::play::grant_mode_fault(map.get("alsoAs")?.as_str()?),
         "NATIVE_EFFECT" => super::become_copy::copy_call_fault(map),
         "CREATE_DELAYED_TRIGGER" => {
             let mode = map.get("trigger")?.get("mode")?;
@@ -63,9 +68,13 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                 StaticEffect::Rule(rule) => super::damage_rules::damage_rule_fault(rule)
                     .or_else(|| super::damage_rules::draw_rule_fault(rule))
                     .or_else(|| super::replacement::dying_rule_fault(rule))
+                    .or_else(|| super::replacement::replacing_rule_fault(rule))
                     .or_else(|| targeting_fault(rule))
                     .or_else(|| super::cast_grants::cast_grant_fault(rule))
                     .or_else(|| super::cast_grants::next_cast_fault(rule, true))
+                    .or_else(|| super::play::use_limit_fault(rule, true))
+                    .or_else(|| super::payments::keyword_price_fault(rule))
+                    .or_else(|| ban_fault(rule))
                     .or_else(|| cause_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
             });
@@ -88,6 +97,71 @@ fn targeting_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<St
     };
     (rule.params.get("keyword").is_none_or(|k| k != keyword))
         .then(|| format!("TARGETING_RULE: this effect needs the keyword {keyword}"))
+}
+
+/// The actions on permanents that a prohibition bans whatever causes them.
+const BANS: [&str; 4] = ["SACRIFICE", "UNTAP", "PHASE_IN", "PHASE_OUT"];
+
+/// REQ-ING-008. What keeps a ban on an action of permanents, on a kind of ability or on more spells
+/// of one kind, or a maximum hand size, from being carried out.
+fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST, Zone};
+    let param = |key: &str| rule.params.get(key);
+    if rule.kind == RuleKind::MaxHandSize {
+        let sound = ["set", "delta"].iter().all(|key| {
+            param(key).is_none_or(|v| {
+                v.is_i64() || serde_json::from_value::<ValueExpressionAST>(v.clone()).is_ok()
+            })
+        });
+        return (!sound).then(|| "MAX_HAND_SIZE has a value that a match can't read".into());
+    }
+    if rule.kind != RuleKind::Prohibition {
+        return None;
+    }
+    let action = param("action")?.as_str()?;
+    let selector =
+        param("objects").map(|v| serde_json::from_value::<ObjectSelectorAST>(v.clone()).ok());
+    if BANS.contains(&action) && param("causes").is_none() {
+        let sound = matches!(selector, Some(Some(_)))
+            && rule.cost.is_none()
+            && rule
+                .params
+                .keys()
+                .all(|k| matches!(k.as_str(), "action" | "objects" | "players"));
+        return (!sound)
+            .then(|| format!("PROHIBITION {action}: it needs objects, and nothing else"));
+    }
+    if param("activationKeyword").is_some_and(|k| action != "ACTIVATE" || !k.is_string()) {
+        return Some("PROHIBITION: activationKeyword is a word, and only for ACTIVATE".into());
+    }
+    let counted = matches!(&selector, Some(Some(ObjectSelectorAST::Filter(f)))
+        if f.zones.as_deref() == Some(&[Zone::Stack]) && f.count.is_none() && f.ordering.is_none());
+    (param("maxSpellsPerTurn").is_some() && selector.is_some() && !counted)
+        .then(|| "PROHIBITION maxSpellsPerTurn: its objects are a filter of the STACK".into())
+}
+
+/// CR 611.2b. Why the duration FOR_AS_LONG_AS `v` would be over before it starts: its predicate is
+/// about the effect's controller, and this test holds only for an object. A COMPARE of a COUNT asks
+/// about objects.
+fn lasting_fault(v: &Value) -> Option<String> {
+    fn of_object(p: &Value) -> Option<&str> {
+        match p.get("op").and_then(Value::as_str) {
+            Some("NOT") => of_object(p.get("condition")?),
+            Some("AND" | "OR") => p.get("conditions")?.as_array()?.iter().find_map(of_object),
+            _ => {
+                let test = p.get("pred")?.as_str()?;
+                matches!(test, "HAS_COUNTER" | "TAPPED" | "UNTAPPED").then_some(test)
+            }
+        }
+    }
+    let duration = v.get("duration")?;
+    if duration.get("kind")? != "FOR_AS_LONG_AS" {
+        return None;
+    }
+    let name = of_object(duration.get("predicate")?)?;
+    Some(format!(
+        "FOR_AS_LONG_AS: {name} doesn't say of which object, use a COMPARE of a COUNT"
+    ))
 }
 
 /// What keeps a PROHIBITION by the cause of an action from being carried out.
@@ -154,6 +228,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
     match a {
         AbilityAST::Replacement(a) if installed => unread(a),
         AbilityAST::Static(a) if installed => unread_entry_grant(&a.effects, true)
+            .or_else(|| super::past_events::goaded_fault(a))
             .or_else(|| super::cast_facts::cast_fact_fault(a))
             .or_else(|| {
                 a.effects.iter().find_map(|e| match e {
@@ -167,11 +242,16 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                                 .iter()
                                 .any(|k| rule.params.contains_key(*k))
                             || super::replacement::is_dying_rule(rule)
-                            || super::replacement::is_entry_rule(rule) =>
+                            || super::replacement::is_entry_rule(rule)
+                            || super::replacement::is_replacing_rule(rule) =>
                     {
                         Some("a static ability has no rule that replaces an event".into())
                     }
                     StaticEffect::Rule(rule) => super::payments::library_price_fault(rule)
+                        .or_else(|| super::symbols::x_law_fault(rule))
+                        .or_else(|| super::play::use_limit_fault(rule, false))
+                        .or_else(|| super::play::look_permission_fault(rule))
+                        .or_else(|| super::payments::keyword_price_fault(rule))
                         .or_else(|| targeting_fault(rule))
                         .or_else(|| super::payments::land_output::output_law_fault(rule))
                         .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))
@@ -183,6 +263,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::play::tapped_permission_fault(rule))
                         .or_else(|| super::play::free_exile_fault(rule))
                         .or_else(|| super::play::land_ban_fault(rule))
+                        .or_else(|| ban_fault(rule))
                         .or_else(|| cause_fault(rule)),
                     StaticEffect::Char(_) | StaticEffect::Player(_) => None,
                 })

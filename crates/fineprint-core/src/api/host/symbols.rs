@@ -7,7 +7,7 @@ use super::*;
 use crate::casting::*;
 use crate::choice::*;
 use crate::layers::CostStages;
-use fineprint_dsl::ability::CostAST;
+use fineprint_dsl::ability::{CostAST, RuleModification};
 use fineprint_dsl::expr::{Cmp, ObjectSelectorAST, PredicateAST, ValueExpressionAST as V, Zone};
 use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol, Variable};
 
@@ -459,6 +459,78 @@ pub(super) fn ask_mana(
     Ok((symbol_options, x))
 }
 
+/// What the rules of a spell or ability say about its X (see [`World::x_law`]).
+#[derive(Default)]
+pub(super) struct XLaw {
+    pub(super) min: u64,
+    pub(super) max: Option<u64>,
+    only: Option<fineprint_dsl::mana::Color>,
+}
+
+/// Whether `rule` is about the X of the spell or ability that states it, and prohibits nothing.
+pub(super) fn states_x(rule: &RuleModification) -> bool {
+    rule.kind == fineprint_dsl::ability::RuleKind::Prohibition
+        && ["xMin", "xMax", "xOnly"]
+            .iter()
+            .any(|key| rule.params.contains_key(*key))
+}
+
+fn only_color(letter: &str) -> Option<fineprint_dsl::mana::Color> {
+    use fineprint_dsl::mana::Color;
+    Some(match letter {
+        "W" => Color::White,
+        "U" => Color::Blue,
+        "B" => Color::Black,
+        "R" => Color::Red,
+        "G" => Color::Green,
+        _ => return None,
+    })
+}
+
+/// REQ-ING-008. Why play would never read the rule about X that `rule` is.
+pub(super) fn x_law_fault(rule: &RuleModification) -> Option<String> {
+    if !["xMin", "xMax", "xOnly"]
+        .iter()
+        .any(|key| rule.params.contains_key(*key))
+    {
+        return None;
+    }
+    let text = |key: &str| rule.params.get(key).and_then(serde_json::Value::as_str);
+    let scope = match text("action") {
+        Some("CAST") => !rule.params.contains_key("ability"),
+        Some("ACTIVATE") => text("ability").is_some() && !rule.params.contains_key("castMode"),
+        _ => false,
+    };
+    let sound = scope
+        && states_x(rule)
+        && rule.cost.is_none()
+        && rule.params.get("objects") == Some(&serde_json::json!({"ref":"SELF"}))
+        && rule
+            .params
+            .get("xMin")
+            .is_none_or(|v| v.as_u64().is_some_and(|n| n > 0))
+        && rule
+            .params
+            .get("xMax")
+            .is_none_or(|v| serde_json::from_value::<V>(v.clone()).is_ok())
+        && rule
+            .params
+            .get("xOnly")
+            .is_none_or(|v| v.as_str().is_some_and(|c| only_color(c).is_some()))
+        && rule.params.get("castMode").is_none_or(|v| v.is_string())
+        && rule.params.keys().all(|key| {
+            matches!(
+                key.as_str(),
+                "action" | "objects" | "ability" | "castMode" | "xMin" | "xMax" | "xOnly"
+            )
+        });
+    (!sound).then(|| {
+        "PROHIBITION xMin, xMax, xOnly: they need the action CAST, or ACTIVATE with `ability`, \
+         and the objects SELF"
+            .into()
+    })
+}
+
 impl World {
     pub(super) fn entwine_cost(&self, req: &CastRequest) -> Option<String> {
         let rule = self
@@ -615,6 +687,16 @@ impl World {
             return (unpayable(), vec![]);
         }
         let nodes = self.cost_nodes(req, prop.costs.alternative);
+        // CR 107.3a, 601.2f. "Spend only black mana on X": X is that much black mana.
+        let only = prop
+            .costs
+            .x
+            .filter(|x| *x > 0)
+            .and_then(|x| Some((self.x_law(req).only?, x)))
+            .map(|(color, x)| {
+                let count = symbols(&nodes).filter(|s| is_x(*s)).count() as u64;
+                (color, x.saturating_mul(count))
+            });
         let mut answers = prop.costs.symbol_options.iter();
         let free = matches!(req.kind, CastKind::Ability { .. })
             || prop.costs.alternative.is_some()
@@ -623,7 +705,7 @@ impl World {
                 .nested_cost
                 .as_ref()
                 .is_some_and(|(id, _)| *id == req.object)
-            || matches!(&req.kind,CastKind::Spell{cast_mode,..} if matches!(cast_mode.as_str(), "CASCADE" | "WITHOUT_PAYING"));
+            || matches!(&req.kind,CastKind::Spell{cast_mode,..} if matches!(cast_mode.as_str(), "CASCADE" | "WITHOUT_PAYING" | super::payments::PAYING_LIFE));
         let mut parts = bases(nodes, prop.costs.x, &mut answers).into_iter();
         let mut basis = parts.next().unwrap_or_else(|| {
             if free {
@@ -636,6 +718,21 @@ impl World {
             && let ManaPart::Payable(mana) = &mut basis.mana
         {
             mana.generic = mana.generic.saturating_add(self.command_tax(req.object));
+        }
+        if let Some((color, n)) = only
+            && let ManaPart::Payable(mana) = &mut basis.mana
+        {
+            use fineprint_dsl::mana::Color;
+            let n = n.min(mana.generic);
+            mana.generic -= n;
+            let part = match color {
+                Color::White => &mut mana.white,
+                Color::Blue => &mut mana.blue,
+                Color::Black => &mut mana.black,
+                Color::Red => &mut mana.red,
+                Color::Green => &mut mana.green,
+            };
+            *part = part.saturating_add(n);
         }
         let mut extra: Vec<_> = parts.collect();
         extra.extend(bases(
@@ -697,13 +794,73 @@ impl World {
         if spec.x_range.is_none() && self.needs_announced_x(req, modes) {
             spec.x_range = Some((0, super::undefined_x::MAX_CHOSEN_X));
         }
+        if let Some((least, most)) = &mut spec.x_range {
+            let law = self.x_law(req);
+            *least = (*least).max(law.min);
+            *most = law.max.map_or(*most, |n| (*most).min(n)).max(*least);
+        }
         if let Some((id, bound)) = self.play.nested_x_limit
             && id == req.object
-            && let Some((_, maximum)) = &mut spec.x_range
+            && let Some((minimum, maximum)) = &mut spec.x_range
         {
-            *maximum = (*maximum).min(bound);
+            *maximum = (*maximum).min(bound).max(*minimum);
         }
         spec
+    }
+
+    /// CR 107.3a, 601.2b. What the rules of the spell or activated ability of `req` say about its
+    /// X: the least and the greatest value, and the only color of mana that may pay for it.
+    pub(super) fn x_law(&self, req: &CastRequest) -> XLaw {
+        let mut law = XLaw::default();
+        let (abilities, ability, mode) = match &req.kind {
+            CastKind::Spell {
+                face_index,
+                cast_mode,
+            } => (
+                self.spell_face(req.object, *face_index, cast_mode)
+                    .map(|f| f.abilities.clone()),
+                None,
+                Some(cast_mode.as_str()),
+            ),
+            CastKind::Ability { ability_id } => (
+                crate::interp::InterpEnv::object(self, req.object)
+                    .or_else(|| crate::interp::InterpEnv::lki(self, req.object))
+                    .map(|o| o.characteristics.abilities),
+                Some(ability_id.as_str()),
+                None,
+            ),
+        };
+        for a in abilities.iter().flatten() {
+            let fineprint_dsl::ability::AbilityAST::Static(a) = a else {
+                continue;
+            };
+            for effect in &a.effects {
+                let fineprint_dsl::ability::StaticEffect::Rule(rule) = effect else {
+                    continue;
+                };
+                let text = |key: &str| rule.params.get(key).and_then(serde_json::Value::as_str);
+                if !states_x(rule)
+                    || text("ability") != ability
+                    || text("castMode").is_some_and(|m| Some(m) != mode)
+                {
+                    continue;
+                }
+                if let Some(n) = rule.params.get("xMin").and_then(serde_json::Value::as_u64) {
+                    law.min = law.min.max(n);
+                }
+                if let Some(raw) = rule.params.get("xMax") {
+                    let ctx = super::environment::context(req.caster, req.object);
+                    let n = serde_json::from_value(raw.clone())
+                        .ok()
+                        .and_then(|v: V| crate::interp::eval_value(self, &ctx, &v).ok())
+                        .and_then(|n| u64::try_from(n).ok())
+                        .unwrap_or(0);
+                    law.max = Some(law.max.map_or(n, |old| old.min(n)));
+                }
+                law.only = law.only.or_else(|| text("xOnly").and_then(only_color));
+            }
+        }
+        law
     }
 
     fn payment_values(&self, player: PlayerId, zone: Zone) -> impl Iterator<Item = u64> + '_ {

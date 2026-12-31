@@ -63,6 +63,13 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                 );
                 continue;
             }
+            EventField::Players(players) => {
+                ctx.bindings.insert(
+                    k.clone(),
+                    players.iter().copied().map(Referent::Player).collect(),
+                );
+                continue;
+            }
             EventField::Player(p) => {
                 if k == STEP_PLAYER || k == BATCH_PLAYER {
                     ctx.that_player = Some(*p);
@@ -183,6 +190,14 @@ impl TriggerScan {
             .is_some_and(|object| object.zone == ZoneId::Exile)
         {
             granted = world.granted_keywords(id, &["SUSPEND"]);
+        }
+        // CR 702.94a. So does miracle on a card in a hand.
+        if world
+            .zones
+            .object(id)
+            .is_some_and(|object| matches!(object.zone, ZoneId::Hand(_)))
+        {
+            granted = world.granted_keywords(id, &["MIRACLE"]);
         }
         // CR 310.12b. Without continuous effects the printed type line is the evaluated one.
         let siege = world.permanents.get(id).is_some()
@@ -662,6 +677,12 @@ impl TriggerEnv for Views<'_> {
         interp::resolve_players(w, &matcher_context(w, r), &selector)
             .is_ok_and(|s| s.items.contains(&p))
     }
+    fn former_host(&self, source: ObjectId) -> Option<ObjectId> {
+        match self.at(StateView::PreEvent).attached_to(source) {
+            Some(Referent::Object(host)) => Some(host),
+            _ => None,
+        }
+    }
     fn damaged_by_this_turn(&self, view: StateView, source: ObjectId, object: ObjectId) -> bool {
         self.at(view).source_damaged_this_turn(source, object)
     }
@@ -685,6 +706,11 @@ impl TriggerEnv for Views<'_> {
                         interp::eval_predicate_object(w, &ctx, pred, &o) == Ok(true)
                     })
                 });
+            }
+            Some(EventField::Players(players)) => {
+                return players
+                    .iter()
+                    .any(|p| interp::eval_predicate_player(w, &ctx, pred, *p) == Ok(true));
             }
             // Missing fields cannot witness a match against the source.
             None | Some(EventField::Value(_)) => return false,
@@ -1127,6 +1153,17 @@ impl World {
             .with_field("player", EventField::Player(p))
             .with_field("manaAbility", EventField::Value(FilterValue::Bool(mana)))
             .with_field("loyalty", EventField::Value(FilterValue::Bool(loyalty)));
+        // CR 602.1a. A mana ability without a definition is that of a basic land type.
+        let taps = match &self.play.activating {
+            Some((source, a, _)) if *source == id => a.cost.iter().any(|c| match c {
+                fineprint_dsl::ability::CostAST::Composite { costs } => {
+                    costs.contains(&fineprint_dsl::ability::CostAST::TapSource)
+                }
+                c => *c == fineprint_dsl::ability::CostAST::TapSource,
+            }),
+            _ => mana,
+        };
+        event = event.with_field("tapInCost", EventField::Value(FilterValue::Bool(taps)));
         if !mana && let Some((life, sacrificed)) = self.play.hooks.activation_paid {
             event = event
                 .with_field("lifePaid", EventField::Value(FilterValue::Bool(life > 0)))
@@ -1214,6 +1251,7 @@ impl World {
                     EventField::Value(FilterValue::Bool(spell)),
                 );
             }
+            self.first_target(target, &mut event);
             if track {
                 let first = self
                     .play
@@ -1655,6 +1693,7 @@ impl World {
                                     objects.iter().copied().all(visible)
                                 }
                                 EventField::Player(p) => inside(*p),
+                                EventField::Players(players) => players.iter().copied().all(inside),
                                 EventField::Value(_) => true,
                             }));
                 if !in_range || interruption.is_some() {
@@ -2044,6 +2083,7 @@ impl World {
         for (id, p) in transfers {
             self.grant_suspend_haste(id, p)?;
         }
+        self.record_dealt_damage(self.play.cursor);
         if refresh {
             self.rebuild_statics()?;
         } else if !attached.is_empty() {
@@ -2062,6 +2102,7 @@ impl World {
                 .is_some_and(|id| before.permanents.get(id).is_some())
         });
         self.check_ascend()?;
+        let mut counters_recorded = false;
         let mut draw_totals = BTreeMap::new();
         let mut first_creation = BTreeMap::new();
         let mut gained = std::collections::BTreeSet::new();
@@ -2238,6 +2279,7 @@ impl World {
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
                 self.mark_cycled(e);
+                self.note_who_tapped(e);
                 if e.kinds.contains(&EventKind::Discarded)
                     && let Some(actor) = before.play.hooks.discard_actor
                 {
@@ -2407,6 +2449,7 @@ impl World {
                             .insert("byPlayer".into(), EventField::Player(actor));
                     }
                 }
+                counters_recorded |= self.record_counters(e);
                 if (put || e.kinds.contains(&EventKind::CountersRemoved))
                     && let Some(id) = e.subject_post
                     && let Some(EventField::Value(FilterValue::Name(kind))) = e.fields.get("kind")
@@ -2445,6 +2488,9 @@ impl World {
                 {
                     self.play.died.push(o);
                 }
+            }
+            if std::mem::take(&mut counters_recorded) {
+                self.refresh_counts()?;
             }
             // CR 122.1c, 122.1d, 122.1h. These counters work however they were put on.
             for (id, kind) in placed {
@@ -2920,6 +2966,19 @@ impl World {
     /// stack. A copy keeps the chosen modes, so the condition isn't read again.
     fn settle_mode_bounds(&mut self, trigger: &mut PendingTrigger) {
         use fineprint_dsl::ability::XBound;
+        // CR 603.3d. Drawn now, so that the targets are the same if the placement starts again.
+        if trigger.targets.iter().any(|s| s.random == Some(true))
+            && !trigger.bindings.contains_key(crate::triggers::TARGET_ROLL)
+        {
+            let n = crate::triggers::TARGET_ROLLS.unsigned_abs();
+            let roll = crate::effects::EffectHost::random_below(self, n);
+            trigger.bindings.insert(
+                crate::triggers::TARGET_ROLL.into(),
+                EventField::Value(fineprint_dsl::ability::FilterValue::Int(
+                    i64::try_from(roll).unwrap_or(0),
+                )),
+            );
+        }
         if let Some(set) = &mut trigger.modes {
             // The number of modes is X (CR 107.3m, 603.3c).
             if let Some(bound) = set.x_bound.take() {

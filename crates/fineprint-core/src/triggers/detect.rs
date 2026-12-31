@@ -122,6 +122,11 @@ pub trait TriggerEnv {
         false
     }
 
+    /// CR 603.10a. The permanent that `source` was attached to just before the event.
+    fn former_host(&self, _source: ObjectId) -> Option<ObjectId> {
+        None
+    }
+
     /// Does a [`FilterValue::Predicate`] filter hold? `field` is the event field under test
     /// (`None` if the event lacks it).
     fn predicate_holds(
@@ -250,6 +255,7 @@ fn is_player_reference(sel: &ObjectSelectorAST) -> bool {
             R::Controller
                 | R::Owner
                 | R::ActivePlayer
+                | R::DesignatedPlayer { .. }
                 | R::DefendingPlayer
                 | R::ThatPlayer
                 | R::ControllerOf { .. }
@@ -397,6 +403,26 @@ fn matches(
             event
                 .subject_pre
                 .is_some_and(|target| env.damaged_by_this_turn(view, reg.source, target))
+        }
+        // CR 608.2i. The permanent that the source is attached to dealt the damage.
+        FilterValue::Name(by)
+            if key == "damagedBySourceThisTurn"
+                && matcher.kind == EventKind::Dies
+                && by == "ATTACHED" =>
+        {
+            event.subject_pre.is_some_and(|target| {
+                env.former_host(reg.source)
+                    .is_some_and(|host| env.damaged_by_this_turn(view, host, target))
+            })
+        }
+        // CR 603.2. "For the first time" is about counters of that kind if the filter has one.
+        FilterValue::Bool(test)
+            if key == "firstThisTurn"
+                && matcher.kind == EventKind::CountersPut
+                && filters.contains_key("kind") =>
+        {
+            matches!(event.fields.get("firstOfKindThisTurn"),
+                Some(EventField::Value(FilterValue::Bool(first))) if first == test)
         }
         // A single recipient can be affected by multiple simultaneous events.
         FilterValue::Bool(true) if key == "perRecipient" => {
@@ -714,7 +740,7 @@ pub(crate) fn detect_in_scope(
             );
         for (view, regs) in [(StateView::PreEvent, &pre), (StateView::PostEvent, &post)] {
             for er in regs {
-                if !event.kinds.contains(&er.matcher.kind)
+                if !er.matcher.listens_for(&event.kinds)
                     || view_for(env, er.look_back, event) != view
                     || !matches(env, view, er.reg, er.matcher, event, first_block, attackers)
                 {

@@ -598,6 +598,7 @@ fn trigger_ctx(w: &WaitingTrigger, controller: u64) -> EvalContext {
             EventField::Object(x) => vec![Referent::Object(*x)],
             EventField::Objects(xs) => xs.iter().copied().map(Referent::Object).collect(),
             EventField::Player(x) => vec![Referent::Player(*x)],
+            EventField::Players(xs) => xs.iter().copied().map(Referent::Player).collect(),
             EventField::Value(_) => continue,
         };
         c.bindings.insert(var.clone(), refs);

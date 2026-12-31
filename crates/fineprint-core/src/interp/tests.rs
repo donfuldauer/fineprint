@@ -1618,6 +1618,7 @@ fn distinct_every_attr_and_card_type_check() {
     env.add(card(4, Zone::Battlefield, 1, &["Enchantment"]));
     let gy = || Box::new(sel(filter(Some(vec![Zone::Graveyard]), None)));
     let dis = |attr| ValueExpressionAST::Distinct {
+        largest: None,
         attr,
         selector: gy(),
     };
@@ -1648,6 +1649,7 @@ fn distinct_every_attr_and_card_type_check() {
     env.add(all);
     assert_eq!(val(&env, &c, &dis(DistinctAttr::Color)), 5);
     let empty = ValueExpressionAST::Distinct {
+        largest: None,
         attr: DistinctAttr::Color,
         selector: Box::new(sel(filter(Some(vec![Zone::Exile]), None))),
     };
@@ -1985,6 +1987,7 @@ fn property_sweep_determinism_and_no_panics() {
             assert_eq!(select_objects(&env, &c, &s), base, "round {round}");
         }
         let dv = ValueExpressionAST::Distinct {
+            largest: None,
             attr: DistinctAttr::Power,
             selector: Box::new(s),
         };
@@ -2287,6 +2290,7 @@ fn distinct_source_lki_agrees_with_attr_source_lki() {
         attr: ObjectAttr::Power,
     };
     let distinct_of = |a: DistinctAttr| ValueExpressionAST::Distinct {
+        largest: None,
         attr: a,
         selector: Box::new(ObjectSelectorAST::Ref(ReferenceAST::SourceLki)),
     };
@@ -2498,6 +2502,37 @@ fn related_players_follow_target_information() {
     assert!(resolved(&env, &c, controller(2)).items.is_empty());
     env.lki.clear();
     assert!(resolved(&env, &c, owner(0)).items.is_empty());
+}
+
+/// REQ-DSL-003, CR 608.2h: AGGREGATE over a reference counts an object that has gone as it last
+/// existed, as ATTR does.
+#[test]
+fn req_dsl_003_aggregate_reads_a_referenced_object_that_has_gone() {
+    use fineprint_dsl::expr::{AggregateAttr, AggregateOp};
+    let mut env = TestEnv::with_players(2);
+    for (id, charge, oil) in [(1, 2, 3), (2, 1, 0)] {
+        let mut body = creature(id, 1, 2, 2);
+        body.counters.insert("charge".into(), charge);
+        body.counters.insert("oil".into(), oil);
+        env.add(body);
+    }
+    let mut c = ctx(1);
+    let both = [1, 2].map(|id| Referent::Object(o(id)));
+    c.bindings.insert("$both".into(), both.to_vec());
+    let counters = ValueExpressionAST::Aggregate {
+        op: AggregateOp::Sum,
+        attr: AggregateAttr::Counters,
+        color: None,
+        counter_kind: None,
+        selector: Box::new(ObjectSelectorAST::Ref(ReferenceAST::Bound {
+            var: "$both".into(),
+        })),
+    };
+    assert_eq!(val(&env, &c, &counters), 6);
+    env.leave(o(1));
+    assert_eq!(val(&env, &c, &counters), 6);
+    env.lki.clear();
+    assert_eq!(val(&env, &c, &counters), 1, "nothing is known of it");
 }
 
 #[test]

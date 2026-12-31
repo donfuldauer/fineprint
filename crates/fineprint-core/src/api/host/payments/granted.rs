@@ -11,10 +11,14 @@
 use super::*;
 use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
 
-/// Whether the ability states an alternative cost to cast the card that has it.
+/// Whether the ability states an alternative cost to cast the card that has it, or allows casting it
+/// from a graveyard for an additional cost (CR 702.81a, 702.133a).
 fn gives_alternative(a: &AbilityAST) -> bool {
     match a {
-        AbilityAST::Keyword(k) => alternative_keyword(&k.keyword),
+        AbilityAST::Keyword(k) => {
+            alternative_keyword(&k.keyword)
+                || matches!(k.keyword.as_str(), "RETRACE" | "JUMP_START")
+        }
         AbilityAST::Static(a) => a
             .effects
             .iter()

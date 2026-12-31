@@ -303,6 +303,9 @@ impl CharacteristicsProvider for CachedProvider<'_> {
     fn controller(&self, id: ObjectId) -> Option<fineprint_base::ids::PlayerId> {
         self.evaluated(id)?.controller
     }
+    fn base_size(&self, id: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
+        super::pipeline::base_size(self.effects, self.env, id)
+    }
     fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
         super::LayeredProvider::new(self.effects, self.env).counters(id)
     }

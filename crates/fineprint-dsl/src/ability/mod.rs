@@ -69,7 +69,7 @@ use self::common::{
     check_distinct_strs, check_non_empty, check_params, check_upper_name, object_of, opt_bool,
     put_opt,
 };
-pub(crate) use self::common::{opt_targets, put_targets, vec_of};
+pub(crate) use self::common::{opt_targets, opt_trigger_targets, put_targets, vec_of};
 use self::cost::costs_from;
 use self::statics::check_lock_in;
 
@@ -552,7 +552,7 @@ impl ActivatedAbilityAST {
 impl TriggeredAbilityAST {
     /// Consumes the TRIGGERED members.
     fn take_from(o: &mut Obj<'_>, base: AbilityBase) -> JResult<Self> {
-        Ok(TriggeredAbilityAST {
+        let out = TriggeredAbilityAST {
             base,
             trigger: Trigger::from_json(o.req("trigger")?)?,
             intervening_if: opt_pred(o, "interveningIf")?,
@@ -561,14 +561,19 @@ impl TriggeredAbilityAST {
                 .opt("limit")?
                 .map(ActivationLimit::from_json)
                 .transpose()?,
-            targets: opt_targets(o)?,
+            targets: opt_trigger_targets(o)?,
             modes: {
                 let set = opt_modes(o)?;
                 check_unrepeated_modes(set.as_ref())?;
                 set
             },
             effect: effect_req(o)?,
-        })
+        };
+        let mut slots = out.targets.iter().flatten();
+        if out.modes.is_some() && slots.any(|slot| slot.random.is_some()) {
+            return Err("random targets need a triggered ability without modes".into());
+        }
+        Ok(out)
     }
 }
 

@@ -1921,6 +1921,11 @@ fn link_one(
     }
     let sequence = match effect.as_mut_slice() {
         [Instruction::May { body, .. }] => body,
+        // Cards that are shown first, and one of them that may be exiled.
+        [
+            Instruction::Reveal { .. } | Instruction::LookAt { .. },
+            Instruction::May { body, .. },
+        ] if chosen => body,
         // CR 607.2a. The selection is what the action exiles.
         [
             Instruction::ChooseFrom {
@@ -1933,9 +1938,14 @@ fn link_one(
         ] if chosen => body,
         _ => effect,
     };
-    // A hand that is revealed first adds nothing to what is exiled.
-    let mut start =
-        usize::from(chosen && matches!(sequence.first(), Some(Instruction::Reveal { .. })));
+    // Cards that are revealed or looked at first add nothing to what is exiled.
+    let mut start = usize::from(
+        chosen
+            && matches!(
+                sequence.first(),
+                Some(Instruction::Reveal { .. } | Instruction::LookAt { .. })
+            ),
+    );
     // The cards that a search finds are known only after it.
     if let [
         Instruction::SearchLibrary {
@@ -2070,6 +2080,26 @@ pub(super) fn bind_linked_returns(
         && link_producer(&mut lines[*provider], link, true).is_some()
     {
         return;
+    }
+    // CR 607.2a, 702.66a. Delve exiles cards too, though the word stands for the instruction.
+    if let ([(reader, link)], []) = (returns.as_slice(), producers.as_slice()) {
+        let mut delves = lines
+            .iter_mut()
+            .enumerate()
+            .filter(|(i, _)| i != reader)
+            .flat_map(|(_, line)| &mut line.ast)
+            .filter_map(|a| match a {
+                fineprint_dsl::ability::AbilityAST::Keyword(k)
+                    if k.keyword == "DELVE" && k.base.link_ids.is_none() =>
+                {
+                    Some(k)
+                }
+                _ => None,
+            });
+        if let (Some(delve), None) = (delves.next(), delves.next()) {
+            delve.base.link_ids = Some(vec![link.clone()]);
+            return;
+        }
     }
     // CR 607.2a, 607.4. The departure trigger and the prohibition
     // may read the same exile action. Never merge unrelated returns.

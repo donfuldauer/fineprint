@@ -700,7 +700,11 @@ impl Session {
                     .chain(&deck.command_zone)
             })
             .filter_map(|id| origin.cards.get(id))
-            .any(|def| def.faces.iter().any(World::offers_reveal));
+            .any(|def| {
+                def.faces
+                    .iter()
+                    .any(|f| World::offers_reveal(f) || World::gives_reveal(f))
+            });
         for (&owner, deck) in players.iter().zip(&origin.decks) {
             if !deck.sticker_sheets.is_empty() {
                 let mut sheets = deck.sticker_sheets.clone();

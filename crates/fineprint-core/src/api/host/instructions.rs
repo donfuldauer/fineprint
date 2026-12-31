@@ -14,7 +14,7 @@ use crate::native::{NativeError, NativeRegistry};
 use crate::replacement::{BusError, BusReport, process_batch_leaving_out};
 use fineprint_base::ids::EffectId;
 use fineprint_dsl::ability::{CostAST, ModeSetAST, StepId};
-use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
+use fineprint_dsl::effect::{DurationAST, EnterAttacking, Instruction, TapAction};
 use fineprint_dsl::expr::{ReferenceAST, Zone};
 
 #[derive(Debug, Clone)]
@@ -44,6 +44,8 @@ pub(super) struct Hooks {
     // The actor currently putting or removing counters. A recipient
     // can belong to anyone. Never retained across choices.
     pub(super) counter_actor: Option<PlayerId>,
+    /// Who taps permanents now to pay a cost or, with `true`, to declare attackers.
+    pub(super) tap_actor: Option<(PlayerId, bool)>,
     /// The counters being put now pay a cost, so no effect puts them (CR 614.16).
     pub(super) counter_cost: bool,
     // CR 701.9. Only a DISCARD instruction supplies a causal actor.
@@ -104,7 +106,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
+crate::rename::rename_ids!(Hooks { storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, library_touched, kept_mana, set_aside, token_id });
 
 pub(super) use crate::interp::moved_key;
 
@@ -117,6 +119,7 @@ impl Hooks {
         out.current = None;
         out.entering = None;
         out.counter_actor = None;
+        out.tap_actor = None;
         out.counter_cost = false;
         out.discard_actor = None;
         out.paid_attributes = None;
@@ -486,11 +489,18 @@ impl World {
                 if let SetDesignation {
                     kind,
                     value: DesignationValue::Flag(value),
-                    to: Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))),
+                    to: Some(EventSubject::Object(named)),
                 } = i
                     && kind == crate::layouts::PREPARED_DESIGNATION
                 {
-                    if let Some(id) = ctx.source {
+                    let named = if matches!(named, ObjectSelectorAST::Ref(ReferenceAST::SelfRef)) {
+                        ctx.source.into_iter().collect()
+                    } else {
+                        interp::select_objects(self, ctx, named)
+                            .map_err(broken)?
+                            .items
+                    };
+                    for id in named {
                         if *value {
                             self.prepare_permanent(id, false)?;
                         } else if self
@@ -666,7 +676,27 @@ impl World {
             | Regenerate { .. }
             | Destroy { .. }
             | Sacrifice { .. }
-            | CounterSpell { .. } => effects::execute_damage_instruction(self, choices, ctx, i)?,
+            | CounterSpell {
+                remember_sources: None,
+                ..
+            } => effects::execute_damage_instruction(self, choices, ctx, i)?,
+            // CR 608.2c, 701.6a. "Destroy that permanent": the source of what it countered.
+            CounterSpell {
+                remember_sources: Some(key),
+                ..
+            } => {
+                let before = self.ability_sources();
+                effects::execute_damage_instruction(self, choices, ctx, i)?;
+                let sources = self.countered_sources(&before);
+                effects::FlowHost::remember(
+                    self,
+                    ctx.source,
+                    key,
+                    fineprint_dsl::effect::MemoryStore::Memory,
+                    effects::Remembered::Objects(sources),
+                )
+                .map_err(Interrupt::Error)?;
+            }
             CreateEmblem { player, abilities } => {
                 let recipients = effects::players_of(self, ctx, player)?;
                 self.give_emblems(&recipients, abilities)?;
@@ -1006,6 +1036,7 @@ impl World {
             entry_counters,
             attacking,
             tapped: step_tapped,
+            face_down_as,
             ..
         } = &mut step
         else {
@@ -1013,7 +1044,8 @@ impl World {
         };
         if *tapped != Some(true)
             && entry_counters.is_none()
-            && *attacking != Some(true)
+            && !attacking.as_ref().is_some_and(EnterAttacking::attacks)
+            && face_down_as.is_none()
             && attached_to.is_none()
         {
             return self.zone_action(choices, &local, i);
@@ -1022,7 +1054,17 @@ impl World {
         // before any of the recipients moves or a replacement can intervene.
         let counters = self.entry_amounts(&local, entry_counters.take())?;
         let requested = self.entry_hosts(&local, attached_to.take())?;
-        let attacking = attacking.take() == Some(true);
+        let listed = face_down_as.take().map(|listed| listed.profile());
+        let attacking = match attacking.take() {
+            None | Some(EnterAttacking::Any(false)) => None,
+            Some(EnterAttacking::Any(true)) => Some(None),
+            // CR 508.4a. Without a player to attack, it enters without attacking.
+            Some(EnterAttacking::Player(who)) => {
+                let players = fineprint_dsl::expr::PlayerSelectorAST::Ref(who);
+                let found = interp::resolve_players(self, &local, &players).map_err(broken)?;
+                found.items.first().map(|&p| Some(p))
+            }
+        };
         let tapped = step_tapped.take() == Some(true);
         let origins: std::collections::BTreeSet<_> = interp::select_objects(self, &local, objects)
             .map_err(broken)?
@@ -1067,6 +1109,10 @@ impl World {
             // explicit entry modifiers still belong to the move itself.
             for &id in &entered {
                 if w.zones.object(id).is_some_and(|record| record.face_down) {
+                    if let Some(profile) = &listed {
+                        crate::effects::StateHost::set_face_down_profile(w, id, profile)
+                            .map_err(Interrupt::Error)?;
+                    }
                     if tapped {
                         w.permanents
                             .set_tapped(id, true)
@@ -1084,8 +1130,8 @@ impl World {
                     }
                 }
             }
-            if attacking {
-                w.put_attacking(choices, &entered, None)?;
+            if let Some(player) = attacking {
+                w.put_attacking(choices, &entered, player)?;
             }
             Ok(())
         })?;

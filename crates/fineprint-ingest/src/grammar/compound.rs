@@ -1208,6 +1208,9 @@ pub(super) fn bind_shared_exile(
             if fields.get("linkId").is_some_and(|v| v == SHARED) {
                 fields.insert("linkId".into(), json!(link));
             }
+            if fields.get("ofLinkedName").is_some_and(|v| v == SHARED) {
+                fields.insert("ofLinkedName".into(), json!(link));
+            }
         })
         .and_then(|()| add_ability_link(&mut line, &link))
         .is_none()

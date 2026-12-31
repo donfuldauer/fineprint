@@ -410,6 +410,7 @@ fn self_event(kind: EventKind) -> Trigger {
         bind: None,
         batch: None,
         batch_by: None,
+        or_kinds: None,
     })
 }
 
@@ -1408,6 +1409,7 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             attached_to: None,
             entry_counters: None,
             attacking: None,
+            face_down_as: None,
             objects: self_ref(),
             to_zone: Zone::Exile,
             position: None,

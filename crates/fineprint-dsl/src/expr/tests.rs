@@ -263,6 +263,7 @@ pub(crate) fn gen_history(rng: &mut Pcg64Dxsm, depth: u32) -> HistoryQuery {
         },
         5 => HistoryQuery::PermanentsEnteredThisTurn {
             condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, d)),
+            per: None,
         },
         6 => HistoryQuery::PermanentsSacrificedThisTurn {
             condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, d)),
@@ -323,6 +324,7 @@ pub(crate) fn gen_value(rng: &mut Pcg64Dxsm, depth: u32) -> ValueExpressionAST {
             rhs: Box::new(gen_value(rng, d)),
         },
         4 => ValueExpressionAST::Distinct {
+            largest: None,
             attr: DistinctAttr::ALL[pick(rng, DistinctAttr::ALL.len())],
             selector: Box::new(gen_selector(rng, d)),
         },
@@ -528,7 +530,7 @@ fn req_dsl_003_string_enums_exact() {
     assert_eq!(Zone::OutsideGame.as_str(), "OUTSIDE_GAME");
     assert_eq!(Cmp::ALL.len(), 6);
     assert_eq!(MathOp::ALL.len(), 7);
-    assert_eq!(DistinctAttr::ALL.len(), 9);
+    assert_eq!(DistinctAttr::ALL.len(), 10);
     assert_eq!(OrderKey::ALL.len(), 5);
 }
 
@@ -839,6 +841,7 @@ fn req_dsl_003_predicate_parameterless_names() {
         "IS_TOKEN",
         "IS_COLORLESS",
         "IS_MULTICOLORED",
+        "HAS_ADVENTURE",
         "FACE_UP",
         "FACE_DOWN",
         "TAPPED",

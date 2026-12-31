@@ -235,6 +235,11 @@ pub trait ActionHost {
     fn activation_has_tap(&self, _candidate: &AbilityCandidate) -> bool {
         false
     }
+    /// Whether the proposed ability is one of the keyword `kind`, or a loyalty ability for
+    /// `LOYALTY`. A host without access to the ability can't tell.
+    fn activation_is_kind(&self, _candidate: &AbilityCandidate, _kind: &str) -> bool {
+        false
+    }
     /// Whether the optional `"objects"` selector of a cast or play permission admits playing
     /// `object` with this face: as a spell cast in `cast_mode`, or as a land when that is `None`
     /// (CR 601.3b). A host without characteristics cannot judge a selector and admits only

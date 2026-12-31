@@ -349,6 +349,7 @@ fn self_event(
         bind,
         batch: None,
         batch_by: None,
+        or_kinds: None,
     })
 }
 
@@ -532,6 +533,7 @@ const fn move_to(objects: ObjectSelectorAST, to_zone: Zone) -> Instruction {
         attached_to: None,
         entry_counters: None,
         attacking: None,
+        face_down_as: None,
         objects,
         to_zone,
         position: None,
@@ -643,6 +645,7 @@ fn expand_extort(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         bind: None,
         batch: None,
         batch_by: None,
+        or_kinds: None,
     });
     Ok(expansion(vec![AbilityAST::Triggered(triggered(
         a, 0, cast, effect,
@@ -1270,6 +1273,7 @@ fn expand_awaken(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             chooser: None,
             stack_targets: None,
             if_cost: None,
+            random: None,
             slot: 0,
             selector: on_battlefield(PredicateAST::And(vec![PredicateAST::IsLand, yours()])),
             min: 1,

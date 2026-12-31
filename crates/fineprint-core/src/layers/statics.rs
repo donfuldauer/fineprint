@@ -38,6 +38,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 /// A position without that metadata cannot invent a starting total.
 pub(crate) trait StaticFacts {
     fn sacrifices(&self) -> &[ObjectView];
+    fn chronicle(&self) -> &crate::interp::Chronicle;
     /// The spells cast this turn, as they were cast.
     fn spells_cast(&self) -> &[(PlayerId, ObjectView)];
     fn turn_events(&self) -> &crate::events::EventLog;
@@ -146,14 +147,39 @@ fn attachment_filter(sel: &ObjectSelectorAST) -> bool {
     matches!(sel,ObjectSelectorAST::Filter(f) if f.predicate.as_deref().is_some_and(attached))
 }
 
+fn asks_for_no_abilities(sel: &ObjectSelectorAST) -> bool {
+    fn asks(p: &PredicateAST) -> bool {
+        match p {
+            PredicateAST::And(ps) | PredicateAST::Or(ps) => ps.iter().any(asks),
+            PredicateAST::Not(p) => asks(p),
+            p => *p == PredicateAST::NoAbilities,
+        }
+    }
+    matches!(sel, ObjectSelectorAST::Filter(f) if f.predicate.as_deref().is_some_and(asks))
+}
+
 fn supported(p: &PredicateAST) -> bool {
     use PredicateAST as P;
     match p {
         P::And(ps) | P::Or(ps) => ps.iter().all(supported),
-        P::HasDesignation { kind } if matches!(kind.as_str(), "HAS_COUNTERS" | "LEADER" | "STICKERED") => true,
-        P::HasDesignation { kind } => {
-            matches!(kind.as_str(), "EQUIPPED" | "ENCHANTED" | "MODIFIED")
-        }
+        P::HasDesignation { kind } if matches!(kind.as_str(), "HAS_COUNTERS" | "LEADER" | "STICKERED" | "TRANSFORMED") => true,
+        P::HasDesignation { kind } => matches!(
+            kind.as_str(),
+            "EQUIPPED"
+                | "ENCHANTED"
+                | "MODIFIED"
+                | "attackedLastTurn"
+                | "dealtDamage"
+                | "dealtCombatDamage"
+        ),
+        P::CrewedThisTurn { reference } => *reference == ReferenceAST::SelfRef,
+        P::CountersPutThisTurn { by, .. } => matches!(
+            by,
+            None | Some(
+                PlayerSelectorAST::Players(_)
+                    | PlayerSelectorAST::Ref(ReferenceAST::Controller | ReferenceAST::EachOpponent)
+            )
+        ),
         P::SameAs {
             reference: ReferenceAST::Linked { link_id },
         } => link_id == "PAIRED",
@@ -182,6 +208,8 @@ fn supported(p: &PredicateAST) -> bool {
         | P::IsCardOrToken
         | P::IsToken
         | P::IsColorless
+        | P::HasAdventure
+        | P::NoAbilities
         | P::IsMulticolored
         | P::FaceUp
         | P::FaceDown
@@ -369,6 +397,11 @@ pub(crate) fn matches(
                 .mana_value(crate::objects::ManaValueContext::OffStack);
             subject.counters = board.world.counters(id);
             populate(board, &mut subject);
+            if !ctx.candidate_view.characteristics.abilities.is_empty() {
+                subject
+                    .designations
+                    .insert(crate::interp::HAS_ABILITIES.into());
+            }
             let mut eval = EvalContext::new(ctx.effect_controller);
             eval.source = ctx.source;
             if let Some((_, partner)) = ctx.source.and_then(|id| reciprocal(board, id)) {
@@ -432,6 +465,10 @@ fn populate(board: &Board<'_>, subject: &mut ObjectView) {
     let id = subject.id;
     if let Some(o) = board.zones.object(id) {
         subject.face_down = o.face_down;
+        // CR 701.27h. A double-faced permanent with its back face up.
+        if board.permanents.get(id).is_some_and(|p| p.transformed) {
+            subject.designations.insert("TRANSFORMED".into());
+        }
         if board.game.timestamps().stickered(id) {
             subject.designations.insert("STICKERED".into());
         }
@@ -458,6 +495,11 @@ fn populate(board: &Board<'_>, subject: &mut ObjectView) {
         .and_then(|memories| memories.get(id))
         .and_then(|m| m.spell_history())
         .is_some();
+    if let Some(facts) = board.starting {
+        for key in facts.chronicle().designations(id, subject.controller) {
+            subject.designations.insert(key.into());
+        }
+    }
     if let Some(p) = board.permanents.get(id) {
         // CR 701.37b, 701.64b, 702.112b. These designations do not depend
         // on retaining the counters that accompanied them.
@@ -663,6 +705,9 @@ impl InterpEnv for StaticEnv<'_> {
     fn permanents_entered_this_turn(&self) -> &[ObjectView] {
         self.board.entered
     }
+    fn chronicle(&self) -> Option<&crate::interp::Chronicle> {
+        self.board.starting.map(|facts| facts.chronicle())
+    }
     fn event_log(&self) -> Option<&crate::events::EventLog> {
         self.board.starting.map(|facts| facts.turn_events())
     }
@@ -851,6 +896,9 @@ impl InterpEnv for StaticEnv<'_> {
     fn blocks(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
         self.board.permanents.blocks(blocker, attacker)
     }
+    fn has_adventure(&self, object: ObjectId) -> bool {
+        self.board.world.has_adventure(object)
+    }
     fn unblocked(&self, attacker: ObjectId) -> bool {
         self.board.permanents.unblocked(attacker)
     }
@@ -979,8 +1027,10 @@ fn expression(
                 | DistinctAttr::Name
                 | DistinctAttr::ManaValue),
             selector: s,
+            largest,
         } => V::Distinct {
             attr: *attr,
+            largest: *largest,
             selector: resolve(s)?,
         },
         V::Math {
@@ -1646,6 +1696,21 @@ fn types_or_colors(m: &Modification) -> Result<LayerModification, String> {
             }
             Ok(LayerModification::RemoveCardTypes(types))
         }
+        // CR 205.1a, 205.3m. "Loses all creature types": the subtypes of other card types stay.
+        "SET_TYPES" if m.params.contains_key("creatureTypes") => {
+            if m.params.len() != 1 || !words(m, "creatureTypes")?.is_some_and(|w| w.is_empty()) {
+                return Err(invalid());
+            }
+            let vocab = fineprint_dsl::vocab::RulesVocabulary::bundled().map_err(|_| invalid())?;
+            Ok(LayerModification::RemoveSubtypes(
+                vocab
+                    .subtype_groups
+                    .iter()
+                    .filter(|g| g.card_types.iter().any(|t| t == "Creature"))
+                    .flat_map(|g| g.subtypes.iter().cloned())
+                    .collect(),
+            ))
+        }
         "ADD_TYPES" | "SET_TYPES"
             if !m.params.is_empty() && only(&["supertypes", "cardTypes", "subtypes"]) =>
         {
@@ -2197,9 +2262,23 @@ fn gate_selector(sel: &ObjectSelectorAST) -> bool {
         match p {
             PredicateAST::And(ps) | PredicateAST::Or(ps) => ps.iter().all(before_grants),
             PredicateAST::Not(inner) => before_grants(inner),
-            PredicateAST::HasKeyword { .. } => false,
+            PredicateAST::HasKeyword { .. } | PredicateAST::NoAbilities => false,
+            // The controller of the permanent that the source is attached to.
+            PredicateAST::ControlledBy {
+                player: PlayerSelectorAST::Ref(ReferenceAST::ControllerOf { of }),
+            } => matches!(
+                of.as_ref(),
+                ReferenceAST::Enchanted | ReferenceAST::Equipped
+            ),
             PredicateAST::WasCast => true,
-            PredicateAST::HasDesignation { kind } if kind == "attackedThisTurn" => true,
+            PredicateAST::HasDesignation { kind }
+                if matches!(
+                    kind.as_str(),
+                    "attackedThisTurn" | "attackedLastTurn" | "dealtDamage" | "dealtCombatDamage"
+                ) =>
+            {
+                true
+            }
             PredicateAST::SameAs {
                 reference:
                     ReferenceAST::Equipped | ReferenceAST::Enchanted | ReferenceAST::AttachedTo,
@@ -2329,6 +2408,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | HistoryQuery::PermanentsSacrificedThisTurn { .. }
                 | HistoryQuery::PermanentsEnteredThisTurn { .. }
                 | HistoryQuery::CardsDrawnThisTurn { .. }
+                | HistoryQuery::ScriedOrSurveilledThisTurn { .. }
                 // What left the battlefield is frozen, and no layer changes a card in a graveyard.
                 | HistoryQuery::ZoneChangesThisTurn {
                     from: Some(Zone::Battlefield),
@@ -2380,6 +2460,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | DistinctAttr::Name
                 | DistinctAttr::ManaValue,
             selector: sel,
+            ..
         } => gate_selector(sel),
         ValueExpressionAST::Memory(key) => matches!(
             key.as_str(),
@@ -3267,7 +3348,14 @@ struct Part<'a> {
 /// The zone in which cards can use the ability that a static ability adds with `m`: the hand or the
 /// graveyard for a keyword whose alternative cost or special action the host offers there (CR 116.2,
 /// 118.9), otherwise the battlefield. Madness isn't one: the exiled card no longer has a grant.
-fn granted_domain(m: &fineprint_dsl::ability::Modification) -> Zone {
+fn granted_domain(m: &fineprint_dsl::ability::Modification, sel: &ObjectSelectorAST) -> Zone {
+    let stated = match sel {
+        ObjectSelectorAST::Filter(f) => match f.zones.as_deref() {
+            Some([zone]) => Some(*zone),
+            _ => None,
+        },
+        _ => None,
+    };
     let name = match m.op.as_str() {
         "GRANT_SCAVENGE_AT_MANA_COST" if !m.params.contains_key("keyword") => {
             return Zone::Graveyard;
@@ -3301,9 +3389,22 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification) -> Zone {
         }
         Some(
             "SCAVENGE" | "UNEARTH" | "FLASHBACK" | "DISTURB" | "ESCAPE" | "HARMONIZE" | "MAYHEM"
-            | "ENCORE",
+            | "ENCORE" | "RETRACE" | "JUMP_START" | "DREDGE",
         ) => Zone::Graveyard,
-        Some("CYCLING" | "MORPH" | "SUSPEND") => Zone::Hand,
+        // CR 113.6, 120.3, 702.88a. Spells deal damage with these and are exiled with that one.
+        Some("LIFELINK" | "DEATHTOUCH" | "REBOUND") if stated == Some(Zone::Stack) => Zone::Stack,
+        // CR 601.3. A card can be cast for these costs from wherever its player may cast it.
+        Some("PROWL" | "FREERUNNING" | "SPECTACLE" | "SURGE")
+            if stated.is_some_and(|zone| {
+                matches!(
+                    zone,
+                    Zone::Graveyard | Zone::Library | Zone::Exile | Zone::Command
+                )
+            }) =>
+        {
+            stated.unwrap_or(Zone::Hand)
+        }
+        Some("CYCLING" | "MORPH" | "SUSPEND" | "MIRACLE") => Zone::Hand,
         Some(keyword)
             if keyword != "MADNESS"
                 && crate::keywords::cost_kind(keyword)
@@ -3315,7 +3416,7 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification) -> Zone {
     }
 }
 
-/// CR 113.6b, 205.1b. A chosen type can be added to objects of one zone off the battlefield.
+/// CR 113.6b, 205.1b. Types can be added to objects of one zone off the battlefield.
 fn added_type_domain(
     c: &fineprint_dsl::ability::CharacteristicEffect,
     sel: &ObjectSelectorAST,
@@ -3324,7 +3425,9 @@ fn added_type_domain(
         ObjectSelectorAST::Filter(f)
             if c.layer == Layer::L4
                 && c.modification.op == "ADD_TYPES"
-                && c.modification.params.contains_key("chosenSubtype") =>
+                && ["chosenSubtype", "subtypes", "cardTypes"]
+                    .iter()
+                    .any(|key| c.modification.params.contains_key(*key)) =>
         {
             match f.zones.as_deref() {
                 Some([zone]) if offboard_kind(*zone).is_some() => *zone,
@@ -3428,7 +3531,7 @@ fn group_parts<'a>(
                 // explicitly function outside the battlefield.
                 let zone =
                     if c.layer == Layer::L6 && how.text_pass.is_some() && c.is_cda != Some(true) {
-                        granted_domain(&c.modification)
+                        granted_domain(&c.modification, sel)
                     } else {
                         added_type_domain(c, sel)
                     };
@@ -3444,6 +3547,12 @@ fn group_parts<'a>(
                     return Err(unsupported("STATIC scavenge requires a graveyard selector"));
                 }
                 let resolved = known.selector(sel, zone)?;
+                // CR 613.1f. Whether an object has abilities is settled after layer 6.
+                if asks_for_no_abilities(&resolved)
+                    && !matches!(c.layer, Layer::L7a | Layer::L7b | Layer::L7c | Layer::L7d)
+                {
+                    return Err(unsupported("STATIC NO_ABILITIES before layer 7"));
+                }
                 if how.text_pass == Some(true) && &resolved != sel {
                     return Err(unsupported("text-dependent STATIC layer 3 selector"));
                 }

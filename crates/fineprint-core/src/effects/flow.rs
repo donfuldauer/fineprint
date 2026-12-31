@@ -114,6 +114,13 @@ pub trait FlowHost: ContinuousHost {
     ) -> Result<(), Interrupt> {
         Ok(())
     }
+    /// CR 701.38. A vote whose votes everybody knows has ended.
+    ///
+    /// # Errors
+    /// Propagates trigger detection failures from the live match.
+    fn vote_finished(&mut self, _votes: &[(PlayerId, VoteChoice)]) -> Result<(), Interrupt> {
+        Ok(())
+    }
     /// CR 701.38. Tell the players how `voter` voted. `known_to` names the players who may know
     /// a secret vote, and is `None` for an open one.
     fn record_vote(
@@ -1575,8 +1582,8 @@ fn if_<H: FlowHost>(
 }
 
 /// FOR_EACH (CR 608.2h, CR 101.4, CR 101.3): the elements are fixed once (objects ascending,
-/// players in APNAP order); the body runs per element with the element bound; an object gone
-/// from its zone when its turn comes is skipped.
+/// players in APNAP order, after the objects if a reference names both); the body runs per
+/// element with the element bound; an object gone from its zone when its turn comes is skipped.
 fn for_each<H: FlowHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -1606,7 +1613,17 @@ fn for_each<H: FlowHost>(
         EventSubject::Object(sel) => {
             let mut objects = objects_of(host, ctx, sel)?;
             objects.sort_unstable();
-            objects.into_iter().map(Referent::Object).collect()
+            // A reference, for example to a target, can name players too.
+            let players = match sel {
+                ObjectSelectorAST::Ref(r) => {
+                    players_of(host, ctx, &PlayerSelectorAST::Ref(r.clone()))?
+                }
+                ObjectSelectorAST::Filter(_) => vec![],
+            };
+            let objects = objects.into_iter().map(Referent::Object);
+            objects
+                .chain(players.into_iter().map(Referent::Player))
+                .collect()
         }
         // CR 101.4: players in APNAP order.
         EventSubject::Players(group) => players_of(host, ctx, &PlayerSelectorAST::Players(*group))?
@@ -2068,13 +2085,21 @@ fn vote<H: FlowHost>(
             .map_err(Interrupt::Error)?;
         }
     }
+    // An event with secret votes would tell of them (REQ-CORE-004).
+    let open =
+        choice.hidden != Some(true) || env(host).players().iter().all(|p| reveal_to.contains(p));
+    let told = if open { votes.clone() } else { Vec::new() };
     host.remember(
         ctx.source,
         store,
         MemoryStore::Memory,
         Remembered::Votes(votes),
     )
-    .map_err(Interrupt::Error)
+    .map_err(Interrupt::Error)?;
+    if told.is_empty() {
+        return Ok(());
+    }
+    host.vote_finished(&told)
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -754,6 +754,7 @@ fn req_dsl_010_typed_fields() {
             attached_to: None,
             entry_counters: None,
             attacking: None,
+            face_down_as: None,
             objects: self_sel(),
             to_zone: Zone::Library,
             position: Some(Position::Top),
@@ -1027,8 +1028,9 @@ fn req_dsl_010_duration_kinds() {
         json!({"kind":"PERMANENT"}),
         json!({"kind":"PERPETUAL"}),
         json!({"kind":"UNTIL_END_OF_YOUR_NEXT_TURN"}),
+        json!({"kind":"UNTIL_END_OF_NEXT_TURN_OF","player":{"ref":"CONTROLLER"}}),
     ];
-    assert_eq!(DurationAST::KINDS.len(), 10);
+    assert_eq!(DurationAST::KINDS.len(), 11);
     for (i, d) in docs.iter().enumerate() {
         let dur = accept::<DurationAST>(&d.to_string());
         assert_eq!(dur.kind(), DurationAST::KINDS[i]);
@@ -1487,6 +1489,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             generic_unless: None,
             objects: self_sel(),
             unless: Some(vec![]),
+            remember_sources: None,
         },
         Instruction::CastFrom {
             caster: None,

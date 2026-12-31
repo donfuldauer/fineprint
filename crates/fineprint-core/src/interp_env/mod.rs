@@ -308,6 +308,13 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
     fn defending_player(&self, id: ObjectId) -> Option<PlayerId> {
         self.permanents.defending_player(id)
     }
+    fn base_size(&self, id: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
+        if self.zones.object(id).is_none() {
+            return self.lki.get(id)?.base_size();
+        }
+        let env = GameEnvironment::new(self.game, &self.world);
+        crate::layers::base_size(self.game.effects(), &env, id)
+    }
     fn memory(&self, id: ObjectId) -> Option<&Memory> {
         // CR 608.2h. What an object noted before it left is last known information.
         self.memories
@@ -342,7 +349,8 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
         // word that nothing matches.
         if matches!(key, "chosenType" | "chosenColor" | "chosenName") {
             use crate::memory::ChoiceValue as Stored;
-            return Some(match self.memories.get(id).and_then(|m| m.choice(key)) {
+            // CR 608.2h. A source that has left keeps the word it had.
+            return Some(match self.memory(id).and_then(|m| m.choice(key)) {
                 Some(
                     Stored::Color(word)
                     | Stored::CreatureType(word)

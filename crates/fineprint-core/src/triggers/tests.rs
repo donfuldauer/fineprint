@@ -3934,6 +3934,7 @@ fn target_slot(min: u32, max: u32) -> TargetSlotAST {
         chooser: None,
         stack_targets: None,
         if_cost: None,
+        random: None,
         slot: 0,
         selector: self_sel(),
         min,

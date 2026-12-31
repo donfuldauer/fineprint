@@ -122,6 +122,7 @@ fn gen_targets(rng: &mut Pcg64Dxsm) -> Option<Vec<TargetSlotAST>> {
                     chooser: None,
                     stack_targets: None,
                     if_cost: None,
+                    random: None,
                     slot: u32::try_from(i * 3 + pick(rng, 3)).expect("small"),
                     selector: gen_selector(rng, 1),
                     min,
@@ -320,6 +321,7 @@ fn gen_matcher(rng: &mut Pcg64Dxsm) -> EventMatcher {
     let batch = [None, Some(EventBatch::Each), Some(EventBatch::OneOrMore)][pick(rng, 3)];
     EventMatcher {
         kind: EventKind::ALL[pick(rng, EventKind::ALL.len())],
+        or_kinds: None,
         subject: (pick(rng, 2) == 0).then(|| gen_subject(rng)),
         filters: (pick(rng, 2) == 0).then(|| gen_filters(rng)),
         bind: (pick(rng, 2) == 0).then(|| {

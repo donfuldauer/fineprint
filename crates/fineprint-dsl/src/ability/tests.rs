@@ -373,7 +373,7 @@ fn req_dsl_005_kind_selects_variant() {
 /// REQ-DSL-006: EventKind is closed with exactly the 70 names, in order.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
-    const NAMES: [&str; 72] = [
+    const NAMES: [&str; 74] = [
         "ZONE_CHANGE",
         "ENTERS",
         "DIES",
@@ -445,9 +445,11 @@ fn req_dsl_006_event_kind_closed_set() {
         "PROLIFERATED",
         "STICKER_PLACED",
         "PLOTTED",
+        "CONNIVED",
+        "VOTED",
         "CLASHED",
     ];
-    assert_eq!(EventKind::ALL.len(), 72);
+    assert_eq!(EventKind::ALL.len(), 74);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);
@@ -1871,6 +1873,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         chooser: None,
         stack_targets: None,
         if_cost: None,
+        random: None,
         slot: 0,
         selector: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
         min: 1,
@@ -2644,10 +2647,7 @@ fn req_dsl_005_per_opponent_bounds() {
         ("min", json!(2)),
         ("max", json!(2)),
         ("xBound", json!("UP_TO")),
-        (
-            "selector",
-            json!({"zones":["GRAVEYARD"],"pred":"IS_CREATURE"}),
-        ),
+        ("selector", json!({"zones":["HAND"],"pred":"IS_CREATURE"})),
     ] {
         let mut bad = slot.clone();
         bad[key] = value;

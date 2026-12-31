@@ -141,6 +141,7 @@ pub fn slot(n: u32, min: u32, max: u32) -> TargetSlotAST {
         chooser: None,
         stack_targets: None,
         if_cost: None,
+        random: None,
         slot: n,
         selector: sel(),
         min,

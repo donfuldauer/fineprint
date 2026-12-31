@@ -57,7 +57,8 @@ fn entry_tier(ops: &[ReplacementOp]) -> Option<TierHint> {
         let ReplacementOp::ModifyEvent { set } = op else {
             continue;
         };
-        if matches!(set.get("controller"), Some(FilterValue::Name(v)) if v=="CONTROLLER") {
+        if matches!(set.get("controller"), Some(FilterValue::Name(v)) if v == "CONTROLLER" || v == "CHOSEN_OPPONENT")
+        {
             return Some(TierHint::ControlEtb);
         }
         if matches!(set.get("copyFrom"), Some(FilterValue::Name(v)) if v=="SOURCE") {

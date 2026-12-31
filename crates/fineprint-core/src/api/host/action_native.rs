@@ -247,6 +247,11 @@ impl World {
             "native.permanent.become_copy" => {
                 self.become_copy_native(&ctx, call.params)?;
             }
+            "native.combat.reselect_attack" if call.params.len() == 1 => {
+                for id in objects(self, "objects")? {
+                    self.reselect_attack(choices, controller, id)?;
+                }
+            }
             // CR 701.3. Name the old host so simultaneous reattachment cannot be undone.
             "native.permanent.unattach" if call.params.len() == 1 => {
                 for attachment in objects(self, "objects")? {
@@ -840,10 +845,19 @@ impl World {
             let viewers = interp::resolve_players(self, ctx, player)
                 .map_err(broken)?
                 .items;
+            let looked = ctx.linked.get(key).map_or(0, Vec::len);
             effects::execute_zone_instruction(self, choices, ctx, i)?;
+            self.record_looks(&viewers, kind == EventKind::Surveil)?;
+            let amount = crate::triggers::EventField::Value(
+                fineprint_dsl::ability::FilterValue::Int(i64::try_from(looked).unwrap_or(i64::MAX)),
+            );
             let events = viewers
                 .into_iter()
-                .map(|p| crate::triggers::TriggerEvent::new(vec![kind]).with_player(p))
+                .map(|p| {
+                    crate::triggers::TriggerEvent::new(vec![kind])
+                        .with_player(p)
+                        .with_field("amount", amount.clone())
+                })
                 .collect::<Vec<_>>();
             return self.detect_events(&events);
         }

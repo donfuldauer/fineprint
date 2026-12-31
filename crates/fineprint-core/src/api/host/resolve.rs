@@ -86,6 +86,22 @@ fn shift_target_slots(value: &mut serde_json::Value, by: u32) {
     }
 }
 
+/// Puts how often each cost was `paid` in the place of the `costPaid` numbers in `v`.
+fn put_paid(v: &mut serde_json::Value, paid: &impl Fn(&str) -> u64) {
+    match v {
+        serde_json::Value::Object(map) => {
+            let key = map.get("MEMORY").and_then(|k| k.as_str());
+            if let Some(name) = key.and_then(|k| k.strip_prefix("costPaid.")) {
+                *v = serde_json::json!({"LITERAL": paid(name)});
+            } else {
+                map.values_mut().for_each(|v| put_paid(v, paid));
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|v| put_paid(v, paid)),
+        _ => (),
+    }
+}
+
 /// CR 601.2d. A division names one slot and one total, whether its
 /// recipients will be dealt damage or receive counters.
 fn division(i: &Instruction) -> Option<(u32, &fineprint_dsl::expr::ValueExpressionAST)> {
@@ -102,6 +118,15 @@ fn division(i: &Instruction) -> Option<(u32, &fineprint_dsl::expr::ValueExpressi
         | Instruction::PutCounters {
             objects: ObjectSelectorAST::Ref(ReferenceAST::Target { slot }),
             count: amount,
+            divided: Some(true),
+            ..
+        }
+        | Instruction::Prevent {
+            recipients:
+                Some(fineprint_dsl::ability::EventSubject::Object(ObjectSelectorAST::Ref(
+                    ReferenceAST::Target { slot },
+                ))),
+            amount: Some(amount),
             divided: Some(true),
             ..
         } => Some((*slot, amount)),
@@ -481,6 +506,7 @@ impl World {
                 chooser: None,
                 stack_targets: None,
                 if_cost: None,
+                random: None,
                 slot: 0,
                 min: 1,
                 max: 1,
@@ -520,6 +546,7 @@ impl World {
                 chooser: None,
                 stack_targets: None,
                 if_cost: None,
+                random: None,
                 slot: 0,
                 min: 1,
                 max: 1,
@@ -528,6 +555,15 @@ impl World {
         }
         out
     }
+    /// CR 601.2c. Which player's object this is for a slot with a target for each opponent: the
+    /// controller of a permanent, the owner of a card in a graveyard (CR 108.4a).
+    pub(super) fn seat_of_target(&self, id: ObjectId) -> Option<PlayerId> {
+        self.live_controller(id).or_else(|| {
+            let card = self.zones.object(id)?;
+            (card.zone.kind() == ZoneKind::Graveyard).then_some(card.owner)
+        })
+    }
+
     pub(super) fn opponent_target_count(&self, player: PlayerId) -> usize {
         InterpEnv::players(self)
             .into_iter()
@@ -553,7 +589,7 @@ impl World {
                 if let ChoiceTarget::Object(object) = *target
                     && let Some(player) = previous
                         .remove(&object)
-                        .or_else(|| self.live_controller(object))
+                        .or_else(|| self.seat_of_target(object))
                 {
                     bindings.insert(object, player);
                 }
@@ -795,7 +831,7 @@ impl World {
             if let ChoiceTarget::Object(id) = target
                 && let Some(player) = original
                     .and_then(|map| map.get(&id).copied())
-                    .or_else(|| self.live_controller(id))
+                    .or_else(|| self.seat_of_target(id))
             {
                 partitions.entry(player).or_default().push(target);
             }
@@ -1012,20 +1048,6 @@ impl World {
         slot: &mut TargetSlotAST,
     ) {
         use fineprint_dsl::ability::XBound;
-        fn put(v: &mut serde_json::Value, paid: &impl Fn(&str) -> u64) {
-            match v {
-                serde_json::Value::Object(map) => {
-                    let key = map.get("MEMORY").and_then(|k| k.as_str());
-                    if let Some(name) = key.and_then(|k| k.strip_prefix("costPaid.")) {
-                        *v = serde_json::json!({"LITERAL": paid(name)});
-                    } else {
-                        map.values_mut().for_each(|v| put(v, paid));
-                    }
-                }
-                serde_json::Value::Array(items) => items.iter_mut().for_each(|v| put(v, paid)),
-                _ => (),
-            }
-        }
         if !matches!(req.kind, CastKind::Spell { .. })
             || !matches!(
                 slot.x_bound,
@@ -1045,7 +1067,7 @@ impl World {
         let history =
             <Self as crate::casting::ActivateState>::base_history(self, req, req.object, &proposal);
         if let Some(bound) = raw.get_mut("xBound") {
-            put(bound, &|name| crate::keywords::paid_times(&history, name));
+            put_paid(bound, &|name| crate::keywords::paid_times(&history, name));
         }
         if let Ok(counted) = serde_json::from_value(raw) {
             *slot = counted;
@@ -1076,7 +1098,7 @@ impl World {
         let mut out = self.raw_candidates(ctx, slot);
         if slot.per_opponent == Some(true) {
             out.retain(|t| matches!(t, ChoiceTarget::Object(id)
-                if self.live_controller(*id).is_some_and(|player| CastState::are_opponents(self, ctx.controller, player))));
+                if self.seat_of_target(*id).is_some_and(|player| CastState::are_opponents(self, ctx.controller, player))));
         }
         out.retain(|&target| self.influence(ctx.controller, self.target_controller(target)));
         // CR 608.2b: use the same interpreted targeting rules at resolution
@@ -1199,19 +1221,42 @@ impl World {
                         legal,
                         current: vec![],
                     };
-                    if !self
-                        .script_candidates(ctx, anchor, effect, spell)
-                        .into_iter()
-                        .any(|a| {
-                            follower.follows(Some(&[a]), &[])
-                                && follower
-                                    .legal
-                                    .iter()
-                                    .filter(|&&t| follower.follows(Some(&[a]), &[t]))
-                                    .take(slot.min as usize)
-                                    .count()
-                                    >= slot.min as usize
-                        })
+                    let start = crate::choice::TargetSlot::related_from(
+                        |j| slots.get(j).and_then(|s| s.previous),
+                        i,
+                    );
+                    let chain_fits = start + 1 >= i || {
+                        // CR 115.3. Every slot of the chain needs its own target.
+                        let mut chain: Vec<_> = slots[start..i]
+                            .iter()
+                            .map(|slot| crate::choice::TargetSlot {
+                                min: u64::from(slot.min),
+                                max: u64::from(slot.max),
+                                previous: slot.previous,
+                                groups: vec![],
+                                distinct_groups: false,
+                                constraint: None,
+                                legal: self.script_candidates(ctx, slot, effect, spell),
+                                current: vec![],
+                            })
+                            .collect();
+                        chain.push(follower.clone());
+                        crate::choice::TargetSlot::minimum_answer(&chain).is_some()
+                    };
+                    if !chain_fits
+                        || !self
+                            .script_candidates(ctx, anchor, effect, spell)
+                            .into_iter()
+                            .any(|a| {
+                                follower.follows(Some(&[a]), &[])
+                                    && follower
+                                        .legal
+                                        .iter()
+                                        .filter(|&&t| follower.follows(Some(&[a]), &[t]))
+                                        .take(slot.min as usize)
+                                        .count()
+                                        >= slot.min as usize
+                            })
                     {
                         // CR 601.2b–c. A conditional follower only
                         // constrains the payment that calls for it.
@@ -1318,16 +1363,21 @@ impl World {
         if !self.cast_window_open(req) {
             return false;
         }
+        let law = self.x_law(req);
+        if law.max.is_some_and(|most| most < law.min) {
+            return false;
+        }
         let depends = self.script(req).targets_use_x();
         let unannounced = match legal(None) {
             Announce::Unsupported => return false,
             // Most payments are cheapest at zero. A required card with
             // mana value X may exist only at a strictly positive value.
             Announce::Legal(_) if !depends => {
-                return pay(0, None)
+                return pay(law.min, None)
                     || self
                         .card_price_values(req, &self.all_modes(req))
                         .into_iter()
+                        .filter(|x| *x >= law.min && law.max.is_none_or(|most| *x <= most))
                         .any(|x| pay(x, None));
             }
             found => matches!(found, Announce::Legal(_)),
@@ -2184,8 +2234,30 @@ impl CastState for World {
         let mut ctx = self.linked_context(req.caster, req.object);
         ctx.x = proposal.costs.x.and_then(|x| i64::try_from(x).ok());
         let awaken = self.awaken_instance(req, proposal.costs.alternative);
-        self.script_with(req, awaken.as_deref())
-            .select(&proposal.modes)
+        let mut script = self
+            .script_with(req, awaken.as_deref())
+            .select(&proposal.modes);
+        // CR 601.2b, 601.2d, 702.33. The total can count the costs announced just before: the
+        // history of the spell isn't there yet.
+        if matches!(req.kind, CastKind::Spell { .. })
+            && script.effect.iter().any(|i| division(i).is_some())
+        {
+            let history = <Self as crate::casting::ActivateState>::base_history(
+                self, req, req.object, proposal,
+            );
+            for i in script.effect.iter_mut().filter(|i| division(i).is_some()) {
+                let Ok(mut raw) = serde_json::to_value(&*i) else {
+                    continue;
+                };
+                put_paid(&mut raw, &|name| {
+                    crate::keywords::paid_times(&history, name)
+                });
+                if let Ok(counted) = serde_json::from_value(raw) {
+                    *i = counted;
+                }
+            }
+        }
+        script
             .divisions(self, &ctx)
             .into_iter()
             .map(|(slot, n)| (Some(slot), n))
@@ -2336,7 +2408,8 @@ impl World {
                 let mana = ability
                     .as_ref()
                     .is_some_and(|a| a.base.is_mana_ability == Some(true));
-                crate::actions::prohibits_ability(e, mana, || {
+                let kind = |kind: &str| self.is_kind_of_activation(req.object, ability_id, kind);
+                crate::actions::prohibits_ability(e, mana, kind, || {
                     ability.is_some_and(|a| {
                         a.cost.contains(&fineprint_dsl::ability::CostAST::TapSource)
                     })
@@ -2591,6 +2664,34 @@ impl World {
                 Instruction::PutCounters { kind, .. } => {
                     crate::effects::announced_counters(self, choices, kind, legal)
                 }
+                Instruction::Prevent { .. } => {
+                    // CR 615.7. A shield of its own for the share of each target.
+                    for (target, n) in legal {
+                        let mut share = e.instructions[index].clone();
+                        if let Instruction::Prevent {
+                            amount, divided, ..
+                        } = &mut share
+                        {
+                            *amount = Some(fineprint_dsl::expr::ValueExpressionAST::Literal(
+                                i64::try_from(n).unwrap_or(i64::MAX),
+                            ));
+                            *divided = None;
+                        }
+                        let mut one = ctx.clone();
+                        one.targets.clear();
+                        // The other targets of the slot have shares of their own.
+                        one.bindings.remove(&format!("$target.rest.{slot}"));
+                        one.add_target(
+                            slot as usize,
+                            match target {
+                                ChoiceTarget::Player(p) => Referent::Player(p),
+                                ChoiceTarget::Object(o) => Referent::Object(o),
+                            },
+                        );
+                        self.instruction(choices, &one, &share)?;
+                    }
+                    Ok(())
+                }
                 _ => Err(broken("invalid division instruction")),
             };
         }
@@ -2602,6 +2703,7 @@ impl World {
             generic_unless: None,
             objects: ObjectSelectorAST::Ref(ReferenceAST::Bound { var }),
             unless,
+            remember_sources: None,
         } = &e.instructions[index]
             && let Some([Referent::Object(target)]) = ctx.bindings.get(var).map(Vec::as_slice)
         {
@@ -2800,18 +2902,21 @@ impl ResolveState for World {
                 s.slot == t.slot
                     && self.target_group_matches(s,e,t.target,ctx.x)
                     && s.previous.is_none_or(|link| {
+                        if link == fineprint_dsl::ability::PreviousTarget::Different {
+                            let start = crate::choice::TargetSlot::related_from(
+                                |j| v.get(j).and_then(|s| s.previous), i);
+                            return i > 0 && v[start..i].iter().all(|a| e.targets.iter()
+                                .all(|r| r.slot != a.slot || r.target != t.target));
+                        }
                         let Some(anchor)=i.checked_sub(1).and_then(|j|v.get(j)) else{return false;};
                         let Some(first)=e.targets.iter().find(|r|r.slot==anchor.slot) else{return false;};
-                        if link==fineprint_dsl::ability::PreviousTarget::Different {
-                            return t.target!=first.target;
-                        }
                         self.target_partitions(s,&[t.target]).iter().any(|g|g.first()==Some(&first.target))
                     })
                     && (s.per_opponent != Some(true)
                         || matches!(t.target, ChoiceTarget::Object(object)
                             if self.play.target_controllers.get(&e.id)
                                 .and_then(|m| m.get(&object))
-                                .is_some_and(|player| self.live_controller(object) == Some(*player))))
+                                .is_some_and(|player| self.seat_of_target(object) == Some(*player))))
                     && self
                         .script_candidates(&ctx, s, &e.instructions, spell)
                         .contains(&t.target)

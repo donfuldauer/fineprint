@@ -364,6 +364,7 @@ fn event(
         bind,
         batch,
         batch_by: None,
+        or_kinds: None,
     })
 }
 
@@ -1015,6 +1016,7 @@ fn expand_provoke(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         chooser: None,
         stack_targets: None,
         if_cost: None,
+        random: None,
         slot: 0,
         selector: target,
         min: 1,
@@ -1060,6 +1062,7 @@ fn expand_mentor(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         chooser: None,
         stack_targets: None,
         if_cost: None,
+        random: None,
         slot: 0,
         selector: target,
         min: 1,

@@ -1067,7 +1067,7 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 return false;
             }
         }
-        if let Some(n) = m.amount_below {
+        if m.amount_below.is_some() || m.amount_at_least.is_some() {
             let amount = match event {
                 GameEvent::Damage { amount, .. }
                 | GameEvent::AddCounters { amount, .. }
@@ -1075,7 +1075,9 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 GameEvent::LifeChange { delta, .. } => delta.saturating_abs(),
                 _ => return false,
             };
-            if amount >= n {
+            if m.amount_below.is_some_and(|n| amount >= n)
+                || m.amount_at_least.is_some_and(|n| amount < n)
+            {
                 return false;
             }
         }

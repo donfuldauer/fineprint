@@ -150,6 +150,8 @@ wire_enum! {
         Toughness => "TOUGHNESS",
         /// `CREATURE_TYPE`: the subtypes that are creature types.
         CreatureType => "CREATURE_TYPE",
+        /// `COUNTER_KIND`: the kinds of the counters on the objects.
+        CounterKind => "COUNTER_KIND",
     }
 }
 
@@ -223,7 +225,8 @@ pub enum ReferenceAST {
         object: Option<u64>,
     },
     /// `AFFECTED`: each object that a power or toughness change applies to, on its own. Only the
-    /// `power` and `toughness` of a `MODIFY_PT` or `SET_BASE_PT` can name it.
+    /// `power` and `toughness` of a `MODIFY_PT` or `SET_BASE_PT` can name it. In a COMPARE that
+    /// tests a player, it is that player.
     Affected,
     /// `SOURCE_LKI`: the source as it last existed.
     SourceLki,
@@ -245,6 +248,12 @@ pub enum ReferenceAST {
     ThatPlayer,
     /// `EACH_OPPONENT`.
     EachOpponent,
+    /// `DESIGNATED_PLAYER` with member `kind`: the player who is the monarch or has the initiative,
+    /// nobody while no player does.
+    DesignatedPlayer {
+        /// One of [`PLAYER_DESIGNATIONS`].
+        kind: String,
+    },
     /// `TARGET` with member `slot`: the target in that slot.
     Target {
         /// Target slot index.
@@ -285,6 +294,17 @@ pub enum ReferenceAST {
         /// The object whose owner is requested.
         of: Box<ReferenceAST>,
     },
+}
+
+/// The designations that `DESIGNATED_PLAYER` can ask for (REQ-DSL-003): one player has each.
+pub const PLAYER_DESIGNATIONS: [&str; 2] = ["monarch", "initiative"];
+
+fn check_player_designation(kind: &str) -> JResult<()> {
+    if PLAYER_DESIGNATIONS.contains(&kind) {
+        Ok(())
+    } else {
+        Err(format!("no single player has the designation {kind:?}"))
+    }
 }
 
 /// Selects players (REQ-DSL-003): a reference (`{"ref":...}`) or a group
@@ -405,6 +425,35 @@ wire_enum! {
 }
 
 wire_enum! {
+    /// The turns that `DAMAGE_THIS_TURN` looks at instead of this one (REQ-DSL-003).
+    DamageTurns {
+        /// Only the turn before this one.
+        LastTurn => "LAST_TURN",
+        /// Every turn after the last ended turn of the controller of the effect, with this one; all
+        /// turns of the game if there was none.
+        SinceYourLastTurn => "SINCE_YOUR_LAST_TURN",
+    }
+}
+
+wire_enum! {
+    /// Whose numbers a history query keeps apart: it gives the greatest one (REQ-DSL-003).
+    HistoryPer {
+        /// Each opponent of the controller of the effect.
+        Opponent => "OPPONENT",
+    }
+}
+
+wire_enum! {
+    /// What a player did, for `SCRIED_OR_SURVEILLED_THIS_TURN` (REQ-DSL-003).
+    LibraryLook {
+        /// Scried.
+        Scry => "SCRY",
+        /// Surveilled.
+        Surveil => "SURVEIL",
+    }
+}
+
+wire_enum! {
     /// What `DAMAGE_THIS_TURN` counts instead of damage (REQ-DSL-003).
     DamageCount {
         /// The different sources.
@@ -430,6 +479,8 @@ pub struct DamageHistory {
     pub per: Option<DamagePer>,
     /// The number of sources or recipients instead of damage.
     pub count: Option<DamageCount>,
+    /// Other turns than this one.
+    pub turns: Option<DamageTurns>,
 }
 
 /// A test on an object or player (REQ-DSL-003, SRS §14.4.0): a boolean `op` node or a `pred`
@@ -456,6 +507,8 @@ pub enum PredicateAST {
     IsToken,
     /// `IS_COLORLESS`.
     IsColorless,
+    /// `HAS_ADVENTURE`: the card has an Adventure, whatever it is now (CR 715.2a).
+    HasAdventure,
     /// `IS_MULTICOLORED`.
     IsMulticolored,
     /// `FACE_UP`.
@@ -509,6 +562,27 @@ pub enum PredicateAST {
         /// The other creature, as it was then.
         with: Option<Box<PredicateAST>>,
     },
+    /// `CREWED_THIS_TURN`: the creature was tapped to crew or saddle that permanent this turn.
+    CrewedThisTurn {
+        /// The permanent whose crew or saddle ability it was tapped for.
+        reference: ReferenceAST,
+    },
+    /// `COUNTERS_PUT_THIS_TURN`: a counter was put on this very object this turn.
+    CountersPutThisTurn {
+        /// Only counters of this kind.
+        kind: Option<String>,
+        /// Only counters that one of these players put.
+        by: Option<PlayerSelectorAST>,
+    },
+    /// `ATTACKED_LAST_TURN`: the player attacked one of these players directly during the last
+    /// turn that the player had.
+    AttackedLastTurn {
+        /// Who was attacked.
+        defender: PlayerSelectorAST,
+    },
+    /// `CONTROLLED_SINCE_TURN_BEGAN`: the permanent's controller has controlled it continuously
+    /// since the current turn began.
+    ControlledSinceTurnBegan,
     /// `CAST_FROM_ZONE`: the spell, or the spell that became the permanent, was cast from there.
     CastFromZone {
         /// The zone it was cast from.
@@ -614,6 +688,23 @@ pub enum PredicateAST {
         /// Right-hand side.
         value: Box<ValueExpressionAST>,
     },
+    /// `BASE_POWER` with `cmp` and `value`: the power that the object has without counters and
+    /// effects that only change it (CR 613.4b).
+    BasePower {
+        /// Comparison.
+        cmp: Cmp,
+        /// Right-hand side.
+        value: Box<ValueExpressionAST>,
+    },
+    /// `BASE_TOUGHNESS` with `cmp` and `value`.
+    BaseToughness {
+        /// Comparison.
+        cmp: Cmp,
+        /// Right-hand side.
+        value: Box<ValueExpressionAST>,
+    },
+    /// `NO_ABILITIES`: the object has no ability.
+    NoAbilities,
     /// `SAME_AS` with a reference written flat (`{"pred":"SAME_AS","ref":"TARGET","slot":0}`).
     SameAs {
         /// The reference.
@@ -684,6 +775,10 @@ pub enum ObjectAttr {
     Power,
     /// `"TOUGHNESS"`.
     Toughness,
+    /// `"BASE_POWER"`: the power without counters and effects that only change it.
+    BasePower,
+    /// `"BASE_TOUGHNESS"`.
+    BaseToughness,
     /// `"MANA_VALUE"`.
     ManaValue,
     /// `"LOYALTY"`.
@@ -801,6 +896,24 @@ pub enum HistoryQuery {
     PermanentsEnteredThisTurn {
         /// Predicate on each permanent as it entered (JSON member `where`).
         condition: Option<PredicateAST>,
+        /// The greatest number under one player's control instead of the sum.
+        per: Option<HistoryPer>,
+    },
+    /// `COUNTERS_PUT_THIS_TURN` with optional `kind`, `by` and `where`: the number of counters.
+    CountersPutThisTurn {
+        /// Only counters of this kind.
+        kind: Option<String>,
+        /// Only counters that one of these players put.
+        by: Option<PlayerSelectorAST>,
+        /// On which objects (JSON member `where`), as each is now or as it last was.
+        condition: Option<PredicateAST>,
+    },
+    /// `SCRIED_OR_SURVEILLED_THIS_TURN` with required `player` and optional `action`: how often.
+    ScriedOrSurveilledThisTurn {
+        /// The player.
+        player: PlayerSelectorAST,
+        /// Only one of the two.
+        action: Option<LibraryLook>,
     },
     /// `CREATURES_DIED_THIS_TURN` with optional `where`.
     CreaturesDiedThisTurn {
@@ -819,6 +932,9 @@ pub enum HistoryQuery {
         /// Which objects (JSON member `where`): a permanent as it left the battlefield, any other
         /// object as it arrived.
         condition: Option<PredicateAST>,
+        /// The greatest number of one player instead of the sum: of the controller for a
+        /// permanent that left the battlefield, else of the owner.
+        per: Option<HistoryPer>,
     },
     /// `DAMAGE_THIS_TURN`.
     DamageThisTurn(DamageHistory),
@@ -883,12 +999,15 @@ pub enum ValueExpressionAST {
         /// Objects to examine.
         selector: Box<ObjectSelectorAST>,
     },
-    /// `{"DISTINCT": {"attr": DistinctAttr, "selector": selector}}`.
+    /// `{"DISTINCT": {"attr": DistinctAttr, "selector": selector, "largest": true?}}`.
     Distinct {
         /// What is counted.
         attr: DistinctAttr,
         /// Among which objects.
         selector: Box<ObjectSelectorAST>,
+        /// Instead of the values, count the objects of the most common one. Only `true`, and not
+        /// for POWER or TOUGHNESS.
+        largest: Option<bool>,
     },
     /// `{"HISTORY": HistoryQuery}`.
     History(Box<HistoryQuery>),
@@ -958,6 +1077,7 @@ impl ReferenceAST {
             ReferenceAST::AttachedTo => "ATTACHED_TO",
             ReferenceAST::ThatPlayer => "THAT_PLAYER",
             ReferenceAST::EachOpponent => "EACH_OPPONENT",
+            ReferenceAST::DesignatedPlayer { .. } => "DESIGNATED_PLAYER",
             ReferenceAST::ControllerOf { .. } => "CONTROLLER_OF",
             ReferenceAST::AttackTargetOf { .. } => "ATTACK_TARGET_OF",
             ReferenceAST::OwnerOf { .. } => "OWNER_OF",
@@ -1002,6 +1122,11 @@ impl ReferenceAST {
             "ATTACHED_TO" => ReferenceAST::AttachedTo,
             "THAT_PLAYER" => ReferenceAST::ThatPlayer,
             "EACH_OPPONENT" => ReferenceAST::EachOpponent,
+            "DESIGNATED_PLAYER" => {
+                let kind = free_str(o.req("kind")?, "kind")?;
+                check_player_designation(&kind)?;
+                ReferenceAST::DesignatedPlayer { kind }
+            }
             "CONTROLLER_OF" | "OWNER_OF" | "ATTACK_TARGET_OF" => {
                 let value = o.req("of")?;
                 // Reject nested relations before descending.
@@ -1051,6 +1176,10 @@ impl Members for ReferenceAST {
         m.serialize_entry("ref", self.name())?;
         match self {
             ReferenceAST::Target { slot } => m.serialize_entry("slot", slot),
+            ReferenceAST::DesignatedPlayer { kind } => {
+                ser_check(check_player_designation(kind))?;
+                m.serialize_entry("kind", kind)
+            }
             ReferenceAST::GrantSource { object: Some(id) } => m.serialize_entry("grantObject", id),
             ReferenceAST::ControllerOf { of }
             | ReferenceAST::OwnerOf { of }
@@ -1270,6 +1399,7 @@ impl PredicateAST {
             PredicateAST::IsCardOrToken => "IS_CARD_OR_TOKEN",
             PredicateAST::IsToken => "IS_TOKEN",
             PredicateAST::IsColorless => "IS_COLORLESS",
+            PredicateAST::HasAdventure => "HAS_ADVENTURE",
             PredicateAST::IsMulticolored => "IS_MULTICOLORED",
             PredicateAST::FaceUp => "FACE_UP",
             PredicateAST::FaceDown => "FACE_DOWN",
@@ -1285,6 +1415,10 @@ impl PredicateAST {
             PredicateAST::DamageThisTurn { .. } => "DAMAGE_THIS_TURN",
             PredicateAST::PutIntoZoneThisTurn { .. } => "PUT_INTO_ZONE_THIS_TURN",
             PredicateAST::BlockPairThisTurn { .. } => "BLOCK_PAIR_THIS_TURN",
+            PredicateAST::CrewedThisTurn { .. } => "CREWED_THIS_TURN",
+            PredicateAST::CountersPutThisTurn { .. } => "COUNTERS_PUT_THIS_TURN",
+            PredicateAST::AttackedLastTurn { .. } => "ATTACKED_LAST_TURN",
+            PredicateAST::ControlledSinceTurnBegan => "CONTROLLED_SINCE_TURN_BEGAN",
             PredicateAST::CastFromZone { .. } => "CAST_FROM_ZONE",
             PredicateAST::WasCast => "WAS_CAST",
             PredicateAST::HasManaSymbol { .. } => "HAS_MANA_SYMBOL",
@@ -1304,6 +1438,9 @@ impl PredicateAST {
             PredicateAST::ManaValue { .. } => "MANA_VALUE",
             PredicateAST::Power { .. } => "POWER",
             PredicateAST::Toughness { .. } => "TOUGHNESS",
+            PredicateAST::BasePower { .. } => "BASE_POWER",
+            PredicateAST::BaseToughness { .. } => "BASE_TOUGHNESS",
+            PredicateAST::NoAbilities => "NO_ABILITIES",
             PredicateAST::SameAs { .. } => "SAME_AS",
             PredicateAST::AttachedTo { .. } => "ATTACHED_TO",
             PredicateAST::HasAttached { .. } => "HAS_ATTACHED",
@@ -1344,6 +1481,8 @@ impl PredicateAST {
             "IS_CARD_OR_TOKEN" => PredicateAST::IsCardOrToken,
             "IS_TOKEN" => PredicateAST::IsToken,
             "IS_COLORLESS" => PredicateAST::IsColorless,
+            "HAS_ADVENTURE" => PredicateAST::HasAdventure,
+            "NO_ABILITIES" => PredicateAST::NoAbilities,
             "IS_MULTICOLORED" => PredicateAST::IsMulticolored,
             "FACE_UP" => PredicateAST::FaceUp,
             "FACE_DOWN" => PredicateAST::FaceDown,
@@ -1388,6 +1527,19 @@ impl PredicateAST {
                     .map(|v| PredicateAST::from_json(v).map(Box::new))
                     .transpose()?,
             },
+            "CREWED_THIS_TURN" => {
+                let reference = ReferenceAST::take_from(o)?;
+                ReferenceAST::object_name(reference.name())?;
+                PredicateAST::CrewedThisTurn { reference }
+            }
+            "COUNTERS_PUT_THIS_TURN" => PredicateAST::CountersPutThisTurn {
+                kind: o.opt("kind")?.map(|v| free_str(v, "kind")).transpose()?,
+                by: o.opt("by")?.map(PlayerSelectorAST::from_json).transpose()?,
+            },
+            "ATTACKED_LAST_TURN" => PredicateAST::AttackedLastTurn {
+                defender: PlayerSelectorAST::from_json(o.req("defender")?)?,
+            },
+            "CONTROLLED_SINCE_TURN_BEGAN" => PredicateAST::ControlledSinceTurnBegan,
             "CAST_FROM_ZONE" => {
                 let zone = Zone::from_json(o.req("zone")?)?;
                 let player = o
@@ -1450,6 +1602,14 @@ impl PredicateAST {
                 value: value(o)?,
             },
             "TOUGHNESS" => PredicateAST::Toughness {
+                cmp: cmp(o)?,
+                value: value(o)?,
+            },
+            "BASE_POWER" => PredicateAST::BasePower {
+                cmp: cmp(o)?,
+                value: value(o)?,
+            },
+            "BASE_TOUGHNESS" => PredicateAST::BaseToughness {
                 cmp: cmp(o)?,
                 value: value(o)?,
             },
@@ -1585,11 +1745,26 @@ impl Members for PredicateAST {
             PredicateAST::ZonePosition { cmp, value }
             | PredicateAST::ManaValue { cmp, value }
             | PredicateAST::Power { cmp, value }
-            | PredicateAST::Toughness { cmp, value } => {
+            | PredicateAST::Toughness { cmp, value }
+            | PredicateAST::BasePower { cmp, value }
+            | PredicateAST::BaseToughness { cmp, value } => {
                 m.serialize_entry("cmp", cmp)?;
                 m.serialize_entry("value", value)
             }
-            PredicateAST::Blocks { reference } | PredicateAST::BlockedBy { reference } => {
+            PredicateAST::CountersPutThisTurn { kind, by } => {
+                if let Some(kind) = kind {
+                    ser_check(check_free_str(kind, "kind"))?;
+                    m.serialize_entry("kind", kind)?;
+                }
+                if let Some(by) = by {
+                    m.serialize_entry("by", by)?;
+                }
+                Ok(())
+            }
+            PredicateAST::AttackedLastTurn { defender } => m.serialize_entry("defender", defender),
+            PredicateAST::Blocks { reference }
+            | PredicateAST::BlockedBy { reference }
+            | PredicateAST::CrewedThisTurn { reference } => {
                 ser_check(ReferenceAST::object_name(reference.name()))?;
                 reference.members(m)
             }
@@ -1681,6 +1856,8 @@ impl FromJson for ObjectAttr {
             return match s.as_str() {
                 "POWER" => Ok(ObjectAttr::Power),
                 "TOUGHNESS" => Ok(ObjectAttr::Toughness),
+                "BASE_POWER" => Ok(ObjectAttr::BasePower),
+                "BASE_TOUGHNESS" => Ok(ObjectAttr::BaseToughness),
                 "MANA_VALUE" => Ok(ObjectAttr::ManaValue),
                 "LOYALTY" => Ok(ObjectAttr::Loyalty),
                 "DEFENSE" => Ok(ObjectAttr::Defense),
@@ -1702,6 +1879,8 @@ impl Serialize for ObjectAttr {
         let name = match self {
             ObjectAttr::Power => "POWER",
             ObjectAttr::Toughness => "TOUGHNESS",
+            ObjectAttr::BasePower => "BASE_POWER",
+            ObjectAttr::BaseToughness => "BASE_TOUGHNESS",
             ObjectAttr::ManaValue => "MANA_VALUE",
             ObjectAttr::Loyalty => "LOYALTY",
             ObjectAttr::Defense => "DEFENSE",
@@ -1787,6 +1966,8 @@ impl HistoryQuery {
             HistoryQuery::CardsDrawnThisTurn { .. } => "CARDS_DRAWN_THIS_TURN",
             HistoryQuery::PermanentsSacrificedThisTurn { .. } => "PERMANENTS_SACRIFICED_THIS_TURN",
             HistoryQuery::PermanentsEnteredThisTurn { .. } => "PERMANENTS_ENTERED_THIS_TURN",
+            HistoryQuery::CountersPutThisTurn { .. } => "COUNTERS_PUT_THIS_TURN",
+            HistoryQuery::ScriedOrSurveilledThisTurn { .. } => "SCRIED_OR_SURVEILLED_THIS_TURN",
             HistoryQuery::CreaturesDiedThisTurn { .. } => "CREATURES_DIED_THIS_TURN",
             HistoryQuery::ZoneChangesThisTurn { .. } => "ZONE_CHANGES_THIS_TURN",
             HistoryQuery::DamageThisTurn(_) => "DAMAGE_THIS_TURN",
@@ -1832,6 +2013,16 @@ impl FromJson for HistoryQuery {
             },
             "PERMANENTS_ENTERED_THIS_TURN" => HistoryQuery::PermanentsEnteredThisTurn {
                 condition: condition(&mut o)?,
+                per: o.opt("per")?.map(HistoryPer::from_json).transpose()?,
+            },
+            "COUNTERS_PUT_THIS_TURN" => HistoryQuery::CountersPutThisTurn {
+                kind: o.opt("kind")?.map(|v| free_str(v, "kind")).transpose()?,
+                by: o.opt("by")?.map(PlayerSelectorAST::from_json).transpose()?,
+                condition: condition(&mut o)?,
+            },
+            "SCRIED_OR_SURVEILLED_THIS_TURN" => HistoryQuery::ScriedOrSurveilledThisTurn {
+                player: player(&mut o)?,
+                action: o.opt("action")?.map(LibraryLook::from_json).transpose()?,
             },
             "CREATURES_DIED_THIS_TURN" => HistoryQuery::CreaturesDiedThisTurn {
                 condition: condition(&mut o)?,
@@ -1850,6 +2041,7 @@ impl FromJson for HistoryQuery {
                     to,
                     arrived: form.is_some(),
                     condition,
+                    per: o.opt("per")?.map(HistoryPer::from_json).transpose()?,
                 }
             }
             "DAMAGE_THIS_TURN" => {
@@ -1870,6 +2062,7 @@ impl FromJson for HistoryQuery {
                     excess: excess.is_some(),
                     per: o.opt("per")?.map(DamagePer::from_json).transpose()?,
                     count: o.opt("count")?.map(DamageCount::from_json).transpose()?,
+                    turns: o.opt("turns")?.map(DamageTurns::from_json).transpose()?,
                 };
                 query.check()?;
                 HistoryQuery::DamageThisTurn(query)
@@ -1927,8 +2120,40 @@ impl Members for HistoryBody<'_> {
             HistoryQuery::LifeLostThisTurn { player }
             | HistoryQuery::LifeGainedThisTurn { player }
             | HistoryQuery::CardsDrawnThisTurn { player } => m.serialize_entry("player", player),
+            HistoryQuery::PermanentsEnteredThisTurn { condition, per } => {
+                if let Some(c) = condition {
+                    m.serialize_entry("where", c)?;
+                }
+                if let Some(per) = per {
+                    m.serialize_entry("per", per)?;
+                }
+                Ok(())
+            }
+            HistoryQuery::CountersPutThisTurn {
+                kind,
+                by,
+                condition,
+            } => {
+                if let Some(kind) = kind {
+                    ser_check(check_free_str(kind, "kind"))?;
+                    m.serialize_entry("kind", kind)?;
+                }
+                if let Some(by) = by {
+                    m.serialize_entry("by", by)?;
+                }
+                if let Some(c) = condition {
+                    m.serialize_entry("where", c)?;
+                }
+                Ok(())
+            }
+            HistoryQuery::ScriedOrSurveilledThisTurn { player, action } => {
+                m.serialize_entry("player", player)?;
+                if let Some(action) = action {
+                    m.serialize_entry("action", action)?;
+                }
+                Ok(())
+            }
             HistoryQuery::PermanentsSacrificedThisTurn { condition }
-            | HistoryQuery::PermanentsEnteredThisTurn { condition }
             | HistoryQuery::CreaturesDiedThisTurn { condition } => match condition {
                 Some(c) => m.serialize_entry("where", c),
                 None => Ok(()),
@@ -1938,6 +2163,7 @@ impl Members for HistoryBody<'_> {
                 to,
                 arrived,
                 condition,
+                per,
             } => {
                 ser_check(check_arrived(*arrived, condition.as_ref()))?;
                 if let Some(zone) = from {
@@ -1951,6 +2177,9 @@ impl Members for HistoryBody<'_> {
                 }
                 if let Some(c) = condition {
                     m.serialize_entry("where", c)?;
+                }
+                if let Some(per) = per {
+                    m.serialize_entry("per", per)?;
                 }
                 Ok(())
             }
@@ -1973,6 +2202,9 @@ impl Members for HistoryBody<'_> {
                 }
                 if let Some(count) = query.count {
                     m.serialize_entry("count", &count)?;
+                }
+                if let Some(turns) = query.turns {
+                    m.serialize_entry("turns", &turns)?;
                 }
                 Ok(())
             }
@@ -2089,8 +2321,21 @@ impl FromJson for ValueExpressionAST {
                 let mut o = Obj::new(body, "DISTINCT")?;
                 let attr = DistinctAttr::from_json(o.req("attr")?)?;
                 let selector = Box::new(ObjectSelectorAST::from_json(o.req("selector")?)?);
+                let largest = match o.opt("largest")? {
+                    None => None,
+                    Some(Value::Bool(true))
+                        if !matches!(attr, DistinctAttr::Power | DistinctAttr::Toughness) =>
+                    {
+                        Some(true)
+                    }
+                    Some(_) => return Err("largest is true or absent, for no number of P/T".into()),
+                };
                 o.finish()?;
-                ValueExpressionAST::Distinct { attr, selector }
+                ValueExpressionAST::Distinct {
+                    attr,
+                    selector,
+                    largest,
+                }
             }
             "HISTORY" => ValueExpressionAST::History(Box::new(HistoryQuery::from_json(body)?)),
             "MEMORY" => ValueExpressionAST::Memory(free_str(body, "MEMORY")?),
@@ -2142,9 +2387,17 @@ impl Members for ValueBody<'_> {
                 }
                 m.serialize_entry("selector", selector)
             }
-            ValueExpressionAST::Distinct { attr, selector } => {
+            ValueExpressionAST::Distinct {
+                attr,
+                selector,
+                largest,
+            } => {
                 m.serialize_entry("attr", attr)?;
-                m.serialize_entry("selector", selector)
+                m.serialize_entry("selector", selector)?;
+                if let Some(largest) = largest {
+                    m.serialize_entry("largest", largest)?;
+                }
+                Ok(())
             }
             _ => Ok(()),
         }

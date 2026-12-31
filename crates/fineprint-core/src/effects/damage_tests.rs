@@ -599,6 +599,7 @@ fn prevent(
         live_groups: None,
         include_controller: None,
         gain_prevented_life: None,
+        divided: None,
     }
 }
 
@@ -695,6 +696,7 @@ fn prevent_source_pins_identity() {
         live_groups: None,
         include_controller: None,
         gain_prevented_life: None,
+        divided: None,
     };
     let h = drun(&h, &sourced(1, src, &[], &[]), &ins, &[]).done();
     let h = drun(
@@ -935,6 +937,7 @@ fn counter(unless: Option<Vec<CostAST>>) -> Instruction {
         generic_unless: None,
         objects: objs(),
         unless,
+        remember_sources: None,
     }
 }
 

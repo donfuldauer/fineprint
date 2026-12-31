@@ -384,6 +384,7 @@ impl World {
         let result =
             self.apply_with_replacements(p, source, &CostAction::Tap, &objects, Some(ctx))?;
         if result.is_ok() {
+            self.record_crew(source, &objects)?;
             let mem = self.memories.get_mut_or_default(id);
             mem.set_choice(key, ChoiceValue::Number(sum));
             for (i, o) in objects.into_iter().enumerate() {
@@ -447,6 +448,7 @@ impl World {
         let event = TriggerEvent::new(vec![EventKind::Resolved])
             .with_object(Some(source), Some(source))
             .with_player(e.controller);
+        let event = self.first_crew(source, event);
         self.detect_events(&[self.contributor_event(e.id, event)])?;
         Ok(true)
     }

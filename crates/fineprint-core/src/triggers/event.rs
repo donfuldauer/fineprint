@@ -26,6 +26,8 @@ pub enum EventField {
     Objects(Vec<ObjectId>),
     /// A player.
     Player(PlayerId),
+    /// Several players, such as those who voted alike.
+    Players(Vec<PlayerId>),
     /// A plain value compared with a filter value of the same variant.
     Value(FilterValue),
 }
@@ -39,13 +41,13 @@ impl crate::rename::Rename for EventField {
             Self::Objects(a) => {
                 a.rename(to);
             }
-            Self::Player(_) | Self::Value(_) => (),
+            Self::Player(_) | Self::Players(_) | Self::Value(_) => (),
         }
     }
 }
 
 impl CanonicalEncode for EventField {
-    /// `Object` 0, `Player` 1, `Value` 2 or `Objects` 3, then the value.
+    /// `Object` 0, `Player` 1, `Value` 2, `Objects` 3 or `Players` 4, then the value.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         match self {
             EventField::Object(id) => {
@@ -62,6 +64,10 @@ impl CanonicalEncode for EventField {
             }
             EventField::Objects(ids) => {
                 put_variant(out, 3);
+                ids.encode_canonical(out);
+            }
+            EventField::Players(ids) => {
+                put_variant(out, 4);
                 ids.encode_canonical(out);
             }
         }
@@ -196,7 +202,9 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::Sought | K::Conjured | K::Specialized => (PlayerSubject::Named, true),
         K::CardPlayed => (PlayerSubject::Named, true),
         K::SearchedLibrary | K::Shuffled => (PlayerSubject::Named, false),
-        K::DungeonCompleted | K::Proliferated | K::Clashed => (PlayerSubject::Named, false),
+        K::DungeonCompleted | K::Proliferated | K::Clashed | K::Voted | K::PlayerLost => {
+            (PlayerSubject::Named, false)
+        }
         // The player who may cast it, and the card in exile.
         K::Plotted => (PlayerSubject::Named, true),
         // CR 111.2: the creator of the token.
@@ -222,6 +230,7 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::DesignationGained => (PlayerSubject::Named, true),
         // The player who did it, or who controls the creature that did.
         K::Explore
+        | K::Connived
         | K::Blight
         | K::Mutated
         | K::ChaosEnsues
@@ -264,7 +273,7 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::Attached
         | K::Unattached => (PlayerSubject::Never, true),
         // Nothing builds these occurrences yet, so whether they will have an object is open.
-        K::Triggered | K::DamageDealtBatch | K::PlayerLost => (PlayerSubject::Never, true),
+        K::Triggered | K::DamageDealtBatch => (PlayerSubject::Never, true),
     };
     SubjectShape { player, object }
 }
