@@ -198,7 +198,7 @@ impl World {
                 .may_unlock(id, p, half)
                 .then(|| self.special_cost(id, kind))
                 .flatten()
-                .map(|m| Route::mana(kind, m))
+                .map(|m| Route::mana(kind, self.reduced_unlock(p, m)))
                 .into_iter()
                 .collect();
         }
@@ -290,6 +290,38 @@ impl World {
         routes
     }
 
+    /// CR 709.5f. The unlock cost `mana` that `p` pays, after the reductions of such costs.
+    fn reduced_unlock(&self, p: PlayerId, mana: ManaCostDSL) -> ManaCostDSL {
+        use fineprint_dsl::mana::ManaSymbol;
+        let mut off = 0u32;
+        let rules = &self.play.rules;
+        for entry in rules.applying(fineprint_dsl::ability::RuleKind::CostReduction, p) {
+            let params = &entry.modification.params;
+            if params.get("costKeyword").is_none_or(|k| k != "UNLOCK") {
+                continue;
+            }
+            let ctx = Self::rule_context(entry);
+            let n = params
+                .get("genericAmount")
+                .and_then(|raw| serde_json::from_value(raw.clone()).ok())
+                .and_then(|v: fineprint_dsl::expr::ValueExpressionAST| {
+                    crate::interp::eval_value(self, &ctx, &v).ok()
+                })
+                .and_then(|n| u32::try_from(n).ok());
+            off = off.saturating_add(n.unwrap_or(0));
+        }
+        let symbols = mana.symbols().iter().map(|s| match s {
+            ManaSymbol::Generic(n) => {
+                let less = off.min(u32::from(*n));
+                off -= less;
+                ManaSymbol::Generic(*n - less)
+            }
+            other => *other,
+        });
+        let left: Vec<_> = symbols.collect();
+        ManaCostDSL::new(left).unwrap_or(mana)
+    }
+
     fn special_purpose(&self, p: PlayerId, id: ObjectId, kind: &str) -> SpendPurpose {
         use crate::interp::InterpEnv;
         let mut purpose = SpendPurpose::new(["special"]);
@@ -304,6 +336,9 @@ impl World {
         }
         if kind == "FORETELL" {
             purpose.tags.insert("special:foretell".into());
+        }
+        if crate::layouts::actions::parse_unlock_kind(kind).is_some() {
+            purpose.tags.insert("special:unlock".into());
         }
         self.spending_permissions(p, &mut purpose);
         purpose

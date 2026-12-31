@@ -213,6 +213,6 @@ impl World {
                 .counted_units(p, id, times, &Self::fixed_units(body).ok()?)
                 .map(|(units, _)| units);
         }
-        Self::fixed_units(&mode.effect).ok()
+        Self::fixed_units(Self::mode_mana(&mode.effect)).ok()
     }
 }

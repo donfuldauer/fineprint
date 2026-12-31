@@ -488,7 +488,8 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::HasManaSymbol { .. }
         | PredicateAST::HasName { .. } => Some(Layer::L3),
         PredicateAST::ManaValue { value, .. } => fixed(value).then_some(Layer::L3),
-        PredicateAST::IsCreature
+        PredicateAST::HasAdventure
+        | PredicateAST::IsCreature
         | PredicateAST::IsLand
         | PredicateAST::IsPermanent
         | PredicateAST::HasCardType { .. }

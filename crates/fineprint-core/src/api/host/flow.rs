@@ -363,6 +363,25 @@ impl World {
             payer,
             spell,
         ));
+        // CR 601.3b. The next spell uses the timing up, whenever it is cast.
+        for entry in self
+            .play
+            .rules
+            .applying(fineprint_dsl::ability::RuleKind::TimingPermission, payer)
+        {
+            let params = &entry.modification.params;
+            if entry.action() == Some("CAST")
+                && params.get("nextCast").is_some_and(|v| *v == true)
+                && let Some(raw) = params
+                    .get("resolvedPriceId")
+                    .and_then(serde_json::Value::as_u64)
+                && (!params.contains_key("objects")
+                    || interp::InterpEnv::object(self, spell)
+                        .is_some_and(|view| self.covers(entry, &view)))
+            {
+                forced.push(EffectId::new(raw));
+            }
+        }
         if !forced.is_empty() {
             self.expire_flow_with(None, forced)?;
             self.play.rules = self.live_rules()?;

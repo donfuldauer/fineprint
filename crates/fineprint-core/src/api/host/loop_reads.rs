@@ -642,6 +642,7 @@ impl Reads<'_> {
             | PredicateAST::IsToken
             | PredicateAST::IsColorless
             | PredicateAST::IsMulticolored
+            | PredicateAST::HasAdventure
             | PredicateAST::FaceUp
             | PredicateAST::FaceDown
             | PredicateAST::Tapped

@@ -430,6 +430,17 @@ pub(crate) fn mana_value_source(
 }
 
 impl ObjectWorld for Board<'_> {
+    fn has_adventure(&self, id: ObjectId) -> bool {
+        self.zones
+            .object(id)
+            .and_then(|o| self.defs.get(&o.card))
+            .is_some_and(|d| {
+                d.faces
+                    .iter()
+                    .any(|f| f.face_kind == fineprint_dsl::card::FaceKind::Adventure)
+            })
+    }
+
     fn layer_history(&self) -> Option<&crate::events::History> {
         Some(self.events.history())
     }
@@ -2183,6 +2194,8 @@ mod back_face_entry_tests;
 mod feat_11_tests;
 #[cfg(test)]
 mod feat_12_tests;
+#[cfg(test)]
+mod feat_13_tests;
 #[cfg(test)]
 mod feat_1_tests;
 #[cfg(test)]

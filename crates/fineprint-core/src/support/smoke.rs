@@ -1039,6 +1039,20 @@ fn permanent_helper(
             face.toughness = Some(ValueExpressionAST::Literal(2));
         }
     }
+    if wanted.iter().any(|w| w.adventure) {
+        let mut side = face.clone();
+        side.name = format!("{} side", face.name);
+        side.face_kind = fineprint_dsl::card::FaceKind::Adventure;
+        side.card_types = vec!["Sorcery".into()];
+        side.subtypes = vec!["Adventure".into()];
+        side.supertypes.clear();
+        side.abilities.clear();
+        (side.power, side.toughness) = (None, None);
+        helper.layout = fineprint_dsl::card::LayoutBehavior::Adventurer;
+        helper.faces.truncate(1);
+        helper.faces.push(side);
+    }
+    let face = &mut helper.faces[0];
     if let Some(mana) = wanted.iter().find_map(|w| w.mana) {
         face.mana_cost = Some(
             fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{mana}}}"))
@@ -1090,6 +1104,8 @@ pub(crate) struct Wanted {
     keywords: Vec<String>,
     supertypes: Vec<String>,
     combat: Option<CombatRole>,
+    /// Whether the helper has an Adventure.
+    adventure: bool,
     /// The card types to put on the helper. Empty if the selector names none.
     pub(crate) types: Vec<&'static str>,
     /// Whether the player who chooses it has to control it.
@@ -1172,6 +1188,10 @@ impl Wanted {
             PredicateAST::DamageThisTurn { role, combat } => {
                 self.permanent = true;
                 self.damage = Some((*role, combat.unwrap_or(false)));
+                return;
+            }
+            PredicateAST::HasAdventure => {
+                self.adventure = true;
                 return;
             }
             PredicateAST::EnteredThisTurn => {

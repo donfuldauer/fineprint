@@ -836,6 +836,13 @@ impl World {
                     };
                     ("exiled", from, selector)
                 }
+                CostAST::RemoveCounters { .. } => {
+                    self.memories.get_mut_or_default(id).set_choice(
+                        super::payments::COUNTERS_REMOVED,
+                        crate::memory::ChoiceValue::Number(0),
+                    );
+                    continue;
+                }
                 _ => continue,
             };
             let face = self.face_at(id, face_index).ok_or("missing prepaid face")?;

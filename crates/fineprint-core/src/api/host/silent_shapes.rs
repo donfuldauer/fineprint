@@ -49,6 +49,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
         "ADD_ABILITY" | "ADD_ABILITIES" => late_grant(map),
         "ADD_KEYWORD" => granted_keyword(map),
         "CHOOSE_MODE" => mode_targets(map),
+        "PLAY_PERMISSION_GRANT" => super::play::grant_mode_fault(map.get("alsoAs")?.as_str()?),
         "NATIVE_EFFECT" => super::become_copy::copy_call_fault(map),
         "CREATE_DELAYED_TRIGGER" => {
             let mode = map.get("trigger")?.get("mode")?;
@@ -65,6 +66,8 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                     .or_else(|| targeting_fault(rule))
                     .or_else(|| super::cast_grants::cast_grant_fault(rule))
                     .or_else(|| super::cast_grants::next_cast_fault(rule, true))
+                    .or_else(|| super::play::use_limit_fault(rule, true))
+                    .or_else(|| super::payments::keyword_price_fault(rule))
                     .or_else(|| cause_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
             });
@@ -170,6 +173,10 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         Some("a static ability has no rule that replaces an event".into())
                     }
                     StaticEffect::Rule(rule) => super::payments::library_price_fault(rule)
+                        .or_else(|| super::symbols::x_law_fault(rule))
+                        .or_else(|| super::play::use_limit_fault(rule, false))
+                        .or_else(|| super::play::look_permission_fault(rule))
+                        .or_else(|| super::payments::keyword_price_fault(rule))
                         .or_else(|| targeting_fault(rule))
                         .or_else(|| super::payments::land_output::output_law_fault(rule))
                         .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))

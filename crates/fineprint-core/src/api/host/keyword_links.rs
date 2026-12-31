@@ -234,6 +234,31 @@ impl World {
         }
     }
 
+    /// CR 607.2a, 702.66a. As [`World::begin_linked_cost`], for the cards exiled with the delve
+    /// ability of the spell `entry`, if that ability has a link.
+    pub(super) fn begin_linked_delve(&mut self, entry: ObjectId, delves: bool) {
+        if !delves || self.play.links.crafting.contains_key(&entry) {
+            return;
+        }
+        let spell = self
+            .zones
+            .object(entry)
+            .is_some_and(|o| o.zone == ZoneId::Stack);
+        let names: Vec<String> = self
+            .face(entry)
+            .filter(|_| spell)
+            .into_iter()
+            .flat_map(|f| &f.abilities)
+            .filter(|a| matches!(a, AbilityAST::Keyword(k) if k.keyword == "DELVE"))
+            .flat_map(|a| a.base().link_ids.clone().unwrap_or_default())
+            .collect();
+        if !names.is_empty() {
+            let cards = vec![];
+            let paid = Crafting { names, cards };
+            self.play.links.crafting.insert(entry, paid);
+        }
+    }
+
     /// The permanent spell `entry` is about to enter: as [`World::craft_returns`], for its costs.
     pub(super) fn linked_spell_enters(&mut self, entry: ObjectId) {
         let links = &mut self.play.links;

@@ -640,6 +640,7 @@ fn eval_pred(
         }
         PredicateAST::IsToken => obj(&|s| s.is_token),
         PredicateAST::IsColorless => obj(&|s| s.characteristics.colors.bits() == 0),
+        PredicateAST::HasAdventure => obj(&|s| !s.face_down && env.has_adventure(s.id)),
         PredicateAST::IsMulticolored => obj(&|s| s.characteristics.colors.bits().count_ones() >= 2),
         // The environment supplies the status flags. FaceUp is simply "not face down": it is true
         // for any object without that flag. Tapped and Untapped hold only on the battlefield:
@@ -1157,6 +1158,12 @@ pub fn eval_value(
                 _ => 0,
             })
         }
+        ValueExpressionAST::Memory(key) if key.starts_with("ability.activationThisTurn.") => {
+            let name = key.trim_start_matches("ability.activationThisTurn.");
+            Ok(ctx
+                .source
+                .map_or(0, |id| env.activations_this_turn(id, name)))
+        }
         ValueExpressionAST::Memory(key) if paid_type_verb(key).is_some() => {
             // A non-match is distinct from an unbound payment.
             let paid = format!(
@@ -1440,6 +1447,7 @@ pub fn eval_value(
                     | "game.hasMonarch"
                     | "opponent.maxPoison"
                     | "opponent.totalPoison"
+                    | "game.playerCounters"
                     | "controller.castFromHand"
                     | "controller.discardsThisTurn"
                     | "controller.cardLeftGraveyard"
@@ -2091,8 +2099,12 @@ pub(super) fn holds_designation(env: &dyn InterpEnv, player: PlayerId, kind: &st
 /// The verb of `cost.object.<verb>.type.<name>`, for the payments that record a type.
 fn paid_type_verb(key: &str) -> Option<&str> {
     let (verb, rest) = key.strip_prefix("cost.object.")?.split_once('.')?;
-    (rest.starts_with("type.") && matches!(verb, "sacrificed" | "discarded" | "tapped"))
-        .then_some(verb)
+    let quality = rest.starts_with("type.")
+        || matches!(
+            rest,
+            "color.white" | "color.blue" | "color.black" | "color.red" | "color.green"
+        );
+    (quality && matches!(verb, "sacrificed" | "discarded" | "tapped")).then_some(verb)
 }
 
 /// `HISTORY(query)`, answered from the history ledger for the current turn and from the

@@ -1125,13 +1125,16 @@ pub(super) fn check_paid_references(
                         Some("tapped") => "TAP_OBJECTS",
                         Some("exiled") => "EXILE_FROM_ZONE",
                         Some("revealed") => "REVEAL",
+                        Some("countersRemoved") => "REMOVE_COUNTERS",
                         _ => return false,
                     };
                     // A separate sacrifice instruction could be the actual
                     // antecedent. Leave those clauses for FOLLOW_MOVE.
                     // A reading that a person wrote says which it is.
                     if !written.contains(&at)
-                        && suffix.starts_with("sacrificed.type.")
+                        && ["sacrificed.type.", "sacrificed.color."]
+                            .iter()
+                            .any(|s| suffix.starts_with(s))
                         && node.to_string().contains(r#""op":"SACRIFICE""#)
                     {
                         return false;
@@ -1143,6 +1146,7 @@ pub(super) fn check_paid_references(
                     if items.next().is_some()
                         || cost["count"] != json!({"LITERAL":1})
                             && (kind != "REVEAL" || cost.get("count").is_some())
+                            && kind != "REMOVE_COUNTERS"
                         || costs
                             .iter()
                             .any(|it| it["cost"] == "PAY_ONE_OF" || it["cost"] == "COMPOSITE")

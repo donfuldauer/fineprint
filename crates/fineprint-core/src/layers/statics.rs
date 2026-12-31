@@ -197,6 +197,7 @@ fn supported(p: &PredicateAST) -> bool {
         | P::IsCardOrToken
         | P::IsToken
         | P::IsColorless
+        | P::HasAdventure
         | P::IsMulticolored
         | P::FaceUp
         | P::FaceDown
@@ -877,6 +878,9 @@ impl InterpEnv for StaticEnv<'_> {
     }
     fn blocks(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
         self.board.permanents.blocks(blocker, attacker)
+    }
+    fn has_adventure(&self, object: ObjectId) -> bool {
+        self.board.world.has_adventure(object)
     }
     fn unblocked(&self, attacker: ObjectId) -> bool {
         self.board.permanents.unblocked(attacker)

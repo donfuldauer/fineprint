@@ -1493,6 +1493,11 @@ const ESCAPE: KeywordMacro = KeywordMacro {
     params: &[
         COST_PARAM,
         ParamSpec {
+            name: "costFromMana",
+            kind: ParamKind::Flag,
+            required: false,
+        },
+        ParamSpec {
             name: COUNTERS,
             kind: ParamKind::Quality,
             required: false,
@@ -1531,7 +1536,20 @@ pub(crate) fn escape_counters(a: &KeywordArgs<'_>) -> Result<Option<(String, i64
 /// CR 702.138a, 702.138c.
 fn expand_escape(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let counters = escape_counters(a)?;
-    let mut abilities = vec![alt_cost(a, vec![(FROM, zones(a, &[Zone::Graveyard])?)])?];
+    let mut extra = vec![(FROM, zones(a, &[Zone::Graveyard])?)];
+    // CR 702.138a. The mana cost of the card is added to `cost` for the proposed face.
+    match a.flag("costFromMana")? {
+        None => {}
+        Some(true) => {
+            let cost = a.cost_list(COST)?.unwrap_or_default();
+            if cost.iter().any(|c| matches!(c, CostAST::PayMana { .. })) {
+                return Err(a.bad(COST, "the mana part is the mana cost of the card"));
+            }
+            extra.push(("costFromMana", Value::Bool(true)));
+        }
+        Some(false) => return Err(a.bad("costFromMana", "expected true")),
+    }
+    let mut abilities = vec![alt_cost(a, extra)?];
     if let Some((kind, count)) = counters {
         abilities.push(enters_with_counters(a, 1, &kind, count));
     }

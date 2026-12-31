@@ -1145,6 +1145,17 @@ impl World {
             .with_field("player", EventField::Player(p))
             .with_field("manaAbility", EventField::Value(FilterValue::Bool(mana)))
             .with_field("loyalty", EventField::Value(FilterValue::Bool(loyalty)));
+        // CR 602.1a. A mana ability without a definition is that of a basic land type.
+        let taps = match &self.play.activating {
+            Some((source, a, _)) if *source == id => a.cost.iter().any(|c| match c {
+                fineprint_dsl::ability::CostAST::Composite { costs } => {
+                    costs.contains(&fineprint_dsl::ability::CostAST::TapSource)
+                }
+                c => *c == fineprint_dsl::ability::CostAST::TapSource,
+            }),
+            _ => mana,
+        };
+        event = event.with_field("tapInCost", EventField::Value(FilterValue::Bool(taps)));
         if !mana && let Some((life, sacrificed)) = self.play.hooks.activation_paid {
             event = event
                 .with_field("lifePaid", EventField::Value(FilterValue::Bool(life > 0)))
