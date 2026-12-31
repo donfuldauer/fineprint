@@ -277,7 +277,25 @@ pub(super) fn leaves_one(rule: &RuleModification) -> bool {
         && (rule.params.get("action")).is_some_and(|v| v == "LEAVE_ONE_LOYALTY")
 }
 
+/// Whether damage to an object of `rule` can't be prevented or be dealt to something else instead.
+pub(super) fn holds_damage(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::DamageRule
+        && (rule.params.get("action")).is_some_and(|v| v == "FIRM_DAMAGE")
+}
+
 impl World {
+    /// CR 615.12. The permanents whose damage no effect prevents or redirects now.
+    pub(super) fn firm_recipients(&self, rules: &crate::layers::RuleSet) -> BTreeSet<ObjectId> {
+        let mut firm: Vec<_> = rules.entries(RuleKind::DamageRule).iter().collect();
+        firm.retain(|e| holds_damage(&e.modification));
+        if firm.is_empty() {
+            return BTreeSet::new();
+        }
+        let ids = self.permanents.ids().into_iter();
+        ids.filter(|&id| firm.iter().any(|e| self.combat_selects(e, "objects", id)))
+            .collect()
+    }
+
     /// CR 120.3c, 614.1. How many loyalty counters damage of `amount` takes from `id`, of which
     /// `left` remain.
     pub(super) fn loyalty_loss(&self, id: ObjectId, left: i64, amount: i64) -> i64 {
@@ -335,7 +353,7 @@ pub(super) fn damage_rule_fault(rule: &RuleModification) -> Option<String> {
         let sound = rule.params.contains_key("players") && rule.params.keys().all(known);
         return (!sound).then(|| "AS_INFECT needs `players` and nothing else".into());
     }
-    if keeps_damage(rule) || leaves_one(rule) {
+    if keeps_damage(rule) || leaves_one(rule) || holds_damage(rule) {
         let objects = rule.params.get("objects").cloned().unwrap_or_default();
         let sound = rule
             .params

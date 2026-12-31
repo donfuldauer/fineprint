@@ -82,9 +82,25 @@ fn of_players(a: &ReplacementAbilityAST) -> bool {
     )
 }
 
+/// Whether `i` names the object of the replaced event.
+fn names_replaced(i: &Instruction) -> bool {
+    serde_json::to_string(i).is_ok_and(|text| text.contains("$replacedObject"))
+}
+
+/// Whether [`super::World::instead_of_destruction`] can carry out all of `instructions`. A
+/// regeneration belongs to the event itself.
+fn follows(instructions: &[Instruction]) -> bool {
+    !instructions.is_empty()
+        && instructions.iter().all(|i| {
+            !matches!(i, Instruction::Regenerate { .. }) && super::super::instructions::supported(i)
+        })
+}
+
 /// Whether [`super::World::destruction_effects`] can carry out all of `instructions`.
-fn saves(instructions: &[Instruction]) -> bool {
+pub(super) fn saves(instructions: &[Instruction]) -> bool {
     instructions.iter().all(|i| match i {
+        // One that names the permanent it saves follows the batch.
+        _ if names_replaced(i) => false,
         Instruction::Destroy {
             no_regeneration, ..
         } => *no_regeneration != Some(true),
@@ -154,6 +170,12 @@ fn unknown_filter<'a>(
             "player" => side(v),
             // The addition to a whole instruction doesn't look at the single draws.
             "exceptFirstDraw" => !extra && matches!(v, Field::Bool(_) | Field::Any),
+            // It looks at the whole instruction, so nothing about a single draw goes with it.
+            super::AT_LEAST => {
+                matches!(v, Field::Int(2..))
+                    && filters.keys().all(|k| k == key || k == "player")
+                    && matches!(a.replace_with.as_slice(), [ReplacementOp::Instead { .. }])
+            }
             "firstThisTurn" => {
                 !extra
                     && matches!(v, Field::Bool(true))
@@ -242,6 +264,8 @@ fn damage(a: &ReplacementAbilityAST, filters: &BTreeMap<String, Field>) -> Optio
             // It has a limit of its own.
             ("amountBelow", _) if matches!(change, Some(("raiseTo", _))) => false,
             ("amountBelow" | "amountAtLeast", Field::Int(1..)) => true,
+            (super::super::combat::SOURCE_OF_RECIPIENT, Field::Predicate(_))
+            | (super::super::combat::CAUSE_TARGETS_RECIPIENT, Field::Bool(true)) => true,
             ("sourceZone", Field::Zone(Zone::Stack | Zone::Battlefield)) => {
                 matches!(filters.get("source"), Some(Field::Predicate(_)))
             }
@@ -263,7 +287,12 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
     let ops = a.replace_with.as_slice();
     let what = match event {
         // World::scry_instead, whole_mill and coins_added (CR 614.1a, 614.6).
-        EventKind::Scry | EventKind::Milled | EventKind::FlippedCoin | EventKind::Proliferated => {
+        EventKind::Scry
+        | EventKind::Milled
+        | EventKind::FlippedCoin
+        | EventKind::Proliferated
+        | EventKind::EmpoweredAlly
+        | EventKind::Learned => {
             let instead = matches!(ops, [ReplacementOp::Instead { .. }]);
             let runs = match (event, only_change(a)) {
                 (EventKind::Scry, Some(("add", Field::Int(1..=64)))) => true,
@@ -278,7 +307,13 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
                         | ("firstComeUpHeads", Field::Bool(true)),
                     ),
                 ) => a.optional != Some(true),
-                (EventKind::Scry | EventKind::Proliferated, None) => instead,
+                (
+                    EventKind::Scry
+                    | EventKind::Proliferated
+                    | EventKind::EmpoweredAlly
+                    | EventKind::Learned,
+                    None,
+                ) => instead,
                 _ => false,
             };
             if !of_players(a) {
@@ -302,7 +337,9 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
         },
         // World::destruction_effects (CR 701.8b, 614.6).
         EventKind::Destroyed => match ops {
-            [ReplacementOp::Instead { instructions }] if saves(instructions) => {
+            [ReplacementOp::Instead { instructions }]
+                if saves(instructions) || follows(instructions) =>
+            {
                 if !matches!(a.matcher.affected, EventSubject::Object(_)) {
                     Some("a player")
                 } else if a.optional == Some(true) {
@@ -313,6 +350,18 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             }
             _ => Some("this change"),
         },
+        // World::untap (CR 502.3, 614.6). Only as the untap step untaps permanents.
+        EventKind::Untapped => {
+            let step = filters.len() == 1
+                && matches!(filters.get("duringUntapStep"), Some(Field::Bool(true)));
+            if !step {
+                Some("this filter")
+            } else if !matches!(a.matcher.affected, EventSubject::Object(_)) {
+                Some("a player")
+            } else {
+                (!matches!(ops, [ReplacementOp::Instead { .. }])).then_some("this change")
+            }
+        }
         // World::zone_rule_runs. Only the sandbox can make an object skip a move.
         EventKind::ZoneChange => {
             let unsound = |op: &ReplacementOp| matches!(op, ReplacementOp::ModifyEvent { set } if unsound_entry_changes(set));

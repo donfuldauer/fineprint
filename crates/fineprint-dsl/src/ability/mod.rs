@@ -569,6 +569,9 @@ impl ActivatedAbilityAST {
         }
         if let Some(l) = &self.limits {
             check_non_empty(l, "limits")?;
+            if l.iter().any(|limit| limit.group.is_some()) {
+                return Err("a limit has a group in triggered abilities only".into());
+            }
         }
         Ok(())
     }

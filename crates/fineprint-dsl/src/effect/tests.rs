@@ -1041,8 +1041,9 @@ fn req_dsl_010_duration_kinds() {
         json!({"kind":"UNTIL_END_OF_NEXT_TURN_OF","player":{"ref":"CONTROLLER"}}),
         json!({"kind":"UNTIL_EVENT","event":{"kind":"DIES","subject":{"ref":"SELF"}}}),
         json!({"kind":"UNTIL_END_OF_NEXT_TURN"}),
+        json!({"kind":"UNTIL_BECOMES_MONARCH","player":{"ref":"CONTROLLER"}}),
     ];
-    assert_eq!(DurationAST::KINDS.len(), 13);
+    assert_eq!(DurationAST::KINDS.len(), 14);
     for (i, d) in docs.iter().enumerate() {
         let dur = accept::<DurationAST>(&d.to_string());
         assert_eq!(dur.kind(), DurationAST::KINDS[i]);

@@ -652,7 +652,13 @@ impl DesignationHost for World {
                 // though the persistent designation was already set.
                 TriggerEvent::new(vec![EventKind::DungeonCompleted]).with_player(player)
             }
-            Monarch { to, .. } => named("Monarch").with_player(to),
+            Monarch { to, .. } => {
+                // CR 610.3. What lasted until then ends now.
+                if let Err(e) = self.fire_hooks(crate::effects::TurnEvent::BecameMonarch(to)) {
+                    self.play.error = Some(e);
+                }
+                named("Monarch").with_player(to)
+            }
             InitiativeTaken { to, .. } => {
                 if let Some(t) = self.play.sourceless.fire(
                     to,

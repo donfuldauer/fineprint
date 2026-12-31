@@ -2315,6 +2315,7 @@ impl World {
             registry.remove(id);
         }
         let mut regenerated = std::collections::BTreeSet::new();
+        let mut instead = vec![];
         for (id, saved) in destruction {
             registry.remove(id);
             if report.applications.contains(&id) {
@@ -2322,6 +2323,7 @@ impl World {
                     self.events.markers_mut().heal(object);
                 }
                 regenerated.extend(saved.regenerated);
+                instead.extend(saved.instead);
             }
         }
         for (id, group) in &registry.live_prevention {
@@ -2337,6 +2339,7 @@ impl World {
         registry.counter_ceiling = None;
         registry.blocked_regeneration.clear();
         registry.unpreventable.clear();
+        registry.firm_recipients.clear();
         self.replacements = registry;
         for object in regenerated {
             self.clear_damage_and_remove_from_combat(object)?;
@@ -2448,6 +2451,9 @@ impl World {
         self.follow_damage(&before, choices, consequences, handled)?;
         for done in more {
             self.after_move(choices, &done)?;
+        }
+        for done in instead {
+            self.instead_of_destruction(choices, &done)?;
         }
         for done in counted {
             self.after_count(choices, &done)?;
@@ -2758,6 +2764,14 @@ impl EffectHost for World {
     fn knowledge(&self) -> &Knowledge {
         &self.play.knowledge
     }
+    fn exile_found(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        searcher: PlayerId,
+        found: &[ObjectId],
+    ) -> Result<bool, Interrupt> {
+        self.exile_found_cards(choices, searcher, found)
+    }
     fn searched_library(&mut self, searcher: PlayerId, owner: PlayerId) -> Result<(), Interrupt> {
         use crate::triggers::{EventField, TriggerEvent};
         use fineprint_dsl::ability::{EventKind, FilterValue};
@@ -2815,6 +2829,14 @@ impl EffectHost for World {
     fn cards_to_draw(&mut self, player: PlayerId, count: usize) -> usize {
         self.whole_draw(player, count)
     }
+    fn whole_draw_replaced(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        n: usize,
+    ) -> Result<bool, Interrupt> {
+        self.whole_draw_instead(choices, player, n)
+    }
     fn cards_to_mill(&mut self, player: PlayerId, count: usize) -> usize {
         self.whole_mill(player, count)
     }
@@ -2862,6 +2884,9 @@ impl EffectHost for World {
     }
     fn cant_search(&self, player: PlayerId) -> bool {
         self.search_prohibited(player)
+    }
+    fn aura_could_go_on(&self, aura: ObjectId, host: ObjectId) -> bool {
+        self.aura_could_have_enchanted(aura, host)
     }
     fn search_master(&self, searcher: PlayerId) -> Option<PlayerId> {
         self.controls_searches(searcher)

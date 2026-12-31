@@ -707,9 +707,17 @@ fn on_own_cast(a: &TriggeredAbilityAST) -> bool {
     ))
 }
 
+/// The key under which the triggerings of `r` are counted: its own, or the one of its group.
+fn limit_key_of(w: &World, r: &TriggerRegistration) -> String {
+    match r.ability.limit.and_then(|limit| limit.group) {
+        Some(group) => format!("limit.group.{group}"),
+        None => w.limit_key(r.source, &r.ability.base.ability_id),
+    }
+}
+
 impl TriggerEnv for Views<'_> {
     fn limit_key(&self, v: StateView, r: &TriggerRegistration) -> String {
-        self.at(v).limit_key(r.source, &r.ability.base.ability_id)
+        limit_key_of(self.at(v), r)
     }
     fn registrations(&self, v: StateView) -> Vec<TriggerRegistration> {
         // CR 605.4a. The payment path resolves triggered mana immediately.
@@ -3637,7 +3645,7 @@ impl World {
                     };
                     let extra =
                         trigger_modifiers(self, &rules, &reg, &TriggerEvent::new(Vec::new()), None);
-                    let key = self.limit_key(reg.source, &trigger.ability_id);
+                    let key = limit_key_of(self, &reg);
                     for _ in 0..extra.map_or(0, |ids| ids.len()) {
                         if !reg.count_if_allowed(&mut memory, &key, self.turn_number()) {
                             break;

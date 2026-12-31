@@ -1096,6 +1096,10 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
             object.encode_canonical(out);
         }
         ExpiryHook::Never => out.push(7),
+        ExpiryHook::BecomesMonarch { players } => {
+            out.push(10);
+            players.encode_canonical(out);
+        }
         ExpiryHook::CleanupOfNextTurnOf { player, after_turn } => {
             out.push(8);
             player.encode_canonical(out);
@@ -2620,6 +2624,34 @@ impl World {
         Ok(())
     }
 
+    /// CR 305.1, 601.3. The use that playing the land `object` takes from a permission with a
+    /// limit, if no permission without one allows it.
+    fn limited_land(
+        &self,
+        p: PlayerId,
+        object: ObjectId,
+        face_index: u32,
+    ) -> Option<(ObjectId, String)> {
+        let zone = self.zones.object(object)?.zone.kind();
+        if zone == ZoneKind::Hand {
+            return None;
+        }
+        let zone = super::environment::zone(zone);
+        let rules = self.play.rules.applying(RuleKind::PlayPermission, p);
+        let mut uses = rules
+            .filter(|e| {
+                e.action() == Some(crate::actions::ACTION_PLAY_LAND)
+                    && crate::actions::reaches(e, zone)
+                    && self.permission_covers(e, p, object, face_index, None)
+            })
+            .map(|e| {
+                let key = e.modification.params.get("usageKey")?.as_str()?;
+                Some((e.source?, key.to_owned()))
+            });
+        let first = uses.next()??;
+        uses.all(|other| other.is_some()).then_some(first)
+    }
+
     fn perform_action(
         &mut self,
         p: PlayerId,
@@ -2630,7 +2662,12 @@ impl World {
         match action {
             ChoiceResponse::PlayLand { object, face_index } => {
                 let spent = self.spent_grant(p, *object, None);
-                let limited = self.limited_land_route(p, *object, *face_index);
+                let limited = if spent.is_none() {
+                    self.limited_land(p, *object, *face_index)
+                } else {
+                    None
+                };
+                let played = self.play.lands.get(&p).copied();
                 if self.tapped_by_grant(p, *object, None) {
                     self.with_tapped_entries(BTreeSet::from([*object]), |w| {
                         w.play_land(choices, p, *object, *face_index)
@@ -2639,8 +2676,10 @@ impl World {
                     self.play_land(choices, p, *object, *face_index)?;
                 }
                 self.spend_grant(p, spent);
-                if let Some(key) = &limited {
-                    self.play.use_cast_permission(key);
+                if let Some(key) = limited
+                    && self.play.lands.get(&p).copied() != played
+                {
+                    self.play.use_cast_permission(&key);
                 }
             }
             ChoiceResponse::InitiateCast {
@@ -2892,6 +2931,7 @@ impl World {
         self.play.rules = self.live_rules()?;
         self.note_wither();
         self.note_bottom_draws();
+        self.note_locked_counters();
         let players = self.zones.players();
         let tops = |w: &World| -> Vec<_> {
             let players = w.zones.players().into_iter();
@@ -4368,36 +4408,6 @@ impl World {
             && rules
                 .filter(|e| super::cost_laws::as_yours(e))
                 .any(|e| (0..=1).any(|f| self.permission_covers(e, p, object, f, Some("NORMAL"))))
-    }
-
-    /// CR 601.3, 305.1. The permission for one card each turn that this land is played with: none if
-    /// it could be played without one.
-    fn limited_land_route(
-        &self,
-        p: PlayerId,
-        object: ObjectId,
-        face_index: u32,
-    ) -> Option<(ObjectId, String)> {
-        let zone = super::environment::zone(self.zones.object(object)?.zone.kind());
-        let limited = |e: &RuleEntry| e.modification.params.contains_key("usageKey");
-        let rules = self.play.rules.applying(RuleKind::PlayPermission, p);
-        let route = rules
-            .filter(|e| {
-                limited(e)
-                    && e.action() == Some(crate::actions::ACTION_PLAY_LAND)
-                    && crate::actions::reaches(e, zone)
-                    && self.permission_covers(e, p, object, face_index, None)
-            })
-            .find_map(|e| {
-                let key = e.modification.params.get("usageKey")?.as_str()?;
-                Some((e.source?, key.to_owned()))
-            })?;
-        let mut other = self.clone();
-        other
-            .play
-            .rules
-            .retain(RuleKind::PlayPermission, |e| !limited(e));
-        (!other.play_allowed(p, object, None)).then_some(route)
     }
 
     /// Takes one play of `p` from the limited permission `group`, which ends with the last one.

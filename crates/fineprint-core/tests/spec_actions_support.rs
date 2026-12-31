@@ -300,7 +300,11 @@ pub fn timed(n: u64, id: &str, timing: ActivationTiming) -> AbilityCandidate {
 }
 
 pub fn limit(per_turn: Option<u32>, per_game: Option<u32>) -> ActivationLimit {
-    ActivationLimit { per_turn, per_game }
+    ActivationLimit {
+        group: None,
+        per_turn,
+        per_game,
+    }
 }
 
 pub fn special(kind: &str, n: u64) -> SpecialCandidate {

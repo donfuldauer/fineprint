@@ -287,6 +287,19 @@ pub trait TurnHost: HeartbeatHost + AsDynTurnHost {
         Ok(false)
     }
 
+    /// CR 614.10. Whether the players skip an upkeep or draw step that a rule lets them skip.
+    ///
+    /// # Errors
+    /// Whatever the host returns.
+    fn skip_step_by_choice(
+        &mut self,
+        _active: PlayerId,
+        _step: Step,
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<bool, Interrupt> {
+        Ok(false)
+    }
+
     /// The format's first-turn draw rule (`FormatConfig.first_turn_draw_rule`).
     fn first_turn_draw_rule(&self) -> FirstTurnDrawRule;
 
@@ -779,6 +792,8 @@ pub fn run_segment<H: TurnHost + ?Sized>(
     if step == Step::Draw && host.skip_draw_step(active)?
         || step == Step::Upkeep && host.skip_upkeep_step(active)?
         || step == Step::Untap && host.skip_untap_step(active)?
+        || matches!(step, Step::Draw | Step::Upkeep)
+            && host.skip_step_by_choice(active, step, choices)?
     {
         return Ok(SegmentReport {
             segment,

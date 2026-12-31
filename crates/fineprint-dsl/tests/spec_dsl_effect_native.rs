@@ -396,6 +396,7 @@ fn duration_docs() -> Vec<Value> {
         json!({"kind":"UNTIL_END_OF_NEXT_TURN_OF","player":{"ref":"CONTROLLER"}}),
         json!({"kind":"UNTIL_EVENT","event":{"kind":"DIES","subject":{"ref":"SELF"}}}),
         json!({"kind":"UNTIL_END_OF_NEXT_TURN"}),
+        json!({"kind":"UNTIL_BECOMES_MONARCH","player":{"ref":"CONTROLLER"}}),
     ]
 }
 
@@ -417,6 +418,7 @@ fn req_dsl_010_duration_kinds_standalone() {
         "UNTIL_END_OF_NEXT_TURN_OF",
         "UNTIL_EVENT",
         "UNTIL_END_OF_NEXT_TURN",
+        "UNTIL_BECOMES_MONARCH",
     ];
     assert_eq!(DurationAST::KINDS, kinds);
     for (doc, k) in duration_docs().iter().zip(kinds) {

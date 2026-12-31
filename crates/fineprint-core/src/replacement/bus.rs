@@ -1152,6 +1152,11 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                 // CR 614.9: discard invalid redirections before asking for
                 // replacement order. Recheck both ends on every rewrite.
                 if let Action::Modify(Modification::SetDamageTarget(to)) = e.action {
+                    if matches!(event, GameEvent::Damage { target: DamageTarget::Object(id), .. }
+                        if self.registry.firm_recipients.contains(id))
+                    {
+                        return false;
+                    }
                     let valid = |target| match target {
                         DamageTarget::Player(p) => self.ctx.game.player(p)
                             .is_some_and(|player| player.designation(crate::sba::LOST_THE_GAME).is_none()),
@@ -1228,6 +1233,11 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
                         .damage_sources
                         .get(&e.id)
                         .is_none_or(|allowed| source.is_some_and(|id| allowed.contains(&id)))
+                    && self
+                        .registry
+                        .damage_pairs
+                        .get(&e.id)
+                        .is_none_or(|pairs| source.is_some_and(|id| pairs.contains(&(id, *target))))
                     && self
                         .registry
                         .per_event
@@ -1740,8 +1750,10 @@ impl<'r, 'c, 'h> Bus<'r, 'c, 'h> {
     }
 
     fn unpreventable(&self, event: &GameEvent) -> bool {
-        matches!(event,GameEvent::Damage{source,combat,..}
-            if self.registry.initial_unpreventable || self.registry.unpreventable.contains(&(*source,*combat)))
+        matches!(event,GameEvent::Damage{source,combat,target,..}
+            if self.registry.initial_unpreventable
+                || matches!(target, DamageTarget::Object(id) if self.registry.firm_recipients.contains(id))
+                || self.registry.unpreventable.contains(&(*source,*combat)))
     }
 
     /// Applies `effect` to `member`, consumes its shield and records the application.

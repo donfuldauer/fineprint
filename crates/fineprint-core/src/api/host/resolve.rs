@@ -2298,11 +2298,9 @@ impl World {
         self.play.awaken.remove(&id);
         self.play.links.entry_left(id);
         self.end_stack_reveal(id);
-        let mut triggered = false;
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
             && let EntryKind::Triggered(t) = &e.kind
         {
-            triggered = true;
             // CR 603.8, 113.2c. The copy that triggered can trigger again, whatever copies the
             // source has now. A copy of the triggered ability itself has no key.
             if let Some(source) = t.source
@@ -2312,7 +2310,7 @@ impl World {
             }
         }
         self.play.stack.retain(|e| e.id != id);
-        if triggered && !self.play.hooks.storm.is_empty() {
+        if !self.play.hooks.storm.is_empty() {
             let mut storm = std::mem::take(&mut self.play.hooks.storm);
             storm.retain(|&spell, _| self.has_copy_trigger(spell) || self.copied_later(spell));
             self.play.hooks.storm = storm;

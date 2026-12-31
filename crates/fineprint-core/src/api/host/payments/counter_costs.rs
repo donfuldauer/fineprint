@@ -45,7 +45,7 @@ impl World {
                 continue;
             };
             for (name, n) in object.counters {
-                if n > 0 && kind.is_none_or(|k| k == name) {
+                if n > 0 && kind.is_none_or(|k| k == name) && !self.counters_locked(id, &name) {
                     pool.entry(id).or_default().insert(name, n as u64);
                 }
             }

@@ -129,7 +129,11 @@ fn limited(
     per_turn: Option<u32>,
     per_game: Option<u32>,
 ) -> TriggerRegistration {
-    r.ability.limit = Some(ActivationLimit { per_turn, per_game });
+    r.ability.limit = Some(ActivationLimit {
+        group: None,
+        per_turn,
+        per_game,
+    });
     r
 }
 

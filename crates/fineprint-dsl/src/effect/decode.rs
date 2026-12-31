@@ -239,6 +239,8 @@ fn take_follow_move(o: &mut Obj<'_>) -> JResult<Instruction> {
         controller_bind: opt_string(o, "controllerBind")?,
         previous_bind: opt_string(o, "previousBind")?,
         bind_hidden: opt_bool(o, "bindHidden")?,
+        arrived_in: opt(o, "arrivedIn")?,
+        every_player: only_true(o, "everyPlayer")?,
         bind: string(o, "bind")?,
         body: instrs(o, "body")?,
     })
@@ -408,6 +410,12 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             different_names: opt_bool(o, "differentNames")?,
             shares: opt_string(o, "shares")?,
             max_total_mana_value: opt(o, "maxTotalManaValue")?,
+            one_of_each: o
+                .opt("oneOfEach")?
+                .map(|v| non_empty_vec(v, "oneOfEach"))
+                .transpose()?,
+            named_as_each: opt(o, "namedAsEach")?,
+            aura_for: opt(o, "auraFor")?,
             remainder_zone: opt(o, "remainderZone")?,
             split_chooser: opt(o, "splitChooser")?,
             split_count: o

@@ -515,6 +515,12 @@ pub enum Instruction {
         shares: Option<String>,
         /// The most that the mana values of the found cards add up to (JSON `maxTotalManaValue`).
         max_total_mana_value: Option<ValueExpressionAST>,
+        /// For each of these filters in order, up to one card that fits it (JSON `oneOfEach`).
+        one_of_each: Option<Vec<PredicateAST>>,
+        /// For each of these objects, up to one card with a name of it (JSON `namedAsEach`).
+        named_as_each: Option<ObjectSelectorAST>,
+        /// Only Auras that could enchant this object, also as it last existed (JSON `auraFor`).
+        aura_for: Option<ObjectSelectorAST>,
         /// Move one found card to toZone, the other found cards here.
         remainder_zone: Option<Zone>,
         /// Who decides which single card goes to toZone after revealing.
@@ -1368,7 +1374,7 @@ pub enum Instruction {
         body: Vec<Instruction>,
     },
 
-    /// `FOLLOW_MOVE{bind, body, before?, controllerBind?, previousBind?}`. The first action moves cards, also inside a single choice, permission or condition. The
+    /// `FOLLOW_MOVE{bind, body, before?, controllerBind?, previousBind?, arrivedIn?, everyPlayer?}`. The first action moves cards, also inside a single choice, permission or condition. The
     /// rest of the sequence can use their new public identities.
     FollowMove {
         /// Test the permanent immediately before the movement.
@@ -1382,6 +1388,10 @@ pub enum Instruction {
         /// If true, bind also the cards that arrived in a hidden zone (JSON `bindHidden`). For
         /// changes that belong to the physical card, which only its owner sees there.
         bind_hidden: Option<bool>,
+        /// Only the departures that ended in this zone (JSON `arrivedIn`, CR 614.6).
+        arrived_in: Option<Zone>,
+        /// With `controller_bind`: also for the players without a departure (JSON `everyPlayer`).
+        every_player: bool,
         /// A movement followed by one or more instructions.
         body: Vec<Instruction>,
     },

@@ -57,12 +57,32 @@ pub(super) fn entry_ban_fault(rule: &RuleModification) -> Option<String> {
 }
 
 impl World {
+    /// CR 101.2. The batch without the exiles that what is resolving can't cause.
+    fn without_banned_exiles(&self, batch: EventBatch) -> Result<EventBatch, Interrupt> {
+        let rules = self.live_rules()?;
+        let bans = rules.entries(RuleKind::Prohibition);
+        if !bans.iter().any(|e| e.action() == Some("EXILE")) {
+            return Ok(batch);
+        }
+        let banned = |e: &GameEvent| match e {
+            GameEvent::ZoneChange {
+                object, request, ..
+            } if request.to == ZoneKind::Exile && self.permanents.get(*object).is_some() => self
+                .live_controller(*object)
+                .is_some_and(|p| self.cause_prohibited("EXILE", p, Some(*object))),
+            _ => false,
+        };
+        let kept = batch.events().iter().filter(|e| !banned(e.event()));
+        Ok(EventBatch::new(kept.cloned().collect()))
+    }
+
     /// CR 101.2. The batch without the entries that can't happen. Each card is judged where
     /// it is.
     pub(super) fn without_banned_entries(
         &self,
         batch: EventBatch,
     ) -> Result<EventBatch, Interrupt> {
+        let batch = self.without_banned_exiles(batch)?;
         let entrant = |e: &GameEvent| match e {
             GameEvent::ZoneChange {
                 object, request, ..

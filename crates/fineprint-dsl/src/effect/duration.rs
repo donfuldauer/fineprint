@@ -83,11 +83,17 @@ pub enum DurationAST {
         /// The effect ends with the turn at the latest (JSON `orEndOfTurn`, `true` when given).
         or_end_of_turn: bool,
     },
+    /// `UNTIL_BECOMES_MONARCH{player}`: until one of the players becomes the monarch. They are
+    /// fixed as the effect begins, and one who is the monarch already doesn't count (CR 611.2a).
+    UntilBecomesMonarch {
+        /// The players.
+        player: PlayerSelectorAST,
+    },
 }
 
 impl DurationAST {
     /// Every `kind` string, in declaration order (REQ-DSL-010).
-    pub const KINDS: [&'static str; 13] = [
+    pub const KINDS: [&'static str; 14] = [
         "UNTIL_END_OF_TURN",
         "UNTIL_YOUR_NEXT_TURN",
         "UNTIL_END_OF_COMBAT",
@@ -101,6 +107,7 @@ impl DurationAST {
         "UNTIL_END_OF_NEXT_TURN_OF",
         "UNTIL_EVENT",
         "UNTIL_END_OF_NEXT_TURN",
+        "UNTIL_BECOMES_MONARCH",
     ];
 
     /// The `kind` string of this duration, e.g. `"UNTIL_END_OF_TURN"` (REQ-DSL-010).
@@ -120,6 +127,7 @@ impl DurationAST {
             DurationAST::UntilEndOfNextTurn => "UNTIL_END_OF_NEXT_TURN",
             DurationAST::UntilEndOfNextTurnOf { .. } => "UNTIL_END_OF_NEXT_TURN_OF",
             DurationAST::UntilEvent { .. } => "UNTIL_EVENT",
+            DurationAST::UntilBecomesMonarch { .. } => "UNTIL_BECOMES_MONARCH",
         }
     }
 
@@ -157,6 +165,9 @@ impl FromJson for DurationAST {
             },
             "WHILE_SOURCE_ON_BATTLEFIELD" => DurationAST::WhileSourceOnBattlefield,
             "WHILE_CONTROLLED_BY" => DurationAST::WhileControlledBy {
+                player: req(&mut o, "player")?,
+            },
+            "UNTIL_BECOMES_MONARCH" => DurationAST::UntilBecomesMonarch {
                 player: req(&mut o, "player")?,
             },
             "PERMANENT" => DurationAST::Permanent,
@@ -224,7 +235,6 @@ impl Members for DurationAST {
                 m.serialize_entry("afterThisTurn", &true)
             }
             DurationAST::ForAsLongAs { predicate } => m.serialize_entry("predicate", predicate),
-            DurationAST::WhileControlledBy { player } => m.serialize_entry("player", player),
             DurationAST::UntilEvent {
                 event,
                 or_end_of_turn,
@@ -235,6 +245,8 @@ impl Members for DurationAST {
                 }
                 Ok(())
             }
+            DurationAST::WhileControlledBy { player }
+            | DurationAST::UntilBecomesMonarch { player } => m.serialize_entry("player", player),
             DurationAST::UntilEndOfNextTurnOf {
                 player,
                 from_turn_start,

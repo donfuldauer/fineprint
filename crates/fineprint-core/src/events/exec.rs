@@ -1069,6 +1069,9 @@ impl EventContext<'_> {
             return Ok(None);
         }
         let held = self.held_counters(target, kind)?;
+        if matches!(target, CounterTarget::Object(id) if self.events.counters_locked(id, kind)) {
+            return Ok(None);
+        }
         let removed = amount.min(held);
         if removed <= 0 {
             return Ok(None);

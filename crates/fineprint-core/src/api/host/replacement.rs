@@ -95,6 +95,16 @@ fn moved_and_more(a: &ReplacementAbilityAST) -> Option<&[fineprint_dsl::effect::
     }
 }
 
+/// The action of a rule by which something else happens instead of a destruction.
+const DESTROYED_INSTEAD: &str = "DESTROYED_INSTEAD";
+
+/// Whether `v` is a filter of permanents.
+fn permanents_filter(v: &serde_json::Value) -> bool {
+    matches!(serde_json::from_value(v.clone()), Ok(ObjectSelectorAST::Filter(f))
+        if f.count.is_none()
+            && f.zones.as_deref().is_none_or(|z| z == [fineprint_dsl::expr::Zone::Battlefield]))
+}
+
 /// Whether `rule` exiles what would die, whichever permanents its filter selects then.
 pub(super) fn is_dying_rule(rule: &fineprint_dsl::ability::RuleModification) -> bool {
     rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
@@ -102,6 +112,7 @@ pub(super) fn is_dying_rule(rule: &fineprint_dsl::ability::RuleModification) -> 
             .params
             .get("action")
             .is_some_and(|a| a == "DIES_TO_EXILE")
+        && !rule.params.contains_key("then")
 }
 
 /// Whether `rule` makes what its filter selects enter tapped.
@@ -327,6 +338,64 @@ fn replacing_rule(
                     {"op":"INSTEAD","instructions":[{"op":"SHUFFLE","player":
                         {"ref":"OWNER_OF","of":{"ref":"BOUND","var":"$replacedObject"}}}]}]})
         }
+        // CR 614.1a. What would be exiled instead of dying, with something more to do then.
+        "DIES_TO_EXILE" if param("then").is_some() => {
+            let then = param("then").and_then(Value::as_array);
+            let (Some(objects), Some(then), true) = (
+                param("objects").filter(|v| permanents_filter(v)),
+                then.filter(|then| !then.is_empty()),
+                only(&["objects", "then"]),
+            ) else {
+                return refuse("it needs a filter of permanents, then, and nothing else");
+            };
+            json!({"kind":"REPLACEMENT","abilityId":"rule",
+                "match":{"event":"ZONE_CHANGE",
+                    "filters":{"from":"BATTLEFIELD","to":"GRAVEYARD"},"affected":objects},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"EXILE"}},
+                    {"op":"INSTEAD","instructions":then}]})
+        }
+        // CR 614.1a, 701.8b. What happens instead of a destruction.
+        DESTROYED_INSTEAD => {
+            let bound = param("bound:objects")
+                .map(|v| v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]));
+            let fixed = param("objects").is_some_and(|v| {
+                matches!(
+                    serde_json::from_value((*v).clone()),
+                    Ok(ObjectSelectorAST::Ref(
+                        ReferenceAST::Bound { .. } | ReferenceAST::Target { .. }
+                    ))
+                )
+            });
+            let affected = if fixed {
+                let mut named: Vec<Value> = bound
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|id| json!({"pred":"SAME_AS","ref":"GRANT_SOURCE","grantObject":id}))
+                    .collect();
+                if named.is_empty() {
+                    named.push(json!({"op":"AND","conditions":[{"pred":"IS_TOKEN"},
+                        {"op":"NOT","condition":{"pred":"IS_TOKEN"}}]}));
+                }
+                Some(json!({"zones":["BATTLEFIELD"],"op":"OR","conditions":named}))
+            } else {
+                param("objects").filter(|v| permanents_filter(v)).cloned()
+            };
+            let instead = param("instructions").and_then(Value::as_array);
+            let (Some(affected), Some(instead), true) = (
+                affected,
+                instead.filter(|list| !list.is_empty()),
+                only(&["objects", "bound:objects", "instructions", "once"])
+                    && param("once").is_none_or(|v| v == true && fixed),
+            ) else {
+                return refuse(
+                    "it needs objects, a filter of permanents or one BOUND or TARGET object, and \
+                     instructions; `once` needs one object",
+                );
+            };
+            json!({"kind":"REPLACEMENT","abilityId":"rule",
+                "match":{"event":"DESTROYED","affected":affected},
+                "replaceWith":[{"op":"INSTEAD","instructions":instead}]})
+        }
         "COUNTERS_PUT" | "TOKEN_CREATED" | "PLAYER_LOST" => {
             // Its references are read as in an ability of the source, not as the effect resolves.
             fn resolving(v: &Value) -> bool {
@@ -362,16 +431,20 @@ fn replacing_rule(
         "COUNTERS_PUT" => EventKind::CountersPut,
         "TOKEN_CREATED" => EventKind::TokenCreated,
         "PLAYER_LOST" => EventKind::PlayerLost,
+        DESTROYED_INSTEAD => EventKind::Destroyed,
         _ => EventKind::ZoneChange,
     };
     match serde_json::from_value(ability) {
         Ok(AbilityAST::Replacement(a)) if a.matcher.event == event => {
-            if matches!(action, "TOKEN_CREATED" | "PLAYER_LOST")
-                && let Some(why) = unread::unread(&a)
-            {
-                return refuse(&why);
+            match unread::unread(&a).filter(|_| {
+                matches!(
+                    event,
+                    EventKind::Destroyed | EventKind::TokenCreated | EventKind::PlayerLost
+                )
+            }) {
+                Some(why) => refuse(&why),
+                None => Some(Ok(a)),
             }
-            Some(Ok(a))
         }
         Ok(_) => refuse("its ability replaces another event"),
         Err(why) => refuse(&why.to_string()),
@@ -386,7 +459,12 @@ pub(super) fn is_replacing_rule(rule: &fineprint_dsl::ability::RuleModification)
 
 /// Whether `rule` gives counters only to what enters next (CR 614.1c).
 pub(super) fn is_single_entry_rule(rule: &fineprint_dsl::ability::RuleModification) -> bool {
-    is_replacing_rule(rule) && rule.params.get("once").is_some_and(|v| v == true)
+    is_replacing_rule(rule)
+        && rule.params.get("once").is_some_and(|v| v == true)
+        && !rule
+            .params
+            .get("action")
+            .is_some_and(|a| a == DESTROYED_INSTEAD)
 }
 
 pub(super) fn replacing_rule_fault(
@@ -414,6 +492,9 @@ pub(super) fn dying_rule_fault(rule: &fineprint_dsl::ability::RuleModification) 
             || !rule.params.get("objects").is_some_and(filter)))
     .then(|| "DIES_TO_EXILE and ENTER_TAPPED need a filter of permanents, and nothing else".into())
 }
+
+/// The filter of a replacement of drawing at least so many cards by one instruction.
+const AT_LEAST: &str = "amountAtLeast";
 
 /// The start of the identifier of an entry replacement that a resolved effect gave to a spell.
 const ENTRY_GRANT: &str = "entry.grant.";
@@ -455,6 +536,11 @@ impl Rule {
     /// Whether it stands for a rule of a resolved effect, which outlasts its source.
     fn of_effect(&self) -> bool {
         self.ability.base.ability_id.starts_with(EFFECT_RULE)
+    }
+    /// The effect whose rule it stands for.
+    fn origin(&self) -> Option<fineprint_base::ids::EffectId> {
+        let id = self.ability.base.ability_id.strip_prefix(EFFECT_RULE)?;
+        id.parse().ok().map(fineprint_base::ids::EffectId::new)
     }
     fn self_only(&self) -> bool {
         matches!(
@@ -508,7 +594,7 @@ impl Rule {
         let EventSubject::Object(sel) = &self.ability.matcher.affected else {
             return false;
         };
-        let ctx = w.linked_context(self.controller, self.source);
+        let ctx = w.context_of(self);
         // CR 614.12. A replacement's affected subject is bound by the
         // event, including an entrant currently on the stack. Only an
         // explicit zone filter restricts the proposed object's residency.
@@ -1255,15 +1341,74 @@ enum Advance {
 }
 
 /// What an ability that replaces a destruction does besides its events.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(super) struct Saved {
+    /// What happens instead, once the batch is over, and to which permanent.
+    pub(super) instead: Option<InsteadOfDestruction>,
     /// These lose their marked damage.
     pub(super) healed: Vec<ObjectId>,
     /// These also leave combat (CR 701.19a).
     pub(super) regenerated: Vec<ObjectId>,
 }
 
+/// The instructions that a rule carries out instead of the destruction of a permanent.
+#[derive(Clone)]
+pub(super) struct InsteadOfDestruction {
+    rule: Rule,
+    object: ObjectId,
+}
+
 impl World {
+    /// The context in which the selectors of `rule` are read. CR 608.2h: one that stands for a rule
+    /// of a resolved effect finds what the references of the effect named.
+    fn context_of(&self, rule: &Rule) -> crate::interp::EvalContext {
+        let mut ctx = self.linked_context(rule.controller, rule.source);
+        if let Some(origin) = rule.origin()
+            && let Some(effect) = self.play.hooks.flow.post.rule_effect(origin)
+        {
+            let fixed = Self::rule_context(&crate::layers::RuleEntry {
+                id: origin,
+                players: BTreeSet::new(),
+                controller: effect.controller,
+                source: effect.source,
+                timestamp: effect.timestamp,
+                modification: effect.modification.clone(),
+            });
+            ctx.linked.extend(fixed.linked);
+            ctx.bindings.extend(fixed.bindings);
+        }
+        ctx
+    }
+
+    /// CR 614.6. Carries out what happens instead of the destruction of a permanent, which is
+    /// `$replacedObject`. "The next time" is used up first.
+    pub(super) fn instead_of_destruction(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        done: &InsteadOfDestruction,
+    ) -> Result<(), Interrupt> {
+        let InsteadOfDestruction { rule, object } = done;
+        let [ReplacementOp::Instead { instructions }] = rule.ability.replace_with.as_slice() else {
+            return Ok(());
+        };
+        let mut ctx = self.context_of(rule);
+        if let Some(origin) = rule.origin()
+            && (self.play.hooks.flow.post.rule_effect(origin))
+                .is_some_and(|e| e.modification.params.contains_key("once"))
+        {
+            self.expire_flow_with(None, vec![origin])?;
+        }
+        if self.game_over.is_some() || self.has_lost(rule.controller) {
+            return Ok(());
+        }
+        ctx.bindings.insert(
+            "$replacedObject".into(),
+            vec![crate::interp::Referent::Object(*object)],
+        );
+        ctx.that_player = self.live_controller(*object);
+        self.perform_replacement(choices, ctx, &rule.ability.base.ability_id, instructions)
+    }
+
     fn rules_for(&self, event: EventKind) -> Vec<Rule> {
         self.rules_for_entrant(event, None, false)
     }
@@ -1592,7 +1737,9 @@ impl World {
             {
                 continue;
             }
-            let mut ctx = self.linked_context(rule.controller, rule.source);
+            let mut ctx = self.context_of(&rule);
+            // Anything else happens once the batch or the pass is over.
+            let later = !unread::saves(instructions);
             for object in select(&ctx, affected).unwrap_or_default() {
                 if !rule.matches(self, object) {
                     continue;
@@ -1605,7 +1752,7 @@ impl World {
                 let mut saved = Saved::default();
                 let mut events = vec![];
                 let mut known = true;
-                for i in instructions {
+                for i in instructions.iter().filter(|_| !later) {
                     match i {
                         // CR 101.2, 614.6. A part of the new event that can't happen is ignored.
                         Instruction::Destroy {
@@ -1696,7 +1843,12 @@ impl World {
                             .with_description(rule.ability.base.ability_id.clone())
                             .with_shield(Shield::Uses(1));
                     registry.add(effect).map_err(|e| failure(e.to_string()))?;
-                    added.push((key, saved.clone()));
+                    let mut saved = saved.clone();
+                    saved.instead = later.then(|| InsteadOfDestruction {
+                        rule: rule.clone(),
+                        object,
+                    });
+                    added.push((key, saved));
                 }
             }
         }
@@ -1756,6 +1908,9 @@ impl World {
                 | EventKind::Explore
                 | EventKind::Connived
                 | EventKind::Proliferated
+                | EventKind::EmpoweredAlly
+                | EventKind::Learned
+                | EventKind::Untapped
                 | EventKind::Scry
                 | EventKind::Milled
                 | EventKind::FlippedCoin
@@ -2494,6 +2649,31 @@ impl World {
         self.replace_action(c, EventKind::Scry, (None, player), Some(n))
     }
 
+    /// CR 121.2, 614.1a. Whether something else happens instead of the whole instruction by which
+    /// `player` would draw `n` cards.
+    pub(super) fn whole_draw_instead(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        n: usize,
+    ) -> Result<bool, Interrupt> {
+        let n = i64::try_from(n).unwrap_or(i64::MAX);
+        let done = self.replace_action(c, EventKind::Drawn, (None, player), Some(n))?;
+        Ok(done.is_none())
+    }
+
+    /// CR 614.6, 701.71a. As [`World::action_instead`], for an action with a number.
+    pub(super) fn counted_action_instead(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        kind: EventKind,
+        player: PlayerId,
+        n: i64,
+    ) -> Result<bool, Interrupt> {
+        let done = self.replace_action(c, kind, (None, player), Some(n))?;
+        Ok(done.is_none())
+    }
+
     fn replace_action(
         &mut self,
         c: &mut ChoiceContext<'_>,
@@ -2509,6 +2689,11 @@ impl World {
             .filter(|r| {
                 actor.map_or_else(|| r.matches_player(self, player), |id| r.matches(self, id))
                     && self.rule_condition_holds(r)
+                    // Without this filter the rule replaces the single draws.
+                    && match r.filter(AT_LEAST) {
+                        Some(Field::Int(least)) => *least <= n,
+                        _ => kind != EventKind::Drawn,
+                    }
                     // The replacement bus changes the amount of a gain.
                     && (kind != EventKind::LifeGained
                         || matches!(
@@ -2622,6 +2807,7 @@ impl World {
                 // CR 604.2. Whatever it does, it functions only while its condition holds.
                 if !r.matches_player(self, p)
                     || !self.rule_condition_holds(r)
+                    || r.filter(AT_LEAST).is_some()
                     || (matches!(r.filter("exceptFirstDraw"), Some(Field::Bool(true)))
                         && self.first_in_own_draw_step(p))
                     || (r.filter(super::past_events::FIRST_THIS_TURN).is_some()
@@ -3345,7 +3531,7 @@ impl World {
         object: ObjectId,
         controller: PlayerId,
         choice: &fineprint_dsl::choice::ChoiceSpec,
-        sacrifice: bool,
+        (sacrifice, kin): (bool, bool),
         token: bool,
         view: (&World, ObjectId),
     ) -> Result<i64, Interrupt> {
@@ -3365,7 +3551,8 @@ impl World {
             let card = |w: &World, id| w.zones.object(id).map(|o| o.card);
             candidates.retain(|&id| id != entrant && card(self, id) == card(world, id));
         }
-        if !sacrifice {
+        // CR 702.38a. Only this keyword asks for a creature type in common.
+        if kin {
             let entrant = after
                 .object(shown)
                 .ok_or_else(|| failure("missing entrant".into()))?;
@@ -4811,7 +4998,10 @@ impl World {
                             plan.copy = Some((source, values));
                         }
                         ReplacementOp::Choose { choice, store }
-                            if matches!(store.as_str(), "amplify.revealed" | "devour.devoured") =>
+                            if matches!(
+                                store.as_str(),
+                                "amplify.revealed" | "devour.devoured" | "entry.revealed"
+                            ) =>
                         {
                             let sacrifice = matches!(rule.field("sacrifice"),Some(Field::Name(key)) if key == store);
                             let held = self.permanents.ids();
@@ -4820,7 +5010,7 @@ impl World {
                                 object,
                                 controller,
                                 choice,
-                                sacrifice,
+                                (sacrifice, store == "amplify.revealed"),
                                 plan.token,
                                 (&projected, entrant),
                             )?;

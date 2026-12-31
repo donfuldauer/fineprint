@@ -245,6 +245,11 @@ pub trait EffectHost: InterpEnv {
     fn search_depth(&self, _searcher: PlayerId) -> Option<usize> {
         None
     }
+    /// CR 303.4, 608.2h. Whether the card `_aura` is an Aura that could enchant `_host`, as it is or
+    /// as it last existed on the battlefield.
+    fn aura_could_go_on(&self, _aura: ObjectId, _host: ObjectId) -> bool {
+        false
+    }
     /// Whether a search may find this card: an Aura that must enter attached to a given host has
     /// to be able to enchant it.
     fn may_be_found(&self, _card: ObjectId) -> bool {
@@ -322,6 +327,32 @@ pub trait EffectHost: InterpEnv {
     /// drawing "one or more cards" have applied to the whole instruction (CR 121.2, CR 614.11).
     fn cards_to_draw(&mut self, _player: PlayerId, count: usize) -> usize {
         count
+    }
+    /// Whether the cards that `searcher` just found in their own library were exiled instead of
+    /// being found.
+    ///
+    /// # Errors
+    /// A choice or a failure of the exile.
+    fn exile_found(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _searcher: PlayerId,
+        _found: &[ObjectId],
+    ) -> Result<bool, Interrupt> {
+        Ok(false)
+    }
+    /// Whether something else happens instead of the whole instruction by which `player` would draw
+    /// `n` cards. It has happened then.
+    ///
+    /// # Errors
+    /// A choice or a failure of what happens instead.
+    fn whole_draw_replaced(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _player: PlayerId,
+        _n: usize,
+    ) -> Result<bool, Interrupt> {
+        Ok(false)
     }
     /// The same for the cards of a mill instruction (CR 614.1a, 701.17a).
     fn cards_to_mill(&mut self, _player: PlayerId, count: usize) -> usize {

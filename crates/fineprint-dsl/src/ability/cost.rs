@@ -187,13 +187,16 @@ impl Serialize for ActivationPrice {
 }
 
 /// How often an ability may be activated or may trigger (REQ-DSL-007, REQ-DSL-006):
-/// `{"perTurn"?: n, "perGame"?: n}` with `n >= 1` and at least one member.
+/// `{"perTurn"?: n, "perGame"?: n, "group"?: n}` with `n >= 1` and at least one member.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActivationLimit {
     /// At most this many times each turn.
     pub per_turn: Option<u32>,
     /// At most this many times each game.
     pub per_game: Option<u32>,
+    /// Triggered abilities of one object whose limits have the same group share one count (JSON
+    /// `group`): one printed ability that needs several matchers.
+    pub group: Option<u8>,
 }
 
 impl ActivationLimit {
@@ -221,6 +224,13 @@ impl FromJson for ActivationLimit {
                 .opt("perGame")?
                 .map(|n| u32_of(n, "perGame"))
                 .transpose()?,
+            group: o
+                .opt("group")?
+                .map(|n| {
+                    u8::try_from(u32_of(n, "group")?)
+                        .map_err(|_| "group is a number up to 255".to_owned())
+                })
+                .transpose()?,
         };
         o.finish()?;
         out.check()?;
@@ -232,7 +242,8 @@ impl Members for ActivationLimit {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         ser_check(self.check())?;
         put_opt(m, "perTurn", self.per_turn.as_ref())?;
-        put_opt(m, "perGame", self.per_game.as_ref())
+        put_opt(m, "perGame", self.per_game.as_ref())?;
+        put_opt(m, "group", self.group.as_ref())
     }
 }
 

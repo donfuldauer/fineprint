@@ -274,9 +274,14 @@ pub fn resolve_predicate_words(
         PredicateAST::HadAttached { matches } => PredicateAST::HadAttached {
             matches: Box::new(resolve_predicate_words(matches, stream)?),
         },
-        PredicateAST::DamagedThisGame { by, combat } => PredicateAST::DamagedThisGame {
+        PredicateAST::DamagedThisGame {
+            by,
+            combat,
+            this_turn,
+        } => PredicateAST::DamagedThisGame {
             by: Box::new(resolve_predicate_words(by, stream)?),
             combat: *combat,
+            this_turn: *this_turn,
         },
         PredicateAST::Targets { matches, only } => PredicateAST::Targets {
             only: *only,

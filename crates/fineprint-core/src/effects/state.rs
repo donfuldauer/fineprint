@@ -1344,7 +1344,8 @@ fn connive_one<H: StateHost>(
     // stops the draw, as for DRAW.
     // CR 121.2: one draw at a time.
     if !host.prohibited(&Prohibited::Draw(controller)) {
-        for _ in 0..host.cards_to_draw(controller, n) {
+        let draws = super::zones::draws_left(host, choices, controller, n)?;
+        for _ in 0..draws.unwrap_or(0) {
             emit_events(host, choices, vec![GameEvent::Draw { player: controller }])?;
         }
     }

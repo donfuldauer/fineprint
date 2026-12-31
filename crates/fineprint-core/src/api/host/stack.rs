@@ -75,11 +75,33 @@ fn copies_spell(
         && serde_json::to_value(effect).is_ok_and(|v| has_copy_of(&v, own, &vars))
 }
 
+/// CR 608.2h, 707.10. Whether the spell or ability `entry` targets `spell` and copies a target, for
+/// example a spell that it countered before.
+fn copies_target(entry: &crate::resolve::StackEntry, spell: ObjectId) -> bool {
+    fn copies(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Array(all) => all.iter().any(copies),
+            serde_json::Value::Object(map) => {
+                map.get("op")
+                    .is_some_and(|op| *op == "COPY_SPELL_OR_ABILITY")
+                    && map.get("objects").is_some_and(|of| of["ref"] == "TARGET")
+                    || map.values().any(copies)
+            }
+            _ => false,
+        }
+    }
+    let target = ChoiceTarget::Object(spell);
+    entry.targets.iter().any(|t| t.target == target)
+        && serde_json::to_value(&entry.instructions).is_ok_and(|v| copies(&v))
+}
+
 impl World {
-    /// Whether a trigger on the stack, or one that waits for it, copies `spell`.
+    /// Whether a trigger on the stack, or one that waits for it, copies `spell`, or a spell or
+    /// ability on the stack copies it as its target.
     pub(super) fn has_copy_trigger(&self, spell: ObjectId) -> bool {
         self.play.stack.iter().any(|e| {
             matches!(&e.kind, EntryKind::Triggered(t) if copies_spell(t, &e.instructions, spell))
+                || copies_target(e, spell)
         }) || self
             .play
             .waiting
@@ -146,6 +168,13 @@ impl World {
                 .flatten()
                 .filter_map(|r| match r {
                     interp::Referent::Object(id) => Some(*id),
+                    interp::Referent::Player(_) => None,
+                })
+                .collect(),
+            ObjectSelectorAST::Ref(ReferenceAST::Target { slot }) => ctx
+                .slot_targets(*slot as usize)
+                .filter_map(|r| match r {
+                    interp::Referent::Object(id) => Some(id),
                     interp::Referent::Player(_) => None,
                 })
                 .collect(),
@@ -1936,6 +1965,37 @@ impl World {
 
     /// CR 303.4, 702.5. Whether the Aura `aura`, a permanent or a card, could be attached to
     /// `candidate`. A card is asked as if its owner put it onto the battlefield.
+    /// CR 303.4, 608.2h. As [`World::aura_could_enchant`], also for a permanent that has gone: its
+    /// last known information meets the enchant abilities of the card `aura`.
+    pub(super) fn aura_could_have_enchanted(&self, aura: ObjectId, host: ObjectId) -> bool {
+        if self.permanents.get(host).is_some() {
+            return self.aura_could_enchant(aura, Referent::Object(host));
+        }
+        let (Some(record), Some(face)) = (self.zones.object(aura), self.face(aura)) else {
+            return false;
+        };
+        let (Some(view), Some(slots)) = (InterpEnv::lki(self, host), Self::enchant_slots(face))
+        else {
+            return false;
+        };
+        let mut ctx = EvalContext::new(record.owner);
+        ctx.source = Some(aura);
+        let meets = |predicate: &PredicateAST| {
+            interp::eval_predicate_object(self, &ctx, predicate, &view) == Ok(true)
+        };
+        face.subtypes.iter().any(|s| s == "Aura")
+            && view.zone == Zone::Battlefield
+            && slots.iter().all(|slot| {
+                let ObjectSelectorAST::Filter(filter) = &slot.selector else {
+                    return false;
+                };
+                let here = |zones: &Vec<Zone>| zones.contains(&Zone::Battlefield);
+                filter.zones.as_ref().is_none_or(here)
+                    && filter.predicate.as_deref().is_none_or(meets)
+                    && slot.only_as_chosen.as_ref().is_none_or(meets)
+            })
+    }
+
     pub(super) fn aura_could_enchant(&self, aura: ObjectId, candidate: Referent) -> bool {
         let (host, choice) = match candidate {
             Referent::Object(o) => (AttachTarget::Permanent(o), ChoiceTarget::Object(o)),

@@ -823,6 +823,23 @@ impl InterpEnv for World {
             })
             .collect()
     }
+    fn counters_put_by_effect(&self, object: ObjectId, kind: &str) -> i64 {
+        use crate::events::CounterTarget;
+        let log = self.events.log();
+        let start = self.play.hooks.flow.effect_start.unwrap_or(log.len());
+        let batches = log.batches_since(start as u64).iter();
+        batches
+            .flat_map(|batch| &batch.events)
+            .map(|incident| match incident.instance.event() {
+                GameEvent::AddCounters {
+                    target: CounterTarget::Object(id),
+                    kind: put,
+                    amount,
+                } if *id == object && put == kind => *amount,
+                _ => 0,
+            })
+            .fold(0, i64::saturating_add)
+    }
     fn activations_this_turn(&self, source: ObjectId, ability_id: &str) -> i64 {
         let key = self
             .activation_with_key(source, ability_id)

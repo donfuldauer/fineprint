@@ -2372,6 +2372,7 @@ fn compile_parts(
                 a.limits
                     .get_or_insert_default()
                     .push(fineprint_dsl::ability::ActivationLimit {
+                        group: None,
                         per_turn: Some(1),
                         per_game: None,
                     });
@@ -2444,6 +2445,7 @@ fn compile_parts(
                 if let LayerModification::AddAbility(AbilityAST::Activated(a)) = one {
                     a.limits.get_or_insert_default().push(
                         fineprint_dsl::ability::ActivationLimit {
+                            group: None,
                             per_turn: Some(1),
                             per_game: None,
                         },

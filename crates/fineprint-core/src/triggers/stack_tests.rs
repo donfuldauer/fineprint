@@ -2082,7 +2082,11 @@ fn req_event_002_modes_enumerated_below_limit() {
 /// `delayed_if_ability` (an intervening "if") with the trigger limit `per_turn` / `per_game`.
 fn limited_if_ability(per_turn: Option<u32>, per_game: Option<u32>) -> TriggeredAbilityAST {
     let mut a = delayed_if_ability();
-    a.limit = Some(ActivationLimit { per_turn, per_game });
+    a.limit = Some(ActivationLimit {
+        group: None,
+        per_turn,
+        per_game,
+    });
     a
 }
 
@@ -2196,6 +2200,7 @@ fn req_event_002_delayed_limit_per_turn_and_per_game() {
         m.bind = Some(bind);
     }
     a.limit = Some(ActivationLimit {
+        group: None,
         per_turn: None,
         per_game: Some(1),
     });
@@ -2287,7 +2292,11 @@ fn req_event_002_delayed_one_shot_dropped_by_condition_or_limit_stays() {
 /// An event ability with the trigger limit `per_turn` / `per_game`.
 fn limited_event_ability(per_turn: Option<u32>, per_game: Option<u32>) -> TriggeredAbilityAST {
     let mut a = event_ability("orig", EventKind::Attacks);
-    a.limit = Some(ActivationLimit { per_turn, per_game });
+    a.limit = Some(ActivationLimit {
+        group: None,
+        per_turn,
+        per_game,
+    });
     a
 }
 

@@ -115,6 +115,11 @@ pub enum ExpiryHook {
         /// Ends at the cleanup step too.
         or_end_of_turn: bool,
     },
+    /// UNTIL_BECOMES_MONARCH{player}: ends as one of `players` becomes the monarch.
+    BecomesMonarch {
+        /// The players, fixed as the effect began.
+        players: Vec<PlayerId>,
+    },
     /// PERMANENT and PERPETUAL: never ends (CR 611.2a for "no duration stated"; PERPETUAL is an
     /// extension, docs/DECISIONS.md "#63 FP-061 - PERPETUAL never expires").
     Never,
@@ -152,6 +157,7 @@ impl crate::rename::Rename for ExpiryHook {
                 after_turn: _,
             }
             | Self::WhilePredicateHolds(_)
+            | Self::BecomesMonarch { players: _ }
             | Self::Never => (),
         }
     }
@@ -160,6 +166,8 @@ impl crate::rename::Rename for ExpiryHook {
 /// A game moment the host reports to [`hook_expires`] (CR 514.2, 500.4, 500.5a).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurnEvent {
+    /// A player has become the monarch.
+    BecameMonarch(PlayerId),
     /// The cleanup step's simultaneous actions (CR 514.2).
     CleanupStep,
     /// The cleanup of a specific turn, including each active teammate.
@@ -312,6 +320,9 @@ fn hook_of<H: EffectHost>(
                 .ok_or_else(|| broken("WHILE_CONTROLLED_BY names no player"))?;
             ExpiryHook::PlayerStopsControlling { player, object }
         }
+        DurationAST::UntilBecomesMonarch { player } => ExpiryHook::BecomesMonarch {
+            players: super::players_of(host, ctx, player)?,
+        },
         // CR 611.2a: no stated end lasts until the end of the game; PERPETUAL is an extension.
         DurationAST::UntilEvent {
             event,
@@ -356,6 +367,9 @@ pub fn hook_expires(hook: &ExpiryHook, event: &TurnEvent) -> bool {
             TurnEvent::PlayerCombatEnds { active, turn }
             | TurnEvent::PlayerCleanup { active, turn },
         ) => turn > after_turn && active.contains(player),
+        (ExpiryHook::BecomesMonarch { players }, TurnEvent::BecameMonarch(p)) => {
+            players.contains(p)
+        }
         // CR 500.5a.
         (ExpiryHook::EndOfCombatPhase, TurnEvent::CombatPhaseEnds) => true,
         // CR 500.4.
@@ -963,6 +977,13 @@ fn create_delayed<H: ContinuousHost>(
     {
         let names = |key: &str| text.contains(&format!("\"{key}\""));
         capture_numbers(ctx, &names, &mut captured);
+        for key in text.split('"') {
+            if key.starts_with(crate::interp::COUNTERS_PUT) {
+                let n = value_of(host, ctx, &ValueExpressionAST::Memory(key.to_owned()))?;
+                let n = fineprint_dsl::ability::FilterValue::Int(n);
+                captured.insert(key.to_owned(), EventField::Value(n));
+            }
+        }
         for key in LIVE_NUMBERS {
             if names(key) {
                 let n = value_of(host, ctx, &ValueExpressionAST::Memory(key.into()))?;
@@ -970,6 +991,18 @@ fn create_delayed<H: ContinuousHost>(
                 captured.insert(key.into(), EventField::Value(n));
             }
         }
+    }
+    // CR 603.7c. A trigger at a step has no amount of its own: it keeps the amount of the event that
+    // this instruction follows.
+    if matches!(trigger, Trigger::PhaseStep { .. })
+        && let Some(crate::interp::ChosenValue::Number(n)) =
+            ctx.chosen.get(crate::triggers::EVENT_AMOUNT)
+        && serde_json::to_string(&ability).is_ok_and(|text| text.contains("event.amount"))
+    {
+        captured.insert(
+            crate::triggers::EVENT_AMOUNT.to_owned(),
+            EventField::Value(fineprint_dsl::ability::FilterValue::Int(*n)),
+        );
     }
     let mut controllers = vec![ctx.controller];
     let mut others: &[Trigger] = &[];
@@ -980,6 +1013,7 @@ fn create_delayed<H: ContinuousHost>(
         ability.intervening_if.clone_from(&terms.intervening_if);
         if let Some(uses) = terms.uses {
             ability.limit = Some(ActivationLimit {
+                group: None,
                 per_turn: None,
                 per_game: Some(uses),
             });
