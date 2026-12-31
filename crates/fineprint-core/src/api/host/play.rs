@@ -4127,8 +4127,7 @@ pub(super) fn link_of_player_fault(
     let end = format!("{}\"", crate::interp::OF_PERMITTED);
     let mut named = (rule.params.iter()).filter(|(_, v)| v.to_string().contains(&end));
     let (name, _) = named.next()?;
-    // guard-allow: card-branch (a member of a rule)
-    let read = name == "objects"
+    let read = name == "objects" // guard-allow: card-branch (a member of a rule)
         && named.next().is_none()
         && matches!(
             rule.kind,

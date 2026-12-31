@@ -2909,8 +2909,7 @@ impl World {
                 origin: crate::layers::EffectOrigin::Resolved,
                 affected: crate::layers::Affected::Objects([rule.source].into()),
                 modification: crate::layers::LayerModification::SetPt {
-                    // guard-allow: card-branch (a characteristic)
-                    power: (name == "POWER").then_some(n),
+                    power: (name == "POWER").then_some(n), // guard-allow: card-branch (a characteristic)
                     toughness: (name == "TOUGHNESS").then_some(n),
                 },
             };
@@ -4087,7 +4086,7 @@ impl World {
     /// becomes `object`, which is 0 without such a spell (CR 107.3m).
     fn entry_price_count(&self, object: Option<ObjectId>, number: &Field) -> Option<usize> {
         match number {
-            Field::Int(count) => usize::try_from(*count).ok().filter(|&count| count > 0),
+            Field::Int(n) => usize::try_from(*n).ok().filter(|&n| n > 0), // guard-allow: card-branch (a number)
             Field::Name(name) if name == "X" => {
                 let x = object
                     .and_then(|id| self.memories.get(id))
