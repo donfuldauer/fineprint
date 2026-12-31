@@ -30,7 +30,7 @@ use super::silent_shapes::{silent, silent_face};
 use super::tokens::{check_copy, compiled_token_card};
 use crate::choice::{DefinitionError, Interrupt};
 use crate::effects::{
-    check_modifiers, copy_exceptions, destination, inline_template, never_returns,
+    check_modifiers, chosen_qualities, copy_exceptions, destination, inline_template, never_returns,
 };
 use crate::layers::statics::{check_resolved, check_static, defines_only_itself, granted_keyword};
 use fineprint_dsl::ability::{
@@ -102,7 +102,9 @@ fn build(map: &Map<String, Value>) -> Result<Vec<Value>, Interrupt> {
             }
             if let Some(spec) = member(map, "inline") {
                 // At registration only the shapes of live expressions are known.
-                let (spec, compiled) = inline_template(&spec, |_| Ok(0))?;
+                let named = chosen_qualities(&spec, |_| None)?;
+                let spec = named.as_ref().unwrap_or(&spec);
+                let (spec, compiled) = inline_template(spec, |_| Ok(0))?;
                 if map
                     .get("modifiers")
                     .and_then(|m| m.get("attachedTo"))

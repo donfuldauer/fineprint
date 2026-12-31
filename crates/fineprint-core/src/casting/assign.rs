@@ -489,6 +489,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::HasName { .. } => Some(Layer::L3),
         PredicateAST::ManaValue { value, .. } => fixed(value).then_some(Layer::L3),
         PredicateAST::HasAdventure
+        | PredicateAST::IsDoubleFaced
         | PredicateAST::IsCreature
         | PredicateAST::IsLand
         | PredicateAST::IsPermanent
@@ -498,12 +499,15 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         PredicateAST::IsColorless
         | PredicateAST::IsMulticolored
         | PredicateAST::HasColor { .. } => Some(Layer::L5),
-        PredicateAST::HasKeyword { .. } | PredicateAST::NoAbilities => Some(Layer::L6),
+        PredicateAST::HasKeyword { .. }
+        | PredicateAST::HasAbility { .. }
+        | PredicateAST::NoAbilities => Some(Layer::L6),
         PredicateAST::Power { value, .. }
         | PredicateAST::Toughness { value, .. }
         | PredicateAST::BasePower { value, .. }
         | PredicateAST::BaseToughness { value, .. } => fixed(value).then_some(Layer::L7d),
         PredicateAST::SameAs { .. }
+        | PredicateAST::CouldBeTargetOf { .. }
         | PredicateAST::AttachedTo { .. }
         | PredicateAST::HasAttached { .. }
         | PredicateAST::Blocks { .. }

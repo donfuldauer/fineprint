@@ -514,14 +514,13 @@ impl World {
     fn trial_name_catalog(&mut self, subject: CardId, face: u32) -> Result<(), String> {
         use fineprint_dsl::ability::AbilityAST;
         use fineprint_dsl::effect::Instruction as I;
-        use std::collections::BTreeSet;
 
         let base = self.defs.get(&subject).ok_or("missing trial subject")?;
         let Some(side) = base.faces.get(face as usize) else {
             return Err("missing trial face".into());
         };
         let mut pending = Vec::new();
-        let mut filters = BTreeSet::new();
+        let mut filters = Vec::new();
         for a in &side.abilities {
             if let AbilityAST::Spell(spell) = a {
                 pending.extend(&spell.effect);
@@ -534,7 +533,7 @@ impl World {
             match i {
                 I::ChooseFrom { choice, body, .. } => {
                     if let Some(filter) = choice.card_name_type() {
-                        filters.insert(filter);
+                        filters.push(filter);
                     }
                     pending.extend(body);
                 }
@@ -556,23 +555,35 @@ impl World {
                 _ => (),
             }
         }
-        for (kind, required) in filters {
-            if !self.vocabulary.is_card_type(kind)
-                || !self
-                    .registered_face_names(Some((kind, required)))
-                    .is_empty()
-            {
+        for filter in filters {
+            if !self.registered_face_names(Some(filter)).is_empty() {
                 continue;
             }
-            let ty = if required {
-                kind
-            } else if kind == "Artifact" {
-                "Creature"
-            } else {
-                "Artifact"
+            let types = [
+                "Artifact",
+                "Creature",
+                "Land",
+                "Enchantment",
+                "Instant",
+                "Sorcery",
+                "Luminary",
+                "Battle",
+            ];
+            let fits = |ty: &str, more: &[&str]| {
+                let more: Vec<String> = more.iter().map(|&s| s.to_owned()).collect();
+                fineprint_dsl::choice::face_fits(filter, &[ty.to_owned()], &more)
+            };
+            let supertypes: [&[&str]; 3] = [&[], &["Basic"], &["Legendary"]];
+            let Some((ty, more)) = supertypes
+                .into_iter()
+                .flat_map(|more| types.into_iter().map(move |ty| (ty, more)))
+                .find(|(ty, more)| fits(ty, more))
+            else {
+                continue;
             };
             let mut helper = crate::support::smoke::target(base, ty)?;
             helper.card_def_id.push_str(&format!("-catalog-{ty}"));
+            helper.faces[0].supertypes = more.iter().map(|&s| s.to_owned()).collect();
             helper.faces[0].name = format!("Synthetic {ty} Name");
             let helper = helper.seal().map_err(|e| e.to_string())?;
             Arc::make_mut(&mut self.catalog)

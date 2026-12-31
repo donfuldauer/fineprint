@@ -85,6 +85,19 @@ impl World {
         )
     }
 
+    /// CR 702.94a. The miracle abilities that effects give the card `id`, with their costs.
+    pub(in crate::api::host) fn granted_miracles(&self, id: ObjectId) -> Vec<AbilityAST> {
+        let mana = self.face(id).and_then(|f| f.mana_cost.as_ref());
+        let priced = |a| match a {
+            AbilityAST::Keyword(k) => {
+                crate::keywords::own_miracle(&k, mana).map(AbilityAST::Keyword)
+            }
+            _ => None,
+        };
+        let granted = self.granted_keywords(id, &["MIRACLE"]);
+        granted.into_iter().filter_map(priced).collect()
+    }
+
     /// The abilities with an alternative cost that effects give the card `id`, for casting its face
     /// `index`. A back face is cast this way only from a graveyard, as with a printed keyword.
     fn granted_costs(&self, id: ObjectId, index: u32) -> Vec<AbilityAST> {

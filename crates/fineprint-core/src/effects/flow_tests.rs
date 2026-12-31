@@ -78,12 +78,15 @@ thread_local! {
 }
 
 impl FlowHost for CHost {
-    fn card_names_of_type(&self, kind: &str, required: bool) -> Vec<String> {
-        match (kind, required) {
-            ("Land", false) | ("Artifact", true) => vec!["Synthetic, Test's Instrument".into()],
-            ("Land", true) => vec!["Sample".into()],
-            _ => vec![],
-        }
+    fn card_names_of_type(&self, filter: &fineprint_dsl::expr::PredicateAST) -> Vec<String> {
+        [
+            ("Artifact", "Synthetic, Test's Instrument"),
+            ("Land", "Sample"),
+        ]
+        .into_iter()
+        .filter(|(kind, _)| fineprint_dsl::choice::face_fits(filter, &[(*kind).to_owned()], &[]))
+        .map(|(_, name)| name.to_owned())
+        .collect()
     }
 
     fn resolution_words(&self, kind: ChoiceKind) -> Vec<String> {

@@ -2712,7 +2712,9 @@ impl World {
                 .map_err(|e| failure(format!("exiled card: {e:?}")))?;
         }
         // CR 611.3a. A permanent can have the activated abilities of a revealed top card.
-        if tops(self) != before && self.uses_text(&["GAIN_ACTIVATIONS"]) {
+        if tops(self) != before
+            && self.uses_text(&["GAIN_ACTIVATIONS", crate::layers::statics::REVEALED_TOP])
+        {
             self.refresh_counts()?;
         }
         Ok(())

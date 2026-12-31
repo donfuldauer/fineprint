@@ -612,6 +612,7 @@ impl StaticEffect {
 
 impl FromJson for StaticEffect {
     fn from_json(v: &Value) -> JResult<Self> {
+        crate::expr::check_no_target_test(v, "a static effect")?;
         let map = object_of(v, "static effect")?;
         let ty = map
             .get("type")

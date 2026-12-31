@@ -1831,19 +1831,78 @@ fn expand_living_weapon(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> 
 /// revealed, CR 702.94b). k1 TRIGGERED on `DRAWN` of SELF with the filter `miracle: true` ("when
 /// you reveal this card this way"): `MAY{CONTROLLER, [CAST_FROM{objects: SELF, altCost:
 /// [cost]}]}`.
+///
+/// A grant can have `costFromMana: true` in place of `cost`, with `reduce: n`: the mana cost of the
+/// card, less n generic mana. The host puts that cost in for a card ([`own_miracle`]) before it
+/// expands the keyword, which gives nothing without one.
 const MIRACLE: KeywordMacro = KeywordMacro {
     id: "MIRACLE",
     name: "Miracle",
     cr_ref: "702.94",
     cr_rules: &["702.94a", "702.94b"],
-    params: COST_ONLY,
+    params: MIRACLE_PARAMS,
     multiplicity: Multiplicity::Independent,
     expand: expand_miracle,
 };
 
+const MIRACLE_PARAMS: &[ParamSpec] = &[
+    ParamSpec {
+        required: false,
+        ..COST_PARAM
+    },
+    ParamSpec {
+        name: "costFromMana",
+        kind: ParamKind::Flag,
+        required: false,
+    },
+    ParamSpec {
+        name: "reduce",
+        kind: ParamKind::Count,
+        required: false,
+    },
+];
+
+/// CR 118.7, 702.94a. The miracle keyword `k` with the cost that it has for a card with the mana
+/// cost `mana`. `None` for a computed cost of a card without a mana cost (CR 118.6).
+pub(crate) fn own_miracle(
+    k: &fineprint_dsl::ability::KeywordInstanceAST,
+    mana: Option<&fineprint_dsl::mana::ManaCostDSL>,
+) -> Option<fineprint_dsl::ability::KeywordInstanceAST> {
+    use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol};
+    let mut out = k.clone();
+    let Some(params) = &mut out.params else {
+        return Some(out);
+    };
+    if params.remove("costFromMana").is_none() {
+        return Some(out);
+    }
+    let mut off = params
+        .remove("reduce")
+        .and_then(|n| u32::try_from(n.as_u64()?).ok())
+        .unwrap_or(0);
+    let symbols = mana?.symbols().iter().map(|s| match s {
+        ManaSymbol::Generic(n) => {
+            let less = off.min(*n);
+            off -= less;
+            ManaSymbol::Generic(*n - less)
+        }
+        other => *other,
+    });
+    let mana = ManaCostDSL::new(symbols.collect::<Vec<_>>()).ok()?;
+    let cost = serde_json::to_value(CostAST::PayMana { mana }).ok()?;
+    params.insert(COST.to_owned(), cost);
+    Some(out)
+}
+
 /// CR 702.94a, 702.94b.
 fn expand_miracle(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
-    let cost = cost_param(a)?;
+    let reduced = a.count("reduce")?.is_some();
+    let cost = match (a.raw(COST).is_some(), a.flag("costFromMana")?) {
+        (true, None) if !reduced => cost_param(a)?,
+        (false, Some(true)) => return Ok(expansion(vec![])),
+        (false, None) if !reduced => return Err(a.missing(COST)),
+        _ => return Err(a.bad("costFromMana", "expected true in place of cost")),
+    };
     let link = link_id(a);
     let reveal = keyword_rule(
         a,

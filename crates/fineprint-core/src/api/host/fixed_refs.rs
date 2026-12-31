@@ -185,9 +185,9 @@ impl Fixing<'_> {
                 player: Some(player),
                 ..
             } => self.players(player),
-            PredicateAST::SameAs { reference } | PredicateAST::CrewedThisTurn { reference } => {
-                self.reference(reference)
-            }
+            PredicateAST::SameAs { reference }
+            | PredicateAST::CouldBeTargetOf { reference }
+            | PredicateAST::CrewedThisTurn { reference } => self.reference(reference),
             PredicateAST::Shares {
                 with: reference, ..
             } => self.information(reference),

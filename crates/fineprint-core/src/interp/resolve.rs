@@ -103,7 +103,7 @@ pub fn resolve_reference(
 }
 
 /// The binding of the player that a comparison tests, for `AFFECTED`.
-pub(super) const AFFECTED_PLAYER: &str = "$affected";
+pub(crate) const AFFECTED_PLAYER: &str = "$affected";
 
 /// The referents of a reference in input order, each resolved or ignored (REQ-DSL-003,
 /// REQ-ARCH-002, CR 101.3): the ordered form behind [`resolve_reference`],

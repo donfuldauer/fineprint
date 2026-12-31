@@ -7,9 +7,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_dsl::card::AbilityAST;
 use fineprint_dsl::expr::{
-    Cmp, DistinctAttr, HistoryQuery as HistoryAST, MathOp, ObjectAttr, ObjectSelectorAST,
-    PlayerAttr, PlayerSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, WordRef, Zone,
+    AbilityKindWanted, Cmp, DistinctAttr, HistoryQuery as HistoryAST, MathOp, ObjectAttr,
+    ObjectSelectorAST, PlayerAttr, PlayerSelectorAST, PredicateAST, ReferenceAST,
+    ValueExpressionAST, WordRef, Zone,
 };
 
 use super::resolve::{resolve_players, resolve_reference, select_objects, view_of};
@@ -572,6 +574,38 @@ fn block_pair(
 /// The mark of a view that lists only some abilities of an object that has any.
 pub(crate) const HAS_ABILITIES: &str = "HAS_ABILITIES";
 
+/// The mark on an object, shown without the bodies of its abilities, that has one of `kind`.
+pub(crate) fn ability_mark(kind: AbilityKindWanted) -> &'static str {
+    match kind {
+        AbilityKindWanted::Mana => "HAS_MANA_ABILITY",
+        AbilityKindWanted::NonmanaActivated => "HAS_NONMANA_ACTIVATED_ABILITY",
+        AbilityKindWanted::Exhaust => "HAS_EXHAUST_ABILITY",
+    }
+}
+
+/// CR 602.1, 605.1. Whether `a` is an ability of `kind`, or a keyword that stands for one.
+pub(crate) fn is_of_kind(a: &AbilityAST, kind: AbilityKindWanted) -> bool {
+    match a {
+        AbilityAST::Keyword(k) if kind == AbilityKindWanted::Exhaust => k.keyword == "EXHAUST",
+        AbilityAST::Keyword(k) => crate::keywords::ALL_KEYWORDS.expand(k).is_ok_and(|e| {
+            e.abilities
+                .iter()
+                .any(|a| !matches!(a, AbilityAST::Keyword(_)) && is_of_kind(a, kind))
+        }),
+        _ => {
+            let activated = matches!(a, AbilityAST::Activated(_));
+            let mana = a.base().is_mana_ability == Some(true);
+            match kind {
+                AbilityKindWanted::Mana => mana,
+                AbilityKindWanted::NonmanaActivated => activated && !mana,
+                AbilityKindWanted::Exhaust => {
+                    activated && a.base().ability_word.as_deref() == Some("Exhaust")
+                }
+            }
+        }
+    }
+}
+
 /// CR 208.1, 208.3. `value`, the other side of a test of power or toughness, for the tested object
 /// itself: a number of `AFFECTED` is that object's own. `None` if it has no such number.
 fn of_candidate<'a>(
@@ -650,6 +684,23 @@ fn eval_pred(
             s.characteristics.abilities.is_empty() && !s.designations.contains(HAS_ABILITIES)
         }),
         PredicateAST::IsColorless => obj(&|s| s.characteristics.colors.bits() == 0),
+        PredicateAST::IsDoubleFaced => obj(&|s| !s.face_down && env.is_double_faced(s.id)),
+        PredicateAST::HasAbility { kind } => obj(&|s| {
+            s.designations.contains(ability_mark(*kind))
+                || s.characteristics
+                    .abilities
+                    .iter()
+                    .any(|a| is_of_kind(a, *kind))
+        }),
+        // CR 115.10. The spell or ability is one of the stack, so nothing else names a target.
+        PredicateAST::CouldBeTargetOf { reference } => {
+            let Subject::Object(candidate) = subject else {
+                return Ok(false);
+            };
+            information_sources(env, ctx, reference)?.into_iter().any(
+                |r| matches!(r, Referent::Object(spell) if env.could_target(spell, candidate.id)),
+            )
+        }
         PredicateAST::HasAdventure => obj(&|s| !s.face_down && env.has_adventure(s.id)),
         PredicateAST::IsMulticolored => obj(&|s| s.characteristics.colors.bits().count_ones() >= 2),
         // The environment supplies the status flags. FaceUp is simply "not face down": it is true
@@ -1141,8 +1192,18 @@ pub fn eval_value(
             // The same lookup policy as ATTR: a SOURCE_LKI selector reads the captured view of
             // the source (CR 608.2h, CR 113.7a, CR 608.2b).
             let source_lki = matches!(&**selector, ObjectSelectorAST::Ref(ReferenceAST::SourceLki));
-            let views: Vec<ObjectView> = select_objects(env, ctx, selector)?
-                .items
+            // CR 608.2h: as in AGGREGATE, a reference also gives the objects that have gone.
+            let ids: Vec<ObjectId> = match &**selector {
+                ObjectSelectorAST::Ref(reference) => information_sources(env, ctx, reference)?
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        Referent::Object(id) => Some(id),
+                        Referent::Player(_) => None,
+                    })
+                    .collect(),
+                ObjectSelectorAST::Filter(_) => select_objects(env, ctx, selector)?.items,
+            };
+            let views: Vec<ObjectView> = ids
                 .into_iter()
                 .filter_map(|id| reference_view(env, ctx, source_lki, id))
                 .collect();

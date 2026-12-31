@@ -22,7 +22,7 @@ use crate::interp::{
 };
 use crate::layers::{
     Affected, ContinuousEffect, EffectOrigin, Evaluated, LayerModification, compile_text_effect,
-    evaluate_listed, resolve_selector_words,
+    resolve_selector_words,
 };
 use crate::layers::{MatchContext, evaluate};
 use crate::permanent::Permanents;
@@ -57,7 +57,18 @@ pub(crate) trait StaticFacts {
     fn linked_exiles(&self, source: ObjectId, link: &str) -> Vec<ObjectId>;
     /// The top card of the player's library, if they play with it revealed.
     fn revealed_top(&self, player: PlayerId) -> Option<ObjectId>;
+    /// The facts `turn.controllerEnd` and its kin, about the current step or phase.
+    fn turn_window(&self, player: PlayerId, key: &str) -> Option<i64>;
 }
+
+/// The facts about a step or phase of the player's own turn that a condition can read.
+pub(crate) const TURN_WINDOWS: [&str; 5] = [
+    "turn.controllerUpkeep",
+    "turn.controllerDraw",
+    "turn.controllerMain",
+    "turn.controllerCombat",
+    "turn.controllerEnd",
+];
 
 /// CR 903.4. The number of colors in a leader identity, or whether one color is in it.
 pub(crate) fn leader_color_fact(key: &str, identity: u8) -> Option<i64> {
@@ -158,6 +169,49 @@ fn asks_for_no_abilities(sel: &ObjectSelectorAST) -> bool {
     matches!(sel, ObjectSelectorAST::Filter(f) if f.predicate.as_deref().is_some_and(asks))
 }
 
+/// CR 613.1f. Whether the selector reads which kinds of abilities an object has.
+fn asks_for_ability_kind(sel: &ObjectSelectorAST) -> bool {
+    fn asks(p: &PredicateAST) -> bool {
+        match p {
+            PredicateAST::And(ps) | PredicateAST::Or(ps) => ps.iter().any(asks),
+            PredicateAST::Not(p) => asks(p),
+            p => matches!(p, PredicateAST::HasAbility { .. }),
+        }
+    }
+    matches!(sel, ObjectSelectorAST::Filter(f) if f.predicate.as_deref().is_some_and(asks))
+}
+
+/// CR 613.4b. Whether a power or toughness of `m` counts by base power or toughness, which is
+/// settled only after layer 7b.
+fn counts_base_size(m: &Modification) -> bool {
+    [&m.power, &m.toughness]
+        .into_iter()
+        .any(|v| matches!(v, Some(PtValue::Expr(e)) if reads_base_size(e)))
+}
+
+fn reads_base_size(e: &ValueExpressionAST) -> bool {
+    fn asks(p: &PredicateAST) -> bool {
+        match p {
+            PredicateAST::And(ps) | PredicateAST::Or(ps) => ps.iter().any(asks),
+            PredicateAST::Not(p) => asks(p),
+            p => matches!(
+                p,
+                PredicateAST::BasePower { .. } | PredicateAST::BaseToughness { .. }
+            ),
+        }
+    }
+    match e {
+        ValueExpressionAST::Count(sel)
+        | ValueExpressionAST::Aggregate { selector: sel, .. }
+        | ValueExpressionAST::Distinct { selector: sel, .. } => {
+            matches!(sel.as_ref(), ObjectSelectorAST::Filter(f)
+                if f.predicate.as_deref().is_some_and(asks))
+        }
+        ValueExpressionAST::Math { lhs, rhs, .. } => reads_base_size(lhs) || reads_base_size(rhs),
+        _ => false,
+    }
+}
+
 fn supported(p: &PredicateAST) -> bool {
     use PredicateAST as P;
     match p {
@@ -209,6 +263,8 @@ fn supported(p: &PredicateAST) -> bool {
         | P::IsToken
         | P::IsColorless
         | P::HasAdventure
+        | P::IsDoubleFaced
+        | P::HasAbility { .. }
         | P::NoAbilities
         | P::IsMulticolored
         | P::FaceUp
@@ -238,17 +294,21 @@ fn supported(p: &PredicateAST) -> bool {
         }
         // Group membership is available through StaticEnv's current game.
         | P::AttackingPlayer {
-            player: PlayerSelectorAST::Ref(ReferenceAST::Controller | ReferenceAST::EachOpponent),
+            player: PlayerSelectorAST::Ref(
+                ReferenceAST::Controller | ReferenceAST::EachOpponent | ReferenceAST::Enchanted
+            ),
         }
         | P::AttackingLuminary {
             player: PlayerSelectorAST::Ref(ReferenceAST::Controller | ReferenceAST::EachOpponent),
         }
         | P::ControlledBy { player: PlayerSelectorAST::Players(_) }
         | P::OwnedBy { player: PlayerSelectorAST::Players(_) }
+        // CR 303.4. The player that the source is attached to; an object there matches nothing.
         | P::ControlledBy {
             player:
                 PlayerSelectorAST::Ref(
                     ReferenceAST::Controller
+                    | ReferenceAST::Enchanted
                     | ReferenceAST::EachOpponent
                     | ReferenceAST::ActivePlayer,
                 ),
@@ -257,6 +317,7 @@ fn supported(p: &PredicateAST) -> bool {
             player:
                 PlayerSelectorAST::Ref(
                     ReferenceAST::Controller
+                    | ReferenceAST::Enchanted
                     | ReferenceAST::EachOpponent
                     | ReferenceAST::ActivePlayer,
                 ),
@@ -276,6 +337,10 @@ fn count_predicate(p: &PredicateAST) -> bool {
             with: ReferenceAST::SelfRef | ReferenceAST::Equipped | ReferenceAST::Enchanted,
             ..
         } => true,
+        // Only in the numbers of layer 7c (`counts_base_size`).
+        PredicateAST::BasePower { value, .. } | PredicateAST::BaseToughness { value, .. } => {
+            matches!(value.as_ref(), ValueExpressionAST::Literal(_))
+        }
         _ => supported(p),
     }
 }
@@ -401,6 +466,15 @@ pub(crate) fn matches(
                 subject
                     .designations
                     .insert(crate::interp::HAS_ABILITIES.into());
+                use fineprint_dsl::expr::AbilityKindWanted as Kind;
+                for kind in [Kind::Mana, Kind::NonmanaActivated, Kind::Exhaust] {
+                    let of_kind = |a: &AbilityAST| crate::interp::is_of_kind(a, kind);
+                    let abilities = &ctx.candidate_view.characteristics.abilities;
+                    if abilities.iter().any(of_kind) {
+                        let mark = crate::interp::ability_mark(kind);
+                        subject.designations.insert(mark.into());
+                    }
+                }
             }
             let mut eval = EvalContext::new(ctx.effect_controller);
             eval.source = ctx.source;
@@ -551,7 +625,8 @@ pub(crate) type CountValues = BTreeMap<ObjectId, Evaluated>;
 
 /// Evaluates the objects a `COUNT` can enumerate under the board's current effects.
 /// `supported` admits nothing decided in layer 7, so the P/T operands of the
-/// counting effects themselves never change what a predicate reads here.
+/// counting effects themselves never change what a predicate reads here. The board is read as it is
+/// after layer 7b, so that power and toughness are the base ones (CR 613.4b).
 pub(crate) fn count_values(board: &Board<'_>) -> CountValues {
     let ids: Vec<_> = board
         .zones
@@ -564,7 +639,12 @@ pub(crate) fn count_values(board: &Board<'_>) -> CountValues {
         })
         .collect();
     let env = GameEnvironment::new(board.game, board.world);
-    evaluate_listed(board.game.effects(), &env, &ids)
+    let early: Vec<Layer> = Layer::ALL
+        .iter()
+        .copied()
+        .filter(|l| !matches!(l, Layer::L7c | Layer::L7d))
+        .collect();
+    super::pipeline::evaluate_in(board.game.effects(), &env, &ids, &early)
 }
 
 /// CR 810.10a. Only paired seats share a poison ledger. A raid
@@ -611,6 +691,14 @@ impl InterpEnv for StaticEnv<'_> {
         self.board.game.turn().turn_number()
     }
     fn objects_in(&self, zone: Zone) -> Vec<ObjectId> {
+        // CR 401.5. Of a library only the card that everyone sees.
+        if zone == Zone::Library {
+            let Some(facts) = self.board.starting else {
+                return vec![];
+            };
+            let players = self.board.game.turn_order().iter();
+            return players.filter_map(|&p| facts.revealed_top(p)).collect();
+        }
         self.board
             .world
             .objects()
@@ -656,6 +744,14 @@ impl InterpEnv for StaticEnv<'_> {
                 return Some(result);
             }
             ZoneKind::Exile => Zone::Exile,
+            ZoneKind::Library
+                if self
+                    .board
+                    .starting
+                    .is_some_and(|facts| facts.revealed_top(record.owner) == Some(id)) =>
+            {
+                Zone::Library
+            }
             ZoneKind::Battlefield if !self.board.permanents.get(id)?.status().phased_out => {
                 Zone::Battlefield
             }
@@ -677,6 +773,9 @@ impl InterpEnv for StaticEnv<'_> {
         );
         result.counters = self.board.world.counters(id);
         populate(self.board, &mut result);
+        if zone == Zone::Library {
+            result.designations.insert(REVEALED_TOP.into());
+        }
         if let Some((owner, partner)) = reciprocal(self.board, id)
             && result.controller == Some(owner)
             && result.characteristics.card_types.contains("Creature")
@@ -765,6 +864,9 @@ impl InterpEnv for StaticEnv<'_> {
     }
     fn condition_fact(&self, player: PlayerId, key: &str) -> Option<i64> {
         let kind = match key {
+            _ if TURN_WINDOWS.contains(&key) => {
+                return self.board.starting?.turn_window(player, key);
+            }
             "game.dayNight" => return Some(self.board.starting?.day_night_fact()),
             "controller.startedGame" => return self.board.starting?.started_game(player),
             "controller.startingLife" => return Some(self.board.starting?.starting_life(player)),
@@ -898,6 +1000,9 @@ impl InterpEnv for StaticEnv<'_> {
     }
     fn has_adventure(&self, object: ObjectId) -> bool {
         self.board.world.has_adventure(object)
+    }
+    fn is_double_faced(&self, object: ObjectId) -> bool {
+        self.board.world.is_double_faced(object)
     }
     fn unblocked(&self, attacker: ObjectId) -> bool {
         self.board.permanents.unblocked(attacker)
@@ -1164,6 +1269,10 @@ pub(crate) fn off_board_value(
 ) -> Option<i64> {
     let (zones, permanents, _) = world.layer_inputs()?;
     let card = view.get(source)?;
+    // The view ends before layer 7b.
+    if reads_base_size(expr) {
+        return None;
+    }
     // A card in hand has no public object view. SELF counters can be read
     // directly, without making that hidden zone enumerable to StaticEnv.
     fn bind_counters(expr: &mut ValueExpressionAST, world: &dyn ObjectWorld, source: ObjectId) {
@@ -2262,7 +2371,11 @@ fn gate_selector(sel: &ObjectSelectorAST) -> bool {
         match p {
             PredicateAST::And(ps) | PredicateAST::Or(ps) => ps.iter().all(before_grants),
             PredicateAST::Not(inner) => before_grants(inner),
-            PredicateAST::HasKeyword { .. } | PredicateAST::NoAbilities => false,
+            PredicateAST::HasKeyword { .. }
+            | PredicateAST::NoAbilities
+            | PredicateAST::HasAbility { .. }
+            | PredicateAST::BasePower { .. }
+            | PredicateAST::BaseToughness { .. } => false,
             // The controller of the permanent that the source is attached to.
             PredicateAST::ControlledBy {
                 player: PlayerSelectorAST::Ref(ReferenceAST::ControllerOf { of }),
@@ -2300,11 +2413,31 @@ fn gate_selector(sel: &ObjectSelectorAST) -> bool {
             _ => count_predicate(p),
         }
     }
+    // CR 401.5. The card on top of a library, only while everyone sees it.
+    let top = |p: &PredicateAST| {
+        let is_mark = |p: &PredicateAST| matches!(p, PredicateAST::HasDesignation { kind } if kind == REVEALED_TOP);
+        match p {
+            PredicateAST::And(ps) => {
+                ps.iter().any(is_mark) && ps.iter().all(|p| is_mark(p) || before_grants(p))
+            }
+            p => is_mark(p),
+        }
+    };
+    if let ObjectSelectorAST::Filter(f) = sel
+        && f.zones.as_deref() == Some(&[Zone::Library])
+    {
+        return f.count.is_none()
+            && f.ordering.is_none()
+            && f.predicate.as_deref().is_some_and(top);
+    }
     matches!(sel, ObjectSelectorAST::Filter(f) if f.count.is_none()
         && f.ordering.is_none()
         && matches!(f.zones.as_deref(),None|Some([Zone::Battlefield | Zone::Graveyard]))
         && f.predicate.as_deref().is_none_or(before_grants))
 }
+
+/// The designation of a card on top of a library while that is played with revealed.
+pub(crate) const REVEALED_TOP: &str = "REVEALED_TOP";
 
 /// CR 406.3, 607.2a. The link of a selector that finds the cards that an ability of the same
 /// object exiled, or those of them with some characteristics of their own. Their characteristics
@@ -2458,10 +2591,13 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | DistinctAttr::CreatureType
                 | DistinctAttr::Color
                 | DistinctAttr::Name
-                | DistinctAttr::ManaValue,
+                | DistinctAttr::ManaValue
+                // No layer changes which counters an object has (CR 122.1).
+                | DistinctAttr::CounterKind,
             selector: sel,
             ..
         } => gate_selector(sel),
+        ValueExpressionAST::Memory(key) if TURN_WINDOWS.contains(&key.as_str()) => true,
         ValueExpressionAST::Memory(key) => matches!(
             key.as_str(),
             "controller.partySize"
@@ -2594,7 +2730,27 @@ fn gate(a: &StaticAbilityAST) -> Option<&PredicateAST> {
     // CR 613.1d-e, 700.5. These tests depend only on facts already
     // settled before layer four. Exclude tests on the types and colors
     // an early-layer operation might itself change.
-    let early = match condition {
+    let early = settled_early(condition);
+    let later = a.effects.iter().all(|e| match e {
+        StaticEffect::Char(c) if matches!(c.layer, Layer::L4 | Layer::L5) => early,
+        StaticEffect::Char(c) => {
+            matches!(c.layer, Layer::L6 | Layer::L7b | Layer::L7c | Layer::L7d)
+        }
+        StaticEffect::Rule(_) => true,
+        _ => false,
+    });
+    (later && gate_predicate(condition)).then_some(condition)
+}
+
+/// Whether nothing that layers four and five change can decide `condition`.
+fn settled_early(condition: &PredicateAST) -> bool {
+    match condition {
+        PredicateAST::And(ps) | PredicateAST::Or(ps) => ps.iter().all(settled_early),
+        PredicateAST::Not(p) => settled_early(p),
+        PredicateAST::HasDesignation { kind } => matches!(
+            kind.as_str(),
+            "Monstrous" | "Renowned" | "Harnessed" | "solved" | "class.level.2" | "class.level.3"
+        ),
         PredicateAST::Tapped
         | PredicateAST::Untapped
         | PredicateAST::Attacking
@@ -2607,7 +2763,22 @@ fn gate(a: &StaticAbilityAST) -> Option<&PredicateAST> {
         {
             match lhs.as_ref() {
                 ValueExpressionAST::PlayerAttr { .. } => true,
-                ValueExpressionAST::Memory(k) => k == "turn.controllerActive",
+                ValueExpressionAST::Memory(k) => {
+                    matches!(k.as_str(), "turn.controllerActive" | "source.counters")
+                        || TURN_WINDOWS.contains(&k.as_str())
+                }
+                // Recorded as it happened; no layer changes it now.
+                ValueExpressionAST::History(_) => gate_value(lhs),
+                // CR 122.1. The counters on the source itself.
+                ValueExpressionAST::Aggregate {
+                    attr: fineprint_dsl::expr::AggregateAttr::Counters,
+                    selector: sel,
+                    ..
+                } => matches!(sel.as_ref(), ObjectSelectorAST::Filter(f)
+                if matches!(f.zones.as_deref(), None | Some([Zone::Battlefield]))
+                    && matches!(f.predicate.as_deref(), Some(PredicateAST::SameAs {
+                        reference: ReferenceAST::SelfRef
+                    }))),
                 ValueExpressionAST::Count(sel) => {
                     matches!(sel.as_ref(),ObjectSelectorAST::Filter(f)
                 if f.zones.as_deref() == Some(&[Zone::Graveyard])
@@ -2617,16 +2788,7 @@ fn gate(a: &StaticAbilityAST) -> Option<&PredicateAST> {
             }
         }
         _ => false,
-    };
-    let later = a.effects.iter().all(|e| match e {
-        StaticEffect::Char(c) if matches!(c.layer, Layer::L4 | Layer::L5) => early,
-        StaticEffect::Char(c) => {
-            matches!(c.layer, Layer::L6 | Layer::L7b | Layer::L7c | Layer::L7d)
-        }
-        StaticEffect::Rule(_) => true,
-        _ => false,
-    });
-    (later && gate_predicate(condition)).then_some(condition)
+    }
 }
 
 /// The static ability that `ability` is. MAX_SPEED and INFINITY are written as keywords whose
@@ -3416,7 +3578,8 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification, sel: &ObjectSelector
     }
 }
 
-/// CR 113.6b, 205.1b. Types can be added to objects of one zone off the battlefield.
+/// CR 105.3, 113.6b, 205.1b. Types, colors and power can be changed for the objects of one zone off
+/// the battlefield.
 fn added_type_domain(
     c: &fineprint_dsl::ability::CharacteristicEffect,
     sel: &ObjectSelectorAST,
@@ -3427,7 +3590,11 @@ fn added_type_domain(
                 && c.modification.op == "ADD_TYPES"
                 && ["chosenSubtype", "subtypes", "cardTypes"]
                     .iter()
-                    .any(|key| c.modification.params.contains_key(*key)) =>
+                    .any(|key| c.modification.params.contains_key(*key))
+                || c.layer == Layer::L5
+                    && matches!(c.modification.op.as_str(), "ADD_COLORS" | "SET_COLORS")
+                // CR 604.3, 613.4c. A card has a power and a toughness in every zone.
+                || c.layer == Layer::L7c && c.modification.op == "MODIFY_PT" =>
         {
             match f.zones.as_deref() {
                 Some([zone]) if offboard_kind(*zone).is_some() => *zone,
@@ -3553,6 +3720,14 @@ fn group_parts<'a>(
                 {
                     return Err(unsupported("STATIC NO_ABILITIES before layer 7"));
                 }
+                if asks_for_ability_kind(&resolved)
+                    && !matches!(
+                        c.layer,
+                        Layer::L6 | Layer::L7a | Layer::L7b | Layer::L7c | Layer::L7d
+                    )
+                {
+                    return Err(unsupported("STATIC HAS_ABILITY before layer 6"));
+                }
                 if how.text_pass == Some(true) && &resolved != sel {
                     return Err(unsupported("text-dependent STATIC layer 3 selector"));
                 }
@@ -3597,7 +3772,9 @@ fn group_parts<'a>(
             };
             bound = c.clone();
             let params = &mut bound.modification.params;
-            if m.op == "SET_COLORS" && params.remove("chosenColor").is_some_and(|v| v == true) {
+            if matches!(m.op.as_str(), "SET_COLORS" | "ADD_COLORS")
+                && params.remove("chosenColor").is_some_and(|v| v == true)
+            {
                 params.insert(
                     "colors".into(),
                     serde_json::json!(color.into_iter().collect::<Vec<_>>()),
@@ -3727,6 +3904,9 @@ fn group_parts<'a>(
                 return Err(unsupported("STATIC early or circular attachment filter"));
             }
             affected = Affected::Objects(known.attached_members(sel)?);
+        }
+        if counts_base_size(&current.modification) && c.layer != Layer::L7c {
+            return Err(unsupported("STATIC count by base power before layer 7c"));
         }
         if reads_affected(&current.modification) {
             // CR 608.2h, 611.2c. A resolving effect fixes the objects and the numbers together.

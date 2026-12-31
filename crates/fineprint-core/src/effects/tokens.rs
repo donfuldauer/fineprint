@@ -475,6 +475,40 @@ fn counters_of(what: &str, key: &str, v: &Value) -> Result<BTreeMap<String, i64>
     Ok(out)
 }
 
+/// CR 111.3, 607.2d. The specification `map` with the color and creature type chosen for the source
+/// in place of `chosenColor` and `chosenSubtype`. `None` if it has neither member. Without a
+/// choice the token lacks that quality.
+pub(crate) fn chosen_qualities(
+    map: &BTreeMap<String, Value>,
+    choice: impl Fn(&str) -> Option<crate::memory::ChoiceValue>,
+) -> Result<Option<BTreeMap<String, Value>>, Interrupt> {
+    use crate::memory::ChoiceValue;
+    const WHAT: &str = "CREATE_TOKEN inline";
+    let members = [
+        ("chosenColor", "chosenColor", "colors"),
+        ("chosenSubtype", "chosenType", "subtypes"),
+    ];
+    if !members.iter().any(|(flag, ..)| map.contains_key(*flag)) {
+        return Ok(None);
+    }
+    let mut out = map.clone();
+    for (flag, key, list) in members {
+        let Some(value) = out.remove(flag) else {
+            continue;
+        };
+        if value != true || out.contains_key(list) {
+            let why = format!("true, without `{list}`");
+            return Err(bad(WHAT, flag, &why));
+        }
+        let word = match choice(key) {
+            Some(ChoiceValue::Color(name) | ChoiceValue::CreatureType(name)) => vec![name],
+            _ => vec![],
+        };
+        out.insert(list.to_owned(), serde_json::json!(word));
+    }
+    Ok(Some(out))
+}
+
 /// Read the open inline specification. A quoted ability is already
 /// compiled by ingest and is subject to the ordinary strict ability decoder.
 /// Both registration and actual play use exactly this path.
@@ -1092,6 +1126,10 @@ fn create_token<H: TokenHost>(
     let mut extras = modifiers_of(modifiers)?;
     let spec = match token {
         TokenSource::Inline(map) => {
+            // CR 608.2h. The choices of the source, which may be gone by now.
+            let memory = ctx.source.and_then(|id| host.memory(id));
+            let named = chosen_qualities(map, |key| memory?.choice(key).cloned())?;
+            let map = named.as_ref().unwrap_or(map);
             let (spec, abilities) = inline_template(map, |value| value_of(host, ctx, value))?;
             extras.abilities = abilities;
             spec

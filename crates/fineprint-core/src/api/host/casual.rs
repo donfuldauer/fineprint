@@ -120,15 +120,15 @@ impl World {
     // the restriction, even when the other face has different types.
     pub(super) fn registered_face_names(
         &self,
-        filter: Option<(&str, bool)>,
+        filter: Option<&fineprint_dsl::expr::PredicateAST>,
     ) -> std::collections::BTreeSet<String> {
         self.catalog
             .values()
             .filter(|d| !matches!(d.layout, LayoutBehavior::Token | LayoutBehavior::DfcToken))
             .flat_map(|d| d.faces.iter())
             .filter(|face| {
-                filter.is_none_or(|(kind, required)| {
-                    face.card_types.iter().any(|t| t == kind) == required
+                filter.is_none_or(|p| {
+                    fineprint_dsl::choice::face_fits(p, &face.card_types, &face.supertypes)
                 })
             })
             .map(|face| face.name.clone())
