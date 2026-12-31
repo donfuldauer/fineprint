@@ -315,6 +315,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.attach.return_auras", 1),
             key("native.card.change_owner", 1),
             key("native.choice.bid", 1),
+            key("native.choice.cast_spell", 1),
             key("native.choice.each", 1),
             key("native.choice.divided", 1),
             key("native.choice.guess", 1),

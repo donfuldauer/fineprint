@@ -401,6 +401,20 @@ pub trait PayState: crate::txn::Transactional {
         Ok(())
     }
 
+    /// CR 601.2b, 601.2h. What the players choose for the spell itself as it is cast. Every other cost
+    /// has been paid.
+    ///
+    /// # Errors
+    /// Propagates the host's interruption before the transaction commits.
+    fn choose_at_cast(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        _player: PlayerId,
+        _stack_object: ObjectId,
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+
     /// Whether a card asks which permanent made the mana spent on a spell.
     fn notes_mana_makers(&self) -> bool {
         false
@@ -819,6 +833,7 @@ fn pay_in_place<S: PayState>(
             *n = n.saturating_add(1);
         }
         let state = txn.state_mut();
+        state.choose_at_cast(ctx, player, stack_object)?;
         state.mana_spent_on_cast(player, stack_object, &spent)?;
         state.record_cast(player, stack_object, history);
         // CR 603.3: the cast triggers wait for the next time a player would receive priority.

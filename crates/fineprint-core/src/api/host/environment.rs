@@ -880,6 +880,9 @@ impl InterpEnv for World {
         let uses = self.play.used_turn.get(&(source, key));
         i64::from(uses.copied().unwrap_or_default())
     }
+    fn colorless_source(&self, view: &ObjectView) -> bool {
+        self.is_colorless_source(view)
+    }
     fn counts_as_named(&self, source: ObjectId, card: ObjectId, name: &str) -> bool {
         self.counts_as_named_for(source, card, name)
     }

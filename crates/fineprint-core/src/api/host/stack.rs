@@ -431,8 +431,20 @@ impl CopyState for World {
 pub(super) fn spell_exceptions(
     except: &BTreeMap<String, serde_json::Value>,
 ) -> Result<Vec<crate::layers::CopyException>, Interrupt> {
+    // CR 306.5b. A loyalty that is still to be worked out is checked as a number.
+    if let Some(loyalty) = except.get(LOYALTY).filter(|v| v.is_object())
+        && serde_json::from_value::<fineprint_dsl::expr::ValueExpressionAST>(loyalty.clone())
+            .is_ok()
+    {
+        let mut known = except.clone();
+        known.insert(LOYALTY.into(), 0.into());
+        return crate::effects::value_exceptions(&known, &["noManaCost"]);
+    }
     crate::effects::value_exceptions(except, &["noManaCost"])
 }
+
+/// The copy exception that sets the loyalty with which the copy enters.
+const LOYALTY: &str = "startingLoyalty";
 
 /// `face` with the types and abilities that `changes` give.
 fn changed_face(
@@ -1484,6 +1496,14 @@ impl World {
                         self.reserve_objects(more)?;
                         requests.extend((0..more).map(|_| NewTargets::MayChoose));
                     }
+                    let mut except = except.clone();
+                    if let Some(value) = except.as_mut().and_then(|map| map.get_mut(LOYALTY))
+                        && value.is_object()
+                    {
+                        let amount = serde_json::from_value(value.clone()).map_err(broken)?;
+                        let n = interp::eval_value(self, ctx, &amount).map_err(broken)?;
+                        *value = n.max(0).into();
+                    }
                     let exceptions = except
                         .as_ref()
                         .map(spell_exceptions)
@@ -1725,6 +1745,49 @@ impl World {
         found
     }
 
+    /// CR 201.4, 608.2d. The controller chooses the name of one of the cards `ids` that the source
+    /// has not chosen before. `None` once every name was chosen.
+    fn choose_named_card(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        ids: Vec<String>,
+    ) -> Result<Option<CardDefinitionDSL>, Interrupt> {
+        let source = ctx.source.ok_or_else(|| broken("missing source"))?;
+        let memory =
+            (self.memories.get(source)).or_else(|| self.lki.get(source).map(|last| last.memory()));
+        let key = |id: &str| format!("named.{id}");
+        let mut left = BTreeMap::new();
+        for id in ids {
+            let def = self.catalog.get(&id);
+            let def = def.ok_or_else(|| broken("a named card that nobody registered"))?;
+            let name = def.faces.first().map(|f| f.name.clone());
+            let name = name.ok_or_else(|| broken("a named card without a name"))?;
+            if memory.is_none_or(|m| m.choice(&key(&id)).is_none())
+                && left.insert(name, id).is_some()
+            {
+                return Err(broken("two named cards with one name"));
+            }
+        }
+        if left.is_empty() {
+            return Ok(None);
+        }
+        let names = left.keys().cloned().collect();
+        let name = super::replacement::text(choices, ctx.controller, source, "CARD_NAME", names)?;
+        let id = left
+            .remove(&name)
+            .ok_or_else(|| broken("unknown card name"))?;
+        crate::effects::FlowHost::remember(
+            self,
+            Some(source),
+            &key(&id),
+            fineprint_dsl::effect::MemoryStore::Memory,
+            crate::effects::Remembered::Value(1),
+        )
+        .map_err(Interrupt::Error)?;
+        Ok(self.catalog.get(&id).cloned())
+    }
+
     // CR 707.12: the copy is a separate card in the original zone.
     pub(super) fn cast_card_copy(
         &mut self,
@@ -1737,13 +1800,14 @@ impl World {
             .current
             .clone()
             .ok_or_else(|| failure("missing selector context".into()))?;
-        let selector: ObjectSelectorAST = serde_json::from_value(
-            call.params
-                .get("objects")
-                .cloned()
-                .ok_or_else(|| broken("missing copy selector"))?,
-        )
-        .map_err(broken)?;
+        let named = call.params.get(crate::support::smoke::NAMED_CARDS);
+        let selector: Option<ObjectSelectorAST> = match call.params.get("objects") {
+            Some(raw) if named.is_none() => {
+                Some(serde_json::from_value(raw.clone()).map_err(broken)?)
+            }
+            None if named.is_some() => None,
+            _ => return Err(broken("one of a copy selector and named cards")),
+        };
         let free = match call.params.get("withoutPaying") {
             None => false,
             Some(v) => v
@@ -1779,6 +1843,11 @@ impl World {
         if free && alt_cost.is_some() {
             return Err(broken("a copy cast without paying has no other cost"));
         }
+        // CR 601.2f. "That copy costs {2} less to cast."
+        let less = match call.params.get("less") {
+            None => None,
+            Some(v) => Some(v.as_i64().ok_or_else(|| broken("expected a price"))?),
+        };
         if max_mana_value.is_some() && offer.is_none() {
             return Err(broken("a total mana value without an offer"));
         }
@@ -1795,26 +1864,28 @@ impl World {
             }
         };
         let mut copies = Vec::new();
-        let originals = match self.encoded_card(call) {
-            Some(card) => vec![card],
-            None => {
-                interp::select_objects(self, &ctx, &selector)
+        let originals = match (self.encoded_card(call), &selector) {
+            (Some(card), _) => vec![card],
+            (None, Some(selector)) => {
+                interp::select_objects(self, &ctx, selector)
                     .map_err(broken)?
                     .items
             }
+            (None, None) => vec![],
         };
-        let there = originals
-            .iter()
-            .filter(|&&id| self.zones.object(id).is_some());
-        self.reserve_objects(there.count())?;
-        for original in originals {
-            let Some(o) = self.zones.object(original) else {
-                continue;
-            };
-            let zone = o.zone.kind();
-            let Some(def) = self.defs.get(&o.card).cloned() else {
-                continue;
-            };
+        let mut found: Vec<(ZoneKind, CardDefinitionDSL)> = (originals.iter())
+            .filter_map(|&id| {
+                let o = self.zones.object(id)?;
+                Some((o.zone.kind(), self.defs.get(&o.card)?.clone()))
+            })
+            .collect();
+        if let Some(named) = named {
+            let ids = serde_json::from_value(named.clone()).map_err(broken)?;
+            let def = self.choose_named_card(choices, &ctx, ids)?;
+            found.extend(def.map(|def| (ZoneKind::Exile, def)));
+        }
+        self.reserve_objects(found.len())?;
+        for (zone, def) in found {
             let card = self
                 .game
                 .issue_card_id()
@@ -1848,14 +1919,19 @@ impl World {
                     spend_as: None,
                     lands: None,
                 };
-                if !self.nested_cast_offered(&scope, &cast)?
-                    || !crate::effects::ask_yes_no(choices, &ctx, caster, "CR 707.12")?
-                {
+                let mut offered = false;
+                self.with_price_cut(caster, less, |world| {
+                    offered = world.nested_cast_offered(&scope, &cast)?;
+                    Ok(())
+                })?;
+                if !offered || !crate::effects::ask_yes_no(choices, &ctx, caster, "CR 707.12")? {
                     continue;
                 }
             }
             let cost = nested_cost(Some(free), &alt_cost);
-            self.cast_nested(choices, caster, copy, cost)?;
+            self.with_price_cut(caster, less, |world| {
+                world.cast_nested(choices, caster, copy, cost)
+            })?;
         }
         if offer.is_some() {
             // CR 707.12, 704.5e. Every copy exists before the first cast. One that is not cast

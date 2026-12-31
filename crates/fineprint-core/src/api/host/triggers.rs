@@ -794,6 +794,11 @@ impl TriggerEnv for Views<'_> {
                 .find(|(_, spell)| spell.id == id)
                 .map(|(caster, _)| *caster);
         }
+        if let Trigger::Event(matcher) = &r.ability.trigger
+            && matcher.kind == fineprint_dsl::ability::EventKind::DamageDealt
+        {
+            ctx.bindings.insert(interp::AS_SOURCE.into(), vec![]);
+        }
         interp::select_objects(w, &ctx, &sel).is_ok_and(|s| s.items.contains(&id))
     }
     fn player_matches(
@@ -2837,6 +2842,16 @@ impl World {
                         EventField::Value(FilterValue::Bool(true)),
                     );
                 }
+                // CR 119.3, 120.3a. The player whose spell or ability, as it resolves, makes this
+                // player lose the life, also through damage. A cost is no such loss.
+                if e.kinds.contains(&EventKind::LifeLost)
+                    && !self.play.hooks.paying_life
+                    && self.play.hooks.resolving.is_some()
+                    && let Some(current) = &self.play.hooks.current
+                {
+                    let player = EventField::Player(current.controller);
+                    e.fields.insert("causeController".into(), player);
+                }
                 // CR 608.2. The spell or ability whose resolution made the player gain the life.
                 if e.kinds.contains(&EventKind::LifeGained)
                     && let Some(cause) = self.play.hooks.resolving
@@ -2859,9 +2874,12 @@ impl World {
                         .or_insert_with(|| before.turn_stat(player, HistoryStat::CardsDrawn));
                     *total = total.saturating_add(1);
                     // CR 701.20a, 603.2. "Whenever you reveal a card this way."
-                    if *total == 1 && self.shows_first_draw(player) {
+                    if *total == 1 && self.shows_first_draw(player, e.subject_post) {
                         let shown = EventField::Value(FilterValue::Bool(true));
                         e.fields.insert("revealed".into(), shown);
+                    }
+                    if let Some(id) = e.subject_post {
+                        self.play.hooks.first_draws_shown.remove(&id);
                     }
                     e.fields.insert(
                         "turnOrdinal".into(),

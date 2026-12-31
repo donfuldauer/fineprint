@@ -624,6 +624,9 @@ fn damage_history(
             };
             // Who controlled it as it dealt the damage.
             view.controller = source_controller.or(view.controller);
+            if env.colorless_source(&view) {
+                view.characteristics.colors = fineprint_dsl::card::ColorBitmask::NONE;
+            }
             if !eval_predicate_object(env, ctx, pred, &view)? {
                 continue;
             }
@@ -743,6 +746,22 @@ pub(crate) fn key_of_player(ctx: &EvalContext, key: &str) -> Option<String> {
         _ => None,
     }
 }
+
+/// The variable that is bound while the tested objects are looked at as sources of damage.
+pub(crate) const AS_SOURCE: &str = "$damage.source";
+
+/// The bits of the colors that `view` has for a test in `ctx`.
+fn color_bits(env: &dyn InterpEnv, ctx: &EvalContext, view: &ObjectView) -> u8 {
+    let bits = view.characteristics.colors.bits();
+    if bits != 0 && ctx.bindings.contains_key(AS_SOURCE) && env.colorless_source(view) {
+        return 0;
+    }
+    bits
+}
+
+/// The end of a link that holds other cards for each player: a permission reads the cards of the
+/// player who would use it.
+pub(crate) const OF_PERMITTED: &str = ".$permitted";
 
 /// CR 702.5a. Whether the keyword lets the Aura enchant only objects of the card type `kind`.
 fn enchants(k: &fineprint_dsl::ability::KeywordInstanceAST, kind: &str) -> bool {
@@ -946,7 +965,7 @@ fn eval_pred(
         PredicateAST::NoAbilities => obj(&|s| {
             s.characteristics.abilities.is_empty() && !s.designations.contains(HAS_ABILITIES)
         }),
-        PredicateAST::IsColorless => obj(&|s| s.characteristics.colors.bits() == 0),
+        PredicateAST::IsColorless => obj(&|s| color_bits(env, ctx, s) == 0),
         PredicateAST::IsDoubleFaced => obj(&|s| !s.face_down && env.is_double_faced(s.id)),
         PredicateAST::HasAbility { kind } => obj(&|s| {
             s.designations.contains(ability_mark(*kind))
@@ -1030,7 +1049,7 @@ fn eval_pred(
             Subject::Player(_) => false,
         },
         PredicateAST::HasAdventure => obj(&|s| !s.face_down && env.has_adventure(s.id)),
-        PredicateAST::IsMulticolored => obj(&|s| s.characteristics.colors.bits().count_ones() >= 2),
+        PredicateAST::IsMulticolored => obj(&|s| color_bits(env, ctx, s).count_ones() >= 2),
         // The environment supplies the status flags. FaceUp is simply "not face down": it is true
         // for any object without that flag. Tapped and Untapped hold only on the battlefield:
         // cards in any other zone are neither tapped nor untapped (CR 110.5d).
@@ -1420,7 +1439,7 @@ fn eval_pred(
         PredicateAST::HasColor { value } => match subject {
             Subject::Object(s) => {
                 let word = resolve_word(env, ctx, value)?;
-                color_bit(&word).is_some_and(|bit| s.characteristics.colors.bits() & bit != 0)
+                color_bit(&word).is_some_and(|bit| color_bits(env, ctx, s) & bit != 0)
             }
             Subject::Player(_) => false,
         },

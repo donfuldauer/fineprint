@@ -5741,6 +5741,15 @@ impl PayState for World {
         self.apply_spell_benefits(p, id, units)
     }
 
+    fn choose_at_cast(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+    ) -> Result<(), Interrupt> {
+        self.make_cast_choices(ctx, p, id)
+    }
+
     fn notes_mana_makers(&self) -> bool {
         self.uses_text(&["\"source\":\"this\""])
     }

@@ -142,6 +142,18 @@ impl World {
         if has(EventKind::Enters) {
             let played = e.subject_pre.is_some() && e.subject_pre == self.play.hooks.playing_land;
             found.push(("landPlayed", truth(played)));
+            // CR 601.2a, 603.6a. The zone that it entered from, or that it was cast from.
+            if self.asks_for(&["enteredOrCastFrom"]) {
+                let cast = (e.subject_pre).and_then(|id| self.recorded_cast_origin(id));
+                let from = match cast {
+                    Some(zone) => {
+                        let zone = super::environment::zone(zone.kind());
+                        Some(EventField::Value(FilterValue::Zone(zone)))
+                    }
+                    None => e.fields.get("from").cloned(),
+                };
+                found.extend(from.map(|from| ("enteredOrCastFrom", from)));
+            }
             // CR 303.4. What the entering Aura or Equipment is attached to at that time.
             if let Some(crate::permanent::AttachTarget::Permanent(host)) =
                 (e.subject_post).and_then(|id| self.permanents.attached_to(id))
@@ -626,6 +638,8 @@ pub(super) fn detail_fault(kind: EventKind, key: &str, value: &FilterValue) -> b
         "foughtAlone" => !flag || kind != K::Dies,
         "lastOfRoll" => value != &FilterValue::Bool(true) || kind != K::RolledDie,
         "landPlayed" | "putByThisAbility" => !flag || kind != K::Enters,
+        "enteredOrCastFrom" => !matches!(value, FilterValue::Zone(_)) || kind != K::Enters,
+        "causeController" => !test || kind != K::LifeLost,
         "lost" => value != &FilterValue::Bool(true) || kind != K::ControlChanged,
         "equalsToughness" | "onlyTargetOfSource" => !flag || kind != K::DamageDealt,
         "finalChapter" => {

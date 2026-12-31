@@ -841,6 +841,9 @@ fn counter_kinds<H: FlowHost>(
 /// CR 115.10, 608.2d, 608.2h. A single resolution decision, independent
 /// of target legality. Fix the group before entering the nested instructions.
 /// The outer context never acquires the inner binding.
+/// The variable of the source of damage that a player chooses.
+const PICKED_SOURCE: &str = "$pickedSource";
+
 fn choose_from<H: FlowHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -997,7 +1000,13 @@ fn choose_from<H: FlowHost>(
     let Some(ChoiceCandidates::Selector(selector)) = &spec.candidates else {
         return Err(unsupported("CHOOSE_FROM needs object candidates"));
     };
-    let mut candidates = objects_of(host, ctx, selector)?;
+    // CR 609.7. "A source of your choice" is chosen for what it is as a source of damage.
+    let as_source = (bind == PICKED_SOURCE).then(|| {
+        let mut ctx = ctx.clone();
+        ctx.bindings.insert(crate::interp::AS_SOURCE.into(), vec![]);
+        ctx
+    });
+    let mut candidates = objects_of(host, as_source.as_ref().unwrap_or(ctx), selector)?;
     if chooses_damage_source(spec, body) {
         // CR 609.7a. A source can also be what an object on the stack or a waiting trigger
         // refers to, wherever it is now.
@@ -2520,8 +2529,9 @@ fn remember<H: FlowHost>(
         RememberSource::Value(v) => Remembered::Value(value_of(host, ctx, v)?),
         RememberSource::Objects(sel) => Remembered::Objects(sorted_objects(host, ctx, sel)?),
     };
-    // A number for each player has a key of its own.
-    let own = crate::interp::key_of_player(ctx, key).filter(|_| into == MemoryStore::Memory);
+    // A number for each player has a key of its own, and so have the cards of a permission.
+    let own = crate::interp::key_of_player(ctx, key)
+        .filter(|_| into == MemoryStore::Memory || key.ends_with(crate::interp::OF_PERMITTED));
     let key = own.as_deref().unwrap_or(key);
     host.remember(ctx.source, key, into, value)
         .map_err(Interrupt::Error)

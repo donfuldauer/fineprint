@@ -43,6 +43,9 @@ pub(super) const REVEAL_DRAWS: &str = "REVEAL_DRAWS";
 /// The action of a `ZONE_RULE` whose players reveal the first card that they draw each turn.
 pub(super) const REVEAL_FIRST_DRAW: &str = "REVEAL_FIRST_DRAW";
 
+/// The member of a `REVEAL_FIRST_DRAW` whose player may reveal the card instead of having to.
+const MAY: &str = "optional";
+
 /// REQ-ING-008. What keeps a rule that raises a devotion from being counted: it applies all the
 /// time while its source is on the battlefield, to the controller, with a fixed amount.
 pub(super) fn devotion_fault(a: &fineprint_dsl::ability::StaticAbilityAST) -> Option<String> {
@@ -91,7 +94,10 @@ pub(super) fn action_only_fault(rule: &RuleModification) -> Option<String> {
         REVEAL_DRAWS | REVEAL_FIRST_DRAW | CHOOSE_VOTES | COPY_ONCE_MORE => RuleKind::ZoneRule,
         _ => return None,
     };
-    let known = |k: &String| matches!(k.as_str(), "action" | "players");
+    let known = |k: &String| {
+        matches!(k.as_str(), "action" | "players")
+            || action == REVEAL_FIRST_DRAW && k == MAY && rule.params[k] == true
+    };
     let sound = rule.kind == kind && rule.cost.is_none() && rule.params.keys().all(known);
     (!sound).then(|| {
         format!(
@@ -659,10 +665,57 @@ impl World {
         })
     }
 
-    /// Whether a rule makes `player` reveal the first card that they draw each turn.
-    pub(super) fn shows_first_draw(&self, player: PlayerId) -> bool {
-        (self.play.rules.applying(RuleKind::ZoneRule, player))
-            .any(|r| r.action() == Some(REVEAL_FIRST_DRAW))
+    /// Whether `player` reveals `id`, the first card that they draw this turn: a rule makes them,
+    /// or lets them and they chose to.
+    pub(super) fn shows_first_draw(&self, player: PlayerId, id: Option<ObjectId>) -> bool {
+        let agreed = id.is_some_and(|id| self.play.hooks.first_draws_shown.contains(&id));
+        (self.play.rules.applying(RuleKind::ZoneRule, player)).any(|r| {
+            r.action() == Some(REVEAL_FIRST_DRAW)
+                && (agreed || !r.modification.params.contains_key(MAY))
+        })
+    }
+
+    /// CR 121.1, 701.20a. Asks `player` whether they reveal `id`, the first card that they draw this
+    /// turn, if a rule lets them. The question is asked for every card.
+    fn offer_first_draw(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        id: ObjectId,
+    ) -> Result<(), Interrupt> {
+        let rule = (self.play.rules.applying(RuleKind::ZoneRule, player)).find(|r| {
+            r.action() == Some(REVEAL_FIRST_DRAW) && r.modification.params.contains_key(MAY)
+        });
+        let Some(source) = rule.map(|r| r.source) else {
+            return Ok(());
+        };
+        if self.shows_first_draw(player, None) {
+            return Ok(());
+        }
+        let request = PendingChoiceRequest {
+            request_id: choices.next_request_id(),
+            chooser: player,
+            choice_type: ChoiceType::ChooseOptionalTrigger,
+            reason: ChoiceReason {
+                cr: "CR 121.1".into(),
+                source,
+            },
+            min: 1,
+            max: 1,
+            hidden: true,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::No,
+            options: ChoiceOptions::Enumerated(vec![ChoiceOption::Yes, ChoiceOption::No]),
+            payload: ChoicePayload::ChooseOptionalTrigger {
+                description: "Reveal the first card drawn this turn".into(),
+            },
+        };
+        let answer = choices.ask(request.clone())?;
+        request.validate(&answer).map_err(failure)?;
+        if answer == ChoiceResponse::Yes {
+            self.play.hooks.first_draws_shown.insert(id);
+        }
+        Ok(())
     }
 
     /// CR 701.20a. Reveals the drawn card `id` if a rule lets `player` reveal every card drawn.
@@ -673,10 +726,9 @@ impl World {
         id: ObjectId,
         first: bool,
     ) -> Result<(), Interrupt> {
-        let shown = (self.play.rules.applying(RuleKind::ZoneRule, player)).any(|r| {
-            let action = r.action();
-            action == Some(REVEAL_DRAWS) || first && action == Some(REVEAL_FIRST_DRAW)
-        });
+        let shown = first && self.shows_first_draw(player, Some(id))
+            || (self.play.rules.applying(RuleKind::ZoneRule, player))
+                .any(|r| r.action() == Some(REVEAL_DRAWS));
         if shown && self.zones.object(id).is_some() {
             self.play
                 .knowledge
@@ -710,6 +762,10 @@ impl World {
         for &(player, id) in &draws {
             if !seen.insert(player) {
                 continue;
+            }
+            let here = draws.iter().filter(|(p, _)| *p == player).count() as i64;
+            if self.drawn_this_turn(player) == here {
+                self.offer_first_draw(choices, player, id)?;
             }
             // Every player is asked about every first draw once a card of the match offers the
             // reveal: whether the question comes up must not depend on the hidden card.

@@ -14,6 +14,41 @@ use fineprint_dsl::expr::{ValueExpressionAST, Zone};
 
 const REMEMBER_AT_CAST: &str = "REMEMBER_AT_CAST";
 
+/// The action of a `ZONE_RULE` by which something is chosen for a spell as it is cast. A creature
+/// type is kept as `chosenType`. An opponent that the caster picks is kept as `chosenPlayer`, and
+/// the number of the option that this player takes under `key`.
+const CHOOSE_AT_CAST: &str = "CHOOSE_AT_CAST";
+
+/// A choice of a `CHOOSE_AT_CAST` rule.
+enum CastChoice<'a> {
+    CreatureType,
+    OpponentOption { key: &'a str, options: i64 },
+}
+
+fn is_choice(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::ZoneRule
+        && (rule.params.get("action")).is_some_and(|v| v == CHOOSE_AT_CAST)
+}
+
+/// What a sound `CHOOSE_AT_CAST` rule asks for.
+fn cast_choice(rule: &RuleModification) -> Option<CastChoice<'_>> {
+    let params = &rule.params;
+    if !is_choice(rule) || rule.cost.is_some() {
+        return None;
+    }
+    let kind = params.get("choose")?;
+    if kind == "CREATURE_TYPE" {
+        return (params.len() == 2).then_some(CastChoice::CreatureType);
+    }
+    let key = params.get("key")?.as_str()?;
+    let options = params.get("options")?.as_i64()?;
+    let sound = kind == "OPPONENT_OPTION"
+        && params.len() == 4
+        && fact_name(key).is_some()
+        && (2..=10).contains(&options);
+    sound.then_some(CastChoice::OpponentOption { key, options })
+}
+
 fn is_fact(rule: &RuleModification) -> bool {
     rule.kind == RuleKind::ZoneRule
         && rule
@@ -29,12 +64,15 @@ fn fact(rule: &RuleModification) -> Option<(&str, ValueExpressionAST)> {
         return None;
     }
     let key = rule.params.get("key")?.as_str()?;
-    let name = key.strip_prefix(CAST_FACT)?;
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return None;
-    }
+    fact_name(key)?;
     let value = serde_json::from_value(rule.params.get("value")?.clone()).ok()?;
     Some((key, value))
+}
+
+/// The name in a sound key of a fact.
+fn fact_name(key: &str) -> Option<&str> {
+    let name = key.strip_prefix(CAST_FACT)?;
+    (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())).then_some(name)
 }
 
 /// Whether `v` names a target, or looks at cards that not every player can see. The number is
@@ -65,6 +103,20 @@ pub(super) fn cast_fact_fault(a: &StaticAbilityAST) -> Option<String> {
             && fact(rule).is_some()
             && !rule.params.get("value").is_some_and(private_or_targeted)
     };
+    let choosable = |rule: &RuleModification| {
+        a.base.functions_in.as_deref() == Some(&[Zone::Stack])
+            && a.base.condition.is_none()
+            && cast_choice(rule).is_some()
+    };
+    if (a.effects.iter())
+        .any(|e| matches!(e, StaticEffect::Rule(rule) if is_choice(rule) && !choosable(rule)))
+    {
+        return Some(
+            "ZONE_RULE CHOOSE_AT_CAST: it needs functionsIn STACK, no condition, and choose \
+             CREATURE_TYPE, or OPPONENT_OPTION with a key cast.fact.<name> and 2 to 10 options"
+                .into(),
+        );
+    }
     a.effects
         .iter()
         .any(|e| matches!(e, StaticEffect::Rule(rule) if is_fact(rule) && !sound(rule)))
@@ -76,6 +128,64 @@ pub(super) fn cast_fact_fault(a: &StaticAbilityAST) -> Option<String> {
 }
 
 impl World {
+    /// CR 601.2b, 601.2h. Asks for what `CHOOSE_AT_CAST` rules of the spell `id` have chosen as `p`
+    /// casts it.
+    pub(super) fn make_cast_choices(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+    ) -> Result<(), Interrupt> {
+        if self.zones.object(id).is_none_or(|o| o.face_down) {
+            return Ok(());
+        }
+        let rules: Vec<RuleModification> = (self.face(id).into_iter())
+            .flat_map(|face| &face.abilities)
+            .filter_map(|a| match a {
+                fineprint_dsl::ability::AbilityAST::Static(a) => Some(&a.effects),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|e| match e {
+                StaticEffect::Rule(rule) if is_choice(rule) => Some(rule.clone()),
+                _ => None,
+            })
+            .collect();
+        for rule in &rules {
+            match cast_choice(rule) {
+                Some(CastChoice::CreatureType) => {
+                    let words = self.vocabulary.subtypes_of("Creature");
+                    let mut types: Vec<String> = words.map(str::to_owned).collect();
+                    types.sort_unstable();
+                    types.dedup();
+                    let name = super::replacement::text(choices, p, id, "CREATURE_TYPE", types)?;
+                    (self.memories.get_mut_or_default(id))
+                        .set_choice("chosenType", ChoiceValue::CreatureType(name));
+                }
+                Some(CastChoice::OpponentOption { key, options }) => {
+                    let Some(chooser) = self.pick_opponent(choices, p, id)? else {
+                        continue;
+                    };
+                    let words: Vec<String> = (1..=options).map(|n| n.to_string()).collect();
+                    let taken = super::replacement::text(
+                        choices,
+                        chooser,
+                        id,
+                        "ANCHOR_WORD",
+                        words.clone(),
+                    )?;
+                    let at = words.iter().position(|w| *w == taken);
+                    let n = at.and_then(|at| i64::try_from(at + 1).ok()).unwrap_or(1);
+                    let memory = self.memories.get_mut_or_default(id);
+                    memory.set_choice("chosenPlayer", ChoiceValue::Player(chooser));
+                    memory.set_choice(key, ChoiceValue::Number(n));
+                }
+                None => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Fixes the facts that the spell `id` remembers, once its costs are paid.
     pub(super) fn record_cast_facts(&mut self, p: PlayerId, id: ObjectId) {
         if self.zones.object(id).is_none_or(|o| o.face_down) {

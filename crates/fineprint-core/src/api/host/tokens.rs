@@ -31,6 +31,17 @@ impl World {
         cards: &mut BTreeMap<String, CardDefinitionDSL>,
         catalog: &BTreeMap<String, CardDefinitionDSL>,
     ) {
+        // CR 201.4. The cards that a card copies by name, and those that they copy in turn.
+        let named = crate::support::smoke::named_cards;
+        let mut wanted: Vec<String> = cards.values().flat_map(named).collect();
+        while let Some(id) = wanted.pop() {
+            if let Some(card) = catalog.get(&id)
+                && !cards.contains_key(&id)
+            {
+                wanted.extend(named(card));
+                cards.insert(id, card.clone());
+            }
+        }
         let mut todo = cards.keys().cloned().collect::<Vec<_>>();
         while let Some(key) = todo.pop() {
             let Some(d) = catalog.get(&key) else {

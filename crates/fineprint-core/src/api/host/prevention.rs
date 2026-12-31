@@ -155,7 +155,8 @@ impl World {
             if let Some(filter) = &group.source {
                 let mut ids = BTreeSet::new();
                 for &source in &sources {
-                    if let Some(object) = self.object(source).or_else(|| self.lki(source))
+                    let object = self.object(source).or_else(|| self.lki(source));
+                    if let Some(object) = object.map(|o| self.as_damage_source(o))
                         && group.source_zone.is_none_or(|zone| object.zone == zone)
                         && self
                             .influence(group.controller, object.controller.unwrap_or(object.owner))

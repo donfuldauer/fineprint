@@ -3017,6 +3017,7 @@ impl World {
                                 .is_some_and(|v| *v == true)
                 })
                 .any(|e| {
+                    let e = &*entry_for(e, p);
                     if e.modification
                         .params
                         .get("objects")
@@ -4082,6 +4083,40 @@ fn names_owned_links(raw: &serde_json::Value) -> bool {
         && (linked(one) && is(other, "OWNED_BY") || linked(other) && is(one, "OWNED_BY"))
 }
 
+/// The permission as `player` has it: a link with other cards for each player is that of `player`.
+fn entry_for(entry: &RuleEntry, player: PlayerId) -> std::borrow::Cow<'_, RuleEntry> {
+    let end = format!("{}\"", crate::interp::OF_PERMITTED);
+    let own = (entry.modification.params.get("objects"))
+        .map(ToString::to_string)
+        .filter(|text| text.contains(&end))
+        .map(|text| text.replace(&end, &format!(".player.{}\"", player.get())))
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let Some(own) = own else {
+        return std::borrow::Cow::Borrowed(entry);
+    };
+    let mut entry = entry.clone();
+    entry.modification.params.insert("objects".into(), own);
+    std::borrow::Cow::Owned(entry)
+}
+
+/// REQ-ING-008. What keeps a link with other cards for each player from being read: only the
+/// `objects` of a permission for cards in exile read one.
+pub(super) fn link_of_player_fault(
+    rule: &fineprint_dsl::ability::RuleModification,
+) -> Option<String> {
+    let end = format!("{}\"", crate::interp::OF_PERMITTED);
+    let mut named = (rule.params.iter()).filter(|(_, v)| v.to_string().contains(&end));
+    let (name, _) = named.next()?;
+    let read = name == "objects"
+        && named.next().is_none()
+        && matches!(
+            rule.kind,
+            RuleKind::CastPermission | RuleKind::PlayPermission
+        )
+        && rule.params.get("zone").is_some_and(|z| z == "EXILE");
+    (!read).then(|| "a link for each player is only for a permission with the zone EXILE".into())
+}
+
 /// REQ-ING-008. What keeps `faceDown` of a permission from being read.
 pub(super) fn look_permission_fault(
     rule: &fineprint_dsl::ability::RuleModification,
@@ -4120,12 +4155,18 @@ pub(super) fn follow_up_fault(rule: &fineprint_dsl::ability::RuleModification) -
         }
         _ => return None,
     };
+    // One use each turn that lands and spells of the library share.
+    let shared = matches!(
+        rule.kind,
+        RuleKind::CastPermission | RuleKind::PlayPermission
+    ) && rule.params.get("oncePerTurn").is_some_and(|v| v == "EACH")
+        && rule.params.get("zone").is_some_and(|z| z == "LIBRARY");
     if let Some(steps) = rule.params.get(THEN) {
         let steps =
             serde_json::from_value::<Vec<fineprint_dsl::effect::Instruction>>(steps.clone());
-        if !limited || !steps.is_ok_and(|steps| !steps.is_empty()) {
+        if !(limited || shared) || !steps.is_ok_and(|steps| !steps.is_empty()) {
             return Some(
-                "then: instructions, in a permission with onceOnYourTurn or oncePerTurn EACH"
+                "then: instructions, in a permission with onceOnYourTurn, oncePerTurn EACH or for the library each turn"
                     .into(),
             );
         }
@@ -5086,6 +5127,7 @@ impl ActionHost for World {
         face_index: u32,
         cast_mode: Option<&str>,
     ) -> bool {
+        let entry = &*entry_for(entry, player);
         if entry.modification.kind == RuleKind::CastPermission
             && entry
                 .modification
