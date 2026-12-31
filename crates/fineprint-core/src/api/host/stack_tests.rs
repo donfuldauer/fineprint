@@ -419,6 +419,7 @@ fn req_cast_002_cast_from_replaces_printed_mana_and_pays_alt_cost() {
                 c,
                 &ctx,
                 &Instruction::CastFrom {
+                    caster: None,
                     max_spells: None,
                     max_mana_value: None,
                     offer: None,
@@ -1041,6 +1042,7 @@ fn req_cast_002_grave_cast_destination_tracks_one_spell() {
                 c,
                 &ctx,
                 &Instruction::CastFrom {
+                    caster: None,
                     max_spells: None,
                     max_mana_value: None,
                     offer: None,

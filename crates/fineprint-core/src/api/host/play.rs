@@ -350,6 +350,8 @@ pub(crate) struct Play {
     pub(super) cleanup_spells: BTreeSet<ObjectId>,
     /// CR 614.1a. The cast spell only, never copies or another incarnation.
     pub(super) stack_grave_exile: BTreeSet<ObjectId>,
+    /// CR 614.1c. The spells whose permission to cast says that they enter tapped.
+    pub(super) stack_enters_tapped: BTreeSet<ObjectId>,
     /// CR 608.2i. The unique declarations relevant to turn counts.
     pub(super) attack_history: BTreeSet<(ObjectId, PlayerId, Option<PlayerId>)>,
     /// CR 509.1g, 608.2i. Each attacker and blocker of this turn's blocks as they were then, kept
@@ -461,7 +463,7 @@ pub(crate) struct Play {
     pub(super) links: super::keyword_links::KeywordLinks,
 }
 
-crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, attack_history, block_pairs, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, proposals, slots, target_controllers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -593,6 +595,10 @@ impl Play {
         if !self.stack_grave_exile.is_empty() {
             out.extend_from_slice(b"stack-grave-exile");
             self.stack_grave_exile.encode_canonical(out);
+        }
+        if !self.stack_enters_tapped.is_empty() {
+            out.extend_from_slice(b"stack-enters-tapped");
+            self.stack_enters_tapped.encode_canonical(out);
         }
         if !self.cleanup_spells.is_empty() {
             out.extend_from_slice(b"cleanup-spells");
@@ -805,6 +811,12 @@ impl Play {
                     out.extend_from_slice(b"limit");
                     group.encode_canonical(out);
                     left.encode_canonical(out);
+                }
+                if g.until_next_grant {
+                    out.extend_from_slice(b"until-next-grant");
+                }
+                if g.enters_tapped {
+                    out.extend_from_slice(b"enters-tapped");
                 }
                 encode_expiry(expiry, out);
             }
@@ -2371,7 +2383,13 @@ impl World {
         match action {
             ChoiceResponse::PlayLand { object, face_index } => {
                 let spent = self.spent_grant(p, *object, None);
-                self.play_land(choices, p, *object, *face_index)?;
+                if self.tapped_by_grant(p, *object, None) {
+                    self.with_tapped_entries(BTreeSet::from([*object]), |w| {
+                        w.play_land(choices, p, *object, *face_index)
+                    })?;
+                } else {
+                    self.play_land(choices, p, *object, *face_index)?;
+                }
                 self.spend_grant(p, spent);
             }
             ChoiceResponse::InitiateCast {
@@ -3050,6 +3068,11 @@ impl World {
             }
             _ => None,
         };
+        let tapped = !during_resolution
+            && (self.tapped_by_grant(req.caster, req.object, Some(req))
+                || limited
+                    .as_ref()
+                    .is_some_and(|((source, key), _)| self.tapped_by_rule(*source, key)));
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
@@ -3312,6 +3335,9 @@ impl World {
             if exile || limited.is_some_and(|(_, redirect)| redirect) {
                 self.play.stack_grave_exile.insert(stack_object);
             }
+            if tapped {
+                self.play.stack_enters_tapped.insert(stack_object);
+            }
             // CR 601.2i. Keep mana abilities live throughout payment.
             if matches!(req.kind, CastKind::Spell { .. }) {
                 self.expire_cast_grants(req.object)?;
@@ -3349,6 +3375,17 @@ pub(super) fn cast_zone_fault(rule: &fineprint_dsl::ability::RuleModification) -
         });
     (!known || !own)
         .then(|| "castOnlyFrom needs a zone, in a PROHIBITION of CAST for SELF".to_owned())
+}
+
+/// REQ-ING-008. What keeps `entersTapped` of a permission from being read.
+pub(super) fn tapped_permission_fault(
+    rule: &fineprint_dsl::ability::RuleModification,
+) -> Option<String> {
+    let value = rule.params.get("entersTapped")?;
+    let read = rule.kind == RuleKind::CastPermission
+        && value == true
+        && rule.params.get("onceOnYourTurn").is_some_and(|v| v == true);
+    (!read).then(|| "entersTapped is true, in a CAST_PERMISSION with onceOnYourTurn".to_owned())
 }
 
 /// The permission source and ability, plus its exile-on-graveyard rider.
@@ -3440,16 +3477,46 @@ impl World {
         })?;
         let mut other = self.clone();
         other.play.hooks.grants.retain(|(g, _)| g.limit.is_none());
-        let free = match cast.map(|req| &req.kind) {
+        (!other.play_allowed(p, object, cast)).then_some(group)
+    }
+
+    /// Whether `p` may play the land `object`, or cast it as `cast` says.
+    fn play_allowed(&self, p: PlayerId, object: ObjectId, cast: Option<&CastRequest>) -> bool {
+        match cast.map(|req| &req.kind) {
             Some(CastKind::Spell {
                 face_index,
                 cast_mode,
-            }) => other.cast_candidates(p).iter().any(|c| {
+            }) => self.cast_candidates(p).iter().any(|c| {
                 c.object == object && c.face_index == *face_index && c.cast_mode == *cast_mode
             }),
-            _ => other.land_candidates(p).iter().any(|c| c.object == object),
+            _ => self.land_candidates(p).iter().any(|c| c.object == object),
+        }
+    }
+
+    /// CR 601.3, 614.1c. Whether only a permission after which the permanent enters tapped allows
+    /// this play.
+    fn tapped_by_grant(&self, p: PlayerId, object: ObjectId, cast: Option<&CastRequest>) -> bool {
+        let gives = |g: &crate::effects::PlayPermission| {
+            g.enters_tapped && g.who == p && g.object == object
         };
-        (!free).then_some(group)
+        if !self.play.hooks.grants.iter().any(|(g, _)| gives(g)) {
+            return false;
+        }
+        let mut other = self.clone();
+        other.play.hooks.grants.retain(|(g, _)| !gives(g));
+        !other.play_allowed(p, object, cast)
+    }
+
+    /// Whether the limited permission of `source` under `key` says that the permanent enters
+    /// tapped.
+    fn tapped_by_rule(&self, source: ObjectId, key: &str) -> bool {
+        let rules = self.play.rules.entries(RuleKind::CastPermission);
+        rules.iter().any(|entry| {
+            let params = &entry.modification.params;
+            entry.source == Some(source)
+                && params.get("usageKey").is_some_and(|k| k == key)
+                && params.get("entersTapped").is_some_and(|v| v == true)
+        })
     }
 
     /// Takes one play of `p` from the limited permission `group`, which ends with the last one.

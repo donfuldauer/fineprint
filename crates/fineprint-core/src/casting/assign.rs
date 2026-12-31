@@ -266,7 +266,8 @@ fn plain_picks(node: &CostAST) -> Option<u64> {
         CostAST::ReturnToHand { .. }
         | CostAST::Reveal { .. }
         | CostAST::Behold { .. }
-        | CostAST::PutInLibrary { .. } => Some(1),
+        | CostAST::PutInLibrary { .. }
+        | CostAST::ExileToGraveyard { .. } => Some(1),
         CostAST::TapSource
         | CostAST::UntapSource
         | CostAST::ExertSource
@@ -512,6 +513,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::CastFromZone { .. }
         | PredicateAST::ZonePosition { .. }
         | PredicateAST::Shares { .. }
+        | PredicateAST::SharesAny { .. }
         | PredicateAST::Controls { .. }
         | PredicateAST::PlayerHasMaxSpeed { .. }
         | PredicateAST::Compare { .. } => None,
@@ -549,6 +551,7 @@ fn selector_of(node: &CostAST) -> Option<&ObjectSelectorAST> {
         | CostAST::ReturnToHand { selector }
         | CostAST::ReturnManyToHand { selector, .. }
         | CostAST::PutInLibrary { selector, .. }
+        | CostAST::ExileToGraveyard { selector }
         | CostAST::Behold { selector, .. }
         | CostAST::Reveal { selector }
         | CostAST::RevealMany { selector, .. }
@@ -604,6 +607,10 @@ fn zones_of(node: &CostAST) -> (Vec<Zone>, &'static [Zone]) {
         CostAST::Behold { exile, .. } => {
             from.push(Zone::Hand);
             if *exile { &[Zone::Exile] } else { &[] }
+        }
+        CostAST::ExileToGraveyard { .. } => {
+            from.push(Zone::Exile);
+            &[Zone::Graveyard]
         }
         CostAST::PutInLibrary { zone, .. } => {
             from.push(*zone);
@@ -871,6 +878,9 @@ fn try_evaluate<'a, S: CostHost>(
             Some(selector),
             Goal::Count(count(k)?),
         ),
+        CostAST::ExileToGraveyard { selector } => {
+            pick(CostAction::ExileToGraveyard, Some(selector), Goal::Count(1))
+        }
         CostAST::PutInLibrary {
             zone,
             selector,

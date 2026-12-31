@@ -2811,6 +2811,7 @@ impl World {
             entry.plan.counters.clone_from(&seed.counters);
             entry.plan.tapped = seed.tapped;
         }
+        entry.plan.tapped |= self.play.stack_enters_tapped.contains(&object);
         // The spell or activated ability supplies the initial status.
         // Subsequent replacements can still make the entrant untapped.
         entry.plan.tapped |= self.play.sneak.get(&object).is_some_and(Option::is_some)

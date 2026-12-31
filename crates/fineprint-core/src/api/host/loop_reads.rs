@@ -689,9 +689,11 @@ impl Reads<'_> {
             | PredicateAST::Shares {
                 with: reference, ..
             } => self.reference(reference),
-            PredicateAST::AttachedTo { to: selector } | PredicateAST::HasAttached { selector } => {
-                self.objects(selector)
-            }
+            PredicateAST::AttachedTo { to: selector }
+            | PredicateAST::HasAttached { selector }
+            | PredicateAST::SharesAny {
+                with_any: selector, ..
+            } => self.objects(selector),
             PredicateAST::Controls { selector, player } => {
                 self.objects(selector) || player.as_ref().is_some_and(|p| self.players(p))
             }
@@ -785,9 +787,9 @@ impl Reads<'_> {
             CostAST::TapObjects { selector, count }
             | CostAST::ReturnManyToHand { selector, count }
             | CostAST::Sacrifice { selector, count } => self.objects(selector) || self.value(count),
-            CostAST::PutInLibrary { selector, .. } | CostAST::ReturnToHand { selector } => {
-                self.objects(selector)
-            }
+            CostAST::PutInLibrary { selector, .. }
+            | CostAST::ExileToGraveyard { selector }
+            | CostAST::ReturnToHand { selector } => self.objects(selector),
             // CR 119.4, 122.1. Whether they can be paid depends on a life total or on counters.
             CostAST::PayLife { .. }
             | CostAST::RemoveCounters { .. }

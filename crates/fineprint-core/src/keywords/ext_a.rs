@@ -657,6 +657,9 @@ const fn discard_self() -> CostAST {
 fn search_to_hand(selector: ObjectSelectorAST) -> Vec<Instruction> {
     vec![
         Instruction::SearchLibrary {
+            attached_to: None,
+            entry_counters: None,
+            face_down: None,
             link_id: None,
             different_names: None,
             remainder_zone: None,
@@ -1666,16 +1669,30 @@ fn expand_epic(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// in EXILE": `CAST_FROM{objects: S, withoutPaying: true}`; k3 STATIC with condition "suspend
 /// cost paid", RULE `HASTE_AS_THOUGH` `{keyword, objects: S}` (the creature spell cast this way
 /// gains haste). Independent (CR 113.2c).
+///
+/// With `countersOnly: true` and no other parameter it is the suspend that an effect gives a card
+/// in exile: k0, the special action from the hand, is left out.
 const SUSPEND: KeywordMacro = KeywordMacro {
     id: "SUSPEND",
     name: "Suspend",
     cr_ref: "702.62",
     cr_rules: &["702.62a", "702.62b", "702.62c", "702.62d"],
     params: &[
-        N_PARAM,
-        COST_PARAM,
+        ParamSpec {
+            required: false,
+            ..N_PARAM
+        },
+        ParamSpec {
+            required: false,
+            ..COST_PARAM
+        },
         ParamSpec {
             name: "counterCountFromX",
+            kind: ParamKind::Flag,
+            required: false,
+        },
+        ParamSpec {
+            name: COUNTERS_ONLY,
             kind: ParamKind::Flag,
             required: false,
         },
@@ -1684,8 +1701,60 @@ const SUSPEND: KeywordMacro = KeywordMacro {
     expand: expand_suspend,
 };
 
+/// The flag of [`SUSPEND`] without its special action.
+const COUNTERS_ONLY: &str = "countersOnly";
+
 /// CR 702.62a, 702.62b, 702.62d.
 fn expand_suspend(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
+    let mut abilities = Vec::new();
+    if let Some(only) = a.flag(COUNTERS_ONLY)? {
+        if !only
+            || a.count(N)?.is_some()
+            || a.cost(COST)?.is_some()
+            || a.flag("counterCountFromX")?.is_some()
+        {
+            return Err(a.bad(COUNTERS_ONLY, "must be true and the only parameter"));
+        }
+    } else {
+        abilities.push(suspend_action(a)?);
+    }
+    let tick = triggered(
+        base_in(a, 1, &[Zone::Exile]),
+        your_upkeep(),
+        Some(at_least(self_counters(TIME), 1)),
+        vec![remove_one_from_self(TIME)],
+    );
+    let mut cast = triggered(
+        base_in(a, 2, &[Zone::Exile]),
+        last_counter_removed(TIME),
+        Some(self_in(Zone::Exile)),
+        vec![Instruction::CastFrom {
+            caster: None,
+            max_spells: None,
+            max_mana_value: None,
+            offer: None,
+            spell_filter: None,
+            exile_on_graveyard: None,
+            spend_as: None,
+            lands: None,
+            objects: self_ref(),
+            without_paying: Some(true),
+            alt_cost: None,
+            transformed: None,
+        }],
+    );
+    cast.optional = Some(true);
+    let haste = keyword_rule(a, RuleKind::HasteAsThough, None, &self_ref(), vec![])?;
+    abilities.extend([
+        AbilityAST::Triggered(tick),
+        AbilityAST::Triggered(cast),
+        static_rules(with_condition(a.base(3), paid(a.keyword())), vec![haste]),
+    ]);
+    Ok(expansion(abilities))
+}
+
+/// The special action of [`SUSPEND`] (CR 702.62a).
+fn suspend_action(a: &KeywordArgs<'_>) -> Result<AbilityAST, KeywordError> {
     let n = count_n(a)?;
     let cost = cost_param(a)?;
     // CR 107.3, 702.62a. For a variable count, n is the
@@ -1720,38 +1789,7 @@ fn expand_suspend(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             ("specialAction", action),
         ],
     )?;
-    let tick = triggered(
-        base_in(a, 1, &[Zone::Exile]),
-        your_upkeep(),
-        Some(at_least(self_counters(TIME), 1)),
-        vec![remove_one_from_self(TIME)],
-    );
-    let mut cast = triggered(
-        base_in(a, 2, &[Zone::Exile]),
-        last_counter_removed(TIME),
-        Some(self_in(Zone::Exile)),
-        vec![Instruction::CastFrom {
-            max_spells: None,
-            max_mana_value: None,
-            offer: None,
-            spell_filter: None,
-            exile_on_graveyard: None,
-            spend_as: None,
-            lands: None,
-            objects: self_ref(),
-            without_paying: Some(true),
-            alt_cost: None,
-            transformed: None,
-        }],
-    );
-    cast.optional = Some(true);
-    let haste = keyword_rule(a, RuleKind::HasteAsThough, None, &self_ref(), vec![])?;
-    Ok(expansion(vec![
-        static_rules(base_in(a, 0, &[Zone::Hand]), vec![grant]),
-        AbilityAST::Triggered(tick),
-        AbilityAST::Triggered(cast),
-        static_rules(with_condition(a.base(3), paid(a.keyword())), vec![haste]),
-    ]))
+    Ok(static_rules(base_in(a, 0, &[Zone::Hand]), vec![grant]))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1995,6 +2033,7 @@ fn expand_ripple(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             choice: None,
         },
         Instruction::CastFrom {
+            caster: None,
             max_spells: None,
             max_mana_value: None,
             offer: None,

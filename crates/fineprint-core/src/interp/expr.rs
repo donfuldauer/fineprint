@@ -710,6 +710,18 @@ fn eval_pred(
                 _ => false,
             }
         }
+        // CR 201.2. The subject itself is no object to share with.
+        PredicateAST::SharesAny { attr, with_any } => {
+            let Subject::Object(candidate) = subject else {
+                return Ok(false);
+            };
+            select_objects(env, ctx, with_any)?
+                .items
+                .into_iter()
+                .filter(|&id| id != candidate.id)
+                .filter_map(|id| env.object(id))
+                .any(|other| shares(candidate, &other, *attr))
+        }
         // CR 301.5, 303.4. What an Aura or an Equipment is on right now.
         PredicateAST::AttachedTo { to } => {
             let hosts = match to.as_ref() {

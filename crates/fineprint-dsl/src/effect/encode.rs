@@ -71,6 +71,42 @@ impl Instruction {
                 Err("linkId needs a name and the destination EXILE".into())
             }
             I::SearchLibrary {
+                attached_to,
+                entry_counters,
+                to_zone,
+                remainder_zone,
+                ..
+            } if (attached_to.is_some() || entry_counters.is_some())
+                && (*to_zone != crate::expr::Zone::Battlefield
+                    || remainder_zone.is_some()
+                    || entry_counters.as_ref().is_some_and(|m| {
+                        m.is_empty() || m.keys().any(|k| k.trim().is_empty())
+                    })) =>
+            {
+                Err(
+                    "attachedTo and entryCounters of a search require BATTLEFIELD, no \
+                     remainderZone, and nonempty counter kinds"
+                        .into(),
+                )
+            }
+            I::SearchLibrary {
+                face_down: Some(face_down),
+                to_zone,
+                remainder_zone,
+                reveal,
+                ..
+            } if !face_down
+                || *to_zone != crate::expr::Zone::Exile
+                || remainder_zone.is_some()
+                || *reveal == Some(true) =>
+            {
+                Err(
+                    "faceDown of a search is true and requires EXILE, no remainderZone and no \
+                     reveal"
+                        .into(),
+                )
+            }
+            I::SearchLibrary {
                 under_control_of: Some(_),
                 to_zone,
                 ..
@@ -169,6 +205,14 @@ impl Instruction {
             {
                 Err("AMASS subtype must be a creature subtype".into())
             }
+            I::PlayPermissionGrant {
+                until_next_grant: Some(false),
+                ..
+            }
+            | I::PlayPermissionGrant {
+                enters_tapped: Some(false),
+                ..
+            } => Err("untilNextGrant and entersTapped are true or absent".into()),
             I::PlayPermissionGrant {
                 also_as: Some(s), ..
             } => check_free_str(s, "alsoAs"),
@@ -635,7 +679,8 @@ impl Instruction {
                             "manaCostOf is the whole of one optional cost of one payer".into()
                         );
                     }
-                } else {
+                } else if !matches!(cost.as_slice(), [C::PayOneOf { .. }]) {
+                    // CR 118.12a. The payer can choose which of several costs to pay.
                     C::ordinary(cost, "cost")?;
                 }
                 // CR 118.12. A mandatory instruction that can be done
@@ -972,6 +1017,9 @@ impl Instruction {
                 put_opt(m, "choice", choice.as_ref())
             }
             I::SearchLibrary {
+                attached_to,
+                entry_counters,
+                face_down,
                 link_id,
                 different_names,
                 remainder_zone,
@@ -991,6 +1039,9 @@ impl Instruction {
                 position,
                 choice,
             } => {
+                put_opt(m, "attachedTo", attached_to.as_ref())?;
+                put_opt(m, "entryCounters", entry_counters.as_ref())?;
+                put_opt(m, "faceDown", face_down.as_ref())?;
                 put_opt(m, "linkId", link_id.as_ref())?;
                 put_opt(m, "differentNames", different_names.as_ref())?;
                 put_opt(m, "remainderZone", remainder_zone.as_ref())?;
@@ -1049,12 +1100,16 @@ impl Instruction {
                 also_as,
                 exile_on_graveyard,
                 limit,
+                until_next_grant,
+                enters_tapped,
             } => {
                 m.serialize_entry("objects", objects)?;
                 m.serialize_entry("duration", duration)?;
                 m.serialize_entry("who", who)?;
                 put_opt(m, "exileOnGraveyard", exile_on_graveyard.as_ref())?;
                 put_opt(m, "limit", limit.as_ref())?;
+                put_opt(m, "untilNextGrant", until_next_grant.as_ref())?;
+                put_opt(m, "entersTapped", enters_tapped.as_ref())?;
                 put_opt(m, "alsoAs", also_as.as_ref())
             }
             I::DealDamage {
@@ -1295,8 +1350,10 @@ impl Instruction {
                 alt_cost,
                 transformed,
                 lands,
+                caster,
             } => {
                 m.serialize_entry("objects", objects)?;
+                put_opt(m, "caster", caster.as_ref())?;
                 put_opt(m, "lands", lands.as_ref())?;
                 put_opt(m, "exileOnGraveyard", exile_on_graveyard.as_ref())?;
                 put_opt(m, "maxSpells", max_spells.as_ref())?;

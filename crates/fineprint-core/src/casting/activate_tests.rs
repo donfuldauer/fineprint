@@ -728,6 +728,7 @@ impl CostHost for Fake {
                     Some(_) => pick(self.battlefield.iter().copied().filter(|x| ok(x)).collect()),
                 }
             }
+            CostAction::ExileToGraveyard => pick(self.exile.clone()),
             CostAction::Detach => vec![], // This fixture has no attachments.
             CostAction::Sacrifice | CostAction::ReturnToHand | CostAction::PutCounters { .. } => {
                 pick(self.battlefield.iter().copied().collect())
@@ -852,6 +853,10 @@ impl CostHost for Fake {
                     } else {
                         self.library.insert(0, *x);
                     }
+                }
+                CostAction::ExileToGraveyard => {
+                    self.remove_from(Zone::Exile, *x);
+                    self.graveyard.push(*x);
                 }
                 CostAction::Detach => unreachable!("no attached objects"),
                 CostAction::ReturnToHand => {

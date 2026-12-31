@@ -1860,6 +1860,21 @@ pub(super) fn link_producer(
     Some(())
 }
 
+/// Whether `i` moves no card, so that the cards exiled before it stay the ones that are linked.
+fn keeps_linked_cards(i: &fineprint_dsl::effect::Instruction) -> bool {
+    use fineprint_dsl::effect::Instruction;
+    match i {
+        Instruction::PutCounters { .. } | Instruction::CreatePredefinedToken { .. } => true,
+        Instruction::If {
+            then, otherwise, ..
+        } => then
+            .iter()
+            .chain(otherwise.iter().flatten())
+            .all(keeps_linked_cards),
+        _ => false,
+    }
+}
+
 /// `chosen` also accepts an exile action that picks its cards while it resolves.
 fn link_one(
     producer: &mut fineprint_dsl::ability::AbilityAST,
@@ -1987,12 +2002,7 @@ fn link_one(
     else {
         return None;
     };
-    if !rest.iter().all(|i| {
-        matches!(
-            i,
-            Instruction::PutCounters { .. } | Instruction::CreatePredefinedToken { .. }
-        )
-    }) {
+    if !rest.iter().all(keeps_linked_cards) {
         return None;
     }
     // A selector is resolved once. The host records only new incarnations

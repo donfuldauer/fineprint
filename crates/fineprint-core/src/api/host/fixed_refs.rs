@@ -166,7 +166,11 @@ impl Fixing<'_> {
             | PredicateAST::Shares {
                 with: reference, ..
             } => self.reference(reference),
-            PredicateAST::AttachedTo { to: selector } | PredicateAST::HasAttached { selector } => {
+            PredicateAST::AttachedTo { to: selector }
+            | PredicateAST::HasAttached { selector }
+            | PredicateAST::SharesAny {
+                with_any: selector, ..
+            } => {
                 self.selector(selector);
             }
             PredicateAST::Controls { selector, player } => {

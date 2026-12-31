@@ -439,6 +439,7 @@ impl<'a> Grammar<'a> {
                 .map(|f| (f.power.as_deref(), f.toughness.as_deref()))
                 .unwrap_or_default();
             let mut lines = Vec::with_capacity(face.abilities.len());
+            let mut covered = vec![];
             for (a, ability) in face.abilities.iter().enumerate() {
                 let n = fragments
                     .iter()
@@ -479,7 +480,9 @@ impl<'a> Grammar<'a> {
                     })
                     .or_else(|| {
                         mode_costs.clear();
-                        self.written(record, (f, a), ability, &mut mode_costs)
+                        let ast = self.written(record, (f, a), ability, &mut mode_costs)?;
+                        covered.push(a);
+                        Some(ast)
                     });
                 // CR 712.6a-b. Only the front of a double-faced card
                 // exists in hand, library, exile and command. A replacement
@@ -637,6 +640,14 @@ impl<'a> Grammar<'a> {
                 keywords
                     .unsupported
                     .retain(|k| !k.eq_ignore_ascii_case("visit"));
+            }
+            for a in covered {
+                if lines[a].residue.is_empty() {
+                    readings::cover_keywords(
+                        &face.abilities[a].original,
+                        &mut keywords.unsupported,
+                    );
+                }
             }
             // CR 702.186a. The symbol is a keyword only together with its ability.
             if lines.iter().all(|line| line.residue.is_empty())

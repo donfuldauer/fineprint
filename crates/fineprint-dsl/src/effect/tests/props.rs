@@ -332,6 +332,9 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             choice: opt_choice(rng),
         },
         4 => I::SearchLibrary {
+            attached_to: None,
+            entry_counters: None,
+            face_down: None,
             link_id: None,
             different_names: None,
             remainder_zone: None,
@@ -374,6 +377,8 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             face_down: flag(rng),
         },
         10 => I::PlayPermissionGrant {
+            until_next_grant: None,
+            enters_tapped: None,
             limit: None,
             objects: sel(rng),
             duration: gen_duration(rng),
@@ -503,6 +508,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             choice: opt_choice(rng),
         },
         34 => I::CastFrom {
+            caster: maybe(rng, gen_player),
             lands: flag(rng),
             max_spells: maybe(rng, val),
             max_mana_value: maybe(rng, val),

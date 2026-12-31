@@ -483,19 +483,43 @@ impl World {
         ctx: &EvalContext,
         i: &Instruction,
     ) -> Result<bool, Interrupt> {
-        let Instruction::CastFrom { objects, .. } = i else {
+        let Instruction::CastFrom {
+            objects, caster, ..
+        } = i
+        else {
             return Ok(false);
         };
-        let local = Self::moved_source(ctx, objects);
+        let mut local = Self::moved_source(ctx, objects);
         let ids = interp::select_objects(self, &local, objects)
             .map_err(broken)?
             .items;
         let (remaining, budget) = self.casting_limits(&local, i)?;
+        let Some(caster) = self.caster_of(ctx, caster.as_ref())? else {
+            return Ok(false);
+        };
+        local.controller = caster;
         if remaining == 0 {
             return Ok(false);
         }
         self.cast_candidates(&local, i, &ids, budget)
             .map(|options| !options.is_empty())
+    }
+
+    /// Who casts the spells of a CAST_FROM: the controller of the effect unless it names another
+    /// player. `None` if that player isn't there.
+    fn caster_of(
+        &self,
+        ctx: &EvalContext,
+        caster: Option<&fineprint_dsl::expr::PlayerSelectorAST>,
+    ) -> Result<Option<PlayerId>, Interrupt> {
+        Ok(match caster {
+            None => Some(ctx.controller),
+            Some(who) => interp::resolve_players(self, ctx, who)
+                .map_err(broken)?
+                .items
+                .first()
+                .copied(),
+        })
     }
 
     // CR 608.2h. A dynamic upper bound is evaluated once, even if
@@ -1047,6 +1071,22 @@ impl World {
                 .map_err(broken)?
                 .items
         };
+        // CR 608.2g. From here on the casting player is meant.
+        let cast_by;
+        let ctx = if let Instruction::CastFrom {
+            caster: Some(who), ..
+        } = i
+        {
+            let Some(caster) = self.caster_of(ctx, Some(who))? else {
+                return Ok(());
+            };
+            let mut local = ctx.clone();
+            local.controller = caster;
+            cast_by = local;
+            &cast_by
+        } else {
+            ctx
+        };
         if matches!(
             i,
             Instruction::CastFrom {
@@ -1281,6 +1321,7 @@ impl World {
                 // decision. If not cast, it lasts until the next SBA.
                 let scope = super::environment::context(call.controller, copy);
                 let cast = Instruction::CastFrom {
+                    caster: None,
                     max_spells: None,
                     max_mana_value: None,
                     offer: None,
@@ -1305,6 +1346,7 @@ impl World {
             // CR 707.12, 704.5e. Every copy exists before the first cast. One that is not cast
             // lasts until the next SBA.
             let cast = Instruction::CastFrom {
+                caster: None,
                 max_spells: None,
                 max_mana_value,
                 offer,
@@ -1380,6 +1422,36 @@ impl World {
             });
         }
         (!slots.is_empty()).then_some(slots)
+    }
+
+    /// Whether the Aura `card` could enter attached to the host that the running search fixes
+    /// (CR 303.4g). True for every other card, and without such a host.
+    pub(super) fn entry_host_allows(&self, card: ObjectId) -> bool {
+        let Some([host]) = self
+            .play
+            .hooks
+            .entering
+            .as_ref()
+            .and_then(|plan| plan.attached_to.as_deref())
+        else {
+            return true;
+        };
+        let (Some(record), Some(face)) = (self.zones.object(card), self.face(card)) else {
+            return true;
+        };
+        if !face.subtypes.iter().any(|s| s == "Aura") {
+            return true;
+        }
+        let mut ctx = EvalContext::new(record.owner);
+        ctx.source = Some(card);
+        self.enchant_candidates(&ctx, face).into_iter().any(|t| {
+            *host
+                == match t {
+                    ChoiceTarget::Object(o) => AttachTarget::Permanent(o),
+                    ChoiceTarget::Player(p) => AttachTarget::Player(p),
+                }
+        }) && self.attachment_rules_allow(card, *host)
+            && self.sba_env.aura_can_enchant(card, *host)
     }
 
     pub(super) fn enchant_candidates(
@@ -1593,14 +1665,17 @@ impl World {
                 plan.attached_to.as_deref()
             });
             let requested = match specified {
-                Some([host])
+                Some([AttachTarget::Player(p)]) if !self.has_lost(*p) => {
+                    Some(AttachTarget::Player(*p))
+                }
+                Some([AttachTarget::Permanent(host)])
                     if self.permanents.get(*host).is_some()
                         && !batch.events().iter().any(|ev| {
                             matches!(ev.event(),
                         GameEvent::ZoneChange {object,..} if object==host)
                         }) =>
                 {
-                    Some(*host)
+                    Some(AttachTarget::Permanent(*host))
                 }
                 _ => None,
             };
@@ -1638,7 +1713,7 @@ impl World {
                     };
                     // CR 701.12e. The exchange fixes the host. It cannot
                     // silently move the Aura onto a different object.
-                    requested.is_none_or(|id| host == AttachTarget::Permanent(id))
+                    requested.is_none_or(|fixed| host == fixed)
                         && fixed.get(&card).is_none_or(|requested| host == *requested)
                         && view.attachment_rules_allow(aura,host)
                         && view.sba_env.aura_can_enchant(aura,host)
@@ -1698,7 +1773,7 @@ impl World {
                     },
                 ));
             } else if let Some((card, _, Some(id), face)) = entering
-                && let Some(host) = requested
+                && let Some(AttachTarget::Permanent(host)) = requested
                 && face
                     .subtypes
                     .iter()

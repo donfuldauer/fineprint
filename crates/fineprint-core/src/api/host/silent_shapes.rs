@@ -170,6 +170,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::extra_turns::skipped_turn_fault(rule))
                         .or_else(|| super::cast_grants::cast_grant_fault(rule))
                         .or_else(|| super::play::cast_zone_fault(rule))
+                        .or_else(|| super::play::tapped_permission_fault(rule))
                         .or_else(|| cause_fault(rule)),
                     StaticEffect::Char(_) | StaticEffect::Player(_) => None,
                 })

@@ -1359,6 +1359,7 @@ fn expand_paradigm(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         bind: None,
         player: controller(),
         body: vec![Instruction::CastFrom {
+            caster: None,
             max_spells: None,
             max_mana_value: None,
             offer: None,

@@ -244,6 +244,10 @@ pub fn resolve_predicate_words(
         PredicateAST::AttachedTo { to } => PredicateAST::AttachedTo {
             to: Box::new(resolve_selector_words(to, stream)?),
         },
+        PredicateAST::SharesAny { attr, with_any } => PredicateAST::SharesAny {
+            attr: *attr,
+            with_any: Box::new(resolve_selector_words(with_any, stream)?),
+        },
         PredicateAST::HasAttached { selector } => PredicateAST::HasAttached {
             selector: Box::new(resolve_selector_words(selector, stream)?),
         },

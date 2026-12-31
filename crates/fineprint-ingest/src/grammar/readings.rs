@@ -14,7 +14,7 @@ use fineprint_base::hash::sha256;
 use fineprint_dsl::canonical::parse_checked;
 use fineprint_dsl::card::AbilityAST;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const VERSION: u64 = 1;
 const MAX_LINES: usize = 100_000;
@@ -152,6 +152,22 @@ fn name_ids(node: &mut Value, id: &str) {
         Value::Array(items) => items.iter_mut().for_each(|v| name_ids(v, id)),
         _ => {}
     }
+}
+
+/// Leaves out the unsupported keywords whose words stand in `text`, a line with a written reading.
+/// Another line that needs one of them stays unread by itself.
+pub(super) fn cover_keywords(text: &str, unsupported: &mut BTreeSet<String>) {
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let text = words(text);
+    unsupported.retain(|name| {
+        let name = words(name);
+        name.is_empty() || !text.windows(name.len()).any(|part| part == name)
+    });
 }
 
 impl Grammar<'_> {
