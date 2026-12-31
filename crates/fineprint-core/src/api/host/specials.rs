@@ -317,6 +317,7 @@ impl World {
                     end_group: None,
                     counters: None,
                     minimum_x: None,
+                    offer: None,
                 };
                 Some((id, route))
             })
@@ -364,6 +365,7 @@ impl World {
                 end_group: None,
                 counters: None,
                 minimum_x: None,
+                offer: None,
             };
             routes.push((source, route));
         }

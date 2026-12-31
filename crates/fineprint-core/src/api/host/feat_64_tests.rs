@@ -374,7 +374,7 @@ fn req_dsl_003_more_history_of_the_turn() {
     accept("Creature", &at_entry(lose(&divided)));
     accept(
         "Creature",
-        &at_entry(native("native.choice.guess", json!({}))),
+        &at_entry(native("native.choice.divided", json!({}))),
     );
     let most = json!({"HISTORY":{"DAMAGE_THIS_TURN":{"per":"PAIR"}}});
     assert_eq!(value(&w, source, most.clone()), 0);
@@ -589,7 +589,7 @@ fn req_ing_008_malformed_shapes() {
             json!({"sacrifice":itself()}),
         ),
         native("native.zone.return_in_untap_step", json!({})),
-        native("native.choice.guess", json!({"players":me()})),
+        native("native.choice.divided", json!({"players":me()})),
         lasting("ENTER_TO_LIBRARY", json!({"objects":creature})),
         lasting(
             "PLAYER_LOST",

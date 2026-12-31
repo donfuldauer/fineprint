@@ -436,7 +436,7 @@ impl World {
         match id {
             "native.ability.gain"
             | "native.action.discard_or_sacrifice"
-            | "native.choice.guess"
+            | "native.choice.divided"
             | "native.choice.numbers"
             | "native.control.pass"
             | "native.copy.abilities"

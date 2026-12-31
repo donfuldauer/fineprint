@@ -115,6 +115,7 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
             NativeKey::new("native.card.change_owner", 1),
             NativeKey::new("native.choice.bid", 1),
             NativeKey::new("native.choice.each", 1),
+            NativeKey::new("native.choice.divided", 1),
             NativeKey::new("native.choice.guess", 1),
             NativeKey::new("native.choice.note_type", 1),
             NativeKey::new("native.choice.numbers", 1),

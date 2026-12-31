@@ -831,10 +831,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/open_zones.rs", "top_card_test") => {
             matches!(kind, "CastPermission" | "PlayPermission" | "ZoneRule")
         }
-        (
-            "api/host/rules.rs",
-            "controls_searches" | "note_bottom_draws" | "searched_top" | "token_taker",
-        ) => kind == "ZoneRule",
+        ("api/host/rules.rs", "searched_top") => kind == "ZoneRule",
         ("api/host/trigger_keywords.rs", "cascade_lands") => kind == "ZoneRule",
         // The number of copies that a card allows in a deck; it reads no RuleSet.
         // A limit on counters is read by the checks themselves (CR 704.5r).

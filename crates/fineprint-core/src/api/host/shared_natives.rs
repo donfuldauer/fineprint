@@ -112,7 +112,7 @@ impl World {
             "native.stack.choose_new_targets" => self.retarget_stack(choices, ctx, params),
             "native.zone.sacrifice_and_return" => self.sacrifice_and_return(choices, ctx, params),
             "native.zone.return_in_untap_step" => self.return_in_untap_step(ctx, params),
-            "native.choice.guess" if params.is_empty() => {
+            "native.choice.divided" if params.is_empty() => {
                 self.note_division();
                 Ok(())
             }

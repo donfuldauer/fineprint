@@ -304,7 +304,7 @@ impl ParsedAbility {
                     | "native.play.open_zone"
                     | "native.text.exchange"
                     | "native.subgame.start"
-                    | "native.choice.guess"
+                    | "native.choice.divided"
                     | "native.copy.abilities"
                     | "native.stack.choose_new_targets"
                     | "native.zone.return_in_untap_step"
