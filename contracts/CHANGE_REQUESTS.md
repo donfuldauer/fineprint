@@ -6382,3 +6382,262 @@ Change:
   - faceDownAs without a size.
   - previous shares ARTIFACT_CREATURE_OR_LAND.
   - ZONE_RULE DECK_IDENTITY takes subtypes.
+
+## CR-406 — Shapes for lines that need a procedure or an event of their own
+Requested by: parser (REQ-ING-007, REQ-DSL-003, REQ-DSL-010, REQ-DSL-014)   Kind: additive   Status: open
+Change:
+- **Costs and mana:**
+  - native.mana.add `made`, native.mana.note_spent.
+  - COST_INCREASE manaAbilitiesOnly, perOwnSymbol.
+  - MANA_RULE TAP_OTHERS_FOR_SPELLS, LOST_COSTS_LIFE, PAY_LIFE_FOR_COLOR; SPEND_AS borrowedOnly.
+  - event ACTIVATED amount.
+  - matchProducedType with a counted amount.
+  - native.mana.add notGeneric.
+  - xOnly EACH_COLOR_ONCE, xMin with ifAdditional.
+  - additional costs COLLECT_EVIDENCE of a value that reads targets, perObjectReduction with REMOVE_SELECTED_COUNTERS, exactlyOneOf, SACRIFICE of mana value X, cost group SHARED_COLOR, additionalTimes.
+  - native.mana.add_cost_of.
+  - ZONE_RULE PAY_TO_IGNORE, memory source.ignoredThisTurn.*.
+  - native.action.sacrifice_unless_paid.
+  - event CUMULATIVE_UPKEEP_PAID mana by color.
+- **Permissions, statics and entries:**
+  - anyGraveyard with a limit, `asYours`, `addSubtypes`.
+  - use limits of PLAY_PERMISSION.
+  - spendAs SNOW_AS_ANY_COLOR.
+  - predicate EXILED_BY.
+  - activationPrice `manaCostOf`.
+  - ZONE_RULE PLOT_FROM_TOP.
+  - alsoAs CAST_WATERBENDING.
+  - EQUIP `costFromManaValue`.
+  - CAST_FROM `altCostKeyword`.
+  - memory cost.object.tapped.count.
+  - memory activation.manaSpent.<type>.
+  - manaOnlyFrom with castMode ALTERNATIVE.
+  - GRANT_CAST_TRIGGER `manaFrom`.
+  - ZONE_RULE ECHO_COST.
+  - `countersPerPayment`.
+  - COST_INCREASE of a SACRIFICE with `times`, and for mana abilities.
+  - DAMAGE_THIS_TURN in static conditions.
+  - PRODUCE_INSTEAD `anyAbility`.
+  - CREATE_EMBLEM `linkedToSource`.
+  - spellBenefit spell-or-ability, exile-as-resolves, spell:mv-le:N.
+  - link of exile costs from the battlefield.
+- **Durations, copies and the end of the game:**
+  - native.choice.note_type.
+  - native.combat.block_piles.
+  - native.copy.each_other_opponent.
+  - native.counters.remove_all.
+  - native.library.name_top.
+  - native.library.search_split; SEARCH_LIBRARY with BATTLEFIELD for both parts if `underControlOf` is given.
+  - native.text.exchange, layer change SetTextBox.
+  - GAIN_KEYWORDS.
+  - SET_SIZE_OF_LINKED, SET_CREATURE_TYPES_OF_LINKED.
+  - BECOME_COPY.
+  - HAS_FULL_TEXT.
+  - MODIFY_PT leastToughness.
+  - sharesColorWithTopCard.
+  - duration UNTIL_EVENT.
+  - REGENERATE then, $player.
+  - UNTAP_RULE chosenCardType.
+  - ZONE_RULE EXTRA_VILLAINOUS_CHOICE.
+  - PROHIBITION ignoreCost.
+  - native.play.open_zone.
+  - topCard.
+  - functionsIn LIBRARY for rules.
+  - entry choice chosenName2, chooser of chosenName.
+  - UNTIL_END_OF_NEXT_TURN, sourceKind SPELL_OR_ACTIVATED_ABILITY.
+  - native.subgame.start store.
+- **Triggers, events and replacements:**
+  - CREATE_DELAYED_TRIGGER orTriggers.
+  - ENTERS host, putByThisAbility; DIES attachments; CONTROL_CHANGED lost; COUNTERS_PUT kindNumbers.
+  - event kinds ENTERED_ATTACKING, INVESTIGATED.
+  - TRIGGERED condition.
+  - modes orNone.
+  - per PAIR; countersRemovedThisTurn; causesOfPilesAndGuessesThisTurn; SHARES_COLOR_WITH_LAST_SPELL_THIS_TURN.
+  - native.copy.abilities, native.stack.choose_new_targets, native.zone.sacrifice_and_return, native.zone.return_in_untap_step, native.choice.divided.
+  - DESTROYED $replacedObject; ENTER_TO_LIBRARY; TOKEN_CREATED; PLAYER_LOST uses; damage from COMMAND; entry.rolled.
+  - ZONE_RULE SEARCH_TOP.
+- **Permissions and searches:**
+  - DESTROYED replacements run any instructions; ZONE_RULE DESTROYED_INSTEAD.
+  - member `then` of DIES_TO_EXILE.
+  - DAMAGED_THIS_GAME member thisTurn, by SAME_AS.
+  - SKIP members optional, then, turn ANY.
+  - event kinds EMPOWERED_ALLY, LEARNED.
+  - DRAWN filter amountAtLeast.
+  - two damage filters.
+  - DAMAGE_RULE FIRM_DAMAGE.
+  - PROHIBITION REMOVE_COUNTERS, EXILE, causes OWN_TRIGGERS.
+  - ZONE_RULE EXILE_FOUND_CARDS.
+  - ROLLED_DIE field rollTotal.
+  - FOLLOW_MOVE members arrivedIn, everyPlayer.
+  - SEARCH_LIBRARY oneOfEach, namedAsEach, auraFor.
+  - entry store entry.revealed.
+  - UNTAPPED replacement.
+  - duration UNTIL_BECOMES_MONARCH.
+  - delayed step triggers keep event.amount.
+  - spellBenefit amount casts:leader.
+  - orKinds group LEAVES_BATTLEFIELD, UNTAPPED.
+  - copies of a target that left the stack.
+  - limit member group.
+  - memory keys turn.greatest.*.
+  - memory keys resolution.countersPut.*.
+  - onceOnYourTurn for lands and for free casts from exile.
+- **Procedures of several steps:**
+  - native.choice.guess: secret number not chosen before, and an opponent's guess.
+  - native.choice.offer.
+  - native.zone.split_piles.
+  - native.combat.exchange_blocks.
+  - native.attach.return_auras.
+  - native.control.spell.
+  - native.zone.exile_noted, native.zone.return_noted.
+  - extra_phase attackOthers.
+  - `then` of a limited permission; PLAY_PERMISSION onceOnYourTurn.
+  - DAMAGE_ASSIGNMENT BY_DEFENDER.
+  - SEARCH_LIBRARY shares ONE_PER_NAMESAKE.
+  - bid start ANY.
+  - source.attackedForYouThisTurn.
+  - CONJURE_RANDOM token, DUPLICATE_OUTSIDE.
+- **Spells, dice and shares:**
+  - native.spell.gain_control, native.spell.exchange_control.
+  - native.spell.random_targets, soleTarget.
+  - native.spell.give_ability.
+  - native.ability.uncopyable, native.ability.resolves_anyway.
+  - native.ability.share.
+  - native.zone.chosen_pile, native.action.sacrifice_each.
+  - native.choice.word.
+  - native.damage.last_source, native.combat.destroy_blocked.
+  - MAY_PAY, native.trigger.unless_paid.
+  - ZONE_RULE REROLL_DICE, CHANGE_ROLL.
+  - random for ACTIVATED, REQUIRE, xBound.
+  - activators GRANTER.
+  - insteadRemoveCounters.
+  - COUNTS_AS_NAMED.
+  - choice between permissions.
+  - BEHOLD group.
+  - ifTargetMatches.
+- **Numbers and dice:**
+  - designations SECTOR_ALPHA, SECTOR_BETA, SECTOR_GAMMA.
+  - static values read MEMORY `stored.*` of the source.
+  - xOnly takes two colors.
+  - kept COLOR choice takes a SELECTOR.
+  - native.note.creature_type v1, ObjectAttr NOTED_TYPES, text token notedType.
+  - native.card.change_owner v1.
+  - replaceToken with CREATE_COPY_TOKEN, filter firstThisTurn.
+  - MODIFY_EVENT exchangeResult.
+  - none (ingest).
+  - none.
+  - PERPETUAL has protectionOf.
+- **Untap step:**
+  - SKIP of the step UNTAP.
+
+## CR-407 — Shapes for the last lines
+Requested by: parser (REQ-ING-007, REQ-DSL-003, REQ-DSL-010, REQ-DSL-014)   Kind: additive   Status: open
+Change:
+- **Repairs and what they opened:**
+  - prevention with "you may" asks the controller of the ability.
+  - CONTROLLER_OF takes AFFECTED.
+  - static layer-6 selectors of LIBRARY read ZONE_POSITION.
+  - EXILE_FOUND_CARDS member permission.
+  - ZONE_RULE NOTE_EXILED; static values read `turn.greatest.*`.
+- **Specialized cards:**
+  - Specialized legends and their versions are read and played; a specialized card can turn back.
+- **Causes, copies and choices:**
+  - event TRIGGERED, filter causedBy.
+  - native.counters.ignore_to_adapt.
+  - event kind CHANCE_DECIDED.
+  - ZONE_RULE NEXT_ROLL_IGNORES_ONE.
+  - ZONE_RULE COPY_SPELLS_ONCE_MORE.
+  - chosenName in the quality of TARGETING_RULE.
+  - cost REVEAL_CHOICE; TARGETS with `of`.
+  - DETACH with a filter.
+  - binding $costSacrificedAttachments.
+  - ENTER_AS_COPY as a resolved rule.
+  - EXILE_UNTIL member whileOnBattlefield.
+  - AFFECTED as recipient in DAMAGE_THIS_TURN.
+  - REFLEXIVE_TRIGGER member modes.
+  - PLAY_PERMISSION_GRANT alsoAs TO_LIBRARY_BOTTOM, MORE_n_UNLESS_OWN_CREATURE_TARGET.
+  - bind colorNumbers.
+  - ENTERS filter formerObject.
+  - previous.opponentControls.
+  - mode set member onceGroup.
+  - native.choice.each param andPlayers.
+  - FIRM_DAMAGE member fromSelf.
+- **Casting, stack and bans:**
+  - entry CHOOSE CREATURE_TYPE reads the player chosen before it.
+  - designation WARPED; BEHOLD without HAND.
+  - permission `then` with oncePerTurn EACH and zone EXILE.
+  - bind greatestManaValue.
+  - MAY_PAY members then, again. (`Offer` has new fields, `payment_made` a new signature; feat_67_tests.rs is adapted.).
+  - reference $costSacrificedAll.
+  - CAST_FROM additionalCost; FOLLOW_MOVE over CAST_FROM.
+  - cost REVEAL of a stored choice.
+  - REMOVE_KEYWORD param bandsWithOther.
+  - predicate TARGETED_BY.
+  - TARGETING_RULE onlyTargets.
+  - BEHOLD SHARED_CREATURE_TYPE stores chosenType.
+  - PHASE_OUT untilVisitRoll.
+  - own entry replaced by exile also for tokens.
+  - designation artifactManaSpent.
+- **Mana, grants and offers:**
+  - MANA_RULE of own mana takes players.
+  - GRANT_SOURCE in every static ADD_ABILITY.
+  - activators on mana abilities.
+  - ZONE_RULE CANT_BE_BEAMED_UP.
+  - designation ableToAttackThisTurn.
+  - ATTACKS filters minAttackPower, firstMinAttackPower.
+  - PLAYER_LOST filter attackedThisTurnBy.
+  - native.choice.word of CARD_NAME.
+  - limit 1 on PLAY_PERMISSION.
+  - MANA_RULE SPEND_ONLY_AS_COLORLESS.
+  - native.mana.unless_paid v1.
+  - kept CARD_TYPE takes a SELECTOR.
+  - ALT_COST_GRANT asKeyword.
+  - linkIds with COLLECT_EVIDENCE; native.spell.to_library_instead v1.
+  - ZONE_RULE EXILE_INSTEAD_OF_COUNTERING.
+  - alsoAs WHILE_ON_TOP, memory turn.number.
+- **Links and named cards:**
+  - links kept for each player.
+  - X fixed by an opponent.
+  - COLORLESS_SOURCES.
+  - native.choice.cast_spell.
+  - namedCards; digital_dependencies also lists them.
+  - less, optional.
+  - CHOOSE_AT_CAST.
+  - nextCast.
+  - a filter in `of`.
+  - `then` with oncePerTurn EACH.
+  - n X, except.
+  - both fields.
+  - both.
+- **Protection, searching and batches:**
+  - grammar accepts native.turn.restart_game v1.
+  - GAIN_KEYWORDS `cards` in GRAVEYARD.
+  - GAIN_LINKED_ACTIVATIONS `onlyTriggered`.
+  - GRANT_SOURCE in params of a static ADD_KEYWORD PROTECTION.
+  - batchBy SOURCE.
+  - orKinds group DISCOVERED, INVESTIGATED, SCRY, SURVEIL, SOUGHT.
+  - native.choice.each `open`; memory keys `<store>.chose.<word>.player.<id>` and `.$affected`.
+  - ENTERS CHOOSE store `attachedTo`.
+  - CHANGE_ROLL `eachRoll`.
+  - REDIRECT_DAMAGE `optional`.
+  - STATE trigger `each` with `bind`.
+  - PROHIBITION GAIN_CONTROL.
+  - ENTERS `thenIf`.
+  - COPY_ENTRY after INSTEAD; `$copied`.
+- **Reveals, owners and mulligans:**
+  - cost ROLL_DIE.
+  - REVEAL_FIRST_DRAW may.
+  - daybound turns run TRANSFORMED replacements.
+  - LIFE_RULE PAY_FROM_LIBRARY.
+  - PLAY_PERMISSION PLAY_OUTSIDE.
+  - GAIN_KEYWORDS cardType, cards in EXILE.
+  - ENTER_AS flipCoin.
+  - devour.devoured in static conditions.
+  - PUT_IN_LIBRARY count, group SAME_GRAVEYARD.
+  - tokenType.
+  - EXILE_FROM_GRAVEYARD, paymentCount X, counterForEachPaid.
+  - REVEAL_HAND objects; UNTIL_YOUR_NEXT_TURN player; canonical reveal reason 3.
+  - cost.tappedThisTurn.
+  - $costBeheld.
+  - libraryOf.
+  - GIFT TOKEN.
+  - EXILE_HAND_TO_REDRAW.

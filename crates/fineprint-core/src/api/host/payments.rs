@@ -4969,17 +4969,17 @@ impl World {
                     PlayerSelectorAST::Ref(ReferenceAST::Controller | ReferenceAST::EachOpponent),
                 amount: ValueExpressionAST::Literal(1..),
             } => true,
+            // CR 602.5d, 118.12a. Only with priority, never while another cost is paid.
+            Instruction::NativeEffect(call) if call.id == UNLESS_PAID => {
+                a.timing == Some(fineprint_dsl::ability::ActivationTiming::Instant)
+                    && Self::mana_ransom(call).is_some()
+            }
             // CR 502.3. It only arranges the return in the next untap step.
             Instruction::NativeEffect(call) => {
                 call.id == "native.zone.return_in_untap_step"
                     && call.version == 1
                     && call.params.len() == 1
                     && call.params.get("objects") == Some(&serde_json::json!({"ref":"SELF"}))
-            }
-            // CR 602.5d, 118.12a. Only with priority, never while another cost is paid.
-            Instruction::NativeEffect(call) if call.id == UNLESS_PAID => {
-                a.timing == Some(fineprint_dsl::ability::ActivationTiming::Instant)
-                    && Self::mana_ransom(call).is_some()
             }
             // A roll or flip with nothing of its own after it.
             Instruction::RandomTrial { body, .. } => body.is_empty(),

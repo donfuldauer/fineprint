@@ -252,7 +252,6 @@ impl ParsedAbility {
                     | "native.turn.extra_turn"
                     | "native.turn.skip"
                     | "native.turn.end_turn"
-                    | "native.turn.restart_game"
                     | "native.game.result"
                     | "native.game.reverse_turn_order"
                     | "native.mana.lose"
