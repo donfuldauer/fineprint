@@ -1275,6 +1275,16 @@ fn roll<H: FlowHost>(
     Ok((throws, other))
 }
 
+/// CR 706. The results N whose number `body` reads as `trial.count.N`.
+fn counted_results(body: &[Instruction]) -> std::collections::BTreeSet<i64> {
+    const KEY: &str = "\"trial.count.";
+    let text = serde_json::to_string(body).unwrap_or_default();
+    text.split(KEY)
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next()?.parse().ok())
+        .collect()
+}
+
 // CR 705–706. Evaluate a modifier once and distinguish the natural
 // die face from the final result. Each result belongs to this body.
 fn random_trial<H: FlowHost>(
@@ -1312,6 +1322,7 @@ fn random_trial<H: FlowHost>(
     if many.is_some_and(|n| n > MOST_THROWS) {
         return Err(unsupported("too many dice or coins"));
     }
+    let counted = counted_results(body);
     for who in players_of(host, ctx, player)? {
         if host.work_exhausted() {
             break;
@@ -1374,6 +1385,9 @@ fn random_trial<H: FlowHost>(
                 tell("highest", results.iter().copied().max().unwrap_or(0));
                 tell("even", number(&|t| t.result % 2 == 0));
                 tell("odd", number(&|t| t.result % 2 != 0));
+                for face in &counted {
+                    tell(&format!("count.{face}"), number(&|t| t.result == *face));
+                }
             }
             TrialAction::FlipCoin => {
                 if *uncalled != Some(true) {

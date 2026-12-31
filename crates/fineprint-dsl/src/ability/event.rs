@@ -187,6 +187,18 @@ wire_enum! {
         Discovered => "DISCOVERED",
         /// CR 701.62. A player manifested dread (field `cards`: those put into the graveyard).
         ManifestedDread => "MANIFESTED_DREAD",
+        /// CR 702.174. A player gave the promised gift: the instruction to give it was carried out.
+        GiftGiven => "GIFT_GIVEN",
+        /// CR 702.24a. The cumulative upkeep of the subject was paid by the player.
+        CumulativeUpkeepPaid => "CUMULATIVE_UPKEEP_PAID",
+        /// CR 615.6. Damage to the subject was prevented (field `amount`).
+        DamagePrevented => "DAMAGE_PREVENTED",
+        /// A player earthbent.
+        Earthbend => "EARTHBEND",
+        /// A player firebent: a firebending ability resolved.
+        Firebend => "FIREBEND",
+        /// A player airbent.
+        Airbend => "AIRBEND",
     }
 }
 
@@ -499,8 +511,11 @@ impl EventMatcher {
         if let Some(others) = &self.or_kinds {
             use EventKind as K;
             // Events of a player, with nothing but the player and an amount to tell.
-            const GROUPS: [[EventKind; 2]; 2] =
-                [[K::LifeGained, K::LifeLost], [K::Scry, K::Surveil]];
+            const GROUPS: [&[EventKind]; 3] = [
+                &[K::LifeGained, K::LifeLost],
+                &[K::Scry, K::Surveil],
+                &[K::Waterbend, K::Earthbend, K::Firebend, K::Airbend],
+            ];
             let sound = !others.is_empty()
                 && others
                     .iter()

@@ -450,6 +450,14 @@ fn zone_changes_this_turn(
                 continue;
             }
         }
+        if per == Some(fineprint_dsl::expr::HistoryPer::Power) {
+            // CR 608.2h. As it last existed on the battlefield.
+            let gone = (env.departed(m.old))
+                .filter(|_| m.from.kind() == ZoneKind::Battlefield && !arrived);
+            let power = gone.and_then(|view| view.power).unwrap_or(0);
+            count = count.saturating_add(power);
+            continue;
+        }
         if per.is_some() {
             // CR 608.2i. Whose permanent it was, else whose card or token it is. No view of the
             // object in its new zone is needed for that, so nothing hidden is looked at.
@@ -464,8 +472,8 @@ fn zone_changes_this_turn(
         count = count.saturating_add(1);
     }
     Ok(match per {
+        None | Some(fineprint_dsl::expr::HistoryPer::Power) => count,
         Some(per) => greatest(env, ctx, per, &players),
-        None => count,
     })
 }
 
@@ -476,7 +484,10 @@ fn greatest(
     per: fineprint_dsl::expr::HistoryPer,
     numbers: &BTreeMap<PlayerId, i64>,
 ) -> i64 {
-    let fineprint_dsl::expr::HistoryPer::Opponent = per;
+    // The sum of the power isn't kept apart by player.
+    if per == fineprint_dsl::expr::HistoryPer::Power {
+        return numbers.values().fold(0, |sum, n| sum.saturating_add(*n));
+    }
     numbers
         .iter()
         .filter(|(p, _)| env.opponents(**p, ctx.controller))
@@ -876,10 +887,16 @@ fn eval_pred(
                 |r| matches!(r, Referent::Object(spell) if env.could_target(spell, candidate.id)),
             )
         }
-        PredicateAST::Targets { matches } => {
+        PredicateAST::Targets { matches, only } => {
             let Subject::Object(spell) = subject else {
                 return Ok(false);
             };
+            let mut all = env.targets_on_stack(spell.id).into_iter();
+            if let (true, Some(first)) = (*only, all.next())
+                && all.any(|other| other != first)
+            {
+                return Ok(false);
+            }
             for target in env.targets_on_stack(spell.id) {
                 let holds = match target {
                     Referent::Player(p) => eval_predicate_player(env, ctx, matches, p)?,
@@ -2102,6 +2119,14 @@ pub fn eval_value(
         // CR 508.1. How often this very object was declared as an attacker.
         ValueExpressionAST::Memory(key) if key == "source.attacksThisGame" => {
             let counts = env.chronicle().map(|record| &record.attacks_ever);
+            Ok(ctx
+                .source
+                .and_then(|id| counts?.get(&id).copied())
+                .unwrap_or(0))
+        }
+        // CR 701.19a. How often this very object regenerated this turn.
+        ValueExpressionAST::Memory(key) if key == super::REGENERATED => {
+            let counts = env.chronicle().map(|record| &record.regenerated);
             Ok(ctx
                 .source
                 .and_then(|id| counts?.get(&id).copied())

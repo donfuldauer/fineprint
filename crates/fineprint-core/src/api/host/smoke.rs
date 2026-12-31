@@ -488,6 +488,7 @@ impl World {
                     | "remaining"
                     | "turnOrdinal"
                     | "targetCount"
+                    | "matchingTargets"
                     | "modeCount"
                     | "kickCount"
                     | "earlierInstantsAndSorceries"

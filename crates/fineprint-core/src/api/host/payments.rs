@@ -162,7 +162,10 @@ fn group_prices(
 }
 
 fn per_extra_target(modification: &RuleModification) -> bool {
-    let states = |key: &str| modification.params.get(key).is_some_and(|v| v == true);
+    let states = |key: &str| {
+        (modification.params.get(key))
+            .is_some_and(|v| v == true || key == "perTarget" && v.is_object())
+    };
     (modification.kind == RuleKind::CostIncrease && states("perTargetBeyondFirst")
         || states("perTarget"))
         && match modification.cost.as_deref() {
@@ -174,14 +177,14 @@ fn per_extra_target(modification: &RuleModification) -> bool {
 
 // CR 115.9a, 601.2f. Count target occurrences in the announced
 // proposal. Never change the printed ability or the cost of a later cast.
-// "For each target" (`perTarget`) counts the `distinct` ones.
-fn price_targets(stages: &mut CostStages, count: usize, distinct: usize) {
+// "For each target" (`perTarget`) counts the `distinct` ones, as the entry sees them.
+fn price_targets(stages: &mut CostStages, count: usize, distinct: impl Fn(&RuleEntry) -> usize) {
     let priced = |entry: &mut RuleEntry| {
         if !per_extra_target(&entry.modification) {
             return true;
         }
         let times = if entry.modification.params.contains_key("perTarget") {
-            distinct
+            distinct(entry)
         } else {
             count.saturating_sub(1)
         };
@@ -195,6 +198,21 @@ fn price_targets(stages: &mut CostStages, count: usize, distinct: usize) {
     };
     stages.increases.retain_mut(priced);
     stages.reductions.retain_mut(priced);
+}
+
+/// CR 601.2c. How few and how many of the targets of the slots `(min, max, legal)` can be among
+/// those that `counts` accepts.
+fn matching_range(
+    slots: &[(usize, usize, Vec<ChoiceTarget>)],
+    counts: impl Fn(&ChoiceTarget) -> bool,
+) -> (usize, usize) {
+    let mut range = (0usize, 0usize);
+    for (min, max, legal) in slots {
+        let fit = legal.iter().filter(|t| counts(t)).count();
+        range.0 = (range.0).saturating_add(min.saturating_sub(legal.len() - fit));
+        range.1 = range.1.saturating_add(fit.min(*max));
+    }
+    range
 }
 
 /// Whether the selector of an EXILE_FROM_ZONE cost says that the cards can be any player's: it has
@@ -2210,6 +2228,7 @@ impl World {
         {
             let slots = CastState::target_slots(self, req, &proposal.modes, &proposal.costs);
             let (mut minimum, mut maximum) = (0, 0usize);
+            let mut ranges = Vec::new();
             for slot in slots {
                 let legal = legal_candidates(self, req, req.object, &slot);
                 if slot.min > slot.max || slot.min > legal.len() as u64 {
@@ -2218,15 +2237,19 @@ impl World {
                 minimum += slot.min as usize;
                 let most = slot.max.min(legal.len() as u64) as usize;
                 maximum = maximum.saturating_add(most);
+                ranges.push((slot.min as usize, most, legal));
             }
+            let range = |entry: &RuleEntry| {
+                matching_range(&ranges, |target| self.counts_target(entry, target))
+            };
             // More targets can also make the spell cheaper.
             if maximum > minimum && per_target(&stages.reductions) {
                 let mut most = stages.clone();
-                price_targets(&mut most, maximum, maximum);
+                price_targets(&mut most, maximum, |entry| range(entry).1);
                 most_targets = Some(most);
             }
             priced = stages.clone();
-            price_targets(&mut priced, minimum, minimum);
+            price_targets(&mut priced, minimum, |entry| range(entry).0);
             &priced
         } else {
             stages
@@ -2272,7 +2295,7 @@ impl World {
         prices.iter().any(|(set, &count)| {
             let mut adjusted = stages.clone();
             retain_target_prices(&mut adjusted, set);
-            price_targets(&mut adjusted, count, count);
+            price_targets(&mut adjusted, count, |_| count);
             can_pay(&adjusted)
         })
     }
@@ -2370,7 +2393,11 @@ impl World {
 
     fn filter_target_prices(&self, stages: &mut CostStages, targets: &[Vec<ChoiceTarget>]) {
         let distinct: std::collections::BTreeSet<_> = targets.iter().flatten().collect();
-        price_targets(stages, targets.iter().map(Vec::len).sum(), distinct.len());
+        price_targets(stages, targets.iter().map(Vec::len).sum(), |entry| {
+            (distinct.iter())
+                .filter(|target| self.counts_target(entry, target))
+                .count()
+        });
         for entries in [&mut stages.reductions, &mut stages.increases] {
             entries.retain(|entry| {
                 !target_dependent(entry)
@@ -7111,8 +7138,17 @@ impl World {
         }
     }
 
+    /// CR 601.2f. Whether "for each target" of the cost change `entry` counts `target`.
+    fn counts_target(&self, entry: &RuleEntry, target: &ChoiceTarget) -> bool {
+        let filtered =
+            (entry.modification.params.get("perTarget")).is_some_and(serde_json::Value::is_object);
+        !filtered
+            || matches!(target, ChoiceTarget::Object(id)
+                if self.combat_selects(entry, "perTarget", *id))
+    }
+
     /// CR 702.24a. Whether the ability that is resolving is that of cumulative upkeep.
-    fn resolves_cumulative_upkeep(&self) -> bool {
+    pub(super) fn resolves_cumulative_upkeep(&self) -> bool {
         let Some(entry) = self
             .play
             .hooks

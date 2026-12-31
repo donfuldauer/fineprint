@@ -112,7 +112,7 @@ fn take_op(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
 /// `CREATE_DELAYED_TRIGGER` (CR 603.7).
 fn take_delayed_trigger(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::CreateDelayedTrigger {
-        targets: crate::ability::opt_targets(o)?,
+        targets: crate::ability::opt_trigger_targets(o)?,
         trigger: req(o, "trigger")?,
         effect: instrs(o, "effect")?,
         captures: o.opt("captures")?.map(captures).transpose()?,
@@ -144,7 +144,7 @@ fn take_reflexive_trigger(o: &mut Obj<'_>) -> JResult<Instruction> {
         instrs(o, "ifActionTaken")?
     };
     Ok(Instruction::ReflexiveTrigger {
-        targets: crate::ability::opt_targets(o)?,
+        targets: crate::ability::opt_trigger_targets(o)?,
         payment,
         if_action_taken,
         effect: instrs(o, "effect")?,

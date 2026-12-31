@@ -1075,15 +1075,32 @@ impl World {
                     }
                     _ => return Err(invalid()),
                 };
+                // CR 502.3. "During its controller's next two untap steps".
+                let steps = match r.params.get(super::rules::UNTAP_STEPS) {
+                    None => 1,
+                    Some(n) => n
+                        .as_i64()
+                        .filter(|n| (2..=64).contains(n))
+                        .ok_or_else(invalid)?,
+                };
                 let raw = r.params.get("objects").ok_or_else(invalid)?;
                 let objects = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
                 for id in interp::select_objects(self, ctx, &objects)
                     .map_err(|_| invalid())?
                     .items
                 {
-                    if self.permanents.get(id).is_some() {
+                    if let Some(state) = self.permanents.get(id) {
+                        use crate::state::DesignationValue as Mark;
+                        let before = match state.designation(&label) {
+                            Some(Mark::Int(n)) => *n,
+                            _ => 1,
+                        };
+                        let mark = match steps.max(before) {
+                            1 => Mark::Flag,
+                            n => Mark::Int(n),
+                        };
                         self.permanents
-                            .set_designation(id, &label, crate::state::DesignationValue::Flag)
+                            .set_designation(id, &label, mark)
                             .map_err(|_| invalid())?;
                     }
                 }

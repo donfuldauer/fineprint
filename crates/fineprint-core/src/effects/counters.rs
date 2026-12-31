@@ -273,7 +273,12 @@ pub fn resolve_rad_counters<H: TokenHost>(
     }
     let mut events = Vec::with_capacity(2);
     // CR 119.8, CR 101.2: a player who can't lose life loses none.
-    if !host.prohibited(&Prohibited::LoseLife(player)) {
+    if host.radiation_gives_life(player) {
+        // CR 614.1a: it isn't lost, so only a rule about gaining life matters.
+        if !host.prohibited(&Prohibited::GainLife(player)) {
+            events.push(GameEvent::LifeChange { player, delta: k });
+        }
+    } else if !host.prohibited(&Prohibited::LoseLife(player)) {
         events.push(GameEvent::LifeChange { player, delta: -k });
     }
     // CR 729.1: one rad counter per nonland card milled (the event layer clamps at the held

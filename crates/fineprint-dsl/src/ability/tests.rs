@@ -373,7 +373,7 @@ fn req_dsl_005_kind_selects_variant() {
 /// REQ-DSL-006: EventKind is closed with exactly the 70 names, in order.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
-    const NAMES: [&str; 81] = [
+    const NAMES: [&str; 87] = [
         "ZONE_CHANGE",
         "ENTERS",
         "DIES",
@@ -455,6 +455,12 @@ fn req_dsl_006_event_kind_closed_set() {
         "EVOLVED",
         "DISCOVERED",
         "MANIFESTED_DREAD",
+        "GIFT_GIVEN",
+        "CUMULATIVE_UPKEEP_PAID",
+        "DAMAGE_PREVENTED",
+        "EARTHBEND",
+        "FIREBEND",
+        "AIRBEND",
     ];
     assert_eq!(EventKind::ALL.len(), 81);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
@@ -1916,6 +1922,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
         effect: Vec::new(),
     };
     s.modes = Some(ModeSetAST {
+        max_value: None,
         different_targets: None,
         once_per: None,
         conditional: None,
@@ -1928,6 +1935,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        max_value: None,
         different_targets: None,
         once_per: None,
         conditional: None,
@@ -1940,6 +1948,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        max_value: None,
         different_targets: None,
         once_per: None,
         conditional: None,
@@ -1952,6 +1961,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     });
     no_encode(&s);
     s.modes = Some(ModeSetAST {
+        max_value: None,
         different_targets: None,
         once_per: None,
         conditional: None,

@@ -130,6 +130,10 @@ fn unknown_filter<'a>(
                     || matches!(v, Field::Name(to) if to == "HAND_OR_LIBRARY")
             }
             "resolving" => matches!(v, Field::Bool(_) | Field::Any),
+            "cycled" => {
+                matches!(v, Field::Bool(_))
+                    && matches!(filters.get("to"), Some(Field::Zone(Zone::Graveyard)))
+            }
             "opposingDiscard" => own && matches!(v, Field::Bool(true)),
             "discardCause" => {
                 matches!(v, Field::Name(by) if matches!(by.as_str(), "EFFECT" | "OPPONENT"))
@@ -148,12 +152,20 @@ fn unknown_filter<'a>(
             "player" => side(v),
             // The addition to a whole instruction doesn't look at the single draws.
             "exceptFirstDraw" => !extra && matches!(v, Field::Bool(_) | Field::Any),
+            "firstThisTurn" => {
+                !extra
+                    && matches!(v, Field::Bool(true))
+                    && matches!(filters.get("exceptFirstDraw"), Some(Field::Bool(true)))
+            }
             _ => false,
         },
         EventKind::CountersPut => match key {
             "kind" => matches!(v, Field::Name(_) | Field::Any),
             "byPlayer" => matches!(v, Field::Predicate(_) | Field::Any),
             "effect" => matches!(v, Field::Bool(true)),
+            "keyword" => {
+                matches!(v, Field::Name(word) if crate::keywords::ALL_KEYWORDS.get(word).is_some())
+            }
             "player" => of_players(a) && side(v),
             "damagedBySourceThisTurn" => !of_players(a) && damaged(v),
             _ => false,
@@ -207,7 +219,7 @@ fn damage(a: &ReplacementAbilityAST, filters: &BTreeMap<String, Field>) -> Optio
     if !followed && !measured && !changes && prevents.is_none() && prevention_counter(a).is_none() {
         return Some("this change of damage");
     }
-    if a.optional == Some(true) {
+    if a.optional == Some(true) && !super::may_prevent(a) {
         return Some("an optional change of damage");
     }
     if a.base

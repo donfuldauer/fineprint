@@ -1547,7 +1547,7 @@ impl World {
             };
             if rule.matcher.event != EventKind::DamageDealt
                 || super::replacement::has_limited_uses(rule)
-                || rule.optional == Some(true)
+                || rule.optional == Some(true) && !super::replacement::may_prevent(rule)
                 || rule
                     .base
                     .functions_in
@@ -1722,6 +1722,17 @@ impl World {
                 .with_source(id)
                 .with_description(rule.base.ability_id.clone());
             registry.add(effect).map_err(|e| failure(e.to_string()))?;
+            // CR 616.1. "You may prevent": the player who would be damaged can decline.
+            if rule.optional == Some(true) {
+                registry.redirects.insert(
+                    key,
+                    crate::replacement::Redirect {
+                        source: id,
+                        optional: Some(rule.base.ability_id.clone()),
+                        reoffer: false,
+                    },
+                );
+            }
             if let Some(allowed) = &sources {
                 registry.damage_sources.insert(key, allowed.clone());
             }

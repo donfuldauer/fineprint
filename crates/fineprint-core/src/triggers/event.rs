@@ -210,9 +210,15 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         | K::ManifestedDread
         | K::Clashed
         | K::Voted
+        | K::GiftGiven
+        | K::Earthbend
+        | K::Firebend
+        | K::Airbend
         | K::PlayerLost => (PlayerSubject::Named, false),
         // The player who may cast it, and the card in exile.
         K::Plotted => (PlayerSubject::Named, true),
+        // Who paid, and the permanent. The player or permanent that would have been damaged.
+        K::CumulativeUpkeepPaid | K::DamagePrevented => (PlayerSubject::Named, true),
         // CR 111.2: the creator of the token.
         K::TokenCreated => (PlayerSubject::Named, true),
         // CR 112.2: who cast the spell or activated the ability, or controlled the ability that

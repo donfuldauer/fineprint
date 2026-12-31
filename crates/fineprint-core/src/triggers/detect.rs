@@ -956,6 +956,23 @@ pub(crate) fn detect_in_scope(
             let total = i64::try_from(cand.indices.len()).unwrap_or(i64::MAX);
             binds.insert(var.clone(), EventField::Value(FilterValue::Int(total)));
         }
+        // CR 115.1, 603.2. How many of the announced targets the filter `announcedTarget` accepts.
+        if let Some(var) = (cand.reg.matcher.bind.as_ref()).and_then(|b| b.get("matchingTargets"))
+            && let Some(FilterValue::Predicate(p)) =
+                (cand.reg.matcher.filters.as_ref()).and_then(|f| f.get("announcedTarget"))
+        {
+            let mut counted: Vec<&EventField> = Vec::new();
+            for (name, field) in &events[cand.indices[0]].fields {
+                if name.starts_with("announced.")
+                    && !counted.contains(&field)
+                    && env.predicate_holds(cand.view, reg, p, Some(field))
+                {
+                    counted.push(field);
+                }
+            }
+            let total = i64::try_from(counted.len()).unwrap_or(i64::MAX);
+            binds.insert(var.clone(), EventField::Value(FilterValue::Int(total)));
+        }
         // CR 508.6, 603.2c. All the players that the creatures of this occurrence attack.
         if let Some(var) = cand
             .reg

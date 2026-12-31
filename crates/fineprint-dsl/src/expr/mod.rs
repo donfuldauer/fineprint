@@ -482,6 +482,9 @@ wire_enum! {
     HistoryPer {
         /// Each opponent of the controller of the effect.
         Opponent => "OPPONENT",
+        /// Not a player: the sum of the power of the objects, as they last were on the battlefield.
+        /// Only for `ZONE_CHANGES_THIS_TURN`.
+        Power => "POWER",
     }
 }
 
@@ -574,6 +577,8 @@ pub enum PredicateAST {
     Targets {
         /// The test of one target.
         matches: Box<PredicateAST>,
+        /// Every target is the same player or object (JSON `only`, true or absent; CR 115.9b).
+        only: bool,
     },
     /// `CONTROLLER_MATCHES` with `matches`: the predicate holds for the player who controls the
     /// object. `AFFECTED` names that player in a comparison.
@@ -1679,6 +1684,11 @@ impl PredicateAST {
             }
             "TARGETS" => PredicateAST::Targets {
                 matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
+                only: match o.opt("only")? {
+                    None => false,
+                    Some(only) if *only == true => true,
+                    Some(_) => return Err("`only` of TARGETS is true or absent".into()),
+                },
             },
             "CONTROLLER_MATCHES" => PredicateAST::ControllerMatches {
                 matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
@@ -2022,9 +2032,14 @@ impl Members for PredicateAST {
                 Ok(())
             }
             PredicateAST::AttackedLastTurn { defender } => m.serialize_entry("defender", defender),
-            PredicateAST::Targets { matches } | PredicateAST::ControllerMatches { matches } => {
-                m.serialize_entry("matches", matches)
+            PredicateAST::Targets { matches, only } => {
+                m.serialize_entry("matches", matches)?;
+                if *only {
+                    m.serialize_entry("only", only)?;
+                }
+                Ok(())
             }
+            PredicateAST::ControllerMatches { matches } => m.serialize_entry("matches", matches),
             PredicateAST::AttackedThisTurn {
                 defender,
                 luminaries,
@@ -2334,7 +2349,12 @@ impl FromJson for HistoryQuery {
             },
             "PERMANENTS_ENTERED_THIS_TURN" => HistoryQuery::PermanentsEnteredThisTurn {
                 condition: condition(&mut o)?,
-                per: o.opt("per")?.map(HistoryPer::from_json).transpose()?,
+                per: match o.opt("per")?.map(HistoryPer::from_json).transpose()? {
+                    Some(HistoryPer::Power) => {
+                        return Err("PERMANENTS_ENTERED_THIS_TURN per is OPPONENT".to_owned());
+                    }
+                    per => per,
+                },
                 turns: match o.opt("turns")?.map(DamageTurns::from_json).transpose()? {
                     Some(DamageTurns::SinceYourLastTurn) => {
                         return Err("PERMANENTS_ENTERED_THIS_TURN turns is LAST_TURN".to_owned());

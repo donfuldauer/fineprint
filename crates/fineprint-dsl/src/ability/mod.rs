@@ -410,6 +410,9 @@ fn check_ordinary_modes(set: Option<&ModeSetAST>) -> JResult<()> {
     if set.is_some_and(|m| m.random.is_some()) {
         return Err("random modes require a triggered ability".into());
     }
+    if set.is_some_and(|m| m.max_value.is_some()) {
+        return Err("maxValue of modes requires a triggered ability".into());
+    }
     if set.is_some_and(|m| m.different_targets.is_some()) {
         return Err("differentTargets requires a triggered ability".into());
     }
