@@ -32,7 +32,7 @@ use support::*;
 // helpers
 // ---------------------------------------------------------------------------------------------
 
-const ALL_TIMINGS: [ActivationTiming; 18] = [
+const ALL_TIMINGS: [ActivationTiming; 19] = [
     ActivationTiming::Instant,
     ActivationTiming::Sorcery,
     ActivationTiming::YourTurn,
@@ -51,6 +51,7 @@ const ALL_TIMINGS: [ActivationTiming; 18] = [
     ActivationTiming::OpponentBeforeCombat,
     ActivationTiming::BeforeBlockers,
     ActivationTiming::BeforeEndOfCombat,
+    ActivationTiming::NotDuringCombat,
 ];
 
 const ALL_PHASES: [Option<Phase>; 6] = [
@@ -396,6 +397,7 @@ fn timing_ok(t: Option<ActivationTiming>, own: bool, phase: Option<Phase>, empty
             phase,
             Some(Phase::Beginning | Phase::PrecombatMain | Phase::Combat)
         ),
+        ActivationTiming::NotDuringCombat => phase != Some(Phase::Combat),
         ActivationTiming::DeclareBlockers
         | ActivationTiming::EndOfCombat
         | ActivationTiming::YourDraw => false,

@@ -54,7 +54,8 @@ pub(super) fn card_parts(parts: &[StaticEffect]) -> Vec<StaticEffect> {
 
 /// Whether `r` names a group that stays open (CR 611.2c), like `ALL_PLAYERS`.
 fn open_group(r: &ReferenceAST) -> bool {
-    *r == ReferenceAST::EachOpponent
+    // The object or player that a test is about is another one each time.
+    matches!(r, ReferenceAST::EachOpponent | ReferenceAST::Affected)
 }
 
 /// Why the `players` of a rule can't be evaluated ([`World::rule_players`]).
@@ -188,6 +189,7 @@ impl Fixing<'_> {
             PredicateAST::BlockPairThisTurn {
                 with: Some(with), ..
             } => self.predicate(with),
+            PredicateAST::Targets { matches } => self.predicate(matches),
             PredicateAST::CastFromZone {
                 player: Some(player),
                 ..

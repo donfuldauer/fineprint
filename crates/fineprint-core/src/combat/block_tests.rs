@@ -817,6 +817,16 @@ fn req_turn_002_spec_restriction_application_order_509_1b() {
 }
 
 #[test]
+fn req_turn_002_blocked_by_every_creature_or_by_none() {
+    // REQ-TURN-002; CR 509.1b: an attacker that can't be blocked unless all creatures block it.
+    let h = H::new(&[1, 2], &[11])
+        .with_rules(&[fx(1, RuleKind::Evasion).with("blockedByAll", json!(true))]);
+    assert!(legal(&h, &[]));
+    assert!(!legal(&h, &[(1, &[11])]));
+    assert!(legal(&h, &[(1, &[11]), (2, &[11])]));
+}
+
+#[test]
 fn req_turn_002_spec_block_kinds_apply_to_defending_player() {
     // REQ-TURN-002; CR 509.1b-d: BLOCK_* entries count only when they modify the defending
     // player's rules, and so does EVASION (REQ-DSL-013).

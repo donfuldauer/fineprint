@@ -44,6 +44,7 @@ pub(crate) use expr::{
     information_counters, information_sources, is_of_kind, last_known_key, mana_color_key,
     most_common_types, moved_key, symbol_has_color,
 };
+pub(crate) use expr::{NAMELESS, TURNED_FACE_UP, counted_players};
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};
 pub(crate) use resolve::AFFECTED_PLAYER;
 pub(crate) use resolve::select_filtered;

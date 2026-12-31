@@ -1190,6 +1190,11 @@ pub(super) fn apply_effect(
         }
         // CR 613.1f
         LayerModification::RemoveAllAbilities => c.abilities.clear(),
+        // CR 605.1. A mana ability is told by what it does, also one that a keyword stands for.
+        LayerModification::RemoveNonmanaAbilities => {
+            let mana = fineprint_dsl::expr::AbilityKindWanted::Mana;
+            c.abilities.retain(|a| crate::interp::is_of_kind(a, mana));
+        }
         // CR 613.1f, 702.11e
         LayerModification::RemoveAbility { ability_id, .. } => {
             c.abilities.retain(|a| &a.base().ability_id != ability_id);

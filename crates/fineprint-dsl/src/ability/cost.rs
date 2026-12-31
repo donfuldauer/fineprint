@@ -70,6 +70,8 @@ wire_enum! {
         BeforeBlockers => "BEFORE_BLOCKERS",
         /// Before the end of combat step of the turn's first combat phase.
         BeforeEndOfCombat => "BEFORE_END_OF_COMBAT",
+        /// Any time but during combat, on any player's turn.
+        NotDuringCombat => "NOT_DURING_COMBAT",
     }
 }
 

@@ -520,6 +520,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::BaseToughness { value, .. } => fixed(value).then_some(Layer::L7d),
         PredicateAST::SameAs { .. }
         | PredicateAST::CouldBeTargetOf { .. }
+        | PredicateAST::Targets { .. }
         | PredicateAST::AttachedTo { .. }
         | PredicateAST::HasAttached { .. }
         | PredicateAST::Blocks { .. }

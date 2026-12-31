@@ -296,6 +296,10 @@ pub trait DesignationHost: InterpEnv {
     fn set_day_night(&mut self, to: DayNight);
     /// The monarch, if any (CR 726.1).
     fn monarch(&self) -> Option<PlayerId>;
+    /// CR 101.2. Whether nothing keeps `player` from becoming the monarch.
+    fn may_become_monarch(&self, _player: PlayerId) -> bool {
+        true
+    }
     /// Sets the monarch.
     fn set_monarch(&mut self, to: Option<PlayerId>);
     /// The player who has the initiative, if any (CR 727.1).

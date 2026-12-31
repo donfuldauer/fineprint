@@ -111,6 +111,9 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
     if let Some(why) = crate::combat::attack::company_fault(rule) {
         return Some(why);
     }
+    if rule.kind == RuleKind::Evasion && param("blockedByAll").is_some_and(|v| v != true) {
+        return Some("EVASION: blockedByAll is true".into());
+    }
     if rule.kind == RuleKind::MaxHandSize {
         let sound = ["set", "delta"].iter().all(|key| {
             param(key).is_none_or(|v| {
@@ -157,6 +160,10 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
                 .all(|k| matches!(k.as_str(), "action" | "objects" | "players"));
         return (!sound)
             .then(|| format!("PROHIBITION {action}: it needs objects, and nothing else"));
+    }
+    if action == "BECOME_MONARCH" {
+        let sound = param("players").is_some() && rule.params.len() == 2 && rule.cost.is_none();
+        return (!sound).then(|| "PROHIBITION BECOME_MONARCH: it needs players alone".into());
     }
     if action == "COPY" {
         let itself = param("objects") == Some(&serde_json::json!({"ref":"SELF"}));

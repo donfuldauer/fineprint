@@ -198,7 +198,12 @@ impl InterpEnv for World {
         use crate::designations::DesignationHost;
         match key {
             "game.dayNight" => Some(crate::layers::statics::StaticFacts::day_night_fact(self)),
-            "controller.boons" | "controller.spellsCastNotFromStartingDeck" => {
+            "controller.boons"
+            | "controller.spellsCastNotFromStartingDeck"
+            | "controller.unlockedDoors"
+            | "controller.diceRolledThisTurn"
+            | "controller.energyLostThisTurn"
+            | "game.playersLost" => {
                 crate::layers::statics::StaticFacts::noted_fact(self, player, key)
             }
             "controller.startedGame" => {
@@ -425,6 +430,22 @@ impl InterpEnv for World {
                 crate::layers::statics::leader_color_fact(key, self.leader_identity(player))
             }
             "opponent.colorlessLands" => Some(self.opposing_colorless_lands(player)),
+            "game.minCreatures" | "opponent.minCreatures" => {
+                let mut totals: BTreeMap<PlayerId, i64> = InterpEnv::players(self)
+                    .into_iter()
+                    .filter(|p| key == "game.minCreatures" || self.opponents(player, *p))
+                    .map(|p| (p, 0))
+                    .collect();
+                for id in self.objects_in(Zone::Battlefield) {
+                    if let Some(o) = self.object(id)
+                        && o.characteristics.card_types.contains("Creature")
+                        && let Some(n) = o.controller.and_then(|p| totals.get_mut(&p))
+                    {
+                        *n = n.saturating_add(1);
+                    }
+                }
+                Some(totals.into_values().min().unwrap_or(i64::MAX))
+            }
             "game.maxCreatures"
             | "opponent.maxLands"
             | "opponent.maxCreatures"
@@ -557,6 +578,17 @@ impl InterpEnv for World {
                 && entry.targets.iter().all(|t| t.target != target)
                 && crate::casting::could_be_every_target(self, spell, entry.controller, target)
         })
+    }
+    fn targets_on_stack(&self, spell: ObjectId) -> Vec<Referent> {
+        use crate::choice::ChoiceTarget;
+        let entry = self.play.stack.iter().find(|entry| entry.id == spell);
+        let targets = entry.into_iter().flat_map(|entry| &entry.targets);
+        targets
+            .map(|t| match t.target {
+                ChoiceTarget::Object(id) => Referent::Object(id),
+                ChoiceTarget::Player(p) => Referent::Player(p),
+            })
+            .collect()
     }
     fn activations_this_turn(&self, source: ObjectId, ability_id: &str) -> i64 {
         let key = self

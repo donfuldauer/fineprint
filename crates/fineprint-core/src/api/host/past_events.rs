@@ -61,6 +61,42 @@ impl World {
         }
     }
 
+    /// CR 706.1. One die that a player rolls. Several objects can watch the same roll.
+    pub(super) fn record_die(&mut self, events: &[TriggerEvent]) -> Result<(), Interrupt> {
+        let die = |e: &&TriggerEvent| e.kinds.contains(&EventKind::RolledDie);
+        let Some(player) = events.iter().find(die).and_then(|e| e.subject_player) else {
+            return Ok(());
+        };
+        if !self.asks_for(&["controller.diceRolledThisTurn"]) {
+            return Ok(());
+        }
+        let n = self.play.chronicle.dice.entry(player).or_default();
+        *n = n.saturating_add(1);
+        self.refresh_counts()
+    }
+
+    /// CR 107.14. The energy counters that `player` paid or lost this turn.
+    pub(super) fn energy_lost(&self, player: PlayerId) -> i64 {
+        use crate::events::{CounterTarget, Outcome};
+        let turn = self.game.turn().turn_number();
+        let batches = self.events.log().batches().iter().rev();
+        batches
+            .take_while(|batch| batch.turn == turn)
+            .flat_map(|batch| &batch.events)
+            .filter_map(|record| match (record.instance.event(), &record.outcome) {
+                (
+                    GameEvent::RemoveCounters {
+                        target: CounterTarget::Player(p),
+                        kind,
+                        ..
+                    },
+                    Outcome::CountersRemoved { removed },
+                ) if *p == player && kind == "energy" => Some(*removed),
+                _ => None,
+            })
+            .fold(0, i64::saturating_add)
+    }
+
     /// CR 120.1. The sources of the damage in the log from `cursor` on.
     pub(super) fn record_dealt_damage(&mut self, cursor: usize) {
         let batches = self.events.log().batches().iter().skip(cursor);

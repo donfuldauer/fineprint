@@ -34,9 +34,11 @@ pub struct Chronicle {
     pub(crate) steps: BTreeMap<bool, i64>,
     /// CR 701.52a. How many venues each player has visited this turn.
     pub(crate) venues: BTreeMap<PlayerId, i64>,
+    /// CR 706.1. How many dice each player has rolled this turn.
+    pub(crate) dice: BTreeMap<PlayerId, i64>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt } keep { looks, steps, venues });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt } keep { looks, steps, venues, dice });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -52,6 +54,7 @@ impl Chronicle {
         self.targeted.clear();
         self.steps.clear();
         self.venues.clear();
+        self.dice.clear();
     }
 
     /// The number of counters put on `object` this turn, of `kind` and by one of `by` if given.
@@ -116,6 +119,10 @@ impl CanonicalEncode for Chronicle {
         if !self.venues.is_empty() {
             out.extend_from_slice(b"VENUES");
             self.venues.encode_canonical(out);
+        }
+        if !self.dice.is_empty() {
+            out.extend_from_slice(b"DICE");
+            self.dice.encode_canonical(out);
         }
     }
 }

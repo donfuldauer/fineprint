@@ -102,7 +102,8 @@ pub fn resolve_reference(
     Ok(out)
 }
 
-/// The binding of the player that a comparison tests, for `AFFECTED`.
+/// The binding of the player that a comparison tests, or of the object whose number is worked out,
+/// for `AFFECTED`.
 pub(crate) const AFFECTED_PLAYER: &str = "$affected";
 
 /// The referents of a reference in input order, each resolved or ignored (REQ-DSL-003,
@@ -137,7 +138,7 @@ fn resolve_slots(
         // Its number is worked out for each object before the interpreter sees it.
         // A comparison that tests a player binds that player.
         ReferenceAST::Affected => match ctx.bindings.get(AFFECTED_PLAYER).map(Vec::as_slice) {
-            Some([Referent::Player(p)]) => push_player(env, &mut out, *p),
+            Some([one]) => push_referent(env, &mut out, *one),
             _ => unresolved(&mut out),
         },
         ReferenceAST::Controller => push_player(env, &mut out, ctx.controller),

@@ -173,6 +173,7 @@ pub(super) enum ModificationWire {
     AddColors(ColorBitmask),
     AddAbility(AbilityAST),
     RemoveAllAbilities,
+    RemoveNonmanaAbilities,
     RemoveKeyword(String),
     ForbidKeyword(String),
     RemoveAbility {
@@ -544,6 +545,7 @@ fn modification_to_wire(m: &LayerModification) -> ModificationWire {
         LayerModification::AddColors(c) => ModificationWire::AddColors(*c),
         LayerModification::AddAbility(a) => ModificationWire::AddAbility(a.clone()),
         LayerModification::RemoveAllAbilities => ModificationWire::RemoveAllAbilities,
+        LayerModification::RemoveNonmanaAbilities => ModificationWire::RemoveNonmanaAbilities,
         LayerModification::RemoveAbility {
             ability_id,
             end_cost,
@@ -791,6 +793,7 @@ fn modification_from_wire(m: ModificationWire) -> Result<LayerModification, Stat
         ModificationWire::AddColors(c) => LayerModification::AddColors(c),
         ModificationWire::AddAbility(a) => LayerModification::AddAbility(a),
         ModificationWire::RemoveAllAbilities => LayerModification::RemoveAllAbilities,
+        ModificationWire::RemoveNonmanaAbilities => LayerModification::RemoveNonmanaAbilities,
         ModificationWire::RemoveAbility {
             ability_id,
             end_cost,

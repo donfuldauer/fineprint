@@ -537,6 +537,7 @@ impl Reads<'_> {
             | LayerModification::SetColors(_)
             | LayerModification::AddColors(_)
             | LayerModification::RemoveAllAbilities
+            | LayerModification::RemoveNonmanaAbilities
             | LayerModification::RemoveKeyword(_)
             | LayerModification::ForbidKeyword(_)
             | LayerModification::RemoveAbility { .. }
@@ -679,6 +680,7 @@ impl Reads<'_> {
             | PredicateAST::ControlledSinceTurnBegan
             | PredicateAST::CastFromZone { .. }
             | PredicateAST::CouldBeTargetOf { .. }
+            | PredicateAST::Targets { .. }
             | PredicateAST::WasCast => true,
             PredicateAST::HasCounter { kind, compare } => {
                 self.kind(kind) || compare.as_ref().is_some_and(|(_, v)| self.value(v))

@@ -264,6 +264,7 @@ fn oracle(req: &CastRequest, f: &ActivationFacts) -> Option<ActivationRefusal> {
             ctx.phase,
             Some(Phase::Beginning | Phase::PrecombatMain | Phase::Combat)
         ),
+        ActivationTiming::NotDuringCombat => ctx.phase != Some(Phase::Combat),
         ActivationTiming::DeclareBlockers
         | ActivationTiming::EndOfCombat
         | ActivationTiming::YourDraw => false,

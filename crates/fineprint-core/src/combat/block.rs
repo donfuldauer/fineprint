@@ -139,6 +139,9 @@ const ALONGSIDE: &str = "alongside";
 const BLOCKED_ONLY_BY: &str = "blockedOnlyBy";
 /// The `"minBlockers"` param of `EVASION`.
 const MIN_BLOCKERS: &str = "minBlockers";
+/// The `"blockedByAll"` param of `EVASION`: it can't be blocked unless every creature that the
+/// defending player controls blocks it, tapped ones included.
+const BLOCKED_BY_ALL: &str = "blockedByAll";
 /// The `"maxBlockers"` param of `EVASION`.
 const MAX_BLOCKERS: &str = "maxBlockers";
 /// The `"per"` param of `BLOCK_COST`.
@@ -352,12 +355,19 @@ fn optional_u64(entry: &RuleEntry, key: &str) -> Option<Option<u64>> {
 }
 
 impl<'h> Evasion<'h> {
-    /// Parses `entry`; `None` when a bound is malformed (ignored, R12).
-    fn parse(entry: &'h RuleEntry) -> Option<Evasion<'h>> {
+    /// Parses `entry` for a defending player with `creatures` creatures; `None` when a bound is
+    /// malformed (ignored, R12).
+    fn parse(entry: &'h RuleEntry, creatures: u64) -> Option<Evasion<'h>> {
+        let mut min = optional_u64(entry, MIN_BLOCKERS)?;
+        match entry.modification.params.get(BLOCKED_BY_ALL) {
+            None => (),
+            Some(Value::Bool(true)) => min = Some(min.unwrap_or(0).max(creatures)),
+            Some(_) => return None,
+        }
         Some(Evasion {
             entry,
             only_by: entry.modification.params.contains_key(BLOCKED_ONLY_BY),
-            min: optional_u64(entry, MIN_BLOCKERS)?,
+            min,
             max: optional_u64(entry, MAX_BLOCKERS)?,
         })
     }
@@ -488,6 +498,7 @@ impl<'h> Model<'h> {
             let slot = ok.entry(c.id).or_insert(true);
             *slot = *slot && fine;
         }
+        let creatures = len64(ok.len());
         let eligible = ok
             .into_iter()
             .filter(|&(_, f)| f)
@@ -515,7 +526,7 @@ impl<'h> Model<'h> {
                     .and_then(|v| v.as_str())
                     .is_some_and(|land| ignored.contains("ALL") || ignored.contains(land))
             })
-            .filter_map(Evasion::parse)
+            .filter_map(|e| Evasion::parse(e, creatures))
             .collect();
         // CR 509.1b: restrictions of both kinds, in application order across kinds.
         let mut keyed: Vec<((usize, EffectId), Check<'h>)> = restrictions

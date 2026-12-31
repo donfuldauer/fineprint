@@ -289,6 +289,10 @@ pub trait InterpEnv {
     fn goaded(&self, _object: ObjectId) -> bool {
         false
     }
+    /// The announced targets of a spell or ability on the stack.
+    fn targets_on_stack(&self, _spell: ObjectId) -> Vec<Referent> {
+        Vec::new()
+    }
     /// Each attacker and creature that blocked it this turn, as they were then.
     fn block_pairs_this_turn(&self) -> &[(ObjectView, ObjectView)] {
         &[]
