@@ -702,6 +702,8 @@ impl TargetSlotAST {
         let mut slot = self.clone();
         if next == PreviousTarget::Different && self.previous == Some(PreviousTarget::Different) {
             slot.previous = None;
+            // An "up to one" slot between them can be left without a target.
+            slot.min = 1;
         }
         slot.is_anchor()
     }
@@ -807,15 +809,18 @@ impl TargetSlotAST {
             && (self.slot == 0
                 // CR 107.3a. X is known before the targets are chosen.
                 || self.x_bound.is_some()
-                    && (self.x_bound != Some(XBound::Exact)
-                        || self.previous == Some(PreviousTarget::Different))
+                    && if self.previous == Some(PreviousTarget::Different) {
+                        !matches!(self.x_bound, Some(XBound::UpTo | XBound::UpToValue(_)))
+                    } else {
+                        self.x_bound != Some(XBound::Exact)
+                    }
                 || self.single_graveyard == Some(true)
                 || self.per_opponent == Some(true)
                 || self.if_cost.is_some() && self.previous != Some(PreviousTarget::Different))
         {
             return Err(
-                "previous needs fixed bounds or, except for DIFFERENT, xBound EXACT, and allows \
-                 ifCost only for DIFFERENT"
+                "previous needs fixed bounds or xBound EXACT, for DIFFERENT an \"up to\" xBound, \
+                 and allows ifCost only for DIFFERENT"
                     .into(),
             );
         }

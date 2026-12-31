@@ -52,6 +52,9 @@ pub fn venture<H: DesignationHost>(
     player: PlayerId,
     quality: Option<&str>,
 ) -> Result<(), Interrupt> {
+    if !host.may_venture(player) {
+        return Ok(());
+    }
     let Some(progress) = host.dungeon_progress(player) else {
         // CR 701.49a, CR 701.49d.
         return enter_new_dungeon(host, choices, ctx, player, quality, true);

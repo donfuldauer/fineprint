@@ -263,6 +263,7 @@ fn opponents() -> PlayerSelectorAST {
 fn mode(id: &str, effect: Vec<Instruction>) -> InstructionMode {
     InstructionMode {
         id: id.to_owned(),
+        condition: None,
         targets: None,
         effect,
     }
@@ -270,6 +271,7 @@ fn mode(id: &str, effect: Vec<Instruction>) -> InstructionMode {
 
 fn choose_mode(min: u32, max: u32, chooser: PlayerSelectorAST) -> Instruction {
     Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser,
         min,
@@ -809,6 +811,7 @@ fn used_up_budget_ends_for_each_and_choose_mode_at_once() {
         body: vec![marker()],
     };
     let modes = Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser: controller(),
         min: 50,

@@ -444,7 +444,8 @@ impl TargetSlot {
         (i > 0).then(|| targets.get(start..i).unwrap_or_default().concat())
     }
 
-    /// The first choice for `slots`, each a singleton but the last, in which no target repeats.
+    /// The first choice for `slots`, each with at most one target but the last, in which no target
+    /// repeats. A slot that can stay empty does, unless it is the last.
     fn all_different(slots: &[Self], taken: &[ChoiceTarget]) -> Option<Vec<Vec<ChoiceTarget>>> {
         let (slot, rest) = slots.split_first()?;
         let free = || slot.legal.iter().copied().filter(|t| !taken.contains(t));
@@ -452,6 +453,11 @@ impl TargetSlot {
             let n = usize::try_from(slot.min).unwrap_or(usize::MAX);
             let last: Vec<_> = free().take(n).collect();
             return (last.len() == n).then(|| vec![last]);
+        }
+        if slot.min == 0 {
+            let mut found = Self::all_different(rest, taken)?;
+            found.insert(0, vec![]);
+            return Some(found);
         }
         // More candidates than there are targets in all can't make a difference.
         let wanted = rest.iter().fold(1, |n: u64, s| n.saturating_add(s.min));
@@ -481,7 +487,10 @@ impl TargetSlot {
             }
             let start = Self::related_from(|j| slots.get(j).and_then(|s| s.previous), i);
             if start + 1 < i {
-                if slots[start..i].iter().any(|s| s.min != 1 || s.max != 1) {
+                let single = |j: usize| {
+                    slots[j].max == 1 && slots[j].min == 1 || j > start && slots[j].max <= 1
+                };
+                if !(start..i).all(single) {
                     return None;
                 }
                 answer.truncate(start);

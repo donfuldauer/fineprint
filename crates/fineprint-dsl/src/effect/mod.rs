@@ -336,6 +336,8 @@ pub struct InstructionMode {
     pub id: String,
     /// The mode's own target slots.
     pub targets: Option<Vec<TargetSlotAST>>,
+    /// The mode can be chosen only if this holds as the choice is made.
+    pub condition: Option<crate::expr::PredicateAST>,
     /// The mode's instructions (non-empty).
     pub effect: Vec<Instruction>,
 }
@@ -380,6 +382,7 @@ impl FromJson for InstructionMode {
                 .opt("targets")?
                 .map(|t| util::non_empty_vec(t, "mode targets"))
                 .transpose()?,
+            condition: util::opt(&mut o, "condition")?,
             effect: instr_list(o.req("effect")?, "mode effect")?,
         };
         o.finish()?;
@@ -393,6 +396,7 @@ impl Members for InstructionMode {
         ser_check(self.check())?;
         m.serialize_entry("id", &self.id)?;
         put_opt(m, "targets", self.targets.as_ref())?;
+        put_opt(m, "condition", self.condition.as_ref())?;
         m.serialize_entry("effect", &self.effect)
     }
 }
@@ -1210,6 +1214,8 @@ pub enum Instruction {
     ChooseMode {
         /// If true, only the chooser sees the question and the answer.
         hidden: Option<bool>,
+        /// If true, chance picks the modes and nobody is asked. Not beside `hidden`.
+        random: Option<bool>,
         /// Who chooses.
         chooser: PlayerSelectorAST,
         /// Least number of modes.

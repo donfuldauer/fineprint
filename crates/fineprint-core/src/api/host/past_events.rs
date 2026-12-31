@@ -33,6 +33,8 @@ const GRAVE_ABILITIES: &str = "controller.graveyardAbilitiesThisTurn";
 /// over the whole match.
 const DEEDS: [(EventKind, &str); 8] = [
     (EventKind::TurnedFaceUp, "controller.turnedFaceUpThisTurn"),
+const DEEDS: [(EventKind, &str); 5] = [
+    (EventKind::Venture, VENTURES),
     (EventKind::Cast, "controller.spellsCastThisGame"),
     (EventKind::Cycled, "controller.cyclesThisTurn"),
     (EventKind::Explore, "controller.exploresThisTurn"),
@@ -54,6 +56,15 @@ const DEEDS: [(EventKind, &str); 8] = [
     ),
 ];
 
+/// How often a player has ventured into the dungeon this turn. The rule that limits it reads this.
+pub(super) const VENTURES: &str = "controller.venturesThisTurn";
+/// Whether a player has flipped a coin this turn.
+const FLIPS: &str = "controller.flipsThisTurn";
+/// The change of FLIPPED_COIN for the first coins of a turn.
+pub(super) const FIRST_HEADS: &str = "firstComeUpHeads";
+/// Whether a player was the monarch as the turn began.
+const REIGNED: &str = "controller.wasMonarchAtTurnStart";
+
 fn truth(b: bool) -> EventField {
     EventField::Value(FilterValue::Bool(b))
 }
@@ -73,6 +84,12 @@ impl World {
             self.play.chronicle.life = life;
         }
         self.count_turn_start();
+        if self.asks_for(&[REIGNED])
+            && let Some(p) = crate::designations::DesignationHost::monarch(self)
+        {
+            let deeds = &mut self.play.chronicle.deeds;
+            deeds.insert((p, REIGNED.to_owned()), 1);
+        }
         if !self.asks_for(&["attackedLastTurn", "ATTACKED_LAST_TURN"]) {
             return;
         }
@@ -536,6 +553,14 @@ impl World {
                 let counts =
                     event.kinds.contains(&kind) && super::event_details::counts_for(event, key);
                 if counts && self.uses_turn_fact(key) {
+                let counts = event.kinds.contains(&kind)
+                    && (kind != EventKind::Activated
+                        || event.fields.get("loyalty") == Some(&truth(true)));
+                let read = || {
+                    self.uses_turn_fact(key)
+                        || key == VENTURES && self.uses_turn_fact("maxVenturesPerTurn")
+                };
+                if counts && read() {
                     let record = &mut self.play.chronicle;
                     let all = if key.ends_with("ThisTurn") {
                         &mut record.deeds
@@ -562,6 +587,37 @@ impl World {
                 *n = n.saturating_add(1);
             }
         }
+    /// CR 705.1. Notes that `player` flips coins, and says whether an effect makes these coins, the
+    /// first of the turn, come up heads.
+    pub(super) fn first_flip_is_heads(&mut self, player: PlayerId) -> bool {
+        if !self.uses_turn_fact(FIRST_HEADS) {
+            return false;
+        }
+        let key = (player, FLIPS.to_owned());
+        let first = self.play.chronicle.deeds.insert(key, 1).is_none();
+        first && self.first_coins_are_heads(player)
+    }
+
+    /// CR 115.1. Records the objects that the spell or activated ability `by` targets, for the
+    /// prices that count the earlier ones with such a target.
+    pub(super) fn record_aims(
+        &mut self,
+        caster: PlayerId,
+        by: ObjectId,
+        targets: &std::collections::BTreeSet<ObjectId>,
+    ) {
+        use crate::resolve::EntryKind;
+        if !self.asks_for(&["ifTargetMatches"]) {
+            return;
+        }
+        let entry = self.play.stack.iter().find(|e| e.id == by);
+        let spell = match entry.map(|e| &e.kind) {
+            Some(EntryKind::Triggered(_)) | None => return,
+            Some(EntryKind::Spell(_)) => true,
+            Some(EntryKind::Activated) => false,
+        };
+        let aims = targets.iter().map(|t| (by, (caster, spell), *t));
+        self.play.chronicle.aims.extend(aims);
     }
 
     /// CR 309.7. `player` has completed the dungeon `name`.
@@ -587,6 +643,9 @@ impl World {
         if !named
             && DEEDS.iter().all(|(_, known)| *known != key)
             && !super::TURN_DEEDS.contains(&key)
+        if !key.starts_with(COMPLETED)
+            && key != REIGNED
+            && DEEDS.iter().all(|(_, known)| *known != key)
         {
             return None;
         }

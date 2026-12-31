@@ -190,6 +190,17 @@ fn resolve_slots(
                 None => unresolved(&mut out),
             }
         }
+        ReferenceAST::LeftOpponent => {
+            // CR 102.1. The players are listed in turn order, which goes to the left.
+            let seats = env.players();
+            let own = seats.iter().position(|p| *p == ctx.controller);
+            let (before, after) = seats.split_at(own.map_or(0, |n| n + 1));
+            let mut others = after.iter().chain(before).copied();
+            match others.find(|p| env.opponents(ctx.controller, *p)) {
+                Some(p) => push_player(env, &mut out, p),
+                None => unresolved(&mut out),
+            }
+        }
         ReferenceAST::ActivePlayer => match env.active_player() {
             Some(p) => push_player(env, &mut out, p),
             None => unresolved(&mut out),

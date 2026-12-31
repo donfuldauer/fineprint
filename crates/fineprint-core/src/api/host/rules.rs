@@ -24,6 +24,9 @@ impl RuleSet {
 /// The LIFE_RULE action of damage that leaves a certain life total, 1 without `floor`.
 const DAMAGE_FLOOR: &str = "DAMAGE_LEAVES_ONE";
 
+/// The LIFE_RULE action of damage that is dealt but costs no life.
+pub(super) const NO_LOSS_FROM_DAMAGE: &str = "DAMAGE_COSTS_NO_LIFE";
+
 /// REQ-ING-008. What keeps the `floor` of a LIFE_RULE from being read.
 pub(super) fn life_floor_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
     let floor = rule.params.get("floor")?;
@@ -64,7 +67,60 @@ pub(super) fn action_only_fault(rule: &RuleModification) -> Option<String> {
 /// The action of a `ZONE_RULE` whose controller chooses the votes of its players.
 pub(super) const CHOOSE_VOTES: &str = "CHOOSE_VOTES";
 
+/// The parameter of a resolved ban on casting that starts only after so many more spells.
+pub(super) const MORE_SPELLS: &str = "moreSpells";
+
+/// REQ-ING-008. What keeps `moreSpells` from being counted.
+pub(super) fn further_spells_fault(
+    rule: &fineprint_dsl::ability::RuleModification,
+    resolved: bool,
+) -> Option<String> {
+    let more = rule.params.get(MORE_SPELLS)?;
+    let sound = resolved
+        && rule.kind == RuleKind::Prohibition
+        && rule.cost.is_none()
+        && more.as_u64().is_some_and(|n| n > 0)
+        && rule.params.get("action").is_some_and(|a| a == "CAST")
+        && rule.params.get("players") == Some(&serde_json::json!({"ref":"CONTROLLER"}))
+        && rule.params.len() == 3;
+    (!sound).then(|| {
+        "moreSpells: a number above 0, in a resolved PROHIBITION of CAST with the CONTROLLER as \
+         players"
+            .into()
+    })
+}
+
 impl World {
+    /// CR 611.2a. Fixes the ban of a resolving effect to the spells cast before it.
+    pub(super) fn fix_further_spells(
+        &self,
+        controller: PlayerId,
+        rule: &mut fineprint_dsl::ability::RuleModification,
+    ) {
+        if let Some(more) = rule.params.get(MORE_SPELLS).and_then(|n| n.as_u64()) {
+            let most = more.saturating_add(self.spells_cast_now(controller));
+            let turn = self.game.turn().turn_number();
+            let fixed = serde_json::json!([turn, most]);
+            rule.params.insert(MORE_SPELLS.into(), fixed);
+        }
+    }
+
+    /// Whether `player` has cast the last spell that a ban fixed by
+    /// [`World::fix_further_spells`] allows.
+    pub(super) fn further_spells_cast(&self, player: PlayerId, fixed: &serde_json::Value) -> bool {
+        let part = |i: usize| fixed.get(i).and_then(serde_json::Value::as_u64);
+        part(0) == Some(self.game.turn().turn_number())
+            && part(1).is_some_and(|most| self.spells_cast_now(player) >= most)
+    }
+
+    fn spells_cast_now(&self, player: PlayerId) -> u64 {
+        self.events.history().query(&HistoryQuery {
+            stat: HistoryStat::SpellsCast,
+            player: Some(player),
+            scope: HistoryScope::Turn(self.game.turn().turn_number()),
+        }) as u64
+    }
+
     // CR 101.2, 122.6. This is a prohibition on placement, not
     // removal after the event. Check the current controller and attachment.
     pub(super) fn counter_placement_allowed(
@@ -199,6 +255,19 @@ impl World {
             rules
                 .applying(RuleKind::Prohibition, p)
                 .any(|e| e.action() == Some("BECOME_MONARCH"))
+        })
+    }
+
+    /// CR 101.2, 701.49. Whether `p` has ventured into the dungeon as often as a rule allows.
+    pub(super) fn venture_prohibited(&self, p: PlayerId) -> bool {
+        let done = self.deed_count(p, super::past_events::VENTURES);
+        let done = done.and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+        self.live_rules().is_ok_and(|rules| {
+            rules.applying(RuleKind::Prohibition, p).any(|e| {
+                let most = e.modification.params.get("maxVenturesPerTurn");
+                e.action() == Some("VENTURE")
+                    && done >= most.and_then(serde_json::Value::as_u64).unwrap_or(0)
+            })
         })
     }
 

@@ -304,6 +304,10 @@ pub trait DesignationHost: InterpEnv {
     fn may_become_monarch(&self, _player: PlayerId) -> bool {
         true
     }
+    /// CR 101.2. Whether nothing keeps `player` from venturing into the dungeon.
+    fn may_venture(&self, _player: PlayerId) -> bool {
+        true
+    }
     /// Sets the monarch.
     fn set_monarch(&mut self, to: Option<PlayerId>);
     /// The player who has the initiative, if any (CR 727.1).

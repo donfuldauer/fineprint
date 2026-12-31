@@ -332,6 +332,8 @@ impl InterpEnv for World {
             }
             "controller.spellsCastThisGame"
             | "controller.turnedFaceUpThisTurn"
+            | "controller.wasMonarchAtTurnStart"
+            | "controller.venturesThisTurn"
             | "controller.cyclesThisTurn"
             | "controller.exploresThisTurn"
             | "controller.loyaltyActivationsThisTurn" => self.deed_count(player, key),

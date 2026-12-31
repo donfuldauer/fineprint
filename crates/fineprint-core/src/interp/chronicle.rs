@@ -80,6 +80,12 @@ pub struct Chronicle {
 
 crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, activations, loyalty_uses } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed });
 crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, attacked_battle, attacks_ever, fought, tapped } keep { looks, searches, steps, venues, led, dice, deeds, deeds_ever });
+    /// CR 115.1. This turn's announced targets: the spell or activated ability, who announced it,
+    /// whether it is a spell, and the object.
+    pub(crate) aims: BTreeSet<(ObjectId, (PlayerId, bool), ObjectId)>,
+}
+
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, aims } keep { looks, searches, steps, venues, led, dice, deeds, deeds_ever });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -123,6 +129,7 @@ impl Chronicle {
             .iter()
             .filter(|((p, _, buried), _)| *p == player && *buried)
             .fold(0, |sum, (_, n)| sum.saturating_add(*n))
+        self.aims.clear();
     }
 
     /// The number of counters put on `object` this turn, of `kind` and by one of `by` if given.
@@ -265,6 +272,9 @@ impl CanonicalEncode for Chronicle {
         if !self.deemed.is_empty() {
             out.extend_from_slice(b"DEEMED");
             self.deemed.encode_canonical(out);
+        if !self.aims.is_empty() {
+            out.extend_from_slice(b"AIMS");
+            self.aims.encode_canonical(out);
         }
     }
 }

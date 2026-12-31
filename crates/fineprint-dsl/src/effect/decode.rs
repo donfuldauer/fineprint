@@ -334,6 +334,7 @@ fn take_unless(o: &mut Obj<'_>) -> JResult<Instruction> {
 fn take_choose_mode(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::ChooseMode {
         hidden: opt_bool(o, "hidden")?,
+        random: opt_bool(o, "random")?,
         chooser: req(o, "chooser")?,
         min: u32_of(o.req("min")?, "min")?,
         max: u32_of(o.req("max")?, "max")?,

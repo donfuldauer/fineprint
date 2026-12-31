@@ -585,6 +585,12 @@ impl World {
             {
                 continue;
             }
+            // CR 101.2. The ban starts once the last allowed spell was cast.
+            if let Some(fixed) = (entry.modification.params).remove(super::rules::MORE_SPELLS)
+                && !self.further_spells_cast(entry.controller, &fixed)
+            {
+                continue;
+            }
             if entry
                 .modification
                 .params
@@ -1345,6 +1351,16 @@ impl World {
                 .get("keepGrantingAura")
                 .and_then(serde_json::Value::as_u64)
                 == Some(id.get())
+        {
+            return false;
+        }
+        // CR 702.16n. The protection doesn't remove what is already attached.
+        if key == "attachments"
+            && entry.modification.params.contains_key("keepAttached")
+            && entry.source.is_some()
+            && self.permanents.attached_to(id)
+                == entry.source.map(crate::permanent::AttachTarget::Permanent)
+            && self.combat_selects(entry, "keepAttached", id)
         {
             return false;
         }
@@ -3873,6 +3889,8 @@ impl World {
         let provider = crate::layers::CachedProvider::new(before.game.effects(), &env);
         // CR 702.15b, 702.15e. The life gain of each source in each batch, by index in `results`.
         let mut gains = BTreeMap::new();
+        // CR 120.3c. The loyalty that the damage of this event has left so far.
+        let mut loyalty: BTreeMap<ObjectId, i64> = BTreeMap::new();
         let mut saturated = false;
         for (batch, event) in self
             .events
@@ -3999,6 +4017,17 @@ impl World {
                 }
                 for (ty, kind) in [("Luminary", "loyalty"), ("Battle", "defense")] {
                     if types.contains(ty) {
+                        let mut amount = amount;
+                        if kind == "loyalty" {
+                            let left = loyalty
+                                .entry(target)
+                                .or_insert_with(|| before.events.markers().counter(target, kind));
+                            amount = before.loyalty_loss(target, *left, amount);
+                            *left = left.saturating_sub(amount);
+                        }
+                        if amount == 0 {
+                            continue;
+                        }
                         results.push(GameEvent::RemoveCounters {
                             target: CounterTarget::Object(target),
                             kind: kind.to_owned(),

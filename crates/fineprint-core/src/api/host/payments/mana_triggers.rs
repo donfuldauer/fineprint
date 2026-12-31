@@ -93,6 +93,7 @@ impl TapTrigger {
         }
         let options = match first {
             Instruction::ChooseMode {
+                random: None,
                 hidden: None,
                 chooser: PlayerSelectorAST::Ref(ReferenceAST::ThatPlayer),
                 min: 1,
@@ -102,6 +103,7 @@ impl TapTrigger {
             // With `matchProducedType`, "for {C}": the one output is also what was produced.
             Instruction::NativeEffect(_) => vec![InstructionMode {
                 id: "fixed".into(),
+                condition: None,
                 targets: None,
                 effect: vec![first.clone()],
             }],

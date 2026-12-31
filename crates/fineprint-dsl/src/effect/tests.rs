@@ -1318,6 +1318,7 @@ fn req_dsl_010_choose_mode_rules() {
         m,
         InstructionMode {
             id: "m".to_owned(),
+            condition: None,
             targets: None,
             effect: vec![Instruction::Venture],
         }
@@ -1328,20 +1329,24 @@ fn req_dsl_010_choose_mode_rules() {
     // hand-built
     no_encode(&InstructionMode {
         id: "m".to_owned(),
+        condition: None,
         targets: None,
         effect: vec![],
     });
     no_encode(&InstructionMode {
         id: String::new(),
+        condition: None,
         targets: None,
         effect: vec![Instruction::Venture],
     });
     no_encode(&InstructionMode {
         id: "m".to_owned(),
+        condition: None,
         targets: Some(vec![]),
         effect: vec![Instruction::Venture],
     });
     let mk = |min, max, ids: &[&str]| Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser: ctrl(),
         min,
@@ -1350,6 +1355,7 @@ fn req_dsl_010_choose_mode_rules() {
             .iter()
             .map(|id| InstructionMode {
                 id: (*id).to_owned(),
+                condition: None,
                 targets: None,
                 effect: vec![Instruction::Populate],
             })
@@ -1368,6 +1374,7 @@ fn req_dsl_010_choose_mode_rules() {
 fn req_dsl_010_choose_mode_many_ids_and_duplicates() {
     let ids: Vec<String> = (0..200).map(|n| format!("m{n}")).collect();
     let mk = |ids: &[String]| Instruction::ChooseMode {
+        random: None,
         hidden: None,
         chooser: ctrl(),
         min: 0,
@@ -1376,6 +1383,7 @@ fn req_dsl_010_choose_mode_many_ids_and_duplicates() {
             .iter()
             .map(|id| InstructionMode {
                 id: id.clone(),
+                condition: None,
                 targets: None,
                 effect: vec![Instruction::Populate],
             })

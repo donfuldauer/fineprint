@@ -4432,7 +4432,11 @@ fn granted_domain(m: &fineprint_dsl::ability::Modification, sel: &ObjectSelector
             | "ENCORE" | "RETRACE" | "JUMP_START" | "DREDGE" | "EMBALM" | "ETERNALIZE",
         ) => Zone::Graveyard,
         // CR 113.6, 120.3, 702.88a. Spells deal damage with these and are exiled with that one.
-        Some("LIFELINK" | "DEATHTOUCH" | "REBOUND") if stated == Some(Zone::Stack) => Zone::Stack,
+        Some("LIFELINK" | "DEATHTOUCH" | "REBOUND" | "WITHER" | "INFECT")
+            if stated == Some(Zone::Stack) =>
+        {
+            Zone::Stack
+        }
         // CR 601.3. A card can be cast for these costs from wherever its player may cast it.
         Some("PROWL" | "FREERUNNING" | "SPECTACLE" | "SURGE" | "BLITZ")
             if stated.is_some_and(|zone| {

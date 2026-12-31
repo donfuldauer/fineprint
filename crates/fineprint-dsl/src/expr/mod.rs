@@ -238,6 +238,8 @@ pub enum ReferenceAST {
     Owner,
     /// `ACTIVE_PLAYER`.
     ActivePlayer,
+    /// `LEFT_OPPONENT`: the first opponent after the controller in turn order (CR 102.1).
+    LeftOpponent,
     /// `DEFENDING_PLAYER`.
     DefendingPlayer,
     /// `ENCHANTED`.
@@ -865,8 +867,8 @@ pub enum PredicateAST {
         attr: SharedAttr,
         /// The comparison objects (JSON `withAny`).
         with_any: Box<ObjectSelectorAST>,
-        /// The subject has instead one of the creature types that the most of the comparison
-        /// objects have (JSON `mostCommon`, only with `CREATURE_TYPE`).
+        /// The subject has instead one of the creature types or colors that the most of the
+        /// comparison objects have (JSON `mostCommon`, only with `CREATURE_TYPE` and `COLOR`).
         most_common: bool,
     },
     /// `CONTROLS` with `selector` and optionally `player`.
@@ -1233,6 +1235,7 @@ impl ReferenceAST {
             ReferenceAST::Controller => "CONTROLLER",
             ReferenceAST::Owner => "OWNER",
             ReferenceAST::ActivePlayer => "ACTIVE_PLAYER",
+            ReferenceAST::LeftOpponent => "LEFT_OPPONENT",
             ReferenceAST::DefendingPlayer => "DEFENDING_PLAYER",
             ReferenceAST::Enchanted => "ENCHANTED",
             ReferenceAST::Equipped => "EQUIPPED",
@@ -1278,6 +1281,7 @@ impl ReferenceAST {
             "CONTROLLER" => ReferenceAST::Controller,
             "OWNER" => ReferenceAST::Owner,
             "ACTIVE_PLAYER" => ReferenceAST::ActivePlayer,
+            "LEFT_OPPONENT" => ReferenceAST::LeftOpponent,
             "DEFENDING_PLAYER" => ReferenceAST::DefendingPlayer,
             "ENCHANTED" => ReferenceAST::Enchanted,
             "EQUIPPED" => ReferenceAST::Equipped,
@@ -1864,9 +1868,13 @@ impl PredicateAST {
                 let attr = SharedAttr::from_json(o.req("attr")?)?;
                 let most_common = match o.opt("mostCommon")? {
                     None => false,
-                    Some(Value::Bool(true)) if attr == SharedAttr::CreatureType => true,
+                    Some(Value::Bool(true))
+                        if matches!(attr, SharedAttr::CreatureType | SharedAttr::Color) =>
+                    {
+                        true
+                    }
                     Some(_) => {
-                        return Err("mostCommon can only be true, with CREATURE_TYPE".into());
+                        return Err("mostCommon is only true, with CREATURE_TYPE or COLOR".into());
                     }
                 };
                 PredicateAST::SharesAny {

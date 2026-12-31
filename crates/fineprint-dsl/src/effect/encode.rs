@@ -1016,10 +1016,14 @@ impl Instruction {
                 max,
                 modes,
                 hidden,
+                random,
                 ..
             } => {
                 if *hidden == Some(false) {
                     return Err("`hidden` is true or absent".into());
+                }
+                if *random == Some(false) || random.is_some() && hidden.is_some() {
+                    return Err("`random` is true or absent, and not beside `hidden`".into());
                 }
                 check_non_empty(modes, "modes")?;
                 let mut seen = std::collections::BTreeSet::new();
@@ -1293,8 +1297,10 @@ impl Instruction {
                 max,
                 modes,
                 hidden,
+                random,
             } => {
                 put_opt(m, "hidden", hidden.as_ref())?;
+                put_opt(m, "random", random.as_ref())?;
                 m.serialize_entry("chooser", chooser)?;
                 m.serialize_entry("min", min)?;
                 m.serialize_entry("max", max)?;

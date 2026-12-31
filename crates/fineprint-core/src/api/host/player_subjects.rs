@@ -42,6 +42,7 @@ fn unmatched(
         R::Controller
         | R::Owner
         | R::ActivePlayer
+        | R::LeftOpponent
         | R::DesignatedPlayer { .. }
         | R::DefendingPlayer
         | R::EachOpponent => (!named).then_some("a player is not its subject"),

@@ -1092,6 +1092,19 @@ pub(super) fn keyword(face: &CardFaceDSL, k: &str) -> bool {
         .any(|a| matches!(a, AbilityAST::Keyword(m) if m.keyword.eq_ignore_ascii_case(k)))
 }
 
+/// REQ-ING-008. Why play would never read the `timing` of an alternative cost.
+pub(super) fn alternative_timing_fault(rule: &RuleModification) -> Option<String> {
+    let timing = rule.params.get("timing")?;
+    let sound = timing == "INSTANT"
+        && rule
+            .params
+            .get("keyword")
+            .is_some_and(|k| k == "ALTERNATIVE")
+        && rule.cost.is_some();
+    (rule.kind == RuleKind::AltCostGrant && !sound)
+        .then(|| "ALT_COST_GRANT timing: only INSTANT, with the keyword ALTERNATIVE".into())
+}
+
 impl World {
     pub(super) fn own_cast_permission(
         rule: &fineprint_dsl::ability::RuleModification,
@@ -1426,6 +1439,7 @@ impl World {
         };
         let [
             Instruction::ChooseMode {
+                random: None,
                 hidden: None,
                 chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
                 min: 1,
@@ -2002,6 +2016,7 @@ impl World {
         };
         if let [
             Instruction::ChooseMode {
+                random: None,
                 hidden: None,
                 chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
                 min: 1,
@@ -2592,6 +2607,11 @@ impl World {
                     .get("objects")
                     .is_some_and(|v| v.get("ref").is_some_and(|v| v == "SELF"))
         };
+        if cast_mode == "ALTERNATIVE" {
+            let own = self.announcement_rules(req, *face_index, cast_mode);
+            let timed = |r: &RuleModification| grants(r) || Self::times_itself(r);
+            return own.into_iter().filter(timed).collect();
+        }
         if !self.spell_face(req.object,*face_index,cast_mode).is_some_and(|f|f.abilities.iter().any(|a|
             matches!(a,AbilityAST::Static(s) if s.effects.iter().any(|e|matches!(e,StaticEffect::Rule(r) if grants(r))))
         )){
@@ -2611,8 +2631,19 @@ impl World {
                 .params
                 .get("keyword")
                 .is_some_and(|v| v == "ALTERNATIVE")
-            && rule.params.len() == 1
+            && (rule.params.len() == 1 || rule.params.len() == 2 && Self::times_itself(rule))
             && rule.cost.as_ref().is_some_and(|c| !c.is_empty())
+    }
+
+    /// CR 601.3b, 118.9. Whether a cast for the alternative cost `rule` has the timing of flash.
+    pub(super) fn times_itself(rule: &RuleModification) -> bool {
+        rule.kind == RuleKind::AltCostGrant
+            && rule.params.get("timing").is_some_and(|v| v == "INSTANT")
+    }
+
+    /// Whether `rule` is an alternative cost that casts in `mode` pay (CR 118.9).
+    fn prices_mode(rule: &RuleModification, mode: &str) -> bool {
+        rule.kind == RuleKind::AltCostGrant && rule.params.get("keyword").is_some_and(|k| k == mode)
     }
 
     /// CR 118.9. The cast modes of the alternative costs of `object`. One bound to certain
@@ -3319,7 +3350,23 @@ impl World {
         // During resolution the caster has no priority, even in a main phase.
         let outside = during_resolution || !self.timing(req.caster).sorcery_timing();
         let timing = if outside { self.own_flash(req) } else { vec![] };
+        // CR 601.2b. The cost that was announced, if it is one of several without a keyword.
+        let price = match &req.kind {
+            CastKind::Spell {
+                cast_mode,
+                face_index,
+            } if outside && cast_mode == "ALTERNATIVE" => {
+                let rules = self.announcement_rules(req, *face_index, cast_mode);
+                let priced = |r: &RuleModification| Self::prices_mode(r, cast_mode);
+                let index = proposal.costs.alternative.unwrap_or(0) as usize;
+                rules.into_iter().filter(priced).nth(index)
+            }
+            _ => None,
+        };
         let supplied = timing.iter().any(|rule| {
+            if Self::times_itself(rule) {
+                return price.as_ref() == Some(rule);
+            }
             self.flash_x(req, rule)
                 .is_none_or(|most| proposal.costs.x.unwrap_or(0) <= most)
                 && rule

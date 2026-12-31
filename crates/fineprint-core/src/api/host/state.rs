@@ -54,7 +54,6 @@ impl World {
     pub(super) fn phasing_step(&mut self, active: PlayerId) -> Result<(), Interrupt> {
         let mut returning = BTreeSet::new();
         let mut leaving = BTreeSet::new();
-        let mut indirect = BTreeSet::new();
         let rules = self.live_rules()?;
         for id in self.permanents.ids() {
             if let Some(p) = self.permanents.get(id) {
@@ -80,6 +79,56 @@ impl World {
                 }
             }
         }
+        self.phase_together(&rules, &leaving, returning)
+    }
+
+    /// CR 702.26. An effect phases in what `coming` selects among the phased-out permanents, as they
+    /// would be, and phases out what `going` selects, in one event.
+    pub(super) fn phase_by_effect(
+        &mut self,
+        ctx: &crate::interp::EvalContext,
+        coming: &fineprint_dsl::expr::ObjectSelectorAST,
+        going: &fineprint_dsl::expr::ObjectSelectorAST,
+    ) -> Result<(), Interrupt> {
+        let rules = self.live_rules()?;
+        let away: Vec<_> = (self.permanents.ids().into_iter())
+            .filter(|&id| self.is_phased_out(id))
+            .collect();
+        let mut present = self.clone();
+        for &id in &away {
+            present.permanents.set_phased_out(id, false).map_err(err)?;
+        }
+        let found = |w: &World, selector| {
+            crate::interp::select_objects(w, ctx, selector)
+                .map(|r| r.items)
+                .map_err(|e| super::failure(e.to_string()))
+        };
+        let returning = (found(&present, coming)?.into_iter())
+            .filter(|id| {
+                away.contains(id)
+                    && !self.stays_phased_out(&rules, *id)
+                    && self.permanents.get(*id).is_some_and(|p| {
+                        p.designation("indirectPhasing").is_none()
+                            && p.designation(PHASED_UNTIL).is_none()
+                    })
+            })
+            .collect();
+        let leaving = (found(self, going)?.into_iter())
+            .filter(|&id| {
+                self.combat_object(id).is_some() && !self.banned_for(&rules, "PHASE_OUT", id)
+            })
+            .collect();
+        self.phase_together(&rules, &leaving, returning)
+    }
+
+    /// CR 702.26a, 702.26g. Everything phases in and out at the same time, with what is attached.
+    fn phase_together(
+        &mut self,
+        rules: &crate::layers::RuleSet,
+        leaving: &BTreeSet<ObjectId>,
+        mut returning: BTreeSet<ObjectId>,
+    ) -> Result<(), Interrupt> {
+        let mut indirect = BTreeSet::new();
         let mut queue = returning.iter().copied().collect::<Vec<_>>();
         while let Some(id) = queue.pop() {
             for a in self.attachments_of(id) {
@@ -93,11 +142,12 @@ impl World {
                 }
             }
         }
-        queue.extend(&leaving);
+        queue.extend(leaving);
         while let Some(id) = queue.pop() {
             for a in self.attachments_of(id) {
                 if !self.is_phased_out(a)
-                    && !self.banned_for(&rules, "PHASE_OUT", a)
+                    && !self.banned_for(rules, "PHASE_OUT", a)
+                    && !leaving.contains(&a)
                     && indirect.insert(a)
                 {
                     queue.push(a);

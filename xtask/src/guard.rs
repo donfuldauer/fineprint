@@ -731,7 +731,13 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/stack.rs", "nested_land") => kind == "PlayPermission",
         ("api/host/rules.rs", "keep_mana") => kind == "ManaRule",
         ("api/host/rules.rs", "life_prohibited") => kind == "LifeRule",
-        ("api/host/rules.rs", "search_prohibited" | "monarchy_prohibited") => kind == "Prohibition",
+        (
+            "api/host/rules.rs",
+            "search_prohibited"
+            | "monarchy_prohibited"
+            | "venture_prohibited"
+            | "further_spells_fault",
+        ) => kind == "Prohibition",
         ("api/host/rules.rs", "draw_prohibited" | "offers_reveal") => kind == "DrawRule",
         ("api/host/state.rs", "flip_prohibited") => kind == "Prohibition",
         ("api/host/instructions.rs", "prohibited") => kind == "Prohibition",
@@ -920,7 +926,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             matches!(kind, "AdditionalCostRequire" | "CastPermission")
         }
         ("api/host/payments.rs", "face_rules" | "alternative_grants" | "alternative_usage")
-        | ("api/host/play.rs", "printed_alternative") => kind == "AltCostGrant",
+        | (
+            "api/host/play.rs",
+            "printed_alternative" | "times_itself" | "prices_mode" | "alternative_timing_fault",
+        ) => kind == "AltCostGrant",
         (
             "api/host/payments.rs",
             "intrinsic_price" | "applicable_stages" | "keyword_price_fault",
@@ -1020,6 +1029,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             | "damage_kept"
             | "withers"
             | "infects"
+            | "leaves_one"
+            | "loyalty_loss"
             | "note_wither",
         ) => kind == "DamageRule",
         ("combat/attack.rs", "requirement_fault") | ("api/host/combat.rs", "declaring_player") => {

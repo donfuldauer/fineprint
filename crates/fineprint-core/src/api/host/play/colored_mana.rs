@@ -26,6 +26,7 @@ enum SourceColors {
 fn palette(a: &ActivatedAbilityAST) -> Option<(SourceColors, &[InstructionMode])> {
     let [
         Instruction::ChooseMode {
+            random: None,
             hidden: None,
             chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
             min: 1,
