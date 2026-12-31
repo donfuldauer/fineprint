@@ -236,6 +236,17 @@ impl crate::layers::statics::StaticFacts for World {
         match key {
             "controller.boons" => Some(self.play.hooks.flow.delayed.boons(player)),
             "controller.spellsCastNotFromStartingDeck" => Some(self.foreign_casts(player)),
+            "controller.unlockedDoors" => Some(self.unlocked_doors(player)),
+            "controller.diceRolledThisTurn" => {
+                let rolled = &self.play.chronicle.dice;
+                Some(rolled.get(&player).copied().unwrap_or(0))
+            }
+            "controller.energyLostThisTurn" => Some(self.energy_lost(player)),
+            // CR 104.3. Everyone who has lost, also those who have left the game.
+            "game.playersLost" => {
+                let lost = |p: &&crate::state::PlayerState| p.designation(LOST_THE_GAME).is_some();
+                i64::try_from(self.game.players().filter(lost).count()).ok()
+            }
             _ => None,
         }
     }
@@ -2286,6 +2297,8 @@ mod feat_2_tests;
 mod feat_31_tests;
 #[cfg(test)]
 mod feat_32_tests;
+#[cfg(test)]
+mod feat_33_tests;
 #[cfg(test)]
 mod feat_3_tests;
 #[cfg(test)]

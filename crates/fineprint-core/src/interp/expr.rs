@@ -591,6 +591,12 @@ fn block_pair(
     Ok(false)
 }
 
+/// The designation of an object without a name.
+pub(crate) const NAMELESS: &str = "NAMELESS";
+
+/// The designation of an object that was turned face up this turn.
+pub(crate) const TURNED_FACE_UP: &str = "TURNED_FACE_UP_THIS_TURN";
+
 /// The mark of a view that lists only some abilities of an object that has any.
 pub(crate) const HAS_ABILITIES: &str = "HAS_ABILITIES";
 
@@ -736,6 +742,24 @@ fn eval_pred(
             information_sources(env, ctx, reference)?.into_iter().any(
                 |r| matches!(r, Referent::Object(spell) if env.could_target(spell, candidate.id)),
             )
+        }
+        PredicateAST::Targets { matches } => {
+            let Subject::Object(spell) = subject else {
+                return Ok(false);
+            };
+            for target in env.targets_on_stack(spell.id) {
+                let holds = match target {
+                    Referent::Player(p) => eval_predicate_player(env, ctx, matches, p)?,
+                    Referent::Object(id) => match view_of(env, id) {
+                        Some(view) => eval_predicate_object(env, ctx, matches, &view)?,
+                        None => false,
+                    },
+                };
+                if holds {
+                    return Ok(true);
+                }
+            }
+            false
         }
         PredicateAST::HasAdventure => obj(&|s| !s.face_down && env.has_adventure(s.id)),
         PredicateAST::IsMulticolored => obj(&|s| s.characteristics.colors.bits().count_ones() >= 2),
@@ -896,6 +920,19 @@ fn eval_pred(
         // object with the same physical card identity.
         PredicateAST::HasDesignation { kind } if kind == "HAS_COUNTERS" => {
             obj(&|s| s.counters.values().any(|&n| n > 0))
+        }
+        // CR 201.2. An object without a name.
+        PredicateAST::HasDesignation { kind } if kind == NAMELESS => {
+            obj(&|s| s.characteristics.names.is_empty())
+        }
+        PredicateAST::HasDesignation { kind } if kind == TURNED_FACE_UP => {
+            use crate::events::GameEvent;
+            let Subject::Object(s) = subject else {
+                return Ok(false);
+            };
+            turn_records(env, TURNED_FACE_UP)?.any(|record| {
+                matches!(record.instance.event(), GameEvent::TurnFaceUp { object } if *object == s.id)
+            })
         }
         // CR 701.15b. Goaded by anybody, or as it last was.
         PredicateAST::HasDesignation { kind } if kind == "GOADED" => {
@@ -1092,6 +1129,20 @@ fn eval_pred(
     })
 }
 
+/// The test of a `COUNT` of players: a filter without zones, order and number whose predicate is
+/// `IS_PLAYER` or a conjunction with it.
+pub(crate) fn counted_players(sel: &ObjectSelectorAST) -> Option<&PredicateAST> {
+    let ObjectSelectorAST::Filter(f) = sel else {
+        return None;
+    };
+    let test = f.predicate.as_deref()?;
+    let of_players = match test {
+        PredicateAST::And(all) => all.contains(&PredicateAST::IsPlayer),
+        one => *one == PredicateAST::IsPlayer,
+    };
+    (of_players && f.zones.is_none() && f.ordering.is_none() && f.count.is_none()).then_some(test)
+}
+
 /// A length as an `i64` (saturating).
 fn len_i64(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
@@ -1122,6 +1173,17 @@ pub fn eval_value(
             .x
             .or_else(|| env.undetermined())
             .ok_or(InterpError::MissingX),
+        ValueExpressionAST::Count(sel) if counted_players(sel).is_some() => {
+            let mut n = 0_i64;
+            if let Some(test) = counted_players(sel) {
+                for player in env.players() {
+                    if eval_predicate_player(env, ctx, test, player)? {
+                        n = n.saturating_add(1);
+                    }
+                }
+            }
+            Ok(n)
+        }
         ValueExpressionAST::Count(sel) => match last_known_count(env, ctx, sel)? {
             Some(n) => Ok(n),
             None => {
@@ -1568,6 +1630,12 @@ pub fn eval_value(
                     | "controller.startedGame"
                     | "controller.boons"
                     | "controller.spellsCastNotFromStartingDeck"
+                    | "controller.unlockedDoors"
+                    | "controller.diceRolledThisTurn"
+                    | "controller.energyLostThisTurn"
+                    | "game.playersLost"
+                    | "game.minCreatures"
+                    | "opponent.minCreatures"
                     | "controller.turnsTaken"
                     | "controller.startingLife"
                     | "controller.permanentLeft"
@@ -1625,6 +1693,16 @@ pub fn eval_value(
             env.condition_fact(ctx.controller, key)
                 .ok_or_else(|| InterpError::UnboundVariable(key.clone()))
         }
+        // CR 103.4. The starting life total of the player that a comparison tests.
+        ValueExpressionAST::Memory(key) if key == "affected.startingLife" => match ctx
+            .bindings
+            .get(super::resolve::AFFECTED_PLAYER)
+            .map(Vec::as_slice)
+        {
+            Some([Referent::Player(p)]) => env.condition_fact(*p, "controller.startingLife"),
+            _ => None,
+        }
+        .ok_or_else(|| InterpError::UnboundVariable(key.clone())),
         ValueExpressionAST::Memory(key) if key == "thatPlayer.monarch" => ctx
             .that_player
             .and_then(|p| env.condition_fact(p, "controller.monarch"))

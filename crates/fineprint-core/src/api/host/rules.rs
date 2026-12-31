@@ -126,6 +126,15 @@ impl World {
         })
     }
 
+    /// CR 101.2, 726.3. Whether `p` can't become the monarch.
+    pub(super) fn monarchy_prohibited(&self, p: PlayerId) -> bool {
+        self.live_rules().is_ok_and(|rules| {
+            rules
+                .applying(RuleKind::Prohibition, p)
+                .any(|e| e.action() == Some("BECOME_MONARCH"))
+        })
+    }
+
     /// CR 101.2, 701.23. Whether `p` can't search libraries.
     pub(super) fn search_prohibited(&self, p: PlayerId) -> bool {
         self.live_rules().is_ok_and(|rules| {

@@ -267,7 +267,7 @@ pub enum LayerModification {
     GrantScavengeAtManaCost,
     /// Layer 6 (CR 613.1f): removes every ability.
     RemoveAllAbilities,
-    /// Layer 6 (CR 613.1f): removes every ability that isn't a mana ability.
+    /// Layer 6 (CR 613.1f, 605.1): removes every ability that isn't a mana ability.
     RemoveNonmanaAbilities,
     /// Layer 6 (CR 613.1f): removes every keyword ability whose `keyword` is the keyword name
     /// of this string ([`crate::layers::keyword_id`]: `"flying"` and `"FLYING"` both remove a

@@ -521,6 +521,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         PredicateAST::SameAs { .. }
         | PredicateAST::CouldBeTargetOf { .. }
         | PredicateAST::CouldProduce { .. }
+        | PredicateAST::Targets { .. }
         | PredicateAST::AttachedTo { .. }
         | PredicateAST::HasAttached { .. }
         | PredicateAST::Blocks { .. }

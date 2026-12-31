@@ -717,7 +717,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/stack.rs", "nested_land") => kind == "PlayPermission",
         ("api/host/rules.rs", "keep_mana") => kind == "ManaRule",
         ("api/host/rules.rs", "life_prohibited") => kind == "LifeRule",
-        ("api/host/rules.rs", "search_prohibited") => kind == "Prohibition",
+        ("api/host/rules.rs", "search_prohibited" | "monarchy_prohibited") => kind == "Prohibition",
         ("api/host/rules.rs", "draw_prohibited" | "offers_reveal") => kind == "DrawRule",
         ("api/host/state.rs", "flip_prohibited") => kind == "Prohibition",
         ("api/host/instructions.rs", "prohibited") => kind == "Prohibition",
@@ -921,7 +921,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         | ("api/host/silent_shapes.rs", "cause_fault") => kind == "Prohibition",
         // Only refuses definitions.
         ("api/host/silent_shapes.rs", "ban_fault") => {
-            matches!(kind, "MaxHandSize" | "Prohibition" | "ZoneRule")
+            matches!(kind, "Evasion" | "MaxHandSize" | "Prohibition" | "ZoneRule")
         }
         ("api/host/combat.rs", "targeting_parts")
         | ("api/host/silent_shapes.rs", "targeting_fault") => kind == "TargetingRule",

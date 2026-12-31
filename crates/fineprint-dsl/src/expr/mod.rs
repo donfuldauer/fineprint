@@ -560,6 +560,12 @@ pub enum PredicateAST {
         /// The spell or ability on the stack.
         reference: ReferenceAST,
     },
+    /// `TARGETS` with `matches`: the spell or ability on the stack has a target for which the
+    /// predicate holds, a player or an object (CR 115.1).
+    Targets {
+        /// The test of one target.
+        matches: Box<PredicateAST>,
+    },
     /// `IS_MULTICOLORED`.
     IsMulticolored,
     /// `FACE_UP`.
@@ -1465,6 +1471,7 @@ impl PredicateAST {
             PredicateAST::CouldProduce { .. } => "COULD_PRODUCE",
             PredicateAST::HasAbility { .. } => "HAS_ABILITY",
             PredicateAST::CouldBeTargetOf { .. } => "COULD_BE_TARGET_OF",
+            PredicateAST::Targets { .. } => "TARGETS",
             PredicateAST::IsMulticolored => "IS_MULTICOLORED",
             PredicateAST::FaceUp => "FACE_UP",
             PredicateAST::FaceDown => "FACE_DOWN",
@@ -1565,6 +1572,9 @@ impl PredicateAST {
                 ReferenceAST::object_name(reference.name())?;
                 PredicateAST::CouldBeTargetOf { reference }
             }
+            "TARGETS" => PredicateAST::Targets {
+                matches: Box::new(PredicateAST::from_json(o.req("matches")?)?),
+            },
             "NO_ABILITIES" => PredicateAST::NoAbilities,
             "IS_MULTICOLORED" => PredicateAST::IsMulticolored,
             "FACE_UP" => PredicateAST::FaceUp,
@@ -1861,6 +1871,7 @@ impl Members for PredicateAST {
                 Ok(())
             }
             PredicateAST::AttackedLastTurn { defender } => m.serialize_entry("defender", defender),
+            PredicateAST::Targets { matches } => m.serialize_entry("matches", matches),
             PredicateAST::Blocks { reference }
             | PredicateAST::BlockedBy { reference }
             | PredicateAST::CouldBeTargetOf { reference }

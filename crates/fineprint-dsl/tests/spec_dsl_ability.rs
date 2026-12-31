@@ -164,7 +164,7 @@ const STEPS: [&str; 14] = [
     "MAIN",
 ];
 
-const TIMINGS: [&str; 18] = [
+const TIMINGS: [&str; 19] = [
     "INSTANT",
     "SORCERY",
     "YOUR_TURN",
@@ -183,6 +183,7 @@ const TIMINGS: [&str; 18] = [
     "OPPONENT_BEFORE_COMBAT",
     "BEFORE_BLOCKERS",
     "BEFORE_END_OF_COMBAT",
+    "NOT_DURING_COMBAT",
 ];
 
 const TIER_HINTS: [&str; 3] = ["CONTROL_ETB", "COPY_ETB", "BACK_FACE_ETB"];

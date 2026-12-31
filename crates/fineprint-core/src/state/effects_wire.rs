@@ -173,6 +173,7 @@ pub(super) enum ModificationWire {
     AddColors(ColorBitmask),
     AddAbility(AbilityAST),
     RemoveAllAbilities,
+    RemoveNonmanaAbilities,
     RemoveKeyword(String),
     ForbidKeyword(String),
     RemoveAbility {

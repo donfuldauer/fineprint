@@ -109,6 +109,18 @@ impl World {
             .collect()
     }
 
+    /// CR 709.5c. The unlocked doors of the permanents that `p` controls.
+    pub(super) fn unlocked_doors(&self, p: PlayerId) -> i64 {
+        let open = |id: ObjectId| {
+            let permanent = self.permanents.get(id).filter(|p| !p.status().phased_out);
+            let d = doors(permanent);
+            i64::from(d.left_unlocked) + i64::from(d.right_unlocked)
+        };
+        (self.permanents.ids().into_iter())
+            .filter(|&id| open(id) > 0 && self.live_controller(id) == Some(p))
+            .fold(0, |n, id| n.saturating_add(open(id)))
+    }
+
     // CR 709.5e: timing and the stack check are supplied by the special-action registry.
     pub(super) fn may_unlock(&self, id: ObjectId, p: PlayerId, half: SplitHalf) -> bool {
         let Some(permanent) = self.permanents.get(id) else {

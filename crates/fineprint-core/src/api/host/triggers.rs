@@ -1492,6 +1492,7 @@ impl World {
     }
 
     pub(super) fn detect_events(&mut self, events: &[TriggerEvent]) -> Result<(), Interrupt> {
+        self.record_die(events)?;
         let snap = self.clone();
         // CR 601.2i. The cast has been recorded and its target slots announced.
         // Keep one event for the spell even when several slots name the same object.

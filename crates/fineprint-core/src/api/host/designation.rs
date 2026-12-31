@@ -294,6 +294,9 @@ impl DesignationHost for World {
     fn monarch(&self) -> Option<PlayerId> {
         self.holder(MONARCH)
     }
+    fn may_become_monarch(&self, player: PlayerId) -> bool {
+        !self.monarchy_prohibited(player)
+    }
     fn set_monarch(&mut self, to: Option<PlayerId>) {
         self.exclusive(MONARCH, to);
     }

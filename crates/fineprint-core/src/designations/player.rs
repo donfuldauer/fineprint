@@ -24,7 +24,7 @@ const CREATURE_CONTROLLER: &str = "creatureController";
 /// [`DesignationChange::Monarch`] and returns `true`.
 pub fn become_monarch<H: DesignationHost>(host: &mut H, player: PlayerId) -> bool {
     let from = host.monarch();
-    if from == Some(player) {
+    if from == Some(player) || !host.may_become_monarch(player) {
         return false;
     }
     // CR 726.3: the current monarch ceases to be the monarch.

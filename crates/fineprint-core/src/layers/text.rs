@@ -261,6 +261,9 @@ pub fn resolve_predicate_words(
             most_common: *most_common,
             with_any: Box::new(resolve_selector_words(with_any, stream)?),
         },
+        PredicateAST::Targets { matches } => PredicateAST::Targets {
+            matches: Box::new(resolve_predicate_words(matches, stream)?),
+        },
         PredicateAST::HasAttached { selector } => PredicateAST::HasAttached {
             selector: Box::new(resolve_selector_words(selector, stream)?),
         },
