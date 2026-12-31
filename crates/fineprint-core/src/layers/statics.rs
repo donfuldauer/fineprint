@@ -518,6 +518,12 @@ fn count_predicate(p: &PredicateAST) -> bool {
                 | ReferenceAST::Affected,
             ..
         } => true,
+        // CR 607.2a. The cards exiled with the source, which no layer of a permanent changes.
+        PredicateAST::SharesAny {
+            with_any,
+            most_common: false,
+            ..
+        } => linked_exile(with_any).is_some(),
         // The object whose number is worked out (`numbers_by_object`).
         PredicateAST::SameAs {
             reference: ReferenceAST::Affected,
@@ -1084,6 +1090,9 @@ impl InterpEnv for StaticEnv<'_> {
             | "game.playersLost" => {
                 return self.board.starting?.noted_fact(player, key);
             }
+            _ if crate::interp::rolled_result(key).is_some() => {
+                return self.board.starting?.noted_fact(player, key);
+            }
             "opponent.minCreatures" | "game.minCreatures" => {
                 let mut counts: BTreeMap<PlayerId, i64> = (self.players().into_iter())
                     .filter(|p| key.starts_with("game.") || self.opponents(player, *p))
@@ -1334,6 +1343,13 @@ fn expression(
                     condition: None
                 }
             ) =>
+        {
+            expr.clone()
+        }
+        // CR 608.2i. The entries of this turn, as they were seen then.
+        V::History(q)
+            if matches!(q.as_ref(), H::PermanentsEnteredThisTurn { condition, turns: None, .. }
+                if condition.as_ref().is_none_or(frozen_entry_test)) =>
         {
             expr.clone()
         }
@@ -2404,14 +2420,15 @@ pub(crate) fn for_affected(
                     ObjectAttr::Counters(_)
                     | ObjectAttr::ManaValue
                     | ObjectAttr::ColorCount
+                    | ObjectAttr::AttacksThisTurn
                     | ObjectAttr::Attached(_)
                     | ObjectAttr::KeywordSum(_) => {
                         object.map_or(0, |(env, o)| crate::interp::object_attr(env, o, attr))
                     }
                     _ => {
                         return Err(unsupported(
-                            "AFFECTED has only COUNTERS, MANA_VALUE, COLOR_COUNT, ATTACHED and \
-                             KEYWORD_SUM",
+                            "AFFECTED has only COUNTERS, MANA_VALUE, COLOR_COUNT, \
+                             ATTACKS_THIS_TURN, ATTACHED and KEYWORD_SUM",
                         ));
                     }
                 };
@@ -3051,6 +3068,19 @@ fn gate_links<'a>(p: &'a PredicateAST, out: &mut Vec<&'a str>) {
     }
 }
 
+/// As [`frozen_spell_test`], for a permanent as it entered: also under whose control.
+fn frozen_entry_test(p: &PredicateAST) -> bool {
+    match p {
+        PredicateAST::And(ps) | PredicateAST::Or(ps) => ps.iter().all(frozen_entry_test),
+        PredicateAST::Not(inner) => frozen_entry_test(inner),
+        PredicateAST::IsToken => true,
+        PredicateAST::ControlledBy {
+            player: PlayerSelectorAST::Ref(ReferenceAST::Controller | ReferenceAST::EachOpponent),
+        } => true,
+        _ => frozen_spell_test(p),
+    }
+}
+
 /// Whether `p` asks only what the frozen view of a spell tells, whatever the layers do now.
 fn frozen_spell_test(p: &PredicateAST) -> bool {
     use PredicateAST as P;
@@ -3188,6 +3218,8 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
         ValueExpressionAST::Memory(key) if TURN_WINDOWS.contains(&key.as_str()) => true,
         // CR 508.1. Declared before now; the types of the attackers are read as they are.
         ValueExpressionAST::Memory(key) if key.starts_with("controller.attackedWith") => true,
+        // CR 706.3. Settled as the dice were rolled.
+        ValueExpressionAST::Memory(key) if crate::interp::rolled_result(key).is_some() => true,
         ValueExpressionAST::Memory(key) => matches!(
             key.as_str(),
             "controller.partySize"

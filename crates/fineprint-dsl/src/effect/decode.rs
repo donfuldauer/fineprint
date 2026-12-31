@@ -614,6 +614,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
         },
         "POPULATE" => I::Populate,
         "AMASS" => I::Amass {
+            player: opt(o, "player")?,
             n: req(o, "n")?,
             subtype: opt_string(o, "subtype")?,
             remember_as: opt_string(o, "rememberAs")?,

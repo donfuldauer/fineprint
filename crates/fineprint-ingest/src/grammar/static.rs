@@ -1129,7 +1129,9 @@ pub(crate) fn defined_stats<'a>(
 
 /// The memory key that a value of a static ability reads, unless it asks for the declared attackers.
 fn plain_memory(fields: &serde_json::Map<String, Value>) -> Option<&Value> {
-    let attackers = |key: &str| key.starts_with("controller.attackedWith");
+    let attackers = |key: &str| {
+        key.starts_with("controller.attackedWith") || key.starts_with("controller.rolledThisTurn.")
+    };
     let key = fields.get("MEMORY")?;
     (!key.as_str().is_some_and(attackers)).then_some(key)
 }

@@ -2336,9 +2336,10 @@ impl World {
                     _ => None,
                 };
                 if let Some(id) = entered
-                    && self
+                    && (self
                         .face(id)
                         .is_some_and(|f| super::play::keyword(f, "READ_AHEAD"))
+                        || self.given_read_ahead(id))
                 {
                     self.play.read_ahead.insert(id);
                 }

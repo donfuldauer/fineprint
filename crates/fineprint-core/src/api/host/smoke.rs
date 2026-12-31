@@ -154,6 +154,7 @@ impl SpellTrial {
         if !catalog.is_empty() {
             Arc::make_mut(&mut world.catalog).extend(catalog.clone());
         }
+        world.deem_past_facts();
         for (id, helper) in helpers {
             for (kind, &amount) in &helper.counters {
                 world

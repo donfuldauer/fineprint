@@ -195,7 +195,7 @@ impl Fixing<'_> {
                 with: Some(with), ..
             } => self.predicate(with),
             PredicateAST::Targets { matches } | PredicateAST::ControllerMatches { matches } => {
-                self.predicate(matches);
+                self.predicate(matches)
             }
             PredicateAST::CastFromZone {
                 player: Some(player),

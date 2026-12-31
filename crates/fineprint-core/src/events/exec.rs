@@ -902,7 +902,7 @@ impl EventContext<'_> {
                 } else {
                     0
                 };
-                let poison = if facts.infect {
+                let poison = if self.events.infects(&facts, p) {
                     outcome = Outcome::DamageWithoutLifeLoss;
                     self.events.sum(amount, toxic).ok_or(EventError::Overflow)?
                 } else {

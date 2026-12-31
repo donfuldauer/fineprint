@@ -131,6 +131,13 @@ impl World {
         for key in self.play.chronicle.designations(view.id, view.controller) {
             view.designations.insert(key.into());
         }
+        // The copy of a card's prepare spell that is cast.
+        if view.zone == Zone::Stack
+            && (self.zones.object(view.id))
+                .is_some_and(|o| self.events.markers().is_prepare_spell(o.card))
+        {
+            view.designations.insert("PREPARED_SPELL".into());
+        }
         for (role, ids) in &self.play.combat_declarations {
             if ids.contains(&view.id) {
                 view.designations.insert(role.clone());
@@ -233,6 +240,9 @@ impl InterpEnv for World {
             | "controller.dungeonsCompleted"
             | "controller.diceRolledThisTurn"
             | "controller.energyLostThisTurn"
+            | "controller.graveyardAbilitiesThisTurn"
+            | "controller.handAtTurnStart"
+            | "activePlayer.untappedLandsAtTurnStart"
             | "game.playersLost" => {
                 crate::layers::statics::StaticFacts::noted_fact(self, player, key)
             }
@@ -286,6 +296,9 @@ impl InterpEnv for World {
                 ) && self.game.turn().active_player() == Some(player),
             )),
             _ if key.starts_with("controller.attackedWith.") => self.attack_fact(player, key),
+            _ if key.starts_with(crate::interp::ROLLED) => {
+                crate::layers::statics::StaticFacts::noted_fact(self, player, key)
+            }
             "controller.spellsCastThisGame"
             | "controller.turnedFaceUpThisTurn"
             | "controller.cyclesThisTurn"
@@ -697,6 +710,9 @@ impl InterpEnv for World {
     }
     fn blocker_count(&self, attacker: ObjectId) -> i64 {
         self.permanents.blocker_count(attacker)
+    }
+    fn banded_together(&self, one: ObjectId, other: ObjectId) -> bool {
+        one != other && crate::combat::BlockState::attacking_band(self, one).contains(&other)
     }
     fn defending_player(&self, id: ObjectId) -> Option<PlayerId> {
         self.interp_env().defending_player(id)

@@ -720,6 +720,15 @@ impl FlowHost for World {
             .collect())
     }
 
+    fn vote_chooser(&self, voter: PlayerId) -> PlayerId {
+        // The latest of several such effects counts.
+        (self.play.rules)
+            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, voter)
+            .filter(|rule| rule.action() == Some(super::rules::CHOOSE_VOTES))
+            .last()
+            .map_or(voter, |rule| rule.controller)
+    }
+
     fn vote_finished(&mut self, votes: &[(PlayerId, VoteChoice)]) -> Result<(), Interrupt> {
         self.detect_vote(votes)
     }

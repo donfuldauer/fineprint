@@ -76,6 +76,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                     .or_else(|| super::payments::keyword_price_fault(rule))
                     .or_else(|| super::cost_laws::cost_law_fault(rule))
                     .or_else(|| ban_fault(rule))
+                    .or_else(|| super::loyalty_window::added_loyalty_fault(rule))
                     .or_else(|| cause_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
             });
@@ -145,7 +146,7 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
                 .all(|k| matches!(k.as_str(), "action" | "optional" | "players"));
         return (!sound).then(|| "EXTRA_VOTE: a ZONE_RULE with players and optional: true".into());
     }
-    if let Some(fault) = object_law_fault(rule) {
+    if let Some(fault) = object_law_fault(rule).or_else(|| super::rules::action_only_fault(rule)) {
         return Some(fault);
     }
     // Players described by a predicate, and numbers about the affected player (`live_rules`).
@@ -415,7 +416,8 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                     // A printed ability that changes damage is a REPLACEMENT ability.
                     StaticEffect::Rule(rule)
                         if super::damage_rules::keeps_damage(rule)
-                            || super::damage_rules::withers(rule) =>
+                            || super::damage_rules::withers(rule)
+                            || super::damage_rules::infects(rule) =>
                     {
                         super::damage_rules::damage_rule_fault(rule)
                     }

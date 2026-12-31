@@ -62,6 +62,7 @@ fn copy_of(except: Option<Value>) -> Instruction {
 
 fn amass(n: i64) -> Instruction {
     Instruction::Amass {
+        player: None,
         remember_as: None,
         n: lit(n),
         subtype: None,

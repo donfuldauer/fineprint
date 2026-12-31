@@ -1050,6 +1050,11 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
             player.encode_canonical(out);
             after_turn.encode_canonical(out);
         }
+        ExpiryHook::CombatOfNextTurnOf { player, after_turn } => {
+            out.push(9);
+            player.encode_canonical(out);
+            after_turn.encode_canonical(out);
+        }
     }
 }
 

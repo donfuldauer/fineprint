@@ -12,7 +12,7 @@ use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
 use crate::interp::InterpEnv;
 use crate::keywords::PaymentMethod;
 use crate::layers::RuleSet;
-use fineprint_dsl::ability::RuleKind;
+use fineprint_dsl::ability::{RuleKind, RuleModification};
 
 impl RuleSet {
     pub(super) fn graveyard_abilities_lost(&self, p: PlayerId) -> bool {
@@ -33,6 +33,36 @@ pub(super) fn life_floor_fault(rule: &fineprint_dsl::ability::RuleModification) 
     (rule.kind == RuleKind::LifeRule && !sound)
         .then(|| "LIFE_RULE floor is a positive number, for DAMAGE_LEAVES_ONE".into())
 }
+
+/// The action of a `ZONE_RULE` whose players reveal each card that they draw.
+pub(super) const REVEAL_DRAWS: &str = "REVEAL_DRAWS";
+
+/// Whether `rule` gives its players a draw in the draw step of each opponent.
+fn along(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::DrawRule
+        && (rule.params.get("action")).is_some_and(|v| v == "OPPONENTS_DRAW_STEP")
+}
+
+/// REQ-ING-008. What keeps a rule about draws or about the choice of votes from being carried out.
+pub(super) fn action_only_fault(rule: &RuleModification) -> Option<String> {
+    let action = rule.params.get("action")?.as_str()?;
+    let kind = match action {
+        "OPPONENTS_DRAW_STEP" => RuleKind::DrawRule,
+        REVEAL_DRAWS | CHOOSE_VOTES => RuleKind::ZoneRule,
+        _ => return None,
+    };
+    let known = |k: &String| matches!(k.as_str(), "action" | "players");
+    let sound = rule.kind == kind && rule.cost.is_none() && rule.params.keys().all(known);
+    (!sound).then(|| {
+        format!(
+            "{action}: a {} with players and nothing else",
+            kind.as_str()
+        )
+    })
+}
+
+/// The action of a `ZONE_RULE` whose controller chooses the votes of its players.
+pub(super) const CHOOSE_VOTES: &str = "CHOOSE_VOTES";
 
 impl World {
     // CR 101.2, 122.6. This is a prohibition on placement, not
@@ -218,6 +248,48 @@ impl World {
             })
     }
 
+    /// CR 504.1, 101.3. The draws that a `DRAW_RULE` with the action `OPPONENTS_DRAW_STEP` gives the
+    /// opponents of the active player in the draw step, after the active player's own draw.
+    pub(super) fn draw_along(
+        &mut self,
+        player: PlayerId,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        if self.game.turn().active_player() != Some(player) {
+            return Ok(());
+        }
+        let owed: Vec<_> = (self.game.turn_order().iter().copied())
+            .filter(|&p| InterpEnv::opponents(self, player, p) && !self.has_lost(p))
+            .map(|p| {
+                let rules = self.play.rules.applying(RuleKind::DrawRule, p);
+                (p, rules.filter(|r| along(&r.modification)).count())
+            })
+            .collect();
+        for (p, times) in owed {
+            for _ in 0..times {
+                for _ in 0..self.whole_draw(p, 1) {
+                    let draw = EventBatch::from_events(vec![GameEvent::Draw { player: p }]);
+                    crate::effects::EffectHost::emit(self, choices, draw)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// CR 701.20a. Reveals the drawn card `id` if a rule lets `player` reveal every card drawn.
+    fn show_draw(&mut self, player: PlayerId, id: ObjectId) -> Result<(), Interrupt> {
+        let shown = (self.play.rules.applying(RuleKind::ZoneRule, player))
+            .any(|r| r.action() == Some(REVEAL_DRAWS));
+        if shown && self.zones.object(id).is_some() {
+            self.play
+                .knowledge
+                .reveal_to_all(&self.zones, id)
+                .map_err(|e| failure(format!("revealed draw: {e:?}")))?;
+            self.publish(Domain::CardRevealed { object: id });
+        }
+        Ok(())
+    }
+
     // CR 702.94a. The first card a player draws in a turn may be revealed as it is drawn.
     // The linked trigger reads the mark, so this comes before the draw is observed. The
     // reveal itself follows the move of the card into the hand.
@@ -237,6 +309,9 @@ impl World {
                 _ => None,
             })
             .collect();
+        for &(player, id) in &draws {
+            self.show_draw(player, id)?;
+        }
         let mut seen = std::collections::BTreeSet::new();
         for &(player, id) in &draws {
             if !seen.insert(player) {

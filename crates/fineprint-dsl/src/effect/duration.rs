@@ -58,6 +58,9 @@ pub enum DurationAST {
         player: PlayerSelectorAST,
         /// The effect applies during that turn only (JSON `fromTurnStart`, `true` when given).
         from_turn_start: bool,
+        /// The effect ends with the first combat phase of that turn, or with the turn if it has
+        /// none (JSON `endsWithCombat`, `true` when given).
+        ends_with_combat: bool,
     },
 }
 
@@ -137,6 +140,11 @@ impl FromJson for DurationAST {
                     Some(Value::Bool(true)) => true,
                     Some(_) => return Err("fromTurnStart must be true".to_owned()),
                 },
+                ends_with_combat: match o.opt("endsWithCombat")? {
+                    None => false,
+                    Some(Value::Bool(true)) => true,
+                    Some(_) => return Err("endsWithCombat must be true".to_owned()),
+                },
             },
             other => return Err(format!("unknown duration kind {other:?}")),
         };
@@ -158,8 +166,12 @@ impl Members for DurationAST {
             DurationAST::UntilEndOfNextTurnOf {
                 player,
                 from_turn_start,
+                ends_with_combat,
             } => {
                 m.serialize_entry("player", player)?;
+                if *ends_with_combat {
+                    m.serialize_entry("endsWithCombat", ends_with_combat)?;
+                }
                 if *from_turn_start {
                     m.serialize_entry("fromTurnStart", from_turn_start)?;
                 }

@@ -247,6 +247,15 @@ impl crate::layers::statics::StaticFacts for World {
                 let visited = &self.play.chronicle.venues;
                 Some(visited.get(&player).copied().unwrap_or(0))
             }
+            "controller.graveyardAbilitiesThisTurn" => {
+                Some(self.play.chronicle.graveyard_activations(player))
+            }
+            "controller.handAtTurnStart" => Some(self.turn_start_count(player, key)),
+            "activePlayer.untappedLandsAtTurnStart" => {
+                let active = self.game.turn().active_player()?;
+                Some(self.turn_start_count(active, key))
+            }
+            _ if key.starts_with(crate::interp::ROLLED) => Some(self.turn_start_count(player, key)),
             // CR 104.3. Everyone who has lost, also those who have left the game.
             "game.playersLost" => {
                 let lost = |p: &&crate::state::PlayerState| p.designation(LOST_THE_GAME).is_some();
@@ -1948,7 +1957,7 @@ impl TurnHost for World {
                 EventBatch::from_events(vec![GameEvent::Draw { player }]),
             )?;
         }
-        Ok(())
+        self.draw_along(player, choices)
     }
 
     fn hand(&self, player: PlayerId) -> Vec<ObjectId> {
@@ -2370,6 +2379,8 @@ mod feat_41_tests;
 mod feat_42_tests;
 #[cfg(test)]
 mod feat_43_tests;
+#[cfg(test)]
+mod feat_44_tests;
 #[cfg(test)]
 mod feat_4_tests;
 #[cfg(test)]

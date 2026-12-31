@@ -1157,6 +1157,7 @@ fn req_dsl_010_counter_entry_rejects_other_families() {
         (Instruction::Populate, "POPULATE"),
         (
             Instruction::Amass {
+                player: None,
                 remember_as: None,
                 n: lit(1),
                 subtype: None,

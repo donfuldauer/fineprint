@@ -777,6 +777,7 @@ fn populate_several_asks() {
 
 fn amass(n: i64) -> Instruction {
     Instruction::Amass {
+        player: None,
         remember_as: None,
         n: lit(n),
         subtype: None,
@@ -980,6 +981,7 @@ fn populate_bad_answer_fails() {
 #[test]
 fn amass_printed_subtypes_are_additive() {
     let op = |name: &str| Instruction::Amass {
+        player: None,
         remember_as: None,
         n: lit(2),
         subtype: Some(name.to_owned()),

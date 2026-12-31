@@ -269,6 +269,9 @@ pub fn resolve_predicate_words(
         PredicateAST::Targets { matches } => PredicateAST::Targets {
             matches: Box::new(resolve_predicate_words(matches, stream)?),
         },
+        PredicateAST::ControllerMatches { matches } => PredicateAST::ControllerMatches {
+            matches: Box::new(resolve_predicate_words(matches, stream)?),
+        },
         PredicateAST::HasAttached { selector } => PredicateAST::HasAttached {
             selector: Box::new(resolve_selector_words(selector, stream)?),
         },
