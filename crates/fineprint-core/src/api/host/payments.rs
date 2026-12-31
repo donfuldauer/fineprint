@@ -41,6 +41,23 @@ use fineprint_dsl::expr::{
 };
 use fineprint_dsl::mana::{Color, ManaSymbol};
 
+/// The variable for the card that was sacrificed for the cost of the spell or ability, as it is
+/// after that (CR 400.7, 608.2h).
+const COST_SACRIFICED: &str = "$costSacrificed";
+/// Where the payment stores the id of that card: 0 if no player can see it, or none was moved.
+pub(super) const SACRIFICED_CARD: &str = "cost.object.sacrificed.card";
+
+/// Binds [`COST_SACRIFICED`] if the payment behind `ctx` recorded one sacrificed object.
+pub(super) fn bind_sacrificed(ctx: &mut EvalContext) {
+    let Some(crate::interp::ChosenValue::Number(n)) = ctx.chosen.get(SACRIFICED_CARD) else {
+        return;
+    };
+    let card = u64::try_from(*n).ok().filter(|&n| n > 0);
+    let items = card.map(|n| Referent::Object(ObjectId::new(n)));
+    ctx.bindings
+        .insert(COST_SACRIFICED.into(), items.into_iter().collect());
+}
+
 type PriceSet = std::collections::BTreeSet<usize>;
 type TargetPrices = BTreeMap<PriceSet, usize>;
 
@@ -6074,12 +6091,55 @@ impl World {
                     }
                 }
             }
+            if paid.is_ok()
+                && let (CostAction::Sacrifice, [object]) = (&action, objects.as_slice())
+                && self.uses_text(&[&format!("\"{COST_SACRIFICED}\"")])
+            {
+                let n = self.card_after_sacrifice(*object, before_payment as u64);
+                if local_payment {
+                    if let Some((_, attrs)) = &mut self.play.hooks.paid_attributes {
+                        attrs.insert(SACRIFICED_CARD.into(), n);
+                    }
+                } else {
+                    self.memories
+                        .get_mut_or_default(id)
+                        .set_choice(SACRIFICED_CARD, crate::memory::ChoiceValue::Number(n));
+                }
+            }
             match paid {
                 Ok(paid) => done.library_touching |= paid.library_touching,
                 Err(error) => return Ok(Err(error)),
             }
         }
         Ok(Ok(done))
+    }
+    /// CR 400.7. The object that `object` became as it was sacrificed in a batch of the log since
+    /// `since`, in a zone that every player sees. 0 if there is none.
+    fn card_after_sacrifice(&self, object: ObjectId, since: u64) -> i64 {
+        self.events
+            .log()
+            .batches_since(since)
+            .iter()
+            .flat_map(|batch| &batch.events)
+            .find_map(|entry| match (entry.instance.event(), &entry.outcome) {
+                (
+                    GameEvent::ZoneChange {
+                        object: moved,
+                        cause: ZoneChangeCause::Sacrifice,
+                        ..
+                    },
+                    crate::events::Outcome::ZoneChange(m),
+                ) if *moved == object => Some(m),
+                _ => None,
+            })
+            .filter(|m| {
+                matches!(
+                    m.to.kind(),
+                    ZoneKind::Graveyard | ZoneKind::Exile | ZoneKind::Command
+                )
+            })
+            .and_then(|m| i64::try_from(m.new.get()).ok())
+            .unwrap_or_default()
     }
     // CR 106.6, 609.4. Only the set of permitted assignments
     // changes. Mana units retain their actual color and restrictions.

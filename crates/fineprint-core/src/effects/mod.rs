@@ -316,6 +316,11 @@ pub trait EffectHost: InterpEnv {
         None
     }
 
+    /// The abilities on the stack from the bottom up, without the one that resolves with `ctx`.
+    fn stack_abilities(&self, _ctx: &EvalContext) -> Vec<ObjectId> {
+        Vec::new()
+    }
+
     /// CR 701.6a. Remove this instance without resolving it or moving its source.
     fn counter_stack_ability(&mut self, _id: ObjectId) {}
     /// Whether the "until" event of `duration` already happened since the resolving spell or

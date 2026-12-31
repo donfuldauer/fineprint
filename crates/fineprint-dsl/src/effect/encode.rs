@@ -178,10 +178,24 @@ impl Instruction {
                 ..
             } => Err("choose only one counter payment".into()),
             I::CounterSpell {
-                abilities: Some(true),
+                abilities: Some(super::CounterAbilities::Also(true) | super::CounterAbilities::Only),
                 destination: Some(_),
                 ..
             } => Err("an ability has no alternate destination".into()),
+            I::CounterSpell {
+                abilities: Some(super::CounterAbilities::Also(true) | super::CounterAbilities::Only),
+                objects: crate::expr::ObjectSelectorAST::Filter(f),
+                ..
+            } if f.zones.as_deref() != Some(&[crate::expr::Zone::Stack])
+                || f.count.is_some()
+                || f.ordering.is_some()
+                || !f.predicate.as_deref().is_none_or(fits_abilities) =>
+            {
+                Err(
+                    "abilities are filtered by their controller and SELF alone, on the STACK"
+                        .into(),
+                )
+            }
             I::CounterSpell {
                 unless: Some(c), ..
             } => crate::ability::CostAST::ordinary(c, "unless"),
@@ -1220,7 +1234,9 @@ impl Instruction {
                 from,
                 objects,
                 kind,
+                each,
             } => {
+                put_opt(m, "each", each.as_ref())?;
                 put_opt(m, "from", from.as_ref())?;
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "kind", kind.as_ref())
@@ -1386,5 +1402,17 @@ impl Instruction {
             | I::Unless { .. }
             | I::ChooseMode { .. } => self.nested_members(m),
         }
+    }
+}
+
+/// Whether `p` can be asked of an ability on the stack, which has no characteristics of a card.
+fn fits_abilities(p: &crate::expr::PredicateAST) -> bool {
+    use crate::expr::{PredicateAST as P, ReferenceAST};
+    match p {
+        P::And(ps) | P::Or(ps) => ps.iter().all(fits_abilities),
+        P::Not(p) => fits_abilities(p),
+        P::ControlledBy { .. } => true,
+        P::SameAs { reference } => *reference == ReferenceAST::SelfRef,
+        _ => false,
     }
 }

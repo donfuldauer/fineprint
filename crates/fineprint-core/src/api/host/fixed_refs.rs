@@ -189,6 +189,11 @@ impl Fixing<'_> {
         let fixed = match v {
             ValueExpressionAST::Literal(_) => false,
             ValueExpressionAST::X | ValueExpressionAST::Memory(_) => true,
+            // Each tested object's own number, whenever it is tested.
+            ValueExpressionAST::Attr {
+                reference: ReferenceAST::Affected,
+                ..
+            } => false,
             ValueExpressionAST::Attr { reference, .. }
             | ValueExpressionAST::PlayerAttr { reference, .. } => !open_group(reference),
             ValueExpressionAST::Aggregate { selector: s, .. }
@@ -286,6 +291,16 @@ impl World {
         ctx: &EvalContext,
         rule: &mut RuleModification,
     ) -> Result<(), String> {
+        // CR 305.2, 608.2h. So is a number of additional land plays.
+        if rule.kind == RuleKind::AdditionalLandPlay
+            && let Some(count) = rule.params.get_mut("count")
+            && !count.is_number()
+        {
+            let expr: ValueExpressionAST =
+                serde_json::from_value(count.clone()).map_err(|e| format!("{e:?}"))?;
+            let n = eval_value(self, ctx, &expr).map_err(|e| format!("{e:?}"))?;
+            *count = json!(n.clamp(0, MAX_LITERAL));
+        }
         if rule.params.contains_key("amountFor") {
             return Ok(());
         }

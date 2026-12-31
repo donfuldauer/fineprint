@@ -96,6 +96,8 @@ const EVENT_KINDS: [&str; 70] = [
     "DUNGEON_COMPLETED",
     "PROLIFERATED",
     "STICKER_PLACED",
+    "PLOTTED",
+    "CLASHED",
 ];
 
 const RULE_KINDS: [&str; 36] = [

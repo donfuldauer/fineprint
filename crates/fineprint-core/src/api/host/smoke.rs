@@ -871,6 +871,12 @@ impl World {
             }
             let view = payment.object(object).ok_or("missing trial payment")?;
             let record = self.memories.get_mut_or_default(id);
+            if verb == "sacrificed" {
+                record.set_choice(
+                    super::payments::SACRIFICED_CARD,
+                    crate::memory::ChoiceValue::Number(0),
+                );
+            }
             for (stat, amount) in [
                 ("power", view.power.unwrap_or_default()),
                 ("toughness", view.toughness.unwrap_or_default()),

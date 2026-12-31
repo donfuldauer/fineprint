@@ -158,7 +158,8 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                             && ["ability", "uses"]
                                 .iter()
                                 .any(|k| rule.params.contains_key(*k))
-                            || super::replacement::is_dying_rule(rule) =>
+                            || super::replacement::is_dying_rule(rule)
+                            || super::replacement::is_entry_rule(rule) =>
                     {
                         Some("a static ability has no rule that replaces an event".into())
                     }

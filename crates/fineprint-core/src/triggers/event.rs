@@ -194,7 +194,9 @@ pub(crate) fn subject_shape(kind: EventKind) -> SubjectShape {
         K::Sought | K::Conjured | K::Specialized => (PlayerSubject::Named, true),
         K::CardPlayed => (PlayerSubject::Named, true),
         K::SearchedLibrary | K::Shuffled => (PlayerSubject::Named, false),
-        K::DungeonCompleted | K::Proliferated => (PlayerSubject::Named, false),
+        K::DungeonCompleted | K::Proliferated | K::Clashed => (PlayerSubject::Named, false),
+        // The player who may cast it, and the card in exile.
+        K::Plotted => (PlayerSubject::Named, true),
         // CR 111.2: the creator of the token.
         K::TokenCreated => (PlayerSubject::Named, true),
         // CR 112.2: who cast the spell or activated the ability, or controlled the ability that
@@ -394,13 +396,21 @@ fn trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Trigge
     }
     for record in &executed.unattached {
         // CR 701.3d, CR 603.10c
-        out.push(unattached_event(record.attachment));
+        out.push(unattached_event(record));
     }
 }
 
-/// The `UNATTACHED` occurrence of `attachment` (CR 701.3d, CR 603.10c).
-pub(crate) fn unattached_event(attachment: ObjectId) -> TriggerEvent {
-    TriggerEvent::new(vec![EventKind::Unattached]).with_same_object(attachment)
+/// The `UNATTACHED` occurrence of a removed link (CR 701.3d, CR 603.10c). Its field `host` is what
+/// the attachment was attached to.
+pub(crate) fn unattached_event(record: &crate::events::UnattachRecord) -> TriggerEvent {
+    use crate::permanent::AttachTarget;
+    let host = match record.host {
+        AttachTarget::Permanent(id) | AttachTarget::Card(id) => EventField::Object(id),
+        AttachTarget::Player(id) => EventField::Player(id),
+    };
+    TriggerEvent::new(vec![EventKind::Unattached])
+        .with_same_object(record.attachment)
+        .with_field("host", host)
 }
 
 /// Appends the occurrences of one executed event itself to `out` (none if no trigger can
@@ -564,7 +574,16 @@ fn own_trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Tr
         }
         // CR 701.3d, CR 603.10c: one occurrence for the event itself, whatever its records.
         GameEvent::Unattach { attachment } | GameEvent::UnattachFrom { attachment, .. } => {
-            unattached_event(*attachment)
+            match executed
+                .unattached
+                .iter()
+                .find(|r| r.attachment == *attachment)
+            {
+                Some(record) => unattached_event(record),
+                None => {
+                    TriggerEvent::new(vec![EventKind::Unattached]).with_same_object(*attachment)
+                }
+            }
         }
         // Turn structure, copy and face-down events have no event-matcher kind here.
         _ => return,

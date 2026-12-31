@@ -490,7 +490,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             },
         },
         "COUNTER_SPELL" => I::CounterSpell {
-            abilities: opt_bool(o, "abilities")?,
+            abilities: opt(o, "abilities")?,
             destination: opt(o, "destination")?,
             generic_unless: opt(o, "genericUnless")?,
             objects: req(o, "objects")?,
@@ -519,6 +519,13 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             up_to: opt_bool(o, "upTo")?,
         },
         "COPY_COUNTERS" => I::CopyCounters {
+            each: o
+                .opt("each")?
+                .map(|n| match u32_of(n, "each")? {
+                    0 => Err("each must be at least 1".to_owned()),
+                    n => Ok(n),
+                })
+                .transpose()?,
             from: opt(o, "from")?,
             objects: req(o, "objects")?,
             kind: opt_string(o, "kind")?,

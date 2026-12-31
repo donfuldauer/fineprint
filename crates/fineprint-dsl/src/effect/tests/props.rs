@@ -706,6 +706,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
                 .collect(),
         },
         74 => I::CopyCounters {
+            each: (pick(rng, 2) == 0).then_some(1),
             from: (pick(rng, 2) == 0).then(|| sel(rng)),
             objects: sel(rng),
             kind: (pick(rng, 2) == 0).then(|| s(rng)),
@@ -1053,7 +1054,12 @@ const SHAPES: [Shape; 87] = [
     ),
     ("CHOOSE_FROM", &["choice", "bind", "body"], &[], &[]),
     ("DEAL_DAMAGE_GROUP", &["body"], &[], &[]),
-    ("COPY_COUNTERS", &["objects"], &["from", "kind"], &[]),
+    (
+        "COPY_COUNTERS",
+        &["objects"],
+        &["from", "kind", "each"],
+        &[],
+    ),
     (
         "LIBRARY_UNTIL",
         &["player", "filter", "body"],

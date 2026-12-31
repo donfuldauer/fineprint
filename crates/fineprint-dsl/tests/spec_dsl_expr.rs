@@ -102,7 +102,7 @@ const PLAYER_ATTRS: [&str; 5] = [
     "GRAVEYARD_SIZE",
 ];
 
-const DISTINCT_ATTRS: [&str; 8] = [
+const DISTINCT_ATTRS: [&str; 9] = [
     "CARD_TYPE",
     "SUBTYPE",
     "SUPERTYPE",
@@ -111,6 +111,7 @@ const DISTINCT_ATTRS: [&str; 8] = [
     "MANA_VALUE",
     "POWER",
     "TOUGHNESS",
+    "CREATURE_TYPE",
 ];
 
 const ORDER_BY: [&str; 5] = [
