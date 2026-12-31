@@ -110,7 +110,9 @@ fn facts(card: &Evaluated) -> KeywordFacts {
 pub(super) fn names_affected(raw: &serde_json::Value) -> bool {
     match raw {
         serde_json::Value::Object(map) => {
-            map.get("ref").is_some_and(|r| r == "AFFECTED") || map.values().any(names_affected)
+            // In `ATTR` it is the object that the rule judges, not its player.
+            map.get("ref").is_some_and(|r| r == "AFFECTED")
+                || map.iter().any(|(key, v)| key != "ATTR" && names_affected(v))
         }
         serde_json::Value::Array(all) => all.iter().any(names_affected),
         _ => false,
