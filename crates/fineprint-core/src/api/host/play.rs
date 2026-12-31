@@ -2633,7 +2633,7 @@ impl World {
         self.play.costs = self.play.rules.cost_stages(p);
         match action {
             ChoiceResponse::PlayLand { object, face_index } => {
-                let spent = self.spent_grant(p, *object, None);
+                let spent = self.spent_grant(choices, p, *object, None)?;
                 let limited = if spent.is_none() {
                     self.limited_land(p, *object)
                 } else {
@@ -3486,7 +3486,7 @@ impl World {
         };
         let spent_grant = match &req.kind {
             CastKind::Spell { .. } if !during_resolution => {
-                self.spent_grant(req.caster, req.object, Some(req))
+                self.spent_grant(ctx, req.caster, req.object, Some(req))?
             }
             _ => None,
         };
@@ -4348,22 +4348,71 @@ impl World {
     /// `cast` says: the oldest one, and none if something else allows the same play.
     fn spent_grant(
         &self,
+        choices: &mut ChoiceContext<'_>,
         p: PlayerId,
         object: ObjectId,
         cast: Option<&CastRequest>,
-    ) -> Option<u64> {
-        let (group, _) = self.play.hooks.grants.iter().find_map(|(g, expiry)| {
+    ) -> Result<Option<u64>, Interrupt> {
+        let mut groups = Vec::new();
+        for (g, expiry) in &self.play.hooks.grants {
             let covers = match cast {
                 Some(req) => self.grant_supports_mode(req, g, expiry),
                 None => {
                     g.who == p && g.object == object && self.may_use_play_grant(g, expiry, true)
                 }
             };
-            g.limit.filter(|_| covers)
-        })?;
+            if let Some((group, _)) = g.limit.filter(|_| covers)
+                && !groups.contains(&group)
+            {
+                groups.push(group);
+            }
+        }
+        let Some(&oldest) = groups.first() else {
+            return Ok(None);
+        };
         let mut other = self.clone();
         other.play.hooks.grants.retain(|(g, _)| g.limit.is_none());
-        (!other.play_allowed(p, object, cast)).then_some(group)
+        if other.play_allowed(p, object, cast) {
+            return Ok(None);
+        }
+        if groups.len() == 1 {
+            return Ok(Some(oldest));
+        }
+        // CR 601.2b. Several of them allow this play, and only the one that the player names is
+        // used up.
+        let labels: Vec<String> = (groups.iter().enumerate())
+            .map(|(i, group)| self.grant_label(i + 1, *group, object))
+            .collect();
+        let word = replacement::text(choices, p, object, "ANCHOR_WORD", labels.clone())?;
+        let at = labels.iter().position(|l| *l == word);
+        Ok(at.and_then(|at| groups.get(at).copied()))
+    }
+
+    /// The words for the permission `group` among several for `object`: what else it is for. A card
+    /// that is face down is only counted.
+    fn grant_label(&self, number: usize, group: u64, object: ObjectId) -> String {
+        let mut others = BTreeSet::new();
+        for (g, _) in &self.play.hooks.grants {
+            if g.object != object && g.limit.is_some_and(|(id, _)| id == group) {
+                others.insert(g.object);
+            }
+        }
+        let mut names = Vec::new();
+        let mut hidden = 0_usize;
+        for id in others {
+            let open = self.zones.object(id).is_some_and(|o| {
+                matches!(o.zone, ZoneId::Exile | ZoneId::Graveyard(_)) && !o.face_down
+            });
+            match crate::interp::InterpEnv::object(self, id).filter(|_| open) {
+                Some(view) => names.extend(view.characteristics.names),
+                None => hidden += 1,
+            }
+        }
+        if hidden > 0 {
+            names.push(format!("{hidden} hidden"));
+        }
+        let names = names.join(", ").replace(char::is_control, " ");
+        format!("Permission {number} ({names})")
     }
 
     /// Whether `p` may play the land `object`, or cast it as `cast` says.
@@ -5654,6 +5703,17 @@ impl World {
                 });
             }
         }
+        let offered = self.offered_payments(p).into_iter().map(|(id, _)| id);
+        for object in offered.collect::<BTreeSet<_>>() {
+            if !(self.payable_routes(p, object, super::offers::PAY_COST)).is_empty() {
+                out.push(SpecialCandidate {
+                    kind: super::offers::PAY_COST.into(),
+                    object,
+                    could_begin_to_cast: false,
+                    available: true,
+                });
+            }
+        }
         if let Some(&(object, _)) = self.play.companions.get(&p)
             && !self.payable_routes(p, object, "COMPANION").is_empty()
         {
@@ -5749,6 +5809,9 @@ impl World {
         }
         if action_kind == super::specials::IGNORE {
             return self.ignore_named(p, id, route);
+        }
+        if let Some(offer) = &route.offer {
+            return self.payment_made(p, id, offer);
         }
         if action_kind == "COMPANION" {
             return self.take_companion(p, id);

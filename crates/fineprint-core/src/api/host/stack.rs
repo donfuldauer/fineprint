@@ -420,7 +420,7 @@ impl CopyState for World {
                     _ => None,
                 })
                 .collect();
-            if let Err(err) = self.targeted_all(controller, id, new, players) {
+            if let Err(err) = self.targeted_all(controller, id, new, players, old.is_empty()) {
                 self.play.error = Some(err);
             }
         }

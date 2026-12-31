@@ -5,7 +5,7 @@
 //! The announce procedure: steps 0-5 of casting a spell or activating an ability (REQ-CAST-001;
 //! CR 601.2, 601.2a-601.2e, 601.3, 602.2, 734).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::hash::Digest;
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
@@ -14,9 +14,10 @@ use serde_json::Value;
 
 use crate::actions::{ACTION_ACTIVATE, ACTION_CAST};
 use crate::choice::{
-    ChoiceContext, ChoiceError, ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason,
-    ChoiceResponse, ChoiceTarget, ChoiceType, DefinitionError, ENUMERATION_LIMIT, Interrupt,
-    PendingChoiceRequest, TargetSlot, ValidatorContract, ValidatorRule,
+    AllowedValues, ChoiceContext, ChoiceError, ChoiceOption, ChoiceOptions, ChoicePayload,
+    ChoiceReason, ChoiceResponse, ChoiceTarget, ChoiceType, ChoiceValue, DefinitionError,
+    ENUMERATION_LIMIT, Interrupt, PendingChoiceRequest, TargetSlot, ValidatorContract,
+    ValidatorRule,
 };
 use crate::layers::{RuleEntry, RuleSet};
 use crate::txn::{Transactional, Transactions, TxnId};
@@ -298,6 +299,16 @@ pub trait CastState: Transactional {
         None
     }
 
+    /// Whether chance picks the targets of this ability (CR 115.1, 602.2b).
+    fn draws_targets(&self, _req: &CastRequest) -> bool {
+        false
+    }
+
+    /// A number below `n` from the generator of the match. `n` isn't 0.
+    fn draw_below(&mut self, _n: u64) -> u64 {
+        0
+    }
+
     /// Slot `slot` of [`CastState::target_slots`] as `chooser` sees it.
     fn slot_chosen_by(
         &self,
@@ -305,7 +316,7 @@ pub trait CastState: Transactional {
         modes: &[u32],
         costs: &CostChoice,
         slot: usize,
-        _chooser: PlayerId,
+        (_chooser, _chosen): (PlayerId, &[Vec<ChoiceTarget>]),
     ) -> TargetSlotSpec {
         let mut slots = self.target_slots(req, modes, costs);
         slots.swap_remove(slot)
@@ -618,6 +629,22 @@ fn run<S: CastState>(
         }
         slots.push(slot_request(slot, legal));
     }
+    if state.draws_targets(req) {
+        for slot in &mut slots {
+            let mut drawn = Vec::new();
+            for _ in 0..slot.min {
+                let at = txn.state_mut().draw_below(usize_to_u64(slot.legal.len()));
+                let at = usize::try_from(at).unwrap_or(0);
+                if at < slot.legal.len() {
+                    drawn.push(slot.legal.remove(at));
+                }
+            }
+            drawn.sort_unstable();
+            slot.legal = drawn;
+        }
+    }
+    let state = txn.state();
+    demand_targets(state, ctx, req, stack_object, &mut slots)?;
     let mut settled = Vec::new();
     let targets = if slots.is_empty() {
         Vec::new()
@@ -903,6 +930,99 @@ pub(crate) fn targeting_allows<S: CastState>(
             && !(ignore_hexproof && t.keyword == Keyword::Hexproof)
             && !(ignore_shroud && t.keyword == Keyword::Shroud)
     })
+}
+
+/// CR 101.2, 601.2c. The targets of which the player has to choose at least one, for each source
+/// of a `TARGETING_RULE` with the effect `REQUIRE`. Equal sets count once.
+fn required_targets<S: CastState>(state: &S, req: &CastRequest) -> Vec<BTreeSet<ChoiceTarget>> {
+    let mut found: BTreeMap<Option<ObjectId>, BTreeSet<ChoiceTarget>> = BTreeMap::new();
+    for e in state.rule_set().entries(RuleKind::TargetingRule) {
+        if opt_str(e, "effect") == Ok(Some("REQUIRE"))
+            && e.applies_to(req.caster)
+            && let Ok(Some(id)) = opt_u64(e, "target_object")
+        {
+            let one = ChoiceTarget::Object(ObjectId::new(id));
+            found.entry(e.source).or_default().insert(one);
+        }
+    }
+    let sets: BTreeSet<_> = found.into_values().collect();
+    sets.into_iter().collect()
+}
+
+/// CR 101.2, 601.2c. Makes one slot take a target that a rule requires, if one can. The player
+/// says which slot if there are several.
+fn demand_targets<S: CastState>(
+    state: &S,
+    ctx: &mut ChoiceContext<'_>,
+    req: &CastRequest,
+    stack_object: ObjectId,
+    slots: &mut [TargetSlot],
+) -> Result<(), Interrupt> {
+    for some in required_targets(state, req) {
+        let met = |s: &TargetSlot| {
+            s.min > 0 && !s.legal.is_empty() && s.legal.iter().all(|t| some.contains(t))
+        };
+        if slots.iter().any(met) {
+            continue;
+        }
+        let free = |s: &TargetSlot| s.constraint.is_none() && s.groups.is_empty();
+        let able: Vec<usize> = (0..slots.len())
+            .filter(|&i| {
+                let s = &slots[i];
+                s.max > 0
+                    && s.previous.is_none()
+                    && (free(s) || s.max == 1)
+                    && s.legal.iter().any(|t| some.contains(t))
+            })
+            .collect();
+        let at = match able.as_slice() {
+            [] => continue,
+            [one] => *one,
+            several => {
+                let words: Vec<String> = several
+                    .iter()
+                    .map(|i| format!("Target {}", i + 1))
+                    .collect();
+                let first = ChoiceValue::Text(words[0].clone());
+                let r = request(
+                    ctx,
+                    req,
+                    ChoiceType::ChooseOptionOrValue,
+                    "CR 601.2c",
+                    stack_object,
+                    (1, 1),
+                    ChoiceResponse::SubmitChoiceValue { value: first },
+                    ChoiceOptions::Enumerated(
+                        (words.iter().cloned())
+                            .map(|w| ChoiceOption::Text(w))
+                            .collect(),
+                    ),
+                    ChoicePayload::ChooseOptionOrValue {
+                        option_type: "TARGET_SLOT".into(),
+                        allowed: AllowedValues::Texts(words.clone()),
+                    },
+                );
+                let named = match ask_checked(ctx, r)? {
+                    ChoiceResponse::SubmitChoiceValue {
+                        value: ChoiceValue::Text(word),
+                    } => words.iter().position(|w| *w == word),
+                    other => return Err(unexpected(&other, ChoiceType::ChooseOptionOrValue)),
+                };
+                match named.and_then(|n| several.get(n)) {
+                    Some(at) => *at,
+                    None => return Err(procedure_error("unknown target slot".into())),
+                }
+            }
+        };
+        let slot = &mut slots[at];
+        slot.min = slot.min.max(1);
+        if slot.max == 1 {
+            slot.legal.retain(|t| some.contains(t));
+        } else {
+            slot.constraint = Some(crate::choice::TargetConstraint::Includes(some));
+        }
+    }
+    Ok(())
 }
 
 /// The legal candidates of a slot, ascending without duplicates (R3): the predicate
@@ -1449,7 +1569,7 @@ fn ask_each_chooser<S: CastState>(
         let mut able = Vec::new();
         let choosers = state.slot_choosers(req, modes, costs, i, &targets);
         for player in choosers.unwrap_or_default() {
-            let spec = state.slot_chosen_by(req, modes, costs, i, player);
+            let spec = state.slot_chosen_by(req, modes, costs, i, (player, &targets));
             let legal = legal_candidates(state, req, stack_object, &spec);
             let slot = slot_request(&spec, legal);
             if TargetSlot::minimum_answer(std::slice::from_ref(&slot)).is_some() {

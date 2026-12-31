@@ -1336,6 +1336,35 @@ impl World {
             })
     }
 
+    /// CR 502.3, 614.1a. The counters that leave the permanent `id` in its controller's untap step,
+    /// if a rule puts this in the place of its untapping.
+    pub(super) fn counters_instead_of_untap(
+        &self,
+        rules: &RuleSet,
+        active: PlayerId,
+        id: ObjectId,
+    ) -> Vec<GameEvent> {
+        if self.live_controller(id) != Some(active) {
+            return vec![];
+        }
+        for entry in rules.applying(RuleKind::UntapRule, active) {
+            let kind = (entry.modification.params)
+                .get("insteadRemoveCounters")
+                .and_then(|v| v.as_str());
+            if let Some(kind) = kind
+                && self.combat_selects(entry, "objects", id)
+                && self.events.markers().counter(id, kind) > 0
+            {
+                return vec![GameEvent::RemoveCounters {
+                    target: crate::events::CounterTarget::Object(id),
+                    kind: kind.to_owned(),
+                    amount: self.events.markers().counter(id, kind),
+                }];
+            }
+        }
+        vec![]
+    }
+
     /// CR 502.3. This restriction is on the turn-based action only. The
     /// selector is live, so it follows the attachment and current controller.
     pub(super) fn can_untap_in_step(&self, rules: &RuleSet, id: ObjectId) -> bool {
@@ -4242,7 +4271,8 @@ impl BlockState for World {
         // registrations across the simultaneous declaration, including multiple blockers.
         let previous = self.play.combat.seen_blocked.clone();
         if !events.blocked_by.is_empty()
-            && (self.uses_turn_fact("BLOCK_PAIR_THIS_TURN") || self.uses_text(&["\"blockedByIt\""]))
+            && (self.uses_turn_fact("BLOCK_PAIR_THIS_TURN")
+                || self.uses_text(&["\"blockedByIt\"", "\"native.combat.destroy_blocked\""]))
         {
             for &(attacker, blocker) in &events.blocked_by {
                 let view = |id| crate::interp::InterpEnv::object(self, id);

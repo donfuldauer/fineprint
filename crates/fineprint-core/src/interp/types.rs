@@ -422,6 +422,15 @@ pub trait InterpEnv {
     fn activations_this_turn(&self, _source: ObjectId, _ability_id: &str) -> i64 {
         0
     }
+    /// Whether a rule makes the card `card` count as one named `name` for effects from `source`.
+    fn counts_as_named(&self, _source: ObjectId, _card: ObjectId, _name: &str) -> bool {
+        false
+    }
+    /// How often the controller of the ability, or with `host` the controller of the permanent that
+    /// `source` is attached to, made the offered payment `name` of `source` this turn.
+    fn offers_paid(&self, _ctx: &EvalContext, _name: &str, _host: bool) -> i64 {
+        0
+    }
     /// True once the attacker becomes unblocked (CR 509.1h).
     fn unblocked(&self, _attacker: ObjectId) -> bool {
         false

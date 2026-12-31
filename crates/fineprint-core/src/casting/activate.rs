@@ -1471,6 +1471,9 @@ pub(crate) fn group_action(
             ..
         } => (CostAction::Exile { zone: *zone }, selector, count),
         CostAST::RevealMany { selector, count } => (CostAction::Reveal, selector, count),
+        CostAST::BeholdMany { selector, count } => {
+            (CostAction::Behold { exile: false }, selector, count)
+        }
         _ => return None,
     };
     let ValueExpressionAST::Literal(n) = count else {

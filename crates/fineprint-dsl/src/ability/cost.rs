@@ -30,6 +30,9 @@ wire_enum! {
         EnchantedController => "ENCHANTED_CONTROLLER",
         /// Only the player whom the source is attacking (CR 508.6).
         AttackedPlayer => "ATTACKED_PLAYER",
+        /// Only the player who controlled the resolving effect that gave the ability, and only
+        /// while that player controls the permanent.
+        Granter => "GRANTER",
     }
 }
 
@@ -683,6 +686,11 @@ impl CostAST {
                 selector,
                 count: Literal(2..),
             } => (selector, Zone::Hand),
+            // CR 701.4a. From the hand and the battlefield, so not from one graveyard.
+            CostAST::BeholdMany {
+                selector,
+                count: Literal(2..),
+            } => (selector, Zone::Battlefield),
             _ => return false,
         };
         matches!(selector, ObjectSelectorAST::Filter(_))

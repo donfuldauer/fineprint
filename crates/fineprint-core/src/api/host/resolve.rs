@@ -2325,6 +2325,15 @@ impl World {
     }
 }
 
+/// Whether the number of targets of `slot` is a value about the targets of an earlier slot.
+fn counts_targets(slot: &TargetSlotAST) -> bool {
+    use fineprint_dsl::ability::XBound;
+    slot.chooser.is_none()
+        && slot.slot > 0
+        && matches!(&slot.x_bound, Some(XBound::UpToValue(value))
+            if serde_json::to_string(value).is_ok_and(|raw| raw.contains("\"ref\":\"TARGET\"")))
+}
+
 impl CastState for World {
     fn rule_set(&self) -> &RuleSet {
         &self.play.rules
@@ -2422,15 +2431,22 @@ impl CastState for World {
     ) -> Vec<TargetSlotSpec> {
         self.slot_specs(req, modes, costs, None)
     }
+    fn draws_targets(&self, req: &CastRequest) -> bool {
+        matches!(req.kind, CastKind::Ability { .. })
+            && (self.script(req).slots.iter()).any(|s| s.random == Some(true))
+    }
+    fn draw_below(&mut self, n: u64) -> u64 {
+        crate::effects::EffectHost::random_below(self, n)
+    }
     fn slot_chosen_by(
         &self,
         req: &CastRequest,
         modes: &[u32],
         costs: &CostChoice,
         slot: usize,
-        chooser: PlayerId,
+        (chooser, chosen): (PlayerId, &[Vec<ChoiceTarget>]),
     ) -> TargetSlotSpec {
-        self.slot_specs(req, modes, costs, Some((slot, chooser)))
+        self.slot_specs(req, modes, costs, Some((slot, chooser, chosen)))
             .swap_remove(slot)
     }
     fn slot_choosers(
@@ -2443,12 +2459,23 @@ impl CastState for World {
     ) -> Option<Vec<PlayerId>> {
         let awaken = self.awaken_instance(req, costs.alternative);
         let script = self.script_with(req, awaken.as_deref()).select(modes);
-        let ast = script.slots.get(slot).filter(|s| s.chooser.is_some())?;
+        let ast = script.slots.get(slot)?;
+        if counts_targets(ast) {
+            return Some(vec![req.caster]);
+        }
+        ast.chooser.as_ref()?;
         let ctx = self.linked_context(req.caster, req.object);
         let ctx = self.with_chosen_targets(ctx, &script.slots, chosen);
         Some(self.slot_players(&ctx, ast))
     }
     fn settle_chooser(&mut self, stack_object: ObjectId, slot: usize, chooser: PlayerId) {
+        let counted = self.play.slots.get(&stack_object);
+        if counted
+            .and_then(|all| all.get(slot))
+            .is_some_and(counts_targets)
+        {
+            return;
+        }
         if let Ok(slot) = u32::try_from(slot) {
             let settled = self.play.target_choosers.entry(stack_object).or_default();
             settled.insert(slot, chooser);
@@ -2565,7 +2592,7 @@ impl World {
         req: &CastRequest,
         modes: &[u32],
         costs: &CostChoice,
-        settled: Option<(usize, PlayerId)>,
+        settled: Option<(usize, PlayerId, &[Vec<ChoiceTarget>])>,
     ) -> Vec<TargetSlotSpec> {
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="OVERLOAD") {
             return vec![];
@@ -2577,10 +2604,13 @@ impl World {
         for slot in &mut script.slots {
             self.count_announced_costs(req, modes, costs, slot);
         }
-        if let Some((slot, chooser)) = settled
-            && let Some(slot) = script.slots.get_mut(slot)
-        {
-            slot.settle_chooser(chooser.get());
+        if let Some((slot, chooser, chosen)) = settled {
+            if script.slots.get(slot).is_some_and(counts_targets) {
+                // CR 107.3i, 601.2c. The number is worked out once the earlier targets are known.
+                ctx = self.with_chosen_targets(ctx, &script.slots, chosen);
+            } else if let Some(slot) = script.slots.get_mut(slot) {
+                slot.settle_chooser(chooser.get());
+            }
         }
         let spell = matches!(req.kind, CastKind::Spell { .. });
         let selected = script

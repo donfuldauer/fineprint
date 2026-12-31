@@ -112,6 +112,18 @@ fn targeting_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<St
         Some("PROHIBIT") => return None,
         Some("IGNORE_HEXPROOF") => "HEXPROOF",
         Some("IGNORE_SHROUD") => "SHROUD",
+        Some("REQUIRE") => {
+            let selector = rule.params.get("objects").cloned();
+            let objects = selector.and_then(|v| {
+                serde_json::from_value::<fineprint_dsl::expr::ObjectSelectorAST>(v).ok()
+            });
+            let known = ["effect", "objects", "players"];
+            let sound = objects.is_some()
+                && rule.params.contains_key("players")
+                && rule.params.keys().all(|k| known.contains(&k.as_str()));
+            return (!sound)
+                .then(|| "TARGETING_RULE: REQUIRE takes players and objects only".into());
+        }
         _ => return Some("TARGETING_RULE has an effect that a match doesn't read".into()),
     };
     (rule.params.get("keyword").is_none_or(|k| k != keyword))
@@ -161,6 +173,18 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
         && (rule.kind != RuleKind::Prohibition || super::specials::ignore_cost(rule).is_none())
     {
         return Some("ignoreCost: costs that a player can pay, in a PROHIBITION".into());
+    }
+    if rule.kind == RuleKind::UntapRule
+        && let Some(counter) = param("insteadRemoveCounters")
+    {
+        let sound = counter.as_str().is_some_and(|k| !k.is_empty())
+            && param("objects").is_some()
+            && (rule.params.keys())
+                .all(|k| matches!(k.as_str(), "insteadRemoveCounters" | "objects" | "players"));
+        return (!sound).then(|| {
+            "UNTAP_RULE: insteadRemoveCounters is a kind of counter, with objects and players only"
+                .into()
+        });
     }
     if rule.kind == RuleKind::MaxHandSize {
         let sound = ["set", "delta"].iter().all(|key| {
@@ -238,7 +262,10 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
             && rule.params.len() == 3;
         return (!sound).then(|| "SEARCH_TOP: a ZONE_RULE with players and a count only".into());
     }
-    if let Some(fault) = object_law_fault(rule).or_else(|| super::rules::action_only_fault(rule)) {
+    if let Some(fault) = object_law_fault(rule)
+        .or_else(|| super::rules::action_only_fault(rule))
+        .or_else(|| super::offers::offer_fault(rule))
+    {
         return Some(fault);
     }
     // Players described by a predicate, and numbers about the affected player (`live_rules`).

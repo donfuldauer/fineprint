@@ -626,8 +626,8 @@ pub struct TargetSlotAST {
     pub stack_targets: Option<StackTargets>,
     /// Active only for this announcement of a spell's additional cost.
     pub if_cost: Option<TargetCostCondition>,
-    /// The game picks these targets at random as the triggered ability is put on the stack. Only
-    /// `true`, and only for the single slot of a triggered ability without modes.
+    /// The game picks these targets at random as the ability is put on the stack. Only
+    /// `true`, and only for the single slot of a triggered or activated ability without modes.
     pub random: Option<bool>,
     /// What else a target has to be as it is chosen. It is not tested again as the spell or
     /// ability resolves.
@@ -974,16 +974,17 @@ pub(crate) fn check_targets(targets: &[TargetSlotAST]) -> JResult<()> {
     Ok(())
 }
 
-/// Decodes the optional `targets` member of what isn't a triggered ability of a card.
+/// Decodes the optional `targets` member of what isn't a triggered or activated ability.
 pub(crate) fn opt_targets(o: &mut Obj<'_>) -> JResult<Option<Vec<TargetSlotAST>>> {
     let targets = opt_trigger_targets(o)?;
     if targets.iter().flatten().any(|slot| slot.random.is_some()) {
-        return Err("random targets need a triggered ability without modes".into());
+        return Err("random targets need a triggered or activated ability without modes".into());
     }
     Ok(targets)
 }
 
-/// Decodes the optional `targets` member of a triggered ability, whose targets can be random.
+/// Decodes the optional `targets` member of a triggered or activated ability, whose targets can be
+/// random.
 pub(crate) fn opt_trigger_targets(o: &mut Obj<'_>) -> JResult<Option<Vec<TargetSlotAST>>> {
     o.opt("targets")?
         .map(|t| {

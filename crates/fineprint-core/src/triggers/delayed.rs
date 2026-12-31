@@ -509,6 +509,21 @@ impl DelayedTriggers {
         self.entries.remove(&id.0).is_some()
     }
 
+    /// Removes the delayed trigger with this raw number, if it is registered.
+    pub(crate) fn cancel_number(&mut self, id: u64) {
+        self.entries.remove(&id);
+    }
+
+    /// Whether the delayed trigger with this raw number is registered.
+    pub(crate) fn holds(&self, id: u64) -> bool {
+        self.entries.contains_key(&id)
+    }
+
+    /// The raw number of the last trigger that is registered.
+    pub(crate) fn newest(&self) -> Option<u64> {
+        self.entries.last_key_value().map(|(id, _)| *id)
+    }
+
     /// Removes the delayed triggers `player` controls, who left the game (CR 800.4d).
     pub(crate) fn player_left(&mut self, player: PlayerId) {
         self.entries.retain(|_, d| d.controller != player);

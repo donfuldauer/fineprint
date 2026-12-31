@@ -22,9 +22,27 @@ pub(super) struct Route {
     pub(super) end_group: Option<fineprint_base::ids::Timestamp>,
     pub(super) counters: Option<i64>,
     minimum_x: Option<u64>,
+    pub(super) offer: Option<Offer>,
+}
+
+/// A payment that a rule offers: its name, and the delayed trigger that it ends.
+pub(super) struct Offer {
+    pub(super) name: String,
+    pub(super) delayed: Option<u64>,
 }
 
 impl Route {
+    pub(super) fn offered(route_kind: &str, costs: Vec<CostAST>, offer: Offer) -> Self {
+        Self {
+            route_kind: format!("{route_kind}.{}", offer.name),
+            costs: flat(costs),
+            mega: false,
+            end_group: None,
+            counters: None,
+            minimum_x: None,
+            offer: Some(offer),
+        }
+    }
     fn mana(route_kind: &str, mana: ManaCostDSL) -> Self {
         Self {
             route_kind: route_kind.into(),
@@ -33,6 +51,7 @@ impl Route {
             end_group: None,
             counters: None,
             minimum_x: None,
+            offer: None,
         }
     }
     fn lock(&self, x: Option<u64>, answers: &[u32]) -> Option<LockedCost> {
@@ -380,6 +399,11 @@ impl World {
                 .filter_map(|(object, route)| (id == object).then_some(route))
                 .collect();
         }
+        if kind == super::offers::PAY_COST {
+            return (self.offered_payments(p).into_iter())
+                .filter_map(|(object, route)| (id == object).then_some(route))
+                .collect();
+        }
         if kind == "COMPANION" && self.can_take_companion(p, id) {
             return ManaCostDSL::parse("{3}")
                 .ok()
@@ -526,6 +550,7 @@ impl World {
                 None
             };
             routes.push(Route {
+                offer: None,
                 minimum_x,
                 route_kind: k.keyword.clone(),
                 costs,

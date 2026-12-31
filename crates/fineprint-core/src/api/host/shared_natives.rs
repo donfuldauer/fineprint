@@ -24,7 +24,7 @@ use serde::de::DeserializeOwned;
 pub(super) type Params = std::collections::BTreeMap<String, serde_json::Value>;
 
 const COLOR_WORDS: [&str; 5] = ["white", "blue", "black", "red", "green"];
-const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+pub(super) const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
 
 pub(super) fn invalid() -> Interrupt {
     broken("invalid parameter of a native effect")
@@ -276,7 +276,7 @@ impl World {
         self.emit_all(choices, events)
     }
 
-    fn emit_all(
+    pub(super) fn emit_all(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         events: Vec<GameEvent>,

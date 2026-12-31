@@ -363,6 +363,7 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
             key("native.subgame.start", 1),
             key("native.text.change", 1),
             key("native.text.exchange", 1),
+            key("native.trigger.unless_paid", 1),
             key("native.turn.control_player", 1),
             key("native.turn.end_combat", 1),
             key("native.turn.end_turn", 1),

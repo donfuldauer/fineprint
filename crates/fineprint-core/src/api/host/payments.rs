@@ -2682,10 +2682,28 @@ impl World {
                     });
             }
         };
-        let Some(view) = self.object(id) else {
+        let Some(view) = self.object(id).or_else(|| self.targeting_view(raw, id)) else {
             return false;
         };
         self.view_matches(&Self::rule_context(entry), raw, &view)
+    }
+
+    /// CR 113.9. The ability `id` on the stack as an object of its own, for a selector `raw` that
+    /// asks for nothing but its targets.
+    fn targeting_view(&self, raw: &serde_json::Value, id: ObjectId) -> Option<ObjectView> {
+        let Ok(ObjectSelectorAST::Filter(f)) = serde_json::from_value(raw.clone()) else {
+            return None;
+        };
+        if !matches!(f.predicate.as_deref(), Some(PredicateAST::Targets { .. })) {
+            return None;
+        }
+        let entry = self.play.stack.iter().find(|e| e.id == id)?;
+        let source = entry.source?;
+        let mut view = self.object(source).or_else(|| self.lki(source))?;
+        view.id = id;
+        view.zone = Zone::Stack;
+        view.controller = Some(entry.controller);
+        Some(view)
     }
 
     /// Whether the target is an object that the selector `raw` picks.
@@ -4292,7 +4310,13 @@ impl World {
                 .filter(|_| !again)
                 .map(|n| n.saturating_add(self.power_up_extras(p, id, &a.base.ability_id))),
         });
-        let ctx = self.linked_context(p, id);
+        let mut ctx = self.linked_context(p, id);
+        if a.activate_only_if.is_some() {
+            for player in InterpEnv::players(self) {
+                let var = super::flow::granter_variable(player);
+                (ctx.bindings).insert(var, vec![crate::interp::Referent::Player(player)]);
+            }
+        }
         let only_if_met = a
             .activate_only_if
             .iter()
@@ -4328,6 +4352,8 @@ impl World {
                                 self.permanents.attack_target(id)
                                     == Some(crate::permanent::AttackTarget::Player(player))
                             }
+                            // Whoever it is was put into the ability as it was given.
+                            ActivationPermission::Granter => false,
                             ActivationPermission::EnchantedController => {
                                 let Some(crate::permanent::AttachTarget::Permanent(target)) =
                                     self.permanents.attached_to(id)

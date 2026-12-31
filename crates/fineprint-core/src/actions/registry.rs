@@ -114,6 +114,10 @@ impl SpecialActionRegistry {
             "CR 601.3",
             SpecialTiming::AnyPriority,
         ));
+        // A payment that a rule offers at any time (CR 116.2d, 116.2e).
+        registry
+            .kinds
+            .push(kind("PAY_COST", "CR 116.2d", SpecialTiming::AnyPriority));
         registry
     }
 

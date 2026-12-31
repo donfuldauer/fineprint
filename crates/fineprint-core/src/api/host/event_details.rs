@@ -616,6 +616,7 @@ pub(super) fn detail_fault(kind: EventKind, key: &str, value: &FilterValue) -> b
     let test = matches!(value, FilterValue::Predicate(_));
     match key {
         "hasTargets" | "modal" | "putIntoHandThisTurn" => !flag || kind != K::Cast,
+        "soleTarget" => value != &FilterValue::Bool(true) || kind != K::BecameTarget,
         "foughtAlone" => !flag || kind != K::Dies,
         "lastOfRoll" => value != &FilterValue::Bool(true) || kind != K::RolledDie,
         "landPlayed" | "putByThisAbility" => !flag || kind != K::Enters,

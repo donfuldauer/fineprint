@@ -820,6 +820,29 @@ impl World {
     }
 }
 
+/// The variable that stands for `player` in the condition of an ability that an effect gave.
+pub(super) fn granter_variable(player: PlayerId) -> String {
+    format!("$granter_{}", player.get())
+}
+
+/// Puts `player` in the place of the activators `GRANTER` of the activated ability `given`.
+fn fix_granter(given: &mut serde_json::Value, player: PlayerId) {
+    let Some(ability) = given.as_object_mut() else {
+        return;
+    };
+    if ability.get("activators").is_none_or(|who| who != "GRANTER") {
+        return;
+    }
+    ability.remove("activators");
+    let own = serde_json::json!({"pred":"CONTROLLED_BY",
+        "player":{"ref":"BOUND","var":granter_variable(player)}});
+    let whole = match ability.remove("activateOnlyIf") {
+        Some(other) => serde_json::json!({"op":"AND","conditions":[own, other]}),
+        None => own,
+    };
+    ability.insert("activateOnlyIf".into(), whole);
+}
+
 impl FlowHost for World {
     fn note_piles(&mut self) {
         self.note_division();
@@ -926,6 +949,25 @@ impl FlowHost for World {
 
     fn extra_dice(&self, player: PlayerId) -> usize {
         self.dice_added(player)
+    }
+
+    fn reroll(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        faces: u32,
+        results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        self.offer_rerolls(choices, player, faces, results)
+    }
+
+    fn change_results(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        self.offer_changed_rolls(choices, player, results)
     }
 
     fn extra_coins(&self, player: PlayerId) -> usize {
@@ -1433,6 +1475,10 @@ impl ContinuousHost for World {
         ctx: &EvalContext,
     ) -> Result<LayerModification, ChoiceError> {
         let mut modification = m.clone();
+        // CR 602.5. "Only you may activate this ability": the player is fixed now.
+        if let Some(given) = modification.params.get_mut("ability") {
+            fix_granter(given, ctx.controller);
+        }
         for v in [&mut modification.power, &mut modification.toughness] {
             if let Some(PtValue::Expr(expr)) = v {
                 *v = Some(PtValue::Int(

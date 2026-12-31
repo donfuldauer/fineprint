@@ -804,9 +804,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("casting/cost.rs", "increase") => kind == "CostIncrease",
         ("casting/cost.rs", "reduction_symbols") => kind == "CostReduction",
         ("casting/cost.rs", "apply_total_effect") => matches!(kind, "CostMinimum" | "CostSet"),
-        ("casting/announce.rs", "targeting_allows") | ("api/host/resolve.rs", "candidates") => {
-            kind == "TargetingRule"
-        }
+        ("casting/announce.rs", "targeting_allows" | "required_targets")
+        | ("api/host/resolve.rs", "candidates") => kind == "TargetingRule",
         ("combat/attack.rs", "new" | "restricted" | "barred_from") => matches!(
             kind,
             "AttackAsThough"
@@ -932,7 +931,11 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/combat.rs", "live_goaders") => kind == "AttackRequirement",
         (
             "api/host/combat.rs",
-            "untaps_on_other_step" | "can_untap_in_step" | "limit_untaps" | "may_skip_untap",
+            "untaps_on_other_step"
+            | "can_untap_in_step"
+            | "limit_untaps"
+            | "may_skip_untap"
+            | "counters_instead_of_untap",
         )
         | ("api/host/payments.rs", "mana_instructions" | "stays_tapped") => kind == "UntapRule",
         ("api/host/combat.rs", "combat_selects_in")
@@ -979,6 +982,14 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         }
         ("api/host/carnival.rs", "open_supplement")
         | ("api/host/play.rs", "looks_at_exiled")
+        | (
+            "api/host/offers.rs",
+            "offer_fault"
+            | "name_fault"
+            | "offered_payments"
+            | "paid_roll_offers"
+            | "counts_as_named_for",
+        )
         | ("api/host/rules.rs", "granted_cast_triggers") => kind == "ZoneRule",
         ("api/host/resolve.rs", "filtered_candidates") => kind == "TargetingRule",
         ("api/host/rules.rs", "win_prohibited" | "exempt_players") => kind == "WinLoseRule",
@@ -1018,7 +1029,12 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/silent_shapes.rs", "ban_fault") => {
             matches!(
                 kind,
-                "AttackRestriction" | "Evasion" | "MaxHandSize" | "Prohibition" | "ZoneRule"
+                "AttackRestriction"
+                    | "Evasion"
+                    | "MaxHandSize"
+                    | "Prohibition"
+                    | "UntapRule"
+                    | "ZoneRule"
             )
         }
         ("api/host/combat.rs", "targeting_parts")

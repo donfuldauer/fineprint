@@ -98,6 +98,9 @@ pub(super) fn request(q: &PendingChoiceRequest) -> Value {
                         slot["total"]=json!({"metric":metric,"max":max,"values":values.iter().map(|(t,n)|
                             json!({"target":target(t),"value":n})).collect::<Vec<_>>()});
                     }
+                    Some(TargetConstraint::Includes(some)) => {
+                        slot["includes"]=json!(some.iter().map(target).collect::<Vec<_>>());
+                    }
                     None => {}
                 }
                 if let Some(previous)=s.previous {

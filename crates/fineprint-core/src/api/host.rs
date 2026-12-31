@@ -65,6 +65,7 @@ mod loop_state;
 mod loyalty_window;
 mod melding;
 mod multiplayer;
+mod offers;
 mod opening;
 mod outside;
 mod past_events;
@@ -108,6 +109,7 @@ mod sba_facts;
 mod shared_natives;
 mod silent_shapes;
 pub(crate) mod smoke;
+mod special_natives;
 mod specials;
 mod spell_keywords;
 mod stack;
@@ -2044,10 +2046,17 @@ impl TurnHost for World {
             }
             permanents = left;
         }
+        let rules = self.live_rules()?;
         let events = permanents
             .iter()
             .filter(|id| !back.contains(id))
-            .map(|&object| GameEvent::Untap { object })
+            .flat_map(|&object| {
+                let instead = self.counters_instead_of_untap(&rules, active, object);
+                if instead.is_empty() {
+                    return vec![GameEvent::Untap { object }];
+                }
+                instead
+            })
             .chain(back.iter().map(|&object| GameEvent::ZoneChange {
                 object,
                 request: MoveRequest::new(ZoneKind::Hand),
@@ -2586,6 +2595,8 @@ mod feat_64_tests;
 mod feat_65_tests;
 #[cfg(test)]
 mod feat_66_tests;
+#[cfg(test)]
+mod feat_67_tests;
 #[cfg(test)]
 mod feat_6_tests;
 #[cfg(test)]
