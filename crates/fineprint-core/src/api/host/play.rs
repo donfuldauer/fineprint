@@ -1559,8 +1559,20 @@ impl World {
             } else {
                 times
             };
+            let player = self.live_controller(object)?;
+            // CR 605.3b, 608.2h. The amount is counted once {T} has been paid.
+            let untapped = |o: &crate::permanent::Permanent| !o.status().tapped;
+            if ability.cost.contains(&CostAST::TapSource)
+                && self.permanents.get(object).is_some_and(untapped)
+            {
+                let mut trial = self.clone();
+                trial.permanents.set_tapped(object, true).ok()?;
+                return trial
+                    .counted_units(player, object, times, &units)
+                    .map(|(units, _)| units);
+            }
             return self
-                .counted_units(self.live_controller(object)?, object, times, &units)
+                .counted_units(player, object, times, &units)
                 .map(|(units, _)| units);
         }
         Some(units)

@@ -263,6 +263,34 @@ fn retain_target_prices(stages: &mut CostStages, prices: &PriceSet) {
 /// again.
 pub(super) const MAX_DEFAULT_PROBES: usize = 64;
 
+/// For the outputs of a mana ability that an offer lists for choices of triggered mana: the output
+/// to pick, and the modes to choose for its triggers in order.
+type TriggerAnswers = BTreeMap<(ObjectId, String), Vec<(usize, Vec<u32>)>>;
+
+/// What [`World::can_pay_as_it_is`] makes mana with.
+struct OfferSources {
+    sources: Vec<ManaSource>,
+    answers: TriggerAnswers,
+    /// Whether the sources of [`OfferSources::is_unsettled`] are used too.
+    unsettled: bool,
+}
+
+impl OfferSources {
+    fn is_unsettled(&self, w: &World, s: &ManaSource) -> bool {
+        self.answers.contains_key(&(s.source, s.ability_id.clone())) || w.is_unsettled(s)
+    }
+    fn usable(&self, w: &World) -> Vec<ManaSource> {
+        let used = |s: &&ManaSource| self.unsettled || !self.is_unsettled(w, s);
+        self.sources.iter().filter(used).cloned().collect()
+    }
+    fn all(self) -> OfferSources {
+        OfferSources {
+            unsettled: true,
+            ..self
+        }
+    }
+}
+
 // CR 118.8a, 601.2b. Each selected slot announces one more object
 // for a single payment. Only a matching typed unit carries this discount.
 fn unit_price(r: &RuleModification) -> Option<(u32, CostAction, &ObjectSelectorAST)> {
@@ -1353,7 +1381,7 @@ impl World {
         }
         if !repeatable.is_empty() {
             if mana_repeat {
-                capacity = capacity.max(self.available_pool(req.caster, None).len());
+                capacity = capacity.max(self.repeat_capacity(req));
             }
             for _ in 1..capacity {
                 spec.additional_costs.extend(repeatable.iter().cloned());
@@ -1516,6 +1544,20 @@ impl World {
             .flat_map(|(_, m)| m.eligible)
             .collect::<std::collections::BTreeSet<_>>()
             .len() as u64
+    }
+    /// CR 601.2b, 601.2f. The most mana that can go into repeated payments: what the player can
+    /// make, what convoke, delve and improvise pay, and what reductions of the total take off.
+    fn repeat_capacity(&self, req: &CastRequest) -> usize {
+        let stages = self.proposed_stages(req);
+        let discounts = stages.reductions.iter().fold(0_u64, |sum, r| {
+            let cost = r.modification.cost.as_deref().unwrap_or_default();
+            sum.saturating_add(super::symbols::total_amount(cost))
+        });
+        // A definition can state any amount (R12).
+        let others = discounts.min(64).saturating_add(self.method_capacity(req));
+        self.available_pool(req.caster, None)
+            .len()
+            .saturating_add(usize::try_from(others).unwrap_or(0))
     }
     fn methods_for(&self, p: PlayerId, id: ObjectId) -> Vec<(Method, PaymentMethodOffer)> {
         let Some(f) = self.face(id) else {
@@ -2878,6 +2920,7 @@ impl World {
             let list = match modification.kind {
                 RuleKind::CostReduction => &mut stages.reductions,
                 RuleKind::CostIncrease => &mut stages.increases,
+                RuleKind::CostMinimum | RuleKind::CostSet => &mut stages.total_effects,
                 _ => continue,
             };
             // CR 113.6b: a selector other than the spell itself describes what the ability does
@@ -2885,7 +2928,10 @@ impl World {
             if !own_cost(&modification) || modification.params.contains_key("activationOnly") {
                 continue;
             }
-            if !per_extra_target(&modification) && modification.cost.is_none() {
+            if !per_extra_target(&modification)
+                && modification.cost.is_none()
+                && modification.kind != RuleKind::CostMinimum
+            {
                 let Some(cost) =
                     self.generic_cost(req, &context(req.caster, source), &modification)
                 else {
@@ -2893,14 +2939,22 @@ impl World {
                 };
                 modification.cost = Some(cost);
             }
-            list.push(RuleEntry {
+            // As in `cost_stages`, every minimum comes before what sets the total.
+            let at = match modification.kind {
+                RuleKind::CostMinimum => list
+                    .iter()
+                    .position(|e| e.modification.kind == RuleKind::CostSet),
+                _ => None,
+            };
+            let entry = RuleEntry {
                 id: EffectId::new(u64::MAX - list.len() as u64),
                 controller: req.caster,
                 players: [req.caster].into(),
                 source: Some(source),
                 timestamp: Timestamp::new(source.get()),
                 modification,
-            });
+            };
+            list.insert(at.unwrap_or(list.len()), entry);
         }
         if let Some(picks) = self.play.announced_sacrifices.get(&source) {
             for pick in picks {
@@ -3040,17 +3094,11 @@ impl World {
     /// The board on which the other items of `total` are paid: the mana of `plan` is made and
     /// `remaining` paid with it, after what `selected` paid (CR 601.2g, 601.2h). `None` if that
     /// can't be done. A tapped artifact can be sacrificed afterwards, but never tapped again.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one way to pay the mana, as the search for it has it"
-    )]
     fn board_with_mana(
         &self,
-        req: &CastRequest,
-        proposal: &Proposal,
-        total: &LockedCost,
+        (req, proposal, total): (&CastRequest, &Proposal, &LockedCost),
         purpose: &SpendPurpose,
-        plan: &crate::mana::AutoTapSolution,
+        (plan, answers): (&crate::mana::AutoTapSolution, &TriggerAnswers),
         selected: &[(Method, ObjectId)],
         remaining: &ManaComponent,
     ) -> Option<(World, CastRequest)> {
@@ -3093,9 +3141,22 @@ impl World {
         if let Some(id) = proposal.costs.harmonize {
             scratch.permanents.set_tapped(id, true).ok()?;
         }
-        for a in &plan.activations {
+        // CR 601.2g. What leaves the battlefield comes last, so that an amount still counts it.
+        let mut activations: Vec<_> = plan.activations.iter().collect();
+        activations
+            .sort_by_key(|a| self.mana_ability_uses_up_source(player, a.source, &a.ability_id));
+        for a in activations {
+            let mut ctx = ChoiceContext::auto_default();
+            let mut output = a.output;
+            if let Some(picks) = answers.get(&(a.source, a.ability_id.clone())) {
+                let (pick, modes) = picks.get(a.output)?;
+                output = *pick;
+                let answer = |&mode: &u32| ChoiceResponse::SelectModes { modes: vec![mode] };
+                ctx.resume_interrupted(modes.iter().map(answer).collect(), &[]);
+            }
             scratch
-                .activate_mana_ability_with_output(player, a.source, &a.ability_id, a.output)
+                .activate_mana_with_choices(&mut ctx, player, a.source, &a.ability_id, output)
+                .ok()?
                 .ok()?;
         }
         for &(method, id) in selected {
@@ -3128,6 +3189,29 @@ impl World {
             || self
                 .with_source_tapped_for_mana(req, total)
                 .is_some_and(|board| board.can_pay_as_it_is(req, proposal, total, offer))
+    }
+
+    /// The mana sources that an offer looks at.
+    fn offer_sources(&self, p: PlayerId) -> OfferSources {
+        let mut answers = TriggerAnswers::new();
+        OfferSources {
+            sources: self.listed_sources(p, Some(&mut answers)),
+            answers,
+            unsettled: false,
+        }
+    }
+
+    /// Whether what `s` makes, or the board after it, can differ from its listed outputs or the
+    /// player has to choose more than the output: a counted amount, or a choice paid for with more
+    /// than {T}. Such a source shows that a cost can be paid only if the payment is carried out.
+    pub(super) fn is_unsettled(&self, s: &ManaSource) -> bool {
+        use fineprint_dsl::effect::Instruction;
+        self.activation(s.source, &s.ability_id)
+            .is_some_and(|a| match a.effect.first() {
+                Some(Instruction::Repeat { .. }) => true,
+                Some(Instruction::ChooseMode { .. }) => a.cost != [CostAST::TapSource],
+                _ => false,
+            })
     }
 
     /// CR 107.6, 601.2g: an untapped source that has to pay {Q} can be tapped for mana first, also
@@ -3164,6 +3248,27 @@ impl World {
         proposal: &Proposal,
         total: &LockedCost,
         offer: bool,
+    ) -> bool {
+        let mut listed = None;
+        if self.can_pay_from(req, proposal, total, offer, &mut listed) {
+            return true;
+        }
+        // Then with the sources that count only where a way to pay is carried out in full.
+        listed.is_some_and(|list| {
+            list.sources.iter().any(|s| list.is_unsettled(self, s))
+                && self.can_pay_from(req, proposal, total, false, &mut Some(list.all()))
+        })
+    }
+
+    /// Whether `total` can be paid with the sources in `listed`, which is filled in if they are
+    /// needed; without the unsettled ones unless it says so.
+    fn can_pay_from(
+        &self,
+        req: &CastRequest,
+        proposal: &Proposal,
+        total: &LockedCost,
+        offer: bool,
+        listed: &mut Option<OfferSources>,
     ) -> bool {
         let ManaPart::Payable(cost) = total.mana() else {
             return false;
@@ -3206,7 +3311,7 @@ impl World {
         if !other && crate::mana::plan_payment(pool, cost, &purpose).is_some() {
             return true;
         }
-        let mut sources = None;
+        let prove = listed.as_ref().is_some_and(|list| list.unsettled);
         let items = payment_order(self, player, total.other());
         let mut budget = Budget::answering(offer);
         let waterbend = waterbend_mana(total.other());
@@ -3217,7 +3322,8 @@ impl World {
                 if cost.is_zero() && waterbend.is_zero() {
                     return casting::Mana::None;
                 }
-                let all = sources.get_or_insert_with(|| self.mana_sources(player));
+                let list = listed.get_or_insert_with(|| self.offer_sources(player));
+                let all = list.usable(self);
                 let moves = |s: &ManaSource| {
                     self.mana_ability_uses_up_source(player, s.source, &s.ability_id)
                 };
@@ -3234,7 +3340,8 @@ impl World {
                 Outlook::Hopeless => return false,
             }
         }
-        let mut sources = sources.unwrap_or_else(|| self.mana_sources(player));
+        let list = listed.get_or_insert_with(|| self.offer_sources(player));
+        let mut sources = list.usable(self);
         sources.retain(|s| {
             Some(s.source) != proposal.costs.harmonize
                 && self.activation(s.source, &s.ability_id).is_none_or(|a| {
@@ -3285,9 +3392,16 @@ impl World {
                 .filter(|s| !selected.iter().any(|&(_, id)| id == s.source))
                 .cloned()
                 .collect();
-            let limit = if other { crate::mana::MAX_SOLUTIONS } else { 1 };
-            let mut plans = (0..=max_taps)
-                .flat_map(|taps| {
+            let most = crate::mana::MAX_SOLUTIONS;
+            let limits: &[usize] = match (other, prove) {
+                (true, _) => &[most],
+                (false, true) => &[1, most],
+                (false, false) => &[1],
+            };
+            let mut plans = limits
+                .iter()
+                .flat_map(|&limit| (0..=max_taps).map(move |taps| (limit, taps)))
+                .flat_map(|(limit, taps)| {
                     let mut portion = waterbend;
                     portion.generic -= taps;
                     portion.add(&remaining);
@@ -3306,6 +3420,7 @@ impl World {
                 .peekable();
             // Simulate filters and life costs. Their output alone overstates available resources.
             if !other
+                && !prove
                 && plans.peek().is_some_and(|plan| {
                     plan.activations.iter().all(|item| {
                         self.activation(item.source, &item.ability_id)
@@ -3328,9 +3443,20 @@ impl World {
             {
                 return true;
             }
+            // Other colors from the same sources leave the same board for the other items.
+            let mut failed: Vec<Vec<usize>> = Vec::new();
             for plan in plans {
-                let board = self
-                    .board_with_mana(req, proposal, total, &purpose, &plan, &selected, &remaining);
+                let used: Vec<usize> = plan.activations.iter().map(|a| a.index).collect();
+                if failed.contains(&used) {
+                    continue;
+                }
+                let board = self.board_with_mana(
+                    (req, proposal, total),
+                    &purpose,
+                    (&plan, &list.answers),
+                    &selected,
+                    &remaining,
+                );
                 let Some((scratch, request)) = board else {
                     continue;
                 };
@@ -3348,6 +3474,9 @@ impl World {
                 let id = request.object;
                 if casting::payable(&scratch, player, id, id, &items, &mut budget) {
                     return true;
+                }
+                if waterbend.is_zero() {
+                    failed.push(used);
                 }
             }
             for (i, &(m, id)) in substitutions.iter().enumerate().skip(start).rev() {
@@ -4217,6 +4346,121 @@ impl World {
             tags.iter().map(String::as_str),
         ))
     }
+
+    /// [`PayState::mana_sources`]. With `answers`, also the abilities that cause a triggered mana
+    /// ability whose player has something to choose: one output for each choice, and what to pick
+    /// and answer for it. Only a preview may use these, because the player decides (CR 608.2d).
+    fn listed_sources(
+        &self,
+        p: PlayerId,
+        mut answers: Option<&mut TriggerAnswers>,
+    ) -> Vec<ManaSource> {
+        let listeners = self.mana_listeners();
+        let mut triggered = |id: ObjectId, name: &str, taps: bool, outputs: Vec<ManaOutput>| {
+            let Some(answers) = answers.as_deref_mut() else {
+                let mut outputs = outputs;
+                for output in &mut outputs {
+                    output.triggered =
+                        Self::triggered_preview(&listeners, id, taps, &output.types)?;
+                }
+                return Some(outputs);
+            };
+            let (mut all, mut picks) = (vec![], vec![]);
+            for (pick, output) in outputs.into_iter().enumerate() {
+                for (modes, extra) in Self::triggered_choices(&listeners, id, taps, &output.types) {
+                    picks.push((pick, modes));
+                    all.push(ManaOutput {
+                        triggered: extra,
+                        ..output.clone()
+                    });
+                }
+            }
+            if picks.iter().any(|(_, modes)| !modes.is_empty()) {
+                answers.insert((id, name.to_owned()), picks);
+            }
+            Some(all)
+        };
+        let mut sources: Vec<_> = self
+            .available_mana_abilities(p)
+            .into_iter()
+            .filter_map(|(id, name)| {
+                // CR 118.3c. Never let automatic payment decide what else to spend.
+                let ability = self.activation(id, &name);
+                if !self.pays_automatically(p, id, &name, ability.as_ref()) {
+                    return None;
+                }
+                // CR-026. A single tap with fixed alternatives is one
+                // source, not a collection of separately tappable sources.
+                if let Some(options) = ability
+                    .as_ref()
+                    .and_then(|a| self.tap_alternatives(p, id, a))
+                {
+                    let restriction = self.output_restriction(id, &name);
+                    let benefit = ability.as_ref().and_then(Self::output_benefit);
+                    let taps = ability
+                        .as_ref()
+                        .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
+                    let law = self.output_law(id, taps);
+                    let outputs = options
+                        .into_iter()
+                        .flat_map(|units| law.options(units))
+                        .map(|units| {
+                            let mut output = ManaOutput::new(&units);
+                            if let Some(r) = restriction.clone() {
+                                output = output.restricted(r);
+                            }
+                            if let Some(b) = benefit.clone() {
+                                output = output.with_rider(Self::bind_benefit(b, p));
+                            }
+                            output.riders.extend(self.mana_origins(id));
+                            output
+                        })
+                        .collect();
+                    let outputs = triggered(id, &name, taps, outputs)?;
+                    let mut source = ManaSource::new(id, &name, outputs);
+                    source.uses_tap = taps;
+                    source.source_is_snow = self.is_snow(id);
+                    return Some(source);
+                }
+                // Nor what to make.
+                if ability.is_some_and(|a| Self::asks_what_to_make(&a)) {
+                    return None;
+                }
+                let taps = self
+                    .activation(id, &name)
+                    .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
+                let made = self
+                    .output_law(id, taps)
+                    .options(self.production(id, &name)?);
+                let mut outputs = vec![];
+                for units in made {
+                    let mut output = ManaOutput::new(&units);
+                    if let Some(r) = self.output_restriction(id, &name) {
+                        output = output.restricted(r);
+                    }
+                    if let Some(b) = self
+                        .activation(id, &name)
+                        .as_ref()
+                        .and_then(Self::output_benefit)
+                    {
+                        output = output.with_rider(Self::bind_benefit(b, p));
+                    }
+                    // CR 118.3, 602.5. Intrinsic abilities tap. A cost without {T} can still be
+                    // paid once the source is tapped.
+                    output.riders.extend(self.mana_origins(id));
+                    outputs.push(output);
+                }
+                let outputs = triggered(id, &name, taps, outputs)?;
+                let mut entry = ManaSource::new(id, &name, outputs);
+                entry.uses_tap = taps;
+                entry.source_is_snow = self.is_snow(id);
+                Some(entry)
+            })
+            .collect();
+        // Entries are activated in this order: a source is tapped before it is sacrificed.
+        sources.sort_by_key(|s| (s.source, !s.uses_tap));
+        sources
+    }
 }
 
 impl PayState for World {
@@ -4249,84 +4493,7 @@ impl PayState for World {
             .map_err(|_| PayError::Unpayable)?
     }
     fn mana_sources(&self, p: PlayerId) -> Vec<ManaSource> {
-        let listeners = self.mana_listeners();
-        let mut sources: Vec<_> = self
-            .available_mana_abilities(p)
-            .into_iter()
-            .filter_map(|(id, name)| {
-                // CR 118.3c. Never let automatic payment decide what else to spend.
-                let ability = self.activation(id, &name);
-                if !self.pays_automatically(p, id, &name, ability.as_ref()) {
-                    return None;
-                }
-                // CR-026. A single tap with fixed alternatives is one
-                // source, not a collection of separately tappable sources.
-                if let Some(options) = ability
-                    .as_ref()
-                    .and_then(|a| self.tap_alternatives(p, id, a))
-                {
-                    let restriction = self.output_restriction(id, &name);
-                    let benefit = ability.as_ref().and_then(Self::output_benefit);
-                    let law = self.output_law(id, true);
-                    let outputs = options
-                        .into_iter()
-                        .flat_map(|units| law.options(units))
-                        .map(|units| {
-                            let mut output = ManaOutput::new(&units);
-                            if let Some(r) = restriction.clone() {
-                                output = output.restricted(r);
-                            }
-                            if let Some(b) = benefit.clone() {
-                                output = output.with_rider(Self::bind_benefit(b, p));
-                            }
-                            output.riders.extend(self.mana_origins(id));
-                            output.triggered =
-                                Self::triggered_preview(&listeners, id, true, &units)?;
-                            Some(output)
-                        })
-                        .collect::<Option<Vec<_>>>()?;
-                    let mut source = ManaSource::new(id, &name, outputs).taps();
-                    source.source_is_snow = self.is_snow(id);
-                    return Some(source);
-                }
-                // Nor what to make.
-                if ability.is_some_and(|a| Self::asks_what_to_make(&a)) {
-                    return None;
-                }
-                let taps = self
-                    .activation(id, &name)
-                    .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
-                let made = self
-                    .output_law(id, taps)
-                    .options(self.production(id, &name)?);
-                let mut outputs = vec![];
-                for units in made {
-                    let mut output = ManaOutput::new(&units);
-                    if let Some(r) = self.output_restriction(id, &name) {
-                        output = output.restricted(r);
-                    }
-                    if let Some(b) = self
-                        .activation(id, &name)
-                        .as_ref()
-                        .and_then(Self::output_benefit)
-                    {
-                        output = output.with_rider(Self::bind_benefit(b, p));
-                    }
-                    // CR 118.3, 602.5. Intrinsic abilities tap. A cost without {T} can still be
-                    // paid once the source is tapped.
-                    output.riders.extend(self.mana_origins(id));
-                    output.triggered = Self::triggered_preview(&listeners, id, taps, &units)?;
-                    outputs.push(output);
-                }
-                let mut entry = ManaSource::new(id, &name, outputs);
-                entry.uses_tap = taps;
-                entry.source_is_snow = self.is_snow(id);
-                Some(entry)
-            })
-            .collect();
-        // Entries are activated in this order: a source is tapped before it is sacrificed.
-        sources.sort_by_key(|s| (s.source, !s.uses_tap));
-        sources
+        self.listed_sources(p, None)
     }
     fn mana_ability_uses_up_source(&self, _: PlayerId, id: ObjectId, name: &str) -> bool {
         // CR 118.3. A moved source cannot pay a subsequent cost.
@@ -6680,7 +6847,11 @@ impl World {
         let [Instruction::ChooseMode { modes, .. }] = a.effect.as_slice() else {
             return None;
         };
-        if a.cost != [CostAST::TapSource] || Self::fixed_production(a).is_err() {
+        // The solver also pays with the sacrifice of the source itself (docs/DECISIONS.md, "#449").
+        if a.cost != [CostAST::TapSource]
+            && !self.pays_automatically(player, id, &a.base.ability_id, Some(a))
+            || Self::fixed_production(a).is_err()
+        {
             return None;
         }
         if let Some(available) = self.preview_mana_modes(player, id, a) {
@@ -6703,10 +6874,18 @@ impl World {
     fn asks_what_to_make(a: &fineprint_dsl::ability::ActivatedAbilityAST) -> bool {
         use fineprint_dsl::effect::Instruction;
         let choice = |item: &Instruction| matches!(item, Instruction::ChooseMode { .. });
+        // The board alone settles a plain count (CR 608.2h): no choice, no X and no paid object.
+        let settled = |body: &[Instruction]| {
+            !body.iter().any(choice)
+                && Self::paid_mana_factor(a).is_none()
+                && Self::counter_mana_bonus(a).is_none()
+        };
+        match a.effect.first() {
+            Some(Instruction::ChooseMode { .. }) => return true,
+            Some(Instruction::Repeat { body, .. }) if !settled(body) => return true,
+            _ => {}
+        }
         matches!(
-            a.effect.first(),
-            Some(Instruction::ChooseMode { .. } | Instruction::Repeat { .. })
-        ) || matches!(
             a.effect.as_slice(),
             [Instruction::If { then, otherwise: Some(other), .. }]
                 if then.iter().chain(other).any(choice)

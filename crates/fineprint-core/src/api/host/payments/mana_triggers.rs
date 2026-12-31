@@ -14,6 +14,9 @@ use fineprint_dsl::{
     expr::PlayerSelectorAST,
 };
 
+/// After so many ways to choose triggered mana, an offer looks at no further choices (R12).
+const MAX_CHOICES: usize = 32;
+
 #[derive(Clone)]
 struct Bonus {
     mode: InstructionMode,
@@ -297,6 +300,52 @@ impl World {
             extra.extend(trigger.credited(only));
         }
         Some(extra)
+    }
+
+    /// Every way to choose the mana of the triggers of one activation: the modes to answer, one for
+    /// each trigger with a choice, and the units. Of the ways that make the same mana only one is
+    /// listed, and after [`MAX_CHOICES`] of them a trigger makes its first (R12).
+    pub(super) fn triggered_choices(
+        listeners: &[(Vec<ObjectId>, TapTrigger)],
+        id: ObjectId,
+        taps: bool,
+        produced: &[ManaType],
+    ) -> Vec<(Vec<u32>, Vec<ManaUnit>)> {
+        let mut found = vec![(Vec::new(), Vec::new())];
+        for (ids, trigger) in listeners {
+            if !ids.contains(&id) || trigger.requires_tap && !taps {
+                continue;
+            }
+            let options: Vec<_> = trigger.eligible(produced).collect();
+            if options.is_empty() {
+                continue;
+            }
+            let most = if found.len() < MAX_CHOICES {
+                options.len()
+            } else {
+                1
+            };
+            let mut seen = std::collections::BTreeSet::new();
+            let mut next = Vec::new();
+            for (modes, units) in &found {
+                for (mode, option) in (0_u32..).zip(options.iter().take(most)) {
+                    let mut units: Vec<ManaUnit> = units.clone();
+                    units.extend(trigger.credited(option));
+                    let mut kinds: Vec<_> = units
+                        .iter()
+                        .map(|u| (u.mana_type.index(), u.source_is_snow))
+                        .collect();
+                    kinds.sort_unstable();
+                    if seen.insert(kinds) {
+                        let mut modes: Vec<u32> = modes.clone();
+                        modes.extend((options.len() > 1).then_some(mode));
+                        next.push((modes, units));
+                    }
+                }
+            }
+            found = next;
+        }
+        found
     }
 
     pub(super) fn add_triggered_mana(

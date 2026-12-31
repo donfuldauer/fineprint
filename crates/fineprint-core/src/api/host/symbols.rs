@@ -210,6 +210,11 @@ pub(super) fn amount(symbol: ManaSymbol) -> u64 {
     }
 }
 
+/// The mana of `nodes` together, at most.
+pub(super) fn total_amount(nodes: &[CostAST]) -> u64 {
+    symbols(nodes).map(amount).fold(0, u64::saturating_add)
+}
+
 pub(super) fn labels(nodes: &[CostAST], reduction: bool) -> Vec<Vec<String>> {
     symbols(nodes)
         .map(|s| options(s, reduction))
