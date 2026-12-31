@@ -74,7 +74,13 @@ fn req_ing_008_static_grants_are_accepted_where_they_are_offered() {
     ] {
         let params = json!({"cost": [price("{1}")]});
         accepted(&giving("HAND", name, params.clone()));
-        refused(&giving("GRAVEYARD", name, params), &["STATIC"]);
+        let below = giving("GRAVEYARD", name, params);
+        // Their condition is about the turn, so a permission to cast from elsewhere can use them.
+        if ["FREERUNNING", "SPECTACLE", "SURGE"].contains(&name) {
+            accepted(&below);
+        } else {
+            refused(&below, &["STATIC"]);
+        }
     }
     for name in ["DISTURB", "ESCAPE", "FLASHBACK", "HARMONIZE"] {
         let params = json!({"cost": [price("{1}")]});

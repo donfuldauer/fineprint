@@ -999,9 +999,15 @@ fn permanent_helper(
     let mut helper = target_of(d, &types.into_iter().collect::<Vec<_>>())?;
     let keywords: BTreeSet<_> = wanted.iter().flat_map(|w| &w.keywords).collect();
     for keyword in keywords {
-        let a = crate::layers::keyword_counter_ability(keyword);
-        if let AbilityAST::Keyword(k) = &a {
-            ALL_KEYWORDS.expand(k).map_err(|e| e.to_string())?;
+        let mut a = crate::layers::keyword_counter_ability(keyword);
+        if let AbilityAST::Keyword(k) = &mut a
+            && let Err(bare) = ALL_KEYWORDS.expand(k)
+        {
+            // A keyword with a cost has one of its own on the helper.
+            let mut priced = serde_json::to_value(&*k).map_err(|e| e.to_string())?;
+            priced["params"] = serde_json::json!({"cost": [{"cost": "PAY_MANA", "mana": "{1}"}]});
+            *k = serde_json::from_value(priced).map_err(|e| e.to_string())?;
+            ALL_KEYWORDS.expand(k).map_err(|_| bare.to_string())?;
         }
         helper.faces[0].abilities.push(a);
     }
