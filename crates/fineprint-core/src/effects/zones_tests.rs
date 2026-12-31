@@ -1433,7 +1433,13 @@ fn req_dsl_010_nothing_moves_to_a_zone_that_is_no_destination() {
         }
         for (op, i) in [("MOVE", move_ins(zone)), ("SEARCH_LIBRARY", find)] {
             let (after, result) = direct(zone_exec, &h, &ctx, &i);
-            let expected = format!("unsupported by effects: {op} to {}", zone.as_str());
+            // Only a card of a library can be anted, and by MOVE alone.
+            let why = if (op, zone) == ("MOVE", Zone::Ante) {
+                " from outside a library"
+            } else {
+                ""
+            };
+            let expected = format!("unsupported by effects: {op} to {}{why}", zone.as_str());
             assert_eq!(err_text(result), expected);
             assert_eq!(after.zones, h.zones);
             assert!(after.submitted.is_empty());
