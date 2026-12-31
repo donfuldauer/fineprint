@@ -293,7 +293,7 @@ impl CanonicalEncode for AmountOp {
 /// A rewrite of an event (REQ-EVENT-001, CR 614.6).
 ///
 /// Canonical tags: `SetDestination` 0, `SetController` 1, `SetFaceDown` 2, `Amount` 3,
-/// `EntersAsCopyOf` 4, `SetDamageTarget` 5, then the operand.
+/// `EntersAsCopyOf` 4, `SetDamageTarget` 5, then the operand, and `ToLibraryBottom` 6 alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Modification {
     /// `ZoneChange`: the destination zone kind; the rest of the request is kept, except that
@@ -313,6 +313,8 @@ pub enum Modification {
     /// `Damage`: redirect to another player or damageable permanent (CR 614.9).
     /// The registering host must exclude players who have left the game.
     SetDamageTarget(DamageTarget),
+    /// `ZoneChange`: the bottom of the owner's library is the destination.
+    ToLibraryBottom,
 }
 
 impl crate::rename::Rename for Modification {
@@ -327,7 +329,8 @@ impl crate::rename::Rename for Modification {
             Self::SetDestination(_)
             | Self::SetController(_)
             | Self::SetFaceDown(_)
-            | Self::Amount(_) => (),
+            | Self::Amount(_)
+            | Self::ToLibraryBottom => (),
         }
     }
 }
@@ -360,6 +363,7 @@ impl CanonicalEncode for Modification {
                 put_variant(out, 4);
                 o.encode_canonical(out);
             }
+            Modification::ToLibraryBottom => put_variant(out, 6),
         }
     }
 }
@@ -685,9 +689,9 @@ impl ReplacementEffect {
             let zone_or_token =
                 matches!(kind, BusEventKind::ZoneChange | BusEventKind::CreateToken);
             let fits = match m {
-                Modification::SetDestination(_) | Modification::SetFaceDown(_) => {
-                    kind == BusEventKind::ZoneChange
-                }
+                Modification::SetDestination(_)
+                | Modification::SetFaceDown(_)
+                | Modification::ToLibraryBottom => kind == BusEventKind::ZoneChange,
                 Modification::SetDamageTarget(_) => kind == BusEventKind::Damage,
                 Modification::SetController(_) | Modification::EntersAsCopyOf(_) => zone_or_token,
                 Modification::Amount(op) => {
@@ -750,6 +754,8 @@ pub(crate) struct LivePrevention {
     pub source_zone: Option<fineprint_dsl::expr::Zone>,
     pub recipient: Option<Box<fineprint_dsl::expr::PredicateAST>>,
     pub include_controller: bool,
+    /// The controller is asked for each event and can decline.
+    pub optional: bool,
 }
 
 impl CanonicalEncode for LivePrevention {
@@ -759,6 +765,9 @@ impl CanonicalEncode for LivePrevention {
         crate::layers::put_typed(out, &self.source_zone);
         crate::layers::put_typed(out, &self.recipient);
         self.include_controller.encode_canonical(out);
+        if self.optional {
+            out.extend_from_slice(b"optional");
+        }
     }
 }
 
@@ -836,6 +845,11 @@ pub struct ReplacementRegistry {
     pub(crate) per_event: BTreeMap<EffectId, DamageAllowance>,
     // A source filter for a single batch or a resolved shield (CR 615.2).
     pub(crate) damage_sources: BTreeMap<EffectId, std::collections::BTreeSet<ObjectId>>,
+    // A filter for a single batch that ties each source to the recipients it is about.
+    pub(crate) damage_pairs:
+        BTreeMap<EffectId, std::collections::BTreeSet<(ObjectId, DamageTarget)>>,
+    // For one batch only: damage to these can't be prevented or dealt to something else (CR 615.12).
+    pub(crate) firm_recipients: std::collections::BTreeSet<ObjectId>,
     pub(crate) live_prevention: BTreeMap<EffectId, LivePrevention>,
     // CR 615.5. The beneficiary of an already resolved shield is fixed.
     pub(crate) gain_prevented_life: BTreeMap<EffectId, PlayerId>,
@@ -870,7 +884,7 @@ pub struct ReplacementRegistry {
     effects: BTreeMap<EffectId, ReplacementEffect>,
 }
 
-crate::rename::rename_ids!(ReplacementRegistry { declined_returns, command_choices, damage_sources, unpreventable, counter_ceiling, damage_targets, chosen_sources, redirects, component_choices, effects, consequences, handled, no_regeneration, regeneration_then } keep { damage_rules, gain_only, loss_only, blocked_regeneration, per_event, live_prevention, gain_prevented_life, printed_results, damage_results, initial_unpreventable });
+crate::rename::rename_ids!(ReplacementRegistry { declined_returns, command_choices, damage_sources, damage_pairs, firm_recipients, unpreventable, counter_ceiling, damage_targets, chosen_sources, redirects, component_choices, effects, consequences, handled, no_regeneration, regeneration_then } keep { damage_rules, gain_only, loss_only, blocked_regeneration, per_event, live_prevention, gain_prevented_life, printed_results, damage_results, initial_unpreventable });
 
 /// The triggered ability of a used regeneration shield (CR 603.12, 701.19a).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -879,10 +893,12 @@ pub(crate) struct RegenerationThen {
     /// What the shield protects.
     pub(crate) object: ObjectId,
     pub(crate) controller: PlayerId,
+    /// The first player among the targets of the ability that made the shield: `$player`.
+    pub(crate) player: Option<PlayerId>,
     pub(crate) effect: Vec<fineprint_dsl::effect::Instruction>,
 }
 
-crate::rename::rename_ids!(RegenerationThen { source, object } keep { controller, effect });
+crate::rename::rename_ids!(RegenerationThen { source, object } keep { controller, player, effect });
 
 /// What the bus needs to know of a live zone-change ability besides its effect.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -891,11 +907,13 @@ pub(crate) struct Redirect {
     pub(crate) source: ObjectId,
     /// The question of an optional ability, which its chooser may decline.
     pub(crate) optional: Option<String>,
+    /// Who decides about an optional ability, if that isn't the chooser of the event.
+    pub(crate) asks: Option<PlayerId>,
     /// CR 903.9b: a declined offer is made again once the destination has changed.
     pub(crate) reoffer: bool,
 }
 
-crate::rename::rename_ids!(Redirect { source } keep { optional, reoffer });
+crate::rename::rename_ids!(Redirect { source } keep { optional, asks, reoffer });
 
 impl ReplacementRegistry {
     /// An empty registry.
@@ -925,6 +943,7 @@ impl ReplacementRegistry {
     /// Removes and returns the effect `id`, if registered.
     pub fn remove(&mut self, id: EffectId) -> Option<ReplacementEffect> {
         self.damage_sources.remove(&id);
+        self.damage_pairs.remove(&id);
         self.chosen_sources.remove(&id);
         self.live_prevention.remove(&id);
         self.gain_prevented_life.remove(&id);
@@ -1050,6 +1069,10 @@ impl CanonicalEncode for ReplacementRegistry {
             out.extend_from_slice(b"damageSources");
             self.damage_sources.encode_canonical(out);
         }
+        if !self.damage_pairs.is_empty() {
+            out.extend_from_slice(b"damagePairs");
+            self.damage_pairs.encode_canonical(out);
+        }
         if !self.damage_targets.is_empty() {
             out.extend_from_slice(b"damageTargets");
             self.damage_targets.encode_canonical(out);
@@ -1062,6 +1085,10 @@ impl CanonicalEncode for ReplacementRegistry {
                 then.source.encode_canonical(out);
                 then.object.encode_canonical(out);
                 then.controller.encode_canonical(out);
+                if let Some(player) = then.player {
+                    out.extend_from_slice(b"player");
+                    player.encode_canonical(out);
+                }
                 crate::layers::put_typed(out, &then.effect);
             }
         }

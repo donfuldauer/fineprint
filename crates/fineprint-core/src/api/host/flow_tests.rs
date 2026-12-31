@@ -108,6 +108,7 @@ fn req_event_002_delayed_and_reflexive_snapshots_outlive_source() {
         w.instruction(c, &ctx, &delayed).expect("delayed");
         let reflexive = Instruction::ReflexiveTrigger {
             payment: None,
+            modes: None,
             targets: None,
             if_action_taken: vec![gain()],
             effect: vec![gain()],
@@ -207,6 +208,7 @@ fn req_event_002_reflexive_counts_performed_optional_actions() {
         let (w, id) = world(3, 0);
         let action = Instruction::ReflexiveTrigger {
             payment: None,
+            modes: None,
             targets: None,
             if_action_taken: vec![Instruction::May {
                 bind: None,

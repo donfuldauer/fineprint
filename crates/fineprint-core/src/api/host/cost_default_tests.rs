@@ -483,3 +483,172 @@ fn req_cast_001_cast_is_offered_for_any_sacrifice() {
         assert!(offered(&w), "{mode}");
     }
 }
+
+/// Casts the card for its mana cost with these additional costs, if the costs are asked for.
+/// Returns the additional costs that the question lists and the finished state.
+fn listed(w: &World, id: ObjectId, pay: &[u32]) -> (Option<Vec<String>>, World) {
+    let req = request(id, "NORMAL");
+    let run = move |w: &mut World, c: &mut ChoiceContext<'_>| {
+        w.play.reversed = false;
+        w.cast(&req, c)
+    };
+    let mut session = ChoiceSession::start(w.clone(), run).expect("starts");
+    let mut asked = None;
+    while let Some(q) = session.pending().cloned() {
+        let mut response = q.default_on_timeout.clone();
+        if let ChoicePayload::ChooseCostsAndX {
+            additional_costs, ..
+        } = &q.payload
+            && let ChoiceResponse::ConfigureCosts { additional, .. } = &mut response
+        {
+            asked = Some(additional_costs.clone());
+            *additional = pay.to_vec();
+        }
+        session.submit(q.request_id, response).expect("accepted");
+    }
+    match session.status() {
+        Status::Done { state, .. } => (asked, state.clone()),
+        s => panic!("{s:?}"),
+    }
+}
+
+/// Gives player 1 another permanent with this mana ability.
+fn put_source(w: &mut World, cost: Value, effect: Value) {
+    let id = put(w, ZoneKind::Battlefield, 1);
+    let card = w.zones.object(id).expect("object").card;
+    let face = &mut Arc::make_mut(&mut w.defs)
+        .get_mut(&card)
+        .expect("card")
+        .faces[0];
+    face.card_types = vec!["Land".into()];
+    face.subtypes.clear();
+    (face.power, face.toughness) = (None, None);
+    let ability = json!({"kind":"ACTIVATED","abilityId":"m","isManaAbility":true,
+        "cost":cost,"effect":effect});
+    face.abilities = vec![serde_json::from_value(ability).expect("ability")];
+    w.play.rules = w.live_rules().expect("rules");
+}
+
+fn add(mana: &str) -> Value {
+    json!({"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":{"mana":mana}})
+}
+
+/// REQ-CAST-001; CR 601.2b, 601.2h: an additional cost that can't be paid on top of the rest of the
+/// price isn't asked for, and the spell is cast without it.
+#[test]
+fn req_cast_001_an_unpayable_additional_cost_is_not_asked_for() {
+    let kicker = || vec![costs("KICKER", json!([mana("{4}")]))];
+    for pool in 1..=6 {
+        let (w, id) = setup("{1}", kicker(), ZoneKind::Hand, pool);
+        let (asked, done) = listed(&w, id, &[]);
+        assert_eq!(asked.is_some(), pool >= 5, "{pool}");
+        assert_eq!((done.play.stack.len(), done.play.reversed), (1, false));
+        assert_eq!(done.mana_pool(P1).len(), pool - 1);
+    }
+    // CR 601.2f: a reduction of the total counts.
+    let mut abilities = kicker();
+    abilities.push(json!({"kind":"STATIC","functionsIn":["STACK"],"effects":[
+        {"type":"RULE","kind":"COST_REDUCTION","objects":{"ref":"SELF"},"genericAmount":{"LITERAL":2}}]}));
+    let (w, id) = setup("{1}", abilities, ZoneKind::Hand, 3);
+    assert!(listed(&w, id, &[]).0.is_some());
+    // An X is still asked for.
+    let (w, id) = setup("{X}{1}", kicker(), ZoneKind::Hand, 3);
+    assert_eq!(listed(&w, id, &[]).0, Some(vec![]));
+}
+
+/// REQ-CAST-001; CR 601.2b: only the costs that can be paid are listed, and an answer names them by
+/// their place in that list.
+#[test]
+fn req_cast_001_only_payable_additional_costs_are_listed() {
+    let abilities = vec![
+        costs("KICKER", json!([mana("{9}")])),
+        costs("BUYBACK", json!([mana("{2}")])),
+    ];
+    let (w, id) = setup("{1}", abilities, ZoneKind::Hand, 4);
+    let (asked, done) = listed(&w, id, &[0]);
+    assert_eq!(asked, Some(vec!["BUYBACK".to_owned()]));
+    assert_eq!((done.play.stack.len(), done.mana_pool(P1).len()), (1, 1));
+
+    // CR 702.33c: as often as it can be paid.
+    let multi = json!({"kind":"KEYWORD","keyword":"KICKER",
+        "params":{"cost":[mana("{2}")],"multi":true}});
+    for (pool, times) in [(2, 0), (3, 1), (6, 2), (7, 3)] {
+        let (w, id) = setup("{1}", vec![multi.clone()], ZoneKind::Hand, pool);
+        let asked = listed(&w, id, &[]).0;
+        assert_eq!(asked.map_or(0, |l| l.len()), times, "{pool}");
+    }
+}
+
+/// REQ-CAST-001; CR 118.3, 702.166a: a cost in objects counts what there is to pay it with.
+#[test]
+fn req_cast_001_additional_costs_in_objects_need_the_objects() {
+    let bargain = json!({"kind":"KEYWORD","keyword":"BARGAIN"});
+    let (mut w, id) = setup("{1}", vec![bargain], ZoneKind::Hand, 1);
+    assert_eq!(listed(&w, id, &[]).0, None);
+    let other = put(&mut w, ZoneKind::Battlefield, 1);
+    let card = w.zones.object(other).expect("object").card;
+    Arc::make_mut(&mut w.defs)
+        .get_mut(&card)
+        .expect("card")
+        .faces[0]
+        .card_types = vec!["Artifact".into()];
+    w.play.rules = w.live_rules().expect("rules");
+    let (asked, done) = listed(&w, id, &[0]);
+    assert_eq!(asked, Some(vec!["BARGAIN".to_owned()]));
+    assert!(done.permanents.get(other).is_none());
+
+    // CR 702.48a: the test world has one creature, so that only one of two offerings can be paid.
+    let offering = json!({"kind":"KEYWORD","keyword":"OFFERING",
+        "params":{"quality":{"pred":"IS_CREATURE"}}});
+    let (mut w, id) = setup("{1}", vec![offering.clone(), offering], ZoneKind::Hand, 1);
+    let creature = put(&mut w, ZoneKind::Battlefield, 1);
+    for other in w.permanents.ids() {
+        if other != creature {
+            let card = w.zones.object(other).expect("object").card;
+            Arc::make_mut(&mut w.defs)
+                .get_mut(&card)
+                .expect("card")
+                .faces[0]
+                .card_types = vec!["Artifact".into()];
+        }
+    }
+    w.play.rules = w.live_rules().expect("rules");
+    let (asked, done) = listed(&w, id, &[1]);
+    assert_eq!(asked.map(|l| l.len()), Some(2));
+    assert!(done.permanents.get(creature).is_none());
+    assert_eq!(done.play.stack.len(), 1);
+}
+
+/// REQ-CAST-001; CR 601.2g: mana that the player can still make counts, also for life. A mana
+/// ability that only the player can decide on leaves the question as it is.
+#[test]
+fn req_cast_001_additional_costs_count_mana_abilities() {
+    let kicker = || vec![costs("KICKER", json!([mana("{1}{R}")]))];
+    let tap = || json!([{"cost":"TAP_SOURCE"}]);
+    let life = || json!([{"cost":"TAP_SOURCE"},{"cost":"PAY_LIFE","amount":{"LITERAL":1}}]);
+    let either = || {
+        json!([{"op":"CHOOSE_MODE","chooser":{"ref":"CONTROLLER"},"min":1,"max":1,"modes":[
+            {"id":"r","effect":[add("{R}")]},{"id":"w","effect":[add("{W}")]}]}])
+    };
+    let sacrifice = json!([{"cost":"SACRIFICE","count":{"LITERAL":1},
+        "selector":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}]);
+    for (what, pool, cost, effect, expected) in [
+        ("red", 2, tap(), json!([add("{R}")]), true),
+        ("white", 2, tap(), json!([add("{W}")]), false),
+        ("too little", 1, tap(), json!([add("{R}")]), false),
+        ("life", 2, life(), json!([add("{R}")]), true),
+        ("life, too little", 1, life(), json!([add("{R}")]), false),
+        ("life, a choice", 2, life(), either(), true),
+        ("life, a choice, too little", 1, life(), either(), false),
+        ("by hand", 0, sacrifice, json!([add("{R}")]), true),
+    ] {
+        let (mut w, id) = setup("{1}", kicker(), ZoneKind::Hand, pool);
+        put_source(&mut w, cost, effect);
+        let req = request(id, "NORMAL");
+        w.put_on_stack(&req);
+        let spec = w.cost_spec(&req, &[]);
+        assert_eq!(spec.additional_costs.len(), 1);
+        let found = w.payable_additional(&req, &[], &spec);
+        assert_eq!(!found.is_empty(), expected, "{what}");
+    }
+}

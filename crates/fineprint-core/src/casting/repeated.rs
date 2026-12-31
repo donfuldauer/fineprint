@@ -86,6 +86,7 @@ pub(crate) fn repeated_cost(cost: &[CostAST], times: u64) -> Option<Vec<CostAST>
             CostAST::TapSource
             | CostAST::UntapSource
             | CostAST::ExertSource
+            | CostAST::RevealChoice { .. }
             | CostAST::Detach { .. }
             | CostAST::Loyalty { .. } => {
                 if times > 1 {
@@ -96,9 +97,11 @@ pub(crate) fn repeated_cost(cost: &[CostAST], times: u64) -> Option<Vec<CostAST>
             | CostAST::Blight { .. }
             | CostAST::CollectEvidence { .. }
             | CostAST::Forage
+            | CostAST::RollDie { .. }
             | CostAST::TapPower { .. }
             | CostAST::Grouped { .. }
             | CostAST::PutInLibrary { .. }
+            | CostAST::PutManyInLibrary { .. }
             | CostAST::ExileToGraveyard { .. }
             | CostAST::Reveal { .. }
             | CostAST::Behold { .. }

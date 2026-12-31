@@ -65,6 +65,7 @@ mod loop_state;
 mod loyalty_window;
 mod melding;
 mod multiplayer;
+mod offers;
 mod opening;
 mod outside;
 mod past_events;
@@ -82,6 +83,7 @@ mod flow;
 mod flow_tests;
 mod inline_tokens;
 mod instructions;
+mod kept_natives;
 mod keyword_grants;
 mod keyword_links;
 mod keywords_payments;
@@ -89,8 +91,10 @@ mod payments;
 mod play;
 mod player_subjects;
 mod prevention;
+mod procedures;
 pub(super) use play::Intervention;
 pub(crate) use player_subjects::check_event_subjects;
+mod open_zones;
 mod puzzle;
 mod replacement;
 #[cfg(test)]
@@ -103,14 +107,17 @@ mod rules_tests;
 mod sagas;
 mod sandbox;
 mod sba_facts;
+mod shared_natives;
 mod silent_shapes;
 pub(crate) mod smoke;
+mod special_natives;
 mod specials;
 mod spell_keywords;
 mod stack;
 mod state;
 mod stickers;
 mod symbols;
+mod table_natives;
 mod tokens;
 mod top_reveals;
 mod trigger_keywords;
@@ -236,11 +243,16 @@ impl crate::layers::statics::StaticFacts for World {
     fn unspent_mana(&self, player: PlayerId, kind: Option<&str>) -> i64 {
         World::unspent_mana(self, player, kind)
     }
+    fn greatest_noted(&self, source: ObjectId, key: &str) -> i64 {
+        let noted = self.play.used_turn.get(&(source, key.to_owned()));
+        i64::from(noted.copied().unwrap_or_default())
+    }
     fn noted_fact(&self, player: PlayerId, key: &str) -> Option<i64> {
         match key {
             "controller.boons" => Some(self.play.hooks.flow.delayed.boons(player)),
             "controller.spellsCastNotFromStartingDeck" => Some(self.foreign_casts(player)),
             "controller.unlockedDoors" => Some(self.unlocked_doors(player)),
+            "controller.greatestLeaderManaValue" => Some(self.greatest_leader(player)),
             "controller.dungeonsCompleted" => Some(self.dungeons_completed(player)),
             "controller.diceRolledThisTurn" => {
                 let rolled = &self.play.chronicle.dice;
@@ -261,7 +273,7 @@ impl crate::layers::statics::StaticFacts for World {
             }
             _ if key.starts_with(crate::interp::ROLLED) => Some(self.turn_start_count(player, key)),
             _ if TURN_DEEDS.contains(&key) => self.deed_count(player, key),
-            // CR 104.3. Everyone who has lost, also those who have left the game.
+            // CR 104. Everyone who has lost, also those who have left the game.
             "game.playersLost" => {
                 let lost = |p: &&crate::state::PlayerState| p.designation(LOST_THE_GAME).is_some();
                 i64::try_from(self.game.players().filter(lost).count()).ok()
@@ -288,6 +300,24 @@ impl crate::layers::statics::StaticFacts for World {
                 .is_some_and(|o| o.zone == ZoneId::Exile)
         {
             out.push(crate::layers::statics::FORETOLD);
+        }
+        // CR 702.158. The sector its controller chose for a creature.
+        if let Some(crate::state::DesignationValue::Text(sector)) = self
+            .permanents
+            .get(id)
+            .and_then(|p| p.designation("sector"))
+        {
+            let known = [
+                ("alpha", "SECTOR_ALPHA"),
+                ("beta", "SECTOR_BETA"),
+                ("gamma", "SECTOR_GAMMA"),
+            ];
+            out.extend(
+                known
+                    .iter()
+                    .filter(|(s, _)| s == sector)
+                    .map(|(_, mark)| *mark),
+            );
         }
         if let Some(o) = self.zones.object(id) {
             let holder = match o.zone {
@@ -1200,6 +1230,14 @@ impl GameStartHost for World {
         Ok(())
     }
 
+    fn before_mulligan(
+        &mut self,
+        player: PlayerId,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        self.offer_new_hand(player, choices)
+    }
+
     fn return_hand_to_library(&mut self, player: PlayerId) -> Result<(), Interrupt> {
         let hand = self.zones.contents(ZoneId::Hand(player));
         self.put_library_bottom(&hand)
@@ -1462,7 +1500,7 @@ impl World {
             }
         }
         self.return_exiled(choices)?;
-        self.apply_daybound()?;
+        self.apply_daybound(choices)?;
         let returned =
             self.carnival_sba(choices)? | self.variant_sba()? | self.command_returns(choices)?;
         self.refresh_dungeons();
@@ -1653,8 +1691,10 @@ impl World {
         self.replacements.command_choices.clear();
         self.replacements.blocked_regeneration.clear();
         // An applied effect used itself up; the others last for this pass only.
+        let mut instead = vec![];
         for (id, saved) in destruction {
             if self.replacements.remove(id).is_none() && out.is_ok() {
+                instead.extend(saved.instead);
                 for object in saved.healed {
                     self.events.markers_mut().heal(object);
                 }
@@ -1753,7 +1793,11 @@ impl World {
             self.return_exiled(choices)?;
             let followed = self
                 .clear_returned_leaders(choices, &result.executed)
-                .and_then(|()| self.finish_instead(choices, followups));
+                .and_then(|()| self.finish_instead(choices, followups))
+                .and_then(|()| {
+                    let mut instead = instead.iter();
+                    instead.try_for_each(|done| self.instead_of_destruction(choices, done))
+                });
             if let Err(e) = followed {
                 // REQ-API-001. The pass is one procedure: none of it stays while a choice of
                 // what follows the event is open.
@@ -1771,6 +1815,7 @@ impl TurnHost for World {
             return Ok(());
         }
         self.play.hooks.flow.delayed.expire_turn();
+        self.forget_tapped_for().map_err(Interrupt::Error)?;
         self.planar_turn(active)?;
         self.play.seats_at_turn_start = self
             .game
@@ -1788,6 +1833,7 @@ impl TurnHost for World {
             !self.play.previous_casts.is_empty() && self.uses_turn_fact("turn.lastMaxSpells");
         self.end_chronicle_turn();
         self.play.attack_history.clear();
+        self.play.assailants.clear();
         self.play.block_pairs.clear();
         self.play.combat_power.clear();
         self.play.attacking_players.clear();
@@ -1869,6 +1915,13 @@ impl TurnHost for World {
         {
             self.play.first_combat_finished = true;
         }
+        if let Some(active) = self.game.turn().active_player() {
+            let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+            self.play.control.begin_phase(&team, phase == Phase::Combat);
+        }
+        if phase == Phase::Combat {
+            self.play.chronicle.old_blocks = self.play.block_pairs.len();
+        }
         self.execute_one(GameEvent::PhaseBegins { phase })?;
         self.refresh_turn_windows()?;
         self.scheme_phase(phase)?;
@@ -1906,6 +1959,7 @@ impl TurnHost for World {
         let combat = self.events.phase() == Some(Phase::Combat)
             && self.events.step() != Some(Step::EndOfCombat);
         let turn = self.events.step() != Some(Step::Cleanup);
+        let mut lost = BTreeMap::new();
         self.play.pools.retain(|&p, pool| {
             for mut unit in pool.empty() {
                 let mut retained = false;
@@ -1924,13 +1978,17 @@ impl TurnHost for World {
                     // CR 106.4. It isn't lost, so it stays with what else is said about it.
                     unit.mana_type = mana;
                     pool.add(unit);
+                } else {
+                    let n: &mut i64 = lost.entry(p).or_default();
+                    *n = n.saturating_add(1);
                 }
             }
             // Preserve the canonical empty-pool entries of the existing
             // combat and unrestricted retention paths.
             combat || !pool.is_empty() || Self::keep_mana(&rules, p, None)
         });
-        self.refresh_unspent()
+        self.refresh_unspent()?;
+        self.lose_life_for_mana(&rules, lost)
     }
 
     fn apply_phasing(&mut self, active: PlayerId) -> Result<(), Interrupt> {
@@ -1938,6 +1996,14 @@ impl TurnHost for World {
     }
 
     fn check_day_night(&mut self, previous_active: Option<PlayerId>) -> Result<(), Interrupt> {
+        self.check_day_night_asking(previous_active, &mut ChoiceContext::auto_default())
+    }
+
+    fn check_day_night_asking(
+        &mut self,
+        previous_active: Option<PlayerId>,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
         if let Some(player) = previous_active {
             // CR 502.2a. One count per member of the previous active team, also of a member
             // who has lost since. A player without an entry cast nothing.
@@ -1949,7 +2015,7 @@ impl TurnHost for World {
                 .map(|(_, &n)| n)
                 .collect();
             crate::designations::apply_untap_day_night_check(self, &counts);
-            self.apply_daybound()?;
+            self.apply_daybound(choices)?;
         }
         self.check_action()
     }
@@ -2004,11 +2070,39 @@ impl TurnHost for World {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
         let permanents = self.limit_untaps(active, permanents, choices)?;
+        let back = self.untap_returns(active);
         self.return_exiled(choices)?;
         self.clear_untap_restrictions(active)?;
+        // CR 614.6. "Would untap during your untap step": what happens instead comes first.
+        let mut permanents = permanents;
+        let untapped = fineprint_dsl::ability::EventKind::Untapped;
+        if self.replaces(untapped, |_| true) {
+            let mut left = Vec::new();
+            for id in permanents {
+                if self.live_controller(id) != Some(active)
+                    || !self.action_instead(choices, untapped, Some(id), active)?
+                {
+                    left.push(id);
+                }
+            }
+            permanents = left;
+        }
+        let rules = self.live_rules()?;
         let events = permanents
             .iter()
-            .map(|&object| GameEvent::Untap { object })
+            .filter(|id| !back.contains(id))
+            .flat_map(|&object| {
+                let instead = self.counters_instead_of_untap(&rules, active, object);
+                if instead.is_empty() {
+                    return vec![GameEvent::Untap { object }];
+                }
+                instead
+            })
+            .chain(back.iter().map(|&object| GameEvent::ZoneChange {
+                object,
+                request: MoveRequest::new(ZoneKind::Hand),
+                cause: ZoneChangeCause::Other,
+            }))
             .collect::<Vec<_>>();
         if events.is_empty() {
             return Ok(());
@@ -2017,12 +2111,30 @@ impl TurnHost for World {
         crate::effects::EffectHost::emit(self, choices, EventBatch::from_events(events)).map(|_| ())
     }
 
+    fn skip_untap_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
+        self.skips_step(active, "UNTAP")
+    }
+
     fn skip_upkeep_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
         self.skips_step(active, "UPKEEP")
     }
 
     fn skip_draw_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
         self.skips_step(active, "DRAW")
+    }
+
+    fn skip_step_by_choice(
+        &mut self,
+        active: PlayerId,
+        step: Step,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<bool, Interrupt> {
+        let step = match step {
+            Step::Draw => "DRAW",
+            Step::Upkeep => "UPKEEP",
+            _ => return Ok(false),
+        };
+        self.skips_by_choice(active, Some(step), choices)
     }
 
     fn first_turn_draw_rule(&self) -> FirstTurnDrawRule {
@@ -2118,6 +2230,7 @@ impl TurnHost for World {
             active,
             turn: self.game.turn().turn_number(),
         })?;
+        self.end_brief_emblems()?;
         self.return_exiled_unprompted()
     }
 
@@ -2282,6 +2395,12 @@ fn take_turn(
         w.check_game_over();
         return Ok(());
     };
+    if w.skips_by_choice(planned.player, None, choices)? {
+        // CR 614.10. The turn never begins; the next run selects the turn after it.
+        scheduler.forgo_turn();
+        w.scheduler = Some(scheduler);
+        return Ok(());
+    }
     w.note_extra_turn(&planned);
     let mut turn_state = std::mem::take(&mut w.turn_state);
     let result = run_planned_turn(
@@ -2488,9 +2607,57 @@ mod feat_48_tests;
 #[cfg(test)]
 mod feat_4_tests;
 #[cfg(test)]
+mod feat_51_tests;
+#[cfg(test)]
+mod feat_52_tests;
+#[cfg(test)]
+mod feat_53_tests;
+#[cfg(test)]
+mod feat_54_tests;
+#[cfg(test)]
+mod feat_55_tests;
+#[cfg(test)]
+mod feat_56_tests;
+#[cfg(test)]
+mod feat_57_tests;
+#[cfg(test)]
+mod feat_58_tests;
+#[cfg(test)]
 mod feat_5_tests;
 #[cfg(test)]
+mod feat_61_tests;
+#[cfg(test)]
+mod feat_62_tests;
+#[cfg(test)]
+mod feat_63_tests;
+#[cfg(test)]
+mod feat_64_tests;
+#[cfg(test)]
+mod feat_65_tests;
+#[cfg(test)]
+mod feat_66_tests;
+#[cfg(test)]
+mod feat_67_tests;
+#[cfg(test)]
+mod feat_68_tests;
+#[cfg(test)]
 mod feat_6_tests;
+#[cfg(test)]
+mod feat_71_tests;
+#[cfg(test)]
+mod feat_72_tests;
+#[cfg(test)]
+mod feat_73_tests;
+#[cfg(test)]
+mod feat_74_tests;
+#[cfg(test)]
+mod feat_75_tests;
+#[cfg(test)]
+mod feat_76_tests;
+#[cfg(test)]
+mod feat_77_tests;
+#[cfg(test)]
+mod feat_78_tests;
 #[cfg(test)]
 mod feat_7_tests;
 #[cfg(test)]

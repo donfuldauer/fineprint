@@ -386,6 +386,29 @@ fn loyalty_output_is_not_a_mana_ability() {
     crate::tests::run_smoke(def).unwrap();
 }
 
+/// REQ-ING-008, CR 107.3m, 306.5b. A printed loyalty of X is the X paid; without one it is a gap.
+#[test]
+fn a_loyalty_of_x_is_what_was_paid() {
+    let built = |cost: &str| {
+        let input = normalize_card(&json!({"oracle_id":ID,"name":"Synthetic Luminary",
+            "layout":"normal","type_line":"Luminary","loyalty":"X","mana_cost":cost,
+            "oracle_text":"+1: Draw a card.","color_identity":[]}))
+        .unwrap();
+        initial(&input).definitions[ID].clone()
+    };
+    let def = built("{X}{2}");
+    assert_eq!(def.support_status, SupportStatus::AutoParsed);
+    assert_eq!(def.faces[0].loyalty, None);
+    let entry = serde_json::to_value(def.faces[0].abilities.last()).unwrap();
+    let set = &entry["replaceWith"][0]["set"];
+    assert_eq!(
+        *set,
+        json!({"counterCountFrom":"X","counterKind":"loyalty"})
+    );
+    crate::tests::run_smoke(&def).unwrap();
+    assert_eq!(built("{2}").support_status, SupportStatus::Partial);
+}
+
 #[test]
 fn source_characteristics_follow_the_face_layout() {
     for (layout, back) in [

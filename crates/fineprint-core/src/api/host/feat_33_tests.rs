@@ -186,7 +186,7 @@ fn players(test: Value) -> Value {
     json!({"COUNT":{"op":"AND","conditions":[{"pred":"IS_PLAYER"}, test]}})
 }
 
-/// REQ-DSL-015. CR 102.1. The players with a property are counted, on resolution, in a size and in
+/// REQ-DSL-015. The players with a property are counted, on resolution, in a size and in
 /// a condition.
 #[test]
 fn req_dsl_015_count_of_players() {
@@ -239,7 +239,7 @@ fn req_dsl_015_facts_for_static_abilities() {
     assert_eq!(value(&w, source, least), before + 1);
 }
 
-/// REQ-DSL-015. CR 706.1, 107.14. Dice rolled and energy paid this turn.
+/// REQ-DSL-015. CR 706, 107.14. Dice rolled and energy paid this turn.
 #[test]
 fn req_dsl_015_dice_and_energy_of_the_turn() {
     let (mut w, source) = main_phase();

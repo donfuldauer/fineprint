@@ -1054,6 +1054,7 @@ fn req_ing_008_phrases_that_work_stay_accepted() {
         "MAX_SPEED",
         "POWER_UP",
         "FLASHBACK",
+        "BUSHIDO",
         "READ_AHEAD",
     ];
     let mut phrases = vec!["x".to_owned(), "test ability".into(), "Flying".into()];
@@ -1258,6 +1259,7 @@ fn values(p: &crate::keywords::ParamSpec) -> Vec<Value> {
         K::Selector => vec![json!({"ref":"SELF"}), creature],
         K::Flag => vec![json!(true)],
         K::Count => vec![json!(1)],
+        K::Value => vec![json!({"LITERAL":1})],
         K::ActivationPrice => vec![json!({"op":"REDUCE","amount":{"LITERAL":1}})],
         K::Player => vec![json!({"ref":"CONTROLLER"})],
         K::Name => vec![json!("x"), json!("LIFE"), json!("POWER")],
@@ -2409,8 +2411,11 @@ fn req_ing_008_exiling_a_spell_for_any_duration_that_can_end_is_a_fault() {
             "FOR_AS_LONG_AS" => {
                 duration["predicate"] = json!({"pred":"COMPARE","cmp":"EQ","lhs":one,"rhs":one});
             }
-            "WHILE_CONTROLLED_BY" | "UNTIL_END_OF_NEXT_TURN_OF" => {
+            "WHILE_CONTROLLED_BY" | "UNTIL_END_OF_NEXT_TURN_OF" | "UNTIL_BECOMES_MONARCH" => {
                 duration["player"] = me.clone();
+            }
+            "UNTIL_EVENT" => {
+                duration["event"] = json!({"kind":"DIES","subject":{"ref":"SELF"}});
             }
             // A new kind with members of its own can't be read here, and the test fails.
             _ => {}

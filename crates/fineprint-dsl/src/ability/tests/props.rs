@@ -115,6 +115,7 @@ fn gen_targets(rng: &mut Pcg64Dxsm) -> Option<Vec<TargetSlotAST>> {
                     x_bound: None,
                     single_graveyard: None,
                     per_opponent: None,
+                    per_player: None,
                     only_as_chosen: None,
                     group: None,
                     total: None,
@@ -149,7 +150,10 @@ fn gen_modes(rng: &mut Pcg64Dxsm) -> Option<ModeSetAST> {
         let max = pick(rng, n + 1);
         let min = pick(rng, max + 1);
         ModeSetAST {
+            max_value: None,
             different_targets: None,
+            or_none: None,
+            once_group: None,
             once_per: None,
             conditional: None,
             x_bound: None,
@@ -246,7 +250,7 @@ fn gen_cost(rng: &mut Pcg64Dxsm, depth: u32) -> CostAST {
             exile: pick(rng, 2) == 0,
         },
         24 => CostAST::Detach {
-            object: crate::expr::ReferenceAST::SelfRef,
+            object: crate::expr::ObjectSelectorAST::Ref(crate::expr::ReferenceAST::SelfRef),
         },
         23 => CostAST::PutInLibrary {
             selector: serde_json::from_str(r#"{"zones":["HAND"]}"#).unwrap(),
@@ -271,14 +275,17 @@ fn gen_limit(rng: &mut Pcg64Dxsm) -> ActivationLimit {
     let n = |rng: &mut Pcg64Dxsm| Some(1 + u32::try_from(pick(rng, 5)).expect("small"));
     match pick(rng, 3) {
         0 => ActivationLimit {
+            group: None,
             per_turn: n(rng),
             per_game: None,
         },
         1 => ActivationLimit {
+            group: None,
             per_turn: None,
             per_game: n(rng),
         },
         _ => ActivationLimit {
+            group: None,
             per_turn: n(rng),
             per_game: Some(u32::MAX),
         },
@@ -538,6 +545,7 @@ fn gen_ability(rng: &mut Pcg64Dxsm, kind: usize) -> AbilityAST {
                     on_target: None,
                     amount: gen_value(rng, 1),
                     mana: None,
+                    mana_cost_of: None,
                     condition: (pick(rng, 2) == 0).then(|| gen_pred(rng, 2)),
                 })
             }),

@@ -92,7 +92,7 @@ fn resolve_word(
 }
 
 /// The colour bit of a colour word (ASCII case-insensitive letter or name), if any.
-fn color_bit(word: &str) -> Option<u8> {
+pub(crate) fn color_bit(word: &str) -> Option<u8> {
     let w = word.to_ascii_lowercase();
     match w.as_str() {
         "w" | "white" => Some(1),
@@ -160,6 +160,32 @@ pub(crate) fn symbol_has_color(symbol: &str, word: &str) -> bool {
         _ => return false,
     };
     symbol.contains(letter)
+}
+
+/// The action of a `ZONE_RULE` that raises each devotion of its controller (CR 700.5).
+pub(crate) const DEVOTION_PLUS: &str = "DEVOTION_PLUS";
+
+/// CR 700.5. How much the static abilities of the permanent `view` add to each devotion of its
+/// controller to a color or a combination of colors.
+pub(crate) fn devotion_plus(view: &ObjectView) -> i64 {
+    use fineprint_dsl::{ability::StaticEffect, card::AbilityAST};
+    let abilities = view.characteristics.abilities.iter();
+    let effects = abilities.flat_map(|a| match a {
+        AbilityAST::Static(a) => a.effects.as_slice(),
+        _ => &[],
+    });
+    let added = effects.filter_map(|effect| match effect {
+        StaticEffect::Rule(rule)
+            if rule
+                .params
+                .get("action")
+                .is_some_and(|a| a == DEVOTION_PLUS) =>
+        {
+            rule.params.get("amount")?.as_i64()
+        }
+        _ => None,
+    });
+    added.fold(0, i64::saturating_add)
 }
 
 // CR 700.9. Auras count regardless of controller for enchanted,
@@ -467,6 +493,14 @@ fn zone_changes_this_turn(
                 continue;
             }
         }
+        if per == Some(fineprint_dsl::expr::HistoryPer::Power) {
+            // CR 608.2h. As it last existed on the battlefield.
+            let gone = (env.departed(m.old))
+                .filter(|_| m.from.kind() == ZoneKind::Battlefield && !arrived);
+            let power = gone.and_then(|view| view.power).unwrap_or(0);
+            count = count.saturating_add(power);
+            continue;
+        }
         if per.is_some() {
             // CR 608.2i. Whose permanent it was, else whose card or token it is. No view of the
             // object in its new zone is needed for that, so nothing hidden is looked at.
@@ -481,8 +515,8 @@ fn zone_changes_this_turn(
         count = count.saturating_add(1);
     }
     Ok(match per {
+        None | Some(fineprint_dsl::expr::HistoryPer::Power) => count,
         Some(per) => greatest(env, ctx, per, &players),
-        None => count,
     })
 }
 
@@ -493,7 +527,10 @@ fn greatest(
     per: fineprint_dsl::expr::HistoryPer,
     numbers: &BTreeMap<PlayerId, i64>,
 ) -> i64 {
-    let fineprint_dsl::expr::HistoryPer::Opponent = per;
+    // The sum of the power isn't kept apart by player.
+    if per == fineprint_dsl::expr::HistoryPer::Power {
+        return numbers.values().fold(0, |sum, n| sum.saturating_add(*n));
+    }
     numbers
         .iter()
         .filter(|(p, _)| env.opponents(**p, ctx.controller))
@@ -549,6 +586,8 @@ fn damage_history(
     let mut sources: std::collections::BTreeMap<ObjectId, i64> = std::collections::BTreeMap::new();
     let mut recipients: std::collections::BTreeMap<DamageTarget, i64> =
         std::collections::BTreeMap::new();
+    let mut pairs: std::collections::BTreeMap<(Option<ObjectId>, DamageTarget), i64> =
+        std::collections::BTreeMap::new();
     let log = env
         .event_log()
         .ok_or_else(|| InterpError::UnboundVariable("turn.damage".into()))?;
@@ -585,6 +624,9 @@ fn damage_history(
             };
             // Who controlled it as it dealt the damage.
             view.controller = source_controller.or(view.controller);
+            if env.colorless_source(&view) {
+                view.characteristics.colors = fineprint_dsl::card::ColorBitmask::NONE;
+            }
             if !eval_predicate_object(env, ctx, pred, &view)? {
                 continue;
             }
@@ -606,12 +648,15 @@ fn damage_history(
             let sum = sources.entry(id).or_default();
             *sum = sum.saturating_add(n);
         }
+        let sum = pairs.entry((source, target)).or_default();
+        *sum = sum.saturating_add(n);
         let sum = recipients.entry(target).or_default();
         *sum = sum.saturating_add(n);
     }
     Ok(match (q.per, q.count) {
         (Some(DamagePer::Source), _) => sources.into_values().max().unwrap_or(0),
         (Some(DamagePer::Recipient), _) => recipients.into_values().max().unwrap_or(0),
+        (Some(DamagePer::Pair), _) => pairs.into_values().max().unwrap_or(0),
         (None, Some(DamageCount::Sources)) => len_i64(sources.len()),
         (None, Some(DamageCount::Recipients)) => len_i64(recipients.len()),
         (None, None) => total,
@@ -623,11 +668,11 @@ fn block_pair(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
     id: ObjectId,
-    role: fineprint_dsl::expr::BlockRole,
-    with: Option<&PredicateAST>,
+    pairs: &[(ObjectView, ObjectView)],
+    (role, with): (fineprint_dsl::expr::BlockRole, Option<&PredicateAST>),
 ) -> Result<bool, InterpError> {
     use fineprint_dsl::expr::BlockRole;
-    for (attacker, blocker) in env.block_pairs_this_turn() {
+    for (attacker, blocker) in pairs {
         for (own, other, part) in [
             (blocker, attacker, BlockRole::Blocked),
             (attacker, blocker, BlockRole::BlockedBy),
@@ -702,6 +747,22 @@ pub(crate) fn key_of_player(ctx: &EvalContext, key: &str) -> Option<String> {
     }
 }
 
+/// The variable that is bound while the tested objects are looked at as sources of damage.
+pub(crate) const AS_SOURCE: &str = "$damage.source";
+
+/// The bits of the colors that `view` has for a test in `ctx`.
+fn color_bits(env: &dyn InterpEnv, ctx: &EvalContext, view: &ObjectView) -> u8 {
+    let bits = view.characteristics.colors.bits();
+    if bits != 0 && ctx.bindings.contains_key(AS_SOURCE) && env.colorless_source(view) {
+        return 0;
+    }
+    bits
+}
+
+/// The end of a link that holds other cards for each player: a permission reads the cards of the
+/// player who would use it.
+pub(crate) const OF_PERMITTED: &str = ".$permitted";
+
 /// CR 702.5a. Whether the keyword lets the Aura enchant only objects of the card type `kind`.
 fn enchants(k: &fineprint_dsl::ability::KeywordInstanceAST, kind: &str) -> bool {
     fn asks(p: &PredicateAST, kind: &str) -> bool {
@@ -729,16 +790,33 @@ fn enchants(k: &fineprint_dsl::ability::KeywordInstanceAST, kind: &str) -> bool 
         })
 }
 
+/// The designation of an object that shares a color with the spell cast last this turn.
+pub(crate) const COLOR_OF_LAST_SPELL: &str = "SHARES_COLOR_WITH_LAST_SPELL_THIS_TURN";
+
 /// The designation of an object without a name.
 pub(crate) const NAMELESS: &str = "NAMELESS";
 /// The memory key with the mana value of the card that the source discovered last (CR 701.57c).
 pub(crate) const DISCOVERED: &str = "discovered.manaValue";
+
+/// `resolution.countersPut.<kind>.$<variable>`: the counters of that kind that this effect has put on
+/// the objects of the variable.
+pub(crate) const COUNTERS_PUT: &str = "resolution.countersPut.";
+
+/// The start of the keys under which an object keeps the greatest number that it noted this turn.
+pub(crate) const GREATEST_THIS_TURN: &str = "turn.greatest.";
 
 /// The designation of an object that was turned face up this turn.
 pub(crate) const TURNED_FACE_UP: &str = "TURNED_FACE_UP_THIS_TURN";
 
 /// The start of the memory key for how often a player rolled a certain number this turn.
 pub(crate) const ROLLED: &str = "controller.rolledThisTurn.";
+
+/// The memory key for how many spells and abilities made a player guess or make piles this turn.
+pub(crate) const PILES_AND_GUESSES: &str = "game.causesOfPilesAndGuessesThisTurn";
+
+/// The start of the memory key for how many counters of a kind were removed this turn from the
+/// permanents that a player controlled then.
+pub(crate) const COUNTERS_REMOVED: &str = "controller.countersRemovedThisTurn.";
 
 /// CR 706.3. The number that `key` asks for, if it starts with [`ROLLED`].
 pub(crate) fn rolled_result(key: &str) -> Option<i64> {
@@ -829,6 +907,22 @@ fn of_candidate<'a>(
     })
 }
 
+/// Whether a filter counts what the controller of the tested object owns or controls.
+fn names_affected(selector: &ObjectSelectorAST) -> bool {
+    fn holds(p: &PredicateAST) -> bool {
+        match p {
+            PredicateAST::And(parts) | PredicateAST::Or(parts) => parts.iter().any(holds),
+            PredicateAST::ControlledBy { player } | PredicateAST::OwnedBy { player } => matches!(
+                player,
+                PlayerSelectorAST::Ref(ReferenceAST::ControllerOf { of })
+                    if **of == ReferenceAST::Affected
+            ),
+            _ => false,
+        }
+    }
+    matches!(selector, ObjectSelectorAST::Filter(f) if f.predicate.as_deref().is_some_and(holds))
+}
+
 fn eval_pred(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
@@ -871,7 +965,7 @@ fn eval_pred(
         PredicateAST::NoAbilities => obj(&|s| {
             s.characteristics.abilities.is_empty() && !s.designations.contains(HAS_ABILITIES)
         }),
-        PredicateAST::IsColorless => obj(&|s| s.characteristics.colors.bits() == 0),
+        PredicateAST::IsColorless => obj(&|s| color_bits(env, ctx, s) == 0),
         PredicateAST::IsDoubleFaced => obj(&|s| !s.face_down && env.is_double_faced(s.id)),
         PredicateAST::HasAbility { kind } => obj(&|s| {
             s.designations.contains(ability_mark(*kind))
@@ -893,11 +987,32 @@ fn eval_pred(
                 |r| matches!(r, Referent::Object(spell) if env.could_target(spell, candidate.id)),
             )
         }
-        PredicateAST::Targets { matches } => {
-            let Subject::Object(spell) = subject else {
-                return Ok(false);
+        PredicateAST::Targets { matches, only, of } => {
+            let named;
+            let spell = match (of, subject) {
+                (None, Subject::Object(spell)) => spell.id,
+                (None, Subject::Player(_)) => return Ok(false),
+                // CR 113.9. An ability on the stack has no characteristics of an object.
+                (Some(reference), _) => {
+                    let found = resolve_reference(env, ctx, reference)?;
+                    let gone = found.ignored.into_iter().filter_map(|i| match i {
+                        Ignored::Gone(item) => Some(item),
+                        _ => None,
+                    });
+                    named = found.items.into_iter().chain(gone).collect::<Vec<_>>();
+                    match named.as_slice() {
+                        [Referent::Object(id)] => *id,
+                        _ => return Ok(false),
+                    }
+                }
             };
-            for target in env.targets_on_stack(spell.id) {
+            let mut all = env.targets_on_stack(spell).into_iter();
+            if let (true, Some(first)) = (*only, all.next())
+                && all.any(|other| other != first)
+            {
+                return Ok(false);
+            }
+            for target in env.targets_on_stack(spell) {
                 let holds = match target {
                     Referent::Player(p) => eval_predicate_player(env, ctx, matches, p)?,
                     Referent::Object(id) => match view_of(env, id) {
@@ -911,16 +1026,30 @@ fn eval_pred(
             }
             false
         }
+        // CR 115.1, 113.7a. The source of an ability that has left keeps its last information.
+        PredicateAST::TargetedBy { matches } => {
+            let Subject::Object(target) = subject else {
+                return Ok(false);
+            };
+            for source in env.abilities_targeting(target.id) {
+                if let Some(view) = view_of(env, source)
+                    && eval_predicate_object(env, ctx, matches, &view)?
+                {
+                    return Ok(true);
+                }
+            }
+            false
+        }
         // CR 109.5. A card without a controller has none to test.
         PredicateAST::ControllerMatches { matches } => match subject {
-            Subject::Object(s) => match s.controller {
-                Some(p) => eval_predicate_player(env, ctx, matches, p)?,
-                None => false,
-            },
+            // CR 108.4a. A card that has no controller is asked for its owner instead.
+            Subject::Object(s) => {
+                eval_predicate_player(env, ctx, matches, s.controller.unwrap_or(s.owner))?
+            }
             Subject::Player(_) => false,
         },
         PredicateAST::HasAdventure => obj(&|s| !s.face_down && env.has_adventure(s.id)),
-        PredicateAST::IsMulticolored => obj(&|s| s.characteristics.colors.bits().count_ones() >= 2),
+        PredicateAST::IsMulticolored => obj(&|s| color_bits(env, ctx, s).count_ones() >= 2),
         // The environment supplies the status flags. FaceUp is simply "not face down": it is true
         // for any object without that flag. Tapped and Untapped hold only on the battlefield:
         // cards in any other zone are neither tapped nor untapped (CR 110.5d).
@@ -984,10 +1113,143 @@ fn eval_pred(
             }
             Subject::Player(_) => false,
         },
-        PredicateAST::BlockPairThisTurn { role, with } => match subject {
-            Subject::Object(s) => block_pair(env, ctx, s.id, *role, with.as_deref())?,
+        PredicateAST::BlockPairThisTurn {
+            role,
+            with,
+            this_combat,
+        } => match subject {
+            Subject::Object(s) => {
+                let pairs = env.block_pairs_this_turn();
+                let first = if *this_combat {
+                    env.block_pairs_before_combat()
+                } else {
+                    0
+                };
+                let pairs = pairs.get(first..).unwrap_or_default();
+                block_pair(env, ctx, s.id, pairs, (*role, with.as_deref()))?
+            }
             Subject::Player(_) => false,
         },
+        // CR 508.1b.
+        PredicateAST::AttackedBy {
+            reference,
+            last_combat,
+        } => {
+            let (Subject::Player(player), Some(record)) = (subject, env.chronicle()) else {
+                return Ok(false);
+            };
+            information_sources(env, ctx, reference)?
+                .into_iter()
+                .filter_map(|r| match r {
+                    Referent::Object(id) => Some(id),
+                    Referent::Player(_) => None,
+                })
+                .any(|id| {
+                    if *last_combat {
+                        let last = record.last_combat.get(&ctx.controller);
+                        last.is_some_and(|all| all.contains(&(id, Some(player))))
+                    } else {
+                        let mut all = record.attacks_now.iter();
+                        all.any(|(who, _, to)| *who == id && *to == (player, false))
+                    }
+                })
+        }
+        // CR 608.2h, 400.7.
+        PredicateAST::WasAttachedTo { reference } => {
+            let Subject::Object(s) = subject else {
+                return Ok(false);
+            };
+            let mut was = s.id;
+            if s.zone != Zone::Battlefield {
+                let moved = turn_records(env, "WAS_ATTACHED_TO")?.find_map(|record| {
+                    match record.outcome {
+                        crate::events::Outcome::ZoneChange(m) if m.new == s.id => Some(m.old),
+                        _ => None,
+                    }
+                });
+                was = moved.unwrap_or(was);
+            }
+            information_sources(env, ctx, reference)?
+                .into_iter()
+                .any(|r| match r {
+                    Referent::Object(host) if env.object(host).is_none() => {
+                        env.last_attachments(host).contains(&was)
+                    }
+                    host => env.attached_to(was) == Some(host),
+                })
+        }
+        PredicateAST::HadAttached { matches } => {
+            let Subject::Object(host) = subject else {
+                return Ok(false);
+            };
+            let held = if env.object(host.id).is_some() {
+                let mut all = env.objects_in(Zone::Battlefield);
+                all.retain(|&id| env.attached_to(id) == Some(Referent::Object(host.id)));
+                all
+            } else {
+                env.last_attachments(host.id)
+            };
+            for view in held.into_iter().filter_map(|id| known_view(env, id)) {
+                if eval_predicate_object(env, ctx, matches, &view)? {
+                    return Ok(true);
+                }
+            }
+            false
+        }
+        // CR 120.1, 608.2i.
+        PredicateAST::DamagedThisGame {
+            by,
+            combat,
+            this_turn,
+        } => {
+            use crate::events::{DamageTarget, GameEvent};
+            let candidate = match subject {
+                Subject::Object(s) => DamageTarget::Object(s.id),
+                Subject::Player(p) => DamageTarget::Player(p),
+            };
+            let log = env
+                .event_log()
+                .ok_or_else(|| InterpError::UnboundVariable("DAMAGED_THIS_GAME".into()))?;
+            let turn = env.turn_number();
+            let sources: BTreeSet<ObjectId> = log
+                .batches()
+                .iter()
+                .filter(|batch| !this_turn || batch.turn == turn)
+                .flat_map(|batch| &batch.events)
+                .filter_map(|record| match *record.instance.event() {
+                    GameEvent::Damage {
+                        source: Some(source),
+                        target,
+                        amount,
+                        combat: kind,
+                        ..
+                    } if amount > 0
+                        && target == candidate
+                        && combat.is_none_or(|wanted| wanted == kind) =>
+                    {
+                        Some(source)
+                    }
+                    _ => None,
+                })
+                .collect();
+            // CR 608.2h. A certain object stays that object, also once it has gone.
+            if let PredicateAST::SameAs { reference } = &**by {
+                let named = information_sources(env, ctx, reference)?;
+                return Ok(named
+                    .iter()
+                    .any(|r| matches!(r, Referent::Object(id) if sources.contains(id))));
+            }
+            for view in sources.into_iter().filter_map(|id| known_view(env, id)) {
+                if eval_predicate_object(env, ctx, by, &view)? {
+                    return Ok(true);
+                }
+            }
+            false
+        }
+        PredicateAST::HasAbilityId { id } => obj(&|s| {
+            let mut abilities = s.characteristics.abilities.iter();
+            abilities.any(|a| a.base().ability_id == *id)
+        }),
         PredicateAST::CrewedThisTurn { reference } => match (subject, env.chronicle()) {
             (Subject::Object(s), Some(record)) => information_sources(env, ctx, reference)?
                 .iter()
@@ -1104,6 +1366,16 @@ fn eval_pred(
                 .iter()
                 .any(|r| matches!(r, Referent::Object(id) if band.contains(id)))
         }
+        // CR 702.95b.
+        PredicateAST::PairedWith { reference } => {
+            let Subject::Object(s) = subject else {
+                return Ok(false);
+            };
+            let Some(other) = env.partner_of(s.id) else {
+                return Ok(false);
+            };
+            information_sources(env, ctx, reference)?.contains(&Referent::Object(other))
+        }
         // CR 702.110b.
         PredicateAST::ExploitedBy { reference } => match (subject, env.chronicle()) {
             (Subject::Object(s), Some(record)) => information_sources(env, ctx, reference)?
@@ -1111,6 +1383,14 @@ fn eval_pred(
                 .any(|r| matches!(r, Referent::Object(id) if record.exploited.contains(&(*id, s.id)))),
             _ => false,
         },
+        // CR 608.2h.
+        PredicateAST::ExiledBy { player, by_ability } => {
+            let who = players_of(env, ctx, player)?;
+            obj(&|s| {
+                let by = env.chronicle().and_then(|record| record.exilers.get(&s.id));
+                by.is_some_and(|(p, ability)| who.contains(p) && (*ability || !by_ability))
+            })
+        }
         PredicateAST::DrawnThisTurn { player } => {
             let who = players_of(env, ctx, player)?;
             obj(&|s| drawn_by(env, s.id).is_some_and(|p| who.contains(&p)))
@@ -1149,13 +1429,17 @@ fn eval_pred(
                     _ => &s.characteristics.supertypes,
                 };
                 set.contains(&word)
+                    || matches!(p, PredicateAST::HasName { .. })
+                        && ctx
+                            .source
+                            .is_some_and(|source| env.counts_as_named(source, s.id, &word))
             }
             Subject::Player(_) => false,
         },
         PredicateAST::HasColor { value } => match subject {
             Subject::Object(s) => {
                 let word = resolve_word(env, ctx, value)?;
-                color_bit(&word).is_some_and(|bit| s.characteristics.colors.bits() & bit != 0)
+                color_bit(&word).is_some_and(|bit| color_bits(env, ctx, s) & bit != 0)
             }
             Subject::Player(_) => false,
         },
@@ -1199,6 +1483,16 @@ fn eval_pred(
         // object with the same physical card identity.
         PredicateAST::HasDesignation { kind } if kind == "HAS_COUNTERS" => {
             obj(&|s| s.counters.values().any(|&n| n > 0))
+        }
+        // CR 105.2, 601.2i. As the last spell of the turn was cast, whoever cast it.
+        PredicateAST::HasDesignation { kind } if kind == COLOR_OF_LAST_SPELL => {
+            let last = env.spells_cast_this_turn().pop();
+            obj(&|s| {
+                last.as_ref().is_some_and(|(_, spell)| {
+                    spell.id != s.id
+                        && spell.characteristics.colors.bits() & s.characteristics.colors.bits() != 0
+                })
+            })
         }
         // CR 201.2. An object without a name.
         PredicateAST::HasDesignation { kind } if kind == NAMELESS => {
@@ -1280,7 +1574,21 @@ fn eval_pred(
             _ => false,
         },
         PredicateAST::ManaValue { cmp, value } => match subject {
-            Subject::Object(s) => compare(*cmp, s.mana_value, eval_value(env, ctx, value)?),
+            Subject::Object(s) => {
+                // "Less than or equal to the number of cards in its controller's graveyard".
+                let tested = super::resolve::AFFECTED_PLAYER;
+                if let ValueExpressionAST::Count(selector) = value.as_ref()
+                    && !ctx.bindings.contains_key(tested)
+                    && names_affected(selector)
+                {
+                    let mut own = ctx.clone();
+                    own.bindings
+                        .insert(tested.into(), vec![Referent::Object(s.id)]);
+                    compare(*cmp, s.mana_value, eval_value(env, &own, value)?)
+                } else {
+                    compare(*cmp, s.mana_value, eval_value(env, ctx, value)?)
+                }
+            }
             Subject::Player(_) => false,
         },
         PredicateAST::Power { cmp, value }
@@ -1645,6 +1953,14 @@ pub fn eval_value(
                 _ => 0,
             })
         }
+        // CR 607.2d. Whether one player chose one word for the source. Without a choice, no.
+        ValueExpressionAST::Memory(key) if key.contains(crate::memory::CHOSE) => {
+            let memory = ctx.source.and_then(|id| env.memory(id));
+            Ok(match memory.and_then(|m| m.choice(key)) {
+                Some(ChoiceValue::Number(n)) => *n,
+                _ => 0,
+            })
+        }
         // The ability has its own controller, even after the permanent
         // changes hands or leaves play. Read the current turn at each check.
         ValueExpressionAST::Memory(key) if key == "intensity" => {
@@ -1707,6 +2023,7 @@ pub fn eval_value(
         }
         ValueExpressionAST::Memory(key)
             if key == crate::mana::COLORS_SPENT
+                || crate::mana::is_type_spent(key)
                 || key
                     .strip_prefix("activation.")
                     .is_some_and(|k| crate::mana::MANA_FROM.contains(&k)) =>
@@ -1715,6 +2032,39 @@ pub fn eval_value(
                 Some(super::ChosenValue::Number(n)) => *n,
                 _ => 0,
             })
+        }
+        // CR 608.2h. In a delayed trigger, the number that it kept as it was created.
+        ValueExpressionAST::Memory(key) if key.starts_with(super::COUNTERS_PUT) => {
+            if let Some(super::ChosenValue::Number(n)) = ctx.chosen.get(key) {
+                return Ok(*n);
+            }
+            let unbound = || InterpError::UnboundVariable(key.clone());
+            let name = &key[super::COUNTERS_PUT.len()..];
+            let (kind, var) = name.split_once(".$").ok_or_else(unbound)?;
+            let named = ctx.bindings.get(&format!("${var}")).ok_or_else(unbound)?;
+            Ok(named
+                .iter()
+                .map(|item| match item {
+                    Referent::Object(id) => env.counters_put_by_effect(*id, kind),
+                    Referent::Player(_) => 0,
+                })
+                .fold(0, i64::saturating_add))
+        }
+        // The host keeps the note beside the other counts of this turn.
+        ValueExpressionAST::Memory(key) if key.starts_with(super::GREATEST_THIS_TURN) => Ok(ctx
+            .source
+            .map_or(0, |id| env.activations_this_turn(id, key))),
+        // CR 107.3. The X that was announced, 0 if the costs that were paid have none.
+        ValueExpressionAST::Memory(key) if key == "announced.x" => Ok(ctx.x.unwrap_or(0)),
+        // CR 508.1, 608.2h. 1 if the controller of the effect attacked with its source this turn,
+        // also after the source has left.
+        ValueExpressionAST::Memory(key) if key == "source.attackedForYouThisTurn" => {
+            Ok(env.chronicle().map_or(0, |record| {
+                let own = |(id, by): &(ObjectId, PlayerId)| {
+                    Some(*id) == ctx.source && *by == ctx.controller
+                };
+                i64::from(record.attacked_for.iter().any(own))
+            }))
         }
         ValueExpressionAST::Memory(key) if key == "event.amount" => {
             let key = crate::triggers::EVENT_AMOUNT;
@@ -1947,6 +2297,7 @@ pub fn eval_value(
                     | "controller.boons"
                     | "controller.spellsCastNotFromStartingDeck"
                     | "controller.unlockedDoors"
+                    | "controller.greatestLeaderManaValue"
                     | "controller.diceRolledThisTurn"
                     | "controller.energyLostThisTurn"
                     | "controller.graveyardAbilitiesThisTurn"
@@ -1963,6 +2314,7 @@ pub fn eval_value(
                     | "controller.landsPlayed"
                     | "turn.firstCombat"
                     | "turn.controllerMain"
+                    | "turn.number"
                     | "turn.controllerUpkeep"
                     | "turn.controllerDraw"
                     | "turn.controllerEnd"
@@ -2019,6 +2371,8 @@ pub fn eval_value(
                     | "controller.spellsCastThisGame"
                     | "controller.turnedFaceUpThisTurn"
                     | "controller.wasMonarchAtTurnStart"
+                    | "controller.spellsCastLastOwnTurn"
+                    | "controller.nontokensEnteredLastOwnTurn"
                     | "controller.venturesThisTurn"
                     | "controller.cyclesThisTurn"
                     | "controller.exploresThisTurn"
@@ -2026,7 +2380,12 @@ pub fn eval_value(
                     | "opponent.maxNonbasicLands"
             ) || crate::api::TURN_DEEDS.contains(&key.as_str())
                 || key.starts_with("controller.spellsCastThisGame.")
+                || key.starts_with("controller.cyclesThisGame.")
                 || rolled_result(key).is_some()
+                || key
+                    .strip_prefix(COUNTERS_REMOVED)
+                    .is_some_and(|kind| !kind.is_empty())
+                || key == PILES_AND_GUESSES
                 || key.starts_with("controller.attackedWith.")
                 || key.starts_with("controller.completedDungeon.") =>
         {
@@ -2037,7 +2396,11 @@ pub fn eval_value(
         ValueExpressionAST::Memory(key)
             if matches!(
                 key.as_str(),
-                "affected.startingLife" | "affected.declaredAttackers"
+                "affected.startingLife"
+                    | "affected.declaredAttackers"
+                    | "affected.turnsTaken"
+                    | "affected.spellsCastLastOwnTurn"
+                    | "affected.nontokensEnteredLastOwnTurn"
             ) =>
         {
             match ctx
@@ -2145,6 +2508,69 @@ pub fn eval_value(
                 .source
                 .and_then(|id| counts?.get(&id).copied())
                 .unwrap_or(0))
+        }
+        // CR 701.19a. How often this very object regenerated this turn.
+        ValueExpressionAST::Memory(key) if key == super::REGENERATED => {
+            let counts = env.chronicle().map(|record| &record.regenerated);
+            Ok(ctx
+                .source
+                .and_then(|id| counts?.get(&id).copied())
+                .unwrap_or(0))
+        }
+        // CR 116.2d. Whether the controller of what the source is attached to, or else of the source,
+        // paid this turn to ignore its ability of this name.
+        ValueExpressionAST::Memory(key) if key.starts_with(super::IGNORED) => {
+            let paid = ctx.source.and_then(|id| {
+                let name = key.strip_prefix(super::IGNORED)?;
+                let who = match env.attached_to(id) {
+                    Some(Referent::Object(host)) => env.object(host)?.controller?,
+                    Some(Referent::Player(player)) => player,
+                    None => env.object(id)?.controller?,
+                };
+                let all = env.chronicle()?.ignored.get(&id)?;
+                Some(all.iter().any(|(p, n)| *p == who && n == name))
+            });
+            Ok(i64::from(paid.unwrap_or(false)))
+        }
+        // CR 116.2d. The payments that a rule of the source offers.
+        ValueExpressionAST::Memory(key) if key.starts_with("source.paidThisTurn.") => {
+            Ok(env.offers_paid(ctx, &key["source.paidThisTurn.".len()..], false))
+        }
+        ValueExpressionAST::Memory(key) if key.starts_with("source.hostPaidThisTurn.") => {
+            Ok(env.offers_paid(ctx, &key["source.hostPaidThisTurn.".len()..], true))
+        }
+        // CR 702.143. The source, or the card in exile that it was cast from. Its controller's
+        // turns count.
+        ValueExpressionAST::Memory(key) if key == "source.turnsSinceForetold" => {
+            use crate::events::{GameEvent, Outcome};
+            let (Some(mut id), Some(record), Some(log)) =
+                (ctx.source, env.chronicle(), env.event_log())
+            else {
+                return Ok(0);
+            };
+            let mut since = record.foretold.get(&id);
+            for batch in log.batches().iter().rev() {
+                for event in batch.events.iter().rev() {
+                    if since.is_none()
+                        && let Outcome::ZoneChange(m) = event.outcome
+                        && m.new == id
+                        && m.old != id
+                    {
+                        id = m.old;
+                        since = record.foretold.get(&id);
+                    }
+                }
+            }
+            let Some(&since) = since else {
+                return Ok(0);
+            };
+            let mut events = log.batches().iter().flat_map(|batch| &batch.events);
+            let begun = events.by_ref().filter(|record| {
+                matches!((record.instance.event(), &record.outcome),
+                    (GameEvent::TurnBegins { player }, Outcome::TurnBegan { turn })
+                        if *turn > since && !env.opponents(*player, ctx.controller))
+            });
+            Ok(len_i64(begun.count()))
         }
         // CR 702.140. The permanent keeps its count, also as it last was.
         ValueExpressionAST::Memory(key) if key == "source.mutations" => {
@@ -2603,6 +3029,10 @@ pub(crate) fn object_attr(env: &dyn InterpEnv, view: &ObjectView, attr: &ObjectA
             .unwrap_or(0),
         ObjectAttr::ZonePosition => i64::from(view.zone_position),
         ObjectAttr::ColorCount => i64::from(view.characteristics.colors.bits().count_ones()),
+        ObjectAttr::NotedTypes => env.memory(view.id).map_or(0, |memory| {
+            let noted = |key: &str| key.starts_with(crate::memory::NOTED_TYPE);
+            len_i64(memory.choices().filter(|(key, _)| noted(key)).count())
+        }),
         ObjectAttr::Counters(kind) => counters_of_kind(&view.counters, kind),
         // CR 301.5, 303.4. Only what is on the battlefield is attached.
         ObjectAttr::Attached(kind) => len_i64(
@@ -2808,11 +3238,12 @@ fn players_of(
     Ok(all.filter(|p| seen.insert(*p)).collect())
 }
 
-/// Whether the player is the monarch or has the initiative.
+/// Whether the player is the monarch, has the initiative or is a defending player.
 pub(super) fn holds_designation(env: &dyn InterpEnv, player: PlayerId, kind: &str) -> bool {
     let key = match kind {
         "monarch" => "controller.monarch",
         "initiative" => "controller.initiative",
+        "defending" => "controller.defending",
         _ => return false,
     };
     env.condition_fact(player, key).is_some_and(|n| n > 0)
@@ -2879,6 +3310,38 @@ fn eval_history(
                 if casters.as_ref().is_none_or(|c| c.contains(&caster))
                     && eval_predicate_object(env, ctx, pred, &view)?
                 {
+                    n = n.saturating_add(1);
+                }
+            }
+            Ok(n)
+        }
+        // CR 601.2i, 608.2i.
+        HistoryAST::SpellsCastSinceYourLastTurn { player, condition } => {
+            use fineprint_dsl::expr::DamageTurns;
+            let who = players_of(env, ctx, player)?;
+            let log = env
+                .event_log()
+                .ok_or_else(|| InterpError::UnboundVariable("SPELLS_CAST".into()))?;
+            // The turn after the last one that the player had before this one.
+            let since = Some(DamageTurns::SinceYourLastTurn);
+            let first = damage_turns(env, ctx, log, since).0.saturating_sub(1);
+            let Some(record) = env.chronicle() else {
+                return Ok(0);
+            };
+            let mut n = 0_i64;
+            for (_, caster, id) in record.casts.iter().filter(|cast| cast.0 >= first) {
+                let fits = match condition {
+                    None => true,
+                    Some(pred) => {
+                        // As it was on the stack.
+                        let was = env.lki(*id).or_else(|| env.object(*id));
+                        match was {
+                            Some(view) => eval_predicate_object(env, ctx, pred, &view)?,
+                            None => false,
+                        }
+                    }
+                };
+                if who.contains(caster) && fits {
                     n = n.saturating_add(1);
                 }
             }
@@ -3060,6 +3523,10 @@ fn eval_history(
             };
             Ok(sat_sum(items.into_iter().filter_map(|r| match r {
                 Referent::Object(id) => Some(match source {
+                    // CR 106.3. "Mana produced by this".
+                    Some(source) if source == "this" => ctx.source.map_or(0, |this| {
+                        env.mana_spent_from(id, &format!("by.{}", this.get()))
+                    }),
                     Some(source) => env.mana_spent_from(id, source),
                     None => env.mana_spent_to_cast(id, color.as_deref()),
                 }),

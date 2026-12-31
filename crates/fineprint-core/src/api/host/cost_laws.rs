@@ -24,6 +24,9 @@ const ENTRY_COUNTERS: &str = "entryCounters";
 /// What a CAST_PERMISSION adds to the costs of the spells that it allows.
 const ADDITIONAL_PRICE: &str = "additionalCost";
 
+/// The most times that a permission can ask for its additional cost. Definitions are untrusted.
+const MAX_PRICE_TIMES: i64 = 256;
+
 /// The payments of an `additionalCost` value.
 fn additional_price(value: &Value) -> Option<Vec<CostAST>> {
     let cost: Vec<CostAST> = serde_json::from_value(value.clone()).ok()?;
@@ -41,6 +44,7 @@ fn spend_as(value: &Value) -> Option<SpendAs> {
         "ANY_COLOR" => Some(SpendAs::AnyColor),
         "ANY_TYPE" => Some(SpendAs::AnyType),
         "COLORLESS_AS_ANY_COLOR" => Some(SpendAs::ColorlessAsAnyColor),
+        "SNOW_AS_ANY_COLOR" => Some(SpendAs::SnowAsAnyColor),
         _ => None,
     }
 }
@@ -66,10 +70,46 @@ const GAINS: &str = "gains";
 const EXILE_AFTER: &str = "exileOnGraveyard";
 /// The member of a permission that also allows the cards in other players' graveyards.
 const ANY_GRAVEYARD: &str = "anyGraveyard";
+/// The member of such a permission that treats those cards as though they were in the player's own
+/// graveyard: costs that work only from there can be paid too.
+const AS_YOURS: &str = "asYours";
+/// The member of a permission with the subtypes that the spell and its permanent have in addition.
+const ADDED_SUBTYPES: &str = "addSubtypes";
 /// The member of a permission for the top card of the graveyard alone.
 const TOP_ONLY: &str = "topOnly";
 /// The member of a ban on costs that leaves the costs of mana abilities alone.
 const EXCEPT_MANA: &str = "exceptManaAbilities";
+
+/// The member of an ALT_COST_GRANT for `spells` with the keyword whose cost it is.
+pub(super) const AS_KEYWORD: &str = "asKeyword";
+
+/// The action of a MANA_RULE by which mana is spent only as though it were colorless, unless it is of
+/// the type that `except` names.
+pub(super) const ONLY_COLORLESS: &str = "SPEND_ONLY_AS_COLORLESS";
+/// The member of that rule with the symbol of the other mana.
+const EXCEPT: &str = "except";
+
+/// CR 609.4b. The spending tag of the rule `params` with the action [`ONLY_COLORLESS`].
+pub(super) fn only_colorless_tag(
+    params: &std::collections::BTreeMap<String, Value>,
+) -> Option<String> {
+    let symbol = params.get(EXCEPT)?;
+    mana_type(symbol)?;
+    let letter = symbol.as_str()?.chars().nth(1)?;
+    Some(crate::mana::as_colorless_tag(letter))
+}
+
+/// The member of a SPEND_AS rule that is about activated abilities gained from other objects alone.
+const BORROWED: &str = "borrowedOnly";
+/// The member of a permission with how often its `additionalCost` is paid.
+const PRICE_TIMES: &str = "additionalTimes";
+
+/// CR 609.4b, 113.10. Whether the SPEND_AS rule `entry` is about the activated ability `name`, if it
+/// is only about abilities that an object gained from another one.
+pub(super) fn spends_on(entry: &RuleEntry, name: Option<&str>) -> bool {
+    !entry.modification.params.contains_key(BORROWED)
+        || name.is_some_and(|name| name.starts_with("acquired."))
+}
 
 /// Whether the permission `entry` is also about other players' graveyards.
 pub(super) fn any_graveyard(entry: &RuleEntry) -> bool {
@@ -81,6 +121,25 @@ pub(super) fn any_graveyard(entry: &RuleEntry) -> bool {
 pub(super) fn top_only(entry: &RuleEntry) -> bool {
     let value = entry.modification.params.get(TOP_ONLY);
     value.is_some_and(|v| *v == true)
+}
+
+/// Whether the permission `entry` treats the cards in other graveyards as cards in one's own.
+pub(super) fn as_yours(entry: &RuleEntry) -> bool {
+    let value = entry.modification.params.get(AS_YOURS);
+    any_graveyard(entry) && value.is_some_and(|v| *v == true)
+}
+
+/// The creature types of an `addSubtypes` value.
+fn added_subtypes(value: &Value) -> Option<Vec<String>> {
+    let names = value.as_array().filter(|list| !list.is_empty())?;
+    let vocab = RulesVocabulary::bundled().ok()?;
+    let known = |name: &str| {
+        vocab.subtype_groups.iter().any(|g| {
+            g.card_types.iter().any(|t| t == "Creature") && g.subtypes.iter().any(|s| s == name)
+        })
+    };
+    let names = names.iter().map(|n| n.as_str().filter(|n| known(n)));
+    names.map(|n| n.map(str::to_owned)).collect()
 }
 
 /// CR 118.3a, 601.3. Whether the spell with this face says that no mana can be spent on it.
@@ -165,12 +224,41 @@ fn origins(raw: &Value) -> Vec<&str> {
     }
 }
 
+/// Whether `rule` makes activated abilities of `objects` cost a sacrifice too.
+pub(super) fn imposed_sacrifice(rule: &RuleModification) -> bool {
+    let known = |key: &String| matches!(key.as_str(), "activationOnly" | "objects" | "players");
+    rule.kind == RuleKind::CostIncrease
+        && rule
+            .params
+            .get("activationOnly")
+            .is_some_and(|v| *v == true)
+        && rule.params.keys().all(known)
+        && matches!(
+            rule.cost.as_deref(),
+            Some([CostAST::Sacrifice {
+                count: ValueExpressionAST::Literal(1..),
+                ..
+            }])
+        )
+}
+
 /// REQ-ING-008. Why play would never read one of the parameters of this module.
 pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
     let param = |key: &str| rule.params.get(key);
     let why = |text: &str| Some(text.to_owned());
+    if let Some(fault) = super::payments::own_mana_fault(rule) {
+        return Some(fault);
+    }
     let price = matches!(rule.kind, RuleKind::CostReduction | RuleKind::CostIncrease);
     let mana = matches!(rule.cost.as_deref(), Some([CostAST::PayMana { .. }]));
+    let sacrifices_one = rule.kind == RuleKind::CostIncrease
+        && matches!(
+            rule.cost.as_deref(),
+            Some([CostAST::Sacrifice {
+                count: ValueExpressionAST::Literal(1..),
+                ..
+            }])
+        );
     if let Some(each) = param("perTarget") {
         let life = rule.kind == RuleKind::CostIncrease
             && matches!(rule.cost.as_deref(), Some([CostAST::PayLife { .. }]));
@@ -182,21 +270,28 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
             "costKeyword",
             "times",
         ];
-        if !price || each != true || !amount || clash.iter().any(|k| param(k).is_some()) {
+        if !price
+            || !(each == true || is_filter(each))
+            || !amount
+            || clash.iter().any(|k| param(k).is_some())
+        {
             return why(
-                "perTarget is true, in a COST_REDUCTION or COST_INCREASE of mana, or \
+                "perTarget is true or a filter of objects, in a COST_REDUCTION or COST_INCREASE of mana, or \
                  COST_INCREASE of life, for spells",
             );
         }
     }
     if let Some(times) = param("times")
         && price
-        && (!mana
+        && (!(mana || sacrifices_one)
             || !is_value(times)
             || param("genericAmount").is_some()
             || param("perTargetBeyondFirst").is_some())
     {
-        return why("times of a cost change is a value, beside a cost of one PAY_MANA");
+        return why(
+            "times of a cost change is a value, beside a cost of one PAY_MANA, or of one SACRIFICE \
+             of a number of permanents in a COST_INCREASE",
+        );
     }
     if let Some(from) = param("castFrom")
         && price
@@ -215,10 +310,30 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
             );
         }
     }
+    if let Some(value) = param(AS_KEYWORD)
+        && (rule.kind != RuleKind::AltCostGrant
+            || !matches!(value.as_str(), Some("PROWL" | "FREERUNNING"))
+            || param("spells").is_none()
+            || param("keyword").is_none_or(|k| k != "ALTERNATIVE"))
+    {
+        return why(
+            "asKeyword is PROWL or FREERUNNING, in an ALT_COST_GRANT ALTERNATIVE for spells",
+        );
+    }
     if rule.kind == RuleKind::ManaRule {
         let action = param("action").and_then(Value::as_str);
         if action == Some("LOST_BECOMES") && param("mana").and_then(mana_type).is_none() {
             return why("MANA_RULE LOST_BECOMES needs `mana` with one symbol like {C}");
+        }
+        if action == Some(ONLY_COLORLESS)
+            && (only_colorless_tag(&rule.params).is_none()
+                || rule.cost.is_some()
+                || rule
+                    .params
+                    .keys()
+                    .any(|k| !["action", "players", EXCEPT].contains(&k.as_str())))
+        {
+            return why("MANA_RULE SPEND_ONLY_AS_COLORLESS: players and `except` with one symbol");
         }
         if action == Some("SPEND_AS") && param("sources").is_some_and(|s| !is_filter(s)) {
             return why("MANA_RULE SPEND_AS: `sources` is a filter of objects");
@@ -231,6 +346,11 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
             && recolor_tag(&rule.params).is_none()
         {
             return why("MANA_RULE SPEND_AS: `mana` is one symbol, spent as ANY_COLOR or a symbol");
+        }
+        if let Some(value) = param(BORROWED)
+            && (action != Some("SPEND_AS") || *value != true)
+        {
+            return why("borrowedOnly is true, in a MANA_RULE SPEND_AS");
         }
         let own = serde_json::json!({"ref":"SELF"});
         if action == Some(NO_MANA)
@@ -250,7 +370,7 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
         && (spend_as(value).is_none() || param("onlyMode").is_some())
     {
         return why(
-            "CAST_PERMISSION: spendAs is ANY_COLOR, ANY_TYPE or COLORLESS_AS_ANY_COLOR, without onlyMode",
+            "CAST_PERMISSION: spendAs is ANY_COLOR, ANY_TYPE, COLORLESS_AS_ANY_COLOR or SNOW_AS_ANY_COLOR, without onlyMode",
         );
     }
     if let Some(value) = param(EXILE_AFTER)
@@ -262,18 +382,36 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
     for key in [ANY_GRAVEYARD, TOP_ONLY] {
         let Some(value) = param(key) else { continue };
         let clash = ["onlyMode", "limit", "onceOnYourTurn", "oncePerTurn"];
+        // One card each turn, or one in all, is counted for every graveyard.
+        let counted =
+            |k: &str| key == ANY_GRAVEYARD && (k == "onceOnYourTurn" || k == "limit" && permission);
         if !(permission || rule.kind == RuleKind::PlayPermission)
             || value != true
             || param("zone").is_none_or(|z| z != "GRAVEYARD")
             || param("objects").is_none()
             || param("objects").is_some_and(|o| o.get("ref").is_some())
-            || clash.iter().any(|k| param(k).is_some())
+            || clash.iter().any(|k| param(k).is_some() && !counted(k))
         {
             return why(
                 "anyGraveyard and topOnly are true, in a permission for the zone GRAVEYARD with a \
-                 filter of objects and no limit",
+                 filter of objects and no limit (only onceOnYourTurn or limit beside anyGraveyard)",
             );
         }
+    }
+    if let Some(times) = param(PRICE_TIMES)
+        && (!permission || param(ADDITIONAL_PRICE).is_none() || !is_value(times))
+    {
+        return why("additionalTimes is a value, beside the additionalCost of a CAST_PERMISSION");
+    }
+    if let Some(value) = param(AS_YOURS)
+        && (!permission || *value != true || param(ANY_GRAVEYARD).is_none())
+    {
+        return why("asYours is true, in a CAST_PERMISSION with anyGraveyard");
+    }
+    if let Some(value) = param(ADDED_SUBTYPES)
+        && (!permission || added_subtypes(value).is_none())
+    {
+        return why("addSubtypes: a list of creature types, in a CAST_PERMISSION");
     }
     if let Some(value) = param(ADDITIONAL_PRICE) {
         let clash = ["onlyMode", "spells", "limit"];
@@ -326,6 +464,26 @@ pub(super) fn copy_price_fault(call: &serde_json::Map<String, Value>) -> Option<
         return None;
     }
     let params = call.get("params")?;
+    if let Some(named) = params.get(crate::support::smoke::NAMED_CARDS) {
+        let ids = serde_json::from_value::<Vec<String>>(named.clone()).unwrap_or_default();
+        let unlike: std::collections::BTreeSet<&String> = ids.iter().collect();
+        if !(1..=64).contains(&ids.len())
+            || unlike.len() != ids.len()
+            || ids.iter().any(String::is_empty)
+            || params.get("objects").is_some()
+        {
+            let why = "namedCards is a list of different cards, without objects";
+            return Some(format!("native.copy.cast_copy_of_card: {why}"));
+        }
+    }
+    if let Some(less) = params.get("less")
+        && !(less.as_i64().is_some_and(|n| (1..=64).contains(&n))
+            && params.get("offer").is_none()
+            && params.get("withoutPaying").is_none_or(|v| v == false))
+    {
+        let why = "less is a positive number, without offer and withoutPaying";
+        return Some(format!("native.copy.cast_copy_of_card: {why}"));
+    }
     let cost: Result<Vec<CostAST>, _> = serde_json::from_value(params.get("altCost")?.clone());
     let sound =
         cost.is_ok_and(|c| !c.is_empty()) && params.get("withoutPaying").is_none_or(|v| v == false);
@@ -365,6 +523,16 @@ impl World {
                     && r.params.get("action").is_some_and(|v| v == "COPY"))
             }))
         };
+        // CR 101.2. An ability says it with a marker among its instructions.
+        let marked = |i: &fineprint_dsl::effect::Instruction| {
+            matches!(i, fineprint_dsl::effect::Instruction::NativeEffect(n)
+                if n.id == "native.ability.uncopyable")
+        };
+        if (self.play.stack.iter().find(|e| e.id == id))
+            .is_some_and(|e| e.instructions.iter().any(marked))
+        {
+            return true;
+        }
         self.zones
             .object(id)
             .is_some_and(|o| o.zone == ZoneId::Stack)
@@ -500,18 +668,29 @@ impl World {
             .permissions_with(req, "spendAs")
             .filter_map(|e| spend_as(e.modification.params.get("spendAs")?))
             .collect();
-        if kinds.iter().all(|k| *k == SpendAs::ColorlessAsAnyColor) {
-            return kinds.first().copied();
-        }
-        let any = kinds.contains(&SpendAs::AnyType);
-        any.then_some(SpendAs::AnyType)
+        // The widest of several permissions.
+        [SpendAs::AnyType, SpendAs::AnyColor]
+            .into_iter()
+            .find(|k| kinds.contains(k))
             .or_else(|| kinds.first().copied())
     }
 
     /// CR 601.2f, 118.8. What the permission that `req` is cast with adds to its cost: nothing, if
     /// it could be cast without a permission that adds something.
     pub(super) fn permission_price(&self, req: &CastRequest) -> Vec<CostAST> {
-        let read = |e: &RuleEntry| additional_price(e.modification.params.get(ADDITIONAL_PRICE)?);
+        let read = |e: &RuleEntry| {
+            let params = &e.modification.params;
+            let once = additional_price(params.get(ADDITIONAL_PRICE)?)?;
+            let Some(times) = params.get(PRICE_TIMES) else {
+                return Some(once);
+            };
+            // CR 601.2f. Counted as the cost is determined.
+            let times: ValueExpressionAST = serde_json::from_value(times.clone()).ok()?;
+            let ctx = Self::rule_context(e);
+            let n = crate::interp::eval_value(self, &ctx, &times).ok()?;
+            let n = usize::try_from(n.clamp(0, MAX_PRICE_TIMES)).ok()?;
+            Some(std::iter::repeat_n(once, n).flatten().collect())
+        };
         let found = self.permissions_with(req, ADDITIONAL_PRICE).find_map(read);
         let Some(found) = found else {
             return vec![];
@@ -544,6 +723,36 @@ impl World {
         used: Option<&(ObjectId, String)>,
     ) -> Vec<String> {
         self.permission_extras(req, used, GAINS, gained)
+    }
+
+    /// CR 205.1b, 601.3. The subtypes that the spell of `req` and its permanent have in addition, by
+    /// the permission it is cast with, found as in [`World::permission_counters`].
+    pub(super) fn permission_subtypes(
+        &self,
+        req: &CastRequest,
+        used: Option<&(ObjectId, String)>,
+    ) -> Vec<String> {
+        self.permission_extras(req, used, ADDED_SUBTYPES, added_subtypes)
+    }
+
+    /// CR 400.7a. The spell `id` has these subtypes in addition, and so does its permanent.
+    pub(super) fn keep_subtypes(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        id: ObjectId,
+        subtypes: &[String],
+    ) -> Result<(), Interrupt> {
+        if subtypes.is_empty() {
+            return Ok(());
+        }
+        let step = serde_json::from_value(serde_json::json!({"op":"CREATE_CONTINUOUS_EFFECT",
+            "effects":[{"type":"CHAR","layer":"4","affected":{"ref":"SELF"},
+                "modification":{"op":"ADD_TYPES","subtypes":subtypes}}],
+            "duration":{"kind":"PERMANENT"}}))
+        .map_err(|e| failure(e.to_string()))?;
+        let ctx = super::environment::context(player, id);
+        self.instruction(choices, &ctx, &step)
     }
 
     /// CR 614.1a, 601.3. Whether the spell of `req` is exiled instead of being put into a graveyard,
@@ -631,6 +840,47 @@ impl World {
             return vec![];
         }
         found
+    }
+
+    /// CR 601.2f. While `action` lets `caster` cast one spell, that spell costs `less` generic mana
+    /// less.
+    pub(super) fn with_price_cut(
+        &mut self,
+        caster: PlayerId,
+        less: Option<i64>,
+        action: impl FnOnce(&mut Self) -> Result<(), Interrupt>,
+    ) -> Result<(), Interrupt> {
+        let Some(less) = less else {
+            return action(self);
+        };
+        let modification = serde_json::from_value(serde_json::json!({
+            "type":"RULE","kind":"COST_REDUCTION","params":{
+                "genericAmount":{"LITERAL":less},"objects":{"zones":["STACK"]},
+                "players":{"ref":"CONTROLLER"}}}))
+        .map_err(|e| failure(e.to_string()))?;
+        let fineprint_dsl::ability::StaticEffect::Rule(modification) = modification else {
+            return Err(failure("a price is a rule".into()));
+        };
+        let timestamp = self
+            .game
+            .stamp_resolved_effect()
+            .map_err(|e| failure(e.to_string()))?;
+        let id = (self.game.issue_effect_id()).map_err(|e| failure(e.to_string()))?;
+        let effect = crate::layers::RuleEffect {
+            source: None,
+            controller: caster,
+            timestamp,
+            origin: crate::layers::EffectOrigin::Resolved,
+            players: crate::layers::PlayerAffected::Fixed([caster].into()),
+            modification,
+        };
+        (self.play.hooks.flow.post.register_rule(id, effect))
+            .map_err(|e| failure(e.to_string()))?;
+        self.play.rules = self.live_rules()?;
+        let result = action(self);
+        self.play.hooks.flow.post.remove(id);
+        self.play.rules = self.live_rules()?;
+        result
     }
 
     /// CR 614.1c, 614.12. The permanent that `spell` becomes enters with `counters`.

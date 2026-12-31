@@ -88,6 +88,43 @@ pub struct ChoiceSpec {
     pub random: Option<bool>,
     /// Players the result is revealed to (JSON member `revealTo`).
     pub reveal_to: Option<PlayerSelectorAST>,
+    /// The objects chosen together have at most this total (JSON `total`).
+    pub total: Option<ChoiceTotal>,
+}
+
+/// `{"metric": attribute, "max": value}`: a limit on all objects of one choice together.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChoiceTotal {
+    /// What is added up: POWER, TOUGHNESS or MANA_VALUE.
+    pub metric: String,
+    /// The greatest total.
+    pub max: ValueExpressionAST,
+}
+
+impl FromJson for ChoiceTotal {
+    fn from_json(v: &Value) -> JResult<Self> {
+        let mut o = Obj::new(v, "choice total")?;
+        let metric = free_str(o.req("metric")?, "metric")?;
+        if !matches!(metric.as_str(), "POWER" | "TOUGHNESS" | "MANA_VALUE") {
+            return Err(format!("unknown metric {metric:?} of a choice total"));
+        }
+        let max = ValueExpressionAST::from_json(o.req("max")?)?;
+        o.finish()?;
+        Ok(ChoiceTotal { metric, max })
+    }
+}
+
+impl Members for ChoiceTotal {
+    fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
+        m.serialize_entry("metric", &self.metric)?;
+        m.serialize_entry("max", &self.max)
+    }
+}
+
+impl Serialize for ChoiceTotal {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        AsMap(self).serialize(s)
+    }
 }
 
 /// Validity of an `ENUM` candidate list: non-empty, distinct, non-empty strings.
@@ -207,6 +244,7 @@ impl ChoiceSpec {
             hidden: None,
             random: None,
             reveal_to: None,
+            total: None,
         }
     }
 
@@ -244,6 +282,16 @@ impl ChoiceSpec {
         if let Some(ChoiceCandidates::Enum(items)) = &self.candidates {
             check_enum(items)?;
         }
+        if self.total.is_some()
+            && (self.kind != ChoiceKind::Objects
+                || self.random == Some(true)
+                || self
+                    .min
+                    .as_ref()
+                    .is_some_and(|v| literal(&Some(v.clone())) != Some(0)))
+        {
+            return Err("total needs OBJECTS that a player may leave out".to_owned());
+        }
         Ok(())
     }
 }
@@ -273,6 +321,7 @@ impl FromJson for ChoiceSpec {
                 .opt("revealTo")?
                 .map(PlayerSelectorAST::from_json)
                 .transpose()?,
+            total: o.opt("total")?.map(ChoiceTotal::from_json).transpose()?,
         };
         o.finish()?;
         spec.validate()?;
@@ -305,6 +354,9 @@ impl Members for ChoiceSpec {
         }
         if let Some(p) = &self.reveal_to {
             m.serialize_entry("revealTo", p)?;
+        }
+        if let Some(t) = &self.total {
+            m.serialize_entry("total", t)?;
         }
         Ok(())
     }

@@ -232,6 +232,7 @@ fn generic_param(kind: ParamKind) -> Value {
         ParamKind::Selector => json!({"ref": "SELF"}),
         ParamKind::Flag => json!(true),
         ParamKind::Count => json!(1),
+        ParamKind::Value => json!({"LITERAL":1}),
         ParamKind::ActivationPrice => json!({"op":"REDUCE","amount":{"LITERAL":1}}),
         ParamKind::Player => json!({"ref": "CONTROLLER"}),
         ParamKind::Name => json!("x"),
@@ -245,6 +246,10 @@ fn generic_param(kind: ParamKind) -> Value {
 /// The minimal valid instance of `m`: every required parameter.
 fn minimal_instance(m: &KeywordMacro) -> fineprint_dsl::ability::KeywordInstanceAST {
     let mut params = serde_json::Map::new();
+    // The number of bushido is `n` or an expression.
+    if m.id == "BUSHIDO" {
+        params.insert("n".into(), generic_param(ParamKind::Count));
+    }
     // CR 702.34a. Exactly one of two mutually exclusive prices is mandatory.
     if m.id == "FLASHBACK" {
         params.insert("cost".into(), generic_param(ParamKind::CostList));

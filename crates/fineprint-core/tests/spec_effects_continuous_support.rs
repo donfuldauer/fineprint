@@ -75,6 +75,7 @@ pub use fineprint_dsl::text::RewritableCategory;
 
 /// A seam call (or counted read), recorded in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // a log of a few calls
 pub enum CCall {
     /// `EffectHost::next_effect_id` and the id returned.
     NextEffectId(EffectId),

@@ -92,7 +92,8 @@ impl PostLayerEnvironment for TestEnv {
             PlayerSelectorAST::Players(PlayerGroup::PlayerOnLeft | PlayerGroup::PlayerOnRight) => {
                 candidate != controller
             }
-            PlayerSelectorAST::Ref(_) => false,
+            PlayerSelectorAST::Players(PlayerGroup::DefendingPlayers)
+            | PlayerSelectorAST::Ref(_) => false,
         }
     }
 

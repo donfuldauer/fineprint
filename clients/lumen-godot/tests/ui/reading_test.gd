@@ -28,6 +28,7 @@ func _initialize() -> void:
 	_labels()
 	_hidden()
 	_piles()
+	_names()
 	_words()
 	_pay()
 	_card_options()
@@ -67,6 +68,20 @@ func _lands() -> void:
 	_check("present mana", "".join(_pack().face_of(now).land_colors), "U")
 	_check("present types", _pack().face_of(now).type_line, "Land — Island")
 	_check("supertypes stay", _pack().face_of(_card(5, "test.herald", ["ARTIFACT", "CREATURE"], ["Scout"], [])).type_line, "Legendary Artifact Creature — Scout")
+
+## A card that isn't in the pack, such as a token that an effect defines, has the name that the engine gives.
+func _names() -> void:
+	var id := "inline." + "c4d3".repeat(16)
+	var token := _card(4, id, ["CREATURE"], ["Warrior"], [])
+	token.evaluatedCharacteristics.name = "Warrior Token"
+	_check("a token of an effect", _pack().face_of(token).name, "Warrior Token")
+	_check("in the log", _state({"battlefield": [token]}).spoken("OBJ_4"), "Warrior Token")
+	var known := _herald(5)
+	known.evaluatedCharacteristics.name = "test.herald"
+	_check("the pack comes first", _pack().face_of(known).name, "Test Herald")
+	var sample := _card(6, "test.new_scout", ["CREATURE"], ["Scout"], [])
+	sample.evaluatedCharacteristics.name = "test.new_scout"
+	_check("a sample card", _pack().face_of(sample).name, "New Scout")
 
 func _card(n: int, id: String, types: Array, subtypes: Array, abilities: Array) -> Dictionary:
 	return {"objectId": "OBJ_%d" % n, "cardId": "CARD_%d" % n, "cardDefId": id, "ownerId": "PLAYER_1", "controllerId": "PLAYER_1", "counters": {}, "markedDamage": 0,

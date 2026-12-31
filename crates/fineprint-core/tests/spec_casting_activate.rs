@@ -526,6 +526,7 @@ fn req_cast_001_check_limit_per_turn() {
     // CR 602.5b, CR 602.1b
     for n in [1u32, 2, 5] {
         let lim = Some(ActivationLimit {
+            group: None,
             per_turn: Some(n),
             per_game: None,
         });
@@ -554,6 +555,7 @@ fn req_cast_001_check_limit_per_game() {
     // CR 602.5b, CR 602.1b
     for n in [1u32, 3] {
         let lim = Some(ActivationLimit {
+            group: None,
             per_turn: None,
             per_game: Some(n),
         });
@@ -572,6 +574,7 @@ fn req_cast_001_check_limit_per_game() {
     // Both limits: per turn is checked first.
     let both = facts_with(|f| {
         f.limits = Some(ActivationLimit {
+            group: None,
             per_turn: Some(1),
             per_game: Some(1),
         });
@@ -593,6 +596,7 @@ fn req_cast_001_check_absent_limits() {
     assert_eq!(check(&f), None);
     let g = facts_with(|f| {
         f.limits = Some(ActivationLimit {
+            group: None,
             per_turn: None,
             per_game: Some(u32::MAX),
         });
@@ -617,6 +621,7 @@ fn req_cast_001_check_order() {
         controller: P2,
         timing: Some(ActivationTiming::YourTurn),
         limits: Some(ActivationLimit {
+            group: None,
             per_turn: Some(1),
             per_game: Some(1),
         }),
@@ -2015,6 +2020,7 @@ fn req_cast_001_activate_counts_at_commit() {
     // CR 602.5b, CR 601.2i, CR 602.1b
     let once = facts_with(|f| {
         f.limits = Some(ActivationLimit {
+            group: None,
             per_turn: Some(1),
             per_game: None,
         });

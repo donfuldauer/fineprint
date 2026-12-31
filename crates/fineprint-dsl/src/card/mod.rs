@@ -790,7 +790,7 @@ impl CardDefinitionDSL {
 
 // CR 201.5. Grant objects are incarnations, never identities from a card file.
 // Inspect the canonical, depth-checked tree including open modification parameters.
-// Only the direct L6 grant of a printed attachment can introduce this binding.
+// Only an ability that an effect adds in layer 6 can introduce this binding.
 fn validate_grant_sources(value: &Value) -> Result<(), String> {
     fn count(v: &Value) -> Result<usize, String> {
         match v {
@@ -810,33 +810,44 @@ fn validate_grant_sources(value: &Value) -> Result<(), String> {
     if total == 0 {
         return Ok(());
     }
-    let mut allowed = 0;
-    for face in value["faces"].as_array().into_iter().flatten() {
-        for ability in face["abilities"].as_array().into_iter().flatten() {
-            if ability["kind"] != "STATIC" {
-                continue;
-            }
-            for part in ability["effects"].as_array().into_iter().flatten() {
-                let modification = &part["modification"];
+    // The grants of abilities anywhere in `v`: in a static ability, and in an instruction that
+    // starts a continuous effect.
+    fn granted(v: &Value, fixed: bool) -> Result<usize, String> {
+        match v {
+            Value::Object(part) => {
+                let fixed = fixed || part.get("kind").is_some_and(|k| k == "STATIC");
+                let modification = part.get("modification").unwrap_or(&Value::Null);
                 let grant = &modification["ability"];
-                if part["type"] == "CHAR"
-                    && part["layer"] == "6"
-                    && matches!(
-                        part["affected"]["ref"].as_str(),
-                        Some("EQUIPPED" | "ENCHANTED")
-                    )
+                if part.get("type").is_some_and(|t| t == "CHAR")
+                    && part.get("layer").is_some_and(|l| l == "6")
+                    // Its own abilities name the object with SELF.
+                    && part.get("affected").is_some_and(|a| a["ref"] != "SELF")
                     && modification["op"] == "ADD_ABILITY"
                     && matches!(grant["kind"].as_str(), Some("ACTIVATED" | "TRIGGERED"))
                 {
-                    allowed += count(grant)?;
+                    return count(grant);
                 }
+                // The protection that a static ability gives names its giver.
+                if fixed
+                    && part.get("type").is_some_and(|t| t == "CHAR")
+                    && part.get("affected").is_some_and(|a| a["ref"] != "SELF")
+                    && modification["op"] == "ADD_KEYWORD"
+                    && modification["keyword"] == "PROTECTION"
+                {
+                    return count(&modification["params"]);
+                }
+                part.values()
+                    .try_fold(0, |sum, x| Ok(sum + granted(x, fixed)?))
             }
+            Value::Array(items) => items.iter().map(|x| granted(x, fixed)).sum(),
+            _ => Ok(0),
         }
     }
+    let allowed = granted(&value["faces"], false)?;
     if total == allowed {
         Ok(())
     } else {
-        Err("GRANT_SOURCE requires an attachment grant".into())
+        Err("GRANT_SOURCE requires a granted ability".into())
     }
 }
 
@@ -910,6 +921,10 @@ fn validate_affected(value: &Value) -> Result<(), String> {
                         .iter()
                         .filter(|query| v["HISTORY"][**query]["player"]["ref"] == "AFFECTED")
                         .count()
+                    + usize::from({
+                        let dealt = &v["HISTORY"]["DAMAGE_THIS_TURN"]["recipient"];
+                        dealt["pred"] == "SAME_AS" && dealt["ref"] == "AFFECTED"
+                    })
                     + m.values()
                         .filter(|v| v["pred"] != "COMPARE" && v["pred"] != "HAS_MOST")
                         .map(player)
@@ -929,6 +944,19 @@ fn validate_affected(value: &Value) -> Result<(), String> {
             Value::Object(_) if v["pred"] == "MANA_VALUE" => player(&v["value"]),
             Value::Object(m) => m.values().map(caster).sum(),
             Value::Array(a) => a.iter().map(caster).sum(),
+            _ => 0,
+        }
+    }
+    // The controller of the tested object, in the number that its mana value is compared with.
+    fn controller(v: &Value) -> usize {
+        match v {
+            Value::Object(m) => {
+                let of_object = v["pred"] == "CONTROLLED_BY" || v["pred"] == "OWNED_BY";
+                let its =
+                    v["player"]["ref"] == "CONTROLLER_OF" && v["player"]["of"]["ref"] == "AFFECTED";
+                usize::from(of_object && its) + m.values().map(controller).sum::<usize>()
+            }
+            Value::Array(a) => a.iter().map(controller).sum(),
             _ => 0,
         }
     }
@@ -955,6 +983,8 @@ fn validate_affected(value: &Value) -> Result<(), String> {
                         .is_some_and(|p| p == "POWER" || p == "TOUGHNESS")
                     {
                         m.get("value").map_or(0, |v| number(v, true))
+                    } else if v["pred"] == "MANA_VALUE" && v["value"].get("COUNT").is_some() {
+                        controller(&v["value"]["COUNT"])
                     } else if v["pred"] == "COMPARE" {
                         player(&v["lhs"]) + player(&v["rhs"])
                     } else if v["pred"] == "HAS_MOST" {
@@ -979,7 +1009,8 @@ fn validate_affected(value: &Value) -> Result<(), String> {
              MANA_VALUE or COUNTERS attribute in the value of a POWER or TOUGHNESS test, or the \
              object in the genericAmount of an ATTACK_COST, or the \
              player of a CONTROLLED_BY or OWNED_BY test, of a PLAYER_ATTR or of a HISTORY of \
-             life, draws or spells in a COMPARE or in \
+             life, draws, spells or damage dealt to that player in a COMPARE, or the CONTROLLER_OF it in a COUNT that a \
+             MANA_VALUE test compares with, or in \
              the value of a MANA_VALUE test of a PROHIBITION of CAST"
                 .into(),
         )

@@ -110,6 +110,7 @@ const TABLE: &[Row] = &[
             C,
             ("materials", ParamKind::QualityList, true),
             ("atLeast", ParamKind::Count, false),
+            ("sharingCardType", ParamKind::Count, false),
         ],
         multiplicity: IND,
         kinds: &["ACTIVATED"],

@@ -42,6 +42,8 @@ pub struct Chronicle {
     /// CR 508.1. This turn's declared attackers with who declared each and which player it
     /// attacked: directly, or (`true`) a planeswalker of that player.
     pub(crate) attacks_now: BTreeSet<(ObjectId, PlayerId, (PlayerId, bool))>,
+    /// Every creature declared as an attacker this turn, whatever it attacked, and its controller.
+    pub(crate) attacked_for: BTreeSet<(ObjectId, PlayerId)>,
     /// CR 508.1. The creatures declared as attackers of a battle this turn.
     pub(crate) attacked_battle: BTreeSet<ObjectId>,
     /// CR 508.1. How often each object was declared as an attacker in the whole match.
@@ -79,15 +81,32 @@ pub struct Chronicle {
     pub(crate) activations: BTreeMap<(PlayerId, ObjectId, bool), i64>,
     /// CR 606.3. How often loyalty abilities of each permanent were activated this turn.
     pub(crate) loyalty_uses: BTreeMap<ObjectId, i64>,
+    /// CR 701.19a. How often each permanent regenerated this turn.
+    pub(crate) regenerated: BTreeMap<ObjectId, i64>,
+    /// CR 116.2d. Who paid this turn to ignore a static ability of which object, by its name.
+    pub(crate) ignored: BTreeMap<ObjectId, BTreeSet<(PlayerId, String)>>,
     /// The past facts that hold for everything, in a trial of a card only.
     pub(crate) deemed: BTreeSet<String>,
+    /// CR 508.1. The attackers of the last combat in which each player declared attackers.
+    pub(crate) last_combat: BTreeMap<PlayerId, Attacks>,
+    /// CR 700.3. The spells and abilities that made a player guess or make piles this turn.
+    pub(crate) divisions: BTreeSet<ObjectId>,
+    /// CR 601.2i. The spells cast lately: the turn, who cast it, and the spell.
+    pub(crate) casts: BTreeSet<(u64, PlayerId, ObjectId)>,
+    /// How many of this turn's blocks are older than the present combat phase.
+    pub(crate) old_blocks: usize,
+    /// CR 702.143. The turn in which each foretold card, as the object in exile, was foretold.
+    pub(crate) foretold: BTreeMap<ObjectId, u64>,
+    /// Whose spell, ability or cost exiled each card, as the object in exile, and whether an ability
+    /// did.
+    pub(crate) exilers: BTreeMap<ObjectId, (PlayerId, bool)>,
 
     /// CR 115.1. This turn's announced targets: the spell or activated ability, who announced it,
     /// whether it is a spell, and the object.
     pub(crate) aims: BTreeSet<(ObjectId, (PlayerId, bool), ObjectId)>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims, regenerated, ignored, last_combat, casts, foretold, exilers, divisions, attacked_for } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed, old_blocks });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -105,6 +124,7 @@ impl Chronicle {
         self.steps.clear();
         self.venues.clear();
         self.attacks_now.clear();
+        self.attacked_for.clear();
         self.attacked_battle.clear();
         self.fought.clear();
         self.led.clear();
@@ -117,6 +137,10 @@ impl Chronicle {
         self.activations.clear();
         self.loyalty_uses.clear();
         self.aims.clear();
+        self.regenerated.clear();
+        self.ignored.clear();
+        self.divisions.clear();
+        self.old_blocks = 0;
     }
 
     /// Whether `object` attacked or blocked between the last two upkeep steps of `player`.
@@ -214,6 +238,10 @@ impl CanonicalEncode for Chronicle {
             out.extend_from_slice(b"SEARCHES");
             self.searches.encode_canonical(out);
         }
+        if !self.attacked_for.is_empty() {
+            out.extend_from_slice(b"attacked-for");
+            self.attacked_for.encode_canonical(out);
+        }
         if !self.attacks_now.is_empty() {
             out.extend_from_slice(b"ATTACKS-NOW");
             self.attacks_now.encode_canonical(out);
@@ -290,9 +318,41 @@ impl CanonicalEncode for Chronicle {
             out.extend_from_slice(b"DEEMED");
             self.deemed.encode_canonical(out);
         }
+        if !self.last_combat.is_empty() {
+            out.extend_from_slice(b"LAST-COMBAT");
+            self.last_combat.encode_canonical(out);
+        }
+        if !self.casts.is_empty() {
+            out.extend_from_slice(b"CASTS");
+            self.casts.encode_canonical(out);
+        }
+        if self.old_blocks > 0 {
+            out.extend_from_slice(b"OLD-BLOCKS");
+            fineprint_base::encode::put_len(out, self.old_blocks);
+        }
+        if !self.foretold.is_empty() {
+            out.extend_from_slice(b"FORETOLD");
+            self.foretold.encode_canonical(out);
+        }
+        if !self.exilers.is_empty() {
+            out.extend_from_slice(b"EXILERS");
+            self.exilers.encode_canonical(out);
+        }
         if !self.aims.is_empty() {
             out.extend_from_slice(b"AIMS");
             self.aims.encode_canonical(out);
+        }
+        if !self.regenerated.is_empty() {
+            out.extend_from_slice(b"REGENERATED");
+            self.regenerated.encode_canonical(out);
+        }
+        if !self.ignored.is_empty() {
+            out.extend_from_slice(b"IGNORED");
+            self.ignored.encode_canonical(out);
+        }
+        if !self.divisions.is_empty() {
+            out.extend_from_slice(b"DIVISIONS");
+            self.divisions.encode_canonical(out);
         }
     }
 }

@@ -56,7 +56,7 @@
 //! `ORDER_SIMULTANEOUS_TRIGGERS` (CR 101.4c). It asks nothing for a single trigger.
 
 mod delayed;
-pub(crate) use delayed::{AFTER_TURN, BOON, LIMITED_USES, TURN_PLAYER, TURN_SCOPE};
+pub(crate) use delayed::{AFTER_TURN, BOON, LIMITED_USES, ONE_OF, TURN_PLAYER, TURN_SCOPE};
 mod detect;
 mod event;
 mod lookback;
@@ -75,6 +75,15 @@ pub use detect::{
     BATCH_PLAYER, TriggerEnv, TriggerRegistration, WaitingTrigger, detect,
     detect_with_pre_event_memory,
 };
+/// What stands between the variable of a trigger's `kinds` and a kind of counter that its event put.
+pub(crate) const EVENT_KIND: &str = ".kind.";
+
+/// The binding that stands for the kind of counter `kind` of the variable `var`. No variable of a
+/// definition has a period.
+pub(crate) fn event_kind_key(var: &str, kind: &str) -> String {
+    format!("{var}{EVENT_KIND}{kind}")
+}
+
 pub use event::{EventField, TriggerEvent, events_from_batch, events_from_batch_with_lki};
 pub(crate) use event::{PlayerSubject, dsl_zone, subject_shape, unattached_event};
 pub use lookback::{LookBackKind, StateView, look_back_kind};
@@ -85,6 +94,7 @@ pub use place::{
 pub use queue::WaitingTriggers;
 pub use sourceless::{SourcelessAbility, SourcelessKind, SourcelessTriggers};
 pub use state::StateTriggers;
+pub(crate) use state::{STATE_OBJECT_MARK, state_key};
 
 #[cfg(doc)]
 use fineprint_dsl::ability::{EventKind, EventMatcher};
@@ -96,5 +106,8 @@ pub(crate) const MAX_WAITING_TRIGGERS: usize = 4096;
 pub(crate) use place::{MODE_ROLL, TARGET_ROLL, TARGET_ROLLS, mode_rolls};
 
 pub(crate) use detect::{
-    EVENT_AMOUNT, OTHER_CARDS, RESOLUTION_NUMBER, carry_limits, detect_in_scope, limited_counts,
+    ATTACK_POWER, ATTACK_POWER_BEFORE, ATTACKED_BY, COLOR_NUMBERS, EVENT_AMOUNT,
+    FIRST_ATTACK_POWER, GREATEST_VALUE, MIN_ATTACK_POWER, OTHER_CARDS, RESOLUTION_NUMBER,
+    SPENT_MANA, carry_limits, color_number_key, detect_in_scope, is_event, limited_counts,
+    produced_key,
 };

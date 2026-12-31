@@ -5,7 +5,7 @@
 //! The announce procedure: steps 0-5 of casting a spell or activating an ability (REQ-CAST-001;
 //! CR 601.2, 601.2a-601.2e, 601.3, 602.2, 734).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::hash::Digest;
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
@@ -14,9 +14,10 @@ use serde_json::Value;
 
 use crate::actions::{ACTION_ACTIVATE, ACTION_CAST};
 use crate::choice::{
-    ChoiceContext, ChoiceError, ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason,
-    ChoiceResponse, ChoiceTarget, ChoiceType, DefinitionError, ENUMERATION_LIMIT, Interrupt,
-    PendingChoiceRequest, TargetSlot, ValidatorContract, ValidatorRule,
+    AllowedValues, ChoiceContext, ChoiceError, ChoiceOption, ChoiceOptions, ChoicePayload,
+    ChoiceReason, ChoiceResponse, ChoiceTarget, ChoiceType, ChoiceValue, DefinitionError,
+    ENUMERATION_LIMIT, Interrupt, PendingChoiceRequest, TargetSlot, ValidatorContract,
+    ValidatorRule,
 };
 use crate::layers::{RuleEntry, RuleSet};
 use crate::txn::{Transactional, Transactions, TxnId};
@@ -161,6 +162,16 @@ pub trait CastState: Transactional {
     /// Whether `a` and `b` are opponents.
     fn are_opponents(&self, a: PlayerId, b: PlayerId) -> bool;
 
+    /// Whether an ability of `req` is an activated one, not a triggered one.
+    fn is_activation(&self, _req: &CastRequest) -> bool {
+        true
+    }
+
+    /// Whether every target of the spell or ability has to have the subtype `word`, and there is one.
+    fn targets_only(&self, _req: &CastRequest, _word: &str) -> bool {
+        false
+    }
+
     /// The controller of a target candidate; for a player target, that player.
     fn target_controller(&self, t: ChoiceTarget) -> PlayerId;
 
@@ -170,6 +181,12 @@ pub trait CastState: Transactional {
     /// Whether the mode was chosen before and can't be chosen again (CR 700.2).
     fn mode_spent(&self, _req: &CastRequest, _mode: u32) -> bool {
         false
+    }
+
+    /// The only values that X can have, ascending, where the text fixes X; empty for any value of
+    /// the range of the cost options (CR 107.3).
+    fn x_values(&self, _req: &CastRequest) -> Vec<u64> {
+        vec![]
     }
 
     /// The cost options once `modes` (original indices) are chosen (CR 601.2b).
@@ -293,6 +310,16 @@ pub trait CastState: Transactional {
         None
     }
 
+    /// Whether chance picks the targets of this ability (CR 115.1, 602.2b).
+    fn draws_targets(&self, _req: &CastRequest) -> bool {
+        false
+    }
+
+    /// A number below `n` from the generator of the match. `n` isn't 0.
+    fn draw_below(&mut self, _n: u64) -> u64 {
+        0
+    }
+
     /// Slot `slot` of [`CastState::target_slots`] as `chooser` sees it.
     fn slot_chosen_by(
         &self,
@@ -300,7 +327,7 @@ pub trait CastState: Transactional {
         modes: &[u32],
         costs: &CostChoice,
         slot: usize,
-        _chooser: PlayerId,
+        (_chooser, _chosen): (PlayerId, &[Vec<ChoiceTarget>]),
     ) -> TargetSlotSpec {
         let mut slots = self.target_slots(req, modes, costs);
         slots.swap_remove(slot)
@@ -437,6 +464,7 @@ pub fn announce<S: CastState>(
         default: None,
         additional: None,
         symbols: None,
+        payable: None,
     };
     announce_with(state, ctx, request, &hints)
 }
@@ -453,7 +481,13 @@ pub(crate) struct CostHints<S> {
     /// The options of the cost symbols that the default answer names. Without it, and where it
     /// returns `None`, the default is the first option of each.
     pub(crate) symbols: Option<DefaultSymbols<S>>,
+    /// Which additional costs the question lists. Without it, it lists all of them.
+    pub(crate) payable: Option<PayableAdditional<S>>,
 }
+
+/// The indices, ascending, of the additional costs that the player could pay. Gets the state with
+/// the spell on the stack, the request, the chosen modes and the costs.
+pub(crate) type PayableAdditional<S> = fn(&S, &CastRequest, &[u32], &CostSpec) -> Vec<u32>;
 
 /// One option for each symbol slot that the chosen costs have. Gets the state with the spell on the
 /// stack, the request, the chosen modes, all the costs and the chosen ones.
@@ -613,6 +647,22 @@ fn run<S: CastState>(
         }
         slots.push(slot_request(slot, legal));
     }
+    if state.draws_targets(req) {
+        for slot in &mut slots {
+            let mut drawn = Vec::new();
+            for _ in 0..slot.min {
+                let at = txn.state_mut().draw_below(usize_to_u64(slot.legal.len()));
+                let at = usize::try_from(at).unwrap_or(0);
+                if at < slot.legal.len() {
+                    drawn.push(slot.legal.remove(at));
+                }
+            }
+            drawn.sort_unstable();
+            slot.legal = drawn;
+        }
+    }
+    let state = txn.state();
+    demand_targets(state, ctx, req, stack_object, &mut slots)?;
     let mut settled = Vec::new();
     let targets = if slots.is_empty() {
         Vec::new()
@@ -740,6 +790,9 @@ fn action_prohibitions<'a>(
 // Targeting rules (CR 115, 702.11, 702.16, 702.18, 101.2)
 // ---------------------------------------------------------------------------------------------
 
+/// The parameter of a `TARGETING_RULE` about spells and abilities that can target only one subtype.
+pub(crate) const ONLY_TARGETS: &str = "onlyTargets";
+
 /// A `TARGETING_RULE` keyword.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Keyword {
@@ -827,6 +880,8 @@ fn filter_admits<S: CastState>(
         Ok(None) => (),
         Ok(Some("SPELL")) if matches!(req.kind, CastKind::Spell { .. }) => (),
         Ok(Some("ABILITY")) if matches!(req.kind, CastKind::Ability { .. }) => (),
+        Ok(Some("SPELL_OR_ACTIVATED_ABILITY"))
+            if matches!(req.kind, CastKind::Spell { .. }) || state.is_activation(req) => {}
         _ => return false,
     }
     // CR 702.11b-c: hexproof applies only to spells and abilities an opponent controls.
@@ -851,6 +906,12 @@ fn filter_admits<S: CastState>(
             }
         }
         Err(()) => return false,
+    }
+    // CR 115.1. Only what can target nothing but objects of the subtype.
+    match opt_str(entry, ONLY_TARGETS) {
+        Ok(None) => {}
+        Ok(Some(word)) if state.targets_only(req, word) => {}
+        _ => return false,
     }
     // CR 702.16k: protection from a player.
     match opt_u64(entry, "source_player") {
@@ -896,6 +957,97 @@ pub(crate) fn targeting_allows<S: CastState>(
             && !(ignore_hexproof && t.keyword == Keyword::Hexproof)
             && !(ignore_shroud && t.keyword == Keyword::Shroud)
     })
+}
+
+/// CR 101.2, 601.2c. The targets of which the player has to choose at least one, for each source
+/// of a `TARGETING_RULE` with the effect `REQUIRE`. Equal sets count once.
+fn required_targets<S: CastState>(state: &S, req: &CastRequest) -> Vec<BTreeSet<ChoiceTarget>> {
+    let mut found: BTreeMap<Option<ObjectId>, BTreeSet<ChoiceTarget>> = BTreeMap::new();
+    for e in state.rule_set().entries(RuleKind::TargetingRule) {
+        if opt_str(e, "effect") == Ok(Some("REQUIRE"))
+            && e.applies_to(req.caster)
+            && let Ok(Some(id)) = opt_u64(e, "target_object")
+        {
+            let one = ChoiceTarget::Object(ObjectId::new(id));
+            found.entry(e.source).or_default().insert(one);
+        }
+    }
+    let sets: BTreeSet<_> = found.into_values().collect();
+    sets.into_iter().collect()
+}
+
+/// CR 101.2, 601.2c. Makes one slot take a target that a rule requires, if one can. The player
+/// says which slot if there are several.
+fn demand_targets<S: CastState>(
+    state: &S,
+    ctx: &mut ChoiceContext<'_>,
+    req: &CastRequest,
+    stack_object: ObjectId,
+    slots: &mut [TargetSlot],
+) -> Result<(), Interrupt> {
+    for some in required_targets(state, req) {
+        let met = |s: &TargetSlot| {
+            s.min > 0 && !s.legal.is_empty() && s.legal.iter().all(|t| some.contains(t))
+        };
+        if slots.iter().any(met) {
+            continue;
+        }
+        let free = |s: &TargetSlot| s.constraint.is_none() && s.groups.is_empty();
+        let able: Vec<usize> = (0..slots.len())
+            .filter(|&i| {
+                let s = &slots[i];
+                s.max > 0
+                    && s.previous.is_none()
+                    && (free(s) || s.max == 1)
+                    && s.legal.iter().any(|t| some.contains(t))
+            })
+            .collect();
+        let at = match able.as_slice() {
+            [] => continue,
+            [one] => *one,
+            several => {
+                let words: Vec<String> = several
+                    .iter()
+                    .map(|i| format!("Target {}", i + 1))
+                    .collect();
+                let first = ChoiceValue::Text(words[0].clone());
+                let r = request(
+                    ctx,
+                    req,
+                    ChoiceType::ChooseOptionOrValue,
+                    "CR 601.2c",
+                    stack_object,
+                    (1, 1),
+                    ChoiceResponse::SubmitChoiceValue { value: first },
+                    ChoiceOptions::Enumerated(
+                        (words.iter().cloned()).map(ChoiceOption::Text).collect(),
+                    ),
+                    ChoicePayload::ChooseOptionOrValue {
+                        option_type: "TARGET_SLOT".into(),
+                        allowed: AllowedValues::Texts(words.clone()),
+                    },
+                );
+                let named = match ask_checked(ctx, r)? {
+                    ChoiceResponse::SubmitChoiceValue {
+                        value: ChoiceValue::Text(word),
+                    } => words.iter().position(|w| *w == word),
+                    other => return Err(unexpected(&other, ChoiceType::ChooseOptionOrValue)),
+                };
+                match named.and_then(|n| several.get(n)) {
+                    Some(at) => *at,
+                    None => return Err(procedure_error("unknown target slot".into())),
+                }
+            }
+        };
+        let slot = &mut slots[at];
+        slot.min = slot.min.max(1);
+        if slot.max == 1 {
+            slot.legal.retain(|t| some.contains(t));
+        } else {
+            slot.constraint = Some(crate::choice::TargetConstraint::Includes(some));
+        }
+    }
+    Ok(())
 }
 
 /// The legal candidates of a slot, ascending without duplicates (R3): the predicate
@@ -1210,6 +1362,41 @@ fn ask_modes<S: CastState>(
     }
 }
 
+/// CR 107.3, 601.2b. Asks which of the values that the text allows X has.
+fn ask_fixed_x(
+    ctx: &mut ChoiceContext<'_>,
+    req: &CastRequest,
+    stack_object: ObjectId,
+    values: &[u64],
+) -> Result<u64, Interrupt> {
+    let words: Vec<String> = values.iter().map(ToString::to_string).collect();
+    let most = words.last().cloned().unwrap_or_default();
+    let r = request(
+        ctx,
+        req,
+        ChoiceType::ChooseOptionOrValue,
+        "CR 601.2b",
+        stack_object,
+        (1, 1),
+        ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Text(most),
+        },
+        ChoiceOptions::Enumerated(words.iter().cloned().map(ChoiceOption::Text).collect()),
+        ChoicePayload::ChooseOptionOrValue {
+            option_type: "X".into(),
+            allowed: AllowedValues::Texts(words),
+        },
+    );
+    match ask_checked(ctx, r)? {
+        ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Text(word),
+        } => word
+            .parse()
+            .map_err(|_| procedure_error("X is not a number".into())),
+        other => Err(unexpected(&other, ChoiceType::ChooseOptionOrValue)),
+    }
+}
+
 /// CR 601.2b, 118.9: the cost choices of step 2 (CR-011).
 ///
 /// When `spec` lists neither an alternative nor an additional cost, one `CHOOSE_COSTS_AND_X`
@@ -1219,6 +1406,9 @@ fn ask_modes<S: CastState>(
 /// `CHOOSE_COSTS_AND_X` asks only them; its options replace the first answer's (empty) ones.
 /// When it returns none (for example a symbol-free alternative cost), the first request is the
 /// only one.
+///
+/// The questions leave out the additional costs that [`CostHints::payable`] doesn't name. The hints
+/// and the returned choice always use the indices of `spec`.
 fn choose_costs<S: CastState>(
     state: &S,
     ctx: &mut ChoiceContext<'_>,
@@ -1228,6 +1418,21 @@ fn choose_costs<S: CastState>(
     spec: &CostSpec,
     hints: &CostHints<S>,
 ) -> Result<CostChoice, Interrupt> {
+    let fixed = match spec.x_range {
+        Some((lo, hi)) if lo < hi => state.x_values(req),
+        _ => vec![],
+    };
+    let settled;
+    let spec = if fixed.is_empty() {
+        spec
+    } else {
+        let x = ask_fixed_x(ctx, req, stack_object, &fixed)?;
+        settled = CostSpec {
+            x_range: Some((x, x)),
+            ..spec.clone()
+        };
+        &settled
+    };
     // CR 601.2b, 107.4e. An assignment that can be paid, if there is one.
     let symbols = |slots: &[Vec<String>], costs: &CostChoice| {
         let choice = slots.iter().any(|slot| slot.len() > 1);
@@ -1237,20 +1442,32 @@ fn choose_costs<S: CastState>(
             .and_then(|choose| choose(state, req, modes, spec, costs))
             .unwrap_or_default()
     };
-    if spec.alternative_costs.is_empty() && spec.additional_costs.is_empty() {
-        return if spec.offers_choice() {
+    let listed: Vec<u32> = match hints.payable {
+        Some(payable) if !spec.additional_costs.is_empty() => payable(state, req, modes, spec),
+        _ => (0u32..).take(spec.additional_costs.len()).collect(),
+    };
+    if spec.alternative_costs.is_empty() && listed.is_empty() {
+        let asked = CostSpec {
+            additional_costs: Vec::new(),
+            ..spec.clone()
+        };
+        return if asked.offers_choice() {
             let costs = CostChoice {
                 x: spec.x_range.map(|(lo, _)| lo),
                 ..CostChoice::default()
             };
             let named = symbols(&spec.symbol_slots, &costs);
-            ask_costs(ctx, req, stack_object, spec, None, vec![], named)
+            ask_costs(ctx, req, stack_object, &asked, None, vec![], named)
         } else {
             Ok(CostChoice::default())
         };
     }
     let first = CostSpec {
         symbol_slots: Vec::new(),
+        additional_costs: listed
+            .iter()
+            .filter_map(|&i| spec.additional_costs.get(u32_to_usize(i)).cloned())
+            .collect(),
         ..spec.clone()
     };
     let default = hints
@@ -1260,7 +1477,17 @@ fn choose_costs<S: CastState>(
         .additional
         .map(|choose| choose(state, req, modes, spec, default))
         .unwrap_or_default();
+    let additional = (0u32..)
+        .zip(&listed)
+        .filter(|(_, i)| additional.contains(i))
+        .map(|(at, _)| at)
+        .collect();
     let mut costs = ask_costs(ctx, req, stack_object, &first, default, additional, vec![])?;
+    for at in &mut costs.additional {
+        *at = *listed
+            .get(u32_to_usize(*at))
+            .ok_or_else(|| procedure_error(format!("additional cost {at} is out of range")))?;
+    }
     let slots = state.symbol_slots(req, modes, &costs);
     if !slots.is_empty() {
         let named = symbols(&slots, &costs);
@@ -1442,7 +1669,7 @@ fn ask_each_chooser<S: CastState>(
         let mut able = Vec::new();
         let choosers = state.slot_choosers(req, modes, costs, i, &targets);
         for player in choosers.unwrap_or_default() {
-            let spec = state.slot_chosen_by(req, modes, costs, i, player);
+            let spec = state.slot_chosen_by(req, modes, costs, i, (player, &targets));
             let legal = legal_candidates(state, req, stack_object, &spec);
             let slot = slot_request(&spec, legal);
             if TargetSlot::minimum_answer(std::slice::from_ref(&slot)).is_some() {

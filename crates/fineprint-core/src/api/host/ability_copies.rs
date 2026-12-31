@@ -133,6 +133,20 @@ impl World {
 
     /// The key under which the triggerings of the limited ability `name` of `id` are counted, as
     /// for [`World::uses_key`].
+    /// CR 700.2. The key under which the modes that the ability `name` of `id` has already used are
+    /// kept: one for all mode sets of a group.
+    pub(super) fn mode_key(
+        &self,
+        id: ObjectId,
+        name: &str,
+        set: Option<&fineprint_dsl::ability::ModeSetAST>,
+    ) -> String {
+        match set.and_then(|set| set.once_group.as_ref()) {
+            Some(group) => format!("modes.group.{group}"),
+            None => self.limit_key(id, name),
+        }
+    }
+
     pub(super) fn limit_key(&self, id: ObjectId, name: &str) -> String {
         let granted = self.permanents.get(id).is_some()
             && self.game.effects().iter().any(|(_, e)| {

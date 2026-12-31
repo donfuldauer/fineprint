@@ -495,9 +495,9 @@ fn req_dsl_015_duration_names_its_object() {
     ));
 }
 
-/// REQ-EVENT-001. CR 614.1a, 615.1. Prevention that a player may decline can't be written yet.
+/// REQ-EVENT-001. CR 614.1a, 615.1. A player may decline a prevention.
 #[test]
-fn req_event_001_optional_prevention_is_refused() {
+fn req_event_001_optional_prevention() {
     let prevent = |optional: bool| {
         let mut a = json!({"kind":"REPLACEMENT","abilityId":"test.prevent",
             "match":{"event":"DAMAGE_DEALT","affected":me()},
@@ -508,7 +508,7 @@ fn req_event_001_optional_prevention_is_refused() {
         json!([a])
     };
     assert!(!refused("Enchantment", prevent(false)));
-    assert!(refused("Enchantment", prevent(true)));
+    assert!(!refused("Enchantment", prevent(true)));
 }
 
 /// REQ-CAST-002. CR 605.1a. Conditions about the player are public, so a mana ability may ask them.

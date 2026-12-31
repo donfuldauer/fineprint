@@ -886,7 +886,11 @@ fn req_dsl_013_turn_face_up_candidates_merge() {
 fn req_dsl_013_activation_limits() {
     let with = |per_turn, per_game, turn, game| {
         let mut c = ability(10, "a");
-        c.limits = Some(ActivationLimit { per_turn, per_game });
+        c.limits = Some(ActivationLimit {
+            group: None,
+            per_turn,
+            per_game,
+        });
         c.uses_this_turn = turn;
         c.uses_this_game = game;
         Host::new().ability(c)
@@ -1332,6 +1336,7 @@ fn req_dsl_013_explain_edges() {
     let mut c = ability(10, "a");
     c.timing = Some(ActivationTiming::Sorcery);
     c.limits = Some(ActivationLimit {
+        group: None,
         per_turn: Some(1),
         per_game: None,
     });
@@ -1583,6 +1588,7 @@ fn random_host(rng: &mut Pcg64Dxsm) -> Host {
         c.timing = timings[idx(pick(rng, 6))];
         if coin(rng) {
             c.limits = Some(ActivationLimit {
+                group: None,
                 per_turn: Some(1 + small(pick(rng, 2))),
                 per_game: coin(rng).then_some(2),
             });

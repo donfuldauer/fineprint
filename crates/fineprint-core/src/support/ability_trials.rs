@@ -60,7 +60,7 @@ impl TrialEvent {
     fn of(a: &TriggeredAbilityAST, d: &CardDefinitionDSL, text: &TextTokenStream) -> Option<Self> {
         let selector = match &a.trigger {
             Trigger::Event(m) => m.subject.as_ref(),
-            Trigger::PhaseStep { .. } | Trigger::State(_) => None,
+            Trigger::PhaseStep { .. } | Trigger::State(_) | Trigger::StateEach { .. } => None,
         };
         let subject = match selector {
             Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))) => None,
@@ -232,6 +232,9 @@ fn paid_verb(cost: &CostAST) -> Option<&'static str> {
         CostAST::Grouped { cost, .. } => paid_verb(cost),
         CostAST::Behold { exile: false, .. } => Some("beheld"),
         CostAST::RemoveCounters { .. } => Some("countersRemoved"),
+        CostAST::RevealMany { .. } => Some("revealed"),
+        CostAST::Mill { .. } => Some("milled"),
+        CostAST::RollDie { .. } => Some("rolled"),
         _ => None,
     }
 }
@@ -278,13 +281,22 @@ impl Judge {
         if paid.contains("sacrificed") {
             bound.insert("$costSacrificed".into());
             bound.insert("$costSacrificedBefore".into());
+            bound.insert("$costSacrificedAttachments".into());
+            bound.insert("$costSacrificedAll".into());
         }
         if paid.contains("tapped") {
             bound.insert("$costTapped".into());
+            bound.insert("$costTappedAll".into());
+            bound.insert("$costTapped1".into());
+            bound.insert("$costTapped2".into());
+        }
+        if paid.contains("beheld") {
+            bound.insert("$costBeheld".into());
         }
         if paid.contains("exiled") {
             bound.insert("$costExiled".into());
             bound.insert("$costExiledBefore".into());
+            bound.insert("$costExiledAll".into());
         }
         Judge {
             lenient,
@@ -316,7 +328,8 @@ impl Judge {
     /// Whether the definition error `why` would also stop the ability in play.
     fn blames(&self, why: &str) -> bool {
         /// Errors about the form of the definition, which no state changes.
-        const FORM: [&str; 5] = [
+        const FORM: [&str; 6] = [
+            "malformed parameter of a native effect",
             "unknown text token",
             "UnknownTextToken(",
             "` must be ",

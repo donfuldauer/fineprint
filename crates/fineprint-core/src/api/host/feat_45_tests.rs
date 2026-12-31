@@ -279,6 +279,7 @@ fn req_event_002_who_or_what_moved_a_card() {
             "causedBy":{"pred":"SAME_AS","ref":by}}}),
         )
     };
+    let by_whom = |kind: &str, by: Value| watch(json!({"kind":kind,"filters":{"causedBy":by}}));
     let exiled = |yours: Value| {
         watch(json!({"kind":"EXILED","batch":"ONE_OR_MORE","filters":{"yours":yours}}))
     };
@@ -287,10 +288,14 @@ fn req_event_002_who_or_what_moved_a_card() {
         &[
             unplayed.clone(),
             caused("EACH_OPPONENT"),
+            by_whom("DIES", json!({"pred":"SAME_AS","ref":"EACH_OPPONENT"})),
+            by_whom("DISCARDED", json!({"pred":"SAME_AS","ref":"EACH_OPPONENT"})),
             exiled(json!("HAND_OR_EFFECT")),
             exiled(json!("BATTLEFIELD_OR_GRAVEYARD")),
         ],
         &[
+            by_whom("DISCARDED", json!("ATTACKS")),
+            by_whom("CAST", json!({"pred":"SAME_AS","ref":"EACH_OPPONENT"})),
             exiled(json!("LIBRARY")),
             exiled(json!(true)),
             watch(json!({"kind":"DIES","filters":{"landPlayed":false}})),

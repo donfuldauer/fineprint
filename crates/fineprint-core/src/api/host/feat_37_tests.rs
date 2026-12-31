@@ -317,6 +317,11 @@ fn req_turn_003_upkeep_step_skipped_by_a_rule() {
     assert!(w.skip_upkeep_step(P1).unwrap());
     assert!(!w.skip_draw_step(P1).unwrap());
     assert!(!w.skip_upkeep_step(P2).unwrap());
+    let skip = json!({"type":"RULE","kind":"SKIP","step":"UNTAP","players":me()});
+    assert!(!refused("Enchantment", rule(skip.clone())));
+    set(&mut w, source, rule(skip));
+    assert!(w.skip_untap_step(P1).unwrap() && !w.skip_upkeep_step(P1).unwrap());
+    assert!(!w.skip_untap_step(P2).unwrap());
 }
 
 /// REQ-DSL-013. CR 101.2. Bans on turning face up and on becoming night.

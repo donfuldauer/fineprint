@@ -137,6 +137,9 @@ fn search(count: i64, to: Zone, choice: Option<ChoiceSpec>) -> Instruction {
         different_names: None,
         shares: None,
         max_total_mana_value: None,
+        one_of_each: None,
+        named_as_each: None,
+        aura_for: None,
         remainder_zone: None,
         split_chooser: None,
         split_count: None,
@@ -191,6 +194,9 @@ fn search_all(count: i64, to: Zone, position: Option<DslPosition>) -> Instructio
         different_names: None,
         shares: None,
         max_total_mana_value: None,
+        one_of_each: None,
+        named_as_each: None,
+        aura_for: None,
         remainder_zone: None,
         split_chooser: None,
         split_count: None,
@@ -1411,6 +1417,9 @@ fn zone_property_all_players_batch_equals_one_player_after_another() {
                 different_names: None,
                 shares: None,
                 max_total_mana_value: None,
+                one_of_each: None,
+                named_as_each: None,
+                aura_for: None,
                 remainder_zone: None,
                 split_chooser: None,
                 split_count: None,
@@ -1801,6 +1810,7 @@ fn z9_put_on_top_or_bottom_choice_protocol() {
 
 fn exile_until(var: &str, duration: DurationAST, face_down: Option<bool>) -> Instruction {
     Instruction::ExileUntil {
+        host: None,
         objects: sel(var),
         duration,
         face_down,

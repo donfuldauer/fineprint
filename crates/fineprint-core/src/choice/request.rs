@@ -272,6 +272,8 @@ pub enum TargetConstraint {
         /// Numeric contribution of each offered target.
         values: BTreeMap<ChoiceTarget, i64>,
     },
+    /// CR 601.2c. At least one of these targets has to be among the selected ones.
+    Includes(BTreeSet<ChoiceTarget>),
 }
 
 impl CanonicalEncode for TargetConstraint {
@@ -290,6 +292,13 @@ impl CanonicalEncode for TargetConstraint {
                 metric.as_str().to_owned().encode_canonical(out);
                 max.encode_canonical(out);
                 values.encode_canonical(out);
+            }
+            Self::Includes(some) => {
+                2u8.encode_canonical(out);
+                some.iter()
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .encode_canonical(out);
             }
         }
     }
@@ -338,6 +347,8 @@ fn encode_test(test: fineprint_dsl::ability::PreviousTest, out: &mut Vec<u8>) {
         }
         T::AttachedTo => [2, 0, 0],
         T::SameController => [3, 0, 0],
+        T::BlockedByIt => [4, 0, 0],
+        T::OpponentControls => [5, 0, 0],
     };
     for part in parts {
         part.encode_canonical(out);
@@ -531,6 +542,11 @@ impl TargetSlot {
                 return false;
             }
         }
+        if let Some(TargetConstraint::Includes(some)) = &self.constraint
+            && !chosen.iter().any(|t| some.contains(t))
+        {
+            return false;
+        }
         if self.distinct_groups {
             let mut used = BTreeSet::new();
             return chosen.iter().all(|target| {
@@ -623,6 +639,12 @@ impl TargetSlot {
         if let Some(TargetConstraint::Total { values, .. }) = &self.constraint {
             let mut sorted = self.legal.clone();
             sorted.sort_by_key(|t| values.get(t).copied().unwrap_or(i64::MAX));
+            sorted.truncate(usize::try_from(self.min).unwrap_or(usize::MAX));
+            return sorted;
+        }
+        if let Some(TargetConstraint::Includes(some)) = &self.constraint {
+            let mut sorted = self.legal.clone();
+            sorted.sort_by_key(|t| !some.contains(t));
             sorted.truncate(usize::try_from(self.min).unwrap_or(usize::MAX));
             return sorted;
         }

@@ -1071,9 +1071,13 @@ pub(crate) fn requirement_fault(rule: &fineprint_dsl::ability::RuleModification)
     }
     let params = &rule.params;
     if let Some(who) = params.get(DECLARED_BY) {
-        let sound = *who == serde_json::json!({"ref":"CONTROLLER"})
-            && params.keys().all(|k| k == DECLARED_BY || k == "players");
-        return (!sound).then(|| "declaredBy names the CONTROLLER and stands alone".into());
+        let named = *who == serde_json::json!({"ref":"CONTROLLER"})
+            || !attack && *who == serde_json::json!({"ref":"ACTIVE_PLAYER"});
+        let sound = named && params.keys().all(|k| k == DECLARED_BY || k == "players");
+        return (!sound).then(|| {
+            "declaredBy names the CONTROLLER, or the ACTIVE_PLAYER for blocks, and stands alone"
+                .into()
+        });
     }
     let cause = params.get(IF_ATTACKING)?;
     let selector = |v: &Value| {

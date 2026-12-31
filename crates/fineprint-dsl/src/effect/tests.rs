@@ -1039,8 +1039,11 @@ fn req_dsl_010_duration_kinds() {
         json!({"kind":"PERPETUAL"}),
         json!({"kind":"UNTIL_END_OF_YOUR_NEXT_TURN"}),
         json!({"kind":"UNTIL_END_OF_NEXT_TURN_OF","player":{"ref":"CONTROLLER"}}),
+        json!({"kind":"UNTIL_EVENT","event":{"kind":"DIES","subject":{"ref":"SELF"}}}),
+        json!({"kind":"UNTIL_END_OF_NEXT_TURN"}),
+        json!({"kind":"UNTIL_BECOMES_MONARCH","player":{"ref":"CONTROLLER"}}),
     ];
-    assert_eq!(DurationAST::KINDS.len(), 11);
+    assert_eq!(DurationAST::KINDS.len(), 14);
     for (i, d) in docs.iter().enumerate() {
         let dur = accept::<DurationAST>(&d.to_string());
         assert_eq!(dur.kind(), DurationAST::KINDS[i]);
@@ -1523,6 +1526,8 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             objects: self_sel(),
             without_paying: None,
             alt_cost: Some(vec![]),
+            alt_cost_keyword: None,
+            additional_cost: None,
             transformed: None,
         },
         Instruction::Unless {
@@ -1590,12 +1595,14 @@ fn req_dsl_010_hand_built_invalid_not_written() {
         },
         Instruction::ReflexiveTrigger {
             payment: None,
+            modes: None,
             targets: None,
             if_action_taken: vec![],
             effect: body.clone(),
         },
         Instruction::ReflexiveTrigger {
             payment: None,
+            modes: None,
             targets: None,
             if_action_taken: body.clone(),
             effect: vec![],
@@ -1637,6 +1644,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
         },
         Instruction::PutCounters {
             maximum_total: None,
+            up_to: false,
             divided: None,
             objects: self_sel(),
             kind: String::new(),
@@ -2206,6 +2214,7 @@ fn req_dsl_010_hand_built_round_trip() {
             objects: self_sel(),
             duration: DurationAST::WhileSourceOnBattlefield,
             face_down: Some(true),
+            host: None,
         },
     ];
     for v in values {

@@ -51,8 +51,8 @@ fn table(sorcery: CardDefinitionDSL, n: usize) -> (Live, ObjectId) {
     let it = in_hand(&mut l.t, SORCERY);
     (l, it)
 }
-/// The additional costs of the pending question, which offers `n` of them: an option that can't be
-/// paid now is offered too, because a mana ability could still change that (CR 601.2b).
+/// The additional costs of the pending question, which offers `n` of them: those that can be paid,
+/// each on its own (CR 601.2b).
 fn costs_offered(l: &Live, n: usize) -> R {
     let q = l.t.request();
     let ChoicePayload::ChooseCostsAndX {
@@ -155,21 +155,12 @@ fn assert_reversed(l: &mut Live, before: &Value) {
 fn req_cast_001_unpayable_options_reverse_the_casting() {
     let (o, t) = (offering, teamwork);
     let cases = [
-        ("offering, no creature", vec![o("k")], 0),
-        ("teamwork, no creature", vec![t("k", 2)], 0),
-        ("teamwork, too little power", vec![t("k", 9)], 2),
-        ("two offerings, no creature", vec![o("k"), o("l")], 0),
         ("two offerings, one creature", vec![o("k"), o("l")], 1),
         ("two teamworks, one creature", vec![t("k", 2), t("l", 2)], 1),
         (
             "two teamworks, three creatures",
             vec![t("k", 4), t("l", 4)],
             3,
-        ),
-        (
-            "teamwork and offering, too little power left",
-            vec![t("k", 4), o("l")],
-            1,
         ),
         (
             "three offerings, one creature",
@@ -201,6 +192,35 @@ fn req_cast_001_unpayable_options_reverse_the_casting() {
             assert_reversed(&mut l, &before);
         },
     );
+}
+
+/// REQ-CAST-001, CR 601.2b, 601.2h: options that can't be paid are not offered. Without any other
+/// option there is no question, and the spell is cast.
+#[test]
+fn req_cast_001_options_that_cannot_be_paid_are_not_offered() {
+    let (o, t) = (offering, teamwork);
+    for (options, n, offered) in [
+        (vec![o("k")], 0, 0),
+        (vec![t("k", 2)], 0, 0),
+        (vec![t("k", 9)], 2, 0),
+        (vec![o("k"), o("l")], 0, 0),
+        (vec![t("k", 4), o("l")], 1, 1),
+    ] {
+        let (mut l, it) = table(sorcery_with("{0}", &options), n);
+        if offered == 0 {
+            l.take(it);
+        } else {
+            overreach(&mut l, it, offered, false);
+        }
+        assert_eq!(
+            stack(&l.t),
+            2,
+            "cast, and the watcher triggered: {options:?}"
+        );
+        l.resolve();
+        assert_eq!((l.t.life(1), l.counted()), (121, (0, 0)), "{options:?}");
+        l.goes_on();
+    }
 }
 
 /// REQ-CAST-001, CR 601.2h, 734.1: two creatures could pay both costs, but the first one is given
@@ -296,8 +316,9 @@ fn req_cast_001_payable_options_are_paid() {
 }
 
 /// REQ-CAST-001, REQ-API-002, CR 601.2h, 734.1: the only creature that can pay the announced cost
-/// is also the only source of the mana, and it can't do both. The casting is reversed; mana that
-/// was made may stay or be reversed with it, but it is not spent.
+/// is also the only source of the mana, and it can't do both. A sacrifice is not offered then.
+/// Teamwork is, since only its creatures are looked at, and the casting is reversed; mana that was
+/// made may stay or be reversed with it, but it is not spent. The creature or its mana then pays.
 #[test]
 fn req_cast_001_a_mana_ability_uses_up_what_a_cost_needed() {
     const DORK: &str = "test.dork";
@@ -327,21 +348,31 @@ fn req_cast_001_a_mana_ability_uses_up_what_a_cost_needed() {
             field(&mut l.t, WATCHER);
             field(&mut l.t, DORK);
             let it = in_hand(&mut l.t, SORCERY);
-            overreach(&mut l, it, 1, false);
-            assert_eq!(l.t.request().chooser, P1);
-            assert_eq!(stack(&l.t), 0, "the spell is not cast");
-            assert_eq!((l.t.life(1), l.counted()), (20, (0, 0)));
-            assert_eq!(l.t.count("hands", SORCERY), 1);
-            // The creature is as before, or its mana is there.
-            let as_before =
-                l.t.objects("battlefield", DORK)
-                    .iter()
-                    .any(|o| o["status"]["tapped"] == false);
-            assert_eq!(mana_left(&l.t), i64::from(!as_before));
-            // Without the option the creature, or that mana, pays for the spell.
-            let it = found(&l.t, "hands", SORCERY);
+            if options[0]["keyword"] == "TEAMWORK" {
+                overreach(&mut l, it, 1, false);
+                assert_eq!(l.t.request().chooser, P1);
+                assert_eq!(stack(&l.t), 0, "the spell is not cast");
+                assert_eq!((l.t.life(1), l.counted()), (20, (0, 0)));
+                assert_eq!(l.t.count("hands", SORCERY), 1);
+                // The creature is as before, or its mana is there.
+                let as_before =
+                    l.t.objects("battlefield", DORK)
+                        .iter()
+                        .any(|o| o["status"]["tapped"] == false);
+                assert_eq!(mana_left(&l.t), i64::from(!as_before));
+                let it = found(&l.t, "hands", SORCERY);
+                l.take(it);
+                l.resolve();
+                assert_eq!((l.t.life(1), l.counted()), (121, (0, 0)));
+                l.goes_on();
+                return;
+            }
             l.take(it);
-            l.resolve();
+            let asked = l.resolve();
+            let costs = |q: &PendingChoiceRequest| {
+                matches!(q.payload, ChoicePayload::ChooseCostsAndX { .. })
+            };
+            assert!(!asked.iter().any(costs), "{asked:?}");
             assert_eq!((l.t.life(1), l.counted()), (121, (0, 0)));
             l.goes_on();
         },

@@ -29,6 +29,8 @@ pub(super) struct Digital {
     edits: BTreeMap<CardId, Edit>,
     changed: BTreeMap<CardId, String>,
     specialized: std::collections::BTreeSet<CardId>,
+    /// The definitions that the specialized cards had before, for a card that unspecializes.
+    before: BTreeMap<CardId, CardDefinitionDSL>,
     /// REQ-API-005. The pins of the definitions that this game had before a specialization or a
     /// restart replaced some of them, for the header of a replay. It is a note next to the state:
     /// never encoded or hashed.
@@ -47,7 +49,7 @@ impl crate::rename::Rename for Edit {
     fn rename(&mut self, _: &mut dyn crate::rename::Names) {}
 }
 
-crate::rename::rename_ids!(Digital { base, edits, changed, specialized, added, results } keep { replaced, foreign_casts });
+crate::rename::rename_ids!(Digital { base, edits, changed, specialized, before, added, results } keep { replaced, foreign_casts });
 
 impl Digital {
     /// What a restarted game keeps: only the note of the replaced definitions.
@@ -72,6 +74,13 @@ impl Digital {
         for (card, edit) in &self.edits {
             card.encode_canonical(out);
             edit.intensity.map(i64::from).encode_canonical(out);
+        }
+        if !self.before.is_empty() {
+            out.extend_from_slice(b"ext.digital.before");
+            for (card, def) in &self.before {
+                card.encode_canonical(out);
+                def.definition_hash.encode_canonical(out);
+            }
         }
     }
 }
@@ -133,6 +142,19 @@ fn on_battlefield(zone: &Destination) -> bool {
     )
 }
 
+/// REQ-ING-008. Why play can't read the digital action of the `NATIVE_EFFECT` with the members
+/// `call`.
+pub(super) fn digital_fault(call: &Map<String, Value>) -> Option<String> {
+    if call.get("id")? != "native.digital" {
+        return None;
+    }
+    let given = call.get("params").and_then(Value::as_object);
+    let params = given.into_iter().flatten();
+    let params = params.map(|(k, v)| (k.clone(), v.clone())).collect();
+    let read = crate::format::digital_2::parse(&params).is_some();
+    (!read).then(|| "native.digital: a parameter is missing, unknown or out of range".into())
+}
+
 impl World {
     /// Notes the definitions of the game before some of them are replaced (REQ-API-005).
     pub(super) fn note_definitions(&mut self) {
@@ -168,6 +190,7 @@ impl World {
         digital.edits.retain(|card, _| keep(card));
         digital.changed.retain(|card, _| keep(card));
         digital.specialized.retain(keep);
+        digital.before.retain(|card, _| keep(card));
     }
 
     pub(in crate::api) fn printed_card(&self, card: CardId) -> Option<&CardDefinitionDSL> {
@@ -576,6 +599,7 @@ impl World {
             add_supertypes,
             colors,
             mana_cost,
+            protection_of,
             gain_this_ability,
             lose_this_ability,
         } = change;
@@ -603,6 +627,26 @@ impl World {
         let base_power = base(base_power)?;
         let base_toughness = base(base_toughness)?;
         let mut abilities = abilities;
+        // CR 702.16a. The same qualities, however many of the objects have them.
+        if let Some(selector) = protection_of {
+            let found = interp::select_objects(self, ctx, &selector).map_err(|_| invalid())?;
+            let mut known = Vec::new();
+            for view in found
+                .items
+                .into_iter()
+                .filter_map(|id| InterpEnv::object(self, id))
+            {
+                for ability in &view.characteristics.abilities {
+                    if let AbilityAST::Keyword(k) = ability
+                        && k.keyword == "PROTECTION"
+                        && !known.contains(&k.params)
+                    {
+                        known.push(k.params.clone());
+                        abilities.push(ability.clone());
+                    }
+                }
+            }
+        }
         let mut lost = None;
         if gain_this_ability || lose_this_ability {
             let (card, own) = self.this_ability().ok_or_else(invalid)?;
@@ -818,8 +862,62 @@ impl World {
                     created.extend(cards.into_iter().map(|card| (who, card)));
                 }
             }
+            Action::DuplicateOutside {
+                filter,
+                count,
+                zone,
+            } => {
+                let count = quantity(self, count)?;
+                let to = with(self, zone, None)?;
+                // Chosen even if the count is 0, as the text says.
+                let Some(definition) = self.choose_outside(c, ctx, &filter)? else {
+                    return Ok(());
+                };
+                let def = self.catalog.get(&definition).cloned().ok_or_else(invalid)?;
+                self.reserve_objects(count)?;
+                let defs = std::iter::repeat_n(def, count);
+                let cards = self.conjure_group(out, c, p, defs, to)?;
+                created.extend(cards.into_iter().map(|card| (p, card)));
+            }
             Action::ConjureRandom {
                 objects,
+                token: true,
+                count,
+                player: None,
+                zone: None,
+                entry_counters: None,
+                then_edit: None,
+            } => {
+                let count = quantity(self, count)?;
+                let pool = self.registered_matching(ctx, &objects, self.random_cards())?;
+                if pool.is_empty() || count == 0 {
+                    return Ok(());
+                }
+                self.reserve_objects(count)?;
+                let mut events = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let at = self.random_below(pool.len() as u64) as usize;
+                    let def = self.catalog[&pool[at]].clone();
+                    let card = self.game.issue_card_id().map_err(|_| invalid())?;
+                    Arc::make_mut(&mut self.defs).insert(card, def);
+                    events.push(GameEvent::CreateToken {
+                        owner: p,
+                        card,
+                        controller: None,
+                    });
+                }
+                let before = self.clone();
+                let batch = EventBatch::from_events(events);
+                let report =
+                    self.assemble_entry(&before, |w| w.work_scope(|w| w.emit(c, batch)))?;
+                out.bus.push(report);
+                return Ok(());
+            }
+            // Tokens have no zone, player, counters or edit to name.
+            Action::ConjureRandom { token: true, .. } => return Err(invalid()),
+            Action::ConjureRandom {
+                objects,
+                token: false,
                 zone,
                 count,
                 player,
@@ -1215,6 +1313,8 @@ impl World {
                     }
                     .ok_or_else(invalid)?;
                     let def = self.catalog.get(key).ok_or_else(invalid)?.clone();
+                    let before = self.digital_base(card)?;
+                    self.play.digital.before.insert(card, before);
                     self.play.digital.base.insert(card, def);
                     self.play.digital.specialized.insert(card);
                     self.digital_edit(card, |_| {})?;
@@ -1229,6 +1329,22 @@ impl World {
                 if !events.is_empty() {
                     self.detect_events(&events)?;
                 }
+            }
+            Action::Unspecialize { objects } => {
+                self.note_definitions();
+                let mut changed = Vec::new();
+                for card in selected(self, &objects)? {
+                    if !self.play.digital.specialized.remove(&card) {
+                        continue;
+                    }
+                    let before = self.play.digital.before.remove(&card);
+                    let def = before.ok_or_else(invalid)?;
+                    self.play.digital.base.insert(card, def);
+                    // Perpetual changes stay with the physical card.
+                    self.digital_edit(card, |_| {})?;
+                    changed.extend(self.zones.object_of_card(card).map(|id| (id, id)));
+                }
+                self.play.digital.results = changed;
             }
             Action::DoubleTeam => {
                 let Some(card) = ctx

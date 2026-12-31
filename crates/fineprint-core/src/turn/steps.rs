@@ -248,6 +248,19 @@ pub trait TurnHost: HeartbeatHost + AsDynTurnHost {
     /// Whatever the host returns.
     fn check_day_night(&mut self, previous_active: Option<PlayerId>) -> Result<(), Interrupt>;
 
+    /// [`TurnHost::check_day_night`] with the choices that a permanent asks for as it turns to
+    /// its other face (CR 614.1e).
+    ///
+    /// # Errors
+    /// As the check, and what the choices raise.
+    fn check_day_night_asking(
+        &mut self,
+        previous_active: Option<PlayerId>,
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        self.check_day_night(previous_active)
+    }
+
     /// CR 502.3: which permanents `active` may untap.
     fn untap_options(&self, active: PlayerId) -> UntapOptions;
 
@@ -263,6 +276,14 @@ pub trait TurnHost: HeartbeatHost + AsDynTurnHost {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt>;
 
+    /// CR 614.10. Live effects may skip an untap step before it starts.
+    ///
+    /// # Errors
+    /// Whatever the host returns.
+    fn skip_untap_step(&self, _active: PlayerId) -> Result<bool, Interrupt> {
+        Ok(false)
+    }
+
     /// CR 614.10. Live effects may skip an upkeep step before it starts.
     ///
     /// # Errors
@@ -276,6 +297,19 @@ pub trait TurnHost: HeartbeatHost + AsDynTurnHost {
     /// # Errors
     /// Whatever the host returns.
     fn skip_draw_step(&self, _active: PlayerId) -> Result<bool, Interrupt> {
+        Ok(false)
+    }
+
+    /// CR 614.10. Whether the players skip an upkeep or draw step that a rule lets them skip.
+    ///
+    /// # Errors
+    /// Whatever the host returns.
+    fn skip_step_by_choice(
+        &mut self,
+        _active: PlayerId,
+        _step: Step,
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<bool, Interrupt> {
         Ok(false)
     }
 
@@ -770,6 +804,9 @@ pub fn run_segment<H: TurnHost + ?Sized>(
     }
     if step == Step::Draw && host.skip_draw_step(active)?
         || step == Step::Upkeep && host.skip_upkeep_step(active)?
+        || step == Step::Untap && host.skip_untap_step(active)?
+        || matches!(step, Step::Draw | Step::Upkeep)
+            && host.skip_step_by_choice(active, step, choices)?
     {
         return Ok(SegmentReport {
             segment,
@@ -838,7 +875,7 @@ fn run_untap<H: TurnHost + ?Sized>(
         host.apply_phasing(p)?;
     }
     // CR 502.2, CR 732.2: second, the day/night check against the previous turn.
-    host.check_day_night(state.previous_active)?;
+    host.check_day_night_asking(state.previous_active, choices)?;
     // CR 502.3: third, the active player determines which permanents untap, then untaps them
     // all simultaneously.
     for p in crate::format::paired::members(host.game(), active) {
