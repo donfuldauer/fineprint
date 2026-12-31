@@ -254,9 +254,19 @@ fn replacing_rule(
                 None => json!({"zones":["BATTLEFIELD"],"op":"AND","conditions":[
                     {"pred":"IS_TOKEN"},{"op":"NOT","condition":{"pred":"IS_TOKEN"}}]}),
             };
-            json!({"kind":"REPLACEMENT","abilityId":"rule",
-                "match":{"event":"ENTERS","affected":objects},
-                "replaceWith":[{"op":"COPY_ENTRY","selector":original}]})
+            // A definition writes COPY_ENTRY for its own entry alone, this rule for what it selects.
+            let ability = json!({"kind":"REPLACEMENT","abilityId":"rule","tierHint":"COPY_ETB",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"COPY_ENTRY","selector":original}]});
+            let ability = serde_json::from_value::<ReplacementAbilityAST>(ability);
+            let affected = serde_json::from_value::<ObjectSelectorAST>(objects);
+            return Some(match (ability, affected) {
+                (Ok(mut ability), Ok(affected)) => {
+                    ability.matcher.affected = EventSubject::Object(affected);
+                    Ok(ability)
+                }
+                (Err(e), _) | (_, Err(e)) => Err(format!("ZONE_RULE {action}: {e}")),
+            });
         }
         "ENTER_TO_EXILE" => {
             let objects = param("objects").filter(|v| {

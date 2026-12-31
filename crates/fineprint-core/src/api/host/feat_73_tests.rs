@@ -22,13 +22,14 @@ fn op(v: Value) -> Instruction {
     serde_json::from_value(v).unwrap()
 }
 
-/// Whether a card of this type with `abilities` is refused, when it is read, registered or tried out.
-fn refused(card_type: &str, abilities: Value) -> bool {
+/// Why a card of this type with `abilities` is refused, when it is read, registered or tried out.
+fn fault(card_type: &str, abilities: Value) -> Option<String> {
     let mut def = serde_json::to_value(defs().remove(0)).unwrap();
     def["cardDefId"] = json!("test.refused");
     def["faces"][0]["abilities"] = abilities;
-    let Ok(mut def) = serde_json::from_value::<CardDefinitionDSL>(def) else {
-        return true;
+    let mut def = match serde_json::from_value::<CardDefinitionDSL>(def) {
+        Ok(def) => def,
+        Err(e) => return Some(e.to_string()),
     };
     if card_type != "Creature" {
         let f = &mut def.faces[0];
@@ -36,12 +37,17 @@ fn refused(card_type: &str, abilities: Value) -> bool {
         f.subtypes = vec![];
         (f.power, f.toughness) = (None, None);
     }
-    let Ok(def) = def.seal() else {
-        return true;
+    let def = match def.seal() {
+        Ok(def) => def,
+        Err(e) => return Some(format!("{e:?}")),
     };
     let mut engine = crate::api::RulesEngine::new();
     let report = engine.register_card_definitions(vec![def]);
-    !report.rejected.is_empty() || !engine.get_card_support_report().remove(0).faults.is_empty()
+    if !report.rejected.is_empty() {
+        return Some(format!("{:?}", report.rejected));
+    }
+    let faults = engine.get_card_support_report().remove(0).faults;
+    (!faults.is_empty()).then(|| format!("{faults:?}"))
 }
 
 fn face(w: &mut World, id: ObjectId) -> &mut fineprint_dsl::card::CardFaceDSL {
@@ -146,10 +152,12 @@ fn on_stack(w: &mut World, p: PlayerId, card_type: &str) -> ObjectId {
 
 fn accept(card_type: &str, good: &[Value], bad: &[Value]) {
     for abilities in good {
-        assert!(!refused(card_type, abilities.clone()), "{abilities}");
+        let fault = fault(card_type, abilities.clone());
+        assert_eq!(fault, None, "{abilities}");
     }
     for abilities in bad {
-        assert!(refused(card_type, abilities.clone()), "{abilities}");
+        let fault = fault(card_type, abilities.clone());
+        assert!(fault.is_some(), "{abilities}");
     }
 }
 
@@ -177,14 +185,23 @@ fn slot(selector: Value) -> Value {
     json!({"slot":0,"selector":selector,"min":1,"max":1})
 }
 
+/// The abilities of a card with this one, which has these target slots, if any.
+fn aimed(mut ability: Value, targets: Value) -> Value {
+    if targets.as_array().is_some_and(|t| !t.is_empty()) {
+        ability["targets"] = targets;
+    }
+    json!([ability])
+}
+
 fn trigger(event: Value, targets: Value, effect: Value) -> Value {
-    json!([{"kind":"TRIGGERED","abilityId":"test.when","targets":targets,
-        "trigger":{"mode":"EVENT","event":event},"effect":effect}])
+    let ability = json!({"kind":"TRIGGERED","abilityId":"test.when",
+        "trigger":{"mode":"EVENT","event":event},"effect":effect});
+    aimed(ability, targets)
 }
 
 fn activated(cost: Value, targets: Value, effect: Value) -> Value {
-    json!([{"kind":"ACTIVATED","abilityId":"test.act","cost":cost,"targets":targets,
-        "effect":effect}])
+    let ability = json!({"kind":"ACTIVATED","abilityId":"test.act","cost":cost,"effect":effect});
+    aimed(ability, targets)
 }
 
 fn tap() -> Value {
@@ -276,7 +293,7 @@ fn req_event_002_chance_decided() {
     let (mut w, source) = main_phase();
     set(&mut w, source, watch);
     let roll = json!({"op":"RANDOM_TRIAL","player":me(),"action":"ROLL_DIE","sides":6,
-        "count":n(1),"body":[]});
+        "count":n(1),"body":[gain()]});
     assert_eq!(hears(&mut w, |w| run(w, source, roll)), 1);
     assert_eq!(hears(&mut w, |w| run(w, source, gain())), 0);
 }
@@ -300,7 +317,7 @@ fn req_dsl_009_the_next_roll_ignores_one() {
     let kept = |w: &World| w.play.hooks.flow.post.rule_effects().count();
     assert_eq!(kept(&w), 1);
     let roll = json!({"op":"RANDOM_TRIAL","player":me(),"action":"ROLL_DIE","sides":6,
-        "count":n(1),"body":[]});
+        "count":n(1),"body":[gain()]});
     run(&mut w, source, roll);
     assert_eq!(kept(&w), 0);
 }
@@ -391,7 +408,7 @@ fn req_dsl_010_attachments_of_the_sacrificed_permanent() {
         "min":n(1),"max":n(1),"candidates":{"SELECTOR":{"zones":["BATTLEFIELD"],"op":"AND",
             "conditions":[{"pred":"SAME_AS","ref":"BOUND","var":"$costSacrificedAttachments"},
                 {"pred":"HAS_SUBTYPE","value":{"name":"Equipment"}}]}}},
-        "body":[{"op":"ATTACH","object":bound("$e"),"to":target()}]});
+        "body":[{"op":"ATTACH","objects":bound("$e"),"to":target()}]});
     accept(
         "Artifact",
         &[activated(
@@ -443,7 +460,7 @@ fn req_dsl_003_controller_damaged_by_several_sources() {
         "source":{"pred":"HAS_SUBTYPE","value":{"name":"Elf"}},
         "recipient":{"pred":"SAME_AS","ref":"AFFECTED"}}}});
     let chosen = json!({"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_PERMANENT"},
-        {"pred":"CONTROLLER_MATCHES","condition":at_least_one(dealt)}]});
+        {"pred":"CONTROLLER_MATCHES","matches":at_least_one(dealt)}]});
     accept(
         "Creature",
         &[activated(
@@ -548,7 +565,7 @@ fn req_dsl_005_targets_of_the_opponents_of_a_target() {
             tap(),
             json!([slot(json!({"pred":"IS_PLAYER"})),{"slot":1,"selector":creatures(),
                 "previous":previous,"min":0,"max":3}]),
-            json!([{"op":"TAP_OR_UNTAP","mode":"TAP","objects":{"ref":"TARGET","slot":1}}]),
+            json!([{"op":"TAP_OR_UNTAP","action":"TAP","objects":{"ref":"TARGET","slot":1}}]),
         )
     };
     accept(

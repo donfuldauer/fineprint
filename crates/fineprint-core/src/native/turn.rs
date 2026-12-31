@@ -265,6 +265,10 @@ fn opening(raw: &serde_json::Value) -> Option<Vec<fineprint_dsl::effect::Instruc
 pub(crate) fn phase_opening_fault(
     call: &serde_json::Map<String, serde_json::Value>,
 ) -> Option<String> {
+    if call.get("id")? == CONTROL_PLAYER_ID {
+        let phase = call.get("params")?.get("phase")?;
+        return (phase != "Combat").then(|| "`phase` can only be Combat".into());
+    }
     if call.get("id")? != "native.turn.extra_phase" {
         return None;
     }

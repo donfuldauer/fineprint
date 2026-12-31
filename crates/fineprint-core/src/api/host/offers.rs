@@ -466,12 +466,20 @@ impl World {
         who: PlayerId,
     ) -> Result<Vec<(PlayerId, ObjectId)>, Interrupt> {
         let (mut used, mut found) = (vec![], vec![]);
-        for rule in self.live_rules()?.applying(RuleKind::ZoneRule, who) {
-            if rule.action() == Some(NEXT_ROLL_IGNORES)
-                && let Some(source) = rule.source
+        let live = self.live_rules()?;
+        // The live entries have numbers of their own: the effect is found by its other facts.
+        for (id, effect) in self.play.hooks.flow.post.rule_effects() {
+            let own = |rule: &crate::layers::RuleEntry| {
+                rule.action() == Some(NEXT_ROLL_IGNORES)
+                    && (rule.source, rule.timestamp) == (effect.source, effect.timestamp)
+            };
+            if let Some(source) = effect.source
+                && (effect.modification.params.get("action"))
+                    .is_some_and(|a| a == NEXT_ROLL_IGNORES)
+                && live.applying(RuleKind::ZoneRule, who).any(own)
             {
-                used.push(rule.id);
-                found.push((rule.controller, source));
+                used.push(id);
+                found.push((effect.controller, source));
             }
         }
         if !used.is_empty() {
