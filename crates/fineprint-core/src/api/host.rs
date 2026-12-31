@@ -1655,8 +1655,10 @@ impl World {
         self.replacements.command_choices.clear();
         self.replacements.blocked_regeneration.clear();
         // An applied effect used itself up; the others last for this pass only.
+        let mut instead = vec![];
         for (id, saved) in destruction {
             if self.replacements.remove(id).is_none() && out.is_ok() {
+                instead.extend(saved.instead);
                 for object in saved.healed {
                     self.events.markers_mut().heal(object);
                 }
@@ -1755,7 +1757,11 @@ impl World {
             self.return_exiled(choices)?;
             let followed = self
                 .clear_returned_leaders(choices, &result.executed)
-                .and_then(|()| self.finish_instead(choices, followups));
+                .and_then(|()| self.finish_instead(choices, followups))
+                .and_then(|()| {
+                    let mut instead = instead.iter();
+                    instead.try_for_each(|done| self.instead_of_destruction(choices, done))
+                });
             if let Err(e) = followed {
                 // REQ-API-001. The pass is one procedure: none of it stays while a choice of
                 // what follows the event is open.
@@ -2015,6 +2021,20 @@ impl TurnHost for World {
         let permanents = self.limit_untaps(active, permanents, choices)?;
         self.return_exiled(choices)?;
         self.clear_untap_restrictions(active)?;
+        // CR 614.6. "Would untap during your untap step": what happens instead comes first.
+        let mut permanents = permanents;
+        let untapped = fineprint_dsl::ability::EventKind::Untapped;
+        if self.replaces(untapped, |_| true) {
+            let mut left = Vec::new();
+            for id in permanents {
+                if self.live_controller(id) != Some(active)
+                    || !self.action_instead(choices, untapped, Some(id), active)?
+                {
+                    left.push(id);
+                }
+            }
+            permanents = left;
+        }
         let events = permanents
             .iter()
             .map(|&object| GameEvent::Untap { object })
@@ -2032,6 +2052,20 @@ impl TurnHost for World {
 
     fn skip_draw_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
         self.skips_step(active, "DRAW")
+    }
+
+    fn skip_step_by_choice(
+        &mut self,
+        active: PlayerId,
+        step: Step,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<bool, Interrupt> {
+        let step = match step {
+            Step::Draw => "DRAW",
+            Step::Upkeep => "UPKEEP",
+            _ => return Ok(false),
+        };
+        self.skips_by_choice(active, Some(step), choices)
     }
 
     fn first_turn_draw_rule(&self) -> FirstTurnDrawRule {
@@ -2292,6 +2326,12 @@ fn take_turn(
         w.check_game_over();
         return Ok(());
     };
+    if w.skips_by_choice(planned.player, None, choices)? {
+        // CR 614.10. The turn never begins; the next run selects the turn after it.
+        scheduler.forgo_turn();
+        w.scheduler = Some(scheduler);
+        return Ok(());
+    }
     w.note_extra_turn(&planned);
     let mut turn_state = std::mem::take(&mut w.turn_state);
     let result = run_planned_turn(
@@ -2515,6 +2555,8 @@ mod feat_57_tests;
 mod feat_58_tests;
 #[cfg(test)]
 mod feat_5_tests;
+#[cfg(test)]
+mod feat_65_tests;
 #[cfg(test)]
 mod feat_6_tests;
 #[cfg(test)]

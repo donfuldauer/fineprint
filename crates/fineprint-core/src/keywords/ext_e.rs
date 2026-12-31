@@ -442,6 +442,7 @@ fn activated(
 /// "Activate only once": `[{"perGame": 1}]`.
 fn once() -> Option<Vec<ActivationLimit>> {
     Some(vec![ActivationLimit {
+        group: None,
         per_turn: None,
         per_game: Some(1),
     }])

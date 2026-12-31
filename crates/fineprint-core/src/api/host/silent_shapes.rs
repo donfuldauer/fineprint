@@ -183,6 +183,16 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
             && rule.params.len() == 2;
         return (!sound).then(|| format!("{name}: a ZONE_RULE with players only"));
     }
+    if param("action").is_some_and(|a| a == super::rules::EXILE_FOUND_CARDS) {
+        let sound = rule.kind == RuleKind::ZoneRule
+            && param("players").is_some()
+            && param("linkId")
+                .and_then(Value::as_str)
+                .is_some_and(|link| !link.is_empty())
+            && rule.cost.is_none()
+            && rule.params.len() == 3;
+        return (!sound).then(|| "EXILE_FOUND_CARDS: a ZONE_RULE with players and linkId".into());
+    }
     if param("action").is_some_and(|a| a == "CONTROL_SEARCHES") {
         let sound = rule.kind == RuleKind::ZoneRule
             && param("players").is_some()
@@ -225,6 +235,22 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
                 .all(|k| matches!(k.as_str(), "action" | "objects" | "players"));
         return (!sound)
             .then(|| format!("PROHIBITION {action}: it needs objects, and nothing else"));
+    }
+    if action == "REMOVE_COUNTERS" {
+        // Loyalty costs and the removal of counters by rules aren't covered.
+        let sound = matches!(selector, Some(Some(_)))
+            && param("counterKind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| !kind.is_empty() && kind != "loyalty")
+            && rule.params.len() == 3
+            && rule.cost.is_none();
+        return (!sound).then(|| {
+            "PROHIBITION REMOVE_COUNTERS: it needs objects and a counterKind that isn't loyalty"
+                .into()
+        });
+    }
+    if action == "EXILE" && param("causes").is_none() {
+        return Some("PROHIBITION EXILE: it needs causes".into());
     }
     if action == "BECOME_MONARCH" {
         let sound = param("players").is_some() && rule.params.len() == 2 && rule.cost.is_none();
@@ -489,15 +515,24 @@ fn cause_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String
     let action = rule.params.get("action").and_then(Value::as_str);
     let sound = rule.kind == RuleKind::Prohibition
         && rule.cost.is_none()
-        && matches!(causes.as_str(), Some("OPPONENTS" | "CONTROLLER"))
-        && matches!(action, Some("SACRIFICE" | "DISCARD" | "SEARCH_LIBRARY"))
+        && match causes.as_str() {
+            Some("OPPONENTS" | "CONTROLLER") => {
+                matches!(action, Some("SACRIFICE" | "DISCARD" | "SEARCH_LIBRARY"))
+            }
+            // Only the player's own triggered abilities.
+            Some(super::rules::OWN_TRIGGERS) => {
+                matches!(action, Some("SACRIFICE" | "EXILE")) && rule.params.contains_key("objects")
+            }
+            _ => false,
+        }
         && rule.params.keys().all(|key| {
             matches!(key.as_str(), "action" | "causes" | "players")
-                || key == "objects" && action == Some("SACRIFICE")
+                || key == "objects" && matches!(action, Some("SACRIFICE" | "EXILE"))
         });
     (!sound).then(|| {
         "PROHIBITION causes: it needs OPPONENTS or CONTROLLER, one of SACRIFICE, DISCARD and \
-         SEARCH_LIBRARY, and objects only for SACRIFICE"
+         SEARCH_LIBRARY, and objects only for SACRIFICE; or OWN_TRIGGERS, SACRIFICE or EXILE, and \
+         objects"
             .into()
     })
 }
@@ -553,7 +588,8 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         if super::damage_rules::keeps_damage(rule)
                             || super::damage_rules::withers(rule)
                             || super::damage_rules::infects(rule)
-                            || super::damage_rules::leaves_one(rule) =>
+                            || super::damage_rules::leaves_one(rule)
+                            || super::damage_rules::holds_damage(rule) =>
                     {
                         super::damage_rules::damage_rule_fault(rule)
                     }

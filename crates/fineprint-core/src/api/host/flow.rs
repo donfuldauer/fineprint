@@ -1020,6 +1020,16 @@ impl FlowHost for World {
         let each = |(old, found): (ObjectId, Vec<_>)| found.into_iter().map(move |new| (old, new));
         Some(ids.into_iter().flat_map(each).collect())
     }
+    fn arrivals(&self, mark: u64, zone: ZoneKind) -> std::collections::BTreeSet<ObjectId> {
+        let batches = self.events.log().batches_since(mark).into_iter();
+        batches
+            .flat_map(|batch| &batch.events)
+            .filter_map(|event| match &event.outcome {
+                crate::events::Outcome::ZoneChange(m) if m.to.kind() == zone => Some(m.old),
+                _ => None,
+            })
+            .collect()
+    }
     fn damaged_players(&self, mark: u64) -> Vec<PlayerId> {
         use crate::events::DamageTarget;
         let events = self.events.log().batches_since(mark).iter();
@@ -1186,6 +1196,17 @@ impl FlowHost for World {
             }
             let name = super::triggers::accepted_key(key, current.controller);
             self.play.used_turn.insert((source, name), 1);
+            return Ok(());
+        }
+        // The greatest number that this object noted under the key this turn.
+        if key.starts_with(crate::interp::GREATEST_THIS_TURN) && into == MemoryStore::Memory {
+            let Remembered::Value(n) = value else {
+                return Err(undone("expected a number to note"));
+            };
+            let n = u32::try_from(n.max(0)).unwrap_or(u32::MAX);
+            let noted = &mut self.play.used_turn;
+            let noted = noted.entry((source, key.to_owned())).or_default();
+            *noted = n.max(*noted);
             return Ok(());
         }
         let mut entries = Vec::new();

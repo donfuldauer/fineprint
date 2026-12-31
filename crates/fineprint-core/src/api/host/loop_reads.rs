@@ -580,6 +580,7 @@ impl Reads<'_> {
             | ExpiryHook::CombatOfNextTurnOf { .. }
             | ExpiryHook::SourceLeavesBattlefield(_)
             | ExpiryHook::PlayerStopsControlling { .. }
+            | ExpiryHook::BecomesMonarch { .. }
             | ExpiryHook::Never => false,
         }
     }

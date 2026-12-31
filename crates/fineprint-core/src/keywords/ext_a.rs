@@ -670,6 +670,9 @@ fn search_to_hand(selector: ObjectSelectorAST) -> Vec<Instruction> {
             different_names: None,
             shares: None,
             max_total_mana_value: None,
+            one_of_each: None,
+            named_as_each: None,
+            aura_for: None,
             remainder_zone: None,
             split_chooser: None,
             split_count: None,
@@ -1311,6 +1314,7 @@ fn expand_forecast(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     act.base = base;
     act.timing = Some(ActivationTiming::YourTurn);
     let once = ActivationLimit {
+        group: None,
         per_turn: Some(1),
         per_game: None,
     };

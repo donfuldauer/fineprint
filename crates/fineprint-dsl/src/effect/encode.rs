@@ -225,6 +225,38 @@ impl Instruction {
                 Err("invalid split search destination".into())
             }
             I::SearchLibrary {
+                aura_for: Some(host),
+                ..
+            } if !matches!(host, crate::expr::ObjectSelectorAST::Ref(_)) => {
+                Err("auraFor names one object by a reference".into())
+            }
+            // One question for each filter or object, so no other rule about the found cards.
+            I::SearchLibrary {
+                one_of_each,
+                named_as_each,
+                max_total_mana_value,
+                shares,
+                different_names,
+                remainder_zone,
+                shuffle_first,
+                include_graveyard,
+                include_hand,
+                choice,
+                ..
+            } if (one_of_each.is_some() || named_as_each.is_some())
+                && (one_of_each.is_some() && named_as_each.is_some()
+                    || max_total_mana_value.is_some()
+                    || shares.is_some()
+                    || *different_names == Some(true)
+                    || remainder_zone.is_some()
+                    || *shuffle_first == Some(true)
+                    || *include_graveyard == Some(true)
+                    || *include_hand == Some(true)
+                    || choice.as_ref().is_some_and(|s| s.random == Some(true))) =>
+            {
+                Err("oneOfEach or namedAsEach needs a plain search of one library".into())
+            }
+            I::SearchLibrary {
                 max_total_mana_value: Some(_),
                 shares,
                 different_names,
@@ -802,8 +834,18 @@ impl Instruction {
                 controller_bind,
                 previous_bind,
                 bind_hidden,
+                arrived_in,
+                every_player,
             } => {
                 check_bound_var(bind)?;
+                if arrived_in.is_some() && bind_hidden.is_some()
+                    || *every_player && controller_bind.is_none()
+                {
+                    return Err(
+                        "arrivedIn stands without bindHidden, everyPlayer beside controllerBind"
+                            .into(),
+                    );
+                }
                 if bind_hidden == &Some(false)
                     || bind_hidden.is_some()
                         && (before.is_some()
@@ -827,7 +869,10 @@ impl Instruction {
                     }
                 }
                 let action = body.first().and_then(movement);
-                if (before.is_some() || controller_bind.is_some() || previous_bind.is_some())
+                if (before.is_some()
+                    || controller_bind.is_some()
+                    || previous_bind.is_some()
+                    || arrived_in.is_some())
                     && matches!(
                         action,
                         Some(
@@ -1243,7 +1288,11 @@ impl Instruction {
                 controller_bind,
                 previous_bind,
                 bind_hidden,
+                arrived_in,
+                every_player,
             } => {
+                put_opt(m, "arrivedIn", arrived_in.as_ref())?;
+                put_opt(m, "everyPlayer", every_player.then_some(&true))?;
                 put_opt(m, "bindHidden", bind_hidden.as_ref())?;
                 put_opt(m, "before", before.as_ref())?;
                 put_opt(m, "controllerBind", controller_bind.as_ref())?;
@@ -1385,6 +1434,9 @@ impl Instruction {
                 different_names,
                 shares,
                 max_total_mana_value,
+                one_of_each,
+                named_as_each,
+                aura_for,
                 remainder_zone,
                 split_chooser,
                 split_count,
@@ -1409,6 +1461,9 @@ impl Instruction {
                 put_opt(m, "differentNames", different_names.as_ref())?;
                 put_opt(m, "shares", shares.as_ref())?;
                 put_opt(m, "maxTotalManaValue", max_total_mana_value.as_ref())?;
+                put_opt(m, "oneOfEach", one_of_each.as_ref())?;
+                put_opt(m, "namedAsEach", named_as_each.as_ref())?;
+                put_opt(m, "auraFor", aura_for.as_ref())?;
                 put_opt(m, "remainderZone", remainder_zone.as_ref())?;
                 put_opt(m, "splitChooser", split_chooser.as_ref())?;
                 put_opt(m, "splitCount", split_count.as_ref())?;

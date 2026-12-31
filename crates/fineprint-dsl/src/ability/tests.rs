@@ -166,6 +166,7 @@ fn req_dsl_007_srs_example_3_activated() {
     assert_eq!(
         t.limits,
         Some(vec![ActivationLimit {
+            group: None,
             per_turn: Some(1),
             per_game: None
         }])
@@ -373,7 +374,7 @@ fn req_dsl_005_kind_selects_variant() {
 /// REQ-DSL-006: EventKind is closed with exactly the 70 names, in order.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
-    const NAMES: [&str; 88] = [
+    const NAMES: [&str; 90] = [
         "ZONE_CHANGE",
         "ENTERS",
         "DIES",
@@ -462,8 +463,10 @@ fn req_dsl_006_event_kind_closed_set() {
         "EARTHBEND",
         "FIREBEND",
         "AIRBEND",
+        "EMPOWERED_ALLY",
+        "LEARNED",
     ];
-    assert_eq!(EventKind::ALL.len(), 88);
+    assert_eq!(EventKind::ALL.len(), 90);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);
@@ -778,6 +781,7 @@ fn req_dsl_007_timing_and_limits() {
     assert_eq!(
         both,
         ActivationLimit {
+            group: None,
             per_turn: Some(2),
             per_game: Some(3)
         }
@@ -2001,16 +2005,19 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     act.limits = Some(Vec::new());
     no_encode(&act);
     act.limits = Some(vec![ActivationLimit {
+        group: None,
         per_turn: None,
         per_game: None,
     }]);
     no_encode(&act);
     act.limits = Some(vec![ActivationLimit {
+        group: None,
         per_turn: Some(0),
         per_game: None,
     }]);
     no_encode(&act);
     act.limits = Some(vec![ActivationLimit {
+        group: None,
         per_turn: Some(1),
         per_game: Some(0),
     }]);

@@ -1071,6 +1071,11 @@ impl World {
         n: &fineprint_dsl::expr::ValueExpressionAST,
     ) -> Result<(), Interrupt> {
         let p = ctx.controller;
+        let kind = fineprint_dsl::ability::EventKind::EmpoweredAlly;
+        let said = crate::interp::eval_value(self, ctx, n).map_err(broken)?;
+        if self.counted_action_instead(c, kind, p, said)? {
+            return Ok(());
+        }
         let mut tokens = self.ally_tokens(p);
         if tokens.is_empty() {
             self.check_objects(1)?;
@@ -1098,7 +1103,7 @@ impl World {
                 )?;
             }
         }
-        Ok(())
+        crate::effects::EffectHost::note_deeds(self, kind, &[(p, None)])
     }
 }
 

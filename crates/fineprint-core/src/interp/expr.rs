@@ -771,6 +771,13 @@ pub(crate) const NAMELESS: &str = "NAMELESS";
 /// The memory key with the mana value of the card that the source discovered last (CR 701.57c).
 pub(crate) const DISCOVERED: &str = "discovered.manaValue";
 
+/// `resolution.countersPut.<kind>.$<variable>`: the counters of that kind that this effect has put on
+/// the objects of the variable.
+pub(crate) const COUNTERS_PUT: &str = "resolution.countersPut.";
+
+/// The start of the keys under which an object keeps the greatest number that it noted this turn.
+pub(crate) const GREATEST_THIS_TURN: &str = "turn.greatest.";
+
 /// The designation of an object that was turned face up this turn.
 pub(crate) const TURNED_FACE_UP: &str = "TURNED_FACE_UP_THIS_TURN";
 
@@ -1127,7 +1134,11 @@ fn eval_pred(
             false
         }
         // CR 120.1, 608.2i.
-        PredicateAST::DamagedThisGame { by, combat } => {
+        PredicateAST::DamagedThisGame {
+            by,
+            combat,
+            this_turn,
+        } => {
             use crate::events::{DamageTarget, GameEvent};
             let candidate = match subject {
                 Subject::Object(s) => DamageTarget::Object(s.id),
@@ -1136,9 +1147,11 @@ fn eval_pred(
             let log = env
                 .event_log()
                 .ok_or_else(|| InterpError::UnboundVariable("DAMAGED_THIS_GAME".into()))?;
+            let turn = env.turn_number();
             let sources: BTreeSet<ObjectId> = log
                 .batches()
                 .iter()
+                .filter(|batch| !this_turn || batch.turn == turn)
                 .flat_map(|batch| &batch.events)
                 .filter_map(|record| match *record.instance.event() {
                     GameEvent::Damage {
@@ -1156,6 +1169,13 @@ fn eval_pred(
                     _ => None,
                 })
                 .collect();
+            // CR 608.2h. A certain object stays that object, also once it has gone.
+            if let PredicateAST::SameAs { reference } = &**by {
+                let named = information_sources(env, ctx, reference)?;
+                return Ok(named
+                    .iter()
+                    .any(|r| matches!(r, Referent::Object(id) if sources.contains(id))));
+            }
             for view in sources.into_iter().filter_map(|id| known_view(env, id)) {
                 if eval_predicate_object(env, ctx, by, &view)? {
                     return Ok(true);
@@ -1919,6 +1939,27 @@ pub fn eval_value(
                 _ => 0,
             })
         }
+        // CR 608.2h. In a delayed trigger, the number that it kept as it was created.
+        ValueExpressionAST::Memory(key) if key.starts_with(super::COUNTERS_PUT) => {
+            if let Some(super::ChosenValue::Number(n)) = ctx.chosen.get(key) {
+                return Ok(*n);
+            }
+            let unbound = || InterpError::UnboundVariable(key.clone());
+            let name = &key[super::COUNTERS_PUT.len()..];
+            let (kind, var) = name.split_once(".$").ok_or_else(unbound)?;
+            let named = ctx.bindings.get(&format!("${var}")).ok_or_else(unbound)?;
+            Ok(named
+                .iter()
+                .map(|item| match item {
+                    Referent::Object(id) => env.counters_put_by_effect(*id, kind),
+                    Referent::Player(_) => 0,
+                })
+                .fold(0, i64::saturating_add))
+        }
+        // The host keeps the note beside the other counts of this turn.
+        ValueExpressionAST::Memory(key) if key.starts_with(super::GREATEST_THIS_TURN) => Ok(ctx
+            .source
+            .map_or(0, |id| env.activations_this_turn(id, key))),
         // CR 107.3. The X that was announced, 0 if the costs that were paid have none.
         ValueExpressionAST::Memory(key) if key == "announced.x" => Ok(ctx.x.unwrap_or(0)),
         ValueExpressionAST::Memory(key) if key == "event.amount" => {

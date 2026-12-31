@@ -24,7 +24,12 @@ struct SpendingTrigger<'a> {
     n: u32,
     subject: &'a str,
     threshold: Option<i64>,
+    /// `n` is how often the leader was cast from the command zone (CR 903.8).
+    by_casts: bool,
 }
+
+/// The number and the subject of a trigger for the mana spent to cast a leader of the player.
+const BY_LEADER_CASTS: &str = "casts:leader";
 
 /// The variable that names the spell the mana was spent on.
 const SPENT_ON: &str = "$triggerSubject";
@@ -53,6 +58,15 @@ impl<'a> SpendingTrigger<'a> {
         {
             return None;
         }
+        if rest == BY_LEADER_CASTS {
+            return (verb != "copy").then_some(Self {
+                verb,
+                n: 1,
+                subject: "leader",
+                threshold: None,
+                by_casts: true,
+            });
+        }
         let (raw, subject) = rest.split_once(':')?;
         let n = raw.parse::<u32>().ok()?;
         if n == 0 || n.to_string() != raw || (verb == "copy" && n != 1) {
@@ -79,6 +93,7 @@ impl<'a> SpendingTrigger<'a> {
             n,
             subject,
             threshold,
+            by_casts: false,
         })
     }
 
@@ -203,9 +218,14 @@ impl World {
         if who != payer.get().to_string() {
             return Ok(());
         }
-        let trigger = SpendingTrigger::decode(body)
+        let mut trigger = SpendingTrigger::decode(body)
             .ok_or_else(|| failure("invalid mana trigger".to_owned()))?;
-        let matches = if let Some(threshold) = trigger.threshold {
+        let matches = if trigger.by_casts {
+            // The cast that the mana pays for counts too.
+            let casts = self.own_leader_casts(payer, spell.id);
+            trigger.n = u32::try_from(casts).unwrap_or(u32::MAX);
+            casts > 0
+        } else if let Some(threshold) = trigger.threshold {
             spell.mana_value >= threshold
         } else {
             let mut tags: BTreeSet<String> = PayState::purpose(self, payer, spell.id)

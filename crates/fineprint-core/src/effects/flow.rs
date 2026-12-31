@@ -180,6 +180,14 @@ pub trait FlowHost: ContinuousHost {
     ) -> Option<Vec<(ObjectId, Option<ObjectId>)>> {
         None
     }
+    /// CR 614.6. The objects, as they were before, that a zone change since `mark` put into `zone`.
+    fn arrivals(
+        &self,
+        _mark: u64,
+        _zone: crate::zones::ZoneKind,
+    ) -> std::collections::BTreeSet<ObjectId> {
+        std::collections::BTreeSet::new()
+    }
     /// CR 608.2c. Read a completed adjacent action in this body only.
     /// A host without an executed-event log cannot supply these measurements.
     fn measured_result(&self, _mark: u64, _action: &Instruction, _key: &str) -> Option<i64> {
@@ -244,14 +252,20 @@ fn dispatch<H: FlowHost>(
             controller_bind,
             previous_bind,
             bind_hidden: _,
-        } if before.is_some() || controller_bind.is_some() || previous_bind.is_some() => {
+            arrived_in,
+            every_player,
+        } if before.is_some()
+            || controller_bind.is_some()
+            || previous_bind.is_some()
+            || arrived_in.is_some() =>
+        {
             follow_departures(
                 host,
                 choices,
                 ctx,
                 bind,
                 body,
-                before.as_ref(),
+                (before.as_ref(), *arrived_in, *every_player),
                 (controller_bind.as_deref(), previous_bind.as_deref()),
             )
         }
@@ -1300,6 +1314,9 @@ fn roll<H: FlowHost>(
         .max()
         .unwrap_or(0)
         .saturating_add(add);
+    let sum = naturals
+        .iter()
+        .fold(0_i64, |sum, n| sum.saturating_add(n.saturating_add(add)));
     let last = naturals.len().saturating_sub(1);
     for (at, raw) in naturals.into_iter().enumerate() {
         let result = raw.saturating_add(add);
@@ -1318,6 +1335,8 @@ fn roll<H: FlowHost>(
                 "highestResult",
                 EventField::Value(FilterValue::Int(highest)),
             )
+            // CR 706.3. The results of all dice of the roll together.
+            .with_field("rollTotal", EventField::Value(FilterValue::Int(sum)))
             .with_field(
                 "sides",
                 EventField::Value(FilterValue::Int(i64::from(faces))),
@@ -1623,7 +1642,11 @@ fn follow_departures<H: FlowHost>(
     ctx: &EvalContext,
     bind: &str,
     body: &[Instruction],
-    before: Option<&PredicateAST>,
+    (before, arrived_in, every_player): (
+        Option<&PredicateAST>,
+        Option<fineprint_dsl::expr::Zone>,
+        bool,
+    ),
     (controller, previous): (Option<&str>, Option<&str>),
 ) -> Result<(), Interrupt> {
     use fineprint_dsl::expr::{SelectorFilter, Zone};
@@ -1649,8 +1672,17 @@ fn follow_departures<H: FlowHost>(
     let records = host
         .departures(mark, action, false)
         .ok_or_else(|| unsupported("missing departure journal"))?;
+    // CR 614.6. Only those that really came to that zone, tokens too.
+    let arrived = match arrived_in.map(|zone| super::zone_kind(zone).ok_or(zone)) {
+        None => None,
+        Some(Ok(zone)) => Some(host.arrivals(mark, zone)),
+        Some(Err(_)) => return Err(unsupported("arrivedIn")),
+    };
     let mut groups = BTreeMap::<Option<PlayerId>, Vec<(ObjectId, Option<ObjectId>)>>::new();
     for (old, new) in records {
+        if arrived.as_ref().is_some_and(|a| !a.contains(&old)) {
+            continue;
+        }
         let owner = candidates.get(&old);
         // Only a filter or a group for each controller needs a permanent.
         if owner.is_none() && (before.is_some() || controller.is_some()) {
@@ -1665,7 +1697,7 @@ fn follow_departures<H: FlowHost>(
         apnap(env(host))
             .into_iter()
             .map(Some)
-            .filter(|p| groups.contains_key(p))
+            .filter(|p| every_player || groups.contains_key(p))
             .collect()
     } else {
         vec![None]

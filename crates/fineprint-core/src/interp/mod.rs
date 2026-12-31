@@ -48,7 +48,8 @@ pub(crate) use expr::{
     last_known_key, mana_color_key, most_common_types, moved_key, object_attr, symbol_has_color,
 };
 pub(crate) use expr::{
-    DISCOVERED, NAMELESS, ROLLED, TURNED_FACE_UP, counted_players, key_of_player, rolled_result,
+    COUNTERS_PUT, DISCOVERED, GREATEST_THIS_TURN, NAMELESS, ROLLED, TURNED_FACE_UP,
+    counted_players, key_of_player, rolled_result,
 };
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};
 pub(crate) use past_facts::{BLOCKED, PAST_FACTS, REGENERATED, STRUGGLED};

@@ -491,6 +491,7 @@ impl World {
                     | "hurtPlayers"
                     | "toBottom"
                     | "highestResult"
+                    | "rollTotal"
                     | "castX"
                     | "remaining"
                     | "turnOrdinal"

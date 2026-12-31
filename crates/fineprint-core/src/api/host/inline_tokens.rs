@@ -449,7 +449,7 @@ fn unrunnable(v: &Value) -> Option<String> {
                             && super::event_clauses::land_type_domain(choice).is_none()
                             && !matches!(
                                 store.as_str(),
-                                "amplify.revealed" | "devour.devoured"
+                                "amplify.revealed" | "devour.devoured" | "entry.revealed"
                             ) =>
                     {
                         super::replacement::entry_type_fault(choice)

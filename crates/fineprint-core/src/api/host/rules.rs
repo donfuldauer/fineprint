@@ -131,6 +131,11 @@ pub(super) fn further_spells_fault(
 pub(super) const DRAW_FROM_BOTTOM: &str = "DRAW_FROM_BOTTOM";
 /// The action of a rule by which its controller creates the tokens of other players (CR 111.2).
 pub(super) const TAKE_TOKENS: &str = "TAKE_TOKENS";
+/// The action of a rule by which searching players exile the cards that they find in their library.
+/// Its `linkId` files them under the source of the rule.
+pub(super) const EXILE_FOUND_CARDS: &str = "EXILE_FOUND_CARDS";
+/// The value of `causes` for what the triggered abilities of the player themself do.
+pub(super) const OWN_TRIGGERS: &str = "OWN_TRIGGERS";
 /// The action of a rule about lands among the cards exiled by cascade (CR 702.85a).
 pub(super) const CASCADE_LAND: &str = "CASCADE_LAND";
 
@@ -368,6 +373,15 @@ impl World {
                 cause != player && crate::interp::InterpEnv::opponents(self, cause, player)
             }
             Some("CONTROLLER") => cause == player,
+            Some(OWN_TRIGGERS) => {
+                cause == player
+                    && self.play.hooks.resolving.is_some_and(|id| {
+                        let mut stack = self.play.stack.iter();
+                        stack.any(|e| {
+                            e.id == id && matches!(e.kind, crate::resolve::EntryKind::Triggered(_))
+                        })
+                    })
+            }
             _ => false,
         }
     }
@@ -390,6 +404,82 @@ impl World {
                     && (!e.modification.params.contains_key("objects")
                         || object.is_some_and(|id| self.combat_selects(e, "objects", id)))
             })
+    }
+
+    /// CR 101.2, 122.1. Whether a rule keeps the counters of `kind` on the permanent `id`.
+    pub(super) fn counters_locked(&self, id: ObjectId, kind: &str) -> bool {
+        self.play
+            .rules
+            .entries(RuleKind::Prohibition)
+            .iter()
+            .any(|e| {
+                e.action() == Some("REMOVE_COUNTERS")
+                    && (e.modification.params.get("counterKind")).is_some_and(|k| k == kind)
+                    && self.combat_selects(e, "objects", id)
+            })
+    }
+
+    /// Tells the events which counters can't be removed now.
+    pub(super) fn note_locked_counters(&mut self) {
+        let kinds: std::collections::BTreeSet<String> = self
+            .play
+            .rules
+            .entries(RuleKind::Prohibition)
+            .iter()
+            .filter(|e| e.action() == Some("REMOVE_COUNTERS"))
+            .filter_map(|e| {
+                Some(
+                    e.modification
+                        .params
+                        .get("counterKind")?
+                        .as_str()?
+                        .to_owned(),
+                )
+            })
+            .collect();
+        let mut locked = std::collections::BTreeSet::new();
+        for kind in kinds {
+            for id in self.permanents.ids() {
+                if self.counters_locked(id, &kind) {
+                    locked.insert((id, kind.clone()));
+                }
+            }
+        }
+        self.events.set_locked_counters(locked);
+    }
+
+    /// CR 614.1a, 701.23a. Exiles the cards that `searcher` found in their own library if a rule
+    /// says so. Whether it did: nothing else happens to the cards then.
+    pub(super) fn exile_found_cards(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        searcher: PlayerId,
+        found: &[ObjectId],
+    ) -> Result<bool, Interrupt> {
+        use fineprint_dsl::effect::Instruction;
+        let rules = self.live_rules()?;
+        let rule = rules
+            .applying(RuleKind::ZoneRule, searcher)
+            .find(|e| e.action() == Some(EXILE_FOUND_CARDS) && e.source.is_some());
+        let Some(rule) = rule.filter(|_| !found.is_empty()) else {
+            return Ok(false);
+        };
+        let (Some(source), Some(link)) = (rule.source, rule.modification.params.get("linkId"))
+        else {
+            return Ok(false);
+        };
+        let body = serde_json::json!([{"op":"FOLLOW_MOVE","bind":"$exiled","body":[
+            {"op":"MOVE","objects":{"ref":"BOUND","var":"$found"},"toZone":"EXILE"},
+            {"op":"REMEMBER","into":"LINKED","key":link,
+                "objects":{"ref":"BOUND","var":"$exiled"}}]}]);
+        let body: Vec<Instruction> =
+            serde_json::from_value(body).map_err(|e| failure(e.to_string()))?;
+        let mut ctx = self.linked_context(rule.controller, source);
+        ctx.that_player = Some(searcher);
+        let found = found.iter().copied().map(crate::interp::Referent::Object);
+        ctx.bindings.insert("$found".into(), found.collect());
+        self.perform_replacement(choices, ctx, "rule.found", &body)?;
+        Ok(true)
     }
 
     /// CR 504.1, 101.3. The draws that a `DRAW_RULE` with the action `OPPONENTS_DRAW_STEP` gives the

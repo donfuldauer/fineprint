@@ -1021,7 +1021,19 @@ impl World {
                 self.detect_events(&events)?;
             }
             // CR 701.48a. A player may also decline both branches.
+            "native.action.learn"
+                if call.params.is_empty()
+                    && self.action_instead(
+                        choices,
+                        fineprint_dsl::ability::EventKind::Learned,
+                        None,
+                        controller,
+                    )? => {}
             "native.action.learn" if call.params.is_empty() => {
+                self.note_deeds(
+                    fineprint_dsl::ability::EventKind::Learned,
+                    &[(controller, None)],
+                )?;
                 let mut candidates = self.zones.contents(ZoneId::Hand(controller));
                 // CR 101.2.
                 if self.prohibited(&effects::Prohibited::Discard(controller)) {

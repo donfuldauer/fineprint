@@ -836,6 +836,11 @@ pub struct ReplacementRegistry {
     pub(crate) per_event: BTreeMap<EffectId, DamageAllowance>,
     // A source filter for a single batch or a resolved shield (CR 615.2).
     pub(crate) damage_sources: BTreeMap<EffectId, std::collections::BTreeSet<ObjectId>>,
+    // A filter for a single batch that ties each source to the recipients it is about.
+    pub(crate) damage_pairs:
+        BTreeMap<EffectId, std::collections::BTreeSet<(ObjectId, DamageTarget)>>,
+    // For one batch only: damage to these can't be prevented or dealt to something else (CR 615.12).
+    pub(crate) firm_recipients: std::collections::BTreeSet<ObjectId>,
     pub(crate) live_prevention: BTreeMap<EffectId, LivePrevention>,
     // CR 615.5. The beneficiary of an already resolved shield is fixed.
     pub(crate) gain_prevented_life: BTreeMap<EffectId, PlayerId>,
@@ -870,7 +875,7 @@ pub struct ReplacementRegistry {
     effects: BTreeMap<EffectId, ReplacementEffect>,
 }
 
-crate::rename::rename_ids!(ReplacementRegistry { declined_returns, command_choices, damage_sources, unpreventable, counter_ceiling, damage_targets, chosen_sources, redirects, component_choices, effects, consequences, handled, no_regeneration, regeneration_then } keep { damage_rules, gain_only, loss_only, blocked_regeneration, per_event, live_prevention, gain_prevented_life, printed_results, damage_results, initial_unpreventable });
+crate::rename::rename_ids!(ReplacementRegistry { declined_returns, command_choices, damage_sources, damage_pairs, firm_recipients, unpreventable, counter_ceiling, damage_targets, chosen_sources, redirects, component_choices, effects, consequences, handled, no_regeneration, regeneration_then } keep { damage_rules, gain_only, loss_only, blocked_regeneration, per_event, live_prevention, gain_prevented_life, printed_results, damage_results, initial_unpreventable });
 
 /// The triggered ability of a used regeneration shield (CR 603.12, 701.19a).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -925,6 +930,7 @@ impl ReplacementRegistry {
     /// Removes and returns the effect `id`, if registered.
     pub fn remove(&mut self, id: EffectId) -> Option<ReplacementEffect> {
         self.damage_sources.remove(&id);
+        self.damage_pairs.remove(&id);
         self.chosen_sources.remove(&id);
         self.live_prevention.remove(&id);
         self.gain_prevented_life.remove(&id);
@@ -1049,6 +1055,10 @@ impl CanonicalEncode for ReplacementRegistry {
         if !self.damage_sources.is_empty() {
             out.extend_from_slice(b"damageSources");
             self.damage_sources.encode_canonical(out);
+        }
+        if !self.damage_pairs.is_empty() {
+            out.extend_from_slice(b"damagePairs");
+            self.damage_pairs.encode_canonical(out);
         }
         if !self.damage_targets.is_empty() {
             out.extend_from_slice(b"damageTargets");

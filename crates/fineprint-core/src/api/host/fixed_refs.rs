@@ -196,8 +196,12 @@ impl Fixing<'_> {
             } => self.predicate(with),
             PredicateAST::Targets { matches, .. }
             | PredicateAST::HadAttached { matches }
-            | PredicateAST::DamagedThisGame { by: matches, .. }
             | PredicateAST::ControllerMatches { matches } => self.predicate(matches),
+            // The source of the damage keeps its last known information.
+            PredicateAST::DamagedThisGame { by, .. } => match &mut **by {
+                PredicateAST::SameAs { reference } => self.information(reference),
+                by => self.predicate(by),
+            },
             PredicateAST::CastFromZone {
                 player: Some(player),
                 ..

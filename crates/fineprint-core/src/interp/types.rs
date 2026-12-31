@@ -413,6 +413,11 @@ pub trait InterpEnv {
     fn could_enchant(&self, _aura: ObjectId, _candidate: Referent) -> bool {
         false
     }
+    /// CR 608.2c, 608.2h. How many counters of `_kind` the effect being carried out has put on
+    /// `_object`.
+    fn counters_put_by_effect(&self, _object: ObjectId, _kind: &str) -> i64 {
+        0
+    }
     /// How often the ability of `source` with this id has been activated this turn.
     fn activations_this_turn(&self, _source: ObjectId, _ability_id: &str) -> i64 {
         0

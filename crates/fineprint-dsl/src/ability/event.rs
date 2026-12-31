@@ -201,6 +201,10 @@ wire_enum! {
         Firebend => "FIREBEND",
         /// A player airbent.
         Airbend => "AIRBEND",
+        /// CR 701.71a. A player empowered their ally.
+        EmpoweredAlly => "EMPOWERED_ALLY",
+        /// CR 701.48a. A player learned.
+        Learned => "LEARNED",
     }
 }
 
@@ -528,7 +532,9 @@ impl EventMatcher {
                     .all(|(i, k)| *k != self.kind && !others[..i].contains(k))
                 && GROUPS
                     .iter()
-                    .any(|g| g.contains(&self.kind) && others.iter().all(|k| g.contains(k)));
+                    .any(|g| g.contains(&self.kind) && others.iter().all(|k| g.contains(k)))
+                // CR 603.10a. Leaving comes first: both are seen on the battlefield before the event.
+                || self.kind == K::LeavesBattlefield && others.as_slice() == [K::Untapped];
             if !sound {
                 return Err(format!("{:?} can't be joined with {others:?}", self.kind));
             }

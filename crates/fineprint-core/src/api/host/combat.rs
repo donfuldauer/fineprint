@@ -181,6 +181,11 @@ impl PostLayerEnvironment for World {
 /// The variable that `blockedOnlyBy` of an EVASION rule can name the attacker by.
 pub(super) const ATTACKER: &str = "$attacker";
 
+/// The damage filter that tests the source while `$damageRecipient` names what it would damage.
+pub(super) const SOURCE_OF_RECIPIENT: &str = "sourceOfRecipient";
+/// The damage filter of what a spell or ability causes that targets the recipient.
+pub(super) const CAUSE_TARGETS_RECIPIENT: &str = "causeTargetsRecipient";
+
 impl World {
     // CR 508.1, 508.4, 608.2i. A declaration counts, putting a creature
     // into combat already attacking does not. Capture before attack triggers.
@@ -768,13 +773,31 @@ impl World {
                                 ),
                                 (Some("GRAVEYARD"), None)
                                     | (
-                                        Some("HAND" | "LIBRARY"),
+                                        Some("HAND" | "LIBRARY" | "EXILE"),
                                         Some(serde_json::Value::String(_))
                                     )
                             )
                             || m.params
                                 .get("onlyMode")
                                 .is_some_and(|m| m != "WITHOUT_PAYING")
+                        {
+                            continue;
+                        }
+                        let key = format!("turn.accepted.cast.{}.grant", ability.base().ability_id);
+                        if self.play.used_turn.contains_key(&(id, key.clone())) {
+                            continue;
+                        }
+                        m.params.insert("usageKey".into(), key.into());
+                    }
+                    // CR 305.1, 601.3. The same for a land. A land and a spell that one ability
+                    // allows count together.
+                    if m.kind == RuleKind::PlayPermission && m.params.contains_key("onceOnYourTurn")
+                    {
+                        let zone = m.params.get("zone").and_then(serde_json::Value::as_str);
+                        let counted = matches!(zone, Some("GRAVEYARD" | "EXILE" | "LIBRARY"));
+                        if m.params.remove("onceOnYourTurn") != Some(true.into())
+                            || !crate::interp::InterpEnv::is_active(self, controller)
+                            || !counted
                         {
                             continue;
                         }
@@ -1613,6 +1636,8 @@ impl World {
             let mut matcher = EventMatcher::new(BusEventKind::Damage);
             matcher.amount_below = raised;
             let mut sources = None;
+            let mut related = None;
+            let mut caused = false;
             let mut leave = None;
             let mut half = None;
             let source_zone = rule
@@ -1641,6 +1666,8 @@ impl World {
                     ("amountAtLeast", FilterValue::Int(n)) if *n > 0 => {
                         matcher.amount_at_least = Some(*n)
                     }
+                    (SOURCE_OF_RECIPIENT, FilterValue::Predicate(p)) => related = Some(p),
+                    (CAUSE_TARGETS_RECIPIENT, FilterValue::Bool(true)) => caused = true,
                     ("sourceZone", FilterValue::Zone(Zone::Stack | Zone::Battlefield))
                         if rule.matcher.filters.as_ref().is_some_and(|f| {
                             matches!(f.get("source"), Some(FilterValue::Predicate(_)))
@@ -1747,7 +1774,28 @@ impl World {
                         .map(DamageTarget::Object),
                 )
                 .collect();
+            // CR 115.1. Only what the spell or ability that is resolving targets.
+            let recipients: BTreeSet<_> = if caused {
+                let named = self.current_targets();
+                recipients
+                    .into_iter()
+                    .filter(|r| named.contains(r))
+                    .collect()
+            } else {
+                recipients
+            };
             if recipients.is_empty() {
+                continue;
+            }
+            let pairs = related.map(|p| {
+                self.related_damage(
+                    ctx,
+                    p,
+                    sources.as_ref().unwrap_or(damage_sources),
+                    &recipients,
+                )
+            });
+            if pairs.as_ref().is_some_and(BTreeSet::is_empty) {
                 continue;
             }
             while registry.get(EffectId::new(*next)).is_some() {
@@ -1779,6 +1827,9 @@ impl World {
             if let Some(allowed) = &sources {
                 registry.damage_sources.insert(key, allowed.clone());
             }
+            if let Some(pairs) = pairs {
+                registry.damage_pairs.insert(key, pairs);
+            }
             if let Some(n) = limit {
                 registry
                     .per_event
@@ -1804,6 +1855,53 @@ impl World {
         Ok(())
     }
 
+    /// What the spell or ability that is resolving targets.
+    fn current_targets(&self) -> BTreeSet<DamageTarget> {
+        let Some(ctx) = &self.play.hooks.current else {
+            return BTreeSet::new();
+        };
+        let rest = ctx.bindings.iter();
+        let rest = rest
+            .filter(|(name, _)| name.starts_with("$target.rest."))
+            .flat_map(|(_, items)| items);
+        (ctx.targets.iter().flatten().chain(rest))
+            .map(|target| match *target {
+                crate::interp::Referent::Object(id) => DamageTarget::Object(id),
+                crate::interp::Referent::Player(p) => DamageTarget::Player(p),
+            })
+            .collect()
+    }
+
+    /// The pairs of a source and an object for which `test` holds for the source while
+    /// `$damageRecipient` is the object.
+    fn related_damage(
+        &self,
+        ctx: &EvalContext,
+        test: &fineprint_dsl::expr::PredicateAST,
+        sources: &BTreeSet<ObjectId>,
+        recipients: &BTreeSet<DamageTarget>,
+    ) -> BTreeSet<(ObjectId, DamageTarget)> {
+        use crate::interp::InterpEnv;
+        let mut pairs = BTreeSet::new();
+        for &recipient in recipients {
+            let mut ctx = ctx.clone();
+            let named = match recipient {
+                DamageTarget::Object(id) => crate::interp::Referent::Object(id),
+                DamageTarget::Player(p) => crate::interp::Referent::Player(p),
+            };
+            ctx.bindings.insert("$damageRecipient".into(), vec![named]);
+            for &source in sources {
+                let view = self.object(source).or_else(|| self.lki(source));
+                if view.is_some_and(|view| {
+                    crate::interp::eval_predicate_object(self, &ctx, test, &view) == Ok(true)
+                }) {
+                    pairs.insert((source, recipient));
+                }
+            }
+        }
+        pairs
+    }
+
     // CR 702.16e, 615.1: compile prevention only for this batch. Register it
     // on the replacement bus so other applicable effects still compete.
     pub(super) fn protection_effects(
@@ -1825,6 +1923,7 @@ impl World {
         // and combat status in the proposal. Do not remove prevention
         // effects. Their other instructions still apply.
         let rules = self.live_rules()?;
+        registry.firm_recipients = self.firm_recipients(&rules);
         for event in batch.events() {
             let GameEvent::Damage { source, combat, .. } = event.event() else {
                 continue;

@@ -710,12 +710,17 @@ fn allowed_by_marker(raw: &str) -> bool {
 fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
     match (path, function) {
         ("layers/post/rules.rs", "procedure") => true,
-        ("api/host/extra_turns.rs", "skips_step") => kind == "Skip",
+        ("api/host/extra_turns.rs", "skips_step" | "skips_by_choice") => kind == "Skip",
         // Deck construction (CR 100.2a), which no match reads.
         ("format/validate.rs", "stated_copy_limit" | "stated_identity_exceptions") => {
             kind == "ZoneRule"
         }
-        ("api/host/rules.rs", "night_banned") => kind == "Prohibition",
+        ("api/host/rules.rs", "night_banned" | "counters_locked" | "note_locked_counters") => {
+            kind == "Prohibition"
+        }
+        ("api/host/rules.rs", "exile_found_cards") => kind == "ZoneRule",
+        ("api/host/damage_rules.rs", "holds_damage" | "firm_recipients") => kind == "DamageRule",
+        ("api/host/entry_ban.rs", "without_banned_exiles") => kind == "Prohibition",
         // Only refuses definitions.
         ("api/host/silent_shapes.rs", "combat_number_fault") => matches!(
             kind,
@@ -886,7 +891,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/trigger_keywords.rs", "cascade") | ("api/host/play.rs", "during_search") => {
             kind == "CastPermission"
         }
-        ("api/host/play.rs", "land_candidates") => kind == "PlayPermission",
+        ("api/host/play.rs", "land_candidates" | "limited_land") => kind == "PlayPermission",
         ("api/host/play.rs", "looks_at_library_top") => {
             matches!(kind, "CastPermission" | "PlayPermission" | "ZoneRule")
         }

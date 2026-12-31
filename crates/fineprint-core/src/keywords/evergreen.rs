@@ -1207,8 +1207,13 @@ fn expand_equip(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     };
     let per_turn = limit("perTurn")?;
     let per_game = limit("perGame")?;
-    let limits = (per_turn.is_some() || per_game.is_some())
-        .then(|| vec![fineprint_dsl::ability::ActivationLimit { per_turn, per_game }]);
+    let limits = (per_turn.is_some() || per_game.is_some()).then(|| {
+        vec![fineprint_dsl::ability::ActivationLimit {
+            group: None,
+            per_turn,
+            per_game,
+        }]
+    });
     let activation_price = a
         .raw("activationPrice")
         .map(|price| {

@@ -1056,6 +1056,7 @@ fn expand_boast(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let effect = instructions_param(a, EFFECT)?;
     let mut k0 = activated(a.base(0), cost, effect);
     k0.limits = Some(vec![ActivationLimit {
+        group: None,
         per_turn: Some(1),
         per_game: None,
     }]);

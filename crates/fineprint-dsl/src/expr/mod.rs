@@ -682,6 +682,8 @@ pub enum PredicateAST {
         by: Box<PredicateAST>,
         /// Only combat damage (true) or only noncombat damage (false).
         combat: Option<bool>,
+        /// Only damage of this turn (JSON member `thisTurn`, always `true`).
+        this_turn: bool,
     },
     /// `HAS_ABILITY_ID`: the object has an ability with this `abilityId`, its own or granted.
     HasAbilityId {
@@ -1870,6 +1872,7 @@ impl PredicateAST {
                     .opt("combat")?
                     .map(|v| json::bool_of(v, "combat"))
                     .transpose()?,
+                this_turn: only_true(o, "thisTurn")?,
             },
             "HAS_ABILITY_ID" => PredicateAST::HasAbilityId {
                 id: free_str(o.req("id")?, "id")?,
@@ -2233,10 +2236,17 @@ impl Members for PredicateAST {
                 Ok(())
             }
             PredicateAST::HadAttached { matches } => m.serialize_entry("matches", matches),
-            PredicateAST::DamagedThisGame { by, combat } => {
+            PredicateAST::DamagedThisGame {
+                by,
+                combat,
+                this_turn,
+            } => {
                 m.serialize_entry("by", by)?;
                 if let Some(combat) = combat {
                     m.serialize_entry("combat", combat)?;
+                }
+                if *this_turn {
+                    m.serialize_entry("thisTurn", this_turn)?;
                 }
                 Ok(())
             }

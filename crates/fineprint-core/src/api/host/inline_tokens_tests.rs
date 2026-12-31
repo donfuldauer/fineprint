@@ -2410,7 +2410,7 @@ fn req_ing_008_exiling_a_spell_for_any_duration_that_can_end_is_a_fault() {
             "FOR_AS_LONG_AS" => {
                 duration["predicate"] = json!({"pred":"COMPARE","cmp":"EQ","lhs":one,"rhs":one});
             }
-            "WHILE_CONTROLLED_BY" | "UNTIL_END_OF_NEXT_TURN_OF" => {
+            "WHILE_CONTROLLED_BY" | "UNTIL_END_OF_NEXT_TURN_OF" | "UNTIL_BECOMES_MONARCH" => {
                 duration["player"] = me.clone();
             }
             // A new kind with members of its own can't be read here, and the test fails.

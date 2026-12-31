@@ -538,6 +538,7 @@ pub(super) fn anchored(
         "boast" | "exhaust" if a.base.functions_in.is_none() && a.limits.is_none() => {
             let boast = word.eq_ignore_ascii_case("boast");
             a.limits = Some(vec![ActivationLimit {
+                group: None,
                 per_turn: boast.then_some(1),
                 per_game: (!boast).then_some(1),
             }]);

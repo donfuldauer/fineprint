@@ -273,14 +273,17 @@ fn gen_limit(rng: &mut Pcg64Dxsm) -> ActivationLimit {
     let n = |rng: &mut Pcg64Dxsm| Some(1 + u32::try_from(pick(rng, 5)).expect("small"));
     match pick(rng, 3) {
         0 => ActivationLimit {
+            group: None,
             per_turn: n(rng),
             per_game: None,
         },
         1 => ActivationLimit {
+            group: None,
             per_turn: None,
             per_game: n(rng),
         },
         _ => ActivationLimit {
+            group: None,
             per_turn: n(rng),
             per_game: Some(u32::MAX),
         },

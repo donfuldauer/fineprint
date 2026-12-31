@@ -1163,6 +1163,7 @@ fn expand_crew(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     if let Some(times) = a.count(PER_TURN)? {
         let times = u32::try_from(times).ok().filter(|t| *t > 0);
         crew.limits = Some(vec![ActivationLimit {
+            group: None,
             per_turn: Some(times.ok_or_else(|| a.bad(PER_TURN, "must be at least 1"))?),
             per_game: None,
         }]);

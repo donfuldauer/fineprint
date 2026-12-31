@@ -117,6 +117,9 @@ fn dispatch<H: EffectHost>(
             different_names,
             shares,
             max_total_mana_value,
+            one_of_each,
+            named_as_each,
+            aura_for,
             remainder_zone,
             split_chooser,
             split_count,
@@ -142,6 +145,9 @@ fn dispatch<H: EffectHost>(
                 different_names: *different_names == Some(true),
                 shares: shares.as_deref(),
                 most: max_total_mana_value.as_ref(),
+                one_of_each: one_of_each.as_deref(),
+                named_as_each: named_as_each.as_ref(),
+                aura_for: aura_for.as_ref(),
                 remainder: *remainder_zone,
                 split_chooser: split_chooser.as_ref(),
                 split_count: split_count.map_or(1, |n| n as usize),
@@ -279,8 +285,11 @@ fn draw<H: EffectHost>(
         if host.prohibited(&Prohibited::Draw(p)) {
             continue;
         }
+        let Some(n) = draws_left(host, choices, p, n)? else {
+            continue;
+        };
         // CR 121.2, CR 121.6b: one draw at a time, each completed before the next.
-        for _ in 0..host.cards_to_draw(p, n) {
+        for _ in 0..n {
             host.emit(
                 choices,
                 EventBatch::from_events(vec![GameEvent::Draw { player: p }]),
@@ -288,6 +297,27 @@ fn draw<H: EffectHost>(
         }
     }
     Ok(())
+}
+
+/// CR 121.2, 614.11. How many cards an instruction makes `p` draw that says `n`, once additions to
+/// it have applied, or `None` if something else happened instead of all the draws.
+///
+/// # Errors
+/// A choice or a failure of what happens instead.
+pub(super) fn draws_left<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    p: PlayerId,
+    n: usize,
+) -> Result<Option<usize>, Interrupt> {
+    if n > 0 && host.whole_draw_replaced(choices, p, n)? {
+        return Ok(None);
+    }
+    let more = host.cards_to_draw(p, n);
+    if more > n && host.whole_draw_replaced(choices, p, more)? {
+        return Ok(None);
+    }
+    Ok(Some(more))
 }
 
 /// How many draws have the same result for `p` as `n` of them, `n` being above the limit: the
@@ -801,6 +831,9 @@ struct SearchSpec<'a> {
     different_names: bool,
     shares: Option<&'a str>,
     most: Option<&'a ValueExpressionAST>,
+    one_of_each: Option<&'a [fineprint_dsl::expr::PredicateAST]>,
+    named_as_each: Option<&'a ObjectSelectorAST>,
+    aura_for: Option<&'a ObjectSelectorAST>,
     remainder: Option<Zone>,
     split_chooser: Option<&'a PlayerSelectorAST>,
     split_count: usize,
@@ -856,6 +889,78 @@ fn find_different<H: EffectHost>(
             .ok_or_else(|| failure("unknown search pick"))?;
         names.retain(|_, other| selected.is_disjoint(other));
         found.push(id);
+    }
+    Ok(found)
+}
+
+/// CR 701.23a, 701.23b. The cards that may be found for each question of a search with one card for
+/// each filter or for each object. `None` for any other search.
+fn search_slots<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    s: &SearchSpec<'_>,
+    candidates: &[ObjectId],
+) -> Result<Option<Vec<Vec<ObjectId>>>, Interrupt> {
+    let env = super::env(host);
+    let mut slots = Vec::new();
+    if let Some(filters) = s.one_of_each {
+        for filter in filters {
+            let mut fits = Vec::new();
+            for &id in candidates {
+                if let Some(view) = env.object(id)
+                    && crate::interp::eval_predicate_object(env, ctx, filter, &view)
+                        .map_err(super::interp_err)?
+                {
+                    fits.push(id);
+                }
+            }
+            slots.push(fits);
+        }
+    } else if let Some(models) = s.named_as_each {
+        // CR 201.2a.
+        for model in objects_of(host, ctx, models)? {
+            let names = env.object(model).map(|v| v.characteristics.names);
+            let names = names.unwrap_or_default();
+            let same = |id: &ObjectId| {
+                env.object(*id)
+                    .is_some_and(|v| !v.characteristics.names.is_disjoint(&names))
+            };
+            slots.push(candidates.iter().copied().filter(same).collect());
+        }
+    } else {
+        return Ok(None);
+    }
+    Ok(Some(slots))
+}
+
+/// CR 701.23b. At most one card for each slot, and no card for two of them.
+fn find_slots<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    pick: &ObjectChoice<'_>,
+    slots: Vec<Vec<ObjectId>>,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let mut found: Vec<ObjectId> = Vec::new();
+    for mut candidates in slots {
+        candidates.retain(|id| !found.contains(id));
+        if candidates.is_empty() || found.len() >= pick.max {
+            continue;
+        }
+        let chosen = choose_objects(
+            host,
+            choices,
+            ctx,
+            ObjectChoice {
+                spec: pick.spec,
+                default_chooser: pick.default_chooser,
+                candidates,
+                min: 0,
+                max: 1,
+                cr: pick.cr,
+            },
+        )?;
+        found.extend(chosen.first());
     }
     Ok(found)
 }
@@ -1084,7 +1189,16 @@ fn search_library<H: EffectHost>(
         }
         r @ ObjectSelectorAST::Ref(_) => (r.clone(), false),
     };
-    let matching = objects_of(host, ctx, &selector)?;
+    let mut matching = objects_of(host, ctx, &selector)?;
+    if let Some(ObjectSelectorAST::Ref(reference)) = s.aura_for {
+        // CR 608.2h. The object may have gone.
+        let named = crate::interp::information_sources(super::env(host), ctx, reference)
+            .map_err(super::interp_err)?;
+        let Some(crate::interp::Referent::Object(to)) = named.first() else {
+            return Err(unsupported("auraFor without an object"));
+        };
+        matching.retain(|&aura| host.aura_could_go_on(aura, *to));
+    }
     let mut plans: Vec<(PlayerId, Vec<ObjectId>, Vec<ObjectId>)> = Vec::new();
     for p in players_of(host, ctx, s.player)? {
         // CR 101.2, 101.3. A player who can't search does only the rest of the effect.
@@ -1144,7 +1258,10 @@ fn search_library<H: EffectHost>(
             max: n,
             cr: "CR 701.23a",
         };
-        let mut found = if s.shares == Some(NO_POWER) {
+        let slots = search_slots(host, ctx, s, &pick.candidates)?;
+        let mut found = if let Some(slots) = slots {
+            find_slots(host, choices, ctx, &pick, slots)?
+        } else if s.shares == Some(NO_POWER) {
             find_powers(host, choices, ctx, pick)?
         } else if let Some(kind) = s.shares.filter(|kind| *kind != ALL_OR_NONE) {
             find_sharing(host, choices, ctx, pick, kind)?
@@ -1160,6 +1277,8 @@ fn search_library<H: EffectHost>(
         // If the player stopped short of the limit, any remaining
         // public matches still have to be found to the extent possible.
         if !optional
+            && s.one_of_each.is_none()
+            && s.named_as_each.is_none()
             && !s.different_names
             && s.shares.is_none()
             && found.len() < n
@@ -1201,6 +1320,22 @@ fn search_library<H: EffectHost>(
                 .map_err(knowledge_err)?;
         }
         host.searched_library(searcher, *p)?;
+    }
+    for (p, _, found) in &mut plans {
+        // CR 614.1a. The rule is about a player who searches their own library.
+        if super::chooser_of(host, ctx, s.choice, *p)? != *p {
+            continue;
+        }
+        let here: Vec<ObjectId> = found
+            .iter()
+            .copied()
+            .filter(|&id| {
+                host.zones().object(id).map(|card| card.zone) == Some(ZoneId::Library(*p))
+            })
+            .collect();
+        if host.exile_found(choices, *p, &here)? {
+            found.retain(|id| !here.contains(id));
+        }
     }
     if s.shuffle_first {
         // CR 701.24b. The found cards never leave the library. A reveal

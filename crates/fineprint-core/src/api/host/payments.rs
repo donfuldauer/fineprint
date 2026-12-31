@@ -4168,6 +4168,7 @@ impl World {
         let twice = a.limits.is_some() && self.boasts_twice(p, id, &a.base.ability_id);
         let again = a.limits.is_some() && self.exhausts_again(p, id, &a.base.ability_id);
         let limits = a.limits.as_ref().map(|v| ActivationLimit {
+            group: None,
             per_turn: v
                 .iter()
                 .filter_map(|l| l.per_turn)
@@ -6063,10 +6064,12 @@ impl CostHost for World {
                             && (*amount == 0
                                 || self.counter_placement_allowed(CounterTarget::Object(*id), kind))
                     }
-                    CostAction::RemoveCounters { kind, amount } => obj
-                        .counters
-                        .get(kind)
-                        .is_some_and(|n| u64::try_from(*n).is_ok_and(|n| n >= *amount)),
+                    CostAction::RemoveCounters { kind, amount } => {
+                        obj.counters
+                            .get(kind)
+                            .is_some_and(|n| u64::try_from(*n).is_ok_and(|n| n >= *amount))
+                            && !self.counters_locked(*id, kind)
+                    }
                     _ => obj.zone == Zone::Battlefield && self.live_controller(*id) == Some(p),
                 }
             })
@@ -8342,7 +8345,11 @@ impl World {
             },
         ] = costs.as_slice()
         {
-            let available = self.events.markers().counter(id, kind);
+            let available = if self.counters_locked(id, kind) {
+                0
+            } else {
+                self.events.markers().counter(id, kind)
+            };
             let Some(bonus) = ability.as_ref().and_then(Self::counter_mana_bonus) else {
                 return Ok(Err(PayError::Unpayable));
             };
@@ -12049,6 +12056,7 @@ mod printed_cost_tests {
                 unreachable!()
             };
             a.limits = Some(vec![ActivationLimit {
+                group: None,
                 per_turn: Some(1),
                 per_game: None,
             }]);
