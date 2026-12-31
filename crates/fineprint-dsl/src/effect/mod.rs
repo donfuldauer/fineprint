@@ -758,7 +758,7 @@ pub enum Instruction {
     },
 
     // --- Stack ---
-    /// `COPY_SPELL_OR_ABILITY{objects, newTargets?, copier?}`.
+    /// `COPY_SPELL_OR_ABILITY{objects, newTargets?, copier?, except?}`.
     CopySpellOrAbility {
         /// What is copied.
         objects: ObjectSelectorAST,
@@ -766,6 +766,8 @@ pub enum Instruction {
         new_targets: Option<bool>,
         /// CR 707.10. Defaults to the controller of the instruction.
         copier: Option<PlayerSelectorAST>,
+        /// CR 707.9. What the copy of a spell has different (a non-empty opaque object).
+        except: Option<BTreeMap<String, Value>>,
     },
     /// `CHANGE_TARGETS{objects, choice?}`.
     ChangeTargets {

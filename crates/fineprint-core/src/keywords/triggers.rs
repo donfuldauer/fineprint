@@ -391,6 +391,7 @@ pub(super) fn copy_self_times(times: ValueExpressionAST) -> Instruction {
             objects: self_ref(),
             new_targets: Some(true),
             copier: None,
+            except: None,
         }],
     }
 }

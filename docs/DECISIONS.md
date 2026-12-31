@@ -15735,7 +15735,7 @@ Every RULE effect also carries `keyword` and `objects S`.
 | MUTATE | k0 STATIC functionsIn [STACK], RULE ALT_COST_GRANT {cost, castMode "MUTATE", target {BATTLEFIELD AND[IS_CREATURE, NOT HAS_SUBTYPE Human, OWNED_BY OWNER]}}; k1 REPLACEMENT condition PAID(mutate), ENTERS of S, INSTEAD [MUTATE_MERGE{S, onto TARGET 0}] |
 | ENCORE | k0 ACTIVATED functionsIn [GRAVEYARD], SORCERY, cost [cost…, EXILE_FROM_ZONE{GRAVEYARD, S, 1}]; effect FOR_EACH{iterator EACH_OPPONENT, bind $encoreOpponent, body [CREATE_COPY_TOKEN{of SOURCE_LKI, except {attacksThisTurnIfAble: BOUND $encoreOpponent, rememberAs "encore.tokens"}}]}; then CREATE_CONTINUOUS_EFFECT{CHAR 6 ADD_KEYWORD HASTE on REMEMBERED encore.tokens, PERMANENT}; then a one-shot delayed END trigger SACRIFICE{CONTROLLER, $encoreTokens, COUNT($encoreTokens)} |
 | BOAST | k0 ACTIVATED {cost, effect, limits [{perTurn 1}], activateOnlyIf SELFHAS(HAS_DESIGNATION "attackedThisTurn")} |
-| DEMONSTRATE | k0 TRIGGERED CAST subject S; effect MAY{CONTROLLER, [COPY_SPELL_OR_ABILITY{S, newTargets}, COPY_SPELL_OR_ABILITY{S, newTargets}]} |
+| DEMONSTRATE | k0 TRIGGERED CAST subject S; effect MAY{CONTROLLER, [COPY_SPELL_OR_ABILITY{S, newTargets}, CHOOSE_FROM{one PLAYER of EACH_OPPONENT, $demonstrate, [COPY_SPELL_OR_ABILITY{S, newTargets, copier $demonstrate}]}]} |
 | DAYBOUND_AND_NIGHTBOUND | k0 REPLACEMENT condition HAS_DESIGNATION "dayNight.NIGHT", ENTERS of S, MODIFY_EVENT {transformed true}; k1 STATIC [FRONT] SBA_RULE {face FRONT, transformWhen NIGHT, becomeIfNeither DAY, stateBased false}; k2 STATIC [FRONT] PROHIBITION {action TRANSFORM, exceptBy DAYBOUND}; k3 STATIC [BACK] SBA_RULE {face BACK, transformWhen DAY, becomeIfNeither NIGHT, onlyIfNoDaybound true, stateBased false}; k4 STATIC [BACK] PROHIBITION exceptBy NIGHTBOUND. BACK = SELFHAS(HAS_DESIGNATION "TRANSFORMED"); FRONT = NOT BACK |
 | DECAYED | k0 STATIC RULE BLOCK_RESTRICTION {blockers S}; k1 TRIGGERED ATTACKS subject S, effect: one-shot delayed END_OF_COMBAT trigger capturing $decayed, SACRIFICE{CONTROLLER, $decayed, 1} |
 | CLEAVE | k0 STATIC functionsIn [STACK] ALT_COST_GRANT {cost}; k1 STATIC functionsIn [STACK], condition PAID(cleave), CHAR layer 3 on S {op REMOVE_BRACKETED_TEXT} |
@@ -15794,7 +15794,7 @@ Every RULE effect also carries `keyword` and `objects S`.
 - **BOAST:**
 1. No "attacked this turn" history predicate; nearest is HAS_DESIGNATION "attackedThisTurn" on SELF, which the engine must set at 508.1.
 2. 702.142b (effects that refer to boasting) has no marker on the ability.
-- **DEMONSTRATE:** COPY_SPELL_OR_ABILITY has no copier/controller member and there is no "choose an opponent" instruction. The second copy must be created and controlled by an opponent the controller chooses.
+- **DEMONSTRATE:** closed. The controller chooses an opponent with CHOOSE_FROM, and that player is the `copier` of the second copy.
 - **DAYBOUND_AND_NIGHTBOUND:**
 1. No predicate reads the game's day/night designation; nearest is HAS_DESIGNATION "dayNight.NIGHT".
 2. No predicate for "front/back face up"; nearest is SELFHAS(HAS_DESIGNATION "TRANSFORMED").
@@ -20380,3 +20380,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Decision:** The `define-cards` skill has a T1 agent write definitions for 12 cards at a time, many at once, and another T1 agent compare each with the printed line. A program compiles them, runs them in the engine, and points out where a definition doesn't look like its text, by rules that it learns from the lines that the grammar reads. The definitions stay in the user's own files; the repository holds only the process and the tools. `card-writer` and `card-checker` are roles of that skill and don't go through the `work-classifier`.
 **Rationale:** The engine ignores names that it doesn't know, so loading proves little. In a trial the T1 checker found all planted errors and most real ones; a T0 writer finished less in the same time.
 **Alternatives:** A T0 writer (fewer lines, more false "impossible"); a T2 writer for everything (slower, needed only for the rest); a model at build or play time (not deterministic).
+
+## Copies with exceptions and cast keywords that a rule gives
+
+**Decision:** `except` of COPY_SPELL_OR_ABILITY changes the definition of the copied card, on every face, so that the token of a permanent spell keeps the exceptions. It refuses colors, which a definition takes from its mana cost. A `GRANT_CAST_TRIGGER` of casualty, conspire or replicate offers its cost while the spell is announced, and the ability triggers only if the rule still applies when the spell has been cast: a permanent that grants casualty and is sacrificed for it gives no copy.
+
+**Rationale:** CR 707.9, 601.2i. A copy effect of the stack object alone would be lost when the spell becomes a token.
+
+**Alternatives:** an exception stored on the stack object (needs a second path when the token is created).

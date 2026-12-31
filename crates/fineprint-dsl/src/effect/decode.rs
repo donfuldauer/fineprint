@@ -548,6 +548,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             objects: req(o, "objects")?,
             new_targets: opt_bool(o, "newTargets")?,
             copier: opt(o, "copier")?,
+            except: opt_opaque(o, "except")?,
         },
         "CHANGE_TARGETS" => I::ChangeTargets {
             objects: req(o, "objects")?,

@@ -279,28 +279,61 @@ impl World {
         &self,
         entry: &crate::layers::RuleEntry,
         p: PlayerId,
+        view: crate::interp::ObjectView,
+    ) -> bool {
+        let id = view.id;
+        if !self.describes_spell(entry, p, view) {
+            return false;
+        }
+        // CR 601.2i. "The first ... each turn" counts the matching spells cast before this one.
+        let Some(raw) = entry.modification.params.get("castOrdinal") else {
+            return true;
+        };
+        let Some(ordinal @ (1 | 2)) = raw.as_u64() else {
+            return false;
+        };
+        let earlier = self
+            .play
+            .cast
+            .iter()
+            .filter(|(caster, spell)| {
+                *caster == p && spell.id != id && self.describes_spell(entry, p, spell.clone())
+            })
+            .take(ordinal as usize)
+            .count();
+        earlier + 1 == ordinal as usize
+    }
+
+    /// Whether `castOrigin` and `spells` of the entry describe the spell `view`.
+    fn describes_spell(
+        &self,
+        entry: &crate::layers::RuleEntry,
+        p: PlayerId,
         mut view: crate::interp::ObjectView,
     ) -> bool {
         use fineprint_dsl::expr::{ObjectSelectorAST, Zone};
         let params = &entry.modification.params;
         let id = view.id;
         if let Some(origin) = params.get("castOrigin") {
-            let Some(zone) = self.zones.object(id).map(|record| record.zone) else {
-                return false;
+            // A spell cast earlier can have left the stack since.
+            let from = match self.zones.object(id).map(|record| record.zone) {
+                Some(ZoneId::Stack) | None => self.recorded_cast_origin(id),
+                here => here,
             };
-            let from = if zone == ZoneId::Stack {
-                self.recorded_cast_origin(id)
+            if origin == "NOT_HAND" {
+                if from.is_none_or(|zone| zone == ZoneId::Hand(p)) {
+                    return false;
+                }
             } else {
-                Some(zone)
-            };
-            let expected = match origin.as_str() {
-                Some("HAND") => ZoneId::Hand(p),
-                Some("GRAVEYARD") => ZoneId::Graveyard(p),
-                Some("EXILE") => ZoneId::Exile,
-                _ => return false,
-            };
-            if from != Some(expected) {
-                return false;
+                let expected = match origin.as_str() {
+                    Some("HAND") => ZoneId::Hand(p),
+                    Some("GRAVEYARD") => ZoneId::Graveyard(p),
+                    Some("EXILE") => ZoneId::Exile,
+                    _ => return false,
+                };
+                if from != Some(expected) {
+                    return false;
+                }
             }
         }
         let Some(ObjectSelectorAST::Filter(filter)) = params
@@ -340,8 +373,10 @@ impl World {
                 continue;
             }
             let params = &entry.modification.params;
-            let Some(keyword @ ("STORM" | "CASCADE" | "GRAVESTORM")) =
-                params.get("keyword").and_then(|s| s.as_str())
+            let Some(keyword) = params
+                .get("keyword")
+                .and_then(|s| s.as_str())
+                .filter(|k| super::cast_grants::free_keyword(k))
             else {
                 continue;
             };
@@ -357,6 +392,7 @@ impl World {
                 )));
             }
         }
+        grants.extend(self.granted_cost_triggers(rules, id, controller));
         grants
     }
 

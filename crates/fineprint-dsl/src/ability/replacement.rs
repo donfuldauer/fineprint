@@ -204,7 +204,7 @@ impl ReplacementOp {
                         let valid = match key.as_str() {
                             "power" | "toughness" => v.as_i64().is_some(),
                             "noManaCost" => v.as_bool().is_some(),
-                            "colors" | "supertypes" | "cardTypes" | "subtypes"
+                            "colors" | "addColors" | "supertypes" | "cardTypes" | "subtypes"
                             | "removeSupertypes" | "addSupertypes" | "addCardTypes"
                             | "addSubtypes" | "names" => v.as_array().is_some_and(|a| {
                                 !a.is_empty()

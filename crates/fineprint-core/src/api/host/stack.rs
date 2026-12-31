@@ -290,6 +290,14 @@ impl CopyState for World {
         }
     }
 }
+/// The exceptions of a copied spell (CR 707.9). A spell has its colors from its mana cost, so those
+/// can't be changed here.
+pub(super) fn spell_exceptions(
+    except: &BTreeMap<String, serde_json::Value>,
+) -> Result<Vec<crate::layers::CopyException>, Interrupt> {
+    crate::effects::value_exceptions(except, &["colors", "addColors", "noManaCost"])
+}
+
 impl World {
     fn create_stack_copy(
         &mut self,
@@ -1077,7 +1085,16 @@ impl World {
             .flat_map(|p| ids.iter().copied().map(move |id| (p, id)))
         {
             match i {
-                Instruction::CopySpellOrAbility { new_targets, .. } => {
+                Instruction::CopySpellOrAbility {
+                    new_targets,
+                    except,
+                    ..
+                } => {
+                    let exceptions = except
+                        .as_ref()
+                        .map(spell_exceptions)
+                        .transpose()?
+                        .unwrap_or_default();
                     let epic = self.epic_original(ctx, objects);
                     let previous = self.play.hooks.active_storm;
                     self.play.hooks.active_storm = epic.or(previous);
@@ -1095,10 +1112,18 @@ impl World {
                         },
                     );
                     self.play.hooks.active_storm = previous;
-                    if let CopyOutcome::Copied { copy, .. } = result?
-                        && epic.is_some()
-                    {
-                        self.remove_epic(copy)?;
+                    if let CopyOutcome::Copied { copy, .. } = result? {
+                        // CR 707.9. An ability has no characteristics to change.
+                        if !exceptions.is_empty()
+                            && let Some(card) = self.zones.object(copy).map(|o| o.card)
+                            && let Some(def) = Arc::make_mut(&mut self.defs).get_mut(&card)
+                        {
+                            super::tokens::except_copy(def, &exceptions)
+                                .map_err(Interrupt::Error)?;
+                        }
+                        if epic.is_some() {
+                            self.remove_epic(copy)?;
+                        }
                     }
                     self.check_action()?;
                 }

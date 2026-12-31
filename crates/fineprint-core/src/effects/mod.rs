@@ -101,7 +101,7 @@ pub use tokens::{
     TokenEntry, TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction,
     token_spec_from_vocabulary,
 };
-pub(crate) use tokens::{check_modifiers, copy_exceptions, inline_template};
+pub(crate) use tokens::{check_modifiers, copy_exceptions, inline_template, value_exceptions};
 pub(crate) use zones::choose_evidence;
 pub use zones::execute_zone_instruction;
 

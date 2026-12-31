@@ -158,6 +158,14 @@ fn build(map: &Map<String, Value>) -> Result<Vec<Value>, Interrupt> {
                 }
             }
         }
+        Some("COPY_SPELL_OR_ABILITY") => {
+            if let Some(except) = member(map, "except") {
+                check_copy(&super::stack::spell_exceptions(&except)?)?;
+                if let Some(Value::Array(abilities)) = except.get("compiledAbilities") {
+                    return Ok(abilities.clone());
+                }
+            }
+        }
         _ => {}
     }
     Ok(vec![])
@@ -566,7 +574,9 @@ pub(super) fn check(
                 {
                     spec.remove("compiledAbilities");
                 }
-                if map.get("op").is_some_and(|op| op == "CREATE_COPY_TOKEN")
+                if map
+                    .get("op")
+                    .is_some_and(|op| op == "CREATE_COPY_TOKEN" || op == "COPY_SPELL_OR_ABILITY")
                     && let Some(Value::Object(spec)) = map.get_mut("except")
                 {
                     spec.remove("compiledAbilities");

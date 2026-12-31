@@ -248,6 +248,7 @@ fn copy_exceptions() -> Vec<CopyException> {
         CopyException::SetManaCost(None),
         CopyException::SetManaCost(Some("{1}".parse().unwrap())),
         CopyException::SetColors(ColorBitmask::RED),
+        CopyException::AddColors(ColorBitmask::RED),
         CopyException::SetSupertypes(set(["N"])),
         CopyException::SetCardTypes(set(["N"])),
         CopyException::SetSubtypes(set(["N"])),

@@ -129,6 +129,9 @@ pub enum CopyException {
     NotCopied(CopiedCharacteristic),
     /// CR 707.9b: omit only these supertypes, preserving the rest of the set.
     RemoveSupertypes(BTreeSet<String>),
+    /// CR 707.9b: these colors "in addition to its other colors" (union). The colors are pinned,
+    /// as those of [`CopyException::SetColors`] are.
+    AddColors(ColorBitmask),
 }
 
 /// A characteristic a [`CopyException::NotCopied`] names (CR 707.9c).
@@ -301,6 +304,11 @@ pub(super) fn apply_exceptions(
             CopyException::SetColors(m) => {
                 c.colors = *m;
                 c.color_indicator = None;
+                colors_pinned = true;
+            }
+            // CR 707.9b: "in addition to its other colors".
+            CopyException::AddColors(m) => {
+                c.colors = ColorBitmask::new(c.colors.bits() | m.bits()).unwrap_or(c.colors);
                 colors_pinned = true;
             }
             CopyException::SetSupertypes(s) => c.supertypes.clone_from(s),
