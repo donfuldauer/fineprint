@@ -83,6 +83,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                     .or_else(|| super::play::use_limit_fault(rule, true))
                     .or_else(|| super::payments::keyword_price_fault(rule))
                     .or_else(|| super::cost_laws::cost_law_fault(rule))
+                    .or_else(|| super::specials::ignore_rule_fault(rule, true))
                     .or_else(|| super::rules::further_spells_fault(rule, true))
                     .or_else(|| {
                         let raises = rule.params.get("action");
@@ -585,6 +586,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::play::exile_look_fault(rule))
                         .or_else(|| super::payments::keyword_price_fault(rule))
                         .or_else(|| super::cost_laws::cost_law_fault(rule))
+                        .or_else(|| super::specials::ignore_rule_fault(rule, false))
                         .or_else(|| targeting_fault(rule))
                         .or_else(|| super::payments::land_output::output_law_fault(rule))
                         .or_else(|| super::loyalty_window::loyalty_timing_fault(rule))

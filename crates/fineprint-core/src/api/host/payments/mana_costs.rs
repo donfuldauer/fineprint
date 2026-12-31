@@ -227,6 +227,12 @@ impl World {
         if counters || zone == Zone::Battlefield && a.cost == [CostAST::TapSource] {
             return None;
         }
+        // CR 107.3a. The one X that is announced for such an ability: any number stands for it.
+        if Self::announces_paid_x(a) {
+            let mut one = a.clone();
+            one.cost = crate::api::host::play::with_paid_x(&a.cost, 1)?;
+            return Self::mana_cost_fault(&one, false).map(|_| CostFault::Item(None));
+        }
         let items = items(&a.cost);
         if let Some(item) = items.iter().find(|item| !payable_item(item, zone)) {
             return Some(CostFault::Item(Some(item)));
@@ -300,7 +306,7 @@ impl World {
         ability: Option<&ActivatedAbilityAST>,
     ) -> bool {
         let costs = ability.map_or(&[CostAST::TapSource][..], |a| a.cost.as_slice());
-        if !Self::pays_itself(costs) {
+        if !Self::pays_itself(costs) || !self.mana_ability_surcharge(p, id, name).is_empty() {
             return false;
         }
         // CR 601.2f. A production with a price can't count its own payment toward the next cost.

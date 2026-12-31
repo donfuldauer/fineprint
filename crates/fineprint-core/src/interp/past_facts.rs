@@ -32,6 +32,10 @@ pub(crate) const BLOCKED: &str = "BLOCKED_OR_BEEN_BLOCKED_SINCE_YOUR_LAST_UPKEEP
 /// The memory key for how often the source regenerated this turn (CR 701.19a).
 pub(crate) const REGENERATED: &str = "source.regeneratedThisTurn";
 
+/// The start of the memory keys for whether a player pays to ignore an ability of the source (CR
+/// 116.2d). The name of what is ignored follows.
+pub(crate) const IGNORED: &str = "source.ignoredThisTurn.";
+
 /// All of them.
 pub(crate) const PAST_FACTS: [&str; 8] = [
     DRAWN,

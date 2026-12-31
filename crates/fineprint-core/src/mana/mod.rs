@@ -112,11 +112,16 @@ pub use autotap::{
     SEARCH_BUDGET, preview_auto_tap, preview_auto_tap_on,
 };
 pub(crate) use autotap::{output_max, preview_auto_tap_with};
+pub(crate) use plan::distinct_colors_tag;
 pub use plan::{PaymentPlan, plan_payment, spend};
 pub use pool::ManaPool;
 
 /// The purpose tag of a spell that no mana can be spent to cast (CR 106.6, 118.3).
 pub(crate) const NO_MANA: &str = "spell:no-mana";
+
+/// The rider of mana that can't be spent to pay generic mana costs (CR 106.6), and the parameter
+/// that asks for it.
+pub(crate) const NOT_GENERIC: &str = "notGeneric";
 
 /// One of the six types of mana (CR 106.1b).
 #[derive(

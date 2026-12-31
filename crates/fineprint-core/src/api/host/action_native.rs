@@ -870,6 +870,73 @@ impl World {
                     }
                 }
             }
+            // CR 101.4, 118.12a, 701.21a. Every player chooses, then every player may pay, and then
+            // what nobody paid for is sacrificed at the same time.
+            "native.action.sacrifice_unless_paid" if call.params.len() == 3 => {
+                if call
+                    .params
+                    .get("greatest")
+                    .is_none_or(|v| v != "MANA_VALUE")
+                {
+                    return Err(invalid());
+                }
+                let raw = call.params.get("players").ok_or_else(invalid)?;
+                let players = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+                let players = crate::effects::players_of(self, &ctx, &players)?;
+                let all = objects(self, "objects")?;
+                let mut chosen = vec![];
+                for p in players {
+                    let own: Vec<_> = all
+                        .iter()
+                        .filter(|id| self.live_controller(**id) == Some(p))
+                        .filter_map(|id| Some((*id, self.object(*id)?.mana_value)))
+                        .collect();
+                    let most = own.iter().map(|(_, value)| *value).max();
+                    let tied = own.into_iter().filter(|(_, value)| Some(*value) == most);
+                    let picked = effects::choose_objects(
+                        self,
+                        choices,
+                        &ctx,
+                        ObjectChoice {
+                            spec: None,
+                            default_chooser: p,
+                            candidates: tied.map(|(id, _)| id).collect(),
+                            min: 1,
+                            max: 1,
+                            cr: "CR 701.21a",
+                        },
+                    )?;
+                    chosen.extend(picked.first().map(|id| (p, *id)));
+                }
+                let mut unpaid = vec![];
+                for (p, object) in chosen {
+                    // CR 118.6. What has no mana cost can't be paid for. An X is 0 (CR 107.3g).
+                    let cost = self
+                        .object(object)
+                        .and_then(|view| view.characteristics.mana_cost)
+                        .and_then(|cost| {
+                            let symbols = cost.symbols().iter().copied();
+                            let fixed = symbols.filter(|s| {
+                                !matches!(s, fineprint_dsl::mana::ManaSymbol::Variable(_))
+                            });
+                            fineprint_dsl::mana::ManaCostDSL::new(fixed.collect()).ok()
+                        });
+                    if let Some(mana) = cost {
+                        let items = [fineprint_dsl::ability::CostAST::PayMana { mana }];
+                        if self.pay_unless_cost(choices, p, &items, ctx.source)? {
+                            continue;
+                        }
+                    }
+                    unpaid.push((p, object));
+                }
+                // A payment can have moved one of them. No one sacrifices what they don't control.
+                unpaid.retain(|(p, object)| self.live_controller(*object) == Some(*p));
+                batch.extend(unpaid.into_iter().map(|(_, object)| GameEvent::ZoneChange {
+                    object,
+                    request: MoveRequest::new(ZoneKind::Graveyard),
+                    cause: crate::events::ZoneChangeCause::Sacrifice,
+                }));
+            }
             // CR 701.4a, 701.4b. Snapshot the selected quality before the reveal.
             "native.action.behold" if call.params.len() == 1 => {
                 let candidates = objects(self, "quality")?
@@ -1177,6 +1244,7 @@ impl World {
                     ),
                 };
                 let (mut count, mut given) = (0, vec![]);
+                let mut gone = BTreeMap::new();
                 let rules = self.live_rules()?;
                 for p in players {
                     let becomes = super::cost_laws::lost_becomes(&rules, p);
@@ -1186,6 +1254,8 @@ impl World {
                     let lost = pool.empty();
                     // Mana that becomes other mana instead is not lost.
                     if becomes.is_none() {
+                        let n = i64::try_from(lost.len()).unwrap_or(i64::MAX);
+                        gone.insert(p, n);
                         count += i64::try_from(lost.len()).unwrap_or(i64::MAX);
                         given.extend(lost.iter().map(|unit| unit.mana_type));
                     }
@@ -1214,7 +1284,12 @@ impl World {
                     .map_err(Interrupt::Error)?;
                 }
                 self.refresh_unspent()?;
+                self.lose_life_for_mana(&rules, gone)?;
             }
+            "native.mana.note_spent" if call.params.is_empty() => {
+                self.note_spent_mana(ctx.source.ok_or_else(invalid)?);
+            }
+            "native.mana.add_cost_of" => self.add_mana_of_cost(choices, &ctx, &call.params)?,
             _ => return Err(invalid()),
         }
         if !batch.is_empty() {
@@ -1231,7 +1306,7 @@ impl World {
         choices: &mut ChoiceContext<'_>,
         p: PlayerId,
     ) -> Result<(), Interrupt> {
-        for land in self.lands_and_types(p).into_keys() {
+        for land in self.lands_and_types(Some(p)).into_keys() {
             let mut names = self.mana_abilities(p);
             names.retain(|(id, _)| *id == land);
             let index = if names.len() > 1 {

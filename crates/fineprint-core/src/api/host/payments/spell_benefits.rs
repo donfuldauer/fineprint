@@ -273,6 +273,10 @@ impl World {
         if call.id != "native.mana.add" || call.version != 1 {
             return None;
         }
+        if let Some(strict) = call.params.get(crate::mana::NOT_GENERIC) {
+            let alone = *strict == true && !call.params.contains_key("spellBenefit");
+            return alone.then(|| ManaRider::new(crate::mana::NOT_GENERIC));
+        }
         let text = call.params.get("spellBenefit")?.as_str()?;
         match text {
             "uncounterable"

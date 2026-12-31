@@ -129,6 +129,34 @@ pub(super) fn special_fault(k: &KeywordInstanceAST) -> Option<String> {
     Some(format!("the cost {cost} of {} can't be paid", k.keyword))
 }
 
+/// The kind of the special action that pays to ignore a static ability (CR 116.2d).
+pub(super) const IGNORE: &str = "IGNORE_STATIC_EFFECT";
+/// The action of the ZONE_RULE that offers it, and the parameter with the name of what is ignored.
+const PAY_TO_IGNORE: &str = "PAY_TO_IGNORE";
+const NAMED: &str = "named";
+
+/// REQ-ING-008. Why nobody could ever take the special action that a PAY_TO_IGNORE rule offers.
+pub(super) fn ignore_rule_fault(
+    rule: &fineprint_dsl::ability::RuleModification,
+    resolved: bool,
+) -> Option<String> {
+    if rule.params.get("action")? != PAY_TO_IGNORE {
+        return None;
+    }
+    let name = rule.params.get(NAMED).and_then(|v| v.as_str());
+    let sound = !resolved
+        && rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
+        && name.is_some_and(|name| !name.is_empty() && name.len() <= 64)
+        && rule.params.contains_key("players")
+        && rule.params.len() == 3
+        && rule.cost.as_deref().is_some_and(|cost| {
+            !cost.is_empty() && fault_in(cost, false).is_none() && !super::symbols::has_x(cost)
+        });
+    (!sound).then(|| {
+        "ZONE_RULE PAY_TO_IGNORE: a static ability with players, a cost without X and named".into()
+    })
+}
+
 /// The parameter of a cost change that is about the first card foretold in each turn.
 const FIRST_EACH_TURN: &str = "firstEachTurn";
 
@@ -224,7 +252,55 @@ impl World {
             })
     }
 
+    /// CR 116.2d. The static abilities that `p` can pay to ignore for the rest of the turn, each
+    /// with the object that has it.
+    pub(super) fn ignore_routes(&self, p: PlayerId) -> Vec<(ObjectId, Route)> {
+        let rules = &self.play.rules;
+        let offers = rules
+            .applying(fineprint_dsl::ability::RuleKind::ZoneRule, p)
+            .filter(|e| e.action() == Some(PAY_TO_IGNORE));
+        offers
+            .filter_map(|e| {
+                let id = e.source.filter(|id| self.permanents.get(*id).is_some())?;
+                let name = e.modification.params.get(NAMED)?.as_str()?;
+                let paid = self.play.chronicle.ignored.get(&id);
+                if paid.is_some_and(|all| all.contains(&(p, name.to_owned()))) {
+                    return None;
+                }
+                let route = Route {
+                    route_kind: name.to_owned(),
+                    costs: e.modification.cost.clone()?,
+                    mega: false,
+                    end_group: None,
+                    counters: None,
+                    minimum_x: None,
+                };
+                Some((id, route))
+            })
+            .collect()
+    }
+
+    /// CR 116.2d. `p` ignores the static ability of `id` with the name of `route` this turn.
+    pub(super) fn ignore_named(
+        &mut self,
+        p: PlayerId,
+        id: ObjectId,
+        route: Route,
+    ) -> Result<(), Interrupt> {
+        let all = self.play.chronicle.ignored.entry(id).or_default();
+        all.insert((p, route.route_kind));
+        self.rebuild_statics()?;
+        self.refresh_rules()
+    }
+
     fn action_routes(&self, p: PlayerId, id: ObjectId, kind: &str) -> Vec<Route> {
+        if kind == IGNORE {
+            return self
+                .ignore_routes(p)
+                .into_iter()
+                .filter_map(|(object, route)| (id == object).then_some(route))
+                .collect();
+        }
         if kind == "END_EFFECT" {
             return self
                 .end_routes(p)
@@ -518,7 +594,7 @@ impl World {
         if crate::layouts::actions::parse_unlock_kind(kind).is_some() {
             purpose.tags.insert("special:unlock".into());
         }
-        self.spending_permissions(p, &mut purpose, None);
+        self.spending_permissions(p, &mut purpose, None, None);
         purpose
     }
 
@@ -665,6 +741,8 @@ impl World {
                 reason: ChoiceReason {
                     cr: if kind == "END_EFFECT" {
                         "CR 116.2c"
+                    } else if kind == IGNORE {
+                        "CR 116.2d"
                     } else {
                         "CR 116.2b"
                     }

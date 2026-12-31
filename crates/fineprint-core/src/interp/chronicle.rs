@@ -81,6 +81,8 @@ pub struct Chronicle {
     pub(crate) loyalty_uses: BTreeMap<ObjectId, i64>,
     /// CR 701.19a. How often each permanent regenerated this turn.
     pub(crate) regenerated: BTreeMap<ObjectId, i64>,
+    /// CR 116.2d. Who paid this turn to ignore a static ability of which object, by its name.
+    pub(crate) ignored: BTreeMap<ObjectId, BTreeSet<(PlayerId, String)>>,
     /// The past facts that hold for everything, in a trial of a card only.
     pub(crate) deemed: BTreeSet<String>,
     /// CR 508.1. The attackers of the last combat in which each player declared attackers.
@@ -97,7 +99,7 @@ pub struct Chronicle {
     pub(crate) aims: BTreeSet<(ObjectId, (PlayerId, bool), ObjectId)>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims, regenerated, last_combat, casts, foretold } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed, old_blocks });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims, regenerated, ignored, last_combat, casts, foretold } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed, old_blocks });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -128,6 +130,7 @@ impl Chronicle {
         self.loyalty_uses.clear();
         self.aims.clear();
         self.regenerated.clear();
+        self.ignored.clear();
         self.old_blocks = 0;
     }
 
@@ -325,6 +328,10 @@ impl CanonicalEncode for Chronicle {
         if !self.regenerated.is_empty() {
             out.extend_from_slice(b"REGENERATED");
             self.regenerated.encode_canonical(out);
+        }
+        if !self.ignored.is_empty() {
+            out.extend_from_slice(b"IGNORED");
+            self.ignored.encode_canonical(out);
         }
     }
 }

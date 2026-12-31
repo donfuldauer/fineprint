@@ -1096,6 +1096,17 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/cost_laws.rs", "cost_ban_fault" | "cost_banned_for" | "copy_banned") => {
             kind == "Prohibition"
         }
+        // The offer to pay to ignore a static ability, by its action.
+        ("api/host/specials.rs", "ignore_rule_fault" | "ignore_routes") => kind == "ZoneRule",
+        // Rules about how mana is made, spent or lost, by the action or the member that they name.
+        ("api/host/payments/own_mana.rs", "own_mana_fault") => {
+            matches!(kind, "CostIncrease" | "ManaRule")
+        }
+        ("api/host/payments/own_mana.rs", "mana_ability_surcharge") => kind == "CostIncrease",
+        (
+            "api/host/payments/own_mana.rs",
+            "may_tap_anothers" | "colors_for_life" | "lose_life_for_mana",
+        ) => kind == "ManaRule",
         ("api/host/cost_laws.rs", "lost_becomes" | "refuses_mana") => kind == "ManaRule",
         (
             "api/host/cost_laws.rs",

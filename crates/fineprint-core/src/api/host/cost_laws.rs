@@ -24,6 +24,9 @@ const ENTRY_COUNTERS: &str = "entryCounters";
 /// What a CAST_PERMISSION adds to the costs of the spells that it allows.
 const ADDITIONAL_PRICE: &str = "additionalCost";
 
+/// The most times that a permission can ask for its additional cost. Definitions are untrusted.
+const MAX_PRICE_TIMES: i64 = 256;
+
 /// The payments of an `additionalCost` value.
 fn additional_price(value: &Value) -> Option<Vec<CostAST>> {
     let cost: Vec<CostAST> = serde_json::from_value(value.clone()).ok()?;
@@ -70,6 +73,18 @@ const ANY_GRAVEYARD: &str = "anyGraveyard";
 const TOP_ONLY: &str = "topOnly";
 /// The member of a ban on costs that leaves the costs of mana abilities alone.
 const EXCEPT_MANA: &str = "exceptManaAbilities";
+
+/// The member of a SPEND_AS rule that is about activated abilities gained from other objects alone.
+const BORROWED: &str = "borrowedOnly";
+/// The member of a permission with how often its `additionalCost` is paid.
+const PRICE_TIMES: &str = "additionalTimes";
+
+/// CR 609.4b, 113.10. Whether the SPEND_AS rule `entry` is about the activated ability `name`, if it
+/// is only about abilities that an object gained from another one.
+pub(super) fn spends_on(entry: &RuleEntry, name: Option<&str>) -> bool {
+    !entry.modification.params.contains_key(BORROWED)
+        || name.is_some_and(|name| name.starts_with("acquired."))
+}
 
 /// Whether the permission `entry` is also about other players' graveyards.
 pub(super) fn any_graveyard(entry: &RuleEntry) -> bool {
@@ -169,6 +184,9 @@ fn origins(raw: &Value) -> Vec<&str> {
 pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
     let param = |key: &str| rule.params.get(key);
     let why = |text: &str| Some(text.to_owned());
+    if let Some(fault) = super::payments::own_mana_fault(rule) {
+        return Some(fault);
+    }
     let price = matches!(rule.kind, RuleKind::CostReduction | RuleKind::CostIncrease);
     let mana = matches!(rule.cost.as_deref(), Some([CostAST::PayMana { .. }]));
     if let Some(each) = param("perTarget") {
@@ -236,6 +254,11 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
         {
             return why("MANA_RULE SPEND_AS: `mana` is one symbol, spent as ANY_COLOR or a symbol");
         }
+        if let Some(value) = param(BORROWED)
+            && (action != Some("SPEND_AS") || *value != true)
+        {
+            return why("borrowedOnly is true, in a MANA_RULE SPEND_AS");
+        }
         let own = serde_json::json!({"ref":"SELF"});
         if action == Some(NO_MANA)
             && (param("objects") != Some(&own) || rule.params.len() != 2 || rule.cost.is_some())
@@ -286,6 +309,11 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
                  filter of objects and no limit (only onceOnYourTurn beside anyGraveyard)",
             );
         }
+    }
+    if let Some(times) = param(PRICE_TIMES)
+        && (!permission || param(ADDITIONAL_PRICE).is_none() || !is_value(times))
+    {
+        return why("additionalTimes is a value, beside the additionalCost of a CAST_PERMISSION");
     }
     if let Some(value) = param(ADDITIONAL_PRICE) {
         let clash = ["onlyMode", "spells", "limit"];
@@ -523,7 +551,19 @@ impl World {
     /// CR 601.2f, 118.8. What the permission that `req` is cast with adds to its cost: nothing, if
     /// it could be cast without a permission that adds something.
     pub(super) fn permission_price(&self, req: &CastRequest) -> Vec<CostAST> {
-        let read = |e: &RuleEntry| additional_price(e.modification.params.get(ADDITIONAL_PRICE)?);
+        let read = |e: &RuleEntry| {
+            let params = &e.modification.params;
+            let once = additional_price(params.get(ADDITIONAL_PRICE)?)?;
+            let Some(times) = params.get(PRICE_TIMES) else {
+                return Some(once);
+            };
+            // CR 601.2f. Counted as the cost is determined.
+            let times: ValueExpressionAST = serde_json::from_value(times.clone()).ok()?;
+            let ctx = Self::rule_context(e);
+            let n = crate::interp::eval_value(self, &ctx, &times).ok()?;
+            let n = usize::try_from(n.clamp(0, MAX_PRICE_TIMES)).ok()?;
+            Some(std::iter::repeat_n(once, n).flatten().collect())
+        };
         let found = self.permissions_with(req, ADDITIONAL_PRICE).find_map(read);
         let Some(found) = found else {
             return vec![];

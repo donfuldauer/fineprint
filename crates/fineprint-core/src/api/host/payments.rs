@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Payment and activation interfaces over the same world as priority and resolution.
+mod cost_choices;
 mod cost_groups;
 mod cost_ways;
 mod counter_costs;
@@ -12,11 +13,13 @@ pub(super) mod land_output;
 mod limits;
 mod mana_costs;
 mod mana_triggers;
+mod own_mana;
 mod spell_benefits;
 
 pub(super) use durable::KeptMana;
 pub(crate) use limits::check_cost_sizes;
 pub(super) use mana_costs::CostFault;
+pub(super) use own_mana::own_mana_fault;
 
 use super::environment::context;
 use super::play::{has_type, keyword};
@@ -390,6 +393,9 @@ fn retain_target_prices(stages: &mut CostStages, prices: &PriceSet) {
     }
 }
 
+/// The most counters that can be offered one by one for one cost. Definitions are untrusted.
+const MAX_REMOVED: usize = 256;
+
 /// The most costs that are tried to find the default answer for the costs of a spell
 /// ([`World::default_cost`]). Definitions are untrusted, and every answer of a cast runs the search
 /// again.
@@ -462,6 +468,20 @@ fn unit_price(r: &RuleModification) -> Option<(u32, CostAction, &ObjectSelectorA
                 min_total_mv: None,
             },
         ] => (CostAction::Exile { zone: *zone }, selector),
+        [
+            CostAST::RemoveSelectedCounters {
+                from: selector,
+                kind: Some(kind),
+                amount: Literal(1),
+                among: true,
+            },
+        ] => (
+            CostAction::RemoveCounters {
+                kind: kind.clone(),
+                amount: 1,
+            },
+            selector,
+        ),
         _ => return None,
     };
     Some((amount, action, selector))
@@ -471,6 +491,9 @@ fn unit_price(r: &RuleModification) -> Option<(u32, CostAction, &ObjectSelectorA
 // not admit an arbitrary history tag, even on an otherwise valid cost.
 fn printed_addition_params(r: &RuleModification) -> bool {
     use fineprint_dsl::expr::WordRef;
+    if r.params.contains_key(cost_choices::EXACTLY_ONE) {
+        return cost_choices::one_of(r).is_some();
+    }
     if r.params.contains_key("perObjectReduction") {
         return unit_price(r).is_some();
     }
@@ -1725,21 +1748,34 @@ impl World {
                             label(other)
                         ));
                     } else if let Some((discount, action, selector)) = unit_price(&r) {
-                        let available = self
+                        let objects = self
                             .eligible(req.caster, req.object, &action, Some(selector))
                             .into_iter()
-                            .filter(|&id| id != req.object)
-                            .count();
+                            .filter(|&id| id != req.object);
+                        let available = match &action {
+                            // CR 601.2b. One object can have several of the counters.
+                            CostAction::RemoveCounters { kind, .. } => objects
+                                .map(|id| self.events.markers().counter(id, kind).max(0))
+                                .fold(0_usize, |sum, n| {
+                                    sum.saturating_add(usize::try_from(n).unwrap_or(0))
+                                })
+                                .min(MAX_REMOVED),
+                            _ => objects.count(),
+                        };
                         capacity = capacity.max(available);
                         let verb = match action {
                             CostAction::Sacrifice => "Sacrifice",
                             CostAction::Tap => "Tap",
+                            CostAction::RemoveCounters { .. } => "Remove a counter from",
                             _ => "Exile",
                         };
                         spec.additional_costs
                             .push(format!("{verb} one (reduce by {{{discount}}})"));
                     } else if paired && let Some(mana) = kicker_fee(&r) {
                         spec.additional_costs.push(format!("{name} {mana}"));
+                    } else if cost_choices::one_of(&r).is_some() {
+                        spec.additional_costs
+                            .push(printed_payment_label(r.cost.as_deref().unwrap_or_default()));
                     } else {
                         spec.additional_costs.push(name.into());
                     }
@@ -2178,10 +2214,12 @@ impl World {
         }
         let stages = self.proposed_stages(req);
         if self.target_cost(req).is_none()
-            && !self
-                .additional_rules(req)
-                .iter()
-                .any(|r| r.fallback_cost.is_some() || can_discount(&stages, r) || kicker_payment(r))
+            && !self.additional_rules(req).iter().any(|r| {
+                r.fallback_cost.is_some()
+                    || can_discount(&stages, r)
+                    || kicker_payment(r)
+                    || cost_choices::one_of(r).is_some()
+            })
         {
             return vec![];
         }
@@ -2249,7 +2287,8 @@ impl World {
             if (r.fallback_cost.is_none()
                 && !can_discount(stages, r)
                 && !changes_targets
-                && !kicker_payment(r))
+                && !kicker_payment(r)
+                && cost_choices::one_of(r).is_none())
                 || proposal.costs.additional.contains(&(index as u32))
             {
                 continue;
@@ -3129,6 +3168,9 @@ impl World {
                 {
                     return false;
                 }
+                if !self.settle_activation_increase(req, &mut entry.modification) {
+                    return false;
+                }
                 // CR 709.5f. The cost of a special action is no cost of a spell or an ability.
                 if let Some(name) = entry.modification.params.get("costKeyword") {
                     if super::specials::is_special_cost(name)
@@ -3942,10 +3984,13 @@ impl World {
                 .any(|&slot| additional_at(&rules, slot as usize).is_some_and(kicker_payment))
             {
                 purpose.tags.insert("spell:kicked".into());
-                self.spending_permissions(req.caster, &mut purpose, None);
+                self.spending_permissions(req.caster, &mut purpose, None, None);
             }
         }
         Self::tag_spending(&mut purpose, self.cast_spending(req));
+        purpose
+            .tags
+            .extend(self.distinct_colors(req, &proposal.costs));
         let player = req.caster;
         let pool = self.mana_pool(player);
         if !other && crate::mana::plan_payment(pool, cost, &purpose).is_some() {
@@ -4228,6 +4273,12 @@ impl World {
                 })
                 .collect()
         });
+        let permitted_activators = permitted_activators.or_else(|| {
+            let taps = a.base.is_mana_ability == Some(true)
+                && Self::only_taps(a)
+                && self.may_tap_anothers(p, id);
+            taps.then(|| vec![controller, p])
+        });
         // CR 702.6a. Only the marked equip ability gets the timing
         // permission, leaving other sorcery-speed activations unchanged.
         let timing = if a.timing == Some(fineprint_dsl::ability::ActivationTiming::Sorcery)
@@ -4311,11 +4362,16 @@ impl World {
             }
         }
     }
+    /// CR 118.9. The costs that are announced, with what can be paid with life instead.
     pub(super) fn cost_nodes(
         &self,
         request: &CastRequest,
         alternative: Option<u32>,
     ) -> Vec<CostAST> {
+        self.payable_with_life(request.caster, self.stated_nodes(request, alternative))
+    }
+
+    fn stated_nodes(&self, request: &CastRequest, alternative: Option<u32>) -> Vec<CostAST> {
         if let Some((id, nodes)) = &self.play.nested_cost
             && *id == request.object
         {
@@ -4854,7 +4910,7 @@ impl World {
                             .is_some_and(|k| k == "END_OF_COMBAT") => {}
                 "exceptNonartifactSpells" | "exceptSpells" if !reveal && value == true => {}
                 "spendOnly" if n.id == "native.mana.add" => {}
-                "spellBenefit" if Self::mana_benefit(n).is_some() => {}
+                "spellBenefit" | crate::mana::NOT_GENERIC if Self::mana_benefit(n).is_some() => {}
                 "onlyChosenColor"
                     if !resolving
                         && n.id == "native.mana.add"
@@ -5209,6 +5265,9 @@ impl World {
                                 output = output.with_rider(Self::bind_benefit(b, p));
                             }
                             output.riders.extend(self.mana_origins(id));
+                            if let Some(r) = self.anothers_mana(p, id) {
+                                output = output.restricted(r);
+                            }
                             output
                         })
                         .collect();
@@ -5244,6 +5303,9 @@ impl World {
                     // CR 118.3, 602.5. Intrinsic abilities tap. A cost without {T} can still be
                     // paid once the source is tapped.
                     output.riders.extend(self.mana_origins(id));
+                    if let Some(r) = self.anothers_mana(p, id) {
+                        output = output.restricted(r);
+                    }
                     outputs.push(output);
                 }
                 let outputs = triggered(id, &name, taps, outputs)?;
@@ -5444,6 +5506,18 @@ impl PayState for World {
                 after
             }))
     }
+    fn mana_spent_otherwise(&mut self, spent: &[ManaUnit]) {
+        if !self.play.paying_on_resolution || !self.resolves_cumulative_upkeep() {
+            return;
+        }
+        if let Some((_, attrs)) = &mut self.play.hooks.paid_attributes {
+            for unit in spent {
+                let n = attrs.entry(super::event_details::upkeep_mana(unit.mana_type));
+                let n = n.or_default();
+                *n = n.saturating_add(1);
+            }
+        }
+    }
     fn mana_spent_on_cast(
         &mut self,
         p: PlayerId,
@@ -5587,7 +5661,7 @@ impl PayState for World {
             if self.resolves_cumulative_upkeep() {
                 purpose.tags.insert("cost:cumulative-upkeep".into());
             }
-            self.spending_permissions(player, &mut purpose, None);
+            self.spending_permissions(player, &mut purpose, None, None);
             return purpose;
         }
         // CR 106.6, 602.2b. The source of the ability being activated stands for that ability
@@ -5625,7 +5699,7 @@ impl PayState for World {
                 .and_then(|e| e.source)
                 .unwrap_or(id);
             let mut purpose = self.ability_purpose(source);
-            self.spending_permissions(player, &mut purpose, Some(source));
+            self.spending_permissions(player, &mut purpose, Some(source), None);
             purpose
         }
     }
@@ -6327,6 +6401,15 @@ impl World {
         ability: Option<&ActivatedAbilityAST>,
     ) -> bool {
         let costs = ability.map_or(&[CostAST::TapSource][..], |a| a.cost.as_slice());
+        // CR 107.3a. Zero can be chosen for the X of a mana ability.
+        let mut all = ability
+            .filter(|a| Self::announces_paid_x(a))
+            .and_then(|_| super::play::with_paid_x(costs, 0));
+        let more = self.mana_ability_surcharge(p, source, name);
+        if !more.is_empty() {
+            all.get_or_insert_with(|| costs.to_vec()).extend(more);
+        }
+        let costs = all.as_deref().unwrap_or(costs);
         if self.extra_mana_input(costs, ability)
             && self.mana_input_plans(p, source, name, None).is_empty()
         {
@@ -7470,10 +7553,14 @@ impl World {
         player: PlayerId,
         purpose: &mut SpendPurpose,
         source: Option<ObjectId>,
+        ability: Option<&str>,
     ) {
         use fineprint_dsl::effect::SpendAs;
         for rule in self.play.rules.applying(RuleKind::ManaRule, player) {
-            if rule.action() != Some("SPEND_AS") || !self.spends_for(rule, source) {
+            if rule.action() != Some("SPEND_AS")
+                || !self.spends_for(rule, source)
+                || !super::cost_laws::spends_on(rule, ability)
+            {
                 continue;
             }
             let args = &rule.modification.params;
@@ -7570,7 +7657,7 @@ impl World {
         {
             purpose.tags.insert("cost:has-c".into());
         }
-        self.spending_permissions(player, &mut purpose, Some(source));
+        self.spending_permissions(player, &mut purpose, Some(source), Some(name));
         if let Some(view) = self.object(source).or_else(|| self.lki(source)) {
             let abilities = &view.characteristics.abilities;
             purpose
@@ -7668,6 +7755,7 @@ impl World {
         if origin == Some(ZoneId::Exile) {
             purpose.tags.insert("spell:exile".into());
         }
+        purpose.tags.extend(self.own_card_tag(id));
         if self
             .zones
             .object(id)
@@ -7712,6 +7800,11 @@ impl World {
         purpose
             .tags
             .extend((1..=u64::from(MAX_VALUE_TAG).min(value)).map(|n| format!("spell:mv-ge:{n}")));
+        let kicked = self.play.paying_kicker == Some(id);
+        purpose.tags.extend(
+            face.filter(|_| !face_down)
+                .and_then(|face| cost_choices::distinct_tag(face, x, kicked)),
+        );
         if printed.is_some_and(|mana| mana.symbols().contains(&ManaSymbol::Colorless)) {
             purpose.tags.insert("cost:has-c".into());
         }
@@ -7870,7 +7963,7 @@ impl World {
                 purpose.tags.insert("spell:multicolored".into());
             }
         }
-        self.spending_permissions(player, &mut purpose, None);
+        self.spending_permissions(player, &mut purpose, None, None);
         purpose
     }
     // CR 702.51, 614.12. Count only the actual paid choice on this
@@ -8311,7 +8404,7 @@ impl World {
         let ability = self.activation(id, name);
         let own_output = ability.as_ref().and_then(Self::own_output);
         let made = match &own_output {
-            Some(super::play::OwnOutput::Made(made)) => Some(*made),
+            Some(super::play::OwnOutput::Made(made)) => Some(made.clone()),
             _ => None,
         };
         let recipient = match &own_output {
@@ -8323,13 +8416,33 @@ impl World {
         };
         // CR 608.2h. What each land could produce while it is still there.
         let lands = match made {
-            Some(super::play::Made::SacrificedLand) => self.lands_and_types(p),
+            Some(super::play::Made::SacrificedLand) => self.lands_and_types(Some(p)),
+            Some(super::play::Made::UntappedLand) => self.lands_and_types(None),
             _ => BTreeMap::new(),
         };
+        let tapped_before: Vec<ObjectId> = lands
+            .keys()
+            .copied()
+            .filter(|land| self.is_tapped(*land))
+            .collect();
         let benefit = ability.as_ref().and_then(Self::output_benefit);
         let mut costs = ability
             .as_ref()
             .map_or_else(|| vec![CostAST::TapSource], |a| a.cost.clone());
+        costs.extend(self.mana_ability_surcharge(p, id, name));
+        // CR 106.6. As it is before a cost changes who controls what.
+        let anothers = self.anothers_mana(p, id);
+        let mut paid_x = 0;
+        if matches!(made, Some(super::play::Made::PaidX { .. })) {
+            let bound = self.paid_x_bound(p, id, name, &costs);
+            let (_, x) =
+                super::symbols::ask_mana(ctx, p, id, vec![], Some((0, bound)), "CR 107.3a")?;
+            paid_x = x.unwrap_or_default();
+            let Some(fixed) = super::play::with_paid_x(&costs, paid_x) else {
+                return Ok(Err(PayError::Unpayable));
+            };
+            costs = fixed;
+        }
         // CR 107.3d, 602.2b. Commit to the amount before tapping, using
         // the same choice transcript as other payments of X.
         let mut removed = None;
@@ -8598,15 +8711,59 @@ impl World {
                 }
             }
         }
-        match made {
+        let mut chosen_receiver = None;
+        let gains = matches!(
+            made,
+            Some(super::play::Made::PaidX {
+                gain_life: true,
+                ..
+            })
+        );
+        match &made {
             Some(super::play::Made::Unspent) => {
                 let pool = self.mana_pool_mut(p).units();
                 units = pool.iter().map(|unit| unit.mana_type).collect();
             }
-            Some(super::play::Made::SacrificedLand) => {
-                let gone = lands
-                    .iter()
-                    .find(|(land, _)| self.permanents.get(**land).is_none());
+            Some(super::play::Made::ChosenPlayersColor) => {
+                let q = self.pick_mana_player(ctx, p, id)?;
+                units = Self::pick_colors(ctx, q, id, 1)?;
+                chosen_receiver = Some(q);
+            }
+            Some(super::play::Made::CounterThenColor(kind)) => {
+                let put = serde_json::json!({
+                    "op":"PUT_COUNTERS","objects":{"ref":"SELF"},"kind":kind,
+                    "count":{"LITERAL":1}
+                });
+                let put: fineprint_dsl::effect::Instruction =
+                    serde_json::from_value(put).map_err(|e| failure(e.to_string()))?;
+                let context = self.linked_context(p, id);
+                self.instruction(ctx, &context, &put)?;
+                let n = usize::try_from(self.events.markers().counter(id, kind)).unwrap_or(0);
+                units =
+                    Self::pick_colors(ctx, p, id, 1)?.repeat(n.min(super::play::MAX_MANA_UNITS));
+            }
+            Some(super::play::Made::PaidX { each, .. }) => {
+                let n = usize::try_from(paid_x).unwrap_or(0);
+                units = if *each {
+                    Self::pick_colors(ctx, p, id, paid_x)?
+                } else if n > 0 {
+                    Self::pick_colors(ctx, p, id, 1)?.repeat(n)
+                } else {
+                    vec![]
+                };
+            }
+            Some(super::play::Made::Noted { only_last }) => {
+                units = self.noted_mana(id);
+                if let Some(link) = only_last {
+                    restriction = Some(self.only_last_linked(p, id, link));
+                }
+            }
+            Some(super::play::Made::SacrificedLand | super::play::Made::UntappedLand) => {
+                let gone = lands.iter().find(|(land, _)| {
+                    self.permanents.get(**land).is_none()
+                        && made == Some(super::play::Made::SacrificedLand)
+                        || tapped_before.contains(land) && !self.is_tapped(**land)
+                });
                 let types: Vec<_> = gone
                     .into_iter()
                     .flat_map(|(_, types)| types.iter().copied())
@@ -8624,19 +8781,10 @@ impl World {
         }
         // CR 106.4. Who gets the mana: the controller, or whom the ability names.
         let receivers = match recipient {
-            None => vec![p],
+            None => vec![chosen_receiver.unwrap_or(p)],
             Some(super::play::Recipient::AllPlayers) => self.players(),
             Some(super::play::Recipient::ChosenPlayer) => {
-                let mut players = self.players();
-                // The controller is the first, and so the default.
-                players.sort_by_key(|q| (*q != p, *q));
-                let labels = players
-                    .iter()
-                    .map(|q| format!("player.{}", q.get()))
-                    .collect();
-                let picks = Self::payment_modes(ctx, p, id, "CR 608.2d", labels, 1)?;
-                let pick = picks.first().map_or(0, |pick| *pick as usize);
-                players.get(pick).copied().into_iter().collect()
+                vec![self.pick_mana_player(ctx, p, id)?]
             }
         };
         // CR 616.1. The payment or the player picks what the rules about this output make of it.
@@ -8663,10 +8811,21 @@ impl World {
                 unit = unit.with_rider(Self::bind_benefit(b, p));
             }
             unit.riders.extend(origins.iter().cloned());
+            if let Some(r) = &anothers {
+                unit = unit.restricted(r.clone());
+            }
             let unit = if snow { unit.snow() } else { unit };
             for &receiver in &receivers {
                 self.mana_pool_mut(receiver).add(unit.clone());
             }
+        }
+        if paid_x > 0 && gains {
+            let gain = fineprint_dsl::effect::Instruction::GainLife {
+                player: fineprint_dsl::expr::PlayerSelectorAST::Ref(ReferenceAST::Controller),
+                amount: ValueExpressionAST::Literal(i64::try_from(paid_x).unwrap_or(0)),
+            };
+            let context = self.linked_context(p, id);
+            self.instruction(ctx, &context, &gain)?;
         }
         library_touching |= reveal.is_some();
         self.mark_used(id, name);
@@ -8710,6 +8869,12 @@ impl World {
         {
             self.record_land_tapped(p)?;
         }
+        // CR 106.3. How much the ability itself made.
+        let produced = i64::try_from(units.len()).unwrap_or(i64::MAX);
+        let event = event.with_field(
+            "amount",
+            crate::triggers::EventField::Value(fineprint_dsl::ability::FilterValue::Int(produced)),
+        );
         let event = if tapped_for_mana {
             event.with_field(
                 "tappedForMana",

@@ -3005,6 +3005,7 @@ impl EffectHost for World {
         let Some(source) = source else {
             return Ok(false);
         };
+        let items = &self.payable_with_life(p, items.to_vec())[..];
         // CR 118.12a. Resolve hybrid and LifePaid choices before
         // asking the player whether to pay the optional cost.
         let answers = super::symbols::ask_symbols(

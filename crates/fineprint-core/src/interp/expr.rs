@@ -2367,6 +2367,21 @@ pub fn eval_value(
                 .and_then(|id| counts?.get(&id).copied())
                 .unwrap_or(0))
         }
+        // CR 116.2d. Whether the controller of what the source is attached to, or else of the source,
+        // paid this turn to ignore its ability of this name.
+        ValueExpressionAST::Memory(key) if key.starts_with(super::IGNORED) => {
+            let paid = ctx.source.and_then(|id| {
+                let name = key.strip_prefix(super::IGNORED)?;
+                let who = match env.attached_to(id) {
+                    Some(Referent::Object(host)) => env.object(host)?.controller?,
+                    Some(Referent::Player(player)) => player,
+                    None => env.object(id)?.controller?,
+                };
+                let all = env.chronicle()?.ignored.get(&id)?;
+                Some(all.iter().any(|(p, n)| *p == who && n == name))
+            });
+            Ok(i64::from(paid.unwrap_or(false)))
+        }
         // CR 702.143. The source, or the card in exile that it was cast from. Its controller's
         // turns count.
         ValueExpressionAST::Memory(key) if key == "source.turnsSinceForetold" => {

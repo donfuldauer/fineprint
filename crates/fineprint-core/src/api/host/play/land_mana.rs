@@ -104,12 +104,110 @@ fn if_counter(raw: &serde_json::Value) -> Option<(&str, i64)> {
 }
 
 /// What an ability with one output makes that its costs or the pool settle (member `made`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::api::host) enum Made {
     /// As much of each type as is unspent once the costs are paid.
     Unspent,
     /// One mana of a type that the land sacrificed for the cost could produce.
     SacrificedLand,
+    /// One mana of a type that the land untapped for the cost could produce.
+    UntappedLand,
+    /// A chosen player adds one mana of any color of their choice.
+    ChosenPlayersColor,
+    /// First a counter of this kind is put on the source. Then one color, as much as there are.
+    CounterThenColor(String),
+    /// As much as the X of the cost: each of any color, or all of one color, and that much life.
+    PaidX { each: bool, gain_life: bool },
+    /// What was noted for the source; only for the last card linked by this name, if it has one.
+    Noted { only_last: Option<String> },
+}
+
+impl Made {
+    /// Reads `made` and its own members; `None` if one is missing, unknown or malformed.
+    fn read(params: &BTreeMap<String, serde_json::Value>) -> Option<Made> {
+        // `mana` stands for one unit of whatever is made.
+        if params.get("mana")?.as_str()? != "{C}" {
+            return None;
+        }
+        let mut left = params.len() - 2;
+        let mut word = |key: &str| match params.get(key) {
+            None => Some(None),
+            Some(raw) => {
+                left -= 1;
+                let text = raw.as_str().filter(|text| !text.is_empty())?;
+                Some(Some(text.to_owned()))
+            }
+        };
+        let made = match params.get("made")?.as_str()? {
+            "AS_UNSPENT" => Made::Unspent,
+            "SACRIFICED_LAND" => Made::SacrificedLand,
+            "UNTAPPED_LAND" => Made::UntappedLand,
+            "CHOSEN_PLAYERS_COLOR" => Made::ChosenPlayersColor,
+            "COLOR_FOR_EACH_COUNTER" => Made::CounterThenColor(word("putCounter")??),
+            "X_OF_ANY_COLORS" => Made::PaidX {
+                each: true,
+                gain_life: false,
+            },
+            "X_OF_ONE_COLOR" => {
+                let gain_life = match params.get("gainLife") {
+                    None => false,
+                    Some(raw) => {
+                        left -= 1;
+                        raw.as_bool().filter(|gains| *gains)?
+                    }
+                };
+                Made::PaidX {
+                    each: false,
+                    gain_life,
+                }
+            }
+            "AS_NOTED" => Made::Noted {
+                only_last: word("onlyLastLinked")?,
+            },
+            _ => return None,
+        };
+        (left == 0).then_some(made)
+    }
+
+    /// Whether the player who adds the mana picks its color.
+    fn any_color(&self) -> bool {
+        matches!(
+            self,
+            Made::ChosenPlayersColor | Made::CounterThenColor(_) | Made::PaidX { .. }
+        )
+    }
+}
+
+/// CR 107.3a. `costs` with `x` in the place of their X, if exactly one item has an X that a mana
+/// ability can announce: mana, or a number of objects to sacrifice.
+pub(in crate::api::host) fn with_paid_x(costs: &[CostAST], x: u64) -> Option<Vec<CostAST>> {
+    use fineprint_dsl::expr::ValueExpressionAST as V;
+    use fineprint_dsl::mana::Variable;
+    let mut out = costs.to_vec();
+    let mut found = 0;
+    for cost in &mut out {
+        match cost {
+            CostAST::PayMana { mana } => {
+                let mut symbols = mana.symbols().to_vec();
+                for symbol in &mut symbols {
+                    if *symbol == ManaSymbol::Variable(Variable::X) {
+                        *symbol = ManaSymbol::Generic(u32::try_from(x).ok()?);
+                        found += 1;
+                    }
+                }
+                *mana = fineprint_dsl::mana::ManaCostDSL::new(symbols).ok()?;
+            }
+            CostAST::Sacrifice {
+                selector: ObjectSelectorAST::Filter(_),
+                count,
+            } if *count == V::X => {
+                *count = V::Literal(i64::try_from(x).ok()?);
+                found += 1;
+            }
+            _ => {}
+        }
+    }
+    (found == 1).then_some(out)
 }
 
 /// Who else than the controller gets the mana of an ability with one output (member `recipient`).
@@ -134,28 +232,27 @@ impl World {
         if call.id != "native.mana.add" || call.version != 1 {
             return None;
         }
-        if let Some(made) = call.params.get("made") {
-            // `mana` stands for one unit of whatever is made.
-            if call.params.len() != 2 || call.params.get("mana")?.as_str()? != "{C}" {
-                return None;
-            }
-            let made = match made.as_str()? {
-                "AS_UNSPENT" => Made::Unspent,
-                "SACRIFICED_LAND" => Made::SacrificedLand,
-                _ => return None,
-            };
-            let sacrifices = |c: &&CostAST| matches!(c, CostAST::Sacrifice { .. });
-            let one = |c: &CostAST| {
-                matches!(
-                    c,
-                    CostAST::Sacrifice {
-                        count: fineprint_dsl::expr::ValueExpressionAST::Literal(1),
-                        ..
+        if call.params.contains_key("made") {
+            let made = Made::read(&call.params)?;
+            let single = |c: &&CostAST| {
+                use fineprint_dsl::expr::ValueExpressionAST::Literal;
+                match c {
+                    CostAST::Sacrifice { count, .. } => {
+                        made == Made::SacrificedLand && *count == Literal(1)
                     }
-                )
+                    CostAST::UntapObjects { count, .. } => {
+                        made == Made::UntappedLand && *count == Literal(1)
+                    }
+                    _ => false,
+                }
             };
-            let n = a.cost.iter().filter(sacrifices).count();
-            let fits = made == Made::Unspent || n == 1 && a.cost.iter().any(one);
+            let fits = match &made {
+                Made::SacrificedLand | Made::UntappedLand => {
+                    a.cost.iter().filter(single).count() == 1
+                }
+                Made::PaidX { .. } => with_paid_x(&a.cost, 1).is_some(),
+                _ => true,
+            };
             return fits.then_some(OwnOutput::Made(made));
         }
         let who = match call.params.get("recipient")?.as_str()? {
@@ -168,19 +265,20 @@ impl World {
         Some(OwnOutput::For(who, plain))
     }
 
-    /// CR 106.7. The lands that `player` controls and what each could produce.
+    /// CR 106.7. The lands that `player` controls, or all lands, and what each could produce.
     pub(in crate::api::host) fn lands_and_types(
         &self,
-        player: PlayerId,
+        player: Option<PlayerId>,
     ) -> BTreeMap<ObjectId, BTreeSet<ManaType>> {
         let ids = self.permanents.ids();
         ids.into_iter()
-            .filter(|&id| self.live_controller(id) == Some(player))
-            .filter(|&id| {
-                self.object(id)
+            .filter_map(|id| Some((id, self.live_controller(id)?)))
+            .filter(|(_, controller)| player.is_none_or(|p| p == *controller))
+            .filter(|(id, _)| {
+                self.object(*id)
                     .is_some_and(|view| view.characteristics.card_types.contains("Land"))
             })
-            .map(|id| (id, self.land_types(player, Lands::Only(id), false)))
+            .map(|(id, p)| (id, self.land_types(p, Lands::Only(id), false)))
             .collect()
     }
 
@@ -332,7 +430,12 @@ impl World {
                 Instruction::NativeEffect(n)
                     if n.id == "native.mana.add" || n.id == "native.mana.reveal_top" =>
                 {
-                    if let Some(output) = n.mana_production() {
+                    let free = n.params.contains_key("made")
+                        && Made::read(&n.params).is_some_and(|made| made.any_color());
+                    if free {
+                        let colored = |t: &ManaType| *t != ManaType::Colorless;
+                        types.extend(ManaType::ALL.into_iter().filter(colored));
+                    } else if let Some(output) = n.mana_production() {
                         types.extend(output.symbols.symbols().iter().filter_map(|s| match s {
                             ManaSymbol::Colored(c) => Some(ManaType::from_color(*c)),
                             ManaSymbol::Colorless => Some(ManaType::Colorless),
