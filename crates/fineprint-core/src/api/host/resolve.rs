@@ -2336,7 +2336,8 @@ impl World {
                 let mana = ability
                     .as_ref()
                     .is_some_and(|a| a.base.is_mana_ability == Some(true));
-                crate::actions::prohibits_ability(e, mana, || {
+                let kind = |kind: &str| self.is_kind_of_activation(req.object, ability_id, kind);
+                crate::actions::prohibits_ability(e, mana, kind, || {
                     ability.is_some_and(|a| {
                         a.cost.contains(&fineprint_dsl::ability::CostAST::TapSource)
                     })

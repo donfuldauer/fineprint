@@ -308,6 +308,13 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
     fn defending_player(&self, id: ObjectId) -> Option<PlayerId> {
         self.permanents.defending_player(id)
     }
+    fn base_size(&self, id: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
+        if self.zones.object(id).is_none() {
+            return self.lki.get(id)?.base_size();
+        }
+        let env = GameEnvironment::new(self.game, &self.world);
+        crate::layers::base_size(self.game.effects(), &env, id)
+    }
     fn memory(&self, id: ObjectId) -> Option<&Memory> {
         // CR 608.2h. What an object noted before it left is last known information.
         self.memories

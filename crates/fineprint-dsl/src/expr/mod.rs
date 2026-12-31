@@ -150,6 +150,8 @@ wire_enum! {
         Toughness => "TOUGHNESS",
         /// `CREATURE_TYPE`: the subtypes that are creature types.
         CreatureType => "CREATURE_TYPE",
+        /// `COUNTER_KIND`: the kinds of the counters on the objects.
+        CounterKind => "COUNTER_KIND",
     }
 }
 
@@ -614,6 +616,23 @@ pub enum PredicateAST {
         /// Right-hand side.
         value: Box<ValueExpressionAST>,
     },
+    /// `BASE_POWER` with `cmp` and `value`: the power that the object has without counters and
+    /// effects that only change it (CR 613.4b).
+    BasePower {
+        /// Comparison.
+        cmp: Cmp,
+        /// Right-hand side.
+        value: Box<ValueExpressionAST>,
+    },
+    /// `BASE_TOUGHNESS` with `cmp` and `value`.
+    BaseToughness {
+        /// Comparison.
+        cmp: Cmp,
+        /// Right-hand side.
+        value: Box<ValueExpressionAST>,
+    },
+    /// `NO_ABILITIES`: the object has no ability.
+    NoAbilities,
     /// `SAME_AS` with a reference written flat (`{"pred":"SAME_AS","ref":"TARGET","slot":0}`).
     SameAs {
         /// The reference.
@@ -684,6 +703,10 @@ pub enum ObjectAttr {
     Power,
     /// `"TOUGHNESS"`.
     Toughness,
+    /// `"BASE_POWER"`: the power without counters and effects that only change it.
+    BasePower,
+    /// `"BASE_TOUGHNESS"`.
+    BaseToughness,
     /// `"MANA_VALUE"`.
     ManaValue,
     /// `"LOYALTY"`.
@@ -1304,6 +1327,9 @@ impl PredicateAST {
             PredicateAST::ManaValue { .. } => "MANA_VALUE",
             PredicateAST::Power { .. } => "POWER",
             PredicateAST::Toughness { .. } => "TOUGHNESS",
+            PredicateAST::BasePower { .. } => "BASE_POWER",
+            PredicateAST::BaseToughness { .. } => "BASE_TOUGHNESS",
+            PredicateAST::NoAbilities => "NO_ABILITIES",
             PredicateAST::SameAs { .. } => "SAME_AS",
             PredicateAST::AttachedTo { .. } => "ATTACHED_TO",
             PredicateAST::HasAttached { .. } => "HAS_ATTACHED",
@@ -1344,6 +1370,7 @@ impl PredicateAST {
             "IS_CARD_OR_TOKEN" => PredicateAST::IsCardOrToken,
             "IS_TOKEN" => PredicateAST::IsToken,
             "IS_COLORLESS" => PredicateAST::IsColorless,
+            "NO_ABILITIES" => PredicateAST::NoAbilities,
             "IS_MULTICOLORED" => PredicateAST::IsMulticolored,
             "FACE_UP" => PredicateAST::FaceUp,
             "FACE_DOWN" => PredicateAST::FaceDown,
@@ -1450,6 +1477,14 @@ impl PredicateAST {
                 value: value(o)?,
             },
             "TOUGHNESS" => PredicateAST::Toughness {
+                cmp: cmp(o)?,
+                value: value(o)?,
+            },
+            "BASE_POWER" => PredicateAST::BasePower {
+                cmp: cmp(o)?,
+                value: value(o)?,
+            },
+            "BASE_TOUGHNESS" => PredicateAST::BaseToughness {
                 cmp: cmp(o)?,
                 value: value(o)?,
             },
@@ -1585,7 +1620,9 @@ impl Members for PredicateAST {
             PredicateAST::ZonePosition { cmp, value }
             | PredicateAST::ManaValue { cmp, value }
             | PredicateAST::Power { cmp, value }
-            | PredicateAST::Toughness { cmp, value } => {
+            | PredicateAST::Toughness { cmp, value }
+            | PredicateAST::BasePower { cmp, value }
+            | PredicateAST::BaseToughness { cmp, value } => {
                 m.serialize_entry("cmp", cmp)?;
                 m.serialize_entry("value", value)
             }
@@ -1681,6 +1718,8 @@ impl FromJson for ObjectAttr {
             return match s.as_str() {
                 "POWER" => Ok(ObjectAttr::Power),
                 "TOUGHNESS" => Ok(ObjectAttr::Toughness),
+                "BASE_POWER" => Ok(ObjectAttr::BasePower),
+                "BASE_TOUGHNESS" => Ok(ObjectAttr::BaseToughness),
                 "MANA_VALUE" => Ok(ObjectAttr::ManaValue),
                 "LOYALTY" => Ok(ObjectAttr::Loyalty),
                 "DEFENSE" => Ok(ObjectAttr::Defense),
@@ -1702,6 +1741,8 @@ impl Serialize for ObjectAttr {
         let name = match self {
             ObjectAttr::Power => "POWER",
             ObjectAttr::Toughness => "TOUGHNESS",
+            ObjectAttr::BasePower => "BASE_POWER",
+            ObjectAttr::BaseToughness => "BASE_TOUGHNESS",
             ObjectAttr::ManaValue => "MANA_VALUE",
             ObjectAttr::Loyalty => "LOYALTY",
             ObjectAttr::Defense => "DEFENSE",

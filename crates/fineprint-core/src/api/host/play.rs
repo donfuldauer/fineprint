@@ -1625,7 +1625,12 @@ impl World {
                 player: None,
             } => public(selector),
             P::Compare { lhs, rhs, .. } => {
-                (counters(lhs) || matches!(lhs.as_ref(),V::Count(s) if public(s) || exiled(s)))
+                // Facts about the player that every player knows.
+                let known = matches!(lhs.as_ref(), V::Memory(key) if matches!(key.as_str(),
+                    "controller.completedDungeon" | "controller.attackedOpponents"));
+                (known
+                    || counters(lhs)
+                    || matches!(lhs.as_ref(),V::Count(s) if public(s) || exiled(s)))
                     && matches!(rhs.as_ref(), V::Literal(0..))
             }
             _ => false,
@@ -3927,6 +3932,9 @@ impl ActionHost for World {
             .map_or(c.is_mana_ability && c.requires_tap_symbol, |a| {
                 a.cost.contains(&CostAST::TapSource)
             })
+    }
+    fn activation_is_kind(&self, c: &AbilityCandidate, kind: &str) -> bool {
+        self.is_kind_of_activation(c.object, &c.ability_id, kind)
     }
     fn rule_set(&self) -> &RuleSet {
         &self.play.rules

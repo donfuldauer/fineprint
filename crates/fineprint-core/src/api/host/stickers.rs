@@ -26,6 +26,19 @@ pub(super) struct Placement {
 
 crate::rename::rename_ids!(Placement { object } keep { after, effects });
 
+/// The number of different vowels on the name sticker that the last PUT_STICKER of the source put.
+const UNIQUE_VOWELS: &str = "action.sticker.uniqueVowels";
+
+/// The number of different letters among a, e, i, o, u and y in `words`.
+pub(super) fn unique_vowels(words: &str) -> usize {
+    words
+        .chars()
+        .map(|c| c.to_ascii_lowercase())
+        .filter(|c| "aeiouy".contains(*c))
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+}
+
 #[derive(Debug, Clone)]
 struct Sticker {
     slot: u32,
@@ -205,6 +218,16 @@ impl World {
         kind: Option<StickerKind>,
     ) -> Result<(), Interrupt> {
         let owner = ctx.controller;
+        let tells = ctx.source.filter(|_| self.uses_turn_fact(UNIQUE_VOWELS));
+        let tell = |w: &mut Self, n: usize| {
+            if let Some(id) = tells {
+                let n = crate::memory::ChoiceValue::Number(i64::try_from(n).unwrap_or_default());
+                w.memories
+                    .get_mut_or_default(id)
+                    .set_choice(UNIQUE_VOWELS, n);
+            }
+        };
+        tell(self, 0);
         let Some(sheets) = self.play.chosen_sheets.get(&owner) else {
             return Ok(());
         };
@@ -285,7 +308,12 @@ impl World {
         let sticker = self
             .sticker(owner, selected.slot, after)
             .ok_or_else(|| broken("missing selected sticker"))?;
+        let vowels = match sticker.effects.as_slice() {
+            [(_, LayerModification::InsertNameSticker { words, .. })] => unique_vowels(words),
+            _ => 0,
+        };
         self.stick(owner, sticker, object, after)?;
+        tell(self, vowels);
         self.rebuild_statics()?;
         let event = TriggerEvent::new(vec![EventKind::StickerPlaced])
             .with_object(Some(object), Some(object))

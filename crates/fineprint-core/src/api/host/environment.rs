@@ -512,6 +512,9 @@ impl InterpEnv for World {
     fn defending_player(&self, id: ObjectId) -> Option<PlayerId> {
         self.interp_env().defending_player(id)
     }
+    fn base_size(&self, id: ObjectId) -> Option<(Option<i64>, Option<i64>)> {
+        self.interp_env().base_size(id)
+    }
     fn memory(&self, id: ObjectId) -> Option<&Memory> {
         // CR 608.2h. What an object noted before it left is last known information.
         self.memories

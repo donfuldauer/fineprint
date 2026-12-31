@@ -45,6 +45,99 @@ pub(super) fn group_spree(face: &mut TokenizedFace) {
     }
 }
 
+fn counter_test(test: &Value) -> bool {
+    test["pred"] == "HAS_COUNTER" || test["op"] == "NOT" && counter_test(&test["condition"])
+}
+
+/// A test of the permanent that `reference` names, for a duration (CR 611.2b).
+fn test_of(reference: &Value, test: &Value) -> Option<Value> {
+    let mut same = json!({"pred":"SAME_AS"});
+    same.as_object_mut()?.extend(reference.as_object()?.clone());
+    Some(
+        json!({"pred":"COMPARE","cmp":"GT","lhs":{"COUNT":{"zones":["BATTLEFIELD"],
+        "op":"AND","conditions":[same, test]}},"rhs":{"LITERAL":0}}),
+    )
+}
+
+/// The predicate of a duration about the source itself, if `own`. The predicate is evaluated for a
+/// player, so a test of counters has to name its permanent. [`bind_lasting_tests`] does it for "it".
+pub(super) fn lasting_test(test: Value, own: bool) -> Value {
+    if own && counter_test(&test) {
+        test_of(&json!({"ref":"SELF"}), &test).unwrap_or(test)
+    } else {
+        test
+    }
+}
+
+/// CR 113.7a. Whether an instruction does something to a targeted ability on the stack that is only
+/// possible with its source, as in "Counter target activated ability from an artifact source.
+/// Destroy that artifact." The slot names the ability, so the instruction would do nothing.
+fn treats_ability_as_permanent(node: &Value) -> bool {
+    fn used(node: &Value, slot: &Value) -> bool {
+        let here = matches!(
+            node["op"].as_str(),
+            Some("DESTROY" | "SACRIFICE" | "TAP" | "UNTAP" | "PUT_COUNTERS" | "GAIN_CONTROL")
+        ) && node["objects"]["ref"] == "TARGET"
+            && node["objects"]["slot"] == *slot;
+        here || match node {
+            Value::Object(fields) => fields.values().any(|v| used(v, slot)),
+            Value::Array(items) => items.iter().any(|v| used(v, slot)),
+            _ => false,
+        }
+    }
+    let slots = node.get("targets").and_then(Value::as_array);
+    slots.into_iter().flatten().any(|t| {
+        matches!(
+            t["stackKind"].as_str(),
+            Some("ABILITY" | "ACTIVATED" | "TRIGGERED")
+        ) && used(&node["effect"], &t["slot"])
+    }) || match node {
+        Value::Object(fields) => fields.values().any(treats_ability_as_permanent),
+        Value::Array(items) => items.iter().any(treats_ability_as_permanent),
+        _ => false,
+    }
+}
+
+/// "For as long as it has a counter on it": "it" is what the effect is about. `None` if the effect
+/// doesn't name exactly one such object.
+pub(super) fn bind_lasting_tests(ast: Vec<AbilityAST>) -> Option<Vec<AbilityAST>> {
+    fn bind(node: &mut Value) -> Option<()> {
+        match node {
+            Value::Object(fields) => {
+                let waiting = fields.get("duration").is_some_and(|d| {
+                    d["kind"] == "FOR_AS_LONG_AS" && counter_test(&d["predicate"])
+                });
+                if waiting {
+                    let mut named: Vec<Value> =
+                        fields.get("objects").cloned().into_iter().collect();
+                    let effects = fields.get("effects").and_then(Value::as_array);
+                    for part in effects.into_iter().flatten() {
+                        named.push(part.get("affected")?.clone());
+                    }
+                    let one = named.first()?.clone();
+                    if one.get("ref").is_none() || named.iter().any(|n| *n != one) {
+                        return None;
+                    }
+                    let duration = fields.get_mut("duration")?;
+                    duration["predicate"] = test_of(&one, &duration["predicate"])?;
+                }
+                fields.values_mut().try_for_each(bind)
+            }
+            Value::Array(items) => items.iter_mut().try_for_each(bind),
+            _ => Some(()),
+        }
+    }
+    let mut nodes = serde_json::to_value(&ast).ok()?;
+    if treats_ability_as_permanent(&nodes) {
+        return None;
+    }
+    if !nodes.to_string().contains("FOR_AS_LONG_AS") {
+        return Some(ast);
+    }
+    bind(&mut nodes)?;
+    serde_json::from_value(nodes).ok()
+}
+
 pub(super) fn duration(pair: Pair<'_, Rule>) -> Option<Value> {
     Some(match pair.as_str() {
         "until end of turn" => json!({"kind":"UNTIL_END_OF_TURN"}),
@@ -81,7 +174,9 @@ pub(super) fn duration(pair: Pair<'_, Rule>) -> Option<Value> {
                 "rhs":{"LITERAL":0}}})
         }
         _ => {
-            json!({"kind":"FOR_AS_LONG_AS","predicate":trigger::condition(pair.into_inner().next()?)?})
+            let own = pair.as_str().starts_with("for as long as ~ ");
+            let test = trigger::condition(pair.into_inner().next()?)?;
+            json!({"kind":"FOR_AS_LONG_AS","predicate":lasting_test(test, own)})
         }
     })
 }

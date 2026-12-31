@@ -2453,7 +2453,7 @@ impl World {
     }
 
     /// CR 702.6. Whether this activation has that keyword, or is a loyalty ability.
-    fn is_kind_of_activation(&self, id: ObjectId, name: &str, kind: &str) -> bool {
+    pub(super) fn is_kind_of_activation(&self, id: ObjectId, name: &str, kind: &str) -> bool {
         if kind == LOYALTY {
             return self
                 .activation(id, name)
@@ -6657,6 +6657,7 @@ impl World {
                     Zone::Battlefield,
                     *source,
                     true,
+                    |kind| self.is_kind_of_activation(*source, name, kind),
                     || {
                         self.activation(*source, name)
                             .is_none_or(|a| a.cost.contains(&CostAST::TapSource))
@@ -7912,6 +7913,7 @@ mod printed_cost_tests {
                     Zone::Battlefield,
                     id,
                     false,
+                    |_| false,
                     || tap,
                     |_| true,
                 )

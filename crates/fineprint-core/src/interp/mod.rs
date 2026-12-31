@@ -38,7 +38,7 @@ mod types;
 mod tests;
 
 pub(crate) use expr::{
-    CARRYING_OUT, FORMER_HOST, SOURCE_OBJECTS, eval_of_x, information_counters,
+    CARRYING_OUT, FORMER_HOST, HAS_ABILITIES, SOURCE_OBJECTS, eval_of_x, information_counters,
     information_sources, last_known_key, mana_color_key, moved_key, symbol_has_color,
 };
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};

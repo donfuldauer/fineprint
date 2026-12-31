@@ -45,7 +45,11 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
             ability.base().ability_id
         ));
     }
-    match map.get("op")?.as_str()? {
+    let op = map.get("op")?.as_str()?;
+    if let Some(why) = lasting_fault(v) {
+        return Some(format!("{op}: {why}"));
+    }
+    match op {
         "ADD_ABILITY" | "ADD_ABILITIES" => late_grant(map),
         "ADD_KEYWORD" => granted_keyword(map),
         "CHOOSE_MODE" => mode_targets(map),
@@ -65,6 +69,7 @@ pub(super) fn silent(v: &Value, installed: bool) -> Option<String> {
                     .or_else(|| targeting_fault(rule))
                     .or_else(|| super::cast_grants::cast_grant_fault(rule))
                     .or_else(|| super::cast_grants::next_cast_fault(rule, true))
+                    .or_else(|| activation_ban_fault(rule))
                     .or_else(|| cause_fault(rule)),
                 StaticEffect::Char(_) | StaticEffect::Player(_) => None,
             });
@@ -87,6 +92,38 @@ fn targeting_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<St
     };
     (rule.params.get("keyword").is_none_or(|k| k != keyword))
         .then(|| format!("TARGETING_RULE: this effect needs the keyword {keyword}"))
+}
+
+/// Why the PROHIBITION `rule` would ban more than the abilities of the keyword that it names.
+fn activation_ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let kind = rule.params.get("activationKeyword")?;
+    let sound = rule.kind != RuleKind::Prohibition
+        || kind.is_string() && rule.params.get("action").is_some_and(|a| a == "ACTIVATE");
+    (!sound).then(|| "PROHIBITION activationKeyword needs a keyword and the action ACTIVATE".into())
+}
+
+/// CR 611.2b. Why the duration FOR_AS_LONG_AS `v` would be over before it starts: its predicate is
+/// about the effect's controller, and this test holds only for an object. A COMPARE of a COUNT asks
+/// about objects.
+fn lasting_fault(v: &Value) -> Option<String> {
+    fn of_object(p: &Value) -> Option<&str> {
+        match p.get("op").and_then(Value::as_str) {
+            Some("NOT") => of_object(p.get("condition")?),
+            Some("AND" | "OR") => p.get("conditions")?.as_array()?.iter().find_map(of_object),
+            _ => p
+                .get("pred")?
+                .as_str()
+                .filter(|name| matches!(*name, "HAS_COUNTER" | "TAPPED" | "UNTAPPED")),
+        }
+    }
+    let duration = v.get("duration")?;
+    if duration.get("kind")? != "FOR_AS_LONG_AS" {
+        return None;
+    }
+    let name = of_object(duration.get("predicate")?)?;
+    Some(format!(
+        "FOR_AS_LONG_AS: {name} doesn't say of which object, use a COMPARE of a COUNT"
+    ))
 }
 
 /// What keeps a PROHIBITION by the cause of an action from being carried out.
@@ -180,6 +217,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::play::tapped_permission_fault(rule))
                         .or_else(|| super::play::free_exile_fault(rule))
                         .or_else(|| super::play::land_ban_fault(rule))
+                        .or_else(|| activation_ban_fault(rule))
                         .or_else(|| cause_fault(rule)),
                     StaticEffect::Char(_) | StaticEffect::Player(_) => None,
                 })
