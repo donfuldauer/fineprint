@@ -128,6 +128,16 @@ fn take_delayed_trigger(o: &mut Obj<'_>) -> JResult<Instruction> {
         one_shot: bool_of(o.req("oneShot")?, "oneShot")?,
         this_turn: opt_bool(o, "thisTurn")?,
         duration: opt(o, "duration")?,
+        terms: {
+            let terms = super::DelayedTerms {
+                uses: o.opt("uses")?.map(|v| u32_of(v, "uses")).transpose()?,
+                player: opt(o, "player")?,
+                intervening_if: opt(o, "interveningIf")?,
+                not_this_turn: opt_bool(o, "notThisTurn")?,
+                boon: opt_bool(o, "boon")?,
+            };
+            (terms != super::DelayedTerms::default()).then(|| Box::new(terms))
+        },
     })
 }
 
@@ -227,6 +237,7 @@ fn take_follow_move(o: &mut Obj<'_>) -> JResult<Instruction> {
         before: opt(o, "before")?,
         controller_bind: opt_string(o, "controllerBind")?,
         previous_bind: opt_string(o, "previousBind")?,
+        bind_hidden: opt_bool(o, "bindHidden")?,
         bind: string(o, "bind")?,
         body: instrs(o, "body")?,
     })
@@ -325,6 +336,7 @@ fn take_unless(o: &mut Obj<'_>) -> JResult<Instruction> {
 /// `CHOOSE_MODE`.
 fn take_choose_mode(o: &mut Obj<'_>) -> JResult<Instruction> {
     Ok(Instruction::ChooseMode {
+        hidden: opt_bool(o, "hidden")?,
         chooser: req(o, "chooser")?,
         min: u32_of(o.req("min")?, "min")?,
         max: u32_of(o.req("max")?, "max")?,

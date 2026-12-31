@@ -727,6 +727,8 @@ impl World {
                     }
                 }
                 G::EqualManaValue | G::DifferentManaValues => add(o.mana_value.to_string()),
+                // CR 201.2b. An object without a name is alike with the others that have none.
+                G::DifferentNames => add(c.names.iter().cloned().collect::<Vec<_>>().join("\n")),
                 G::DifferentControllers | G::SameController => {
                     if let Some(p) = self.live_controller(id) {
                         add(p.get().to_string())

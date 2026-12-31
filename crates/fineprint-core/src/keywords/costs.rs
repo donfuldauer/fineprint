@@ -656,6 +656,7 @@ fn at_next_end_step(var: &str, then: impl FnOnce(ObjectSelectorAST) -> Instructi
         var: var.to_owned(),
     });
     Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: Trigger::PhaseStep {
             step: StepId::End,

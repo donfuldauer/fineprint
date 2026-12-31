@@ -90,25 +90,41 @@ impl World {
                     .next_bounded(library.len() as u64)
                     .and_then(|i| usize::try_from(i).ok())
                     .ok_or_else(|| failure("empty ante deck".into()))?;
-                let old = library[index];
-                let o = self
-                    .zones
-                    .object(old)
-                    .copied()
-                    .ok_or_else(|| failure("missing ante object".into()))?;
-                if o.owner != p {
-                    return Err(failure("only an owner may ante".into()));
-                }
-                let new = self.ids.issue().map_err(err)?;
-                self.zones.fold_component(old).map_err(err)?;
-                self.game.forget_object_stamps(old);
-                self.game
-                    .stamp_object(new, StampReason::EntersZone)
-                    .map_err(err)?;
-                self.play.ante.insert(new, o.card, p);
+                self.ante_object(library[index], p)?;
             }
         }
         Ok(())
+    }
+
+    fn ante_object(&mut self, old: ObjectId, p: PlayerId) -> Result<(), Interrupt> {
+        let err = |e: &dyn std::fmt::Display| failure(e.to_string());
+        let o = self
+            .zones
+            .object(old)
+            .copied()
+            .ok_or_else(|| failure("missing ante object".into()))?;
+        if o.owner != p {
+            return Err(failure("only an owner may ante".into()));
+        }
+        let new = self.ids.issue().map_err(|e| err(&e))?;
+        self.zones.fold_component(old).map_err(|e| err(&e))?;
+        self.game.forget_object_stamps(old);
+        self.game
+            .stamp_object(new, StampReason::EntersZone)
+            .map_err(|e| err(&e))?;
+        self.play.ante.insert(new, o.card, p);
+        Ok(())
+    }
+
+    /// CR 407.2. An instruction antes a card of a library. Nothing happens in a game without ante.
+    pub(super) fn ante_from_library(&mut self, id: ObjectId) -> Result<(), Interrupt> {
+        let object = self.zones.object(id).copied();
+        match object {
+            Some(o) if self.format.ante && matches!(o.zone, ZoneId::Library(_)) => {
+                self.ante_object(id, o.owner)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The names CR 702.106a offers, the same for every player.

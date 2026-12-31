@@ -266,6 +266,9 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
             .or_else(|| {
                 a.effects.iter().find_map(|e| match e {
                     // A printed ability that changes damage is a REPLACEMENT ability.
+                    StaticEffect::Rule(rule) if super::damage_rules::keeps_damage(rule) => {
+                        super::damage_rules::damage_rule_fault(rule)
+                    }
                     StaticEffect::Rule(rule) if rule.kind == RuleKind::DamageRule => {
                         Some("a static ability has no DAMAGE_RULE".into())
                     }

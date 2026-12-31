@@ -37,6 +37,26 @@ fn movement(step: &Instruction) -> Option<&Instruction> {
             face_down: None | Some(false),
             ..
         } => Some(step),
+        // docs/EXT-DIGITAL.md. The cards that these actions find or make.
+        I::NativeEffect(n)
+            if n.id == "native.digital"
+                && n.params
+                    .get("kind")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|k| {
+                        matches!(
+                            k,
+                            "CONJURE"
+                                | "CONJURE_RANDOM"
+                                | "CONJURE_FROM_BOOK"
+                                | "DUPLICATE"
+                                | "DRAFT"
+                                | "SEEK"
+                        )
+                    }) =>
+        {
+            Some(step)
+        }
         I::ChooseFrom { body, .. }
         | I::May { body, .. }
         | I::If {
@@ -396,9 +416,25 @@ impl Instruction {
                 captures,
                 this_turn,
                 duration,
+                terms,
+                one_shot,
                 ..
             } => {
                 use super::DurationAST as D;
+                if let Some(terms) = terms {
+                    if **terms == super::DelayedTerms::default() {
+                        return Err("empty terms of a delayed trigger".to_owned());
+                    }
+                    if terms.uses.is_some_and(|n| n < 2) || terms.uses.is_some() && *one_shot {
+                        return Err("`uses` is 2 or more and excludes `oneShot`".to_owned());
+                    }
+                    if [terms.not_this_turn, terms.boon].contains(&Some(false)) {
+                        return Err("`notThisTurn` and `boon` are true or absent".to_owned());
+                    }
+                    if terms.not_this_turn.is_some() && *this_turn == Some(true) {
+                        return Err("`notThisTurn` contradicts `thisTurn`".to_owned());
+                    }
+                }
                 if duration.is_some()
                     && (*this_turn == Some(true)
                         || !matches!(
@@ -675,8 +711,17 @@ impl Instruction {
                 before,
                 controller_bind,
                 previous_bind,
+                bind_hidden,
             } => {
                 check_bound_var(bind)?;
+                if bind_hidden == &Some(false)
+                    || bind_hidden.is_some()
+                        && (before.is_some()
+                            || controller_bind.is_some()
+                            || previous_bind.is_some())
+                {
+                    return Err("bindHidden is true or absent, and stands alone".into());
+                }
                 if let Some(player) = controller_bind {
                     check_bound_var(player)?;
                     if player == bind {
@@ -701,6 +746,7 @@ impl Instruction {
                                 | I::CounterSpell { .. }
                                 | I::Draw { .. }
                                 | I::SearchLibrary { .. }
+                                | I::NativeEffect(_)
                                 | I::Move {
                                     to_zone: crate::expr::Zone::Battlefield,
                                     ..
@@ -872,8 +918,15 @@ impl Instruction {
                 }
             }
             I::ChooseMode {
-                min, max, modes, ..
+                min,
+                max,
+                modes,
+                hidden,
+                ..
             } => {
+                if *hidden == Some(false) {
+                    return Err("`hidden` is true or absent".into());
+                }
                 check_non_empty(modes, "modes")?;
                 let mut seen = std::collections::BTreeSet::new();
                 for mode in modes {
@@ -960,6 +1013,7 @@ impl Instruction {
                 one_shot,
                 this_turn,
                 duration,
+                terms,
             } => {
                 crate::ability::put_targets(m, targets.as_ref())?;
                 m.serialize_entry("trigger", trigger)?;
@@ -967,6 +1021,13 @@ impl Instruction {
                 put_opt(m, "captures", captures.as_ref())?;
                 put_opt(m, "thisTurn", this_turn.as_ref())?;
                 put_opt(m, "duration", duration.as_ref())?;
+                if let Some(terms) = terms {
+                    put_opt(m, "uses", terms.uses.as_ref())?;
+                    put_opt(m, "player", terms.player.as_ref())?;
+                    put_opt(m, "interveningIf", terms.intervening_if.as_ref())?;
+                    put_opt(m, "notThisTurn", terms.not_this_turn.as_ref())?;
+                    put_opt(m, "boon", terms.boon.as_ref())?;
+                }
                 m.serialize_entry("oneShot", one_shot)
             }
             I::ReflexiveTrigger {
@@ -1056,7 +1117,9 @@ impl Instruction {
                 before,
                 controller_bind,
                 previous_bind,
+                bind_hidden,
             } => {
+                put_opt(m, "bindHidden", bind_hidden.as_ref())?;
                 put_opt(m, "before", before.as_ref())?;
                 put_opt(m, "controllerBind", controller_bind.as_ref())?;
                 put_opt(m, "previousBind", previous_bind.as_ref())?;
@@ -1125,7 +1188,9 @@ impl Instruction {
                 min,
                 max,
                 modes,
+                hidden,
             } => {
+                put_opt(m, "hidden", hidden.as_ref())?;
                 m.serialize_entry("chooser", chooser)?;
                 m.serialize_entry("min", min)?;
                 m.serialize_entry("max", max)?;

@@ -1208,7 +1208,7 @@ impl World {
     }
 
     // The counters of each kind with which a card enters.
-    fn entry_amounts(
+    pub(super) fn entry_amounts(
         &self,
         ctx: &EvalContext,
         counters: Option<BTreeMap<String, fineprint_dsl::expr::ValueExpressionAST>>,
@@ -2264,6 +2264,9 @@ impl EffectHost for World {
             })
             .collect();
         self.detect_events(&events)
+    }
+    fn ante_card(&mut self, card: ObjectId) -> Result<(), Interrupt> {
+        self.ante_from_library(card)
     }
     fn supports_live_prevention(&self) -> bool {
         true

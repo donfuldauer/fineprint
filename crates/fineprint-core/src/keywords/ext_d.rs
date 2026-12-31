@@ -621,6 +621,7 @@ fn delayed_at(
     effect: Vec<Instruction>,
 ) -> Instruction {
     Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: Trigger::PhaseStep {
             step,

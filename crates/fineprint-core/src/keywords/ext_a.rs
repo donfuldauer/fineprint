@@ -1637,6 +1637,7 @@ fn expand_epic(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         lock_affected_set: None,
     };
     let k1 = Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: your_upkeep(),
         effect: vec![Instruction::CopySpellOrAbility {

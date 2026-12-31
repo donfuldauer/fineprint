@@ -244,6 +244,7 @@ impl World {
             .get(&p)
             .filter(|&&(h, _)| h == id)
             .ok_or_else(|| failure("companion unavailable".into()))?;
+        self.add_later(card);
         let object = self
             .zones
             .enter_from_outside(

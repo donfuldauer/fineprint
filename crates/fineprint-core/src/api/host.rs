@@ -232,6 +232,35 @@ impl crate::layers::statics::StaticFacts for World {
     fn unspent_mana(&self, player: PlayerId, kind: Option<&str>) -> i64 {
         World::unspent_mana(self, player, kind)
     }
+    fn noted_fact(&self, player: PlayerId, key: &str) -> Option<i64> {
+        match key {
+            "controller.boons" => Some(self.play.hooks.flow.delayed.boons(player)),
+            "controller.spellsCastNotFromStartingDeck" => Some(self.foreign_casts(player)),
+            _ => None,
+        }
+    }
+    fn marks(&self, id: ObjectId) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.events.markers().damage(id) > 0 {
+            out.push("MARKED_DAMAGE");
+        }
+        if let Some(o) = self.zones.object(id) {
+            let holder = match o.zone {
+                ZoneId::Stack => self
+                    .play
+                    .stack
+                    .iter()
+                    .find(|e| e.id == id)
+                    .map(|e| e.controller),
+                ZoneId::Battlefield => self.permanents.get(id).map(|p| p.controller()),
+                _ => None,
+            };
+            if holder.is_none_or(|p| p == o.owner) && self.from_starting_deck(o.card) {
+                out.push("STARTING_DECK");
+            }
+        }
+        out
+    }
     fn crime_this_turn(&self, player: PlayerId) -> bool {
         self.play.crimes.contains(&player)
     }
@@ -1907,7 +1936,8 @@ impl TurnHost for World {
                     .map_err(|e| failure(format!("departure replacement cleanup: {e:?}")))?;
             }
         }
-        self.events.markers_mut().clear_all_damage();
+        let kept = self.damage_kept();
+        self.events.markers_mut().clear_damage_except(&kept);
         let active = self
             .game
             .turn_order()
@@ -2248,6 +2278,8 @@ mod feat_24_tests;
 mod feat_25_tests;
 #[cfg(test)]
 mod feat_26_tests;
+#[cfg(test)]
+mod feat_27_tests;
 #[cfg(test)]
 mod feat_2_tests;
 #[cfg(test)]

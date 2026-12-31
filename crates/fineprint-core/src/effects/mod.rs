@@ -102,8 +102,8 @@ pub use tokens::{
     token_spec_from_vocabulary,
 };
 pub(crate) use tokens::{
-    check_modifiers, chosen_qualities, copy_exceptions, copy_originals, freeze_size, inline_template,
-    value_exceptions,
+    check_modifiers, chosen_qualities, copy_exceptions, copy_originals, freeze_size,
+    inline_template, value_exceptions,
 };
 pub(crate) use zones::choose_evidence;
 pub use zones::execute_zone_instruction;
@@ -221,6 +221,10 @@ pub trait EffectHost: InterpEnv {
     /// Notes how much life the running LOSE_LIFE instruction made players lose, for
     /// [`InterpEnv::life_lost_this_way`].
     fn record_life_lost(&mut self, _amount: i64) {}
+    /// CR 407.2. Puts a card of a library into the ante, if this game has one.
+    fn ante_card(&mut self, _card: ObjectId) -> Result<(), Interrupt> {
+        Err(unsupported("MOVE to ANTE"))
+    }
     /// How much of `amount` damage from `source` to the permanent `target` would be excess damage.
     /// `None` for a host that can't tell.
     fn excess_of(&self, _source: ObjectId, _target: ObjectId, _amount: i64) -> Option<i64> {

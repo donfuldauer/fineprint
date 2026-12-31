@@ -780,6 +780,9 @@ pub enum PredicateAST {
         attr: SharedAttr,
         /// The comparison objects (JSON `withAny`).
         with_any: Box<ObjectSelectorAST>,
+        /// The subject has instead one of the creature types that the most of the comparison
+        /// objects have (JSON `mostCommon`, only with `CREATURE_TYPE`).
+        most_common: bool,
     },
     /// `CONTROLS` with `selector` and optionally `player`.
     Controls {
@@ -1675,10 +1678,21 @@ impl PredicateAST {
             "HAS_ATTACHED" => PredicateAST::HasAttached {
                 selector: Box::new(ObjectSelectorAST::from_json(o.req("selector")?)?),
             },
-            "SHARES" if o.has("withAny") => PredicateAST::SharesAny {
-                attr: SharedAttr::from_json(o.req("attr")?)?,
-                with_any: Box::new(ObjectSelectorAST::from_json(o.req("withAny")?)?),
-            },
+            "SHARES" if o.has("withAny") => {
+                let attr = SharedAttr::from_json(o.req("attr")?)?;
+                let most_common = match o.opt("mostCommon")? {
+                    None => false,
+                    Some(Value::Bool(true)) if attr == SharedAttr::CreatureType => true,
+                    Some(_) => {
+                        return Err("mostCommon can only be true, with CREATURE_TYPE".into());
+                    }
+                };
+                PredicateAST::SharesAny {
+                    attr,
+                    with_any: Box::new(ObjectSelectorAST::from_json(o.req("withAny")?)?),
+                    most_common,
+                }
+            }
             "SHARES" => PredicateAST::Shares {
                 attr: SharedAttr::from_json(o.req("attr")?)?,
                 with: ReferenceAST::from_json(o.req("with")?)?,
@@ -1872,9 +1886,17 @@ impl Members for PredicateAST {
                 m.serialize_entry("attr", attr)?;
                 m.serialize_entry("with", with)
             }
-            PredicateAST::SharesAny { attr, with_any } => {
+            PredicateAST::SharesAny {
+                attr,
+                with_any,
+                most_common,
+            } => {
                 m.serialize_entry("attr", attr)?;
-                m.serialize_entry("withAny", with_any)
+                m.serialize_entry("withAny", with_any)?;
+                if *most_common {
+                    m.serialize_entry("mostCommon", most_common)?;
+                }
+                Ok(())
             }
             PredicateAST::Controls { selector, player } => {
                 m.serialize_entry("selector", selector)?;

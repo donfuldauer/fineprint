@@ -183,6 +183,15 @@ impl ObjectMarkers {
         }
     }
 
+    /// Like [`ObjectMarkers::clear_all_damage`], but the damage on `kept` stays.
+    pub(crate) fn clear_damage_except(&mut self, kept: &std::collections::BTreeSet<ObjectId>) {
+        if kept.is_empty() {
+            return self.clear_all_damage();
+        }
+        self.layer_change.mark(crate::layers::Invalidation::Status);
+        Arc::make_mut(&mut self.damage).retain(|id, _| kept.contains(id));
+    }
+
     /// Whether `card` was created as a token (CR 111.6: a token isn't a card; the id names
     /// its physical stand-in).
     #[must_use]

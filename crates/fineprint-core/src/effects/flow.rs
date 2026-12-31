@@ -150,11 +150,12 @@ pub trait FlowHost: ContinuousHost {
         None
     }
     /// CR 400.7j. A departed permanent and its new public card identity,
-    /// if any. Hidden destinations and tokens have no destination binding.
+    /// if any. Tokens have no destination binding, and hidden destinations only with `hidden`.
     fn departures(
         &self,
         _mark: u64,
         _action: &Instruction,
+        _hidden: bool,
     ) -> Option<Vec<(ObjectId, Option<ObjectId>)>> {
         None
     }
@@ -221,6 +222,7 @@ fn dispatch<H: FlowHost>(
             before,
             controller_bind,
             previous_bind,
+            bind_hidden: _,
         } if before.is_some() || controller_bind.is_some() || previous_bind.is_some() => {
             follow_departures(
                 host,
@@ -256,7 +258,14 @@ fn dispatch<H: FlowHost>(
             let objects = if matches!(instruction, Instruction::FollowDamage { .. }) {
                 host.damage_recipients(mark)
             } else {
-                host.departures(mark, action).map(|changes| {
+                let hidden = matches!(
+                    instruction,
+                    Instruction::FollowMove {
+                        bind_hidden: Some(true),
+                        ..
+                    }
+                );
+                host.departures(mark, action, hidden).map(|changes| {
                     let changes = changes
                         .into_iter()
                         .filter(|(old, _)| entering.as_ref().is_none_or(|e| e.contains(old)))
@@ -467,7 +476,11 @@ fn dispatch<H: FlowHost>(
             min,
             max,
             modes,
-        } => choose_mode(host, choices, ctx, chooser, *min, *max, modes),
+            hidden,
+        } => {
+            let secret = *hidden == Some(true);
+            choose_mode(host, choices, ctx, (chooser, secret), *min, *max, modes)
+        }
         Instruction::Vote {
             voters,
             choice,
@@ -521,6 +534,14 @@ pub(crate) fn choose_word<H: FlowHost>(
         {
             // CR 608.2d. A closed list: "a basic land type", "artifact or creature".
             words.clone()
+        } else if let (ChoiceKind::CreatureType, Some(ChoiceCandidates::Selector(among))) =
+            (spec.kind, &spec.candidates)
+        {
+            // The most prevalent creature types among those cards.
+            let ids = objects_of(host, ctx, among)?;
+            crate::interp::most_common_types(host, &ids)
+                .into_iter()
+                .collect()
         } else if spec.candidates.is_some() {
             return Err(unsupported("unsupported word restriction"));
         } else {
@@ -1469,7 +1490,7 @@ fn follow_departures<H: FlowHost>(
         return Ok(());
     }
     let records = host
-        .departures(mark, action)
+        .departures(mark, action, false)
         .ok_or_else(|| unsupported("missing departure journal"))?;
     let mut groups = BTreeMap::<Option<PlayerId>, Vec<(ObjectId, Option<ObjectId>)>>::new();
     for (old, new) in records {
@@ -1845,7 +1866,7 @@ fn choose_mode<H: FlowHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
-    chooser: &PlayerSelectorAST,
+    (chooser, secret): (&PlayerSelectorAST, bool),
     min: u32,
     max: u32,
     modes: &[InstructionMode],
@@ -1866,14 +1887,15 @@ fn choose_mode<H: FlowHost>(
             (0..n).collect()
         } else {
             let labels: Vec<String> = modes.iter().map(|m| m.id.clone()).collect();
-            let spec = default_spec(ChoiceKind::Mode);
+            let mut spec = default_spec(ChoiceKind::Mode);
+            spec.hidden = secret.then_some(true);
             let r = resolved(
                 ctx,
                 who,
                 ResolvedCandidates::Strings(labels),
                 u64::from(min),
                 u64::from(max),
-                Vec::new(),
+                if secret { vec![who] } else { Vec::new() },
                 "CR 608.2d",
             );
             let Generated::Ask(request) = generate_request(choices.next_request_id(), &spec, r)?

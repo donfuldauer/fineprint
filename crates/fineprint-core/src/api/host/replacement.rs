@@ -599,8 +599,15 @@ pub(super) fn entry_type_fault(choice: &fineprint_dsl::choice::ChoiceSpec) -> Op
         ChoiceKind::CreatureType,
     );
     expected.hidden = choice.hidden;
+    if matches!(
+        choice.candidates,
+        Some(fineprint_dsl::choice::ChoiceCandidates::Selector(_))
+    ) {
+        expected.candidates.clone_from(&choice.candidates);
+    }
     (*choice != expected).then_some(
-        "an entry choice of a creature type has the CONTROLLER as chooser and can only set hidden",
+        "an entry choice of a creature type has the CONTROLLER as chooser and can only set hidden \
+         and a SELECTOR",
     )
 }
 
@@ -4425,8 +4432,26 @@ impl World {
                             if let Some(why) = entry_type_fault(choice) {
                                 return Err(unsupported(why));
                             }
-                            let types = self.vocabulary.subtypes_of("Creature");
-                            let types = types.map(str::to_owned).collect();
+                            let types: Vec<String> = match &choice.candidates {
+                                // The most prevalent types among the cards of the selector.
+                                Some(fineprint_dsl::choice::ChoiceCandidates::Selector(among)) => {
+                                    let mut ctx = crate::interp::EvalContext::new(controller);
+                                    ctx.source = Some(rule.source);
+                                    let ids = crate::interp::select_objects(self, &ctx, among)
+                                        .map_err(|e| failure(e.to_string()))?
+                                        .items;
+                                    crate::interp::most_common_types(self, &ids)
+                                        .into_iter()
+                                        .collect()
+                                }
+                                _ => {
+                                    let types = self.vocabulary.subtypes_of("Creature");
+                                    types.map(str::to_owned).collect()
+                                }
+                            };
+                            if types.is_empty() && choice.candidates.is_some() {
+                                continue;
+                            }
                             let hidden = choice.hidden == Some(true);
                             let value = creature_type(c, controller, rule.source, types, hidden)?;
                             plan.values.push((

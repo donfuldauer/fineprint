@@ -1452,6 +1452,23 @@ impl Targets {
                 sentence.0 = before;
             }
             sentence.1 = pair.as_span().end();
+            // "You may A and B" offers both. The second step can't stand outside the offer.
+            if pair.as_rule() == Rule::optional
+                && let Some(next) = clauses.peek()
+                && let (Some(from), Some(to)) = (
+                    sentence.1.checked_sub(written.1),
+                    next.as_span().start().checked_sub(written.1),
+                )
+                && written.0.get(from..to) == Some(" and ")
+                && next.as_str().split_once(' ').is_some_and(|(verb, _)| {
+                    matches!(
+                        verb,
+                        "create" | "discard" | "draw" | "exile" | "mill" | "put" | "sacrifice"
+                    )
+                })
+            {
+                return None;
+            }
             let clause_kind = if pair.as_rule() == Rule::computed {
                 pair.clone().into_inner().next()?.as_rule()
             } else {

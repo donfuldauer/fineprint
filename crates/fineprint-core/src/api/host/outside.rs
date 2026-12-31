@@ -210,6 +210,7 @@ impl World {
         pool: OutsidePool,
         request: MoveRequest,
     ) -> Result<ObjectId, Interrupt> {
+        self.add_later(card);
         let id = self
             .zones
             .enter_from_outside(&mut self.ids, player, card, pool, request)

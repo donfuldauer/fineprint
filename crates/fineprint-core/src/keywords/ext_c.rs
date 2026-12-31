@@ -881,6 +881,7 @@ fn expand_myriad(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     // CR 702.116a: "If one or more tokens are created this way, exile the tokens at end of
     // combat." A one-shot delayed trigger (CR 603.7) capturing the tokens now.
     let exile_later = Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger: Trigger::PhaseStep {
             step: StepId::EndOfCombat,
@@ -998,6 +999,7 @@ fn expand_fabricate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let n = count_n(a)?;
     let servo = inline_token(&["Artifact", "Creature"], &["Servo"], &[], &[]);
     let choose = Instruction::ChooseMode {
+        hidden: None,
         chooser: controller(),
         min: 1,
         max: 1,

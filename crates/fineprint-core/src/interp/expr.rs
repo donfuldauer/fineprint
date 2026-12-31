@@ -195,6 +195,26 @@ fn attached_state(
 // CR 105.2, 201.2, 205.2, 205.3. An empty set shares nothing,
 // even with another empty set. Only subtypes of the requested class
 // participate, regardless of the combination of card types.
+/// The creature types that the most of the objects have (CR 205.3m), several with a tie.
+pub(crate) fn most_common_types(
+    env: &dyn InterpEnv,
+    ids: &[ObjectId],
+) -> std::collections::BTreeSet<String> {
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    if let Ok(vocab) = fineprint_dsl::vocab::RulesVocabulary::bundled() {
+        for view in ids.iter().filter_map(|&id| env.object(id)) {
+            for name in &view.characteristics.subtypes {
+                if vocab.is_subtype_of("Creature", name) {
+                    *counts.entry(name.clone()).or_default() += 1;
+                }
+            }
+        }
+    }
+    let most = counts.values().max().copied();
+    counts.retain(|_, n| Some(*n) == most);
+    counts.into_keys().collect()
+}
+
 fn shares(a: &ObjectView, b: &ObjectView, attr: fineprint_dsl::expr::SharedAttr) -> bool {
     use fineprint_dsl::expr::SharedAttr as A;
     let x = &a.characteristics;
@@ -956,10 +976,19 @@ fn eval_pred(
             }
         }
         // CR 201.2. The subject itself is no object to share with.
-        PredicateAST::SharesAny { attr, with_any } => {
+        PredicateAST::SharesAny {
+            attr,
+            with_any,
+            most_common,
+        } => {
             let Subject::Object(candidate) = subject else {
                 return Ok(false);
             };
+            if *most_common {
+                let ids = select_objects(env, ctx, with_any)?.items;
+                let types = most_common_types(env, &ids);
+                return Ok(!types.is_disjoint(&candidate.characteristics.subtypes));
+            }
             select_objects(env, ctx, with_any)?
                 .items
                 .into_iter()
@@ -1510,6 +1539,8 @@ pub fn eval_value(
                 key.as_str(),
                 "game.dayNight"
                     | "controller.startedGame"
+                    | "controller.boons"
+                    | "controller.spellsCastNotFromStartingDeck"
                     | "controller.turnsTaken"
                     | "controller.startingLife"
                     | "controller.permanentLeft"

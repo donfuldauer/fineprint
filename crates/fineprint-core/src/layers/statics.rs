@@ -50,6 +50,15 @@ pub(crate) trait StaticFacts {
     fn crime_this_turn(&self, player: PlayerId) -> bool;
     fn declared_attacker(&self, id: ObjectId) -> bool;
     fn starting_life(&self, player: PlayerId) -> i64;
+    /// A number that the match keeps about the player under `key`.
+    fn noted_fact(&self, _player: PlayerId, _key: &str) -> Option<i64> {
+        None
+    }
+    /// What the match knows about an object besides its permanent state: `MARKED_DAMAGE`, and
+    /// `STARTING_DECK` for a card from the starting deck of its controller or, without one, owner.
+    fn marks(&self, _id: ObjectId) -> Vec<&'static str> {
+        Vec::new()
+    }
     fn started_game(&self, player: PlayerId) -> Option<i64>;
     fn day_night_fact(&self) -> i64;
     /// The player's unspent mana, of the type with that letter or of all.
@@ -608,6 +617,9 @@ fn populate(board: &Board<'_>, subject: &mut ObjectView) {
         for key in facts.chronicle().designations(id, subject.controller) {
             subject.designations.insert(key.into());
         }
+        for key in facts.marks(id) {
+            subject.designations.insert(key.into());
+        }
     }
     if let Some(p) = board.permanents.get(id) {
         // CR 701.37b, 701.64b, 702.112b. These designations do not depend
@@ -904,6 +916,9 @@ impl InterpEnv for StaticEnv<'_> {
             }
             "game.dayNight" => return Some(self.board.starting?.day_night_fact()),
             "controller.startedGame" => return self.board.starting?.started_game(player),
+            "controller.boons" | "controller.spellsCastNotFromStartingDeck" => {
+                return self.board.starting?.noted_fact(player, key);
+            }
             "controller.startingLife" => return Some(self.board.starting?.starting_life(player)),
             "game.hasMonarch" => {
                 return Some(i64::from(self.players().into_iter().any(|p| {
@@ -1263,6 +1278,9 @@ fn expression(
             if matches!(
                 key.as_str(),
                 "controller.partySize"
+                    | "intensity"
+                    | "controller.boons"
+                    | "controller.spellsCastNotFromStartingDeck"
                     | "controller.opponents"
                     | "game.handTotal"
                     | "opponent.highestLife"
@@ -2775,6 +2793,9 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
         ValueExpressionAST::Memory(key) => matches!(
             key.as_str(),
             "controller.partySize"
+                | "intensity"
+                | "controller.boons"
+                | "controller.spellsCastNotFromStartingDeck"
                 | "game.handTotal"
                 | "opponent.largestHand"
                 | "game.dayNight"

@@ -291,6 +291,7 @@ fn gen_choose_mode(rng: &mut Pcg64Dxsm, depth: u32) -> Instruction {
     let max = pick(rng, n + 1);
     let min = pick(rng, max + 1);
     Instruction::ChooseMode {
+        hidden: None,
         chooser: gen_player(rng),
         min: u32::try_from(min).expect("small"),
         max: u32::try_from(max).expect("small"),
@@ -616,7 +617,7 @@ for_each_target: None,
         }
         60 => {
             let this_turn=maybe(rng,|rng|pick(rng,2)==0);
-            I::CreateDelayedTrigger {
+            I::CreateDelayedTrigger { terms: None,
             targets: None,
             trigger: gen_trigger(rng),
             effect: gen_instrs(rng, d),
@@ -804,7 +805,7 @@ for_each_target: None,
             objects: sel(rng),
             unblocks: false,
         },
-        79 => I::FollowMove {
+        79 => I::FollowMove { bind_hidden: None,
             bind: var(rng),
             before: maybe(rng, |r|gen_pred(r,1)),
             controller_bind: maybe(rng, |_|"$capturedController".to_owned()),

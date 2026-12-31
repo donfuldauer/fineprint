@@ -75,15 +75,20 @@ impl Names {
             }
             for name in std::iter::once(&r.name).chain(r.faces.first().map(|f| &f.name)) {
                 let id = &r.card_def_id;
-                names
-                    .0
-                    .entry(name.to_ascii_lowercase())
-                    .and_modify(|other| {
-                        if other.as_ref() != Some(id) {
-                            *other = None;
-                        }
-                    })
-                    .or_insert_with(|| Some(id.clone()));
+                // Rules texts have the vocabulary of this engine also inside the names of cards.
+                let translated = crate::import::terms::rules_text(name, "");
+                let keys = [name.to_ascii_lowercase(), translated.to_ascii_lowercase()];
+                for key in keys.into_iter().collect::<BTreeSet<_>>() {
+                    names
+                        .0
+                        .entry(key)
+                        .and_modify(|other| {
+                            if other.as_ref() != Some(id) {
+                                *other = None;
+                            }
+                        })
+                        .or_insert_with(|| Some(id.clone()));
+                }
             }
         }
         let digital = records
@@ -209,7 +214,7 @@ impl Names {
     ) -> Option<()> {
         use fineprint_dsl::ability::{EventKind, Trigger};
         let mut linked = BTreeSet::new();
-        if printed.to_ascii_lowercase().contains("one-time boon with ") && !line.ast.is_empty() {
+        if printed.to_ascii_lowercase().contains("-time boon with ") && !line.ast.is_empty() {
             linked.insert("boon");
         }
         for ability in &line.ast {
@@ -309,7 +314,9 @@ impl Names {
                             params["definition"] = json!(id);
                             "conjure"
                         }
-                        "INTENSIFY" => "intensity",
+                        "INTENSIFY" | "INTENSITY" => "intensity",
+                        "INCORPORATE" => "incorporate",
+                        "CONJURE_RANDOM" => "conjure",
                         "HEIST" => "heist",
                         "SEEK" => {
                             if params["objects"]["pred"] == "HAS_NAME"
@@ -365,8 +372,8 @@ impl Names {
     }
 }
 
-// REQ-FMT-004. The initial amount must be supplied by this same face.
-// Reject orphaned numeric reads as well as mutations in paper definitions.
+// REQ-FMT-004. Without a printed amount the intensity of a digital card starts at 0.
+// Reject numeric reads as well as mutations in paper definitions.
 pub(super) fn bind_intensity(
     record: &NormalizedCardRecord,
     face: &super::TokenizedFace,
@@ -378,7 +385,7 @@ pub(super) fn bind_intensity(
         .flat_map(|line| &line.ast)
         .filter(|a| matches!(a,AbilityAST::Keyword(k) if k.keyword=="STARTING_INTENSITY"))
         .count();
-    if markers == 1 && record.digital_only {
+    if markers <= 1 && record.digital_only {
         unsupported.retain(|name| !name.eq_ignore_ascii_case("intensity"));
         return;
     }
@@ -453,7 +460,10 @@ impl Targets {
         let mut fields = pair.into_inner().peekable();
         let mut n = 1;
         let params = match action {
-            Rule::digital_boon => return boon(vocab, fields.next()?.as_str()),
+            Rule::digital_boon => {
+                let uses = quantity(fields.next()?.as_str())?;
+                return boon(vocab, fields.next()?.as_str(), uses);
+            }
             Rule::digital_link => {
                 let action = fields.next()?;
                 let change = fields.next()?;
@@ -789,13 +799,12 @@ pub(super) fn perpetual<'i>(
 // EXT-DIGITAL, CR 603.7. A one-time boon registers a delayed ability
 // without a turn limit. Targets are announced when that ability triggers.
 // It has no independent permanent to supply SELF or linked information.
-fn boon(vocab: &fineprint_dsl::vocab::RulesVocabulary, text: &str) -> Option<Value> {
+fn boon(vocab: &fineprint_dsl::vocab::RulesVocabulary, text: &str, uses: u32) -> Option<Value> {
     let quoted = super::forms::quoted(vocab, "boon", (0, 0), text)?;
     let [AbilityAST::Triggered(trigger)] = quoted.as_slice() else {
         return None;
     };
-    if trigger.intervening_if.is_some()
-        || trigger.limit.is_some()
+    if trigger.limit.is_some()
         || trigger.modes.is_some()
         || trigger.optional.is_some()
         || trigger.base.condition.is_some()
@@ -807,8 +816,17 @@ fn boon(vocab: &fineprint_dsl::vocab::RulesVocabulary, text: &str) -> Option<Val
     {
         return None;
     }
-    let mut delay = json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":true,
+    let mut delay = json!({"op":"CREATE_DELAYED_TRIGGER","boon":true,
         "trigger":trigger.trigger,"effect":trigger.effect});
+    match uses {
+        0 => return None,
+        1 => delay["oneShot"] = json!(true),
+        _ => delay["uses"] = json!(uses),
+    }
+    // A boon isn't used up by an event while the condition is false.
+    if let Some(condition) = &trigger.intervening_if {
+        delay["interveningIf"] = json!(condition);
+    }
     if let Some(targets) = &trigger.targets {
         delay["targets"] = json!(targets);
     }
@@ -1008,10 +1026,27 @@ mod tests {
         }
         for t in [
             r#"You get a one-time boon with "Draw a card.""#,
-            r#"You get a two-time boon with "Whenever a creature enters, draw a card.""#,
-            r#"You get a one-time boon with "When you gain life, if you control a creature, draw a card.""#,
+            r#"You get a zero-time boon with "Whenever a creature enters, draw a card.""#,
         ] {
             assert!(!parser.parse(&example(t, "Boon")).fully_parsed(), "{t}");
+        }
+        for (t, member) in [
+            (
+                r#"You get a two-time boon with "Whenever a creature enters, draw a card.""#,
+                "uses",
+            ),
+            (
+                r#"You get a one-time boon with "When you gain life, if you control a creature, draw a card.""#,
+                "interveningIf",
+            ),
+        ] {
+            let card = parser.parse(&example(t, "Boon"));
+            assert!(card.fully_parsed(), "{t}: {:?}", card.abilities);
+            let ast = serde_json::to_value(&card.abilities[0][0].ast[0]).unwrap();
+            let delay = &ast["effect"][0];
+            assert_eq!(delay["boon"], true);
+            assert_eq!(delay.get("oneShot").is_none(), member == "uses");
+            assert!(delay.get(member).is_some(), "{t}");
         }
     }
 
@@ -1145,7 +1180,8 @@ mod tests {
             assert!(parsed.fully_parsed(), "{body}: {:?}", parsed.abilities);
             input.digital_only = false;
             assert!(!g.parse(&input).fully_parsed());
-            assert!(!g.parse(&example(body, "Intensity")).fully_parsed());
+            // Without a printed amount it starts at 0.
+            assert!(g.parse(&example(body, "Intensity")).fully_parsed());
         }
     }
 

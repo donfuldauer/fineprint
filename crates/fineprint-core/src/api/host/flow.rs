@@ -743,6 +743,7 @@ impl FlowHost for World {
         &self,
         mark: u64,
         action: &Instruction,
+        hidden: bool,
     ) -> Option<Vec<(ObjectId, Option<ObjectId>)>> {
         use crate::events::Outcome;
         use crate::interp::InterpEnv;
@@ -778,6 +779,10 @@ impl FlowHost for World {
                 ..
             } => ZoneChangeCause::Exile,
             Instruction::SearchLibrary { .. } => ZoneChangeCause::Other,
+            // docs/EXT-DIGITAL.md. The action itself noted what it found or made.
+            Instruction::NativeEffect(n) if n.id == "native.digital" => {
+                return Some(self.digital_results());
+            }
             _ => return None,
         };
         // CR 701.23. A found card that stays in a library keeps its identity there.
@@ -822,8 +827,9 @@ impl FlowHost for World {
                 // requires actual arrival in exile. Only this incarnation
                 // can be seen, even if the card has already moved again.
                 if *cause == expected && (m.old != m.new || stays) && arrival(m.to) {
-                    let public = (stays || self.zones.is_public_info(m.new) == Some(true))
-                        && self.object(m.new).is_some_and(|o| !o.is_token);
+                    let public =
+                        (stays || hidden || self.zones.is_public_info(m.new) == Some(true))
+                            && self.object(m.new).is_some_and(|o| !o.is_token);
                     ids.insert(m.old, public.then_some(m.new));
                 }
             }

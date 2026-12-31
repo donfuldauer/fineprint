@@ -1407,6 +1407,7 @@ impl World {
         };
         let [
             Instruction::ChooseMode {
+                hidden: None,
                 chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
                 min: 1,
                 max: 1,
@@ -1978,6 +1979,7 @@ impl World {
         };
         if let [
             Instruction::ChooseMode {
+                hidden: None,
                 chooser: PlayerSelectorAST::Ref(ReferenceAST::Controller),
                 min: 1,
                 max: 1,

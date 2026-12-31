@@ -644,6 +644,7 @@ fn delayed_on_self(
     then: impl FnOnce(ObjectSelectorAST) -> Instruction,
 ) -> Instruction {
     Instruction::CreateDelayedTrigger {
+        terms: None,
         targets: None,
         trigger,
         effect: vec![then(bound(var))],

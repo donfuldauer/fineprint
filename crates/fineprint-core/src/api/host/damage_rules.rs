@@ -251,10 +251,47 @@ fn ability_of(rule: &RuleModification) -> Option<ReplacementAbilityAST> {
     Some(a)
 }
 
+/// Whether `rule` keeps the damage on certain permanents during the cleanup step (CR 514.2).
+pub(super) fn keeps_damage(rule: &RuleModification) -> bool {
+    rule.kind == RuleKind::DamageRule
+        && rule
+            .params
+            .get("action")
+            .is_some_and(|v| v == "KEEP_DAMAGE")
+}
+
+impl World {
+    /// CR 514.2. The permanents from which this cleanup step removes no damage.
+    pub(super) fn damage_kept(&self) -> BTreeSet<ObjectId> {
+        let rules: Vec<_> = self
+            .play
+            .rules
+            .entries(RuleKind::DamageRule)
+            .iter()
+            .filter(|e| keeps_damage(&e.modification))
+            .collect();
+        if rules.is_empty() {
+            return BTreeSet::new();
+        }
+        let ids = self.permanents.ids().into_iter();
+        ids.filter(|&id| rules.iter().any(|e| self.combat_selects(e, "objects", id)))
+            .collect()
+    }
+}
+
 /// REQ-ING-008. Why play would never apply the rule `rule`, or would apply it too often.
 pub(super) fn damage_rule_fault(rule: &RuleModification) -> Option<String> {
     if rule.kind != RuleKind::DamageRule {
         return None;
+    }
+    if keeps_damage(rule) {
+        let objects = rule.params.get("objects").cloned().unwrap_or_default();
+        let sound = rule
+            .params
+            .keys()
+            .all(|k| k == "action" || k.trim_start_matches("bound:") == "objects")
+            && serde_json::from_value::<fineprint_dsl::expr::ObjectSelectorAST>(objects).is_ok();
+        return (!sound).then(|| "KEEP_DAMAGE needs `objects` and nothing else".into());
     }
     let Some(a) = ability_of(rule) else {
         return Some("DAMAGE_RULE needs a REPLACEMENT ability".into());

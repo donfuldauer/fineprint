@@ -908,6 +908,21 @@ impl World {
                 mana: face.mana_cost.clone()?,
             }]);
         }
+        // CR 202.3. The generic price is the mana value of the card, 0 without a mana cost.
+        if rule.kind == RuleKind::AltCostGrant && rule.params.contains_key("costFromManaValue") {
+            if rule.params.remove("costFromManaValue") != Some(true.into()) {
+                return None;
+            }
+            let cost = face.mana_cost.as_ref();
+            let value = crate::objects::mana_value(
+                &crate::objects::ManaValueSubject::Plain { mana_cost: cost },
+                crate::objects::ManaValueContext::OffStack,
+            );
+            let price = format!("{{{value}}}").parse().ok()?;
+            let rest = rule.cost.take().unwrap_or_default();
+            let mana = CostAST::PayMana { mana: price };
+            rule.cost = Some(std::iter::once(mana).chain(rest).collect());
+        }
         // CR 118.6, 702.138a. A card without a mana cost can't escape for a cost with it.
         if rule.kind == RuleKind::AltCostGrant
             && rule.params.get("keyword").is_some_and(|k| k == "ESCAPE")
@@ -4790,6 +4805,7 @@ impl PayState for World {
     }
 
     fn record_cast(&mut self, p: PlayerId, id: ObjectId, h: SpellHistory) {
+        self.note_foreign_cast(p, id);
         if let Some((old, card)) = self.play.command.on_stack.remove(&id) {
             self.play.command.announcing.remove(&old);
             let n = self.play.command.casts.entry(card).or_default();
