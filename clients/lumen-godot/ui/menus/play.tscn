@@ -238,6 +238,32 @@ theme_type_variation = &"SegmentsBox"
 size_flags_vertical = 4
 size_flags_horizontal = 0
 
+[node name="LengthRow" type="BoxContainer" parent="Frame/Scroll/Pad/Body/Lower/Right"]
+unique_name_in_owner = true
+theme_override_constants/separation = 13
+custom_minimum_size = Vector2(0, 38.4)
+
+[node name="Label" type="Label" parent="Frame/Scroll/Pad/Body/Lower/Right/LengthRow"]
+theme_type_variation = &"Hint"
+text = "Match"
+custom_minimum_size = Vector2(70, 0)
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 14
+
+[node name="Length" type="PanelContainer" parent="Frame/Scroll/Pad/Body/Lower/Right/LengthRow"]
+unique_name_in_owner = true
+script = ExtResource("7_segments")
+theme_type_variation = &"SegmentsBox"
+size_flags_vertical = 4
+size_flags_horizontal = 0
+
+[node name="LengthHint" type="Label" parent="Frame/Scroll/Pad/Body/Lower/Right/LengthRow"]
+theme_type_variation = &"Hint"
+text = "Best of 3 goes to the first with two wins. Between games you can swap cards with your sideboard."
+size_flags_horizontal = 3
+size_flags_vertical = 4
+autowrap_mode = 3
+
 [node name="Places" type="Container" parent="Frame/Scroll/Pad/Body/Lower/Right"]
 unique_name_in_owner = true
 script = ExtResource("5_auto_grid")

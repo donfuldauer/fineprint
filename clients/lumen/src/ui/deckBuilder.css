@@ -84,3 +84,20 @@
 .db-tabs button { min-width: 0; padding-inline: .3rem; font-size: .85rem; }
 .db-held { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: .5rem .8rem; border-left: 3px solid var(--lx-gold); background: #ffffff0d; }
 .db-held:empty { padding: 0; border: 0; margin-bottom: -.6rem; }
+
+/* Between two games: the main deck and the sideboard side by side. */
+.lx-side .db-shell { grid-template-rows: auto minmax(0, 1fr) auto; width: min(100%, 72rem); }
+.lx-side .db-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.lx-side h2 { color: var(--lx-gold-hi); font-size: 1.1rem; }
+.lx-side .db-row .cost { display: flex; gap: .1rem; }
+.lx-side .swap { font-size: .8rem; font-weight: 700; padding: .05rem .4rem; border-radius: 1rem; background: #ffffff14; color: var(--lx-gold-hi); }
+.lx-side .swap.in { color: var(--lx-good); } .lx-side .swap.out { color: var(--lx-bad); }
+.lx-side .db-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.2rem; }
+.lx-side .db-foot .db-report { flex: 1 1 14rem; max-height: 6rem; }
+.lx-side .db-foot .field { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; }
+.lx-side .db-foot .actions { margin-left: auto; }
+.lx-side .db-foot .lx-primary { white-space: nowrap; padding-inline: 1.6rem !important; }
+@media (max-width: 46rem) {
+  .lx-side .db-draft { height: 44vh; min-height: 15rem; }
+  .lx-side .db-foot .actions { flex-basis: 100%; }
+}
