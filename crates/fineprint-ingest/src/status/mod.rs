@@ -355,7 +355,17 @@ pub fn build(
             parsed.definition.support_status = SupportStatus::Unsupported;
             out.issue(id, reason);
         }
-        definitions.push(parsed.definition.seal().map_err(|e| e.to_string())?);
+        let mut bare = parsed.definition.clone();
+        definitions.push(match parsed.definition.seal() {
+            Ok(definition) => definition,
+            // REQ-ING-008. A card whose abilities can't be stored is set aside alone, without them.
+            Err(reason) => {
+                out.issue(id, reason.to_string());
+                bare.faces.iter_mut().for_each(|f| f.abilities.clear());
+                bare.support_status = SupportStatus::Unsupported;
+                bare.seal().map_err(|e| e.to_string())?
+            }
+        });
     }
     let mut engine = RulesEngine::new();
     out.rejected(engine.register_card_definitions(definitions));

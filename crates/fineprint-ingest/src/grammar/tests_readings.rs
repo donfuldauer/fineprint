@@ -378,3 +378,21 @@ fn a_spell_notes_the_card_discarded_for_its_kicker() {
     assert!(!noted(kicker, "KEEP_COUNTERS"));
     assert!(!noted(FIRST, "REMEMBER_AT_CAST"));
 }
+
+/// REQ-ING-008. A reading that no definition can hold sets its own card aside, not the import.
+#[test]
+fn a_reading_that_cannot_be_stored_sets_its_card_aside() {
+    let grant = json!({"kind":"STATIC","abilityId":"@","effects":[{"type":"CHAR","layer":"6",
+        "affected":{"ref":"SELF"},"modification":{"op":"ADD_ABILITY","ability":{
+            "kind":"ACTIVATED","abilityId":"@.a","cost":[],"effect":[
+                {"op":"DESTROY","objects":{"ref":"GRANT_SOURCE"}}]}}}]});
+    let set_aside = built(ODD, &[line(0, ODD, ("abilities", json!([grant])))]);
+    let d = &set_aside.definitions[ID];
+    assert_eq!(d.support_status, SupportStatus::Unsupported);
+    assert!(d.faces[0].abilities.is_empty());
+    assert!(
+        set_aside.issues[ID]
+            .iter()
+            .any(|i| i.contains("GRANT_SOURCE"))
+    );
+}
