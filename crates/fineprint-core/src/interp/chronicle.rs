@@ -93,13 +93,16 @@ pub struct Chronicle {
     pub(crate) old_blocks: usize,
     /// CR 702.143. The turn in which each foretold card, as the object in exile, was foretold.
     pub(crate) foretold: BTreeMap<ObjectId, u64>,
+    /// Whose spell, ability or cost exiled each card, as the object in exile, and whether an ability
+    /// did.
+    pub(crate) exilers: BTreeMap<ObjectId, (PlayerId, bool)>,
 
     /// CR 115.1. This turn's announced targets: the spell or activated ability, who announced it,
     /// whether it is a spell, and the object.
     pub(crate) aims: BTreeSet<(ObjectId, (PlayerId, bool), ObjectId)>,
 }
 
-crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims, regenerated, ignored, last_combat, casts, foretold } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed, old_blocks });
+crate::rename::rename_ids!(Chronicle { crewed, crews_resolved, counters, targeted, attacks, mutations, dealt, attacks_now, fought, tapped, surveilled, exploited, attack_counts, struggles, blocks, combat_choices, activations, loyalty_uses, attacked_battle, attacks_ever, aims, regenerated, ignored, last_combat, casts, foretold, exilers } keep { looks, searches, steps, venues, led, dice, life, deeds, deeds_ever, deemed, old_blocks });
 
 impl Chronicle {
     pub(crate) fn is_empty(&self) -> bool {
@@ -320,6 +323,10 @@ impl CanonicalEncode for Chronicle {
         if !self.foretold.is_empty() {
             out.extend_from_slice(b"FORETOLD");
             self.foretold.encode_canonical(out);
+        }
+        if !self.exilers.is_empty() {
+            out.extend_from_slice(b"EXILERS");
+            self.exilers.encode_canonical(out);
         }
         if !self.aims.is_empty() {
             out.extend_from_slice(b"AIMS");

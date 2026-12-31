@@ -553,6 +553,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::BandedWith { .. }
         | PredicateAST::PairedWith { .. }
         | PredicateAST::ExploitedBy { .. }
+        | PredicateAST::ExiledBy { .. }
         | PredicateAST::DrawnThisTurn { .. }
         | PredicateAST::EnteredSinceYourLastTurn
         | PredicateAST::CastFromZone { .. }

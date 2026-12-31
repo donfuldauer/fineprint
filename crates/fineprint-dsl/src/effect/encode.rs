@@ -434,6 +434,20 @@ impl Instruction {
                 except: Some(e), ..
             } => check_opaque_map(e, true, "except"),
             I::CastFrom {
+                alt_cost_keyword: Some(k),
+                alt_cost,
+                without_paying,
+                ..
+            } => {
+                if k != "SUSPEND" {
+                    return Err(format!("altCostKeyword: {k} is not SUSPEND"));
+                }
+                if alt_cost.is_some() || without_paying.is_some() {
+                    return Err("altCostKeyword stands in place of the other costs".into());
+                }
+                Ok(())
+            }
+            I::CastFrom {
                 alt_cost: Some(c), ..
             } => crate::ability::CostAST::ordinary(c, "altCost"),
             I::TurnFaceUp {
@@ -1500,11 +1514,15 @@ impl Instruction {
                 player,
                 abilities,
                 until_end_of_turn,
+                linked_to_source,
             } => {
                 m.serialize_entry("player", player)?;
                 m.serialize_entry("abilities", abilities)?;
                 if *until_end_of_turn {
                     m.serialize_entry("untilEndOfTurn", &true)?;
+                }
+                if *linked_to_source {
+                    m.serialize_entry("linkedToSource", &true)?;
                 }
                 Ok(())
             }
@@ -1800,6 +1818,7 @@ impl Instruction {
                 objects,
                 without_paying,
                 alt_cost,
+                alt_cost_keyword,
                 transformed,
                 lands,
                 caster,
@@ -1815,6 +1834,7 @@ impl Instruction {
                 put_opt(m, "spendAs", spend_as.as_ref())?;
                 put_opt(m, "withoutPaying", without_paying.as_ref())?;
                 put_opt(m, "altCost", alt_cost.as_ref())?;
+                put_opt(m, "altCostKeyword", alt_cost_keyword.as_ref())?;
                 put_opt(m, "transformed", transformed.as_ref())
             }
             I::TapOrUntap { objects, action } => {

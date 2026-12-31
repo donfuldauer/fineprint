@@ -676,9 +676,38 @@ impl World {
         }
     }
 
+    /// CR 608.2. Remembers whose spell, ability or cost exiled the card of `event`.
+    fn record_exiler(&mut self, event: &TriggerEvent) {
+        let Some(id) = event.subject_post else {
+            return;
+        };
+        if !event.kinds.contains(&EventKind::Exiled) || !self.asks_for(&["EXILED_BY"]) {
+            return;
+        }
+        let by = if let Some(ctx) = &self.play.hooks.current {
+            let resolving = self.play.hooks.resolving;
+            let entry = self.play.stack.iter().find(|e| Some(e.id) == resolving);
+            let spell =
+                entry.is_some_and(|e| matches!(e.kind, crate::resolve::EntryKind::Spell(_)));
+            Some((ctx.controller, !spell))
+        } else {
+            // CR 118.3. The player who pays for the ability that is being activated.
+            let source = self.play.activating.as_ref().map(|(id, _, _)| *id);
+            let payer = source.and_then(|id| {
+                self.live_controller(id)
+                    .or_else(|| self.lki(id).map(|o| o.controller.unwrap_or(o.owner)))
+            });
+            payer.map(|p| (p, false))
+        };
+        if let Some(by) = by {
+            self.play.chronicle.exilers.insert(id, by);
+        }
+    }
+
     /// CR 608.2i. Counts what the players did in `events`, for the memory keys that ask for it.
     pub(super) fn count_deeds(&mut self, events: &[TriggerEvent]) {
         for event in events {
+            self.record_exiler(event);
             // CR 116.2b, 708.7. A permanent is turned face up by its controller.
             let by = event.subject_player.or_else(|| {
                 let turned = event.kinds.contains(&EventKind::TurnedFaceUp);

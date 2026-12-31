@@ -163,7 +163,8 @@ const MAX_RECOLORED: usize = 4096;
 /// The types whose mana can be spent as another one, by the tags `spend-as:mana:S>T` of `purpose`
 /// (CR 609.4b), as pairs of slots. `T` is `*` for any color.
 fn substitutes(purpose: &SpendPurpose) -> Vec<(usize, usize)> {
-    let slot = |c: char| "WUBRGC".find(c);
+    // CR 107.4h. `S` is mana of any type from a snow source.
+    let slot = |c: char| "WUBRGCS".find(c);
     let mut out = Vec::new();
     for tag in &purpose.tags {
         let Some((from, to)) = tag

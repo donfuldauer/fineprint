@@ -565,7 +565,10 @@ pub(super) fn x_law_fault(rule: &RuleModification) -> Option<String> {
         && rule.params.get("castMode").is_none_or(|v| v.is_string())
         && rule.params.get("manaOnlyFrom").is_none_or(|v| {
             v.as_str().is_some_and(|q| ONLY_FROM.contains(&q))
-                && !rule.params.contains_key("castMode")
+                && rule
+                    .params
+                    .get("castMode")
+                    .is_none_or(|m| m == "ALTERNATIVE")
         })
         && rule
             .params
@@ -773,7 +776,7 @@ impl World {
                 .nested_cost
                 .as_ref()
                 .is_some_and(|(id, _)| *id == req.object)
-            || matches!(&req.kind,CastKind::Spell{cast_mode,..} if matches!(cast_mode.as_str(), "CASCADE" | "WITHOUT_PAYING" | super::payments::PAYING_LIFE));
+            || matches!(&req.kind,CastKind::Spell{cast_mode,..} if matches!(cast_mode.as_str(), "CASCADE" | "WITHOUT_PAYING" | super::payments::PAYING_LIFE | super::payments::WATERBENDING));
         let mut parts = bases(nodes, prop.costs.x, &mut answers).into_iter();
         let mut basis = parts.next().unwrap_or_else(|| {
             if free {
@@ -970,7 +973,10 @@ impl World {
                 continue;
             };
             let text = |key: &str| rule.params.get(key).and_then(serde_json::Value::as_str);
-            if !states_x(rule) || text("ability") != ability {
+            if !states_x(rule)
+                || text("ability") != ability
+                || text("castMode").is_some() && self.play.paying_alternative != Some(id)
+            {
                 continue;
             }
             tags.extend(text("manaOnlyFrom").map(|q| format!("{}{q}", crate::mana::ONLY_FROM)));
@@ -985,6 +991,29 @@ impl World {
             }
         }
         tags
+    }
+
+    /// CR 106.6, 118.9. The tags of the rules among `abilities` about the mana for the alternative
+    /// cost of the spell.
+    pub(super) fn alternative_laws(
+        &self,
+        abilities: &[fineprint_dsl::ability::AbilityAST],
+    ) -> Vec<String> {
+        use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+        let rules = abilities.iter().flat_map(|a| match a {
+            AbilityAST::Static(a) => a.effects.as_slice(),
+            _ => &[],
+        });
+        let quality = |effect: &StaticEffect| match effect {
+            StaticEffect::Rule(rule)
+                if states_x(rule) && rule.params.get("castMode")? == "ALTERNATIVE" =>
+            {
+                let quality = rule.params.get("manaOnlyFrom")?.as_str()?;
+                Some(format!("{}{quality}", crate::mana::ONLY_FROM))
+            }
+            _ => None,
+        };
+        rules.filter_map(quality).collect()
     }
 
     fn payment_values(&self, player: PlayerId, zone: Zone) -> impl Iterator<Item = u64> + '_ {

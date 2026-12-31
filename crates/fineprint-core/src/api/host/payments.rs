@@ -53,6 +53,8 @@ pub(super) const SACRIFICED_CARD: &str = "cost.object.sacrificed.card";
 /// The cast mode of a permission to cast a spell for life equal to its mana value rather than for
 /// its mana cost (CR 118.9).
 pub(super) const PAYING_LIFE: &str = "PAYING_LIFE";
+/// The cast mode of a grant that asks for waterbending as much as the mana value of the spell.
+pub(super) const WATERBENDING: &str = "WATERBENDING";
 /// The variable that names the spell being cast in the amount of a cost change or price.
 const CAST_SPELL: &str = "$castSpell";
 /// What the permanents that were sacrificed for the cost of a spell or ability add up to.
@@ -91,6 +93,8 @@ pub(super) const EXILED_PERMANENT: &str = "cost.object.exiled.permanent";
 pub(super) const DISCARDED_VALUE: &str = "cost.object.discarded.totalManaValue";
 /// How many cards a cost of revealing up to a number of cards revealed.
 pub(super) const REVEALED_COUNT: &str = "cost.object.revealed.count";
+/// How many permanents a cost of up to so many has tapped.
+const TAPPED_COUNT: &str = "cost.object.tapped.count";
 /// Where the payment stores the id of that permanent.
 pub(super) const TAPPED_PERMANENT: &str = "cost.object.tapped.card";
 
@@ -596,6 +600,46 @@ fn takes_mana(mana: &fineprint_dsl::mana::ManaCostDSL) -> bool {
         )
     })
 }
+
+/// The start of the `costInstance` of what is paid for the counters of another source.
+const TRIBUTE: &str = "entryCounters.";
+
+/// CR 118.8, 601.2b. The kind of counters that a permanent spell enters with for each time its
+/// caster pays `r`, an additional cost of mana that another object lets them pay any number of
+/// times.
+fn tribute(r: &RuleModification) -> Option<&str> {
+    let set = |key: &str| r.params.get(key).is_some_and(|v| *v == true);
+    let known = |key: &String| {
+        matches!(
+            key.as_str(),
+            "keyword" | "optional" | "repeatable" | "costInstance" | "objects" | "players"
+        ) || key == PAID_COUNTERS
+    };
+    let sound = r.kind == RuleKind::AdditionalCostRequire
+        && r.fallback_cost.is_none()
+        && set("optional")
+        && set("repeatable")
+        && !own_cost(r)
+        && r.params.get("keyword").is_some_and(|k| k == "ADDITIONAL")
+        && r.params.keys().all(known)
+        && matches!(r.cost.as_deref(), Some([CostAST::PayMana { mana }]) if takes_mana(mana));
+    let kind = r.params.get(PAID_COUNTERS)?.as_str()?;
+    (sound && !kind.is_empty()).then_some(kind)
+}
+
+/// REQ-ING-008. Why play would never read the `countersPerPayment` of `r`.
+pub(super) fn tribute_fault(r: &RuleModification) -> Option<String> {
+    let whole = || tribute(r).is_some() && !r.params.contains_key("costInstance");
+    (r.params.contains_key(PAID_COUNTERS) && !whole()).then(|| {
+        format!(
+            "{PAID_COUNTERS}: a kind of counters, in an ADDITIONAL_COST_REQUIRE with the keyword \
+             ADDITIONAL, optional, repeatable, one PAY_MANA and a filter of objects"
+        )
+    })
+}
+
+/// The parameter of [`tribute`] with the kind of counters.
+const PAID_COUNTERS: &str = "countersPerPayment";
 
 // CR 702.33b–c. The exact mana fee identifies linked kicker
 // conditions. Nonmana costs have no mana-symbol link.
@@ -1794,9 +1838,12 @@ impl World {
             .iter()
             .filter(|rule| optional_payment(rule))
         {
-            spec.additional_costs.push(printed_payment_label(
-                rule.cost.as_deref().unwrap_or_default(),
-            ));
+            let label = printed_payment_label(rule.cost.as_deref().unwrap_or_default());
+            if repeatable_payment(rule) {
+                mana_repeat = true;
+                repeatable.push(label.clone());
+            }
+            spec.additional_costs.push(label);
         }
         if !repeatable.is_empty() {
             if mana_repeat {
@@ -1842,6 +1889,7 @@ impl World {
             r.kind == RuleKind::AdditionalCostRequire
                 && !r.params.contains_key("onlyWithPermission")
                 && (automatic_payments(r, 0) > 0
+                    || matches!(req.kind, CastKind::Spell { .. }) && tribute(r).is_some()
                     || (matches!(req.kind, CastKind::Spell { .. })
                         && super::resolve::face_down_cast(req).is_none()
                         && linked_life(r).is_some()))
@@ -1864,7 +1912,15 @@ impl World {
             .grants
             .into_iter()
             .filter(|e| imposed(e) && (own.is_none() || e.source != own))
-            .map(|e| e.modification)
+            .map(|mut e| {
+                // Each source counts what is paid for it by itself.
+                if let (Some(kind), Some(source)) = (tribute(&e.modification), e.source) {
+                    let key = format!("{TRIBUTE}{}.{kind}", source.get());
+                    let params = &mut e.modification.params;
+                    params.insert("costInstance".into(), key.into());
+                }
+                e.modification
+            })
             .collect()
     }
 
@@ -3022,6 +3078,10 @@ impl World {
         {
             return Ok(None);
         }
+        // CR 118.6. The mana cost of another object is part of the cost already, if there is one.
+        if adjustment.mana_cost_of.is_some() {
+            return Err(());
+        }
         let amount = eval_value(self, &ctx, &adjustment.amount).map_err(|_| ())?;
         if amount <= 0 {
             return Ok(None);
@@ -3987,6 +4047,15 @@ impl World {
                 self.spending_permissions(req.caster, &mut purpose, None, None);
             }
         }
+        if let CastKind::Spell {
+            face_index,
+            cast_mode,
+        } = &req.kind
+            && cast_mode == "ALTERNATIVE"
+            && let Some(face) = self.spell_face(req.object, *face_index, cast_mode)
+        {
+            purpose.tags.extend(self.alternative_laws(&face.abilities));
+        }
         Self::tag_spending(&mut purpose, self.cast_spending(req));
         purpose
             .tags
@@ -4414,6 +4483,17 @@ impl World {
                     return vec![CostAST::PayLife {
                         amount: ValueExpressionAST::Literal(value),
                     }];
+                }
+                // CR 118.9, 107.3b, 701.67a. X is 0 in this mana value too.
+                if cast_mode == WATERBENDING {
+                    let value = self
+                        .proposed_view(request.caster, request.object, *face_index, cast_mode)
+                        .map_or(0, |view| view.mana_value.max(0));
+                    let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{value}}}"));
+                    return mana
+                        .map(|mana| CostAST::Waterbend { mana })
+                        .into_iter()
+                        .collect();
                 }
                 // CR 118.8, 118.9, 601.2f. A printed price on a
                 // graveyard permission either replaces or adds to the
@@ -5583,6 +5663,7 @@ impl PayState for World {
                 self.play.cast.push((p, o));
             }
             self.give_paid_keywords(p, id);
+            self.give_paid_counters(p, id);
             self.record_cast_facts(p, id);
             self.record_late_cast(p, id);
         }
@@ -7714,6 +7795,7 @@ impl World {
             Some(SpendAs::AnyColor) => "spend-as:any-color",
             Some(SpendAs::AnyType) => "spend-as:any-type",
             Some(SpendAs::ColorlessAsAnyColor) => "spend-as:mana:C>*",
+            Some(SpendAs::SnowAsAnyColor) => "spend-as:mana:S>*",
             None => return,
         };
         purpose.tags.insert(tag.into());

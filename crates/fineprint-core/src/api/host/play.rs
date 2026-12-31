@@ -334,6 +334,9 @@ pub(crate) struct Play {
     /// CR 702.33. Scope restricted mana to this announced kicked spell
     /// while paying. Never encoded or hashed.
     pub(super) paying_kicker: Option<ObjectId>,
+    /// CR 106.6, 118.9. The announced spell whose alternative cost without a keyword is being paid
+    /// or looked at. Never encoded or hashed.
+    pub(super) paying_alternative: Option<ObjectId>,
     /// CR 106.6. Only these exact spells paid with protected mana.
     pub(super) protected_spells: BTreeSet<ObjectId>,
     pub(super) announced_sacrifices: BTreeMap<ObjectId, Vec<super::payments::Sacrifice>>,
@@ -477,7 +480,7 @@ pub(crate) struct Play {
     pub(super) links: super::keyword_links::KeywordLinks,
 }
 
-crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, entered_last, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, permission_price, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
+crate::rename::rename_ids!(Play { top_reveals, trigger_modes, announced, variants, ante, command, stickers, companion_options, companions, sneak, own_symbols, cost_actions, activating, paying_kicker, paying_alternative, protected_spells, announced_sacrifices, read_ahead, entry_x, discarded, upkeep_control, suspend_haste, phased_under, cleanup_spells, stack_grave_exile, stack_enters_tapped, attack_history, block_pairs, chronicle, targeted_by, chosen_modes, ability_resolutions, face_down_effects, inherent, flips, flip_snapshot, entry, equip_luminaries, injected_replacements, injected_layers, injected, back_faces, play_back, combat, exiled, cast, died, sacrificed, entered, entered_last, pools, empty, used_turn, used_game, loyalty, attacked, combat_declarations, awaken, cycling, rules, costs, stack, nested_cost, nested_x_limit, spending, permission_price, proposals, slots, target_controllers, target_choosers, cost_layers, delayed_costs, waiting, hooks, state_triggers, state_keys, links, melding, loyalty_again, brought } keep { extra_turns, restarts, deals, child_checkpoint, unfinished, decision, last_decision, open, child_seed, given, decided, viewers, inline_subgames, returned_children, resumed, reveal_offers, parent_cards, agenda_reveals, digital, lessons, sticker_sheets, chosen_sheets, seats_at_turn_start, nested_departures, involved, drawn, last_players, departed, items_ahead, previewed, kind_uses, paying_on_resolution, paying_x, grave_count, prowl, freerunning, previous_casts, track_previous_casts, combat_power, attacking_players, crimes, dilemmas, first_combat_finished, day_night, speed_turn, sourceless, loop_paused, control, opening, suspended, suppress_triggers, injections, told_injections, interventions, checkpoints, resume, domain, reversed, turns, lands, cursor, knowledge, error });
 #[cfg(test)]
 impl Play {
     /// The stack, bottom first, and how many triggered abilities wait.
@@ -1347,10 +1350,70 @@ impl World {
     ) -> Vec<ActivatedAbilityAST> {
         let marked = self.marked_abilities(id, live);
         let listed = |(mut a, _)| {
+            self.settle_copied_price(id, &mut a);
+            self.add_imposed_items(id, &mut a);
             Self::list_mana_cost(&mut a);
             a
         };
         marked.into_iter().map(listed).collect()
+    }
+
+    /// CR 118.8, 605.1a. Puts what rules make the mana ability `a` of `id` cost besides mana into
+    /// its cost. The total cost of any other activation has it by itself.
+    fn add_imposed_items(&self, id: ObjectId, a: &mut ActivatedAbilityAST) {
+        if a.base.is_mana_ability != Some(true) {
+            return;
+        }
+        let sacrifice =
+            |e: &&crate::layers::RuleEntry| super::cost_laws::imposed_sacrifice(&e.modification);
+        let entries = self.play.rules.entries(RuleKind::CostIncrease).iter();
+        let mut entries = entries.filter(sacrifice).peekable();
+        if entries.peek().is_none() {
+            return;
+        }
+        let Some(player) = self.live_controller(id) else {
+            return;
+        };
+        let Some(view) = crate::interp::InterpEnv::object(self, id) else {
+            return;
+        };
+        for entry in entries {
+            if entry.players.contains(&player) && self.covers(entry, &view) {
+                a.cost
+                    .extend(entry.modification.cost.iter().flatten().cloned());
+            }
+        }
+    }
+
+    /// CR 118.6, 107.3b. Puts the mana cost of the object that the price of `a` names into the cost
+    /// of `a`, without its X. Without such a cost the price stays, which nobody can pay then.
+    fn settle_copied_price(&self, id: ObjectId, a: &mut ActivatedAbilityAST) {
+        let price = a.activation_price.as_deref();
+        let Some(of) = price.and_then(|price| price.mana_cost_of.as_ref()) else {
+            return;
+        };
+        let Some(player) = self.live_controller(id) else {
+            return;
+        };
+        let ctx = self.linked_context(player, id);
+        let found = crate::interp::resolve_reference(self, &ctx, of).ok();
+        let Some(crate::interp::Referent::Object(of)) =
+            found.and_then(|set| set.items.first().cloned())
+        else {
+            return;
+        };
+        let view = crate::interp::InterpEnv::object(self, of);
+        let Some(mana) = view.and_then(|view| view.characteristics.mana_cost) else {
+            return;
+        };
+        let fixed = mana.symbols().iter().copied();
+        let fixed = fixed
+            .filter(|s| !matches!(s, fineprint_dsl::mana::ManaSymbol::Variable(_)))
+            .collect();
+        if let Ok(mana) = fineprint_dsl::mana::ManaCostDSL::new(fixed) {
+            a.activation_price = None;
+            a.cost.push(CostAST::PayMana { mana });
+        }
     }
 
     /// Whether the activated ability offered as `name`, printed or granted, is an "equip
@@ -2534,6 +2597,7 @@ impl World {
         match action {
             ChoiceResponse::PlayLand { object, face_index } => {
                 let spent = self.spent_grant(p, *object, None);
+                let limited = self.limited_land_route(p, *object, *face_index);
                 if self.tapped_by_grant(p, *object, None) {
                     self.with_tapped_entries(BTreeSet::from([*object]), |w| {
                         w.play_land(choices, p, *object, *face_index)
@@ -2542,6 +2606,9 @@ impl World {
                     self.play_land(choices, p, *object, *face_index)?;
                 }
                 self.spend_grant(p, spent);
+                if let Some(key) = &limited {
+                    self.play.use_cast_permission(key);
+                }
             }
             ChoiceResponse::InitiateCast {
                 object,
@@ -2788,6 +2855,7 @@ impl World {
     /// it is. Callers are never in the middle of a cast, an activation or a land play, so the
     /// next card stays unknown until that is finished (CR 401.5).
     pub(super) fn refresh_rules(&mut self) -> Result<(), Interrupt> {
+        self.settle_emblem_makers();
         self.play.rules = self.live_rules()?;
         self.note_wither();
         self.note_bottom_draws();
@@ -2959,8 +3027,10 @@ impl World {
                 .applying(kind, p)
                 .any(|e| e.action() == Some(action) && crate::actions::names_library(e))
         }) || rules.applying(RuleKind::ZoneRule, p).any(|e| {
-            matches!(e.action(), Some("LOOK_AT_TOP" | "REVEAL_TOP"))
-                && crate::actions::names_library(e)
+            matches!(
+                e.action(),
+                Some("LOOK_AT_TOP" | "REVEAL_TOP" | PLOT_FROM_TOP)
+            ) && crate::actions::names_library(e)
         })
     }
 
@@ -3381,6 +3451,11 @@ impl World {
         } else {
             self.permission_keywords(req, limited.as_ref().map(|(key, _)| key))
         };
+        let subtypes = if during_resolution {
+            vec![]
+        } else {
+            self.permission_subtypes(req, limited.as_ref().map(|(key, _)| key))
+        };
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
@@ -3644,11 +3719,17 @@ impl World {
         let previous_kicker = txn.state().play.paying_kicker;
         txn.state_mut().play.paying_kicker =
             crate::keywords::was_cast_with(&history, "kicker").then_some(stack_object);
+        let alternative = matches!(&req.kind,
+            CastKind::Spell { cast_mode, .. } if cast_mode == "ALTERNATIVE");
+        let alternative = alternative.then_some(stack_object);
+        let previous_alternative = txn.state().play.paying_alternative;
+        txn.state_mut().play.paying_alternative = alternative;
         let result =
             casting::pay_total_cost(&mut txn, cp, ctx, req.caster, stack_object, &cost, history)?;
         txn.state_mut().play.spending = spending;
         txn.state_mut().play.permission_price = previous_price;
         txn.state_mut().play.paying_kicker = previous_kicker;
+        txn.state_mut().play.paying_alternative = previous_alternative;
         txn.state_mut()
             .play
             .announced_sacrifices
@@ -3674,6 +3755,7 @@ impl World {
             }
             self.enter_with(stack_object, req.caster, counters)?;
             self.gain_until_end_of_turn(ctx, req.caster, stack_object, &gained)?;
+            self.keep_subtypes(ctx, req.caster, stack_object, &subtypes)?;
             // CR 601.2i. Keep mana abilities live throughout payment.
             if matches!(req.kind, CastKind::Spell { .. }) {
                 self.expire_cast_grants(req.object)?;
@@ -3727,6 +3809,28 @@ pub(super) fn tapped_permission_fault(
 /// REQ-ING-008. Why play wouldn't read the limit `oncePerTurn` of a cast permission: it is `EACH`, for
 /// casts of the named cards in exile without paying their costs.
 pub(super) fn free_exile_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    if rule.kind == RuleKind::PlayPermission {
+        // CR 305.1, 601.3. A permission to cast in the same ability shares this one use.
+        let (each, own) = (
+            rule.params.get("oncePerTurn"),
+            rule.params.get("onceOnYourTurn"),
+        );
+        if each.is_none() && own.is_none() {
+            return None;
+        }
+        let read = (each.is_none_or(|v| v == "EACH") && own.is_none()
+            || each.is_none() && own.is_some_and(|v| v == true))
+            && rule
+                .params
+                .get("zone")
+                .is_some_and(|z| z == "EXILE" || z == "GRAVEYARD" || z == "LIBRARY")
+            && rule.params.contains_key("objects")
+            && !rule.params.contains_key("limit");
+        return (!read).then(|| {
+            "PLAY_PERMISSION: oncePerTurn EACH or onceOnYourTurn true, with a zone and objects"
+                .to_owned()
+        });
+    }
     let limit = rule.params.get("oncePerTurn")?;
     if rule.kind != RuleKind::CastPermission {
         return None;
@@ -3899,7 +4003,7 @@ pub(super) fn grant_mode_fault(mode: &str) -> Option<String> {
                 "PLAY" | "CAST_ONLY" | "PLAY_DURING_NEXT_TURN" | "CAST_DURING_NEXT_TURN"
             ) && (matches!(
                 spending,
-                "ANY_TYPE" | "ANY_COLOR" | "COLORLESS_AS_ANY_COLOR"
+                "ANY_TYPE" | "ANY_COLOR" | "COLORLESS_AS_ANY_COLOR" | "SNOW_AS_ANY_COLOR"
             ) || matches!(base, "PLAY" | "CAST_ONLY")
                 && matches!(spending, UNDAUNTED | AFFINITY_FOR_ARTIFACTS | IF_CREATURE)
                 || matches!(base, "PLAY" | "CAST_ONLY")
@@ -3919,6 +4023,7 @@ pub(super) fn grant_mode_fault(mode: &str) -> Option<String> {
                     | "CAST_PAYING_LIFE"
                     | "PLAY_PAYING_LIFE"
                     | "CAST_AS_ADVENTURE"
+                    | "CAST_WATERBENDING"
             ) || !(mode.starts_with("CAST_") || mode.starts_with("PLAY_"))
         }
     };
@@ -3950,6 +4055,29 @@ pub(super) fn land_ban_fault(rule: &fineprint_dsl::ability::RuleModification) ->
     (!read).then(|| "PLAY_LAND: objects need the zones that the lands are played from".to_owned())
 }
 
+/// The action of a `ZONE_RULE` that lets its players plot the `objects` that are on top of their
+/// library, which they may also look at.
+const PLOT_FROM_TOP: &str = "PLOT_FROM_TOP";
+
+/// REQ-ING-008. Why play would never read a rule about plotting from the library.
+pub(super) fn plot_rule_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    if rule.kind != RuleKind::ZoneRule || *rule.params.get("action")? != PLOT_FROM_TOP {
+        return None;
+    }
+    let objects = rule.params.get("objects");
+    let objects = objects.and_then(|raw| serde_json::from_value(raw.clone()).ok());
+    let of_library = matches!(objects, Some(ObjectSelectorAST::Filter(f))
+        if f.count.is_none() && f.zones.as_deref() == Some(&[Zone::Library]));
+    let known = |key: &String| matches!(key.as_str(), "action" | "zone" | "objects" | "players");
+    let sound = of_library
+        && rule
+            .params
+            .get("zone")
+            .is_some_and(|zone| zone == "LIBRARY")
+        && rule.params.keys().all(known);
+    (!sound).then(|| format!("{PLOT_FROM_TOP}: zone LIBRARY and objects of that zone"))
+}
+
 /// The permission source and ability, plus its exile-on-graveyard rider.
 type LimitedCastRoute = ((ObjectId, String), bool);
 
@@ -3971,6 +4099,7 @@ impl World {
                 "ANY_TYPE" => Some(SpendAs::AnyType),
                 "ANY_COLOR" => Some(SpendAs::AnyColor),
                 "COLORLESS_AS_ANY_COLOR" => Some(SpendAs::ColorlessAsAnyColor),
+                "SNOW_AS_ANY_COLOR" => Some(SpendAs::SnowAsAnyColor),
                 _ => None,
             };
             return (Some(base), spending);
@@ -4107,6 +4236,9 @@ impl World {
         if Self::free_grant(grant) {
             return Some("WITHOUT_PAYING");
         }
+        if grant.also_as.as_deref() == Some("CAST_WATERBENDING") {
+            return Some(super::payments::WATERBENDING);
+        }
         matches!(
             Self::grant_terms(grant).0,
             Some("CAST_PAYING_LIFE" | "PLAY_PAYING_LIFE")
@@ -4190,6 +4322,46 @@ impl World {
                 && params.get("usageKey").is_some_and(|k| k == key)
                 && params.get("entersTapped").is_some_and(|v| v == true)
         })
+    }
+
+    /// CR 609.4. Whether a permission lets `p` treat the card of another player as one in their own
+    /// graveyard.
+    fn counts_as_own_grave(&self, p: PlayerId, object: ObjectId) -> bool {
+        let rules = self.play.rules.applying(RuleKind::CastPermission, p);
+        self.zones.object(object).is_some_and(|o| o.owner != p)
+            && rules
+                .filter(|e| super::cost_laws::as_yours(e))
+                .any(|e| (0..=1).any(|f| self.permission_covers(e, p, object, f, Some("NORMAL"))))
+    }
+
+    /// CR 601.3, 305.1. The permission for one card each turn that this land is played with: none if
+    /// it could be played without one.
+    fn limited_land_route(
+        &self,
+        p: PlayerId,
+        object: ObjectId,
+        face_index: u32,
+    ) -> Option<(ObjectId, String)> {
+        let zone = super::environment::zone(self.zones.object(object)?.zone.kind());
+        let limited = |e: &RuleEntry| e.modification.params.contains_key("usageKey");
+        let rules = self.play.rules.applying(RuleKind::PlayPermission, p);
+        let route = rules
+            .filter(|e| {
+                limited(e)
+                    && e.action() == Some(crate::actions::ACTION_PLAY_LAND)
+                    && crate::actions::reaches(e, zone)
+                    && self.permission_covers(e, p, object, face_index, None)
+            })
+            .find_map(|e| {
+                let key = e.modification.params.get("usageKey")?.as_str()?;
+                Some((e.source?, key.to_owned()))
+            })?;
+        let mut other = self.clone();
+        other
+            .play
+            .rules
+            .retain(RuleKind::PlayPermission, |e| !limited(e));
+        (!other.play_allowed(p, object, None)).then_some(route)
     }
 
     /// Takes one play of `p` from the limited permission `group`, which ends with the last one.
@@ -4482,7 +4654,9 @@ impl World {
             && let Some(spending) = self.permission_spending(req)
         {
             best = Some(best.unwrap_or(spending)).map(|b| {
-                if spending == SpendAs::AnyType || b == SpendAs::ColorlessAsAnyColor {
+                if spending == SpendAs::AnyType
+                    || matches!(b, SpendAs::ColorlessAsAnyColor | SpendAs::SnowAsAnyColor)
+                {
                     spending
                 } else {
                     b
@@ -4537,6 +4711,7 @@ impl World {
                         | "CAST_FREE_DURING_NEXT_TURN"
                         | "CAST_PAYING_LIFE"
                         | "CAST_AS_ADVENTURE"
+                        | "CAST_WATERBENDING"
                 )
             )
         {
@@ -5004,6 +5179,12 @@ impl ActionHost for World {
             for mode in self.alternative_modes(p, &registry, object, unbound_from(zone)) {
                 origins.push((object, zone, mode, permission.clone()));
             }
+            // CR 609.4. As though the card were in their own graveyard.
+            if zone == Zone::Graveyard && self.counts_as_own_grave(p, object) {
+                for mode in self.alternative_modes(p, &registry, object, Some("GRAVEYARD")) {
+                    origins.push((object, zone, mode, permission.clone()));
+                }
+            }
         }
         // A permission for one half comes after the ones for the whole card.
         origins.extend(sides);
@@ -5391,7 +5572,8 @@ impl World {
                 });
             }
         }
-        for object in self.zones.contents(ZoneId::Hand(p)) {
+        let top = self.plottable_top(p);
+        for object in self.zones.contents(ZoneId::Hand(p)).into_iter().chain(top) {
             for kind in ["FORETELL", "PLOT", "SUSPEND"] {
                 if !self.payable_routes(p, object, kind).is_empty() {
                     out.push(SpecialCandidate {
@@ -5530,6 +5712,16 @@ impl World {
         }
         Ok(())
     }
+    /// CR 702.170a, 116.2k. The top card of the library of `p`, if they know it and a rule
+    /// ([`PLOT_FROM_TOP`]) lets them plot it from there.
+    pub(super) fn plottable_top(&self, p: PlayerId) -> Option<ObjectId> {
+        let top = self.library_top_seen(p)?;
+        let mut rules = self.play.rules.applying(RuleKind::ZoneRule, p);
+        rules
+            .any(|e| e.action() == Some(PLOT_FROM_TOP) && self.combat_selects(e, "objects", top))
+            .then_some(top)
+    }
+
     /// CR 702.170, 702.170d. The exiled card `id` becomes plotted: on a later turn `p` can cast it
     /// without paying its mana cost.
     pub(super) fn plotted(&mut self, p: PlayerId, id: ObjectId) -> Result<(), Interrupt> {

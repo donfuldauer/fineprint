@@ -96,6 +96,8 @@ wire_enum! {
         AnyType => "ANY_TYPE",
         /// Colored requirements may use colorless mana.
         ColorlessAsAnyColor => "COLORLESS_AS_ANY_COLOR",
+        /// Colored requirements may use any mana from a snow source.
+        SnowAsAnyColor => "SNOW_AS_ANY_COLOR",
     }
 }
 
@@ -834,6 +836,9 @@ pub enum Instruction {
         /// It is there only this turn (JSON `untilEndOfTurn`): an effect that lets a player do
         /// something for that long.
         until_end_of_turn: bool,
+        /// Its abilities also read the links of the source of the effect (JSON
+        /// `linkedToSource`, CR 607.2a), after that has left too.
+        linked_to_source: bool,
     },
     /// `CREATE_PREDEFINED_TOKEN{kind, count?}`.
     CreatePredefinedToken {
@@ -899,7 +904,7 @@ pub enum Instruction {
         /// One target changes to this object, if that is legal (CR 115.7b).
         to: Option<ObjectSelectorAST>,
     },
-    /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?, caster?}`.
+    /// `CAST_FROM{objects, withoutPaying?, altCost?, altCostKeyword?, transformed?, exileOnGraveyard?, spendAs?, offer?, spellFilter?, maxSpells?, maxManaValue?, lands?, caster?}`.
     CastFrom {
         /// Who casts, if it isn't the controller of the effect.
         caster: Option<PlayerSelectorAST>,
@@ -923,6 +928,9 @@ pub enum Instruction {
         without_paying: Option<bool>,
         /// An alternative cost (JSON `altCost`, non-empty when present).
         alt_cost: Option<Vec<CostAST>>,
+        /// The cost of this keyword of the spell, rather than its mana cost (JSON
+        /// `altCostKeyword`). A spell without that keyword can't be cast this way.
+        alt_cost_keyword: Option<String>,
         /// Cast "transformed" or "converted", with the back face up (CR 712.8a). Absent means
         /// the front face, the default of CR 712.8.
         transformed: Option<bool>,

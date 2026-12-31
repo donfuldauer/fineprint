@@ -603,6 +603,22 @@ fn nested_cost(without_paying: Option<bool>, alt: &Option<Vec<CostAST>>) -> Opti
 }
 
 impl World {
+    /// CR 118.9. What casting the card `id` costs in place of its mana cost, if anything does.
+    /// `None`: `keyword` names a cost that the card doesn't have.
+    #[allow(clippy::option_option)]
+    fn cast_from_cost(
+        &self,
+        id: ObjectId,
+        without_paying: Option<bool>,
+        alt: &Option<Vec<CostAST>>,
+        keyword: Option<&str>,
+    ) -> Option<Option<Vec<CostAST>>> {
+        let Some(keyword) = keyword else {
+            return Some(nested_cost(without_paying, alt));
+        };
+        self.own_keyword_cost(id, keyword).map(Some)
+    }
+
     // CR 608.2g: no new priority window between the announcement and the
     // remaining instructions on the resolving object.
     pub(super) fn cast_nested(
@@ -715,6 +731,7 @@ impl World {
             spell_filter,
             without_paying,
             alt_cost,
+            alt_cost_keyword,
             transformed,
             spend_as,
             lands,
@@ -748,7 +765,12 @@ impl World {
             } else {
                 FRONT_OR_CHOSEN
             };
-            probe.play.nested_cost = nested_cost(*without_paying, alt_cost).map(|cost| (id, cost));
+            let Some(cost) =
+                self.cast_from_cost(id, *without_paying, alt_cost, alt_cost_keyword.as_deref())
+            else {
+                continue;
+            };
+            probe.play.nested_cost = cost.map(|cost| (id, cost));
             probe.play.spending = Some((id, *spend_as));
             for (label, req) in probe.nested_options(ctx.controller, id, faces) {
                 if spell_filter.is_some() || budget.is_some() {
@@ -839,6 +861,7 @@ impl World {
             offer,
             without_paying,
             alt_cost,
+            alt_cost_keyword,
             spend_as,
             exile_on_graveyard,
             ..
@@ -902,12 +925,11 @@ impl World {
                     .mana_value;
                 Some((id, u64::try_from(left - fixed).ok()?.checked_div(n)?))
             });
-            let result = self.with_cast_cost(
-                id,
-                nested_cost(*without_paying, alt_cost),
-                *spend_as,
-                |world| world.cast_with_timing(req, choices, true),
-            );
+            let keyword = alt_cost_keyword.as_deref();
+            let cost = self.cast_from_cost(id, *without_paying, alt_cost, keyword);
+            let result = self.with_cast_cost(id, cost.flatten(), *spend_as, |world| {
+                world.cast_with_timing(req, choices, true)
+            });
             self.play.nested_x_limit = previous_limit;
             result?;
             let Some(spell) = card
@@ -1540,11 +1562,16 @@ impl World {
                     spend_as,
                     without_paying,
                     alt_cost,
+                    alt_cost_keyword,
                     transformed,
                     ..
                 } => {
                     let card = self.zones.object(id).map(|o| o.card);
-                    let cost = nested_cost(*without_paying, alt_cost);
+                    let keyword = alt_cost_keyword.as_deref();
+                    let cost = self.cast_from_cost(id, *without_paying, alt_cost, keyword);
+                    let Some(cost) = cost else {
+                        continue;
+                    };
                     let faces = if *transformed == Some(true) {
                         if !self.may_be_transformed_spell(id) {
                             continue;
@@ -1765,6 +1792,7 @@ impl World {
                     objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                     without_paying: Some(free),
                     alt_cost: alt_cost.clone(),
+                    alt_cost_keyword: None,
                     transformed: None,
                     exile_on_graveyard: None,
                     spend_as: None,
@@ -1791,6 +1819,7 @@ impl World {
                 objects: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
                 without_paying: Some(free),
                 alt_cost: alt_cost.clone(),
+                alt_cost_keyword: None,
                 transformed: None,
                 exile_on_graveyard: None,
                 spend_as: None,

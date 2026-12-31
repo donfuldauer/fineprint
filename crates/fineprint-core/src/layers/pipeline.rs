@@ -990,6 +990,7 @@ pub(crate) static SIEGE_DEFEAT: LazyLock<TriggeredAbilityAST> = LazyLock::new(||
                     objects: this(),
                     without_paying: Some(true),
                     alt_cost: None,
+                    alt_cost_keyword: None,
                     transformed: Some(true),
                 }],
             },

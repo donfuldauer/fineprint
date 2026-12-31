@@ -1940,7 +1940,7 @@ fn link_one(
                     c,
                     CostAST::Behold { exile: true, .. }
                         | CostAST::ExileFromZone {
-                            zone: Zone::Hand | Zone::Graveyard,
+                            zone: Zone::Hand | Zone::Graveyard | Zone::Battlefield,
                             ..
                         }
                 )

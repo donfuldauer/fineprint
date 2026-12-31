@@ -21,6 +21,8 @@ use fineprint_dsl::expr::ValueExpressionAST;
 
 /// The mark in the memory of an emblem that is there only until end of turn.
 pub(super) const BRIEF_EMBLEM: &str = "emblem.untilEndOfTurn";
+/// Where the memory of an emblem has the object whose links its abilities read too.
+pub(super) const EMBLEM_MAKER: &str = "emblem.maker";
 
 impl World {
     /// Include only reachable definitions in the origin, including tokens
@@ -855,6 +857,30 @@ impl World {
         }
         self.rebuild_statics()?;
         Ok(made)
+    }
+
+    /// CR 400.7, 614.12. An emblem made as its maker entered belongs with the permanent that the
+    /// maker has become.
+    pub(super) fn settle_emblem_makers(&mut self) {
+        for id in self.zones.contents(ZoneId::Command) {
+            let memory = self.memories.get(id);
+            let Some(crate::memory::ChoiceValue::Object(maker)) =
+                memory.and_then(|m| m.choice(EMBLEM_MAKER))
+            else {
+                continue;
+            };
+            let old = self
+                .lki
+                .get(*maker)
+                .filter(|r| r.zone() != ZoneId::Battlefield);
+            let new = old.and_then(|r| self.zones.object_of_card(r.card()));
+            let Some(new) = new.filter(|new| self.permanents.get(*new).is_some()) else {
+                continue;
+            };
+            let maker = crate::memory::ChoiceValue::Object(new);
+            let memory = self.memories.get_mut_or_default(id);
+            memory.set_choice(EMBLEM_MAKER, maker);
+        }
     }
 
     /// CR 514.2. Ends what [`BRIEF_EMBLEM`] marks.

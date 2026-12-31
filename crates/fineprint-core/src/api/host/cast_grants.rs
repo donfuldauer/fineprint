@@ -287,6 +287,7 @@ pub(super) fn cast_grant_fault(rule: &RuleModification) -> Option<String> {
                     | "spells"
                     | "castOrigin"
                     | "castOrdinal"
+                    | "manaFrom"
                     | "count"
                     | "nextCast"
                     | PARAMS
@@ -303,7 +304,13 @@ pub(super) fn cast_grant_fault(rule: &RuleModification) -> Option<String> {
                 Some("HAND" | "NOT_HAND" | "GRAVEYARD" | "EXILE")
             )
         });
-        let next = params.get("nextCast").is_none_or(|v| *v == true);
+        let next = params.get("nextCast").is_none_or(|v| *v == true)
+            // The costs are paid when the keyword's trigger is looked for, not when its own cost
+            // is announced.
+            && params.get("manaFrom").is_none_or(|v| {
+                free_keyword(keyword)
+                    && v.as_str().is_some_and(super::past_events::activation_quality)
+            });
         let ordinal = params
             .get("castOrdinal")
             .is_none_or(|v| matches!(v.as_u64(), Some(1 | 2)));

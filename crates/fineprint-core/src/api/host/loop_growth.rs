@@ -298,6 +298,7 @@ impl World {
             paying_on_resolution,
             paying_x,
             paying_kicker,
+            paying_alternative,
             protected_spells,
             announced_sacrifices,
             read_ahead,
@@ -503,6 +504,9 @@ impl World {
         }
         if paying_kicker.is_some() {
             put("paying_kicker", paying_kicker);
+        }
+        if paying_alternative.is_some() {
+            put("paying_alternative", paying_alternative);
         }
         // Counts exactly what remains of shields, delayed triggers and scheduled returns.
         put("hooks", &hooks.lasting());

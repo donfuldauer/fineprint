@@ -1753,6 +1753,7 @@ fn expand_suspend(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: self_ref(),
             without_paying: Some(true),
             alt_cost: None,
+            alt_cost_keyword: None,
             transformed: None,
         }],
     );
@@ -2057,6 +2058,7 @@ fn expand_ripple(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: revealed_in_library(),
             without_paying: Some(true),
             alt_cost: None,
+            alt_cost_keyword: None,
             transformed: None,
         },
         Instruction::Move {
