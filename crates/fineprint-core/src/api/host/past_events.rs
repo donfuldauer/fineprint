@@ -31,9 +31,8 @@ const GRAVE_ABILITIES: &str = "controller.graveyardAbilitiesThisTurn";
 
 /// What is counted for each player, with the memory key. One that doesn't end in `ThisTurn` counts
 /// over the whole match.
-const DEEDS: [(EventKind, &str); 5] = [
+const DEEDS: [(EventKind, &str); 8] = [
     (EventKind::TurnedFaceUp, "controller.turnedFaceUpThisTurn"),
-const DEEDS: [(EventKind, &str); 7] = [
     (EventKind::Cast, "controller.spellsCastThisGame"),
     (EventKind::Cycled, "controller.cyclesThisTurn"),
     (EventKind::Explore, "controller.exploresThisTurn"),
@@ -518,8 +517,7 @@ impl World {
     /// The number that [`World::count_deeds`] or [`World::record_dungeon`] keeps under `key`.
     pub(super) fn deed_count(&self, player: PlayerId, key: &str) -> Option<i64> {
         let named = key.starts_with(COMPLETED) || key.starts_with(CAST_NAMED);
-        if !named && DEEDS.iter().all(|(_, known)| *known != key) {
-        if !key.starts_with(COMPLETED)
+        if !named
             && DEEDS.iter().all(|(_, known)| *known != key)
             && !super::TURN_DEEDS.contains(&key)
         {

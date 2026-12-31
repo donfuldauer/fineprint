@@ -1944,11 +1944,10 @@ pub fn eval_value(
                     | "controller.cyclesThisTurn"
                     | "controller.exploresThisTurn"
                     | "controller.loyaltyActivationsThisTurn"
-            ) || key.starts_with("controller.attackedWith.")
-                || key.starts_with("controller.spellsCastThisGame.")
-                || rolled_result(key).is_some()
                     | "opponent.maxNonbasicLands"
             ) || crate::api::TURN_DEEDS.contains(&key.as_str())
+                || key.starts_with("controller.spellsCastThisGame.")
+                || rolled_result(key).is_some()
                 || key.starts_with("controller.attackedWith.")
                 || key.starts_with("controller.completedDungeon.") =>
         {

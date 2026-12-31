@@ -131,8 +131,7 @@ pub(super) struct Hooks {
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
-crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, playing_land, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants } keep { resolved_names, assembling_entry, counter_actor, tap_actor, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
+crate::rename::rename_ids!(Hooks { former_controllers, storm, active_storm, encoded, entering, paid_attributes, revealed_draws, revealed_shuffles, replacing, resolved_spell, revealed_on_draw, current, resolving, resolving_x, flow, skipped_statics, entry_lore, reserved, tapped_for_cost, special_object, token_copies, shields, returns, due, grants, playing_land } keep { resolved_names, assembling_entry, counter_actor, tap_actor, teamwork, counter_cost, discard_actor, activation_paid, paying_life, library_touched, kept_mana, set_aside, token_id, scry_replaced });
 
 pub(super) use crate::interp::moved_key;
 

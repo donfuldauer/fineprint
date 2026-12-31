@@ -310,7 +310,6 @@ impl InterpEnv for World {
                 self.deed_count(player, key)
             }
             _ if super::TURN_DEEDS.contains(&key) => self.deed_count(player, key),
-            _ if key.starts_with("controller.completedDungeon.") => self.deed_count(player, key),
             "turn.attackers"
             | "combat.attackers"
             | "controller.declaredAttackers"

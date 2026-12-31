@@ -863,14 +863,6 @@ fn find_different<H: EffectHost>(
 /// CR 202.3, 701.23b. One card at a time, so that the mana values of the found cards never add up
 /// to more than `most`.
 fn find_within<H: EffectHost>(
-/// `SEARCH_LIBRARY.shares`: no two found cards have the same power.
-const NO_POWER: &str = "NO_POWER";
-
-/// `SEARCH_LIBRARY.shares`: the search finds the whole number of cards or none.
-const ALL_OR_NONE: &str = "ALL_OR_NONE";
-
-/// CR 208.1, 701.23b. One card at a time, each with a power that no card before it has.
-fn find_powers<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
@@ -890,15 +882,6 @@ fn find_powers<H: EffectHost>(
         if found.len() >= pick.max || open.is_empty() {
             return Ok(found);
         }
-) -> Result<Vec<ObjectId>, Interrupt> {
-    let mut open: BTreeMap<ObjectId, i64> = BTreeMap::new();
-    for id in pick.candidates {
-        if let Some(power) = super::env(host).object(id).and_then(|view| view.power) {
-            open.insert(id, power);
-        }
-    }
-    let mut found = Vec::new();
-    while found.len() < pick.max && !open.is_empty() {
         let choice = choose_objects(
             host,
             choices,
@@ -921,6 +904,42 @@ fn find_powers<H: EffectHost>(
         left -= value;
         found.push(id);
     }
+}
+
+/// `SEARCH_LIBRARY.shares`: no two found cards have the same power.
+const NO_POWER: &str = "NO_POWER";
+
+/// `SEARCH_LIBRARY.shares`: the search finds the whole number of cards or none.
+const ALL_OR_NONE: &str = "ALL_OR_NONE";
+
+/// CR 208.1, 701.23b. One card at a time, each with a power that no card before it has.
+fn find_powers<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    pick: ObjectChoice<'_>,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let mut open: BTreeMap<ObjectId, i64> = BTreeMap::new();
+    for id in pick.candidates {
+        if let Some(power) = super::env(host).object(id).and_then(|view| view.power) {
+            open.insert(id, power);
+        }
+    }
+    let mut found = Vec::new();
+    while found.len() < pick.max && !open.is_empty() {
+        let choice = choose_objects(
+            host,
+            choices,
+            ctx,
+            ObjectChoice {
+                candidates: open.keys().copied().collect(),
+                spec: pick.spec,
+                default_chooser: pick.default_chooser,
+                cr: pick.cr,
+                min: 0,
+                max: 1,
+            },
+        )?;
         let Some(&id) = choice.first() else { break };
         let power = open
             .remove(&id)

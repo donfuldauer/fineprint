@@ -53,6 +53,8 @@ pub(super) fn life_filters(event: EventKind, filters: &BTreeMap<String, Field>) 
         event == EventKind::LifeGained && key == "byController" && matches!(v, Field::Bool(true))
     };
     filters.iter().all(known)
+}
+
 /// Whether `change` halves damage, or raises it to the power of the object.
 fn measured_amount(change: Option<(&str, &Field)>) -> bool {
     matches!(change, Some(("half", Field::Name(v))) if v == "UP" || v == "DOWN")
