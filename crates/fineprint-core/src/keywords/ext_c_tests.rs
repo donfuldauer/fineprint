@@ -589,7 +589,9 @@ fn req_dsl_014_melee_expansion() {
 fn req_dsl_014_fabricate_expansion() {
     let t = w(&ex("FABRICATE", json!({"n": 2})), 0);
     assert_eq!(t["trigger"]["event"]["kind"], "ENTERS");
-    let c = &t["effect"][0];
+    // A creature that is gone can't get counters.
+    let c = &t["effect"][0]["then"][0];
+    assert_eq!(t["effect"][0]["else"], c["modes"][1]["effect"]);
     assert_eq!(c["op"], "CHOOSE_MODE");
     assert_eq!((c["min"].clone(), c["max"].clone()), (json!(1), json!(1)));
     assert_eq!(c["modes"][0]["effect"][0], plus(self_json(), lit(2)));

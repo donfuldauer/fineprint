@@ -322,7 +322,7 @@ fn beside_faces(
     (!changes.is_empty()).then_some(LayerModification::ApplyCopyExceptions(changes))
 }
 
-fn definition(
+pub(super) fn definition(
     layout: LayoutBehavior,
     front: CardFaceDSL,
     back: Option<CardFaceDSL>,

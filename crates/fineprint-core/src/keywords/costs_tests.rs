@@ -516,11 +516,10 @@ fn req_dsl_014_dash_expansion() {
                 )]),
             ),
             json!({"abilityId": id(2), "kind": "STATIC", "condition": paid("dash"),
-                   "effects": [{"type": "RULE", "kind": "HASTE_AS_THOUGH", "keyword": "DASH",
-                                "objects": s()}]}),
+                   "effects": [{"type": "CHAR", "layer": "6", "affected": s(),
+                                "modification": {"op": "ADD_KEYWORD", "keyword": "HASTE"}}]}),
         ],
     );
-    assert_eq!(e.rules()[1].kind, RuleKind::HasteAsThough);
     assert_independent("DASH");
 }
 
@@ -546,8 +545,8 @@ fn req_dsl_014_blitz_expansion() {
                 )]),
             ),
             json!({"abilityId": id(2), "kind": "STATIC", "condition": paid("blitz"),
-                   "effects": [{"type": "RULE", "kind": "HASTE_AS_THOUGH", "keyword": "BLITZ",
-                                "objects": s()}]}),
+                   "effects": [{"type": "CHAR", "layer": "6", "affected": s(),
+                                "modification": {"op": "ADD_KEYWORD", "keyword": "HASTE"}}]}),
             json!({"abilityId": id(3), "kind": "TRIGGERED", "condition": paid("blitz"),
                    "trigger": {"mode": "EVENT",
                                "event": {"kind": "PUT_INTO_GRAVEYARD", "subject": s(),

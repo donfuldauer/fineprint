@@ -730,25 +730,22 @@ impl World {
     /// (CR 603.4) or a condition inside the effect of a triggered ability (CR 608.2c), so the chain is not a mandatory loop (CR 104.4b). Each comparison that reads
     /// one is kept as its distance from the threshold, never the number itself: beyond
     /// [`MEMORY_WINDOW`] the distance stops changing, so a total that grows forever cannot hide a
-    /// repeated position. A remembered number that no condition reads is omitted.
+    /// repeated position. A remembered number that no condition reads is omitted. The turn's history
+    /// and the count of an ability's resolutions this turn (CR 707.10b) are such numbers too.
     fn condition_position(&self, ordered: &[ObjectId]) -> Vec<u8> {
-        let ranks: BTreeMap<ObjectId, u64> = ordered
-            .iter()
-            .zip(1..)
-            .filter(|(id, _)| {
-                self.memories
-                    .get(**id)
-                    .is_some_and(|m| m.choices().next().is_some())
-            })
-            .map(|(&id, rank)| (id, rank))
-            .collect();
+        let ranks: BTreeMap<ObjectId, u64> = ordered.iter().copied().zip(1..).collect();
         let mut data = Vec::new();
-        if ranks.is_empty() {
-            return data;
-        }
         let read = |source: ObjectId, controller: PlayerId, ability: &TriggeredAbilityAST| {
             let mut ctx = EvalContext::new(controller);
             ctx.source = Some(source);
+            let resolutions = &self.play.ability_resolutions;
+            for ((_, key), &n) in resolutions
+                .range((source, String::new())..)
+                .take_while(|((id, _), _)| *id == source)
+            {
+                ctx.chosen
+                    .insert(key.clone(), crate::interp::ChosenValue::Number(n));
+            }
             let mut distances = Vec::new();
             for condition in trigger_conditions(ability) {
                 self.memory_distances(&ctx, condition, &mut distances);
@@ -978,13 +975,14 @@ fn effect_conditions<'a>(effect: &'a [Instruction], out: &mut Vec<&'a PredicateA
     }
 }
 
-/// Whether `value` reads a number the source remembers. Costs paid for a spell never change and
+/// Whether `value` reads a number the source remembers or the turn's history. Costs paid for a spell never change and
 /// the damage flag of the turn is already in the `turn` component.
 fn reads_memory(value: &ValueExpressionAST) -> bool {
     match value {
         ValueExpressionAST::Memory(key) => {
             !key.starts_with("costPaid.") && !key.starts_with("history.")
         }
+        ValueExpressionAST::History(_) => true,
         ValueExpressionAST::Math { lhs, rhs, .. } => reads_memory(lhs) || reads_memory(rhs),
         _ => false,
     }
@@ -1152,6 +1150,44 @@ mod tests {
         assert_ne!(position(below(6), 7), position(below(6), 8));
         assert_eq!(position(below(6), 100), position(below(6), 101));
         assert_eq!(position(below(6), -100), position(below(6), -101));
+    }
+
+    /// REQ-LOOP-001 item 1, CR 603.4, 104.4b, 707.10b: the turn's history and the number of times
+    /// an ability has resolved this turn count like remembered numbers.
+    #[test]
+    fn req_loop_001_history_and_resolutions_are_bounded_by_the_condition() {
+        let key = "ability.resolutionThisTurn.chain";
+        let position = |history: bool, n: i64| {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            let value = if history {
+                serde_json::json!({"HISTORY":{"SPELLS_CAST_THIS_TURN":{"player":{"ref":"CONTROLLER"}}}})
+            } else {
+                serde_json::json!({"MEMORY":key})
+            };
+            let ability = serde_json::json!({"kind":"TRIGGERED","abilityId":"chain",
+                "trigger":{"mode":"EVENT","event":{"kind":"LIFE_LOST"}},
+                "effect":[{"op":"IF","cond":{"pred":"COMPARE","cmp":"GE","lhs":value,
+                    "rhs":{"LITERAL":5}},"then":[{"op":"GAIN_LIFE",
+                    "player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]}]});
+            print(&mut w, land, serde_json::from_value(ability).unwrap());
+            if history {
+                let turn = w.game.turn().turn_number();
+                for _ in 0..n {
+                    let history = w.events.history_mut();
+                    history.record_spell_cast(turn, PlayerId::new(1));
+                }
+            } else {
+                w.play.ability_resolutions.insert((land, key.into()), n);
+            }
+            w.loop_position()
+        };
+        for history in [true, false] {
+            for n in 1..5 {
+                assert_ne!(position(history, n), position(history, n + 1));
+            }
+            // Far past the threshold nothing changes, so a real loop is still found.
+            assert_eq!(position(history, 100), position(history, 101));
+        }
     }
 
     /// No events; every intervening "if" holds.

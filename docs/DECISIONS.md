@@ -15002,10 +15002,10 @@ every STATIC has exactly one effect; `PAID(k)` = `{"pred":"COMPARE","cmp":"GE","
 | :--- | :--- | :--- |
 | BARGAIN (702.166) | none | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true}` + cost `[{"cost":"SACRIFICE","selector":{"zones":["BATTLEFIELD"],"op":"OR","conditions":[HAS_CARD_TYPE Artifact, HAS_CARD_TYPE Enchantment, IS_TOKEN]},"count":{"LITERAL":1}}]`] |
 | BESTOW (702.103) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"castMode":"BESTOW"}` + C] |
-| BLITZ (702.152) | `cost` | k0 STATIC [`ALT_COST_GRANT` C]; k1 ETB(blitz, [NEXT_END($blitzPermanent, SACRIFICE{"player":{"ref":"CONTROLLER"},"selector":B,"count":{"LITERAL":1}})]); k2 STATIC, `condition` PAID(blitz), [`HASTE_AS_THOUGH` `{}`]; k3 TRIGGERED, `condition` PAID(blitz), EVENT `PUT_INTO_GRAVEYARD` subject S filters `{"from":"BATTLEFIELD"}`, effect `[DRAW{"player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]` |
+| BLITZ (702.152) | `cost` | k0 STATIC [`ALT_COST_GRANT` C]; k1 ETB(blitz, [NEXT_END($blitzPermanent, SACRIFICE{"player":{"ref":"CONTROLLER"},"selector":B,"count":{"LITERAL":1}})]); k2 STATIC, `condition` PAID(blitz), [CHAR layer 6 `ADD_KEYWORD HASTE` on S]; k3 TRIGGERED, `condition` PAID(blitz), EVENT `PUT_INTO_GRAVEYARD` subject S filters `{"from":"BATTLEFIELD"}`, effect `[DRAW{"player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]` |
 | BUYBACK (702.27) | `cost` | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true}` + C]; k1 REPLACEMENT, `condition` PAID(buyback), match `{"event":"ZONE_CHANGE","filters":{"from":"STACK","to":"GRAVEYARD","resolving":true},"affected":S}`, `replaceWith [MODIFY_EVENT {"to":"HAND"}]` |
 | CASUALTY (702.153) | `n` (1..=2^53-1) | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true}` + cost `[SACRIFICE{"selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[IS_CREATURE,{"pred":"POWER","cmp":"GE","value":{"LITERAL":N}}]},"count":{"LITERAL":1}}]`]; k1 TRIGGERED EVENT `CAST` subject S, `interveningIf` PAID(casualty), effect `[COPY_SPELL_OR_ABILITY{"objects":S,"newTargets":true}]` |
-| DASH (702.109) | `cost` | k0 STATIC [`ALT_COST_GRANT` C]; k1 ETB(dash, [NEXT_END($dashPermanent, MOVE{"objects":B,"toZone":"HAND"})]); k2 STATIC, `condition` PAID(dash), [`HASTE_AS_THOUGH` `{}`] |
+| DASH (702.109) | `cost` | k0 STATIC [`ALT_COST_GRANT` C]; k1 ETB(dash, [NEXT_END($dashPermanent, MOVE{"objects":B,"toZone":"HAND"})]); k2 STATIC, `condition` PAID(dash), [CHAR layer 6 `ADD_KEYWORD HASTE` on S] |
 | DISTURB (702.146) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"from":["GRAVEYARD"],"castMode":"TRANSFORMED"}` + C]; no exile rider |
 | ENTWINE (702.42) | `cost` | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true,"allModes":true}` + C] |
 | ESCALATE (702.120) | `cost` | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":false,"perExtraMode":true}` + C] |
@@ -20614,3 +20614,27 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** REQ-TURN-003, REQ-FMT-002, CR 728.1, 800.4a, 903.12. Seat numbers, decks and saved matches refer to every seat.
 
 **Alternatives:** removing the seat (player ids would change), or counting the players left (the starting life would change during a game).
+
+## Bug hunt C001 — the Ring emblem
+
+**Decision:** the emblem is an ordinary emblem in the command zone. The number of temptations decides how many of its four abilities its definition has. An EVASION rule can name the attacker as `$attacker` in `blockedOnlyBy`.
+
+**Rationale:** REQ-SUB-003, CR 701.54c. The Ring-bearer has none of these abilities itself, so losing its abilities doesn't matter.
+
+**Alternatives:** giving the Ring-bearer SKULK (it could lose it); abilities that each test the count (the view would show abilities the emblem doesn't have yet).
+
+## Bug hunt C002/C003 — endure and fabricate without the permanent
+
+**Decision:** if SELF or a bound permanent has left the battlefield, nobody is asked and the tokens are created. An illegal target of an effect that endures is still skipped.
+
+**Rationale:** CR 701.63a, 702.123a, 608.2b, 608.2h. Counters can't be put on a permanent that is gone.
+
+**Alternatives:** still asking (one of the answers does nothing).
+
+## Bug hunt C037/C038 — history and resolution counts in the loop position
+
+**Decision:** the `conditions` component also holds the distance of comparisons that read the turn's history or the number of times the ability has resolved this turn, with the same cap as remembered numbers.
+
+**Rationale:** CR 104.4b, 603.4, 608.2c. Such a condition ends a chain. The cap still lets a real loop repeat its position.
+
+**Alternatives:** the raw counts (hide every real loop).

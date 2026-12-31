@@ -697,12 +697,22 @@ fn sacrifice(selector: ObjectSelectorAST) -> Instruction {
     }
 }
 
-/// STATIC `n`: [HASTE_AS_THOUGH] while the keyword's cost was paid (CR 702.109a, 702.152a).
-fn haste_while_paid(a: &KeywordArgs<'_>, n: usize) -> Result<AbilityAST, KeywordError> {
-    Ok(static_rule(
-        with_condition(a.base(n), paid(a.keyword())),
-        keyword_rule(a, RuleKind::HasteAsThough, None, vec![])?,
-    ))
+/// STATIC `n`: layer 6 `ADD_KEYWORD HASTE` on SELF while the keyword's cost was paid
+/// (CR 702.109a, 702.152a).
+fn haste_while_paid(a: &KeywordArgs<'_>, n: usize) -> AbilityAST {
+    let mut haste = Modification::new("ADD_KEYWORD");
+    haste
+        .params
+        .insert(KEYWORD.to_owned(), Value::String("HASTE".to_owned()));
+    AbilityAST::Static(StaticAbilityAST {
+        base: with_condition(a.base(n), paid(a.keyword())),
+        effects: vec![StaticEffect::Char(CharacteristicEffect {
+            layer: Layer::L6,
+            affected: Affected::Selector(self_ref()),
+            modification: haste,
+            is_cda: None,
+        })],
+    })
 }
 
 /// A battlefield filter selector over `predicate`.
@@ -1406,7 +1416,7 @@ fn expand_bestow(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// DASH [cost] (CR 702.109): k0 STATIC [ALT_COST_GRANT `{cost}`]; k1 TRIGGERED on `ENTERS` of
 /// SELF, intervening if "dash cost paid": a delayed trigger at the beginning of the next end
 /// step returning the permanent to its owner's hand (`MOVE{toZone: HAND}`, CR 608.3g); k2
-/// STATIC [HASTE_AS_THOUGH `{}`] with condition "dash cost paid".
+/// STATIC [layer 6 `ADD_KEYWORD HASTE` on SELF] with condition "dash cost paid".
 const DASH: KeywordMacro = KeywordMacro {
     id: "DASH",
     name: "Dash",
@@ -1424,7 +1434,7 @@ fn expand_dash(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     Ok(expansion(vec![
         k0,
         enters_if_paid(a, 1, vec![back]),
-        haste_while_paid(a, 2)?,
+        haste_while_paid(a, 2),
     ]))
 }
 
@@ -1433,7 +1443,7 @@ fn expand_dash(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 // CR 702.152b
 /// BLITZ [cost] (CR 702.152): k0 STATIC [ALT_COST_GRANT `{cost}`]; k1 TRIGGERED on `ENTERS` of
 /// SELF, intervening if "blitz cost paid": a delayed trigger at the beginning of the next end
-/// step sacrificing the permanent (CR 608.3g); k2 STATIC [HASTE_AS_THOUGH `{}`] with condition
+/// step sacrificing the permanent (CR 608.3g); k2 STATIC [layer 6 `ADD_KEYWORD HASTE` on SELF] with condition
 /// "blitz cost paid"; k3 TRIGGERED on `PUT_INTO_GRAVEYARD` of SELF from `BATTLEFIELD`, with
 /// condition "blitz cost paid" (it has the ability while the cost was paid): `DRAW{player:
 /// CONTROLLER, count: 1}`.
@@ -1471,7 +1481,7 @@ fn expand_blitz(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     Ok(expansion(vec![
         k0,
         enters_if_paid(a, 1, vec![sac]),
-        haste_while_paid(a, 2)?,
+        haste_while_paid(a, 2),
         k3,
     ]))
 }
