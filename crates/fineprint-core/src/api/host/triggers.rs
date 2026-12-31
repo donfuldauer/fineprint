@@ -100,6 +100,8 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
             EventField::Value(fineprint_dsl::ability::FilterValue::Name(word)) => {
                 ctx.chosen
                     .insert(k.clone(), interp::ChosenValue::Word(word.clone()));
+                continue;
+            }
             // CR 122.6. A kind of counter that the event put.
             EventField::Value(fineprint_dsl::ability::FilterValue::Bool(true))
                 if k.contains(crate::triggers::EVENT_KIND) =>

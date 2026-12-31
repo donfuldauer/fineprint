@@ -235,6 +235,8 @@ wire_enum! {
         DifferentNames => "DIFFERENT_NAMES",
         /// All of them are in the graveyard of one player.
         SameGraveyard => "SAME_GRAVEYARD",
+        /// They share a card type.
+        SharesCardType => "SHARES_CARD_TYPE",
         /// Any number of them up to `count`, also none.
         UpTo => "UP_TO",
         /// Their total mana value is `minTotalMV`, not more.
@@ -263,6 +265,7 @@ impl CostGroup {
             CostGroup::SharedName
                 | CostGroup::DifferentNames
                 | CostGroup::SameGraveyard
+                | CostGroup::SharesCardType
                 | CostGroup::UpTo
         )
     }
@@ -279,8 +282,6 @@ impl CostGroup {
             CostGroup::GreenSymbols => Some(Color::Green),
             _ => None,
         }
-        /// They share a card type.
-        SharesCardType => "SHARES_CARD_TYPE",
     }
 }
 

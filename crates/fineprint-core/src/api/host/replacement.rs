@@ -4031,6 +4031,8 @@ impl World {
         };
         let own: Vec<_> = rules.iter().filter(|r| !lost(r)).cloned().collect();
         (own.len() != rules.len()).then_some(own)
+    }
+
     /// Whether a card that has moved since `mark` has the keyword ability `keyword` where it is now.
     fn moved_keyword_since(&self, mark: u64, keyword: &str) -> bool {
         let has = |entry: &crate::events::ExecutedEvent| {
