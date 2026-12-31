@@ -1415,7 +1415,7 @@ impl PredicateAST {
                 kind: free_str(o.req("kind")?, "kind")?,
             },
             "HAS_COUNTER" => {
-                let kind = free_str(o.req("kind")?, "kind")?;
+                let kind = counter_kind(o.req("kind")?)?;
                 let compare = match (o.opt("cmp")?, o.opt("value")?) {
                     (None, None) => None,
                     (Some(c), Some(v)) => Some((

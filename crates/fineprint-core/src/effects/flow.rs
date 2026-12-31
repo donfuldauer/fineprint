@@ -1896,7 +1896,7 @@ fn ballot_of<H: FlowHost>(
             for player in apnap(env(host)) {
                 if let Some(pred) = filter.predicate.as_deref()
                     && crate::interp::eval_predicate_player(env(host), ctx, pred, player)
-                        .map_err(|e| broken(&e.to_string()))?
+                        .map_err(|e| broken(e.to_string()))?
                 {
                     players.push(player);
                 }
