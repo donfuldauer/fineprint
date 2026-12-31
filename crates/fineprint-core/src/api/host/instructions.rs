@@ -704,8 +704,17 @@ impl World {
                     )?;
                 }
             }
-            CreateDelayedTrigger { .. } | ReflexiveTrigger { .. } => {
+            CreateDelayedTrigger { .. } => {
                 effects::execute_continuous_instruction(self, choices, ctx, i)?;
+            }
+            ReflexiveTrigger { .. } => {
+                let outer = self.play.hooks.flow.performed.replace(Vec::new());
+                let result = effects::execute_continuous_instruction(self, choices, ctx, i);
+                let inner = std::mem::replace(&mut self.play.hooks.flow.performed, outer);
+                result?;
+                for (action, n) in inner.into_iter().flatten() {
+                    self.play.hooks.flow.count_action(&action, n);
+                }
             }
             // CR 608.2d. An option that can't be carried out isn't offered.
             May { body, .. }
@@ -741,6 +750,7 @@ impl World {
                                 crate::state::DesignationValue::Flag,
                             )
                             .map_err(|e| failure(format!("goad: {e:?}")))?;
+                        self.play.hooks.flow.noted = true;
                     }
                 }
             }
@@ -1656,8 +1666,11 @@ impl World {
             })?;
             self.return_exiled_unprompted()?;
             self.phase_triggers(step);
+        } else if self.game.turn().active_player().is_some() {
+            // CR 800.4j. The turn of a player who left goes on without an active player.
+            self.phase_triggers(step);
         }
-        Ok(())
+        self.check_action()
     }
 }
 impl World {
@@ -2405,7 +2418,10 @@ impl EffectHost for World {
         // to the whole cost, as in the cost of an activated ability.
         let symbols = crate::casting::OwnSymbols::of(self.cost_source(source), cost.other());
         let paying = self.play.own_symbols.replace(symbols);
+        // What a mana ability does for the payment is not the action of a REFLEXIVE_TRIGGER.
+        let performed = self.play.hooks.flow.performed.take();
         let result = optional_payment(self, choices, p, source, &cost);
+        self.play.hooks.flow.performed = performed;
         self.play.own_symbols = paying;
         self.play.paying_on_resolution = resolving;
         self.play.paying_x = with_x;

@@ -20404,3 +20404,43 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** the lines that were left mostly lacked one of about eighty such things. A general member unlocks several cards and stays testable with invented ones.
 
 **Alternatives:** a native effect for each card (R4 forbids it, and nobody could check them all); wait for more grammar (it can't say what the engine can't do).
+
+## Bug hunt B019 — Trigger rules at the beginning of a step and for ward
+
+**Decision:** `TRIGGER_RULE` also applies to abilities that trigger at the beginning of a step and to ward, whose event is `BECAME_TARGET` with the targeted permanent as its cause. A rule with `kinds` or `causes` never fits the beginning of a step. A delayed trigger is neither doubled nor suppressed there.
+
+**Rationale:** CR 603.2d, 702.21a. The beginning of a step is no event kind of the DSL.
+
+**Alternatives:** suppressing delayed triggers too (they were not suppressed before, and a promised return or sacrifice would get lost).
+
+## Bug hunt B020 — Combat damage of one batch is one loss of life
+
+**Decision:** the combat damage that one batch deals to a player gives one `LIFE_LOST` occurrence, after the first `DAMAGE_DEALT`, with the total. It names a source only if there is just one. `DAMAGE_DEALT` and the life gained from lifelink stay one for each source, and so does damage outside combat. This refines "#30 FP-029 CR round 1", item 2.
+
+**Rationale:** CR 510.2, 603.2c. The player loses the life at the same time.
+
+**Alternatives:** naming the first source (an arbitrary one); merging the damage of a spell or ability too (it is not decided whether its parts are one event).
+
+## Bug hunt B021, B022 — What counts as an occurrence for "when you do"
+
+**Decision:** the host counts how often each instruction inside `ifActionTaken` was performed, not its events, and the reflexive trigger triggers as often as the most frequent one. Three milled cards are one occurrence, `REPEAT` 2 of it is two, and "mill three cards and draw a card" is one. An instruction without a logged event counts if the host noted that it changed something; one that can't fail, such as `SHUFFLE`, always counts. The payment of a cost and what happens inside an instruction don't count. `INCREASE_SPEED`, `REMOVE_FROM_COMBAT`, `BECOME_BLOCKED`, `PUT_STICKER`, `CHANGE_TARGETS`, `VOTE` and `NATIVE_EFFECT` still never count.
+
+**Rationale:** CR 603.12, 603.12a.
+
+**Alternatives:** adding up all instructions (one "sacrifice and draw" would trigger twice); an event for every action (a change of the event contract).
+
+## Bug hunt B023 — Steps of a turn whose player left
+
+**Decision:** the delayed triggers of a player who leaves are dropped. In the rest of that player's turn, a step still triggers the abilities of the others that name the step of `ALL_PLAYERS`, but none that need the active player ("that player").
+
+**Rationale:** CR 800.4d, 800.4j. The turn goes on without an active player, and "the next end step" is its end step.
+
+**Alternatives:** no triggers in such a turn (as before: a permanent exiled until the next end step came back a turn late).
+
+## Bug hunt B024 — State triggers are checked with every observed event
+
+**Decision:** whenever events are checked for triggers and a state trigger is registered, the state triggers are checked too, besides the check when triggers are put on the stack.
+
+**Rationale:** CR 603.8. A state that lasts only for a part of a resolution also counts. The registrations were already listed for the events, so a match without state triggers does no more work.
+
+**Alternatives:** a check after each instruction (misses states inside one).

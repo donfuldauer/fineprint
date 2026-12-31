@@ -634,6 +634,7 @@ pub fn detect_with_pre_event_memory(
     detect_in_scope(env, &mut counted, memory, turn, events, |_, _, _| {
         Some(BTreeSet::new())
     })
+    .0
 }
 
 /// Copies to `counted` the trigger-limit counts that `current` holds and `counted` does not yet
@@ -669,7 +670,8 @@ pub(crate) fn carry_limits(counted: &mut MemoryTable, current: &MemoryTable) {
 /// CR 801.7. Filter before grouping occurrences and consuming limits. `counted` is the
 /// `pre_memory` of [`detect_with_pre_event_memory`]; every accepted triggering is recorded in
 /// it, also for a departed source, so that a caller can pass it on to the next batch observed
-/// against the same pre-event state.
+/// against the same pre-event state. The flag says whether a state trigger is registered after the
+/// event (CR 603.8).
 pub(crate) fn detect_in_scope(
     env: &dyn TriggerEnv,
     counted: &mut MemoryTable,
@@ -681,14 +683,17 @@ pub(crate) fn detect_in_scope(
         &TriggerRegistration,
         &TriggerEvent,
     ) -> Option<BTreeSet<EffectId>>,
-) -> Vec<WaitingTrigger> {
+) -> (Vec<WaitingTrigger>, bool) {
     if events.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let pre_list = env.registrations(StateView::PreEvent);
     let post_list = env.registrations(StateView::PostEvent);
     let pre = event_regs(&pre_list);
     let post = event_regs(&post_list);
+    let states = post_list
+        .iter()
+        .any(|r| matches!(r.ability.trigger, Trigger::State(_)));
 
     // CR 603.2, CR 603.10: match every event against the registrations of its view.
     let mut candidates: Vec<Candidate<'_>> = Vec::new();
@@ -954,5 +959,5 @@ pub(crate) fn detect_in_scope(
             });
         }
     }
-    out
+    (out, states)
 }

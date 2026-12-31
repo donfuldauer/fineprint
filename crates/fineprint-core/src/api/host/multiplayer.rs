@@ -346,6 +346,9 @@ impl World {
             }
             self.play.waiting.retain(|(t, _)| t.controller != p);
             self.play.inherent.retain(|t| t.controller != p);
+            // CR 800.4d. What would trigger later never reaches the stack either.
+            self.play.hooks.flow.delayed.player_left(p);
+            self.play.delayed_costs.retain(|_, (by, _)| *by != p);
             for id in self.zones.all_object_ids() {
                 let controller = self
                     .live_controller(id)

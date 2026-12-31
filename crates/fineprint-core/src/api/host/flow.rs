@@ -39,15 +39,89 @@ pub(super) struct Flow {
     // Where in the event log the effect being carried out began. A choice restarts the
     // resolution, which finds the same position again: never encoded or hashed.
     pub(super) effect_start: Option<usize>,
+    // How often each action of the running REFLEXIVE_TRIGGER was performed (CR 603.12a), and
+    // whether the running action did something that is no logged event. Both only live during
+    // one instruction: never encoded or hashed.
+    pub(super) performed: Option<Vec<(Instruction, u32)>>,
+    pub(super) noted: bool,
     pub(super) unlocked: BTreeMap<EffectId, (PlayerSelectorAST, EvalContext)>,
     expiry: BTreeMap<EffectId, (ExpiryHook, EvalContext)>,
     cast_expiry: BTreeMap<EffectId, ObjectId>,
     pub(super) links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
 }
 
-crate::rename::rename_ids!(Flow { post, delayed, base_controllers, control_effects, unlocked, expiry, cast_expiry, links } keep { work, life_lost, effect_start });
+crate::rename::rename_ids!(Flow { post, delayed, base_controllers, control_effects, unlocked, expiry, cast_expiry, links } keep { work, life_lost, effect_start, performed, noted });
+
+/// Where the records of a match stood before an action.
+struct ActionMark {
+    events: u64,
+    told: usize,
+    cast: usize,
+    stack: usize,
+}
+
+impl World {
+    /// Whether `action`, which has just been carried out, did anything (CR 603.12).
+    fn was_performed(&self, mark: &ActionMark, action: &Instruction) -> bool {
+        use Instruction::*;
+        match action {
+            Transform { .. }
+            | Convert { .. }
+            | PhaseOut { .. }
+            | GainControl { .. }
+            | ExchangeControl { .. }
+            | Goad { .. }
+            | Meld { .. }
+            | MutateMerge { .. }
+            | Manifest { .. }
+            | Cloak { .. }
+            | Explore { .. }
+            | Connive { .. }
+            | Discover { .. }
+            | Blight { .. }
+            | Waterbend { .. } => self.play.hooks.flow.noted,
+            Reveal { .. } => self.play.domain.iter().skip(mark.told).any(|(_, event)| {
+                matches!(event, crate::view::OmniscientEvent::CardRevealed { .. })
+            }),
+            CastFrom { .. } => self.play.cast.len() > mark.cast,
+            CopySpellOrAbility { .. } => self.play.stack.len() > mark.stack,
+            // These always do what they say, and leave no event.
+            Shuffle { .. }
+            | CreateEmblem { .. }
+            | SetDesignation { .. }
+            | Venture
+            | RingTempts
+            | ChaosEnsues
+            | EmpowerAlly { .. }
+            | CreateContinuousEffect { .. }
+            | CreateDelayedTrigger { .. }
+            | PlayPermissionGrant { .. }
+            | Prevent { .. }
+            | RedirectDamage { .. }
+            | Regenerate { .. }
+            | LookAt { .. } => true,
+            _ => {
+                let log = self.events.log().batches_since(mark.events);
+                log.iter()
+                    .flat_map(|batch| &batch.events)
+                    .any(|entry| describes_event(action, entry.instance.event()))
+            }
+        }
+    }
+}
 
 impl Flow {
+    /// Counts `n` more performances of `action`, if a REFLEXIVE_TRIGGER asks for them.
+    pub(super) fn count_action(&mut self, action: &Instruction, n: u32) {
+        let Some(performed) = &mut self.performed else {
+            return;
+        };
+        match performed.iter_mut().find(|(a, _)| a == action) {
+            Some((_, count)) => *count = count.saturating_add(n),
+            None => performed.push((action.clone(), n)),
+        }
+    }
+
     // A pending choice restarts the resolution from its original snapshot.
     // Changes of request ID within that replay do not open fresh budgets: `World::work_scope`
     // around the resolution starts the budget.
@@ -829,7 +903,7 @@ impl FlowHost for World {
         for batch in self.events.log().batches_since(mark) {
             for entry in &batch.events {
                 let event = entry.instance.event();
-                if !describes_event(std::slice::from_ref(action), event) {
+                if !describes_event(action, event) {
                     continue;
                 }
                 let n = match (event, &entry.outcome) {
@@ -877,7 +951,25 @@ impl FlowHost for World {
         ctx: &EvalContext,
         instruction: &Instruction,
     ) -> Result<(), Interrupt> {
-        self.instruction(choices, ctx, instruction)
+        if runs_others(instruction) || self.play.hooks.flow.performed.is_none() {
+            return self.instruction(choices, ctx, instruction);
+        }
+        // What happens inside this action, such as the payment of a cost, is no action of its own.
+        let outer = self.play.hooks.flow.performed.take();
+        self.play.hooks.flow.noted = false;
+        let mark = ActionMark {
+            events: self.event_mark(),
+            told: self.play.domain.len(),
+            cast: self.play.cast.len(),
+            stack: self.play.stack.len(),
+        };
+        let result = self.instruction(choices, ctx, instruction);
+        let done = result.is_ok() && self.was_performed(&mark, instruction);
+        self.play.hooks.flow.performed = outer;
+        if done {
+            self.play.hooks.flow.count_action(instruction, 1);
+        }
+        result
     }
     fn work_exhausted(&self) -> bool {
         self.work_spent()
@@ -1162,23 +1254,17 @@ impl ContinuousHost for World {
     fn event_mark(&self) -> u64 {
         self.events.log().len() as u64
     }
-    fn action_occurrences_since(&self, mark: u64, instructions: &[Instruction]) -> u32 {
-        // CR 603.12. Count only the described events, after replacements.
+    fn action_occurrences_since(&self, _mark: u64, instructions: &[Instruction]) -> u32 {
+        // CR 603.12, 603.12a. `execute_nested` counted what was done, after replacements.
         // A record of what the instructions before it did is no event of its own: the condition
         // around the trigger has already found that it happened, once.
         if matches!(instructions, [Instruction::Remember { .. }]) {
             return 1;
         }
-        let mut count = 0u32;
-        for batch in self.events.log().batches_since(mark) {
-            for entry in &batch.events {
-                let event = entry.instance.event();
-                if describes_event(instructions, event) {
-                    count = count.saturating_add(1);
-                }
-            }
-        }
-        count
+        // An action done again and again is several occurrences, but the parts of one action
+        // ("sacrifice a creature and draw a card") are not.
+        let done = self.play.hooks.flow.performed.iter().flatten();
+        done.map(|(_, n)| *n).max().unwrap_or(0)
     }
     fn queue_triggers(&mut self, mut pending: Vec<PendingTrigger>) -> Result<(), ChoiceError> {
         for p in &mut pending {
@@ -1192,36 +1278,33 @@ impl ContinuousHost for World {
     }
 }
 
-// A nested optional action may emit incidental events, for example a
+/// Whether `i` only runs other instructions, which are actions of their own.
+fn runs_others(i: &Instruction) -> bool {
+    use Instruction::*;
+    matches!(
+        i,
+        If { .. }
+            | FollowDamage { .. }
+            | FollowMove { .. }
+            | ForEach { .. }
+            | Repeat { .. }
+            | RepeatWhile { .. }
+            | May { .. }
+            | Unless { .. }
+            | ChooseMode { .. }
+            | ChooseFrom { .. }
+            | LibraryUntil { .. }
+            | RandomTrial { .. }
+            | ReflexiveTrigger { .. }
+    )
+}
+
+// An action may emit incidental events, for example a
 // payment. Match the described action against the final event log.
-fn describes_event(body: &[Instruction], event: &GameEvent) -> bool {
+fn describes_event(action: &Instruction, event: &GameEvent) -> bool {
     use Instruction::*;
     let movement = |why| matches!(event, GameEvent::ZoneChange {cause,..} if *cause==why);
-    body.iter().any(|i| match i {
-        If {
-            then, otherwise, ..
-        } => {
-            describes_event(then, event)
-                || otherwise
-                    .as_ref()
-                    .is_some_and(|branch| describes_event(branch, event))
-        }
-        FollowDamage { body, .. }
-        | FollowMove { body, .. }
-        | ForEach { body, .. }
-        | Repeat { body, .. }
-        | RepeatWhile { body, .. }
-        | May { body, .. } => describes_event(body, event),
-        Unless { body, if_paid, .. } => {
-            describes_event(body, event)
-                || if_paid
-                    .as_ref()
-                    .is_some_and(|branch| describes_event(branch, event))
-        }
-        ChooseMode { modes, .. } => modes.iter().any(|m| describes_event(&m.effect, event)),
-        ReflexiveTrigger {
-            if_action_taken, ..
-        } => describes_event(if_action_taken, event),
+    match action {
         Sacrifice { .. } => movement(ZoneChangeCause::Sacrifice),
         Discard { .. } => movement(ZoneChangeCause::Discard),
         Destroy { .. } => movement(ZoneChangeCause::Destroy),
@@ -1251,6 +1334,10 @@ fn describes_event(body: &[Instruction], event: &GameEvent) -> bool {
         Attach { .. } => matches!(event, GameEvent::Attach { .. }),
         TurnFaceUp { .. } => matches!(event, GameEvent::TurnFaceUp { .. }),
         TurnFaceDown { .. } => matches!(event, GameEvent::TurnFaceDown { .. }),
+        Amass { .. } | Incubate { .. } => matches!(
+            event,
+            GameEvent::CreateToken { .. } | GameEvent::AddCounters { .. }
+        ),
         _ => false,
-    })
+    }
 }
