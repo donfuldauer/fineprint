@@ -120,6 +120,8 @@ wire_enum! {
         LibraryTop => "LIBRARY_TOP",
         /// Bottom of the owner's library.
         LibraryBottom => "LIBRARY_BOTTOM",
+        /// The battlefield, under the control of the controller of the effect.
+        Battlefield => "BATTLEFIELD",
     }
 }
 

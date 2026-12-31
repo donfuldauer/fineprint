@@ -219,6 +219,7 @@ impl Instruction {
                         | crate::expr::Zone::Graveyard
                         | crate::expr::Zone::Exile
                         | crate::expr::Zone::Battlefield
+                        | crate::expr::Zone::Library
                 ) =>
             {
                 Err("invalid split search destination".into())
@@ -250,27 +251,31 @@ impl Instruction {
                 include_hand,
                 choice,
                 ..
-            } if !matches!(shared.as_str(), "LAND_TYPE" | "CREATURE_TYPE")
-                || *different_names == Some(true)
+            } if !matches!(
+                shared.as_str(),
+                "LAND_TYPE" | "CREATURE_TYPE" | "NO_POWER" | "ALL_OR_NONE"
+            ) || *different_names == Some(true) && shared != "ALL_OR_NONE"
                 || remainder_zone.is_some()
+                    && !matches!(shared.as_str(), "NO_POWER" | "ALL_OR_NONE")
                 || *shuffle_first == Some(true)
                 || *include_graveyard == Some(true)
                 || *include_hand == Some(true)
                 || choice.as_ref().is_some_and(|s| s.random == Some(true)) =>
             {
-                Err("shares is LAND_TYPE or CREATURE_TYPE, in a search of one library".into())
+                Err(
+                    "shares is LAND_TYPE, CREATURE_TYPE, NO_POWER or ALL_OR_NONE, in one library"
+                        .into(),
+                )
             }
             I::SearchLibrary {
                 different_names,
                 remainder_zone,
                 shuffle_first,
-                include_graveyard,
                 include_hand,
                 choice,
                 ..
             } if (*different_names == Some(true) || remainder_zone.is_some())
                 && (*shuffle_first == Some(true)
-                    || *include_graveyard == Some(true)
                     || *include_hand == Some(true)
                     || choice.as_ref().is_some_and(|s| s.random == Some(true))) =>
             {

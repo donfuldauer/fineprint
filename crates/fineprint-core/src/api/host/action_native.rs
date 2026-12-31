@@ -366,10 +366,62 @@ impl World {
                         .set_choice(&store, ChoiceValue::Number(moved));
                 }
             }
+            // CR 607.2a. An ability that an effect gives to an object, or to a token that it
+            // creates, names a card or a permanent that this effect knows.
+            "native.link.give"
+                if call.params.len() == 3
+                    && call
+                        .params
+                        .keys()
+                        .all(|k| matches!(k.as_str(), "to" | "objects" | "linkId")) =>
+            {
+                let link = call.params.get("linkId").and_then(|v| v.as_str());
+                let link = link
+                    .filter(|k| !k.trim().is_empty())
+                    .ok_or_else(invalid)?
+                    .to_owned();
+                let (to, mut named) = (objects(self, "to")?, objects(self, "objects")?);
+                named.sort_unstable();
+                named.dedup();
+                for &id in &to {
+                    if self.zones.object(id).is_none() {
+                        continue;
+                    }
+                    if link == "chosenObject" {
+                        match named.as_slice() {
+                            [] => {}
+                            [one] => self
+                                .memories
+                                .get_mut_or_default(id)
+                                .set_choice(&link, ChoiceValue::Object(*one)),
+                            _ => return Err(invalid()),
+                        }
+                        continue;
+                    }
+                    effects::FlowHost::remember(
+                        self,
+                        Some(id),
+                        &link,
+                        fineprint_dsl::effect::MemoryStore::Linked,
+                        effects::Remembered::Objects(named.clone()),
+                    )
+                    .map_err(Interrupt::Error)?;
+                }
+                self.refresh_statics(&to)?;
+            }
             // CR 404.2. Everyone sees the new order.
-            "native.zone.reorder_graveyard" if call.params.is_empty() => {
-                let cards = self.zones.contents(ZoneId::Graveyard(controller));
-                if cards.len() > 1 {
+            "native.zone.reorder_graveyard"
+                if call.params.is_empty()
+                    || call.params.len() == 1
+                        && call.params.get("random").is_some_and(|flag| *flag == true) =>
+            {
+                let mut cards = self.zones.contents(ZoneId::Graveyard(controller));
+                if !call.params.is_empty() {
+                    self.game.prng_mut().shuffle(&mut cards);
+                    self.zones
+                        .order_graveyard(controller, cards)
+                        .map_err(|e| failure(e.to_string()))?;
+                } else if cards.len() > 1 {
                     let order = fineprint_dsl::choice::ChoiceSpec::new(
                         PlayerSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Controller),
                         fineprint_dsl::choice::ChoiceKind::Order,

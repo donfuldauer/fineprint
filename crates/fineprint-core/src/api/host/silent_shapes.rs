@@ -147,6 +147,16 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
         return (!sound).then(|| "EXTRA_VOTE: a ZONE_RULE with players and optional: true".into());
     }
     if let Some(fault) = object_law_fault(rule).or_else(|| super::rules::action_only_fault(rule)) {
+    if param("action").is_some_and(|a| a == "CONTROL_SEARCHES") {
+        let sound = rule.kind == RuleKind::ZoneRule
+            && param("players").is_some()
+            && rule
+                .params
+                .keys()
+                .all(|k| matches!(k.as_str(), "action" | "players"));
+        return (!sound).then(|| "CONTROL_SEARCHES: a ZONE_RULE with players only".into());
+    }
+    if let Some(fault) = object_law_fault(rule) {
         return Some(fault);
     }
     // Players described by a predicate, and numbers about the affected player (`live_rules`).

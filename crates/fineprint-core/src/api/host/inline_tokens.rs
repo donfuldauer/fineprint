@@ -147,13 +147,12 @@ fn build(map: &Map<String, Value>) -> Result<Vec<Value>, Interrupt> {
             {
                 return Err(DefinitionError::new("use grants for entry copies").into());
             }
-            let mut exceptions = member(map, "except")
-                .as_ref()
-                .map(copy_exceptions)
-                .transpose()?
-                .unwrap_or_default();
-            if let Some(grants) = map.get("grants").and_then(Value::as_array) {
-                for value in grants {
+            let mut except = member(map, "except").unwrap_or_default();
+            // CR 707.9c. The size of the entering object itself.
+            except.retain(|key, v| !(matches!(key.as_str(), "power" | "toughness") && *v == "OWN"));
+            let mut exceptions = copy_exceptions(&except)?;
+            for key in ["grants", "gainsThisTurn"] {
+                for value in map.get(key).and_then(Value::as_array).into_iter().flatten() {
                     let ability = serde_json::from_value(value.clone())
                         .map_err(|e| DefinitionError::new(format!("invalid entry grant: {e}")))?;
                     exceptions.push(crate::layers::CopyException::GainAbility(ability));

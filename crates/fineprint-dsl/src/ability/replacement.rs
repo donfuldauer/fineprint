@@ -106,6 +106,14 @@ pub enum ReplacementOp {
         tapped: Option<bool>,
         /// What the copy also has if its values meet a condition (CR 707.9).
         conditional: Vec<CopyCondition>,
+        /// `Some(true)`: it also enters with as many counters of each kind as the copied permanent
+        /// has (JSON `copyCounters`).
+        copy_counters: Option<bool>,
+        /// Abilities that it gains until end of turn if it enters as a copy. They are no part of
+        /// its copiable values (JSON `gainsThisTurn`).
+        gains_this_turn: Vec<super::AbilityAST>,
+        /// `Some(true)`: it is a copy until end of turn only (JSON `thisTurn`).
+        this_turn: Option<bool>,
     },
     /// `ENTER_AS{forms}` (CR 614.1c, 614.12): the controller chooses one of the forms as this
     /// permanent enters. What the form changes belongs to its copiable values.
@@ -269,14 +277,16 @@ fn check_exceptions(except: &BTreeMap<String, Value>, op: &str) -> JResult<()> {
     super::common::check_params(except, &[], &format!("{op} exceptions"))?;
     for (key, v) in except {
         let valid = match key.as_str() {
+            // CR 707.9c. The size that the entering object itself has.
+            "power" | "toughness" if op == "COPY_ENTRY" && *v == "OWN" => true,
             "power" | "toughness" => v.as_i64().is_some(),
+            "startingLoyalty" => v.as_i64().is_some_and(|n| n >= 0),
             "noManaCost" => v.as_bool().is_some(),
             "colors" | "addColors" | "supertypes" | "cardTypes" | "subtypes"
-            | "removeSupertypes" | "addSupertypes" | "addCardTypes" | "addSubtypes" | "names" => {
-                v.as_array().is_some_and(|a| {
-                    !a.is_empty() && a.iter().all(|v| v.as_str().is_some_and(|s| !s.is_empty()))
-                })
-            }
+            | "removeSupertypes" | "addSupertypes" | "addCardTypes" | "addSubtypes" | "names"
+            | "withoutKeywords" => v.as_array().is_some_and(|a| {
+                !a.is_empty() && a.iter().all(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+            }),
             _ => false,
         };
         if !valid {
@@ -320,9 +330,15 @@ impl ReplacementOp {
                 grants,
                 entry_counters,
                 conditional,
+                copy_counters,
+                gains_this_turn,
+                this_turn,
                 ..
             } => {
                 use crate::expr::{ObjectSelectorAST, Zone};
+                if *copy_counters == Some(false) || *this_turn == Some(false) {
+                    return Err("copyCounters and thisTurn are true or absent".into());
+                }
                 if conditional
                     .iter()
                     .any(|c| c.entry_counters.is_none() && c.grants.is_empty())
@@ -351,7 +367,7 @@ impl ReplacementOp {
                     return Err("COPY_ENTRY requires an unbounded public filter".into());
                 }
                 let more = conditional.iter().flat_map(|c| &c.grants);
-                if grants.iter().chain(more).any(|a| {
+                if grants.iter().chain(more).chain(gains_this_turn).any(|a| {
                     matches!(
                         a,
                         super::AbilityAST::Replacement(_) | super::AbilityAST::Spell(_)
@@ -443,6 +459,12 @@ impl FromJson for ReplacementOp {
                         Some(parts) => vec_of(parts, "COPY_ENTRY conditional", true)?,
                         None => Vec::new(),
                     },
+                    copy_counters: opt_bool(&mut o, "copyCounters")?,
+                    gains_this_turn: match o.opt("gainsThisTurn")? {
+                        Some(items) => entry_grants(items, "COPY_ENTRY gainsThisTurn")?,
+                        None => Vec::new(),
+                    },
+                    this_turn: opt_bool(&mut o, "thisTurn")?,
                 }
             }
             "ENTER_AS" => ReplacementOp::EnterAs {
@@ -488,6 +510,9 @@ impl Members for ReplacementOp {
                 entry_counters,
                 tapped,
                 conditional,
+                copy_counters,
+                gains_this_turn,
+                this_turn,
             } => {
                 m.serialize_entry("selector", selector)?;
                 put_opt(m, "except", except.as_ref())?;
@@ -499,7 +524,11 @@ impl Members for ReplacementOp {
                 if !conditional.is_empty() {
                     m.serialize_entry("conditional", conditional)?;
                 }
-                Ok(())
+                put_opt(m, "copyCounters", copy_counters.as_ref())?;
+                if !gains_this_turn.is_empty() {
+                    m.serialize_entry("gainsThisTurn", gains_this_turn)?;
+                }
+                put_opt(m, "thisTurn", this_turn.as_ref())
             }
             ReplacementOp::EnterAs { forms } => m.serialize_entry("forms", forms),
             ReplacementOp::ModifyEvent { set } => m.serialize_entry("set", set),

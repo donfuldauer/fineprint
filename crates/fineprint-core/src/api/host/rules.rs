@@ -211,6 +211,16 @@ impl World {
         })
     }
 
+    /// Who makes the choices of `searcher` during a search: the controller of the newest effect.
+    pub(super) fn controls_searches(&self, searcher: PlayerId) -> Option<PlayerId> {
+        let rules = self.live_rules().ok()?;
+        let newest = rules
+            .applying(RuleKind::ZoneRule, searcher)
+            .filter(|e| e.action() == Some("CONTROL_SEARCHES"))
+            .last()?;
+        Some(newest.controller).filter(|&p| p != searcher)
+    }
+
     /// Whether the rule covers what is resolving now. Without `causes` it covers everything.
     fn cause_matches(&self, entry: &crate::layers::RuleEntry, player: PlayerId) -> bool {
         let Some(causes) = entry.modification.params.get("causes") else {
