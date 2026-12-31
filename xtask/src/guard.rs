@@ -776,8 +776,6 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             matches!(kind, "CostReduction" | "CostIncrease")
         }
         ("api/host/play.rs", "exile_look_fault") => kind == "ZoneRule",
-        // Fixes the number of counters in a rule as the rule is made (CR 608.2h).
-        ("api/host/fixed_refs.rs", "fix_generic_amount") => kind == "ZoneRule",
         // Asks what could be played without the permissions that only last.
         ("api/host/outside.rs", "plays_from_exile") => kind == "PlayPermission",
         // The granted way to cast a spell that its player chose, and the costs it states.
@@ -1122,7 +1120,12 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/fixed_refs.rs", "fix_generic_amount") => {
             matches!(
                 kind,
-                "AttackCost" | "BlockCost" | "AdditionalLandPlay" | "MaxHandSize" | "BlockCapacity"
+                "AttackCost"
+                    | "BlockCost"
+                    | "AdditionalLandPlay"
+                    | "MaxHandSize"
+                    | "BlockCapacity"
+                    | "ZoneRule"
             )
         }
         (
