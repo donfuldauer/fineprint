@@ -50,6 +50,16 @@ fn heading(s: &str) -> bool {
         )
 }
 
+/// Whether a category in square brackets is `name`, whatever its options:
+/// `[Creature,Maybeboard{noDeck}{noPrice}]`.
+fn tagged(row: &str, name: &str) -> bool {
+    row.split('[')
+        .skip(1)
+        .filter_map(|rest| rest.split_once(']'))
+        .flat_map(|(tags, _)| tags.split(','))
+        .any(|tag| tag.split('{').next().unwrap_or(tag).trim() == name)
+}
+
 pub(super) fn lines(input: &str, list: &mut List) {
     let mut zone = Zone::Main;
     let mut blank = false;
@@ -89,10 +99,14 @@ pub(super) fn lines(input: &str, list: &mut List) {
         }
         if let Some(name) = header
             .strip_prefix("Name ")
-            .or_else(|| header.strip_prefix("Name: "))
-            .or_else(|| header.strip_prefix("NAME: "))
+            .or_else(|| header.strip_prefix("Name:"))
+            .or_else(|| header.strip_prefix("NAME:"))
         {
-            list.name = name.into();
+            list.name = name.trim().into();
+            continue;
+        }
+        // Where a deck editor shows the cards, not cards.
+        if raw.starts_with("LAYOUT MAIN:") || raw.starts_with("LAYOUT SIDEBOARD:") {
             continue;
         }
         if raw.starts_with("//")
@@ -119,16 +133,14 @@ pub(super) fn lines(input: &str, list: &mut List) {
             row = rest.trim();
         }
         let lower = row.to_ascii_lowercase();
-        if lower.contains("*cmdr*")
-            || lower.contains("[commander]")
-            || lower.contains("#!commander")
+        if lower.contains("*cmdr*") || tagged(&lower, "commander") || lower.contains("#!commander")
         {
             dest = Zone::Leader;
         }
-        if lower.contains("*sb*") || lower.contains("[sideboard]") {
+        if lower.contains("*sb*") || tagged(&lower, "sideboard") {
             dest = Zone::Side;
         }
-        if lower.contains("*mb*") || lower.contains("[maybeboard]") {
+        if lower.contains("*mb*") || tagged(&lower, "maybeboard") {
             dest = Zone::Ignore;
         }
         if let Some((num, rest)) = row.split_once('[')

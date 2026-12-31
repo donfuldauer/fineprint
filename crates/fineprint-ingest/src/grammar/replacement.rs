@@ -1038,9 +1038,16 @@ pub(super) fn apply(
                     entry_scale(&mut set, tail.as_str().strip_prefix(" for each ")?)?;
                 } else if tail.as_rule() == Rule::caster_test && envelope.get("condition").is_none()
                 {
+                    // The replacement matcher only knows a cast by this player, from the hand
+                    // or from anywhere. The negated tests and the other origins stay unread.
+                    let cast = tail.as_str().strip_prefix("you cast ")?;
                     matcher["filters"]["caster"] = json!("CONTROLLER");
-                    if tail.as_str().ends_with(" from your hand") {
-                        matcher["filters"]["fromCasterHand"] = json!(true);
+                    match cast.split_once(" from ") {
+                        None => {}
+                        Some((_, "your hand")) => {
+                            matcher["filters"]["fromCasterHand"] = json!(true);
+                        }
+                        Some(_) => return None,
                     }
                 } else if tail.as_rule() == Rule::entry_gate && envelope.get("condition").is_none()
                 {

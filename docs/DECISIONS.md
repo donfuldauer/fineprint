@@ -20662,3 +20662,11 @@ A token that a card names by id and that isn't registered yet is no fault of tha
 **Rationale:** CR 613.1b, 613.8a. In a chain of such Auras, the one in the middle waits for the last one. Without the dependency, the first one was applied by its timestamp with a controller that its source no longer has at the end, so a player kept a creature through an Aura of another player.
 
 **Alternatives:** evaluating layer 2 again until nothing changes (the base controllers stay the same, so the order and the result do too).
+
+## Bug hunt D001 — entry bonuses that ask about other casts
+
+**Decision:** "~ enters with [counters] if you didn't cast it" and "if you cast it from your graveyard" or "from exile" stay unread. Only "if you cast it" and "if you cast it from your hand" are read.
+
+**Rationale:** REQ-ING-006. The entry replacement matcher knows a cast by the controller, from the hand or from anywhere. It has no negated test and no other origin, and an unread line is better than one read as its opposite.
+
+**Alternatives:** new matcher filters like those of enters triggers (an engine extension, not a fix of the reading).
