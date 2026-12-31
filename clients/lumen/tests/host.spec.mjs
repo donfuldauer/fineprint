@@ -481,6 +481,16 @@ test("a land shows every color it makes and a searching land shows none", async 
   expect(landColors([], "{G}, {T}, Sacrifice this land: Search your library for a Forest or Plains card.")).toEqual([]);
 });
 
+test("REQ-API-002: a token that an effect defines has the name that the engine gives", async () => {
+  const { faceOf } = await server.ssrLoadModule("/src/game/pack.ts");
+  const named = (cardDefId, name) => faceOf({ cardDefId, counters: {}, evaluatedCharacteristics: {
+    name, manaCost: null, cardTypes: ["CREATURE"], subtypes: ["Warrior"], colors: ["R"], power: 1, toughness: 1, abilities: [] } },
+  { cards: { "test.known": { name: "Known Scout" } } }).name;
+  expect(named("inline." + "c4d3".repeat(16), "Warrior Token")).toBe("Warrior Token");
+  expect(named("test.known", "test.known")).toBe("Known Scout");
+  expect(named("test.new_scout", "test.new_scout")).toBe("New Scout");
+});
+
 test("REQ-API-002: trigger labels are read without showing an id", async () => {
   const { abilityText, parseTrigger } = await server.ssrLoadModule("/src/game/reading.ts");
   expect(parseTrigger("object 12 ability a1")).toEqual({ source: "OBJ_12", ability: "a1", about: [] });
