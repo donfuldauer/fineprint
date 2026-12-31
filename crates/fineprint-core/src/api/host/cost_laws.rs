@@ -261,16 +261,24 @@ pub(super) fn cost_law_fault(rule: &RuleModification) -> Option<String> {
     for key in [ANY_GRAVEYARD, TOP_ONLY] {
         let Some(value) = param(key) else { continue };
         let clash = ["onlyMode", "limit", "onceOnYourTurn", "oncePerTurn"];
+        // One spell each turn is counted for every graveyard.
+        let counted = if key == ANY_GRAVEYARD {
+            "onceOnYourTurn"
+        } else {
+            ""
+        };
         if !(permission || rule.kind == RuleKind::PlayPermission)
             || value != true
             || param("zone").is_none_or(|z| z != "GRAVEYARD")
             || param("objects").is_none()
             || param("objects").is_some_and(|o| o.get("ref").is_some())
-            || clash.iter().any(|k| param(k).is_some())
+            || clash
+                .iter()
+                .any(|k| param(k).is_some() && !(permission && *k == counted))
         {
             return why(
                 "anyGraveyard and topOnly are true, in a permission for the zone GRAVEYARD with a \
-                 filter of objects and no limit",
+                 filter of objects and no limit (only onceOnYourTurn beside anyGraveyard)",
             );
         }
     }

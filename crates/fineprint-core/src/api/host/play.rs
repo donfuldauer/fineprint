@@ -3770,6 +3770,12 @@ fn lessened(terms: &str) -> Option<u64> {
     (n.to_string() == digits).then_some(n)
 }
 
+/// The generic mana that a spell cast by a grant costs more, as `MORE_n` after the colon of an
+/// `alsoAs` says.
+fn surcharge(terms: &str) -> Option<u64> {
+    lessened(&format!("LESS_{}", terms.strip_prefix("MORE_")?))
+}
+
 /// What the `alsoAs` of a grant says after the colon.
 fn grant_suffix(grant: &crate::effects::PlayPermission) -> Option<&str> {
     Some(grant.also_as.as_deref()?.split_once(':')?.1)
@@ -3787,7 +3793,8 @@ pub(super) fn grant_mode_fault(mode: &str) -> Option<String> {
                 "ANY_TYPE" | "ANY_COLOR" | "COLORLESS_AS_ANY_COLOR"
             ) || matches!(base, "PLAY" | "CAST_ONLY")
                 && matches!(spending, UNDAUNTED | AFFINITY_FOR_ARTIFACTS | IF_CREATURE)
-                || matches!(base, "PLAY" | "CAST_ONLY") && lessened(spending).is_some())
+                || matches!(base, "PLAY" | "CAST_ONLY")
+                    && (lessened(spending).is_some() || surcharge(spending).is_some()))
                 && (base, spending) != ("PLAY", IF_CREATURE)
         }
         None => {
@@ -3923,8 +3930,28 @@ impl World {
         } else {
             (self.permission_price(req), self.grant_discount(req))
         };
+        if !during_resolution {
+            price.extend(self.grant_surcharge(req));
+        }
         price.extend(self.command_tax_in_life(req.object));
         (price, less)
+    }
+
+    /// CR 118.8, 601.2f. The generic mana that every resolved permission for `req` adds to its cost:
+    /// the least of them, and nothing if one adds nothing.
+    fn grant_surcharge(&self, req: &CastRequest) -> Option<CostAST> {
+        let grants = self.play.hooks.grants.iter();
+        let more = |grant| grant_suffix(grant).and_then(surcharge);
+        if !grants.clone().any(|(grant, _)| more(grant).is_some()) {
+            return None;
+        }
+        let least = grants
+            .filter(|(grant, expiry)| self.grant_supports_mode(req, grant, expiry))
+            .map(|(grant, _)| more(grant).unwrap_or(0))
+            .min()
+            .filter(|n| *n > 0)?;
+        let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{least}}}")).ok()?;
+        Some(CostAST::PayMana { mana })
     }
 
     /// CR 601.2f. The most generic mana by which a resolved permission for `req` reduces its cost.
@@ -4088,7 +4115,8 @@ impl World {
             return Ok(None);
         };
         let zone = match self.zones.object(req.object).map(|card| card.zone) {
-            Some(ZoneId::Graveyard(p)) if p == req.caster => "GRAVEYARD",
+            // Whether a permission reaches the graveyards of others is up to `permission_covers`.
+            Some(ZoneId::Graveyard(_)) => "GRAVEYARD",
             Some(ZoneId::Hand(p)) if p == req.caster && cast_mode == "WITHOUT_PAYING" => "HAND",
             Some(ZoneId::Library(p))
                 if p == req.caster && self.library_top_seen(p) == Some(req.object) =>

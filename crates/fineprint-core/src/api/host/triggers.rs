@@ -2563,6 +2563,15 @@ impl World {
                     let key = super::keyword_links::CRAFT_COST.into();
                     e.fields.insert(key, EventField::Value(paid));
                 }
+                // CR 702.119a. Sacrificed to pay the emerge cost of a spell.
+                if e.kinds.contains(&EventKind::Sacrificed)
+                    && e.subject_pre.is_some()
+                    && e.subject_pre == self.play.hooks.emerging
+                {
+                    let paid = FilterValue::Bool(true);
+                    let key = super::keyword_links::EMERGE_COST.into();
+                    e.fields.insert(key, EventField::Value(paid));
+                }
                 // CR 702.110b. Only a completed sacrifice during resolution
                 // of this exploit instance counts, including self-sacrifice.
                 if e.kinds.contains(&EventKind::Sacrificed)

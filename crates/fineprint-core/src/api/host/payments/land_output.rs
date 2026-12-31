@@ -36,13 +36,16 @@ struct Terms {
     same_amount: bool,
     /// Only the colored mana changes.
     only_colored: bool,
+    /// Only mana of this type changes.
+    from: Option<ManaType>,
 }
 
 impl Terms {
     /// The productions that this rule makes of `units`; none if it doesn't apply.
     fn replace(&self, units: &[ManaType]) -> Vec<Vec<ManaType>> {
         let applies = units.len() >= self.least
-            && (!self.only_colored || units.iter().any(|t| *t != ManaType::Colorless));
+            && (!self.only_colored || units.iter().any(|t| *t != ManaType::Colorless))
+            && self.from.is_none_or(|from| units.contains(&from));
         let outputs = self.outputs.iter().filter(|_| applies);
         outputs
             .map(|output| match (self.same_amount, output.as_slice()) {
@@ -50,6 +53,7 @@ impl Terms {
                     .iter()
                     .map(|old| match old {
                         ManaType::Colorless if self.only_colored => *old,
+                        _ if self.from.is_some_and(|from| *old != from) => *old,
                         _ => *new,
                     })
                     .collect(),
@@ -143,6 +147,17 @@ fn factor(rule: &RuleModification) -> Option<usize> {
     usize::try_from(n).ok().filter(|n| (2..=16).contains(n))
 }
 
+/// The types of mana that `mana` names, as {R}{R} or {C}.
+fn mana_types(mana: &str) -> Option<Vec<ManaType>> {
+    let mana: fineprint_dsl::mana::ManaCostDSL = mana.parse().ok()?;
+    let types = mana.symbols().iter().map(|s| match s {
+        ManaSymbol::Colored(c) => Some(ManaType::from_color(*c)),
+        ManaSymbol::Colorless => Some(ManaType::Colorless),
+        _ => None,
+    });
+    types.collect()
+}
+
 /// The least amount and the output that a well-formed rule states.
 fn terms(rule: &RuleModification) -> Option<Terms> {
     let flag = |key: &str| match rule.params.get(key) {
@@ -154,6 +169,15 @@ fn terms(rule: &RuleModification) -> Option<Terms> {
     if only_colored && !same_amount {
         return None;
     }
+    let from = match rule.params.get("from") {
+        None => None,
+        // One type of mana in the place of another, unit by unit.
+        Some(raw) if same_amount && !only_colored => match mana_types(raw.as_str()?)?.as_slice() {
+            [one] => Some(*one),
+            _ => return None,
+        },
+        Some(_) => return None,
+    };
     let least = match rule.params.get("atLeast") {
         None if same_amount => 1,
         least => least?.as_u64()?,
@@ -161,7 +185,8 @@ fn terms(rule: &RuleModification) -> Option<Terms> {
     let least = usize::try_from(least).ok().filter(|n| *n > 0)?;
     let mana = rule.params.get("mana")?.as_str()?;
     if mana == CHOSEN {
-        return same_amount.then(|| Terms {
+        // Without `sameAmount` it is one mana of that color, whatever the amount was.
+        return Some(Terms {
             least,
             outputs: crate::mana::ManaType::ALL
                 .into_iter()
@@ -170,24 +195,17 @@ fn terms(rule: &RuleModification) -> Option<Terms> {
                 .collect(),
             same_amount,
             only_colored,
+            from,
         });
     }
-    let mana: fineprint_dsl::mana::ManaCostDSL = mana.parse().ok()?;
-    let output = mana
-        .symbols()
-        .iter()
-        .map(|s| match s {
-            ManaSymbol::Colored(c) => Some(ManaType::from_color(*c)),
-            ManaSymbol::Colorless => Some(ManaType::Colorless),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let output = mana_types(mana)?;
     let most = if same_amount { 1 } else { MAX_OUTPUT };
     (!output.is_empty() && output.len() <= most).then_some(Terms {
         least,
         outputs: vec![output],
         same_amount,
         only_colored,
+        from,
     })
 }
 
@@ -201,7 +219,10 @@ pub(in crate::api::host) fn output_law_fault(rule: &RuleModification) -> Option<
     let known = |key: &str| {
         matches!(key, "action" | "objects")
             || if instead {
-                matches!(key, "atLeast" | "mana" | "sameAmount" | "onlyColored")
+                matches!(
+                    key,
+                    "atLeast" | "mana" | "sameAmount" | "onlyColored" | "from"
+                )
             } else {
                 key == "factor"
             }
@@ -219,7 +240,8 @@ pub(in crate::api::host) fn output_law_fault(rule: &RuleModification) -> Option<
         };
     (!sound).then(|| {
         let needs = if instead {
-            "mana and atLeast (1 or more) or sameAmount with one mana or CHOSEN (and onlyColored)"
+            "mana (or CHOSEN) and atLeast (1 or more) or sameAmount with one mana (and onlyColored \
+             or from)"
         } else {
             "a factor from 2 to 16"
         };

@@ -4,7 +4,9 @@
 
 //! CR 106.6. Mana effects are fixed at production and apply per unit spent.
 use super::*;
+use crate::effects::ExpiryHook;
 use crate::mana::ManaRider;
+use fineprint_base::ids::EffectId;
 use fineprint_dsl::card::ColorBitmask;
 use fineprint_dsl::effect::{Instruction, NativeEffectAST};
 use std::collections::BTreeSet;
@@ -113,6 +115,12 @@ impl<'a> SpendingTrigger<'a> {
         }
     }
 }
+
+/// "It enters with an additional +1/+1 counter on it and gains hexproof until your next turn."
+const COUNTER_AND_HEXPROOF: &str = "creature_counter_hexproof";
+/// A leader of the player who spends the mana enters with an additional +1/+1 counter for each time
+/// it was cast from the command zone.
+const LEADER_COUNTERS: &str = "leader_counters";
 
 /// The quality of a spell with two or more colors.
 const MULTICOLORED: &str = "multicolored";
@@ -230,7 +238,9 @@ impl World {
             | "creature_haste"
             | "creature_haste_turn"
             | "creature_riot"
-            | "creature_counter" => {}
+            | "creature_counter"
+            | COUNTER_AND_HEXPROOF
+            | LEADER_COUNTERS => {}
             _ if text.starts_with("trigger:") => {
                 SpendingTrigger::decode(text)?.effect()?;
             }
@@ -239,7 +249,11 @@ impl World {
                 let subtype = quality.strip_prefix("non-").unwrap_or(quality);
                 if !matches!(
                     kind,
-                    "creature_haste" | "creature_haste_turn" | "creature_riot" | "creature_counter"
+                    "creature_haste"
+                        | "creature_haste_turn"
+                        | "creature_riot"
+                        | "creature_counter"
+                        | COUNTER_AND_HEXPROOF
                 ) || quality != MULTICOLORED
                     && !fineprint_dsl::vocab::RulesVocabulary::bundled()
                         .ok()?
@@ -269,13 +283,55 @@ impl World {
         Self::mana_benefit(n)
     }
 
+    /// How often the spell `id` was cast from the command zone, this time included, if it is a
+    /// leader of `player` (CR 903.3, 903.8); else 0.
+    fn own_leader_casts(&self, player: PlayerId, id: ObjectId) -> u64 {
+        let command = &self.play.command;
+        let own = |o: &&crate::zones::ObjectRecord| command.leaders.get(&o.card) == Some(&player);
+        let Some(o) = self.zones.object(id).filter(own) else {
+            return 0;
+        };
+        // The history counts the cast only when it is complete.
+        let now = u64::from(command.on_stack.contains_key(&id));
+        let before = command.casts.get(&o.card).copied().unwrap_or_default();
+        before.saturating_add(now)
+    }
+
+    /// CR 611.2c, 400.7a. The spell `spell` has `ability` from now on, also as the permanent that
+    /// it becomes.
+    pub(in crate::api::host) fn give_spell_ability(
+        &mut self,
+        controller: PlayerId,
+        source: ObjectId,
+        spell: ObjectId,
+        ability: AbilityAST,
+    ) -> Result<EffectId, Interrupt> {
+        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
+        let timestamp = self
+            .game
+            .stamp_resolved_effect()
+            .map_err(|e| failure(e.to_string()))?;
+        let effect = ContinuousEffect {
+            source: Some(source),
+            controller,
+            timestamp,
+            origin: EffectOrigin::Resolved,
+            layer: fineprint_dsl::ability::Layer::L6,
+            is_cda: false,
+            affected: Affected::Objects([spell].into()),
+            modification: LayerModification::AddAbility(ability),
+        };
+        self.game
+            .register_effect(effect, None)
+            .map_err(|e| failure(e.to_string()))
+    }
+
     pub(super) fn apply_spell_benefits(
         &mut self,
         payer: PlayerId,
         spell: ObjectId,
         units: &[ManaUnit],
     ) -> Result<(), Interrupt> {
-        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
         if units.iter().all(|u| u.riders.is_empty())
             || self
                 .zones
@@ -305,21 +361,39 @@ impl World {
                 let (kind, quality) = text
                     .split_once(':')
                     .map_or((text, None), |(k, s)| (k, Some(s)));
-                if !matches!(
-                    kind,
-                    "creature_haste" | "creature_haste_turn" | "creature_riot" | "creature_counter"
-                ) || !c.card_types.contains("Creature")
-                    || quality.is_some_and(|quality| !has_quality(&view, quality))
+                // CR 903.8. The cast that the mana pays for counts too.
+                let casts = if text == LEADER_COUNTERS {
+                    self.own_leader_casts(payer, spell)
+                } else {
+                    1
+                };
+                if casts == 0 {
+                    continue;
+                }
+                if text != LEADER_COUNTERS
+                    && (!matches!(
+                        kind,
+                        "creature_haste"
+                            | "creature_haste_turn"
+                            | "creature_riot"
+                            | "creature_counter"
+                            | COUNTER_AND_HEXPROOF
+                    ) || !c.card_types.contains("Creature")
+                        || quality.is_some_and(|quality| !has_quality(&view, quality)))
                 {
                     continue;
                 }
                 // CR 614.12. "That creature enters with an additional +1/+1 counter on it."
-                let grant = if kind == "creature_counter" {
+                let counted = matches!(
+                    kind,
+                    "creature_counter" | COUNTER_AND_HEXPROOF | LEADER_COUNTERS
+                );
+                let grant = if counted {
                     serde_json::from_value(serde_json::json!({
                         "kind":"REPLACEMENT","abilityId":"mana.spend.counter",
                         "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
                         "replaceWith":[{"op":"MODIFY_EVENT",
-                            "set":{"counterKind":"+1/+1","counterCount":1}}]}))
+                            "set":{"counterKind":"+1/+1","counterCount":casts}}]}))
                     .map_err(|e| failure(e.to_string()))?
                 } else if kind == "creature_riot" {
                     // CR 702.136a. It applies as the creature enters.
@@ -327,28 +401,18 @@ impl World {
                 } else {
                     crate::layers::keyword_counter_ability("haste")
                 };
-                let timestamp = self
-                    .game
-                    .stamp_resolved_effect()
-                    .map_err(|e| failure(e.to_string()))?;
-                let effect = self
-                    .game
-                    .register_effect(
-                        ContinuousEffect {
-                            source: Some(unit.source),
-                            controller: payer,
-                            timestamp,
-                            origin: EffectOrigin::Resolved,
-                            layer: fineprint_dsl::ability::Layer::L6,
-                            is_cda: false,
-                            affected: Affected::Objects([spell].into()),
-                            modification: LayerModification::AddAbility(grant),
-                        },
-                        None,
-                    )
-                    .map_err(|e| failure(e.to_string()))?;
+                let effect = self.give_spell_ability(payer, unit.source, spell, grant)?;
                 if kind == "creature_haste_turn" {
-                    self.expire_mana_benefit(effect, payer);
+                    self.expire_mana_benefit(effect, payer, ExpiryHook::EndOfTurnCleanup);
+                }
+                if kind == COUNTER_AND_HEXPROOF {
+                    let grant = crate::layers::keyword_counter_ability("hexproof");
+                    let effect = self.give_spell_ability(payer, unit.source, spell, grant)?;
+                    let until = ExpiryHook::BeginningOfNextTurnOf {
+                        player: payer,
+                        after_turn: self.game.turn().turn_number(),
+                    };
+                    self.expire_mana_benefit(effect, payer, until);
                 }
             }
         }

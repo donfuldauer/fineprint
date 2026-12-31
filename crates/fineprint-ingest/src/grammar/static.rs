@@ -1201,6 +1201,7 @@ fn layer_input(value: &Value, before_grants: bool) -> bool {
                             | "game.minCreatures"
                             | "game.playersLost"
                             | "controller.unlockedDoors"
+                            | "controller.greatestLeaderManaValue"
                             | "controller.diceRolledThisTurn"
                             | "controller.energyLostThisTurn"
                             | "controller.venuesVisitedThisTurn"

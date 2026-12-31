@@ -268,12 +268,9 @@ impl World {
 
     // CR 106.6, 514.2. Mana riders create layer effects during
     // payment, outside the resolution context of an instruction.
-    pub(super) fn expire_mana_benefit(&mut self, id: EffectId, payer: PlayerId) {
-        self.play
-            .hooks
-            .flow
-            .expiry
-            .insert(id, (ExpiryHook::EndOfTurnCleanup, EvalContext::new(payer)));
+    pub(super) fn expire_mana_benefit(&mut self, id: EffectId, payer: PlayerId, at: ExpiryHook) {
+        let expiry = &mut self.play.hooks.flow.expiry;
+        expiry.insert(id, (at, EvalContext::new(payer)));
     }
 
     // CR 611.2a–b. Remember the resolving context, including its controller and targets.

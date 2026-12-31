@@ -648,12 +648,15 @@ impl CostAST {
             }
             CostAST::Behold { selector, .. } | CostAST::BeholdMany { selector, .. } => {
                 if matches!(selector, ObjectSelectorAST::Filter(f)
-                    if matches!(f.zones.as_deref(), Some([Zone::Hand,Zone::Battlefield] | [Zone::Battlefield,Zone::Hand]))
+                    if f.zones.as_deref().is_some_and(behold_zones)
                         && f.count.is_none() && f.ordering.is_none() && f.predicate.is_some())
                 {
                     Ok(())
                 } else {
-                    Err("BEHOLD requires a quality in hand and on the battlefield".into())
+                    Err(
+                        "BEHOLD requires a quality in hand and on the battlefield (and in exile)"
+                            .into(),
+                    )
                 }
             }
             CostAST::Composite { costs } => check_non_empty(costs, "COMPOSITE costs"),
@@ -692,6 +695,14 @@ impl CostAST {
             _ => Ok(()),
         }
     }
+}
+
+/// Whether an object for BEHOLD is looked for in the hand and on the battlefield, or also in exile.
+fn behold_zones(zones: &[Zone]) -> bool {
+    let known = [Zone::Hand, Zone::Battlefield, Zone::Exile];
+    zones.contains(&Zone::Hand)
+        && zones.contains(&Zone::Battlefield)
+        && (zones.iter().enumerate()).all(|(i, z)| known.contains(z) && !zones[..i].contains(z))
 }
 
 /// Decodes a mana cost symbol string.

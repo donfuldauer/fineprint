@@ -1110,7 +1110,19 @@ pub enum HistoryQuery {
 
 /// The qualities of a source of mana that `MANA_SPENT_TO_CAST` can ask for (JSON member
 /// `source`, CR 106.3).
-pub const MANA_SOURCES: [&str; 6] = ["snow", "treasure", "creature", "artifact", "desert", "cave"];
+pub const MANA_SOURCES: [&str; 7] = [
+    "snow",
+    "treasure",
+    "creature",
+    "artifact",
+    "desert",
+    "cave",
+    SNOW_OF_ITS_COLORS,
+];
+
+/// The one of [`MANA_SOURCES`] for mana from snow sources of a color that the spell or permanent
+/// has.
+pub const SNOW_OF_ITS_COLORS: &str = "snowOfItsColors";
 
 /// An integer-valued expression (REQ-DSL-003, REQ-CORE-006, SRS §14.4.0): externally tagged with
 /// one key, except `X`, which is the bare string `"X"`.

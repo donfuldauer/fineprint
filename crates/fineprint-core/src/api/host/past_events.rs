@@ -840,6 +840,12 @@ pub(super) fn step_named(step: &str) -> Option<Step> {
 /// The cost that the filter `forCost` of TAPPED names (CR 702.194a).
 const TEAMWORK: &str = "TEAMWORK";
 
+/// The qualities of a source of mana that the event of an activated ability tells.
+pub(super) fn activation_quality(from: &str) -> bool {
+    from != fineprint_dsl::expr::SNOW_OF_ITS_COLORS
+        && fineprint_dsl::expr::MANA_SOURCES.contains(&from)
+}
+
 /// REQ-ING-008. Why a filter of `matcher` could never hold.
 pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
     use EventKind as K;
@@ -868,6 +874,13 @@ pub(super) fn filter_fault(matcher: &EventMatcher) -> Option<String> {
         }
         "sourceZone" => !matches!(value, FilterValue::Zone(_)) || matcher.kind != K::Activated,
         "costHasX" => !truth(value) || matcher.kind != K::Activated,
+        "manaFrom" => {
+            !matches!(value, FilterValue::Name(from) if activation_quality(from))
+                || matcher.kind != K::Activated
+        }
+        super::keyword_links::EMERGE_COST => {
+            value != &FilterValue::Bool(true) || matcher.kind != K::Sacrificed
+        }
         "damagedBySourceThisTurn" => {
             matches!(value, FilterValue::Name(name) if name != "ATTACHED") // guard-allow: card-branch (a role)
                 || matcher.kind != K::Dies

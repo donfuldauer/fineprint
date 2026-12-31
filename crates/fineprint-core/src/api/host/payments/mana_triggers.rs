@@ -20,6 +20,25 @@ struct Bonus {
     units: Vec<ManaType>,
     /// How many times the units are made, when that is counted as the trigger resolves.
     amount: Option<ValueExpressionAST>,
+    /// What the mana can be spent on, if not on everything (CR 106.6).
+    limit: Option<crate::mana::ManaRestriction>,
+}
+
+impl Bonus {
+    /// CR 605.1b. "Its controller may add": nothing.
+    fn nothing() -> Self {
+        Self {
+            mode: InstructionMode {
+                id: "none".into(),
+                condition: None,
+                targets: None,
+                effect: vec![],
+            },
+            units: vec![],
+            amount: None,
+            limit: None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -42,6 +61,13 @@ fn follows_mana(instruction: &Instruction) -> bool {
             divided, choice, ..
         } => divided.is_none() && choice.is_none(),
         Instruction::GainLife { .. } | Instruction::LoseLife { .. } => true,
+        // "That land doesn't untap during its controller's next untap step."
+        Instruction::CreateContinuousEffect {
+            effects,
+            duration: fineprint_dsl::effect::DurationAST::Permanent,
+            lock_affected_set: None,
+        } => matches!(effects.as_slice(), [StaticEffect::Rule(rule)]
+            if stays_tapped(rule, &serde_json::json!({"ref":"BOUND","var":"$triggerSubject"}))),
         _ => false,
     }
 }
@@ -71,7 +97,8 @@ impl TapTrigger {
             || a.limit.is_some()
             || a.intervening_if.is_some()
             || a.modes.is_some()
-            || a.optional == Some(true)
+            // The matching type is chosen by what was produced, which "nothing" never is.
+            || a.optional == Some(true) && (match_type || own)
             || event.kind != EventKind::Activated
             || event.bind.is_some()
             || event.batch.is_some()
@@ -88,7 +115,7 @@ impl TapTrigger {
             return None;
         }
         let (first, tail) = a.effect.split_first()?;
-        if !tail.iter().all(follows_mana) {
+        if !tail.iter().all(follows_mana) || a.optional == Some(true) && !tail.is_empty() {
             return None;
         }
         let options = match first {
@@ -109,7 +136,7 @@ impl TapTrigger {
             }],
             _ => return None,
         };
-        let options = options
+        let mut options = options
             .into_iter()
             .map(|mode| {
                 if mode.targets.is_some() {
@@ -117,12 +144,20 @@ impl TapTrigger {
                 }
                 let mut normalized = mode.effect.clone();
                 let mut amount = None;
+                let mut limit = None;
                 let single = normalized.len() == 1;
                 for instruction in &mut normalized {
                     let Instruction::NativeEffect(call) = instruction else {
                         return None;
                     };
                     let player = call.params.remove("player");
+                    if call.params.contains_key("spendOnly") {
+                        limit = World::mana_restriction(call, true).ok()?;
+                        call.params.remove("spendOnly");
+                        if !single || limit.is_none() {
+                            return None;
+                        }
+                    }
                     let pays_activator = if own {
                         player.is_none() || player == Some(serde_json::json!({"ref":"CONTROLLER"}))
                     } else {
@@ -157,9 +192,13 @@ impl TapTrigger {
                     mode,
                     units,
                     amount,
+                    limit,
                 })
             })
             .collect::<Option<Vec<_>>>()?;
+        if a.optional == Some(true) {
+            options.push(Bonus::nothing());
+        }
         if match_type
             && options.len() != 1
             && ManaType::ALL.iter().any(|mana| {
@@ -183,6 +222,7 @@ impl TapTrigger {
         bonus.units.iter().map(|&kind| {
             let mut unit = ManaUnit::new(kind, self.source);
             unit.riders.extend(self.origins.iter().cloned());
+            unit.restrictions.extend(bonus.limit.iter().cloned());
             if self.snow { unit.snow() } else { unit }
         })
     }

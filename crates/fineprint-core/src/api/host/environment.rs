@@ -68,7 +68,55 @@ impl World {
 
 use super::activated_keywords::ATTACKED_THIS_TURN;
 
+/// The designation of the card in a hand that its owner drew last this turn.
+const LAST_DRAWN: &str = "lastCardDrawnThisTurn";
+
 impl World {
+    /// CR 106.3, 107.4h. How much mana from snow sources was spent to cast `id` that was of a color
+    /// which `id` has.
+    fn snow_of_its_colors(&self, id: ObjectId) -> i64 {
+        let gone = self.lki.get(id).and_then(|r| r.memory().spell_history());
+        let history = gone.or_else(|| self.memories.get(id)?.spell_history());
+        let view = InterpEnv::object(self, id).or_else(|| InterpEnv::lki(self, id));
+        let (Some(history), Some(view)) = (history, view) else {
+            return 0;
+        };
+        let bits = view.characteristics.colors.bits();
+        let colors = ["white", "blue", "black", "red", "green"];
+        let of_color = |mana: &str| {
+            let found = colors.iter().position(|c| *c == mana);
+            found.is_some_and(|i| bits & (1 << i) != 0)
+        };
+        let spent = history.mana_spent.iter();
+        spent
+            .filter(|((mana, kind), _)| kind == "snow" && of_color(mana))
+            .map(|(_, n)| n)
+            .sum()
+    }
+    /// CR 121.1. The card that `player` drew last this turn, whether or not it is still in the hand.
+    fn last_drawn_this_turn(&self, player: PlayerId) -> Option<ObjectId> {
+        use crate::events::{GameEvent, HistoryQuery, HistoryScope, HistoryStat, Outcome};
+        let drawn = self.events.history().query(&HistoryQuery {
+            stat: HistoryStat::CardsDrawn,
+            player: Some(player),
+            scope: HistoryScope::Turn(self.game.turn().turn_number()),
+        });
+        if drawn <= 0 {
+            return None;
+        }
+        // The last draw of the match is then one of this turn.
+        let log = self.events.log().batches();
+        let draws = log.iter().flat_map(|b| &b.events).filter_map(|event| {
+            match (event.instance.event(), &event.outcome) {
+                (GameEvent::Draw { player: who }, Outcome::ZoneChange(moved)) if *who == player => {
+                    Some(moved.new)
+                }
+                _ => None,
+            }
+        });
+        draws.last()
+    }
+
     fn combat_designations(&self, view: &mut ObjectView) {
         if self.game.timestamps().stickered(view.id) {
             view.designations.insert("STICKERED".into());
@@ -104,6 +152,12 @@ impl World {
         }
         for key in crate::layers::statics::StaticFacts::marks(self, view.id) {
             view.designations.insert(key.into());
+        }
+        if view.zone == Zone::Hand
+            && self.uses_turn_fact(LAST_DRAWN)
+            && self.last_drawn_this_turn(view.owner) == Some(view.id)
+        {
+            view.designations.insert(LAST_DRAWN.into());
         }
         // CR 508.1b. A battle has a protector.
         if let Some(crate::permanent::AttackTarget::Permanent(target)) =
@@ -245,6 +299,7 @@ impl InterpEnv for World {
             | "controller.spellsCastNotFromStartingDeck"
             | "controller.startingDeckSize"
             | "controller.unlockedDoors"
+            | "controller.greatestLeaderManaValue"
             | "controller.dungeonsCompleted"
             | "controller.diceRolledThisTurn"
             | "controller.energyLostThisTurn"
@@ -796,6 +851,9 @@ impl InterpEnv for World {
             )
     }
     fn mana_spent_from(&self, id: ObjectId, source: &str) -> i64 {
+        if source == fineprint_dsl::expr::SNOW_OF_ITS_COLORS {
+            return self.snow_of_its_colors(id);
+        }
         self.lki
             .get(id)
             .and_then(|r| r.memory().spell_history())

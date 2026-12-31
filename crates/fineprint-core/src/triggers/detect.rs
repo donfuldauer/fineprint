@@ -411,6 +411,10 @@ fn matches(
         FilterValue::Int(minimum) if key == "minimumDamage" && matcher.kind == EventKind::DamageDealt => {
             matches!(event.fields.get("amount"), Some(EventField::Value(FilterValue::Int(n))) if *minimum > 0 && n >= minimum)
         }
+        FilterValue::Name(quality) if key == "manaFrom" && matcher.kind == EventKind::Activated => {
+            event.fields.get(&format!("manaFrom.{quality}"))
+                == Some(&EventField::Value(FilterValue::Bool(true)))
+        }
         // CR 602.2b. What was really paid to activate the ability.
         FilterValue::Int(minimum)
             if matches!(key.as_str(), "minManaSpent" | "minLoyaltyRemoved")

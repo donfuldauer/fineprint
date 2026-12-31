@@ -239,6 +239,7 @@ impl crate::layers::statics::StaticFacts for World {
             "controller.boons" => Some(self.play.hooks.flow.delayed.boons(player)),
             "controller.spellsCastNotFromStartingDeck" => Some(self.foreign_casts(player)),
             "controller.unlockedDoors" => Some(self.unlocked_doors(player)),
+            "controller.greatestLeaderManaValue" => Some(self.greatest_leader(player)),
             "controller.dungeonsCompleted" => Some(self.dungeons_completed(player)),
             "controller.diceRolledThisTurn" => {
                 let rolled = &self.play.chronicle.dice;
@@ -2407,6 +2408,8 @@ mod feat_47_tests;
 mod feat_48_tests;
 #[cfg(test)]
 mod feat_4_tests;
+#[cfg(test)]
+mod feat_51_tests;
 #[cfg(test)]
 mod feat_5_tests;
 #[cfg(test)]

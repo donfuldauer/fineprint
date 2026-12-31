@@ -82,6 +82,54 @@ pub(crate) fn stated_copy_limit(rule: &fineprint_dsl::ability::RuleModification)
     sound.then_some(limit)
 }
 
+/// The mana value that the cost printed on `face` has off the stack (CR 202.3).
+pub(crate) fn printed_mana_value(face: &fineprint_dsl::card::CardFaceDSL) -> i64 {
+    let subject = crate::objects::ManaValueSubject::Plain {
+        mana_cost: face.mana_cost.as_ref(),
+    };
+    crate::objects::mana_value(&subject, crate::objects::ManaValueContext::OffStack)
+}
+
+/// Cards that a deck may have whatever their color identity: those with all the types and
+/// supertypes named and at least this mana value.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct IdentityException {
+    #[serde(default)]
+    types: Vec<String>,
+    #[serde(default)]
+    supertypes: Vec<String>,
+    min_mana_value: Option<u32>,
+}
+
+impl IdentityException {
+    /// Whether it lets a deck have the card with the front face `face`.
+    pub(crate) fn admits(&self, face: &fineprint_dsl::card::CardFaceDSL) -> bool {
+        self.types.iter().all(|t| face.card_types.contains(t))
+            && self.supertypes.iter().all(|t| face.supertypes.contains(t))
+            && self
+                .min_mana_value
+                .is_none_or(|n| printed_mana_value(face) >= i64::from(n))
+    }
+}
+
+/// CR 113.6n, 903.4. The cards of any color identity that the rule `rule` of a leader allows in its
+/// deck, if it is one about that: a `ZONE_RULE` with the action `DECK_IDENTITY` and `anyIdentity`.
+/// No match reads it.
+pub(crate) fn stated_identity_exceptions(
+    rule: &fineprint_dsl::ability::RuleModification,
+) -> Option<Vec<IdentityException>> {
+    let sound = rule.kind == fineprint_dsl::ability::RuleKind::ZoneRule
+        && rule.params.get("action")? == "DECK_IDENTITY"
+        && rule.cost.is_none()
+        && rule.params.len() == 2;
+    let raw = rule.params.get("anyIdentity").filter(|_| sound)?;
+    let all = Vec::<IdentityException>::deserialize(raw).ok()?;
+    // An exception for every card would switch the rule off.
+    let limited = |e: &IdentityException| !e.types.is_empty() || !e.supertypes.is_empty();
+    (!all.is_empty() && all.iter().all(limited)).then_some(all)
+}
+
 /// What the card says about the number of its copies in a deck. It never lowers the limit of the
 /// format.
 fn own_copy_limit(card: &fineprint_dsl::card::CardDefinitionDSL) -> Option<u64> {
