@@ -23,10 +23,11 @@ pub use fineprint_core::api::artifact::Printings;
 use fineprint_core::api::artifact::{CompiledDatabase, MAX_DATABASE_BYTES};
 use fineprint_dsl::{canonical::to_canonical_vec, vocab::RulesVocabulary};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     io::Write,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 #[cfg(test)]
 mod tests;
@@ -142,7 +143,12 @@ fn target(path: &Path) -> Result<PathBuf, String> {
         .join(path.file_name().ok_or("invalid output name")?))
 }
 
-fn verify_generated(built: &Build, workers: usize) -> Result<usize, String> {
+/// Runs the smoke test of every complete definition. `failed` gets the definitions that don't pass.
+fn verify_generated(
+    built: &Build,
+    workers: usize,
+    failed: &Mutex<BTreeSet<String>>,
+) -> Result<usize, String> {
     use fineprint_dsl::card::SupportStatus;
     let eligible: Vec<_> = built
         .definitions
@@ -158,6 +164,9 @@ fn verify_generated(built: &Build, workers: usize) -> Result<usize, String> {
         crate::tests::verify_with_catalog(card, &built.definitions).map_err(|why| {
             let reason = why.chars().take(512).collect::<String>();
             let id = card.card_def_id.chars().take(128).collect::<String>();
+            if let Ok(mut failed) = failed.lock() {
+                failed.insert(card.card_def_id.clone());
+            }
             format!("generated smoke test failed for {id:?}: {reason:?}")
         })
     })
@@ -285,15 +294,32 @@ fn run(args: &[OsString]) -> Result<String, String> {
         }
         None => Readings::default(),
     };
-    let problems = readings.problems();
+    let mut problems = readings.problems();
     grammar.set_readings(readings);
-    let built = status::build(&records, &grammar, &overrides, &previous)
+    let mut built = status::build(&records, &grammar, &overrides, &previous)
         .map_err(|_| "invalid build inputs")?;
     // The standalone runner exercises the serialized .pzl, separately from
     // the status stage's in-engine checks. Never emit a package whose eligible
     // definitions cannot reproduce their smoke evidence.
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
-    let smoke_count = verify_generated(&built, workers)?;
+    let failed = Mutex::default();
+    let smoke_count = match verify_generated(&built, workers, &failed) {
+        Ok(count) => count,
+        Err(why) => {
+            // A written reading that doesn't work leaves its own card unread, not the whole
+            // database unbuilt. Any other failure is one of the parser.
+            let failed = failed.into_inner().map_err(|_| "smoke tests failed")?;
+            for card in &failed {
+                if !grammar.drop_readings(card) {
+                    return Err(why);
+                }
+                problems.push(format!("{card}: the smoke test of its readings failed"));
+            }
+            built = status::build(&records, &grammar, &overrides, &previous)
+                .map_err(|_| "invalid build inputs")?;
+            verify_generated(&built, workers, &Mutex::default())?
+        }
+    };
     let sets = printings(cache, &imported.oracle_cards.sha256, &built)?;
     let bytes = encode(&built, &sets).map_err(|_| "cannot encode database")?;
     let compiled = CompiledDatabase::decode(&bytes).map_err(|_| "cannot validate database")?;

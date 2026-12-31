@@ -685,6 +685,19 @@ impl FlowHost for World {
     ) -> Option<Vec<(ObjectId, Option<ObjectId>)>> {
         use crate::events::Outcome;
         use crate::interp::InterpEnv;
+        // A choice or a permission around the movement doesn't change what moves.
+        let mut action = action;
+        while let Instruction::ChooseFrom { body, .. }
+        | Instruction::May { body, .. }
+        | Instruction::If {
+            then: body,
+            otherwise: None,
+            ..
+        } = action
+            && let [only] = body.as_slice()
+        {
+            action = only;
+        }
         let expected = match action {
             Instruction::Mill { .. } => ZoneChangeCause::Mill,
             Instruction::Discard { .. } => ZoneChangeCause::Discard,
@@ -694,11 +707,22 @@ impl FlowHost for World {
                 to_zone: fineprint_dsl::expr::Zone::Exile,
                 ..
             } => ZoneChangeCause::Exile,
-            Instruction::Move {
-                to_zone: fineprint_dsl::expr::Zone::Battlefield,
-                ..
-            } => ZoneChangeCause::Other,
+            Instruction::Move { .. } => ZoneChangeCause::Other,
             _ => return None,
+        };
+        let arrival = |to: ZoneId| match action {
+            Instruction::Move { to_zone, .. } => {
+                use fineprint_dsl::expr::Zone;
+                match to_zone {
+                    Zone::Battlefield => to == ZoneId::Battlefield,
+                    Zone::Exile => to == ZoneId::Exile,
+                    Zone::Graveyard => matches!(to, ZoneId::Graveyard(_)),
+                    Zone::Hand => matches!(to, ZoneId::Hand(_)),
+                    Zone::Library => matches!(to, ZoneId::Library(_)),
+                    _ => false,
+                }
+            }
+            _ => true,
         };
         let mut ids = std::collections::BTreeMap::new();
         for batch in self.events.log().batches_since(mark) {
@@ -713,11 +737,7 @@ impl FlowHost for World {
                 // a replacement sent it to another public zone. Exiling
                 // requires actual arrival in exile. Only this incarnation
                 // can be seen, even if the card has already moved again.
-                if *cause == expected
-                    && m.old != m.new
-                    && (expected != ZoneChangeCause::Exile || m.to == ZoneId::Exile)
-                    && (expected != ZoneChangeCause::Other || m.to == ZoneId::Battlefield)
-                {
+                if *cause == expected && m.old != m.new && arrival(m.to) {
                     let public = self.zones.is_public_info(m.new) == Some(true)
                         && self.object(m.new).is_some_and(|o| !o.is_token);
                     ids.insert(m.old, public.then_some(m.new));
@@ -745,16 +765,6 @@ impl FlowHost for World {
             }
         }
         Some(recipients.into_iter().collect())
-    }
-    fn movement_cards(&self, mark: u64, action: &Instruction) -> Option<Vec<ObjectId>> {
-        let mut ids = self
-            .departures(mark, action)?
-            .into_iter()
-            .filter_map(|(_, new)| new)
-            .collect::<Vec<_>>();
-        ids.sort_unstable();
-        ids.dedup();
-        Some(ids)
     }
     fn measured_result(&self, mark: u64, action: &Instruction, key: &str) -> Option<i64> {
         use crate::events::Outcome;

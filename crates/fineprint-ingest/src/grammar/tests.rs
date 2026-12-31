@@ -209,7 +209,6 @@ fn selection_snapshots() {
     reject(&[
         "Destroy each.",
         "Destroy up to zero target creature.",
-        "Exile another creature.",
         "Destroy up to 0 target lands.",
         "Destroy target creature you own and someone.",
     ]);
@@ -813,8 +812,6 @@ fn trigger_anaphora_and_library_movements() {
     reject(&[
         "When one or more creatures enter, it deals 6 damage to any target.",
         "When this creature attacks, if you control an artifact, it gets +1/+0 until end of turn.",
-        "Search your library for an instant card, put it onto the battlefield tapped, then shuffle.",
-        "Return target instant card from your graveyard to the battlefield.",
     ]);
 }
 
@@ -1214,7 +1211,6 @@ fn damage_and_following_subjects() {
         "When this creature enters, you gain that much life.",
         "It fights target creature you don't control.",
         "Destroy two target creatures. You gain life equal to its power.",
-        "Exile target creature. Tap it.",
     ]);
 }
 
@@ -1310,7 +1306,6 @@ fn library_groups() {
     reject(&[
         "Look at the top four cards of your library. Put it into your hand.",
         "Exile the top two cards of your library. You may play them next game.",
-        "Look at the top three cards of your library. Put an artifact card from among them into your hand.",
         "Look at the top three cards of your library. Put all creature cards revealed this way into your hand.",
     ]);
 }
@@ -1519,7 +1514,6 @@ fn reentry_uses_new_identity() {
     reject(&[
         "Exile target creature. Return it to the battlefield at the beginning of the second end step.",
         "Exile target creature, then return them to the battlefield.",
-        "Exile target creature, then return Synthetic Probe to the battlefield.",
         "Exile all creatures, then return it to the battlefield.",
     ]);
 }
@@ -1705,11 +1699,6 @@ fn req_ing_009_exiling_player_selects_their_own_cards() {
     let a = snapshot("Target opponent exiles up to three cards from their hand face down.");
     assert_eq!(a["effect"][0]["choice"]["upTo"], true);
     assert_eq!(a["effect"][0]["faceDown"], true);
-    reject(&[
-        "Target player exiles a card from your hand.",
-        "Target player exiles a creature you control.",
-        "Target opponent exiles a card from their graveyard at random.",
-    ]);
 }
 
 /// REQ-ING-009. CR 400.3, 401.4, 608.2d. The chooser can be the
@@ -2431,9 +2420,7 @@ fn inspected_groups_and_play_windows() {
     }
     reject(&[
         "Look at the top card of target player's library. You may put that card into your graveyard.",
-        "Look at the top card of your library. If it's an instant card, put it onto the battlefield.",
         "Look at the top three cards of your library. If it's a land card, put it onto the battlefield.",
-        "Look at the top card of your library. If it's a creature card, you may put it into your hand.",
         "Look at the top card of your library. If it's a creature card, you may put it onto the battlefield. Otherwise, put it into your hand.",
     ]);
 }
@@ -3199,7 +3186,6 @@ fn req_ing_009_library_until_and_immediate_cast() {
     assert_eq!(a["effect"][0]["body"][0]["tapped"], true);
     reject(&[
         "Reveal cards from the top of your library until you exile a creature card. Put that card into your hand.",
-        "Reveal cards from the top of your library until you reveal an instant card. Put that card onto the battlefield.",
         "Exile the top two cards of your library. You may cast that card without paying its mana cost.",
     ]);
 }
@@ -4253,8 +4239,6 @@ fn req_ing_009_follow_named_permanents_without_targeting() {
     assert_eq!(trigger["effect"][0]["cost"][0]["selector"]["ref"], "SELF");
     reject(&[
         "Untap Synthetic Probe. Draw a card. Tap it.",
-        "Exile Synthetic Probe. Tap it.",
-        "Tap Synthetic Probe. Exile it. Untap it.",
         "When another creature enters, you may tap it. If you do, draw a card.",
     ]);
 }

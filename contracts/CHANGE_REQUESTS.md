@@ -5593,3 +5593,9 @@ Requested by: clients (REQ-ING-007)   Kind: additive   Status: open
 Change:
 - `fineprint-ingest build --readings <file.json>`. The format of the database is unchanged; the definitions in it can't be told from parsed ones. See `docs/DEVELOPMENT.md` for the file.
 - The parser reads a later line of an instant or sorcery together with the line before it where the later line names what the earlier one targets.
+
+## CR-399 — `FOLLOW_MOVE` for every destination
+Requested by: parser (REQ-DSL-010, REQ-ING-005)   Kind: additive   Status: open
+Change:
+- The first instruction of `FOLLOW_MOVE` may be a face-up `MOVE` to any zone. It may also be a `CHOOSE_FROM`, a `MAY` or an `IF` without `else` whose only instruction is such a movement. Before, only a public movement without anything around it was accepted.
+- `resolution.movedCount` can be read in every body and counts tokens and cards in hidden zones too. `bind` still names only cards that can be seen. `before`, `controllerBind` and `previousBind` need a departure from the battlefield, as before.

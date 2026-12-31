@@ -445,7 +445,56 @@ fn smoke_workers_check_every_job_in_definition_order() {
     assert!(visits.iter().all(|n| n.load(Ordering::Relaxed) == 3));
     assert_eq!(check_ordered(&jobs, 10, |_| Ok(())), Ok(100));
     assert_eq!(check_ordered::<usize>(&[], 0, |_| unreachable!()), Ok(0));
-    assert_eq!(verify_generated(&sample(), 4), Ok(2));
+    assert_eq!(verify_generated(&sample(), 4, &Mutex::default()), Ok(2));
+}
+
+/// REQ-ING-010. A written reading that does something else than its card's smoke test expects
+/// leaves that card unread. The rest of the database is built.
+#[test]
+fn a_failing_reading_costs_only_its_card() {
+    let dir = std::env::temp_dir().join(format!("fpdb-readings-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join(SCRYFALL_DIR)).unwrap();
+    let text = "Let this card be somewhere else.";
+    let mut other = raw(OTHER, text);
+    other["type_line"] = json!("Sorcery");
+    for stat in ["power", "toughness"] {
+        other.as_object_mut().unwrap().remove(stat);
+    }
+    std::fs::write(
+        dir.join(SCRYFALL_DIR).join(ORACLE_CARDS_FILE),
+        json!([raw(ID, ""), other]).to_string(),
+    )
+    .unwrap();
+    let readings = dir.join("readings.json");
+    let away = json!({"kind":"SPELL","abilityId":"@","effect":[{"op":"REPEAT","times":{"LITERAL":1},"body":[
+            {"op":"MOVE","objects":{"ref":"SELF"},"toZone":"EXILE"}]}]});
+    std::fs::write(
+        &readings,
+        json!({"version":1,"lines":[{"sourceId":OTHER,"face":0,"ability":0,
+            "textHash":sha256(text.as_bytes()).to_hex(),"abilities":[away]}]})
+        .to_string(),
+    )
+    .unwrap();
+    let (out, report) = (dir.join("sample.fpdb"), dir.join("report.json"));
+    let args: Vec<OsString> = vec![
+        "--cache".into(),
+        dir.clone().into(),
+        "--out".into(),
+        out.into(),
+        "--report".into(),
+        report.clone().into(),
+        "--readings".into(),
+        readings.into(),
+    ];
+    run(&args).unwrap();
+    let summary: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+    // The card itself is still tested, without the reading.
+    assert_eq!(summary["smokeTestsPassed"], 2);
+    let problems = summary["readingProblems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].as_str().unwrap().starts_with(OTHER));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 mod stepwise {

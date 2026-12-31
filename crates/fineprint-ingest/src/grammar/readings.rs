@@ -160,6 +160,13 @@ impl Grammar<'_> {
         self.readings = readings;
     }
 
+    /// Leaves out the readings of `card`, and says whether there were any.
+    pub(crate) fn drop_readings(&mut self, card: &str) -> bool {
+        let before = self.readings.0.len();
+        self.readings.0.retain(|(id, ..), _| id != card);
+        self.readings.0.len() < before
+    }
+
     /// The written reading of an unread line, checked against the types of the format.
     pub(super) fn written(
         &self,

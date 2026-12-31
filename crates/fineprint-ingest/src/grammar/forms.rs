@@ -49,8 +49,9 @@ impl ColorGrant {
             }
             modes.push(json!({"id":color,"effect":[lasting(&effects)]}));
         }
-        Some(json!({"op":"CHOOSE_MODE","min":1,"max":1,
-            "chooser":{"ref":"CONTROLLER"},"modes":modes}))
+        // The color is chosen on resolution (CR 608.2d): the spell isn't modal.
+        Some(json!({"op":"REPEAT","times":{"LITERAL":1},"body":[
+            {"op":"CHOOSE_MODE","min":1,"max":1,"chooser":{"ref":"CONTROLLER"},"modes":modes}]}))
     }
 }
 
@@ -954,7 +955,8 @@ mod choice_tests {
             "Target permanent you control becomes the color of your choice.",
         ] {
             let a = snapshot(line);
-            let choose = &a["effect"][0];
+            assert_eq!(a["effect"][0]["op"], "REPEAT", "{a}");
+            let choose = &a["effect"][0]["body"][0];
             assert_eq!(choose["op"], "CHOOSE_MODE", "{a}");
             assert_eq!(choose["modes"].as_array().unwrap().len(), 5);
             let change = &choose["modes"][1]["effect"][0];
@@ -972,7 +974,7 @@ mod choice_tests {
         let a = snapshot(
             "Until end of turn, target creature becomes the color of your choice and gains hexproof from that color.",
         );
-        let effects = &a["effect"][0]["modes"][2]["effect"][0]["effects"];
+        let effects = &a["effect"][0]["body"][0]["modes"][2]["effect"][0]["effects"];
         assert_eq!(effects[0]["modification"]["colors"][0], "B");
         assert_eq!(
             effects[1]["modification"]["ability"]["params"]["from"][0]["value"]["name"],

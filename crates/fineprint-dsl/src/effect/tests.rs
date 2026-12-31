@@ -2683,10 +2683,20 @@ fn req_dsl_010_follow_move_is_a_nonempty_sequence() {
     for action in [
         json!({"op":"DRAW","player":plr(),"count":val()}),
         json!({"op":"MOVE","objects":obj(),"toZone":"EXILE","faceDown":true}),
-        json!({"op":"MOVE","objects":obj(),"toZone":"HAND"}),
+        json!({"op":"MAY","player":plr(),"body":[{"op":"DRAW","player":plr(),"count":val()}]}),
+        json!({"op":"MAY","player":plr(),"body":[
+            {"op":"MOVE","objects":obj(),"toZone":"HAND"},{"op":"DRAW","player":plr(),"count":val()}
+        ]}),
     ] {
         effect["body"][0] = action;
         assert!(serde_json::from_value::<Instruction>(effect.clone()).is_err());
+    }
+    for zone in ["HAND", "GRAVEYARD", "LIBRARY"] {
+        let action = json!({"op":"MOVE","objects":obj(),"toZone":zone});
+        effect["body"][0] = action.clone();
+        let _: Instruction = accept(&effect.to_string());
+        effect["body"][0] = json!({"op":"MAY","player":plr(),"body":[action]});
+        let _: Instruction = accept(&effect.to_string());
     }
     effect["body"] = json!([{"op":"MILL","player":plr(),"count":val()}]);
     assert!(serde_json::from_value::<Instruction>(effect).is_err());

@@ -12,6 +12,30 @@ use super::util::{check_non_empty, check_opaque_map, put_opt};
 use super::{Instruction, TokenSource};
 use crate::expr::json::{JResult, Members, check_bound_var, check_free_str, ser_check};
 
+/// The movement of cards that `step` makes. A single choice, permission or condition around it
+/// doesn't change what moves.
+fn movement(step: &Instruction) -> Option<&Instruction> {
+    use Instruction as I;
+    match step {
+        I::Mill { .. } | I::Discard { .. } | I::Sacrifice { .. } | I::Destroy { .. } => Some(step),
+        I::Move {
+            face_down: None | Some(false),
+            ..
+        } => Some(step),
+        I::ChooseFrom { body, .. }
+        | I::May { body, .. }
+        | I::If {
+            then: body,
+            otherwise: None,
+            ..
+        } => match body.as_slice() {
+            [only] => movement(only),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl Instruction {
     /// Checks the node-level rules a hand-built value could break: STR members non-empty,
     /// every instruction and cost list non-empty, opaque objects valid, `captures` and `bind`
@@ -456,9 +480,10 @@ impl Instruction {
                         return Err("FOLLOW_MOVE needs a distinct previous binding".into());
                     }
                 }
+                let action = body.first().and_then(movement);
                 if (before.is_some() || controller_bind.is_some() || previous_bind.is_some())
                     && matches!(
-                        body.first(),
+                        action,
                         Some(
                             I::Mill { .. }
                                 | I::Discard { .. }
@@ -471,24 +496,8 @@ impl Instruction {
                 {
                     return Err("FOLLOW_MOVE needs a battlefield departure for this filter".into());
                 }
-                if body.len() < 2
-                    || !matches!(
-                        body.first(),
-                        Some(
-                            I::Mill { .. }
-                                | I::Discard { .. }
-                                | I::Sacrifice { .. }
-                                | I::Destroy { .. }
-                                | I::Move {
-                                    to_zone: crate::expr::Zone::Exile
-                                        | crate::expr::Zone::Battlefield,
-                                    face_down: None | Some(false),
-                                    ..
-                                }
-                        )
-                    )
-                {
-                    return Err("FOLLOW_MOVE needs a public movement followed by an effect".into());
+                if body.len() < 2 || action.is_none() {
+                    return Err("FOLLOW_MOVE needs a movement followed by an effect".into());
                 }
                 Ok(())
             }

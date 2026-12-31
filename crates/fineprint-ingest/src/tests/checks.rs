@@ -950,7 +950,16 @@ fn req_ing_010_targets_share_the_zone_of_the_resolved_spell() {
     let exiling = json!([
         {"op":"MOVE","objects":{"ref":"TARGET","slot":0},"toZone":"EXILE"},
         {"op":"MOVE","objects":{"ref":"SELF"},"toZone":"EXILE"}]);
-    for (effect, zone) in [(priced, "graveyard"), (exiling, "exile")] {
+    let marking = json!([{"op":"FOLLOW_MOVE","bind":"$gone","body":[
+        {"op":"MOVE","objects":{"ref":"SELF"},"toZone":"EXILE"},
+        {"op":"PUT_COUNTERS","objects":{"ref":"BOUND","var":"$gone"},"kind":"time",
+            "count":{"LITERAL":3}}]}]);
+    // Only the last one leaves the subject alone in its zone, which is the stricter assertion.
+    for (effect, zone, order) in [
+        (priced, "graveyard", json!("includes")),
+        (exiling, "exile", json!("includes")),
+        (marking, "exile", Value::Null),
+    ] {
         let mut d = vanilla();
         let f = &mut d.faces[0];
         f.card_types = vec!["Sorcery".into()];
@@ -963,7 +972,7 @@ fn req_ing_010_targets_share_the_zone_of_the_resolved_spell() {
         let bytes = run_smoke(&d.seal().unwrap()).unwrap();
         let doc: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(doc["assertions"][0]["zone"], zone);
-        assert_eq!(doc["assertions"][0]["order"], "includes");
+        assert_eq!(doc["assertions"][0]["order"], order);
         assert_eq!(doc["assertions"][0]["contents"], json!(["subject"]));
     }
 }

@@ -128,11 +128,6 @@ pub trait FlowHost: ContinuousHost {
     fn damage_recipients(&self, _mark: u64) -> Option<Vec<ObjectId>> {
         None
     }
-    /// CR 400.7j, 701.17c. Resolve the cards a movement brought to
-    /// public destinations. None means no event journal is available.
-    fn movement_cards(&self, _mark: u64, _action: &Instruction) -> Option<Vec<ObjectId>> {
-        None
-    }
     /// CR 400.7j. A departed permanent and its new public card identity,
     /// if any. Hidden destinations and tokens have no destination binding.
     fn departures(
@@ -234,23 +229,34 @@ fn dispatch<H: FlowHost>(
             if host.work_exhausted() {
                 return Ok(());
             }
+            let mut moved = None;
             let objects = if matches!(instruction, Instruction::FollowDamage { .. }) {
                 host.damage_recipients(mark)
-            } else if let Some(entering) = entering {
+            } else {
                 host.departures(mark, action).map(|changes| {
+                    let changes = changes
+                        .into_iter()
+                        .filter(|(old, _)| entering.as_ref().is_none_or(|e| e.contains(old)))
+                        .collect::<Vec<_>>();
+                    moved = Some(changes.len());
                     let mut ids = changes
                         .into_iter()
-                        .filter(|(old, _)| entering.contains(old))
                         .filter_map(|(_, new)| new)
                         .collect::<Vec<_>>();
                     ids.sort_unstable();
+                    ids.dedup();
                     ids
                 })
-            } else {
-                host.movement_cards(mark, action)
             }
             .ok_or_else(|| unsupported("missing action journal"))?;
             let mut scope = ctx.clone();
+            if let Some(moved) = moved {
+                // A token or a card that is no longer visible counts too.
+                scope.chosen.insert(
+                    "resolution.movedCount".into(),
+                    crate::interp::ChosenValue::Number(moved as i64),
+                );
+            }
             scope.bindings.insert(
                 bind.clone(),
                 objects.into_iter().map(Referent::Object).collect(),
@@ -1351,12 +1357,15 @@ fn follow_departures<H: FlowHost>(
         .ok_or_else(|| unsupported("missing departure journal"))?;
     let mut groups = BTreeMap::<Option<PlayerId>, Vec<(ObjectId, Option<ObjectId>)>>::new();
     for (old, new) in records {
-        if let Some(player) = candidates.get(&old) {
-            groups
-                .entry(controller.map(|_| *player))
-                .or_default()
-                .push((old, new));
+        let owner = candidates.get(&old);
+        // Only a filter or a group for each controller needs a permanent.
+        if owner.is_none() && (before.is_some() || controller.is_some()) {
+            continue;
         }
+        groups
+            .entry(controller.and(owner.copied()))
+            .or_default()
+            .push((old, new));
     }
     let order = if controller.is_some() {
         apnap(env(host))

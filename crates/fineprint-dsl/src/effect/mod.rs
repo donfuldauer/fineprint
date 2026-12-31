@@ -1183,7 +1183,7 @@ pub enum Instruction {
         body: Vec<Instruction>,
     },
 
-    /// `FOLLOW_MOVE{bind, body, before?, controllerBind?, previousBind?}`. The first action moves cards. The
+    /// `FOLLOW_MOVE{bind, body, before?, controllerBind?, previousBind?}`. The first action moves cards, also inside a single choice, permission or condition. The
     /// rest of the sequence can use their new public identities.
     FollowMove {
         /// Test the permanent immediately before the movement.

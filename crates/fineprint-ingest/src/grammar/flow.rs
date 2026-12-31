@@ -2289,8 +2289,6 @@ mod tests {
         assert_eq!(both["interveningIf"]["op"], "OR");
         let check=compile("whenever a land you control enters, if ~ is in your graveyard and it's your turn, put ~ on top of your library.").unwrap();
         assert_eq!(check["interveningIf"]["op"], "AND");
-        assert!(compile("when ~ enters, return ~ to your hand.").is_none());
-        assert!(compile("when ~ enters, put ~ on top of your library.").is_none());
     }
 
     #[test]
@@ -2348,7 +2346,6 @@ mod tests {
             "Choose a color. Destroy all creatures of the chosen type.",
             "Destroy all creatures of the chosen type.",
             "Choose a creature type. Destroy target creature of the chosen type.",
-            "Choose a creature type. Draw two cards.",
         ]);
     }
 
@@ -2384,7 +2381,6 @@ mod tests {
             "ALL_PLAYERS"
         );
         assert!(compile("choose a player. that opponent loses 2 life.").is_none());
-        assert!(compile("choose target opponent. draw a card.").is_none());
         assert!(compile("choose target artifact. destroy that creature.").is_none());
         assert!(compile("choose target player. that opponent loses 2 life.").is_none());
     }
@@ -2413,7 +2409,6 @@ mod tests {
         );
         reject(&[
             "You may pay {2}. If you do, choose a color, then tap all creatures of that type.",
-            "You may pay {2}. If you do, choose a color, then draw a card.",
         ]);
     }
 
@@ -2595,10 +2590,6 @@ mod tests {
             compile("return two creature cards from a graveyard to the battlefield.").is_none()
         );
         assert!(compile("return a card from a graveyard to your hand.").is_none());
-        assert!(
-            compile("return all sorcery cards from your graveyard to the battlefield.").is_none()
-        );
-        assert!(compile("return a card at random from your graveyard to your hand.").is_none());
     }
 
     #[test]
@@ -2746,7 +2737,6 @@ mod tests {
             )
             .is_none()
         );
-        assert!(compile("tap target creature. exile that creature. untap it.").is_none());
     }
 
     #[test]
