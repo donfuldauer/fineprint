@@ -6069,3 +6069,165 @@ Change:
   - predicate ENTERED_SINCE_YOUR_LAST_TURN.
   - LIFE_GAINED event field cause.
   - ZONE_RULE action DECK_LIMIT.
+
+## CR-404 — Further single shapes for the remaining lines
+Requested by: parser (REQ-ING-007, REQ-DSL-003, REQ-DSL-010, REQ-DSL-014)   Kind: additive   Status: open
+Change:
+- **Costs, first part:**
+  - alsoAs suffixes LESS_n, UNDAUNTED, AFFINITY_ARTIFACT.
+  - alsoAs suffix IF_CREATURE.
+  - ALT_COST_GRANT takes nextCast in a resolved effect.
+  - CAST_PERMISSION with the cost of life equal to the mana value works for EXILE and GRAVEYARD.
+  - PUT_INTO_ZONE_THIS_TURN cause SURVEIL.
+  - HISTORY LANDS_TAPPED_FOR_MANA_THIS_TURN.
+  - five new tags of spendOnly.
+  - ACTIVATED filters minManaSpent and minLoyaltyRemoved.
+  - cost.object.exiled has type and color keys.
+  - memory keys cost.object.<verb>.manaSymbols.<color>.
+  - DISTINCT attribute MANA_COST.
+  - ifCost CLEAVED and NOT_CLEAVED.
+  - ZONE_RULE action COMMAND_TAX_IN_LIFE.
+  - EXILED filter craftCost.
+  - designation castForWarp.
+  - memory key discovered.manaValue.
+- **Costs, second part:**
+  - member `group` on costs.
+  - TAP_OBJECTS `minTotalPower`.
+  - BEHOLD `count`.
+  - memory cost.object.returned.*.
+  - memory cost.object.discarded.totalManaValue.
+  - bindings $costSacrificedBefore, $costExiledBefore.
+  - $costExiled for EXILE_TO_GRAVEYARD.
+  - SEARCH_LIBRARY `maxTotalManaValue`.
+  - timing YOUR_TURN_BEFORE_END.
+  - memory activation.colorsSpent.
+  - filters forCost, sourceZone, costHasX.
+  - REPEAT by LIFE in mana abilities.
+  - costFromMana for EMERGE.
+  - exileOnGraveyard without a limit, anyGraveyard, topOnly.
+  - exceptManaAbilities.
+  - activationPrice `mana`.
+  - spellBenefit creature_riot.
+- **Predicates and facts:**
+  - predicate PROTECTED_BY.
+  - predicate CONTROLLER_MATCHES.
+  - predicate HAS_MOST.
+  - predicate ENCHANTS.
+  - predicate BANDED_WITH.
+  - predicate EXPLOITED_BY.
+  - predicate DRAWN_THIS_TURN.
+  - predicate CONTROLLED_SINCE_YOUR_TURN_BEGAN.
+  - PLAYER_ATTR COMMAND_CASTS.
+  - PLAYER_ATTR LIFE_AT_TURN_START.
+  - INCREASE_SPEED takes negative amounts.
+  - MILLED multiply.
+  - COUNTERS_PUT divide.
+  - CLOAK player.
+  - FOLLOW_DAMAGE players.
+  - TRIGGER_RULE eventPlayers.
+  - EXILED byPlayer.
+  - SHUFFLED ownEffect.
+  - EXILED championedWith.
+  - SACRIFICED unpaidUpkeep.
+  - memory keys that end in a variable.
+- **Turn facts and rules of combat:**
+  - HAS_DESIGNATION kind DRAWN_THIS_TURN.
+  - HAS_DESIGNATION kind CAST_BY_YOU_THIS_TURN.
+  - HAS_DESIGNATION kind DIED_DAMAGED_BY_SOURCE_THIS_TURN.
+  - HAS_DESIGNATION kind DAMAGED_BY_SOURCE_THIS_GAME.
+  - HAS_DESIGNATION kind ATTACKS_SAME_AS_SOURCE.
+  - HAS_DESIGNATION kind BANDED_WITH_SOURCE.
+  - HAS_DESIGNATION kind enlistedThisCombat.
+  - HAS_DESIGNATION kind ATTACKED_OR_BLOCKED_SINCE_YOUR_LAST_UPKEEP.
+  - HAS_DESIGNATION kind PREPARED_SPELL.
+  - ObjectAttr ATTACKS_THIS_TURN, also for AFFECTED.
+  - memory keys controller.handAtTurnStart and activePlayer.untappedLandsAtTurnStart.
+  - memory keys controller.rolledThisTurn.<n>.
+  - memory key controller.graveyardAbilitiesThisTurn.
+  - activationOrdinal without activationKeyword.
+  - HISTORY PERMANENTS_ENTERED_THIS_TURN in static numbers.
+  - SHARES withAny LINKED in static counts.
+  - native.turn.control_player param controller.
+  - native.combat.reselect_attack param to.
+  - native.copy.cast_copy_of_card param caster.
+  - AMASS member player.
+  - TIMING_PERMISSION action LOYALTY_MORE.
+  - DAMAGE_RULE action AS_INFECT.
+  - replacements about the player that the Aura enchants.
+  - LIFE_GAINED replacement filter byController.
+  - DRAW_RULE action OPPONENTS_DRAW_STEP.
+  - ZONE_RULE action REVEAL_DRAWS.
+  - ZONE_RULE action CHOOSE_VOTES.
+  - READ_AHEAD given by a static ability.
+  - UNTIL_END_OF_NEXT_TURN_OF member endsWithCombat.
+- **Events and trigger rules:**
+  - CAST has fields targetCount, hasTargets, modeCount, modal, kickCount, putIntoHandThisTurn, earlierInstantsAndSorceries, ownEarlierInstantsAndSorceries.
+  - RESOLVED and TRIGGERED have filter finalChapter.
+  - RESOLVED has fields keyword and target for triggered keyword abilities.
+  - BECAME_TARGET has fields bySource and byKeyword.
+  - DAMAGE_DEALT has filters equalsToughness and onlyTargetOfSource.
+  - ENTERS has filter landPlayed.
+  - zone changes have field causedBy; EXILED has filter yours.
+  - CARD_PLAYED and CAST have filters exiledWith and playedCard.
+  - TRIGGER_RULE has members keyword WARD, rooms and recipients, and reaches spells.
+  - six new MEMORY keys.
+  - TIMING_PERMISSION EXHAUST_AGAIN.
+  - ZONE_RULE ENTER_TO_EXILE; ENTER_WITH_COUNTERS has member once; ZONE_CHANGE replacements have filter cast.
+  - LIFE_GAINED replacements take INSTEAD.
+  - DAMAGE_DEALT replacements set half and raiseTo.
+  - ZONE_CHANGE replacements take damagedBySourceThisTurn CONTROLLED.
+  - given EVOKE keeps its sacrifice trigger.
+- **Copies, links and searches:**
+  - COPY_ENTRY copyCounters, OWN sizes, gainsThisTurn and thisTurn.
+  - copy exceptions startingLoyalty, withoutKeywords, withoutThisAbility.
+  - native.link.give.
+  - SEARCH_LIBRARY shares NO_POWER and ALL_OR_NONE, differentNames with a graveyard, a split into the library.
+  - ZONE_RULE CONTROL_SEARCHES.
+  - COUNTER_SPELL destination BATTLEFIELD, <rememberSources>.count.
+  - random for native.zone.reorder_graveyard.
+  - CONJURE attachedTo, BATTLEFIELD_ATTACKING, DUPLICATE linkId.
+  - MODIFY_EVENT counterIfRevealOrControl.
+  - enterAs flipped and countersIfCreature.
+  - REMOVE_KEYWORD PROTECTION with from.
+- **Combat, modes and further rules:**
+  - SBA_RULE LETHAL_BY_POWER.
+  - SBA_RULE LETHAL_SINGLE_SOURCE.
+  - ATTACK_AS_THOUGH ignore TAPPING.
+  - ATTACK_RESTRICTION players takes a predicate.
+  - memory affected.declaredAttackers.
+  - EVASION ignoreLandwalk with blockers.
+  - COST_INCREASE and COST_REDUCTION of a spell on the stack.
+  - spellBenefit qualities multicolored and non-<type>.
+  - native.turn.skip allOfThisTurn.
+  - ZONE_RULE SURVEIL_EXTRA.
+  - TIMING_PERMISSION POWER_UP_AGAIN.
+  - ADD_POWER amount takes a value.
+  - PUT_INTO_ZONE_THIS_TURN thisCombat.
+  - designations attackingBattle, attackedBattleThisTurn, startedTurnUntapped, hadToAttack.
+  - memory source.attacksThisGame.
+  - memory unattackedOpponents, controller.attackedThisStep.
+  - ATTACKS bind defenders.
+  - DESTROYED byPlayer.
+  - previous shares NO_CREATURE_TYPE.
+  - activators ATTACKED_PLAYER, reselect_attack onlyPlayers.
+  - oncePer on activated abilities.
+  - DEVOUR timesDevoured.
+- **Single rules and values:**
+  - CHOOSE_MODE random; mode member condition.
+  - TargetSlot previous DIFFERENT after an optional slot.
+  - reference LEFT_OPPONENT.
+  - SHARES mostCommon with COLOR.
+  - LIFE_RULE DAMAGE_COSTS_NO_LIFE.
+  - static WITHER, INFECT on the STACK.
+  - COST_REDUCTION castOrdinal/activationOrdinal with ifTargetMatches.
+  - REMEMBER_AT_CAST reads cast.convoked.
+  - FLIPPED_COIN MODIFY_EVENT firstComeUpHeads.
+  - PROHIBITION VENTURE; controller.venturesThisTurn.
+  - MEMORY controller.wasMonarchAtTurnStart.
+  - native.action.phase.
+  - native.game.reverse_turn_order.
+  - native.spell.double_x.
+  - ALT_COST_GRANT timing INSTANT.
+  - PROTECTION parameter keepAttached.
+  - PROHIBITION CAST moreSpells.
+  - DAMAGE_RULE LEAVE_ONE_LOYALTY.

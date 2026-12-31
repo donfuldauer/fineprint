@@ -571,7 +571,7 @@ fn req_cast_002_new_target_must_match() {
     assert!(serde_json::from_value::<Instruction>(bad).is_err());
 }
 
-/// REQ-EVENT-001. CR 120.3, 609.4, 702.80a. All damage is dealt as though its source had wither.
+/// REQ-EVENT-001. CR 120.3, 609.4, 702.80a. A rule lets every source deal its damage as wither does.
 #[test]
 fn req_event_001_all_damage_withers() {
     let wither = json!({"type":"RULE","kind":"DAMAGE_RULE","action":"AS_WITHER"});

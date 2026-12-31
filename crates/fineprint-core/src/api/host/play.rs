@@ -2789,7 +2789,7 @@ impl World {
                 .grant_look(&self.zones, id, p)
                 .map_err(|e| failure(format!("exiled card: {e:?}")))?;
         }
-        // CR 708.5. "You may look at face-down creatures you don't control any time."
+        // CR 708.5. A permission to look at the face-down creatures of others.
         if self
             .play
             .rules
