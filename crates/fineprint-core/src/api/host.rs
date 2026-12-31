@@ -70,6 +70,7 @@ pub(crate) use undefined_x_limits::check_chosen_x;
 #[path = "../turn/control_host.rs"]
 mod control_host;
 mod designation;
+mod entry_choices;
 mod environment;
 mod event_clauses;
 mod fixed_refs;
@@ -439,6 +440,10 @@ impl ObjectWorld for Board<'_> {
                     .iter()
                     .any(|f| f.face_kind == fineprint_dsl::card::FaceKind::Adventure)
             })
+    }
+
+    fn layer_memories(&self) -> Option<&crate::memory::MemoryTable> {
+        Some(self.memories)
     }
 
     fn layer_history(&self) -> Option<&crate::events::History> {
@@ -2202,6 +2207,8 @@ mod feat_14_tests;
 mod feat_15_tests;
 #[cfg(test)]
 mod feat_1_tests;
+#[cfg(test)]
+mod feat_21_tests;
 #[cfg(test)]
 mod feat_2_tests;
 #[cfg(test)]

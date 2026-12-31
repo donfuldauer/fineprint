@@ -4158,8 +4158,13 @@ impl World {
         if !call.params.contains_key("onlyChosenColor") {
             return true;
         }
-        matches!(self.memories.get(id).and_then(|m|m.choice("chosenColor")),Some(crate::memory::ChoiceValue::Color(color))
-            if call.params.get("chosenColor").and_then(|v|v.as_str())==Some(color.as_str()))
+        // Any of the colors, if two were chosen.
+        ["chosenColor", "chosenColor2"].iter().any(|key| {
+            matches!(self.memories.get(id).and_then(|m| m.choice(key)),
+                Some(crate::memory::ChoiceValue::Color(color))
+                    if call.params.get("chosenColor").and_then(|v| v.as_str())
+                        == Some(color.as_str()))
+        })
     }
 
     /// CR 106.6. Decode the restriction both for resolution and for payment planning.

@@ -85,6 +85,11 @@ pub trait ObjectWorld {
         None
     }
 
+    /// The choices made for the objects (CR 607.2d). The default has none.
+    fn layer_memories(&self) -> Option<&crate::memory::MemoryTable> {
+        None
+    }
+
     /// Whether the card of `id` has an Adventure (CR 715.2a). Default: unknown, so no.
     fn has_adventure(&self, id: ObjectId) -> bool {
         let _ = id;

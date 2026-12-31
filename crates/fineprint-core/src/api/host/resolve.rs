@@ -3094,6 +3094,9 @@ impl ResolveState for World {
             self.pop_entry(id);
             return Ok(true);
         }
+        if self.permanents.attached_to(new).is_some() {
+            self.as_becomes(choices, new, fineprint_dsl::ability::EventKind::Attached)?;
+        }
         use crate::objects::SplitHalf;
         if self.room_half(new, SplitHalf::Left).is_some() {
             let half = if self.play.back_faces.contains(&new) {

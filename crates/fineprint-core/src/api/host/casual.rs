@@ -118,7 +118,7 @@ impl World {
 
     // CR 201.4. A name is eligible if the face bearing it meets
     // the restriction, even when the other face has different types.
-    pub(super) fn registered_face_names(
+    pub(in crate::api) fn registered_face_names(
         &self,
         filter: Option<(&str, bool)>,
     ) -> std::collections::BTreeSet<String> {

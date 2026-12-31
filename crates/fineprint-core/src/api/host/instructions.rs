@@ -1899,11 +1899,21 @@ impl World {
                 }
             }
         }
+        let mut attached: Vec<ObjectId> = report
+            .executed
+            .iter()
+            .flat_map(|b| &b.events)
+            .filter_map(|e| match e.instance.event() {
+                GameEvent::Attach { attachment, .. } => Some(*attachment),
+                _ => None,
+            })
+            .collect();
         for (card, target) in attachments {
             if let Some(attachment) = self.zones.object_of_card(card)
                 && self.permanents.get(attachment).is_some()
             {
                 self.attach_entrant(attachment, target)?;
+                attached.push(attachment);
             }
         }
         self.split_stickers(&before, choices)?;
@@ -1965,6 +1975,9 @@ impl World {
         self.follow_damage(&before, choices, consequences, handled)?;
         for done in more {
             self.after_move(choices, &done)?;
+        }
+        for id in attached {
+            self.as_becomes(choices, id, fineprint_dsl::ability::EventKind::Attached)?;
         }
         Ok(report)
     }

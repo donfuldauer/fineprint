@@ -53,6 +53,10 @@ struct Board<'a> {
 }
 
 impl ObjectWorld for Board<'_> {
+    fn layer_memories(&self) -> Option<&crate::memory::MemoryTable> {
+        Some(self.src.memories)
+    }
+
     fn layer_history(&self) -> Option<&crate::events::History> {
         Some(self.src.events?.history())
     }
@@ -175,7 +179,7 @@ impl ObjectWorld for Board<'_> {
             leaders: self.src.leaders,
             entered: &[],
             starting: None,
-            memories: None, // Choices were bound at installation, never read while projecting.
+            memories: Some(self.src.memories),
             history: self.src.events.map_or(&empty, |e| e.history()),
         };
         crate::layers::statics::matches(&board, selector, ctx)

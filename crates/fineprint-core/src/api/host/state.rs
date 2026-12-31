@@ -276,6 +276,19 @@ impl StateHost for World {
     ) -> Result<(), Interrupt> {
         self.face_up_counters(choices, object)
     }
+    fn as_transformed(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        object: ObjectId,
+        convert: bool,
+    ) -> Result<(), Interrupt> {
+        let event = if convert {
+            EventKind::Converted
+        } else {
+            EventKind::Transformed
+        };
+        self.as_becomes(choices, object, event)
+    }
     fn replace_explore(
         &mut self,
         choices: &mut ChoiceContext<'_>,

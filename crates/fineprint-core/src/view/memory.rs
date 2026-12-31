@@ -35,6 +35,7 @@ pub(super) fn choices_of(
                 ChoiceValue::Number(n) => ("NUMBER", n.to_string()),
                 ChoiceValue::Mode(n) => ("MODE", n.to_string()),
                 ChoiceValue::Anchor(s) => ("ANCHOR", s.clone()),
+                ChoiceValue::Object(id) => ("OBJECT", super::ids::object_wire(*id)),
             };
             (
                 key.to_owned(),

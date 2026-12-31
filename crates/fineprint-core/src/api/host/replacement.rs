@@ -365,8 +365,8 @@ impl Rule {
         rule.matches(after, entrant)
     }
     fn matches_player(&self, w: &World, p: PlayerId) -> bool {
-        let affected = match self.ability.matcher.affected {
-            EventSubject::Players(group) => match group {
+        let affected = match &self.ability.matcher.affected {
+            &EventSubject::Players(group) => match group {
                 PlayerGroup::AllPlayers => true,
                 PlayerGroup::OtherPlayers => self.controller != p,
                 PlayerGroup::PlayerOnLeft | PlayerGroup::PlayerOnRight => {
@@ -388,6 +388,10 @@ impl Rule {
             }
             EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::EachOpponent)) => {
                 crate::casting::CastState::are_opponents(w, self.controller, p)
+            }
+            // CR 607.2d. The player chosen for the source.
+            EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Remembered { key })) => {
+                w.kept_player(self.source, key.as_str()) == Some(p)
             }
             _ => false,
         };
@@ -840,7 +844,7 @@ pub(super) struct Entry {
     token: bool,
 }
 
-crate::rename::rename_ids!(Entry { copy } keep { form, unpaid, controller, loyalty_reduction, transformed, values, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token });
+crate::rename::rename_ids!(Entry { copy, values } keep { form, unpaid, controller, loyalty_reduction, transformed, counters, counts, tapped, prepared, begin_day, exile_copied, grants, token });
 
 impl Entry {
     /// Whether no replacement changed how the object enters.
@@ -3228,6 +3232,8 @@ impl World {
         {
             projected.play.day_night = Some(crate::designations::DayNight::Day);
         }
+        // CR 607.2d, 614.12. Its later replacements can depend on what was chosen for it.
+        projected.keep(entrant, &plan.values);
         if plan.prepared {
             projected
                 .permanents
@@ -3329,7 +3335,7 @@ impl World {
         if !events.is_empty() {
             crate::effects::EffectHost::emit(self, c, EventBatch::from_events(events))?;
         }
-        Ok(())
+        self.as_becomes(c, id, EventKind::TurnedFaceUp)
     }
 
     // CR 614.12 and CR 616.1b–g. Recompute eligibility after each
@@ -3601,8 +3607,19 @@ impl World {
                 }
                 let tallies = ENTRY_TALLIES.map(str::to_owned);
                 let mut chosen = BTreeMap::new();
-                for op in &rule.ability.replace_with {
+                for (at, op) in rule.ability.replace_with.iter().enumerate() {
+                    let known = plan.values.len();
                     match op {
+                        // CR 607.2d, 614.12a. The choices that need no reader of their own.
+                        ReplacementOp::Choose { choice, store }
+                            if super::entry_choices::keeps(choice, store) =>
+                        {
+                            let ctx = self.linked_context(controller, object);
+                            let what = (choice.as_ref(), store.as_str());
+                            let kept =
+                                self.kept_choice(c, &ctx, what, base.as_deref(), Some(object))?;
+                            plan.values.extend(kept);
+                        }
                         // CR 614.12a. What is done as the object enters happens before it does.
                         ReplacementOp::Instead { instructions } if rule.self_only() => {
                             if plan.token {
@@ -4307,6 +4324,13 @@ impl World {
                         }
                         _ => return Err(unsupported("unsupported entry replacement")),
                     }
+                    // CR 607.2d. What follows in the same ability can read what was chosen.
+                    if at + 1 < rule.ability.replace_with.len() && plan.values.len() > known {
+                        self.keep(object, &plan.values[known..]);
+                        if let Some(base) = base.as_deref_mut() {
+                            base.keep(object, &plan.values[known..]);
+                        }
+                    }
                 }
                 Ok(())
             };
@@ -4695,13 +4719,7 @@ impl World {
         if plan.prepared {
             self.prepare_permanent(id, false)?;
         }
-        for (key, value, secret) in plan.values {
-            let memory = self.memories.get_mut_or_default(id);
-            match secret {
-                Some(p) => memory.set_private_choice(&key, value, [p].into()),
-                None => memory.set_choice(&key, value),
-            }
-        }
+        self.keep(id, &plan.values);
         for (key, n) in plan.counts {
             // CR 702.136a. Each instance that declined a counter grants haste.
             if n == 0 && key.starts_with("riot.counter.") {

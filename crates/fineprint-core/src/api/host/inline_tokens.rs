@@ -427,6 +427,11 @@ fn unrunnable(v: &Value) -> Option<String> {
             if a.matcher.event == EventKind::Enters
                 && let Some(why) = a.replace_with.iter().find_map(|op| match op {
                     ReplacementOp::Choose { choice, store }
+                        if super::entry_choices::keeps(choice, store) =>
+                    {
+                        super::entry_choices::fault(choice, store)
+                    }
+                    ReplacementOp::Choose { choice, store }
                         if choice.kind == ChoiceKind::CreatureType
                             && super::event_clauses::land_type_domain(choice).is_none()
                             && !matches!(

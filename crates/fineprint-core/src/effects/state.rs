@@ -163,6 +163,19 @@ pub trait StateHost: TokenHost {
     ) -> Result<(), Interrupt> {
         Ok(())
     }
+    /// CR 614.1e. Does what the abilities of `object` do as it transforms, or converts if `convert`.
+    /// The default is nothing.
+    ///
+    /// # Errors
+    /// A host failure, or an open choice.
+    fn as_transformed(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _object: ObjectId,
+        _convert: bool,
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
     /// CR 614.6. Does what an effect puts in the place of an explore of `explorer`, and says
     /// whether there was one. The default is none.
     ///
@@ -299,8 +312,8 @@ fn dispatch<H: StateHost>(
         Instruction::TapOrUntap { objects, action } => {
             tap_or_untap(host, choices, ctx, objects, *action)
         }
-        Instruction::Transform { objects } => flip(host, ctx, objects, false),
-        Instruction::Convert { objects } => flip(host, ctx, objects, true),
+        Instruction::Transform { objects } => flip(host, choices, ctx, objects, false),
+        Instruction::Convert { objects } => flip(host, choices, ctx, objects, true),
         Instruction::TurnFaceUp { objects, .. } => turn_face_up(host, choices, ctx, objects),
         Instruction::TurnFaceDown { objects, profile } => {
             turn_face_down(host, choices, ctx, objects, profile.as_deref())
@@ -546,6 +559,7 @@ fn tap_or_untap<H: StateHost>(
 /// once rule blocks it. No bus event (DECISIONS "#61 FP-059").
 fn flip<H: StateHost>(
     host: &mut H,
+    choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     objects: &ObjectSelectorAST,
     convert: bool,
@@ -574,6 +588,7 @@ fn flip<H: StateHost>(
         }
         // CR 701.27c, CR 613.7g: the same object, with a new timestamp (the host's part).
         host.flip_face(id, convert).map_err(host_err)?;
+        host.as_transformed(choices, id, convert)?;
     }
     Ok(())
 }

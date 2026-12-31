@@ -76,6 +76,14 @@ impl World {
             .get("store")
             .and_then(|v| v.as_str())
             .ok_or_else(invalid)?;
+        if super::entry_choices::keeps(&spec, key) {
+            let chosen = self.kept_choice(choices, ctx, (&spec, key), None, None)?;
+            if let Some(source) = ctx.source.filter(|id| self.permanents.get(*id).is_some()) {
+                self.keep(source, &chosen);
+                self.refresh_statics(&[source])?;
+            }
+            return Ok(());
+        }
         let stored: fn(String) -> Stored = match (spec.kind, key) {
             (ChoiceKind::CardName, "chosenName") => Stored::CardName,
             (ChoiceKind::Color, "chosenColor") => Stored::Color,
@@ -132,6 +140,14 @@ impl World {
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
             "native.choice.store" if call.params.len() == 2 => {
                 self.store_word(choices, &ctx, call.params)?;
+            }
+            // CR 607.2d, 701.20a. What was chosen in secret for the source becomes public.
+            "native.choice.reveal" if call.params.len() == 1 => {
+                let key = call.params.get("store").and_then(|v| v.as_str());
+                let key = key.ok_or_else(invalid)?.to_owned();
+                if let Some(source) = ctx.source.filter(|id| self.memories.get(*id).is_some()) {
+                    self.memories.get_mut_or_default(source).reveal_choice(&key);
+                }
             }
             "native.game.result" if call.params.len() == 2 => {
                 let win = match call.params.get("outcome").and_then(|v| v.as_str()) {

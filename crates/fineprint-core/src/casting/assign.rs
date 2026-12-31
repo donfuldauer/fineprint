@@ -442,15 +442,22 @@ pub(crate) fn reads(selector: &ObjectSelectorAST) -> Option<Layer> {
 }
 
 fn predicate(p: &PredicateAST) -> Option<Layer> {
-    let fixed = |v: &ValueExpressionAST| matches!(v, ValueExpressionAST::Literal(_));
+    // CR 607.2d. No layer changes what was chosen for the source.
+    let fixed = |v: &ValueExpressionAST| match v {
+        ValueExpressionAST::Literal(_) => true,
+        ValueExpressionAST::Memory(key) => key == "chosenNumber",
+        _ => false,
+    };
     let player = |s: &PlayerSelectorAST| match s {
-        PlayerSelectorAST::Ref(r) => matches!(
-            r,
-            ReferenceAST::Controller
-                | ReferenceAST::Owner
-                | ReferenceAST::ActivePlayer
-                | ReferenceAST::EachOpponent
-        ),
+        PlayerSelectorAST::Ref(r) => {
+            matches!(
+                r,
+                ReferenceAST::Controller
+                    | ReferenceAST::Owner
+                    | ReferenceAST::ActivePlayer
+                    | ReferenceAST::EachOpponent
+            ) || matches!(r, ReferenceAST::Remembered { key } if crate::memory::chosen_player_key(key))
+        }
         PlayerSelectorAST::Players(_) => true,
     };
     match p {
@@ -477,6 +484,9 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::SameAs {
             reference: ReferenceAST::SelfRef,
         } => Some(Layer::L2),
+        PredicateAST::SameAs {
+            reference: ReferenceAST::Remembered { key },
+        } if key == "chosenObject" => Some(Layer::L2),
         PredicateAST::HasCounter { compare, .. } => compare
             .as_ref()
             .is_none_or(|(_, v)| fixed(v))

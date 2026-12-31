@@ -246,6 +246,10 @@ fn resolve_slots(
                 .and_then(|m| m.choice(key));
             match (remembered, ctx.linked.get(key)) {
                 (Some(ChoiceValue::Player(p)), _) => push_player(env, &mut out, *p),
+                // CR 607.2d. The chosen object, also once the source has left.
+                (Some(ChoiceValue::Object(id)), _) => {
+                    push_referent(env, &mut out, Referent::Object(*id));
+                }
                 (_, Some(list)) if !list.is_empty() => {
                     for referent in list {
                         push_referent(env, &mut out, *referent);

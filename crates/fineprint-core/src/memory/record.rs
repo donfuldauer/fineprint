@@ -39,9 +39,44 @@ pub enum ChoiceValue {
     Anchor(String),
     /// A chosen card type.
     CardType(String),
+    /// A chosen object.
+    Object(ObjectId),
+}
+
+impl crate::rename::Rename for ChoiceValue {
+    fn rename(&mut self, to: &mut dyn crate::rename::Names) {
+        match self {
+            ChoiceValue::Object(id) => id.rename(to),
+            ChoiceValue::Color(_)
+            | ChoiceValue::CreatureType(_)
+            | ChoiceValue::CardName(_)
+            | ChoiceValue::Player(_)
+            | ChoiceValue::Number(_)
+            | ChoiceValue::Mode(_)
+            | ChoiceValue::Anchor(_)
+            | ChoiceValue::CardType(_) => {}
+        }
+    }
 }
 
 impl ChoiceValue {
+    /// The word of a choice that is one, for the text token of the ability that reads it
+    /// (CR 607.2d).
+    #[must_use]
+    pub fn word(&self) -> Option<&str> {
+        match self {
+            ChoiceValue::Color(word)
+            | ChoiceValue::CreatureType(word)
+            | ChoiceValue::CardType(word)
+            | ChoiceValue::CardName(word)
+            | ChoiceValue::Anchor(word) => Some(word),
+            ChoiceValue::Player(_)
+            | ChoiceValue::Number(_)
+            | ChoiceValue::Mode(_)
+            | ChoiceValue::Object(_) => None,
+        }
+    }
+
     /// What "of the chosen type" asks of an object, for a chosen creature, land or card type
     /// (CR 607.2d).
     #[must_use]
@@ -61,7 +96,7 @@ impl ChoiceValue {
 
 impl CanonicalEncode for ChoiceValue {
     /// A variant tag (`Color` 0, `CreatureType` 1, `CardName` 2, `Player` 3, `Number` 4,
-    /// `Mode` 5, `Anchor` 6, `CardType` 7) then the payload (REQ-NFR-006).
+    /// `Mode` 5, `Anchor` 6, `CardType` 7, `Object` 8) then the payload (REQ-NFR-006).
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         match self {
             ChoiceValue::Color(s) => {
@@ -95,6 +130,10 @@ impl CanonicalEncode for ChoiceValue {
             ChoiceValue::CardType(s) => {
                 put_variant(out, 7);
                 s.encode_canonical(out);
+            }
+            ChoiceValue::Object(id) => {
+                put_variant(out, 8);
+                id.encode_canonical(out);
             }
         }
     }
@@ -151,6 +190,23 @@ impl CanonicalEncode for SpellHistory {
     }
 }
 
+/// The keys of the words that a permanent keeps from a choice (CR 607.2d, CR 614.12c). A text token
+/// with one of these names reads the choice.
+pub(crate) const CHOSEN_WORDS: [&str; 7] = [
+    "chosenColor",
+    "chosenColor2",
+    "chosenName",
+    "chosenName2",
+    "chosenType",
+    "chosenType2",
+    "chosenWord",
+];
+
+/// Whether `key` names a player that was chosen for the source (CR 607.2d).
+pub(crate) fn chosen_player_key(key: &str) -> bool {
+    matches!(key, "chosenPlayer" | "chosenPlayer2")
+}
+
 /// The Memory of one object (REQ-CORE-007): choices made for it, choices that persist across
 /// zone changes (CR 607.2p), the spell history it can see (CR 400.7d), its Linked Store
 /// (CR 607) and the sources of cross-object links (CR 607.1d).
@@ -169,7 +225,7 @@ pub struct Memory {
     private: BTreeMap<String, BTreeSet<PlayerId>>,
 }
 
-crate::rename::rename_ids!(Memory { spell_history, linked, link_sources } keep { choices, persistent_choices, private });
+crate::rename::rename_ids!(Memory { choices, persistent_choices, spell_history, linked, link_sources } keep { private });
 
 impl Memory {
     /// An empty Memory: no choice, no spell history, no link (CR 400.7).
@@ -220,6 +276,12 @@ impl Memory {
             self.choices.insert(key.to_owned(), value.clone());
         }
         known
+    }
+
+    /// Makes a choice public that was made in secret. Whether there is a choice under `key`.
+    pub(crate) fn reveal_choice(&mut self, key: &str) -> bool {
+        self.private.remove(key);
+        self.choice(key).is_some()
     }
 
     /// Records a choice under `key` that survives zone changes: the choice for a

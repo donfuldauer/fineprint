@@ -158,6 +158,27 @@ fn asks_for_no_abilities(sel: &ObjectSelectorAST) -> bool {
     matches!(sel, ObjectSelectorAST::Filter(f) if f.predicate.as_deref().is_some_and(asks))
 }
 
+/// The key of the permanent that was chosen for the source (CR 607.2d).
+const CHOSEN_OBJECT: &str = "chosenObject";
+
+/// Whether `player` is the player that was chosen for the source (CR 607.2d).
+fn chosen_player(player: &PlayerSelectorAST) -> bool {
+    matches!(player, PlayerSelectorAST::Ref(r) if chosen_player_ref(r))
+}
+
+fn chosen_player_ref(reference: &ReferenceAST) -> bool {
+    matches!(reference, ReferenceAST::Remembered { key } if crate::memory::chosen_player_key(key))
+}
+
+/// A number that no layer changes: a printed one or the one chosen for the source (CR 607.2d).
+fn fixed_number(value: &ValueExpressionAST) -> bool {
+    match value {
+        ValueExpressionAST::Literal(_) => true,
+        ValueExpressionAST::Memory(key) => key == "chosenNumber",
+        _ => false,
+    }
+}
+
 fn supported(p: &PredicateAST) -> bool {
     use PredicateAST as P;
     match p {
@@ -183,6 +204,18 @@ fn supported(p: &PredicateAST) -> bool {
         P::SameAs {
             reference: ReferenceAST::Linked { link_id },
         } => link_id == "PAIRED",
+        // CR 607.2d. What was chosen for the source is in its Memory, which no layer changes.
+        P::SameAs {
+            reference: ReferenceAST::Remembered { key },
+        } => key == CHOSEN_OBJECT,
+        P::ControlledBy { player }
+        | P::OwnedBy { player }
+        | P::AttackingPlayer { player }
+        | P::AttackingLuminary { player }
+            if chosen_player(player) =>
+        {
+            true
+        }
         P::Not(inner) => supported(inner),
         // CR 301.5, 303.4. The other side of the attachment is read from the evaluated board.
         P::AttachedTo { to: other } | P::HasAttached { selector: other } => match other.as_ref() {
@@ -198,7 +231,7 @@ fn supported(p: &PredicateAST) -> bool {
                     && gate_selector(other)
             }
         },
-        P::ManaValue { value, .. } => matches!(value.as_ref(), ValueExpressionAST::Literal(_)),
+        P::ManaValue { value, .. } => fixed_number(value),
         P::HasCounter { compare, .. } => compare
             .as_ref()
             .is_none_or(|(_, value)| matches!(value.as_ref(), ValueExpressionAST::Literal(_))),
@@ -289,6 +322,8 @@ fn selector(
         ObjectSelectorAST::Ref(
             ReferenceAST::SelfRef | ReferenceAST::Equipped | ReferenceAST::Enchanted,
         ) if zone == Zone::Battlefield => {}
+        ObjectSelectorAST::Ref(ReferenceAST::Remembered { key })
+            if zone == Zone::Battlefield && key == CHOSEN_OBJECT => {}
         ObjectSelectorAST::Filter(f)
             if f.count.is_none()
                 && f.ordering.is_none()
@@ -911,8 +946,13 @@ impl InterpEnv for StaticEnv<'_> {
     fn defending_player(&self, _: ObjectId) -> Option<PlayerId> {
         None
     }
-    fn memory(&self, _: ObjectId) -> Option<&crate::memory::Memory> {
-        None
+    // CR 607.2d. What was chosen for a permanent, unless it is face down (CR 708.2).
+    fn memory(&self, id: ObjectId) -> Option<&crate::memory::Memory> {
+        let face_down = |id| {
+            self.board.zones.object(id).is_none_or(|o| o.face_down)
+                || (self.board.permanents.get(id)).is_some_and(|p| p.status().face_down)
+        };
+        self.board.memories?.get(id).filter(|_| !face_down(id))
     }
     fn spells_cast_this_turn(&self) -> Vec<(PlayerId, ObjectView)> {
         self.board
@@ -925,8 +965,14 @@ impl InterpEnv for StaticEnv<'_> {
     fn mana_spent_to_cast(&self, _: ObjectId, _: Option<&str>) -> i64 {
         0
     }
-    fn text_token_value(&self, _: ObjectId, _: &str) -> Option<String> {
-        None
+    fn text_token_value(&self, id: ObjectId, key: &str) -> Option<String> {
+        crate::memory::CHOSEN_WORDS.contains(&key).then(|| {
+            self.memory(id)
+                .and_then(|m| m.choice(key))
+                .and_then(crate::memory::ChoiceValue::word)
+                .unwrap_or_default()
+                .to_owned()
+        })
     }
 }
 
@@ -979,6 +1025,35 @@ fn expression(
         {
             expr.clone()
         }
+        // CR 607.2d. The totals of the player chosen for the source.
+        V::History(q)
+            if matches!(
+                q.as_ref(),
+                H::CardsDrawnThisTurn { player }
+                    | H::LifeGainedThisTurn { player }
+                    | H::LifeLostThisTurn { player }
+                    | H::SpellsCastThisTurn { player: Some(player), condition: None }
+                    if chosen_player(player)
+            ) =>
+        {
+            expr.clone()
+        }
+        V::Count(s) if count_owner(s, Zone::Hand).is_some_and(chosen_player_ref) => V::PlayerAttr {
+            reference: count_owner(s, Zone::Hand)
+                .cloned()
+                .unwrap_or(ReferenceAST::Controller),
+            attr: PlayerAttr::HandSize,
+        },
+        V::Memory(_) if fixed_number(expr) => expr.clone(),
+        V::PlayerAttr {
+            reference,
+            attr:
+                PlayerAttr::Life
+                | PlayerAttr::HandSize
+                | PlayerAttr::GraveyardSize
+                | PlayerAttr::LibrarySize
+                | PlayerAttr::Counters(_),
+        } if chosen_player_ref(reference) => expr.clone(),
         V::Count(s) if matches!(count_owner(s, Zone::Hand), Some(ReferenceAST::EachOpponent)) => {
             V::Memory("opponent.handTotal".into())
         }
@@ -1206,7 +1281,7 @@ pub(crate) fn off_board_value(
         zones,
         permanents,
         history,
-        memories: None,
+        memories: world.layer_memories(),
         leaders: None,
         entered: &[],
         starting: None,
@@ -2428,6 +2503,22 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 }
         ),
         ValueExpressionAST::Literal(_) => true,
+        // CR 607.2d. What was chosen for the source.
+        ValueExpressionAST::Memory(key) if key == "chosenNumber" => true,
+        ValueExpressionAST::PlayerAttr {
+            reference,
+            attr:
+                PlayerAttr::Life
+                | PlayerAttr::HandSize
+                | PlayerAttr::GraveyardSize
+                | PlayerAttr::Counters(_)
+                | PlayerAttr::LibrarySize,
+        } if chosen_player_ref(reference) => true,
+        ValueExpressionAST::Count(sel)
+            if count_owner(sel, Zone::Hand).is_some_and(chosen_player_ref) =>
+        {
+            true
+        }
         ValueExpressionAST::Math {
             op: MathOp::Mul | MathOp::Add | MathOp::Sub,
             lhs,
@@ -2565,6 +2656,14 @@ fn gate_predicate(p: &PredicateAST) -> bool {
                 | Some(PlayerSelectorAST::Ref(ReferenceAST::Controller | ReferenceAST::EachOpponent))
                 | Some(PlayerSelectorAST::Players(_)),
         } => gate_selector(selector),
+        P::Controls {
+            selector,
+            player: Some(player),
+        } if chosen_player(player) => gate_selector(selector),
+        // CR 614.12c. The word chosen for the source.
+        P::TextTokenMatch { text_token, .. } => {
+            crate::memory::CHOSEN_WORDS.contains(&text_token.as_str())
+        }
         P::Compare { lhs, rhs, .. } => gate_value(lhs) && gate_value(rhs),
         P::HasDesignation { kind } => {
             matches!(
@@ -2589,12 +2688,14 @@ fn gate_predicate(p: &PredicateAST) -> bool {
     }
 }
 
-fn gate(a: &StaticAbilityAST) -> Option<&PredicateAST> {
-    let condition = a.base.condition.as_ref()?;
-    // CR 613.1d-e, 700.5. These tests depend only on facts already
-    // settled before layer four. Exclude tests on the types and colors
-    // an early-layer operation might itself change.
-    let early = match condition {
+// CR 613.1d-e, 700.5. These tests depend only on facts already
+// settled before layer four. Exclude tests on the types and colors
+// an early-layer operation might itself change.
+fn settled_early(condition: &PredicateAST) -> bool {
+    match condition {
+        PredicateAST::And(ps) | PredicateAST::Or(ps) => ps.iter().all(settled_early),
+        PredicateAST::Not(p) => settled_early(p),
+        PredicateAST::TextTokenMatch { .. } => true,
         PredicateAST::Tapped
         | PredicateAST::Untapped
         | PredicateAST::Attacking
@@ -2617,7 +2718,12 @@ fn gate(a: &StaticAbilityAST) -> Option<&PredicateAST> {
             }
         }
         _ => false,
-    };
+    }
+}
+
+fn gate(a: &StaticAbilityAST) -> Option<&PredicateAST> {
+    let condition = a.base.condition.as_ref()?;
+    let early = settled_early(condition);
     let later = a.effects.iter().all(|e| match e {
         StaticEffect::Char(c) if matches!(c.layer, Layer::L4 | Layer::L5) => early,
         StaticEffect::Char(c) => {
@@ -2948,45 +3054,44 @@ fn reinstall(board: &Board<'_>) -> Result<(Option<GameState>, Skipped), String> 
 }
 
 /// CR 607.2d. The words chosen for `source` that a power or toughness of `a` can count by. An object
-/// without such a choice has a word that nothing matches. `None` if no value of `a` counts.
+/// without such a choice has a word that nothing matches. `None` if nothing
+/// was chosen and no value of `a` counts.
 fn chosen_words(
     board: &Board<'_>,
     source: ObjectId,
     a: &StaticAbilityAST,
 ) -> Option<Vec<fineprint_dsl::text::TextToken>> {
-    use crate::memory::ChoiceValue as Stored;
     use fineprint_dsl::text::{RewritableCategory as Category, TextToken};
-    let counts = |e: &StaticEffect| matches!(e, StaticEffect::Char(c) if reads_variable_stat(c));
-    if !a.effects.iter().any(counts) {
-        return None;
-    }
     let hidden = board.zones.object(source).is_none_or(|o| o.face_down)
         || board
             .permanents
             .get(source)
             .is_none_or(|p| p.status().face_down);
-    let record = board.memories.filter(|_| !hidden);
-    let word = |key: &str, category| {
-        let value = match record.and_then(|m| m.get(source)?.choice(key)) {
-            Some(
-                Stored::Color(word)
-                | Stored::CreatureType(word)
-                | Stored::CardType(word)
-                | Stored::CardName(word),
-            ) if !word.is_empty() => word.clone(),
-            _ => "-".to_owned(),
-        };
-        TextToken::Word {
-            id: key.to_owned(),
-            category,
-            value,
-        }
+    let memory = board
+        .memories
+        .filter(|_| !hidden)
+        .and_then(|m| m.get(source));
+    let chosen = |key: &str| memory?.choice(key)?.word();
+    let counts = |e: &StaticEffect| matches!(e, StaticEffect::Char(c) if reads_variable_stat(c));
+    if !a.effects.iter().any(counts)
+        && !crate::memory::CHOSEN_WORDS
+            .iter()
+            .any(|key| chosen(key).is_some())
+    {
+        return None;
+    }
+    let word = |key: &str| TextToken::Word {
+        id: key.to_owned(),
+        category: match key {
+            "chosenColor" | "chosenColor2" => Category::ColorWord,
+            "chosenName" | "chosenName2" => Category::CardName,
+            _ => Category::CreatureType,
+        },
+        value: (chosen(key).filter(|w| !w.is_empty()))
+            .unwrap_or("-")
+            .to_owned(),
     };
-    Some(vec![
-        word("chosenType", Category::CreatureType),
-        word("chosenColor", Category::ColorWord),
-        word("chosenName", Category::CardName),
-    ])
+    Some(crate::memory::CHOSEN_WORDS.map(word).into())
 }
 
 /// `text` with those of `words` whose ids it doesn't have.
@@ -3648,12 +3753,17 @@ fn group_parts<'a>(
                 || c.is_cda == Some(true)
                 || how.text_pass.is_none()
                 || m.params.len() != 1
-                || m.params["chosenLandType"] != true
+                || !(m.params["chosenLandType"] == true
+                    || m.params["chosenLandType"] == "chosenType2")
             {
                 return Err(unsupported("STATIC chosen land type"));
             }
             bound = c.clone();
-            let subtypes = match known.entry_choice("chosenLandType") {
+            // CR 607.2d. The second of two chosen types, or the only one.
+            let key = m.params["chosenLandType"]
+                .as_str()
+                .unwrap_or("chosenLandType");
+            let subtypes = match known.entry_choice(key) {
                 Some(crate::memory::ChoiceValue::CreatureType(name)) => vec![name],
                 _ => {
                     affected = Affected::Objects(BTreeSet::new());
@@ -3718,6 +3828,15 @@ fn group_parts<'a>(
         // CR 613.1, 700.9. Resolve membership from the preliminary board:
         // layers two and four determine both controllers and attachment
         // types. Rebuild this set on the same schedule as a live count.
+        // CR 607.2d. "The chosen permanent". Without one the ability does nothing.
+        if let Affected::Selector(ObjectSelectorAST::Ref(ReferenceAST::Remembered { key })) =
+            &affected
+        {
+            affected = Affected::Objects(match known.entry_choice(key) {
+                Some(crate::memory::ChoiceValue::Object(id)) => [*id].into(),
+                _ => BTreeSet::new(),
+            });
+        }
         if let Affected::Selector(sel) = &affected
             && attachment_filter(sel)
         {

@@ -7,6 +7,7 @@
 //! know. [`unread`] tells registration about those shapes. It follows the readers one by one, so a
 //! change of what one of them takes belongs here too.
 use super::{ENTRY_TALLIES, Field, face_up_change, prevention_counter, valid_extra_tokens};
+use crate::api::host::entry_choices::settles;
 use fineprint_base::ids::PlayerId;
 use fineprint_dsl::ability::{
     EventKind, EventSubject, ReplacementAbilityAST, ReplacementOp, StaticEffect,
@@ -51,6 +52,10 @@ fn of_players(a: &ReplacementAbilityAST) -> bool {
             | EventSubject::Object(ObjectSelectorAST::Ref(
                 ReferenceAST::Controller | ReferenceAST::EachOpponent
             ))
+    ) || matches!(
+        &a.matcher.affected,
+        EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Remembered { key }))
+            if crate::memory::chosen_player_key(key)
     )
 }
 
@@ -365,7 +370,13 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
             }
         }
         // World::face_up_counters (CR 614.1e).
-        EventKind::TurnedFaceUp => face_up_change(a).is_none().then_some("this change"),
+        // World::as_becomes.
+        EventKind::TurnedFaceUp => {
+            (face_up_change(a).is_none() && !settles(a)).then_some("this change")
+        }
+        EventKind::Transformed | EventKind::Converted | EventKind::Attached => {
+            (!settles(a)).then_some("this change")
+        }
         EventKind::DamageDealt => damage(a, filters),
         _ => Some("this event"),
     };
