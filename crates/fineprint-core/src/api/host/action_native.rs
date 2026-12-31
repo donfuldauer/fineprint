@@ -421,6 +421,10 @@ impl World {
             | "native.zone.random_pile" => {
                 self.run_shared_native(id, choices, &ctx, call.params)?;
             }
+            "native.card.change_owner" => self.change_owners(choices, &ctx, call.params)?,
+            "native.note.creature_type" => {
+                self.note_creature_type(choices, &ctx, call.params)?;
+            }
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
             "native.choice.store" if call.params.len() == 2 => {
                 self.store_word(choices, &ctx, call.params)?;
@@ -638,7 +642,7 @@ impl World {
                 self.claim_prize(controller, ctx.source)?
             }
             "native.action.roll_to_visit_your_venues" if call.params.is_empty() => {
-                self.visit_roll(controller)?
+                self.chosen_visit_roll(choices, controller)?;
             }
             crate::format::subgames::START if call.params.is_empty() => {
                 self.start_subgame(controller, choices)?

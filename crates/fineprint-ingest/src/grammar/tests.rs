@@ -5772,3 +5772,21 @@ fn req_ing_010_mana_ability_with_its_least_x() {
     assert!(!line("test.other", "ACTIVATE").supports_native());
     assert!(!line("test.mana", "CAST").supports_native());
 }
+
+/// REQ-ING-010. CR 706.3. A written "Visit" ability is made for each lit number of the card.
+#[test]
+fn req_ing_010_a_written_visit_has_the_lights_of_its_card() {
+    let visit = json!({"kind":"TRIGGERED","abilityId":"f0a0.visit","trigger":{"mode":"EVENT",
+        "event":{"kind":"ROLLED_DIE","subject":{"ref":"SELF"}}},"effect":[]});
+    let by = |lights: Option<&[u8]>| super::trigger::visits_by_light(vec![visit.clone()], lights);
+    let made = by(Some(&[2, 6])).unwrap();
+    let numbers: Vec<_> = made
+        .iter()
+        .map(|node| &node["trigger"]["event"]["filters"]["variant"])
+        .collect();
+    assert_eq!(numbers, ["VISIT_2", "VISIT_6"]);
+    assert_ne!(made[0]["abilityId"], made[1]["abilityId"]);
+    assert!(by(None).is_none());
+    assert!(by(Some(&[])).is_none());
+    assert!(by(Some(&[7])).is_none());
+}

@@ -347,10 +347,10 @@ pub(in crate::api::host) fn unread(a: &ReplacementAbilityAST) -> Option<String> 
         }
         // World::dice_added (CR 614.1a).
         EventKind::RolledDie => {
-            let runs = a.optional != Some(true)
-                && of_players(a)
+            let adds = a.optional != Some(true)
                 && filters.is_empty()
                 && super::super::event_clauses::dice_addition(ops).is_some();
+            let runs = of_players(a) && (adds || super::super::event_clauses::exchanges_result(a));
             (!runs).then_some("this change")
         }
         // World::multiply_tokens (CR 111.2, 614.5). A template has its own check.

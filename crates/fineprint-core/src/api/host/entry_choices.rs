@@ -74,6 +74,19 @@ fn how_many(spec: &ChoiceSpec) -> Option<usize> {
         .then(|| usize::try_from(n).unwrap_or(1))
 }
 
+/// The least and the greatest number of colors chosen among those of the objects of `spec`.
+fn among_colors(spec: &ChoiceSpec) -> Option<(i64, i64)> {
+    let literal = |v: &Option<ValueExpressionAST>, none: i64| match v {
+        None => Some(none),
+        Some(ValueExpressionAST::Literal(n)) => Some(*n),
+        Some(_) => None,
+    };
+    let max = literal(&spec.max, 1)?;
+    let up_to = spec.up_to == Some(true);
+    let min = literal(&spec.min, if up_to { 0 } else { max })?;
+    ((1..=2).contains(&max) && (0..=max).contains(&min)).then_some((min, max))
+}
+
 /// REQ-ING-008. Why play can't make the choice `spec` and keep it under `store`, if it can't.
 pub(super) fn fault(spec: &ChoiceSpec, store: &str) -> Option<&'static str> {
     let random = spec.random == Some(true);
@@ -116,6 +129,10 @@ pub(super) fn fault(spec: &ChoiceSpec, store: &str) -> Option<&'static str> {
                     .iter()
                     .any(|c| *v == c.letter().to_string())
             };
+            if let Some(ChoiceCandidates::Selector(_)) = &spec.candidates {
+                return (random || spec.hidden == Some(true) || among_colors(spec).is_none())
+                    .then_some("one or up to two colors are chosen among objects, in the open");
+            }
             let listed = match &spec.candidates {
                 Some(ChoiceCandidates::Enum(list)) => list.iter().all(color),
                 other => other.is_none(),
@@ -336,6 +353,49 @@ impl World {
                 let names = names.into_iter().collect();
                 let name = super::replacement::text(c, chooser, source, "CARD_NAME", names)?;
                 vec![Stored::CardName(name)]
+            }
+            ChoiceKind::Color if let Some(ChoiceCandidates::Selector(among)) = &spec.candidates => {
+                let (min, max) = among_colors(spec).unwrap_or((0, 1));
+                let env = before.unwrap_or(self);
+                let ids = interp::select_objects(env, ctx, among)
+                    .map_err(|e| failure(e.to_string()))?
+                    .items;
+                let views: Vec<_> = ids
+                    .into_iter()
+                    .filter(|id| Some(*id) != entering)
+                    .filter_map(|id| InterpEnv::object(env, id))
+                    .collect();
+                let mut left: Vec<String> = fineprint_dsl::mana::Color::ALL
+                    .into_iter()
+                    .filter(|color| {
+                        let letter = color.letter().to_string();
+                        let bit = interp::color_bit(&letter).unwrap_or(0);
+                        views
+                            .iter()
+                            .any(|o| o.characteristics.colors.bits() & bit != 0)
+                    })
+                    .map(|color| color.letter().to_string())
+                    .collect();
+                let source = ctx.source.ok_or_else(|| failure("no source".into()))?;
+                let mut out = vec![];
+                for n in 0..max {
+                    if left.is_empty() {
+                        break;
+                    }
+                    let mut words = left.clone();
+                    if n >= min {
+                        words.insert(0, "NONE".into());
+                    }
+                    // REQ-CORE-004. What is offered tells which colors a hidden hand has.
+                    let word =
+                        super::replacement::private_text(c, chooser, source, "COLOR", words)?;
+                    if word == "NONE" {
+                        break;
+                    }
+                    left.retain(|color| *color != word);
+                    out.push(Stored::Color(word));
+                }
+                out
             }
             ChoiceKind::Color
             | ChoiceKind::CreatureType

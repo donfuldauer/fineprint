@@ -576,6 +576,7 @@ impl World {
             add_supertypes,
             colors,
             mana_cost,
+            protection_of,
             gain_this_ability,
             lose_this_ability,
         } = change;
@@ -603,6 +604,26 @@ impl World {
         let base_power = base(base_power)?;
         let base_toughness = base(base_toughness)?;
         let mut abilities = abilities;
+        // CR 702.16a. The same qualities, however many of the objects have them.
+        if let Some(selector) = protection_of {
+            let found = interp::select_objects(self, ctx, &selector).map_err(|_| invalid())?;
+            let mut known = Vec::new();
+            for view in found
+                .items
+                .into_iter()
+                .filter_map(|id| InterpEnv::object(self, id))
+            {
+                for ability in &view.characteristics.abilities {
+                    if let AbilityAST::Keyword(k) = ability
+                        && k.keyword == "PROTECTION"
+                        && !known.contains(&k.params)
+                    {
+                        known.push(k.params.clone());
+                        abilities.push(ability.clone());
+                    }
+                }
+            }
+        }
         let mut lost = None;
         if gain_this_ability || lose_this_ability {
             let (card, own) = self.this_ability().ok_or_else(invalid)?;

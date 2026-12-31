@@ -665,9 +665,22 @@ fn creature_type(
     types: Vec<String>,
     hidden: bool,
 ) -> Result<String, Interrupt> {
-    if !hidden {
-        return text(c, p, source, "CREATURE_TYPE", types);
+    if hidden {
+        private_text(c, p, source, "CREATURE_TYPE", types)
+    } else {
+        text(c, p, source, "CREATURE_TYPE", types)
     }
+}
+
+/// Asks `p` for one of `types`. No other player learns what is offered or answered
+/// (REQ-CORE-004).
+pub(super) fn private_text(
+    c: &mut ChoiceContext<'_>,
+    p: PlayerId,
+    source: ObjectId,
+    kind: &str,
+    types: Vec<String>,
+) -> Result<String, Interrupt> {
     let first = types.first().ok_or_else(|| broken("empty choice domain"))?;
     let default = ChoiceResponse::SubmitChoiceValue {
         value: ChoiceValue::Text(first.clone()),
@@ -677,7 +690,7 @@ fn creature_type(
         p,
         source,
         ChoicePayload::ChooseOptionOrValue {
-            option_type: "CREATURE_TYPE".into(),
+            option_type: kind.into(),
             allowed: AllowedValues::Texts(types),
         },
         default,
@@ -2323,6 +2336,92 @@ impl World {
             .filter(|rule| rule.matches_player(self, player) && self.rule_condition_holds(rule))
             .filter_map(|rule| super::event_clauses::dice_addition(&rule.ability.replace_with))
             .fold(0, usize::saturating_add)
+    }
+
+    /// Whether an effect may exchange a result of the dice that `player` rolls.
+    pub(super) fn exchanges_dice(&self, player: PlayerId) -> bool {
+        self.rules_for(EventKind::RolledDie).iter().any(|rule| {
+            super::event_clauses::exchanges_result(&rule.ability)
+                && rule.matches_player(self, player)
+                && self.rule_condition_holds(rule)
+        })
+    }
+
+    /// CR 614.1a. `player` may exchange one of the `results` of dice with `faces` sides with the
+    /// base power or the base toughness of the source of each effect that says so. The exchange
+    /// has no duration.
+    pub(super) fn exchange_die(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        faces: u32,
+        results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        use crate::interp::InterpEnv;
+        let rules: Vec<_> = self
+            .rules_for(EventKind::RolledDie)
+            .into_iter()
+            .filter(|rule| {
+                super::event_clauses::exchanges_result(&rule.ability)
+                    && rule.matches_player(self, player)
+                    && self.rule_condition_holds(rule)
+                    && match rule.filter("sides") {
+                        Some(Field::Int(n)) => *n == i64::from(faces),
+                        _ => true,
+                    }
+            })
+            .collect();
+        for rule in rules {
+            let Some(view) = InterpEnv::object(self, rule.source) else {
+                continue;
+            };
+            let (power, toughness) =
+                InterpEnv::base_size(self, rule.source).unwrap_or((view.power, view.toughness));
+            let mut offers = vec![("NONE".to_owned(), None)];
+            for (name, base) in [("POWER", power), ("TOUGHNESS", toughness)] {
+                let Some(base) = base else { continue };
+                let seen: std::collections::BTreeSet<i64> = results.iter().copied().collect();
+                offers.extend(
+                    seen.into_iter()
+                        .map(|n| (format!("{name} {n}"), Some((name, base, n)))),
+                );
+            }
+            if offers.len() == 1 {
+                continue;
+            }
+            let words = offers.iter().map(|(word, _)| word.clone()).collect();
+            let word = text(c, player, rule.source, "EXCHANGE_RESULT", words)?;
+            let Some((name, base, n)) = offers
+                .into_iter()
+                .find_map(|(offer, what)| what.filter(|_| offer == word))
+            else {
+                continue;
+            };
+            if let Some(result) = results.iter_mut().find(|result| **result == n) {
+                *result = base;
+            }
+            let timestamp = self
+                .game
+                .stamp_resolved_effect()
+                .map_err(|e| failure(e.to_string()))?;
+            let effect = crate::layers::ContinuousEffect {
+                source: Some(rule.source),
+                controller: rule.controller,
+                timestamp,
+                layer: fineprint_dsl::ability::Layer::L7b,
+                is_cda: false,
+                origin: crate::layers::EffectOrigin::Resolved,
+                affected: crate::layers::Affected::Objects([rule.source].into()),
+                modification: crate::layers::LayerModification::SetPt {
+                    power: (name == "POWER").then_some(n),
+                    toughness: (name == "TOUGHNESS").then_some(n),
+                },
+            };
+            self.game
+                .register_effect(effect, None)
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        Ok(())
     }
 
     // CR 121.2, 121.6, 504.1. A skipped draw is not a drawn card.

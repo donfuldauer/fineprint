@@ -2407,8 +2407,11 @@ impl CastState for World {
         costs: &CostChoice,
     ) -> Vec<Vec<String>> {
         let mut nodes = self.cost_nodes(req, costs.alternative);
+        let split = self.x_split_slot(req, &nodes);
         nodes.extend(self.extra_nodes(req, modes, costs));
-        super::symbols::labels(&nodes, false)
+        let mut slots: Vec<_> = split.into_iter().collect();
+        slots.extend(super::symbols::labels(&nodes, false));
+        slots
     }
     fn target_slots(
         &self,

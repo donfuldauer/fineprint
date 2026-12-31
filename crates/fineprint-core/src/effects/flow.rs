@@ -149,6 +149,20 @@ pub trait FlowHost: ContinuousHost {
     fn extra_dice(&self, _player: PlayerId) -> usize {
         0
     }
+    /// CR 614.1a. `_player` may change the `_results` of dice with `_faces` sides that were rolled
+    /// at once.
+    ///
+    /// # Errors
+    /// An unanswered choice, or a failure of the live match.
+    fn exchange_results(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _player: PlayerId,
+        _faces: u32,
+        _results: &mut [i64],
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
     /// CR 614.1a. How many more coins `_player` flips for each flip, all but one of which the
     /// player ignores.
     fn extra_coins(&self, _player: PlayerId) -> usize {
@@ -1294,15 +1308,11 @@ fn roll<H: FlowHost>(
         None => {}
     }
     let mut throws = Vec::new();
-    let highest = naturals
-        .iter()
-        .copied()
-        .max()
-        .unwrap_or(0)
-        .saturating_add(add);
+    let mut results: Vec<i64> = naturals.iter().map(|raw| raw.saturating_add(add)).collect();
+    host.exchange_results(choices, who, faces, &mut results)?;
+    let highest = results.iter().copied().max().unwrap_or(0);
     let last = naturals.len().saturating_sub(1);
-    for (at, raw) in naturals.into_iter().enumerate() {
-        let result = raw.saturating_add(add);
+    for (at, (raw, result)) in naturals.into_iter().zip(results).enumerate() {
         let event = TriggerEvent::new(vec![EventKind::RolledDie])
             .with_field("natural", EventField::Value(FilterValue::Int(raw)))
             .with_field(
