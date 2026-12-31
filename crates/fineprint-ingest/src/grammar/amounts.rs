@@ -1023,9 +1023,11 @@ impl Targets {
 /// Resolve "the sacrificed creature" and similar text only to
 /// unambiguous single payments. Additional costs are separate printed
 /// abilities on the same face. Optional and fallback costs need guards.
+/// `written` are the lines with a reading of their own instead of one of the grammar.
 pub(super) fn check_paid_references(
     face: &super::TokenizedFace,
     lines: &mut [super::ParsedAbility],
+    written: &[usize],
 ) {
     if !face.abilities.iter().any(|line| {
         let text = line.original.to_ascii_lowercase();
@@ -1075,7 +1077,7 @@ pub(super) fn check_paid_references(
             }
         }
     }
-    for (line, input) in lines.iter_mut().zip(&face.abilities) {
+    for (at, (line, input)) in lines.iter_mut().zip(&face.abilities).enumerate() {
         let valid = line.ast.iter().all(|item| {
             let Ok(node) = serde_json::to_value(item) else {
                 return false;
@@ -1122,11 +1124,14 @@ pub(super) fn check_paid_references(
                         Some("discarded") => "DISCARD",
                         Some("tapped") => "TAP_OBJECTS",
                         Some("exiled") => "EXILE_FROM_ZONE",
+                        Some("revealed") => "REVEAL",
                         _ => return false,
                     };
                     // A separate sacrifice instruction could be the actual
                     // antecedent. Leave those clauses for FOLLOW_MOVE.
-                    if suffix.starts_with("sacrificed.type.")
+                    // A reading that a person wrote says which it is.
+                    if !written.contains(&at)
+                        && suffix.starts_with("sacrificed.type.")
                         && node.to_string().contains(r#""op":"SACRIFICE""#)
                     {
                         return false;
@@ -1137,6 +1142,7 @@ pub(super) fn check_paid_references(
                     };
                     if items.next().is_some()
                         || cost["count"] != json!({"LITERAL":1})
+                            && (kind != "REVEAL" || cost.get("count").is_some())
                         || costs
                             .iter()
                             .any(|it| it["cost"] == "PAY_ONE_OF" || it["cost"] == "COMPOSITE")

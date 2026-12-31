@@ -216,8 +216,16 @@ impl RuleSet {
                 .map(|e| e.id)
         };
         let allowed = matching(permission);
-        // CR 101.2: evaluate the prohibition last, overriding even a later permission.
-        if let Some(by) = matching(RuleKind::Prohibition) {
+        // CR 101.2: evaluate the prohibition last, overriding even a later permission. One that
+        // describes the lands is asked about each of them (`actions`), not here.
+        let prohibited = self
+            .applying(RuleKind::Prohibition, player)
+            .find(|e| {
+                e.action() == Some(action)
+                    && (action != PLAY_LAND || !e.modification.params.contains_key("objects"))
+            })
+            .map(|e| e.id);
+        if let Some(by) = prohibited {
             return Verdict::Prohibited { by };
         }
         match allowed {

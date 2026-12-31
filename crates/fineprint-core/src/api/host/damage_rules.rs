@@ -93,6 +93,45 @@ struct Fixer<'a> {
     world: &'a World,
     ctx: &'a EvalContext,
     lists: Vec<Vec<Referent>>,
+    /// The names that the instructions around or before the current one give, as [`given_names`].
+    own: BTreeSet<String>,
+}
+
+/// The variables and memory keys that the instruction `map` gives to its own body, and those that
+/// stay for the instructions after it.
+fn given_names(map: &Map<String, Value>) -> (Vec<String>, Vec<String>) {
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
+    let mut inside: Vec<String> = match map.get("captures") {
+        Some(Value::Object(named)) => named.keys().cloned().collect(),
+        _ => vec![],
+    };
+    let event = map.get("trigger").and_then(|t| t.get("event"));
+    inside.extend(text(event.and_then(|e| e.get("bind"))));
+    let Some(op) = map.get("op").and_then(Value::as_str) else {
+        return (inside, vec![]);
+    };
+    for key in [
+        "bind",
+        "eachChooser",
+        "controllerBind",
+        "previousBind",
+        "unpaidBind",
+        "firstPayer",
+        "voterBind",
+    ] {
+        inside.extend(text(map.get(key)));
+    }
+    let mut after = vec![];
+    match op {
+        "FOR_EACH" if !map.contains_key("bind") => inside.push("$it".into()),
+        "LIBRARY_UNTIL" => {
+            inside.extend(["$libraryBatch", "$libraryMatched", "$libraryOther"].map(String::from));
+        }
+        "REMEMBER" => after.extend(text(map.get("key"))),
+        "VOTE" => after.extend(text(map.get("store")).map(|store| format!("{store}.winners"))),
+        _ => (),
+    }
+    (inside, after)
 }
 
 impl Fixer<'_> {
@@ -104,11 +143,13 @@ impl Fixer<'_> {
             Value::Object(map) => {
                 // An ability that the instructions create announces its own targets.
                 if map.contains_key("targets") || map.contains_key("captures") {
+                    let (inside, after) = self.enter(map);
                     self.fix_outer(map);
+                    self.leave(inside, after);
                     return;
                 }
                 if !self.reference(map, false) {
-                    map.values_mut().for_each(|v| self.fix(v));
+                    self.within(map, Self::fix);
                 }
             }
             _ => {}
@@ -129,11 +170,31 @@ impl Fixer<'_> {
             Value::Array(items) => items.iter_mut().for_each(|v| self.fix_untargeted(v)),
             Value::Object(map) => {
                 if !self.reference(map, true) {
-                    map.values_mut().for_each(|v| self.fix_untargeted(v));
+                    self.within(map, Self::fix_untargeted);
                 }
             }
             _ => {}
         }
+    }
+
+    /// Runs `step` on every member of `map`, which knows the names that `map` gives.
+    fn within(&mut self, map: &mut Map<String, Value>, step: fn(&mut Self, &mut Value)) {
+        let (inside, after) = self.enter(map);
+        map.values_mut().for_each(|v| step(self, v));
+        self.leave(inside, after);
+    }
+
+    fn enter(&mut self, map: &Map<String, Value>) -> (Vec<String>, Vec<String>) {
+        let (mut inside, after) = given_names(map);
+        inside.retain(|name| self.own.insert(name.clone()));
+        (inside, after)
+    }
+
+    fn leave(&mut self, inside: Vec<String>, after: Vec<String>) {
+        for name in inside {
+            self.own.remove(&name);
+        }
+        self.own.extend(after);
     }
 
     /// Fixes `map` if it is a reference, alone or as the member of a predicate. Whether it is one.
@@ -154,6 +215,15 @@ impl Fixer<'_> {
             return true;
         };
         if stays(&reference) {
+            return true;
+        }
+        // CR 608.2h. What the instructions themselves choose or remember is known only then.
+        let given = match &reference {
+            ReferenceAST::Bound { var } => self.own.contains(var),
+            ReferenceAST::Remembered { key } => self.own.contains(key),
+            _ => false,
+        };
+        if given {
             return true;
         }
         let named =
@@ -284,6 +354,7 @@ impl World {
             world: self,
             ctx,
             lists: vec![],
+            own: BTreeSet::new(),
         };
         fixer.fix(ability);
         let lists = fixer.lists;
@@ -372,6 +443,7 @@ impl World {
             world: self,
             ctx,
             lists: vec![],
+            own: BTreeSet::new(),
         };
         fixer.fix(ability);
         let lists = fixer.lists;

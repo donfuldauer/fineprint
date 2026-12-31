@@ -215,6 +215,22 @@ impl NativeEffectAST {
     pub fn mana_production(&self) -> Option<ManaProduction> {
         ManaProduction::parse(&self.id, self.version.into(), |key| self.params.get(key))
     }
+
+    /// Whether this call adds mana, also in an amount that is counted on resolution (REQ-ING-009).
+    #[must_use]
+    pub fn produces_mana(&self) -> bool {
+        let counted = |amount: &Value| {
+            amount.is_object()
+                && serde_json::from_value::<crate::expr::ValueExpressionAST>(amount.clone()).is_ok()
+        };
+        self.mana_production().is_some()
+            || self.id == "native.mana.add"
+                && self.params.get("amount").is_some_and(counted)
+                && ManaProduction::parse(&self.id, self.version.into(), |key| {
+                    self.params.get(key).filter(|_| key != "amount")
+                })
+                .is_some()
+    }
 }
 
 /// REQ-DSL-015, CR 903.4. A chosen color does not carry a printed symbol.

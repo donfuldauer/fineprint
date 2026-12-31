@@ -1191,7 +1191,10 @@ pub(super) fn bind_shared_exile(
         .enumerate()
         .filter(|(at, line)| {
             let text = crate::tokenize::render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
-            !readers.contains(at) && (text.starts_with("exile ") || text.contains(" exile "))
+            !readers.contains(at)
+                && (text.starts_with("exile ")
+                    || text.contains(" exile ")
+                    || text.contains(" exiles "))
         })
         .map(|(at, _)| at)
         .collect();

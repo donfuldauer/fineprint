@@ -820,6 +820,7 @@ impl World {
                     count: Literal(1),
                     selector,
                 } => ("tapped", ZoneKind::Battlefield, selector),
+                CostAST::Reveal { selector } => ("revealed", ZoneKind::Hand, selector),
                 CostAST::ExileFromZone {
                     zone,
                     count: Some(Literal(1)),
@@ -896,6 +897,104 @@ impl World {
         Ok(())
     }
 
+    /// CR 400.7. A card of `owner` that an event of this turn puts from a zone of this kind into the
+    /// graveyard.
+    fn trial_put_card(
+        &mut self,
+        owner: PlayerId,
+        definition: CardDefinitionDSL,
+        kind: ZoneKind,
+        cause: ZoneChangeCause,
+    ) -> Result<(), String> {
+        let card = self.game.issue_card_id().map_err(|e| e.to_string())?;
+        Arc::make_mut(&mut self.defs).insert(card, definition);
+        let object = self
+            .zones
+            .create_object(&mut self.ids, card, owner, MoveRequest::new(kind))
+            .map_err(|e| e.to_string())?;
+        if kind == ZoneKind::Battlefield {
+            self.permanents
+                .enter(object, owner, 0)
+                .map_err(|e| e.to_string())?;
+        }
+        self.execute_one(GameEvent::ZoneChange {
+            object,
+            request: MoveRequest::new(ZoneKind::Graveyard),
+            cause,
+        })
+        .map_err(|e| format!("trial move: {e:?}"))
+    }
+
+    /// CR 509.1. For a target that has to have blocked or been blocked this turn, records a block of
+    /// every creature on the battlefield with one that fits the predicate.
+    fn trial_block_pairs(
+        &mut self,
+        spell: ObjectId,
+        face_index: u32,
+        predicate: Option<&fineprint_dsl::expr::PredicateAST>,
+    ) -> Result<(), String> {
+        use crate::interp::InterpEnv;
+        use fineprint_dsl::expr::{BlockRole, PredicateAST, SelectorFilter};
+        let mut parts = vec![];
+        positive_parts(predicate, &mut parts);
+        for part in parts {
+            let PredicateAST::BlockPairThisTurn { role, with } = part else {
+                continue;
+            };
+            let face = self
+                .face_at(spell, face_index)
+                .ok_or("missing trial face")?;
+            let selector = ObjectSelectorAST::Filter(SelectorFilter {
+                predicate: with.clone(),
+                zones: None,
+                count: None,
+                ordering: None,
+            });
+            let mut wanted = Wanted::of(&selector, &face.text).unwrap_or_default();
+            if !wanted.types.contains(&"Creature") {
+                wanted.types.push("Creature");
+            }
+            let subject = self.zones.object(spell).ok_or("missing trial spell")?.card;
+            let subject = self.defs.get(&subject).ok_or("missing trial subject")?;
+            let other = wanted.off_board(subject, true)?;
+            for id in self.zones.contents(ZoneId::Battlefield) {
+                let Some(target) = self.object(id) else {
+                    continue;
+                };
+                let types = &target.characteristics.card_types;
+                if !types.iter().any(|t| t == "Creature") {
+                    continue;
+                }
+                let mut players = self.game.turn_order().iter().copied();
+                let player = players
+                    .find(|p| Some(*p) != target.controller)
+                    .ok_or("missing trial opponent")?;
+                // Its own world has the creature, which is no longer there when the spell is cast.
+                let mut past = self.clone();
+                let card = past.game.issue_card_id().map_err(|e| e.to_string())?;
+                Arc::make_mut(&mut past.defs).insert(card, other.clone());
+                let object = past
+                    .zones
+                    .create_object(
+                        &mut past.ids,
+                        card,
+                        player,
+                        MoveRequest::new(ZoneKind::Battlefield),
+                    )
+                    .map_err(|e| e.to_string())?;
+                past.permanents
+                    .enter(object, player, 0)
+                    .map_err(|e| e.to_string())?;
+                let view = past.object(object).ok_or("missing trial creature")?;
+                self.play.block_pairs.push(match role {
+                    BlockRole::Blocked => (view, target),
+                    BlockRole::BlockedBy | BlockRole::Either => (target, view),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Announces the trial's spell with X = `x`, if one of its costs has an X, and with targets
     /// that are legal then. Returns whether no cost has that X (CR 107.3f).
     fn prepare_trial(&mut self, control: bool, face_index: u32, x: u64) -> Result<bool, String> {
@@ -942,6 +1041,9 @@ impl World {
                 };
                 use fineprint_dsl::expr::Zone;
                 let Some(zones) = &f.zones else { continue };
+                if zones.contains(&Zone::Battlefield) {
+                    self.trial_block_pairs(id, face_index, f.predicate.as_deref())?;
+                }
                 let graveyard = !zones.contains(&Zone::Stack) && zones.contains(&Zone::Graveyard);
                 if !graveyard && !zones.contains(&Zone::Stack) {
                     continue;
@@ -949,6 +1051,10 @@ impl World {
                 let face = self.face_at(id, face_index).ok_or("missing trial face")?;
                 let mut wanted = Wanted::of(&s.selector, &face.text).unwrap_or_default();
                 wanted.satisfy_group(s.group);
+                let origin = f.predicate.as_deref().and_then(put_from);
+                if matches!(origin, Some((ZoneKind::Battlefield, _))) && wanted.types.is_empty() {
+                    wanted.types.push("Creature");
+                }
                 let own = wanted.controlled || wanted.owned;
                 // Different slots can share candidates. Within one slot all
                 // targets must be distinct, so use the largest minimum.
@@ -958,15 +1064,22 @@ impl World {
                     .map(serde_json::to_string)
                     .transpose()
                     .map_err(|e| e.to_string())?;
-                let (_, count) = responses
-                    .entry((wanted, own, graveyard, s.stack_kind, key))
-                    .or_insert((s.stack_targets.as_ref(), 0u32));
+                let kept = format!("{key:?} {origin:?}");
+                let (_, _, count) = responses
+                    .entry((wanted, own, graveyard, s.stack_kind, kept))
+                    .or_insert((s.stack_targets.as_ref(), origin, 0u32));
                 *count = (*count).max(s.min);
             }
-            if responses.values().map(|(_, n)| u64::from(*n)).sum::<u64>() > 64 {
+            if responses
+                .values()
+                .map(|(_, _, n)| u64::from(*n))
+                .sum::<u64>()
+                > 64
+            {
                 return Err("trial stack budget exhausted".into());
             }
-            for ((wanted, own, graveyard, stack_kind, _), (restriction, count)) in responses {
+            for ((wanted, own, graveyard, stack_kind, _), (restriction, origin, count)) in responses
+            {
                 let opponent = self
                     .game
                     .turn_order()
@@ -990,7 +1103,9 @@ impl World {
                 let subject = self.defs.get(&o.card).ok_or("missing trial subject")?;
                 let target = wanted.off_board(subject, graveyard)?;
                 for _ in 0..count {
-                    if graveyard {
+                    if graveyard && let Some((kind, cause)) = origin {
+                        self.trial_put_card(caster, target.clone(), kind, cause)?;
+                    } else if graveyard {
                         let card = self.game.issue_card_id().map_err(|e| e.to_string())?;
                         self.zones
                             .create_object(
@@ -1165,6 +1280,52 @@ impl World {
             .map_err(|e| format!("trial binding failed: {e:?}"))?;
         Ok(undefined)
     }
+}
+
+/// The predicates that an object which [`Wanted`] describes has to fulfil.
+fn positive_parts<'a>(
+    predicate: Option<&'a fineprint_dsl::expr::PredicateAST>,
+    out: &mut Vec<&'a fineprint_dsl::expr::PredicateAST>,
+) {
+    use fineprint_dsl::expr::PredicateAST;
+    match predicate {
+        Some(PredicateAST::And(all)) => all.iter().for_each(|p| positive_parts(Some(p), out)),
+        Some(PredicateAST::Or(options)) => positive_parts(options.first(), out),
+        Some(p) => out.push(p),
+        None => (),
+    }
+}
+
+/// Where a card that has to have been put into the graveyard this turn came from, and why.
+fn put_from(predicate: &fineprint_dsl::expr::PredicateAST) -> Option<(ZoneKind, ZoneChangeCause)> {
+    use fineprint_dsl::expr::{PredicateAST, PutCause, Zone};
+    let mut parts = vec![];
+    positive_parts(Some(predicate), &mut parts);
+    parts.into_iter().find_map(|p| {
+        let PredicateAST::PutIntoZoneThisTurn {
+            from,
+            not_from,
+            cause,
+        } = p
+        else {
+            return None;
+        };
+        let (usual, why) = match cause {
+            Some(PutCause::Discard) => (ZoneKind::Hand, ZoneChangeCause::Discard),
+            Some(PutCause::Mill) => (ZoneKind::Library, ZoneChangeCause::Mill),
+            Some(PutCause::Sacrifice) => (ZoneKind::Battlefield, ZoneChangeCause::Sacrifice),
+            None if *not_from == Some(Zone::Hand) => (ZoneKind::Library, ZoneChangeCause::Other),
+            None => (ZoneKind::Hand, ZoneChangeCause::Other),
+        };
+        let kind = match from {
+            Some(Zone::Battlefield) => ZoneKind::Battlefield,
+            Some(Zone::Library) => ZoneKind::Library,
+            Some(Zone::Hand) => ZoneKind::Hand,
+            Some(Zone::Exile) => ZoneKind::Exile,
+            _ => usual,
+        };
+        Some((kind, why))
+    })
 }
 
 #[cfg(test)]

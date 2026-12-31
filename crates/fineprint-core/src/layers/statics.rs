@@ -2332,6 +2332,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 // What left the battlefield is frozen, and no layer changes a card in a graveyard.
                 | HistoryQuery::ZoneChangesThisTurn {
                     from: Some(Zone::Battlefield),
+                    arrived: false,
                     ..
                 }
                 | HistoryQuery::ZoneChangesThisTurn {
@@ -2865,6 +2866,62 @@ fn reinstall(board: &Board<'_>) -> Result<(Option<GameState>, Skipped), String> 
     Ok((changed.then_some(game), skipped))
 }
 
+/// CR 607.2d. The words chosen for `source` that a power or toughness of `a` can count by. An object
+/// without such a choice has a word that nothing matches. `None` if no value of `a` counts.
+fn chosen_words(
+    board: &Board<'_>,
+    source: ObjectId,
+    a: &StaticAbilityAST,
+) -> Option<Vec<fineprint_dsl::text::TextToken>> {
+    use crate::memory::ChoiceValue as Stored;
+    use fineprint_dsl::text::{RewritableCategory as Category, TextToken};
+    let counts = |e: &StaticEffect| matches!(e, StaticEffect::Char(c) if reads_variable_stat(c));
+    if !a.effects.iter().any(counts) {
+        return None;
+    }
+    let hidden = board.zones.object(source).is_none_or(|o| o.face_down)
+        || board
+            .permanents
+            .get(source)
+            .is_none_or(|p| p.status().face_down);
+    let record = board.memories.filter(|_| !hidden);
+    let word = |key: &str, category| {
+        let value = match record.and_then(|m| m.get(source)?.choice(key)) {
+            Some(
+                Stored::Color(word)
+                | Stored::CreatureType(word)
+                | Stored::CardType(word)
+                | Stored::CardName(word),
+            ) if !word.is_empty() => word.clone(),
+            _ => "-".to_owned(),
+        };
+        TextToken::Word {
+            id: key.to_owned(),
+            category,
+            value,
+        }
+    };
+    Some(vec![
+        word("chosenType", Category::CreatureType),
+        word("chosenColor", Category::ColorWord),
+        word("chosenName", Category::CardName),
+    ])
+}
+
+/// `text` with those of `words` whose ids it doesn't have.
+fn with_words(
+    text: TextTokenStream,
+    words: Vec<fineprint_dsl::text::TextToken>,
+) -> Result<TextTokenStream, String> {
+    let mut tokens = text.tokens().to_vec();
+    for word in words {
+        if text.find(word.id()).is_none() {
+            tokens.push(word);
+        }
+    }
+    TextTokenStream::new(tokens).map_err(|e| unsupported(format!("STATIC chosen word: {e}")))
+}
+
 /// Installs every static ability, reading counted objects from `values` (their base if absent).
 fn install(
     board: &Board<'_>,
@@ -3068,6 +3125,10 @@ fn install(
                         .map_err(|e| unsupported(format!("STATIC text: {e}")))?
                         .characteristics
                         .rules_text
+                };
+                let text = match chosen_words(board, source, a) {
+                    Some(words) => with_words(text, words)?,
+                    None => text,
                 };
                 if let Some(guard) = gate {
                     let Some(values) = values else { continue };

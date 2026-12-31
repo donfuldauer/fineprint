@@ -353,8 +353,8 @@ fn put_this_turn(
 fn zone_changes_this_turn(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
-    from: Option<Zone>,
-    to: Option<Zone>,
+    (from, to): (Option<Zone>, Option<Zone>),
+    arrived: bool,
     condition: Option<&PredicateAST>,
 ) -> Result<i64, InterpError> {
     use crate::zones::ZoneKind;
@@ -371,11 +371,11 @@ fn zone_changes_this_turn(
         }
         if let Some(pred) = condition {
             let hidden = |kind| matches!(kind, ZoneKind::Library | ZoneKind::Hand);
-            let view = if m.from.kind() == ZoneKind::Battlefield {
+            let view = if m.from.kind() == ZoneKind::Battlefield && !arrived {
                 env.departed(m.old)
             } else if !hidden(m.to.kind()) {
                 known_view(env, m.new)
-            } else if !hidden(m.from.kind()) {
+            } else if !hidden(m.from.kind()) && !arrived {
                 env.departed(m.old)
             } else {
                 None
@@ -1999,8 +1999,9 @@ fn eval_history(
         HistoryAST::ZoneChangesThisTurn {
             from,
             to,
+            arrived,
             condition,
-        } => zone_changes_this_turn(env, ctx, *from, *to, condition.as_ref()),
+        } => zone_changes_this_turn(env, ctx, (*from, *to), *arrived, condition.as_ref()),
         HistoryAST::DamageThisTurn(query) => damage_history(env, ctx, query),
         HistoryAST::ManaSpentToCast {
             reference,

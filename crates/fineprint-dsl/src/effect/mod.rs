@@ -1193,7 +1193,7 @@ pub enum Instruction {
         /// The controller may choose fewer counters, including none.
         up_to: Option<bool>,
     },
-    /// `COPY_COUNTERS{from?, objects, kind?, each?}` (CR 122.8, 608.2h).
+    /// `COPY_COUNTERS{from?, objects, kind?, each?, orRemove?}` (CR 122.8, 608.2h).
     CopyCounters {
         /// One object, using its last known information if it departed.
         /// When omitted, use each recipient's own counters.
@@ -1204,6 +1204,8 @@ pub enum Instruction {
         kind: Option<String>,
         /// This many of each kind that is there, instead of as many as are there.
         each: Option<u32>,
+        /// `orRemove`: the controller chooses for each kind whether they are put or removed.
+        or_remove: bool,
     },
 
     /// `LIBRARY_UNTIL{player,filter,count?,exile?,combined?,body}`. CR 701.13a, 701.20a-b.

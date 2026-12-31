@@ -71,7 +71,7 @@ fn produces(effect: &[crate::effect::Instruction], modes: Option<&ModeSetAST>) -
     }
     while let Some(i) = stack.pop() {
         match i {
-            Instruction::NativeEffect(n) if n.mana_production().is_some() => return true,
+            Instruction::NativeEffect(n) if n.produces_mana() => return true,
             Instruction::If {
                 then, otherwise, ..
             } => {

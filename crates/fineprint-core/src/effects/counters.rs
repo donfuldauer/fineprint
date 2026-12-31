@@ -113,6 +113,7 @@ fn dispatch<H: TokenHost>(
             objects,
             kind,
             each,
+            or_remove,
         } => copy_counters(
             host,
             choices,
@@ -121,6 +122,7 @@ fn dispatch<H: TokenHost>(
             objects,
             kind.as_deref(),
             each.map(i64::from),
+            *or_remove,
         ),
         Instruction::MoveCounters {
             from,
@@ -526,6 +528,8 @@ fn divide_counters<H: TokenHost>(
 /// CR 122.8, 608.2h. Copying a departed object's counters does
 /// not remove counters. Doubling reads each recipient's own amounts.
 /// Freeze all amounts before replacements or any addition can change them.
+/// With `or_remove` the controller chooses for each kind, CR 608.2d.
+#[allow(clippy::too_many_arguments)]
 fn copy_counters<H: TokenHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -534,6 +538,7 @@ fn copy_counters<H: TokenHost>(
     objects: &ObjectSelectorAST,
     kind: Option<&str>,
     each: Option<i64>,
+    or_remove: bool,
 ) -> Result<(), Interrupt> {
     let shared = if let Some(source) = from {
         let counters = match source {
@@ -575,6 +580,31 @@ fn copy_counters<H: TokenHost>(
         for (name, &amount) in counts {
             if amount <= 0 || kind.is_some_and(|wanted| wanted != name) {
                 continue;
+            }
+            if or_remove {
+                let labels = vec![
+                    format!("put another {name} counter"),
+                    format!("remove {name}"),
+                ];
+                let response = removal_choice(
+                    choices,
+                    ctx,
+                    ChoiceKind::Mode,
+                    ResolvedCandidates::Strings(labels),
+                    1,
+                    1,
+                )?;
+                let ChoiceResponse::SelectModes { modes } = response else {
+                    return Err(failure("expected a choice for a kind of counter"));
+                };
+                if modes == [1] {
+                    events.push(GameEvent::RemoveCounters {
+                        target,
+                        kind: name.clone(),
+                        amount: each.unwrap_or(amount).min(amount),
+                    });
+                    continue;
+                }
             }
             events.push(GameEvent::AddCounters {
                 target,

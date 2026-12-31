@@ -248,6 +248,12 @@ impl Instruction {
                 divided: Some(true),
                 ..
             } => Err("cannot divide a capped placement".into()),
+            I::CopyCounters {
+                or_remove: true,
+                each,
+                from,
+                ..
+            } if each.is_none() || from.is_some() => Err("orRemove needs each without from".into()),
             I::RemoveSelectedCounters {
                 kind: Some(kind), ..
             }
@@ -1297,8 +1303,10 @@ impl Instruction {
                 objects,
                 kind,
                 each,
+                or_remove,
             } => {
                 put_opt(m, "each", each.as_ref())?;
+                put_opt(m, "orRemove", or_remove.then_some(&true))?;
                 put_opt(m, "from", from.as_ref())?;
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "kind", kind.as_ref())

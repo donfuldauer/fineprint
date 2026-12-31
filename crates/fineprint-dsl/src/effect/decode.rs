@@ -526,18 +526,27 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             count: opt(o, "count")?,
             up_to: opt_bool(o, "upTo")?,
         },
-        "COPY_COUNTERS" => I::CopyCounters {
-            each: o
+        "COPY_COUNTERS" => {
+            let each = o
                 .opt("each")?
                 .map(|n| match u32_of(n, "each")? {
                     0 => Err("each must be at least 1".to_owned()),
                     n => Ok(n),
                 })
-                .transpose()?,
-            from: opt(o, "from")?,
-            objects: req(o, "objects")?,
-            kind: opt_string(o, "kind")?,
-        },
+                .transpose()?;
+            let from = opt(o, "from")?;
+            let or_remove = opt_bool(o, "orRemove")?;
+            if or_remove.is_some_and(|flag| !flag || each.is_none() || from.is_some()) {
+                return Err("orRemove is true or absent, and needs each without from".to_owned());
+            }
+            I::CopyCounters {
+                each,
+                or_remove: or_remove.is_some(),
+                from,
+                objects: req(o, "objects")?,
+                kind: opt_string(o, "kind")?,
+            }
+        }
         "MOVE_COUNTERS" => I::MoveCounters {
             from: req(o, "from")?,
             to: req(o, "to")?,

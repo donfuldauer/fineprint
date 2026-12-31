@@ -3404,6 +3404,51 @@ pub(super) fn tapped_permission_fault(
     (!read).then(|| "entersTapped is true, in a CAST_PERMISSION with onceOnYourTurn".to_owned())
 }
 
+/// REQ-ING-008. Why play wouldn't read the limit `oncePerTurn` of a cast permission: it is `EACH`, for
+/// casts of the named cards in exile without paying their costs.
+pub(super) fn free_exile_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let limit = rule.params.get("oncePerTurn")?;
+    if rule.kind != RuleKind::CastPermission {
+        return None;
+    }
+    let has = |key: &str, value: &str| rule.params.get(key).is_some_and(|v| v == value);
+    let read = limit == "EACH"
+        && has("zone", "EXILE")
+        && has("onlyMode", "WITHOUT_PAYING")
+        && rule.params.contains_key("objects")
+        && !rule.params.contains_key("onceOnYourTurn");
+    (!read).then(|| {
+        "CAST_PERMISSION: oncePerTurn is EACH, with the zone EXILE, objects and onlyMode \
+         WITHOUT_PAYING"
+            .to_owned()
+    })
+}
+
+/// REQ-ING-008. Why the `objects` of a `PLAY_LAND` prohibition would never describe a land that could
+/// be played: they are a selector of cards where they are played from.
+pub(super) fn land_ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    if rule.kind != RuleKind::Prohibition
+        || rule.params.get("action")?.as_str() != Some(crate::actions::ACTION_PLAY_LAND)
+    {
+        return None;
+    }
+    let raw = rule.params.get("objects")?;
+    let read = match serde_json::from_value(raw.clone()) {
+        Ok(ObjectSelectorAST::Ref(_)) => true,
+        Ok(ObjectSelectorAST::Filter(f)) => {
+            let from = |z: &Zone| {
+                matches!(
+                    z,
+                    Zone::Hand | Zone::Library | Zone::Graveyard | Zone::Exile | Zone::Command
+                )
+            };
+            f.count.is_none() && f.zones.is_some_and(|zones| zones.iter().any(from))
+        }
+        _ => false,
+    };
+    (!read).then(|| "PLAY_LAND: objects need the zones that the lands are played from".to_owned())
+}
+
 /// The permission source and ability, plus its exile-on-graveyard rider.
 type LimitedCastRoute = ((ObjectId, String), bool);
 
@@ -3576,6 +3621,7 @@ impl World {
             {
                 "LIBRARY"
             }
+            Some(ZoneId::Exile) if cast_mode == "WITHOUT_PAYING" => "EXILE",
             _ => return Ok(None),
         };
         let routes: Vec<_> = self
@@ -4246,12 +4292,17 @@ impl ActionHost for World {
             let zone = match params.get("zone").and_then(serde_json::Value::as_str) {
                 Some("HAND") => Zone::Hand,
                 Some("LIBRARY") => Zone::Library,
+                Some("EXILE") => Zone::Exile,
                 _ => continue,
             };
-            let cards = if zone == Zone::Hand {
-                self.zones.contents(ZoneId::Hand(p))
-            } else {
-                self.library_top_seen(p).into_iter().collect()
+            let cards = match zone {
+                Zone::Hand => self.zones.contents(ZoneId::Hand(p)),
+                Zone::Exile => {
+                    let mut cards = self.zones.contents(ZoneId::Exile);
+                    cards.retain(|&id| self.zones.object(id).is_some_and(|o| !o.face_down));
+                    cards
+                }
+                _ => self.library_top_seen(p).into_iter().collect(),
             };
             for object in cards {
                 origins.push((object, zone, "WITHOUT_PAYING", Some("LIMITED_FREE".into())));
@@ -4299,10 +4350,10 @@ impl ActionHost for World {
                             params.contains_key("usageKey")
                                 && params.get("onlyMode").is_some_and(|m| m == mode)
                                 && params.get("zone").is_some_and(|z| {
-                                    z == if zone == Zone::Hand {
-                                        "HAND"
-                                    } else {
-                                        "LIBRARY"
+                                    z == match zone {
+                                        Zone::Hand => "HAND",
+                                        Zone::Exile => "EXILE",
+                                        _ => "LIBRARY",
                                     }
                                 })
                                 && self.permission_covers(entry, p, object, face_index, Some(mode))

@@ -4236,10 +4236,7 @@ impl PayState for World {
         self.mana_actions(p, false)
     }
     fn mana_output_count(&self, p: PlayerId, id: ObjectId, name: &str) -> usize {
-        self.activation(id, name)
-            .as_ref()
-            .and_then(|a| self.tap_alternatives(p, id, a))
-            .map_or(1, |v| v.len())
+        self.output_picks(p, id, name).len()
     }
     fn activate_mana_ability_with_output(
         &mut self,
@@ -4264,15 +4261,17 @@ impl PayState for World {
                 }
                 // CR-026. A single tap with fixed alternatives is one
                 // source, not a collection of separately tappable sources.
-                if let Some(options) = ability.as_ref().and_then(|a| self.tap_alternatives(p, id, a))
+                if let Some(options) = ability
+                    .as_ref()
+                    .and_then(|a| self.tap_alternatives(p, id, a))
                 {
                     let restriction = self.output_restriction(id, &name);
                     let benefit = ability.as_ref().and_then(Self::output_benefit);
                     let law = self.output_law(id, true);
                     let outputs = options
                         .into_iter()
+                        .flat_map(|units| law.options(units))
                         .map(|units| {
-                            let units = law.apply(units);
                             let mut output = ManaOutput::new(&units);
                             if let Some(r) = restriction.clone() {
                                 output = output.restricted(r);
@@ -4291,35 +4290,35 @@ impl PayState for World {
                     return Some(source);
                 }
                 // Nor what to make.
-                if ability.is_some_and(|a| {
-                    matches!(
-                        a.effect.first(),
-                        Some(
-                            fineprint_dsl::effect::Instruction::ChooseMode { .. }
-                                | fineprint_dsl::effect::Instruction::Repeat { .. }
-                        )
-                    ) || matches!(a.effect.as_slice(),[fineprint_dsl::effect::Instruction::If{then,otherwise:Some(other),..}]
-                        if then.iter().chain(other).any(|item|matches!(item,fineprint_dsl::effect::Instruction::ChooseMode{..})))
-                    || Self::mana_instructions(&a).1.is_some()
-                }) {
+                if ability.is_some_and(|a| Self::asks_what_to_make(&a)) {
                     return None;
                 }
                 let taps = self
                     .activation(id, &name)
                     .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
-                let units = self.output_law(id, taps).apply(self.production(id, &name)?);
-                let mut output = ManaOutput::new(&units);
-                if let Some(r) = self.output_restriction(id, &name) {
-                    output = output.restricted(r);
+                let made = self
+                    .output_law(id, taps)
+                    .options(self.production(id, &name)?);
+                let mut outputs = vec![];
+                for units in made {
+                    let mut output = ManaOutput::new(&units);
+                    if let Some(r) = self.output_restriction(id, &name) {
+                        output = output.restricted(r);
+                    }
+                    if let Some(b) = self
+                        .activation(id, &name)
+                        .as_ref()
+                        .and_then(Self::output_benefit)
+                    {
+                        output = output.with_rider(Self::bind_benefit(b, p));
+                    }
+                    // CR 118.3, 602.5. Intrinsic abilities tap. A cost without {T} can still be
+                    // paid once the source is tapped.
+                    output.riders.extend(self.mana_origins(id));
+                    output.triggered = Self::triggered_preview(&listeners, id, taps, &units)?;
+                    outputs.push(output);
                 }
-                if let Some(b) = self.activation(id, &name).as_ref().and_then(Self::output_benefit) {
-                    output = output.with_rider(Self::bind_benefit(b, p));
-                }
-                // CR 118.3, 602.5. Intrinsic abilities tap. A cost without {T} can still be
-                // paid once the source is tapped.
-                output.riders.extend(self.mana_origins(id));
-                output.triggered = Self::triggered_preview(&listeners, id, taps, &units)?;
-                let mut entry = ManaSource::new(id, &name, vec![output]);
+                let mut entry = ManaSource::new(id, &name, outputs);
                 entry.uses_tap = taps;
                 entry.source_is_snow = self.is_snow(id);
                 Some(entry)
@@ -6700,6 +6699,60 @@ impl World {
             .collect()
     }
 
+    /// Whether the ability `a` leaves what it makes to its resolution.
+    fn asks_what_to_make(a: &fineprint_dsl::ability::ActivatedAbilityAST) -> bool {
+        use fineprint_dsl::effect::Instruction;
+        let choice = |item: &Instruction| matches!(item, Instruction::ChooseMode { .. });
+        matches!(
+            a.effect.first(),
+            Some(Instruction::ChooseMode { .. } | Instruction::Repeat { .. })
+        ) || matches!(
+            a.effect.as_slice(),
+            [Instruction::If { then, otherwise: Some(other), .. }]
+                if then.iter().chain(other).any(choice)
+        ) || Self::mana_instructions(a).1.is_some()
+    }
+
+    /// The outputs of a mana ability that a payment can name by index, in the order of
+    /// [`PayState::mana_sources`]: the mode of the ability, and which result of the rules about its
+    /// output (CR 616.1). `None` is not settled by the index.
+    fn output_picks(
+        &self,
+        p: PlayerId,
+        id: ObjectId,
+        name: &str,
+    ) -> Vec<(Option<usize>, Option<usize>)> {
+        let ability = self.activation(id, name);
+        let options = ability
+            .as_ref()
+            .and_then(|a| self.tap_alternatives(p, id, a));
+        let taps = ability
+            .as_ref()
+            .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
+        let law = self.output_law(id, taps);
+        if let Some(options) = options {
+            return options
+                .into_iter()
+                .enumerate()
+                .flat_map(|(mode, units)| {
+                    let results = if law.chooses() {
+                        law.options(units).len()
+                    } else {
+                        1
+                    };
+                    (0..results).map(move |result| (Some(mode), Some(result)))
+                })
+                .collect();
+        }
+        if !law.chooses() || ability.as_ref().is_some_and(Self::asks_what_to_make) {
+            return vec![(None, None)];
+        }
+        let results = self
+            .production(id, name)
+            .map_or(1, |units| law.options(units).len());
+        (0..results).map(|result| (None, Some(result))).collect()
+    }
+
     pub(super) fn activate_mana_atomically(
         &mut self,
         ctx: &mut ChoiceContext<'_>,
@@ -6787,6 +6840,9 @@ impl World {
         let tapped_for_mana = costs.contains(&CostAST::TapSource);
         let triggers = self.mana_triggers(id, tapped_for_mana);
         let law = self.output_law(id, tapped_for_mana);
+        let picked = payment_output
+            .and_then(|index| self.output_picks(p, id, name).get(index).copied())
+            .unwrap_or_default();
         // The caller drops this state on an error.
         let symbols = OwnSymbols::of(id, &costs);
         let paying = self.play.own_symbols.replace(symbols);
@@ -6851,12 +6907,7 @@ impl World {
         self.play.items_ahead = ahead;
         // CR 605.3b, 608.2d. Confirm production only after the payment
         // succeeds. Record precisely the branch that actually resolved.
-        let preselected = payment_output.filter(|_| {
-            ability
-                .as_ref()
-                .and_then(|a| self.tap_alternatives(p, id, a))
-                .is_some()
-        });
+        let preselected = picked.0;
         let mut ability = ability;
         if let Some(a) = ability.as_mut()
             && matches!(
@@ -7006,7 +7057,21 @@ impl World {
                 }
             }
         }
-        let units = law.apply(units);
+        // CR 616.1. The payment or the player picks what the rules about this output make of it.
+        let mut made = law.options(units);
+        let index = match picked.1 {
+            Some(index) => index,
+            None if made.len() > 1 => {
+                let labels = made.iter().map(|units| land_output::label(units)).collect();
+                let modes = Self::payment_modes(ctx, p, id, "CR 616.1", labels, 1)?;
+                modes.first().map_or(0, |mode| *mode as usize)
+            }
+            None => 0,
+        };
+        if index >= made.len() {
+            return Ok(Err(PayError::Unpayable));
+        }
+        let units = made.swap_remove(index);
         for &t in &units {
             let mut unit = ManaUnit::new(t, id);
             if let Some(r) = &restriction {

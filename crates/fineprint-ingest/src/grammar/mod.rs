@@ -533,7 +533,7 @@ impl<'a> Grammar<'a> {
             }
             // A malformed payment in a structured section invalidates
             // that section before it is lowered into granted abilities.
-            amounts::check_paid_references(face, &mut lines);
+            amounts::check_paid_references(face, &mut lines, &covered);
             if !face.sections.is_empty() {
                 activated::lower_sections(record, face, printed, &mut lines);
             }
