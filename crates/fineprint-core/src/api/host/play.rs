@@ -2746,6 +2746,41 @@ impl World {
                 .grant_look(&self.zones, id, p)
                 .map_err(|e| failure(format!("exiled card: {e:?}")))?;
         }
+        // CR 708.5. "You may look at face-down creatures you don't control any time."
+        if self
+            .play
+            .rules
+            .entries(RuleKind::ZoneRule)
+            .iter()
+            .any(looks_at_permanents)
+        {
+            let hidden: Vec<_> = self
+                .zones
+                .contents(ZoneId::Battlefield)
+                .into_iter()
+                .filter(|&id| self.zones.object(id).is_some_and(|o| o.face_down))
+                .collect();
+            let mut looks = vec![];
+            for id in hidden {
+                for &p in &players {
+                    let shown = self
+                        .play
+                        .rules
+                        .applying(RuleKind::ZoneRule, p)
+                        .filter(|e| looks_at_permanents(e))
+                        .any(|e| self.combat_selects(e, "objects", id));
+                    if shown && self.play.knowledge.can_identify(&self.zones, p, id) != Ok(true) {
+                        looks.push((p, id));
+                    }
+                }
+            }
+            for (p, id) in looks {
+                self.play
+                    .knowledge
+                    .grant_permanent_look(&self.zones, id, p)
+                    .map_err(|e| failure(format!("face-down permanent: {e:?}")))?;
+            }
+        }
         // CR 611.3a. A permanent can have the activated abilities of a revealed top card.
         if tops(self) != before
             && self.uses_text(&["GAIN_ACTIVATIONS", crate::layers::statics::REVEALED_TOP])
@@ -3592,9 +3627,31 @@ fn looks_at_exiled(rule: &fineprint_dsl::ability::RuleModification) -> bool {
             .is_some_and(|v| v == "LOOK_AT_EXILED")
 }
 
+/// CR 708.5. Whether the rule lets a player look at face-down permanents.
+fn looks_at_permanents(e: &RuleEntry) -> bool {
+    e.action() == Some("LOOK_AT_FACE_DOWN")
+}
+
 /// REQ-ING-008. What keeps a `LOOK_AT_EXILED` rule from being read: it has players and a LINKED
 /// reference, and nothing else.
 pub(super) fn exile_look_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> {
+    let faces = rule.kind == RuleKind::ZoneRule
+        && rule
+            .params
+            .get("action")
+            .is_some_and(|v| v == "LOOK_AT_FACE_DOWN");
+    if faces {
+        let read = rule.params.contains_key("players")
+            && rule.cost.is_none()
+            && rule
+                .params
+                .keys()
+                .all(|k| matches!(k.as_str(), "action" | "objects" | "players"))
+            && rule.params.get("objects").is_some_and(|o| {
+                serde_json::from_value::<fineprint_dsl::expr::ObjectSelectorAST>(o.clone()).is_ok()
+            });
+        return (!read).then(|| "LOOK_AT_FACE_DOWN needs players and objects".to_owned());
+    }
     if !looks_at_exiled(rule) {
         return None;
     }

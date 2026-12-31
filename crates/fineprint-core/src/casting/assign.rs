@@ -536,6 +536,7 @@ fn predicate(p: &PredicateAST) -> Option<Layer> {
         | PredicateAST::AttackedThisTurn { .. }
         | PredicateAST::CouldBeEnchantedBy { .. }
         | PredicateAST::ControlledSinceTurnBegan
+        | PredicateAST::EnteredSinceYourLastTurn
         | PredicateAST::CastFromZone { .. }
         | PredicateAST::ZonePosition { .. }
         | PredicateAST::Shares { .. }

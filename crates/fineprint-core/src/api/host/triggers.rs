@@ -2041,7 +2041,8 @@ impl World {
         if self.play.hooks.assembling_entry {
             return Ok(());
         }
-        self.work_scope(|w| w.observe_logged(before))
+        self.work_scope(|w| w.observe_logged(before))?;
+        self.phase_in_untapped()
     }
 
     fn observe_logged(&mut self, before: &World) -> Result<(), Interrupt> {
@@ -2494,6 +2495,12 @@ impl World {
                         "firstGainThisTurn".into(),
                         EventField::Value(FilterValue::Bool(true)),
                     );
+                }
+                // CR 608.2. The spell or ability whose resolution made the player gain the life.
+                if e.kinds.contains(&EventKind::LifeGained)
+                    && let Some(cause) = self.play.hooks.resolving
+                {
+                    e.fields.insert("cause".into(), EventField::Object(cause));
                 }
                 // CR 121.1, 121.2b. Each completed draw has its own ordinal,
                 // even when the history already includes the following draws.

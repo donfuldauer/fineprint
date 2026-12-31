@@ -474,12 +474,18 @@ pub(crate) fn prohibits_from(entry: &RuleEntry, zone: Zone) -> bool {
 pub(crate) fn prohibits_ability(
     entry: &RuleEntry,
     is_mana_ability: bool,
-    is_kind: impl FnOnce(&str) -> bool,
+    is_kind: impl Fn(&str) -> bool,
     has_tap: impl FnOnce() -> bool,
 ) -> bool {
     // A ban of the abilities of one keyword, or of loyalty abilities.
     if let Some(kind) = entry.modification.params.get("activationKeyword")
-        && !kind.as_str().is_some_and(is_kind)
+        && !kind.as_str().is_some_and(&is_kind)
+    {
+        return false;
+    }
+    // A ban that leaves out the abilities of one keyword, or loyalty abilities.
+    if let Some(kind) = entry.modification.params.get("exceptKeyword")
+        && kind.as_str().is_none_or(&is_kind)
     {
         return false;
     }

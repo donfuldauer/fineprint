@@ -739,6 +739,9 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // Produces the requirement of an encore token (CR 702.141a).
         ("api/host/activated_keywords.rs", "attack_requirement") => kind == "AttackRequirement",
         ("api/host/rules.rs", "loss_immunity") => kind == "WinLoseRule",
+        ("api/host/rules.rs", "damage_floor" | "life_floor_fault") => kind == "LifeRule",
+        ("api/host/loyalty_window.rs", "boasts_twice") => kind == "TimingPermission",
+        ("api/host/play.rs", "exile_look_fault") => kind == "ZoneRule",
         ("api/host/rules.rs", "graveyard_abilities_lost")
         | ("layers/post/rules.rs", "removes_graveyard_abilities") => kind == "ZoneRule",
         ("api/host/rules.rs", "station_count") => kind == "StationSubstitute",

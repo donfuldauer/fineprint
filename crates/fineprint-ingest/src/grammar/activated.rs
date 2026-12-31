@@ -732,6 +732,7 @@ fn apply_restrictions<'a>(
                     }
                     "only before blockers are declared" => "BEFORE_BLOCKERS",
                     "only before the end of combat step" => "BEFORE_END_OF_COMBAT",
+                    "only before the combat damage step" => "BEFORE_COMBAT_DAMAGE",
                     "only during your upkeep" => "YOUR_UPKEEP",
                     "only during your draw step" => "YOUR_DRAW",
                     "only during any upkeep step" => "UPKEEP",

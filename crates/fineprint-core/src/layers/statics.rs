@@ -1042,6 +1042,7 @@ impl InterpEnv for StaticEnv<'_> {
             "controller.startedGame" => return self.board.starting?.started_game(player),
             "controller.boons"
             | "controller.spellsCastNotFromStartingDeck"
+            | "controller.startingDeckSize"
             | "controller.unlockedDoors"
             | "controller.dungeonsCompleted"
             | "controller.diceRolledThisTurn"
@@ -1471,6 +1472,7 @@ fn expression(
                     | "game.minCreatures"
                     | "opponent.minCreatures"
                     | "turn.controllerActive"
+                    | "controller.startingDeckSize"
                     | "controller.opponents"
                     | "controller.dungeonsCompleted"
                     | "game.handTotal"
@@ -3162,6 +3164,7 @@ fn gate_value(expr: &ValueExpressionAST) -> bool {
                 | "game.playersLost"
                 | "game.minCreatures"
                 | "opponent.minCreatures"
+                | "controller.startingDeckSize"
                 | "game.handTotal"
                 | "opponent.largestHand"
                 | "game.dayNight"

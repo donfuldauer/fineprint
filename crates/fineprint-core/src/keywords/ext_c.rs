@@ -26,11 +26,11 @@
 use std::collections::BTreeMap;
 
 use fineprint_dsl::ability::{
-    AbilityAST, AbilityBase, ActivatedAbilityAST, ActivationTiming, Affected, CharacteristicEffect,
-    CostAST, EventKind, EventMatcher, EventSubject, FilterValue, Layer, Modification, PtValue,
-    ReplacementAbilityAST, ReplacementMatch, ReplacementOp, RuleKind, RuleModification,
-    SpellAbilityAST, StaticAbilityAST, StaticEffect, StepId, TargetSlotAST, Trigger,
-    TriggeredAbilityAST,
+    AbilityAST, AbilityBase, ActivatedAbilityAST, ActivationLimit, ActivationTiming, Affected,
+    CharacteristicEffect, CostAST, EventKind, EventMatcher, EventSubject, FilterValue, Layer,
+    Modification, PtValue, ReplacementAbilityAST, ReplacementMatch, ReplacementOp, RuleKind,
+    RuleModification, SpellAbilityAST, StaticAbilityAST, StaticEffect, StepId, TargetSlotAST,
+    Trigger, TriggeredAbilityAST,
 };
 use fineprint_dsl::effect::{
     DesignationValue, DurationAST, Instruction, InstructionMode, MemoryStore, RememberSource,
@@ -142,6 +142,9 @@ const RENOWNED: &str = "Renowned";
 const CITYS_BLESSING: &str = "citysBlessing";
 /// The number of permanents ascend needs (CR 702.131a, 702.131b).
 const ASCEND_THRESHOLD: i64 = 10;
+/// The optional parameter of crew: how often it can be activated each turn.
+const PER_TURN: &str = "perTurn";
+
 /// The largest `n`: the DSL's integer bound, 2^53 - 1.
 const MAX_N: u64 = (1 << 53) - 1;
 
@@ -1100,7 +1103,14 @@ const CREW: KeywordMacro = KeywordMacro {
     name: "Crew",
     cr_ref: "702.122",
     cr_rules: &["702.122a"],
-    params: N_ONLY,
+    params: &[
+        N_SPEC,
+        ParamSpec {
+            name: PER_TURN,
+            kind: ParamKind::Count,
+            required: false,
+        },
+    ],
     multiplicity: Multiplicity::Independent,
     expand: expand_crew,
 };
@@ -1130,6 +1140,14 @@ fn expand_crew(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     );
     let mut crew = activated(a.base(0), cost, None, vec![becomes]);
     crew.activate_only_if = Some(compare(Cmp::Ge, memory(CREW_POWER_KEY), literal(n)));
+    // CR 602.5b. "Activate only once each turn."
+    if let Some(times) = a.count(PER_TURN)? {
+        let times = u32::try_from(times).ok().filter(|t| *t > 0);
+        crew.limits = Some(vec![ActivationLimit {
+            per_turn: Some(times.ok_or_else(|| a.bad(PER_TURN, "must be at least 1"))?),
+            per_game: None,
+        }]);
+    }
     Ok(expansion(vec![AbilityAST::Activated(crew)]))
 }
 

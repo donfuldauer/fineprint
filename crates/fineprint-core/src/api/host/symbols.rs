@@ -674,8 +674,15 @@ impl World {
             | CostAST::Sacrifice { .. } => self.permanents.ids().len() as u64,
             CostAST::ExileFromZone {
                 zone: fineprint_dsl::expr::Zone::Graveyard,
+                selector,
                 ..
-            } => self.zones.contents(ZoneId::Graveyard(p)).len() as u64,
+            } => {
+                // CR 702.167b. Materials can be permanents too.
+                let both = matches!(selector, ObjectSelectorAST::Filter(f)
+                    if f.zones.as_ref().is_some_and(|z| z.contains(&Zone::Battlefield)));
+                let there = if both { self.permanents.ids().len() } else { 0 };
+                (self.zones.contents(ZoneId::Graveyard(p)).len() + there) as u64
+            }
             CostAST::ExileFromZone {
                 zone: fineprint_dsl::expr::Zone::Hand,
                 ..
@@ -843,6 +850,17 @@ impl World {
             ),
         };
         for a in abilities.iter().flatten() {
+            // CR 702.167a. "Craft with N or more": the X that counts the materials.
+            if let fineprint_dsl::ability::AbilityAST::Keyword(k) = a
+                && let Some(n) = k
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.get(crate::keywords::AT_LEAST))
+                    .and_then(serde_json::Value::as_u64)
+                && ability.is_some_and(|name| name == format!("{}.k0", k.base.ability_id))
+            {
+                law.min = law.min.max(n);
+            }
             let fineprint_dsl::ability::AbilityAST::Static(a) = a else {
                 continue;
             };

@@ -689,6 +689,7 @@ impl Reads<'_> {
             | PredicateAST::AttackedThisTurn { .. }
             | PredicateAST::CouldBeEnchantedBy { .. }
             | PredicateAST::ControlledSinceTurnBegan
+            | PredicateAST::EnteredSinceYourLastTurn
             | PredicateAST::CastFromZone { .. }
             | PredicateAST::CouldBeTargetOf { .. }
             | PredicateAST::Targets { .. }

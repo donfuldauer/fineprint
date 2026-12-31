@@ -600,7 +600,8 @@ fn req_dsl_006_007_009_small_closed_sets() {
             "OPPONENT_BEFORE_COMBAT",
             "BEFORE_BLOCKERS",
             "BEFORE_END_OF_COMBAT",
-            "NOT_DURING_COMBAT"
+            "NOT_DURING_COMBAT",
+            "BEFORE_COMBAT_DAMAGE"
         ]
     );
     check_wire_enum(

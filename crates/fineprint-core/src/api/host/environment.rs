@@ -219,6 +219,7 @@ impl InterpEnv for World {
             "game.dayNight" => Some(crate::layers::statics::StaticFacts::day_night_fact(self)),
             "controller.boons"
             | "controller.spellsCastNotFromStartingDeck"
+            | "controller.startingDeckSize"
             | "controller.unlockedDoors"
             | "controller.dungeonsCompleted"
             | "controller.diceRolledThisTurn"
@@ -285,6 +286,7 @@ impl InterpEnv for World {
             | "combat.attackers"
             | "controller.declaredAttackers"
             | "controller.attackedOpponents"
+            | "controller.attackingOpponents"
             | "combat.attackedPower"
             | "controller.attackedWithLeader"
             | "controller.attackedBy" => self.attack_fact(player, key),
@@ -765,6 +767,9 @@ impl InterpEnv for World {
         self.permanents.get(id).is_some_and(|p| {
             p.controlled_continuously_since_start_of(self.game.turn().turn_number())
         })
+    }
+    fn entered_turn(&self, id: ObjectId) -> Option<u64> {
+        self.permanents.get(id).map(|p| p.entered_turn())
     }
     fn goaded(&self, id: ObjectId) -> bool {
         self.permanents.get(id).is_some() && self.goaded_by_anybody(id)

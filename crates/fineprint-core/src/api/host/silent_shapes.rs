@@ -101,12 +101,13 @@ fn targeting_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<St
 }
 
 /// The actions on permanents that a prohibition bans whatever causes them.
-const BANS: [&str; 5] = [
+const BANS: [&str; 6] = [
     "SACRIFICE",
     "UNTAP",
     "PHASE_IN",
     "PHASE_OUT",
     "TURN_FACE_UP",
+    "SUSPECT",
 ];
 
 /// REQ-ING-008. What keeps a ban on an action of permanents, on a kind of ability or on more spells
@@ -192,6 +193,14 @@ fn ban_fault(rule: &fineprint_dsl::ability::RuleModification) -> Option<String> 
     }
     if param("activationKeyword").is_some_and(|k| action != "ACTIVATE" || !k.is_string()) {
         return Some("PROHIBITION: activationKeyword is a word, and only for ACTIVATE".into());
+    }
+    if param("exceptKeyword").is_some_and(|k| {
+        action != "ACTIVATE" || !k.is_string() || param("activationKeyword").is_some()
+    }) {
+        return Some(
+            "PROHIBITION: exceptKeyword is a word, only for ACTIVATE without activationKeyword"
+                .into(),
+        );
     }
     let counted = matches!(&selector, Some(Some(ObjectSelectorAST::Filter(f)))
         if f.zones.as_deref() == Some(&[Zone::Stack]) && f.count.is_none() && f.ordering.is_none());
@@ -429,6 +438,7 @@ fn in_ability(a: &AbilityAST, installed: bool) -> Option<String> {
                         .or_else(|| super::play::tapped_permission_fault(rule))
                         .or_else(|| super::play::free_exile_fault(rule))
                         .or_else(|| super::play::land_ban_fault(rule))
+                        .or_else(|| super::rules::life_floor_fault(rule))
                         .or_else(|| ban_fault(rule))
                         .or_else(|| crate::combat::attack::requirement_fault(rule))
                         .or_else(|| cause_fault(rule)),

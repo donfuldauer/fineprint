@@ -242,6 +242,7 @@ impl ParsedAbility {
                     | "native.action.behold"
                     | "native.action.claim_prize"
                     | "native.action.clash"
+                    | "native.action.door"
                     | "native.action.time_travel"
                     | "native.action.heal"
                     | "native.turn.extra_phase"

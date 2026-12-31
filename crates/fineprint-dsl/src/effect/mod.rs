@@ -947,6 +947,8 @@ pub enum Instruction {
         objects: ObjectSelectorAST,
         /// `"until":"SOURCE_LEAVES"`: they phase in only when the source leaves the battlefield.
         until_source_leaves: bool,
+        /// `"until":"SOURCE_LEAVES_OR_UNTAPS"`: they phase in also when the source becomes untapped.
+        until_source_untaps: bool,
         /// `"tapOnPhaseIn":true`, only with `until`: they phase in tapped.
         tap_on_phase_in: bool,
     },

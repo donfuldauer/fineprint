@@ -72,6 +72,8 @@ wire_enum! {
         BeforeEndOfCombat => "BEFORE_END_OF_COMBAT",
         /// Any time but during combat, on any player's turn.
         NotDuringCombat => "NOT_DURING_COMBAT",
+        /// Before the combat damage step of the turn's first combat phase.
+        BeforeCombatDamage => "BEFORE_COMBAT_DAMAGE",
     }
 }
 
@@ -86,6 +88,7 @@ impl ActivationTiming {
                 | ActivationTiming::OpponentBeforeCombat
                 | ActivationTiming::BeforeBlockers
                 | ActivationTiming::BeforeEndOfCombat
+                | ActivationTiming::BeforeCombatDamage
         )
     }
 }

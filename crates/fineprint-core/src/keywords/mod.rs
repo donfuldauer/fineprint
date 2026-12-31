@@ -168,6 +168,7 @@ pub use ext_a::{EXT_A_IDS, register_ext_a};
 pub(crate) use ext_b::own_miracle;
 pub use ext_b::{EXT_B_IDS, register_ext_b};
 pub use ext_c::{EXT_C_IDS, register_ext_c};
+pub(crate) use ext_d::AT_LEAST;
 pub use ext_d::{EXT_D_IDS, register_ext_d};
 pub use ext_e::{EXT_E_IDS, register_ext_e};
 pub(crate) use instance::{ALL_KEYWORDS, check_instance, normalized};

@@ -50,6 +50,7 @@ fn phase_out() -> Instruction {
     Instruction::PhaseOut {
         objects: x(),
         until_source_leaves: false,
+        until_source_untaps: false,
         tap_on_phase_in: false,
     }
 }

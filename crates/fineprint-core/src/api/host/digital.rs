@@ -175,6 +175,19 @@ impl World {
         let marks = self.events.markers();
         !marks.is_token(card) && !marks.is_copy(card) && !self.play.digital.added.contains(&card)
     }
+    /// The number of cards in the starting deck of `player`: leaders aren't part of it.
+    pub(super) fn starting_deck_size(&self, player: PlayerId) -> i64 {
+        let cards = self.defs.keys().filter(|&&card| {
+            self.in_starting_deck(card)
+                && !self.play.command.leaders.contains_key(&card)
+                && self
+                    .zones
+                    .object_of_card(card)
+                    .and_then(|id| self.zones.object(id))
+                    .is_some_and(|o| o.owner == player)
+        });
+        i64::try_from(cards.count()).unwrap_or(i64::MAX)
+    }
     /// Counts a cast spell that isn't from the starting deck of its caster.
     pub(super) fn note_foreign_cast(&mut self, caster: PlayerId, spell: ObjectId) {
         if self.format.digital_extensions.enabled

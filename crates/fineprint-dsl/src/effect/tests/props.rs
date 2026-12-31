@@ -552,6 +552,7 @@ for_each_target: None,
         40 => I::PhaseOut {
             objects: sel(rng),
             until_source_leaves: false,
+            until_source_untaps: false,
             tap_on_phase_in: false,
         },
         41 => I::Attach {

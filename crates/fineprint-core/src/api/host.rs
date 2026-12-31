@@ -249,6 +249,7 @@ impl crate::layers::statics::StaticFacts for World {
                 i64::try_from(self.game.players().filter(lost).count()).ok()
             }
             _ if key.starts_with("controller.attackedWith") => self.attack_fact(player, key),
+            "controller.startingDeckSize" => Some(self.starting_deck_size(player)),
             _ => None,
         }
     }
@@ -817,7 +818,7 @@ impl World {
         let env = GameEnvironment::new(&snap.game, &board);
         let life_rule = |p, delta| snap.life_prohibited(p, delta);
         let loss_rule = |p, amount| snap.loss_from_damage(p, amount);
-        let floor_rule = |p| snap.life_rule(p, "DAMAGE_LEAVES_ONE");
+        let floor_rule = |p, life| snap.damage_floor(p, life);
         let provider = LayeredProvider::new(snap.game.effects(), &env)
             .with_life_rule(&life_rule)
             .with_floor_rule(&floor_rule)
@@ -2355,6 +2356,8 @@ mod feat_35_tests;
 mod feat_36_tests;
 #[cfg(test)]
 mod feat_37_tests;
+#[cfg(test)]
+mod feat_38_tests;
 #[cfg(test)]
 mod feat_3_tests;
 #[cfg(test)]

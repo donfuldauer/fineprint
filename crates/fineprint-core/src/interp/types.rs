@@ -285,6 +285,10 @@ pub trait InterpEnv {
     fn controlled_since_turn_began(&self, _object: ObjectId) -> bool {
         false
     }
+    /// The number of the turn in which the permanent entered.
+    fn entered_turn(&self, _object: ObjectId) -> Option<u64> {
+        None
+    }
     /// CR 701.15b. Whether an effect that applies now goads the permanent.
     fn goaded(&self, _object: ObjectId) -> bool {
         false

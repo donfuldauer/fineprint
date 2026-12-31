@@ -25,6 +25,8 @@ fn err(e: impl std::fmt::Debug) -> ChoiceError {
 const PHASED_UNTIL: &str = "phasedUntil";
 /// The designation of a permanent that will phase in tapped.
 const TAPS_ON_PHASE_IN: &str = "tapsOnPhaseIn";
+/// The designation of a permanent that phases in also when that object becomes untapped.
+const PHASED_WHILE_TAPPED: &str = "phasedWhileTapped";
 
 impl World {
     pub(super) fn live_controller(&self, id: ObjectId) -> Option<PlayerId> {
@@ -136,6 +138,27 @@ impl World {
         self.observe(&before, &events)
     }
 
+    /// CR 611.2b, 702.26. What can't phase in as long as an object remains tapped phases in once
+    /// that object is untapped.
+    pub(super) fn phase_in_untapped(&mut self) -> Result<(), Interrupt> {
+        let sources: BTreeSet<ObjectId> = self
+            .permanents
+            .ids()
+            .into_iter()
+            .filter_map(|id| self.permanents.get(id))
+            .filter(|p| p.designation(PHASED_WHILE_TAPPED).is_some())
+            .filter_map(|p| match p.designation(PHASED_UNTIL) {
+                Some(DesignationValue::Int(n)) => u64::try_from(*n).ok().map(ObjectId::new),
+                _ => None,
+            })
+            .filter(|&id| self.permanents.get(id).is_some_and(|p| !p.status().tapped))
+            .collect();
+        for source in sources {
+            self.phase_in_freed(source)?;
+        }
+        Ok(())
+    }
+
     /// CR 702.26. What was phased out until `source` leaves the battlefield phases in, with what
     /// phased out attached to it, and tapped if the effect says so.
     pub(super) fn phase_in_freed(&mut self, source: ObjectId) -> Result<(), Interrupt> {
@@ -176,7 +199,12 @@ impl World {
                 .get(id)
                 .is_some_and(|p| p.designation(TAPS_ON_PHASE_IN).is_some());
             self.permanents.set_phased_out(id, false).map_err(err)?;
-            for label in ["indirectPhasing", PHASED_UNTIL, TAPS_ON_PHASE_IN] {
+            for label in [
+                "indirectPhasing",
+                PHASED_UNTIL,
+                TAPS_ON_PHASE_IN,
+                PHASED_WHILE_TAPPED,
+            ] {
                 self.permanents.clear_designation(id, label).map_err(err)?;
             }
             if taps {
@@ -498,6 +526,7 @@ impl StateHost for World {
         id: ObjectId,
         source: ObjectId,
         taps: bool,
+        untaps: bool,
     ) -> Result<(), ChoiceError> {
         if self
             .permanents
@@ -510,9 +539,12 @@ impl StateHost for World {
         self.permanents
             .set_designation(id, PHASED_UNTIL, DesignationValue::Int(source))
             .map_err(err)?;
-        if taps {
+        for (label, _) in [(TAPS_ON_PHASE_IN, taps), (PHASED_WHILE_TAPPED, untaps)]
+            .into_iter()
+            .filter(|(_, set)| *set)
+        {
             self.permanents
-                .set_designation(id, TAPS_ON_PHASE_IN, DesignationValue::Flag)
+                .set_designation(id, label, DesignationValue::Flag)
                 .map_err(err)?;
         }
         Ok(())

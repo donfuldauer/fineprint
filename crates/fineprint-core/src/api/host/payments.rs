@@ -3720,8 +3720,13 @@ impl World {
     ) -> ActivationFacts {
         let key = (id, self.uses_key(id, a));
         let perm = self.permanents.get(id);
+        let twice = a.limits.is_some() && self.boasts_twice(p, id, &a.base.ability_id);
         let limits = a.limits.as_ref().map(|v| ActivationLimit {
-            per_turn: v.iter().filter_map(|l| l.per_turn).min(),
+            per_turn: v
+                .iter()
+                .filter_map(|l| l.per_turn)
+                .min()
+                .map(|n| if twice { n.max(2) } else { n }),
             per_game: v.iter().filter_map(|l| l.per_game).min(),
         });
         let ctx = self.linked_context(p, id);
@@ -4467,6 +4472,13 @@ impl World {
                     | "cost:has-x"
                     | "cost:has-c"
                     | "spell:nonhand"
+                    | "spell:no-abilities"
+                    | "ability:class-level"
+                    | "spell:color:white"
+                    | "spell:color:blue"
+                    | "spell:color:black"
+                    | "spell:color:red"
+                    | "spell:color:green"
                     | "spell:not-owned"
                     | "special:unlock"
                     | "special:foretell"
@@ -4486,6 +4498,7 @@ impl World {
                         | "ability:creature-of-chosen-type"
                         | "spell:of-chosen-type"
                         | "ability:of-chosen-type"
+                        | "spell:of-chosen-color"
                 ))
                 || tag
                     .strip_prefix("spell:")
@@ -4496,6 +4509,13 @@ impl World {
                                 .strip_prefix("colorless:")
                                 .is_some_and(|rest| rest.starts_with("subtype:") && kind(rest))
                     })
+        };
+        // Tags joined with `+` are one quality: the payment has all of them.
+        let atomic = |tag: &str| {
+            let parts: std::collections::BTreeSet<&str> = tag.split('+').collect();
+            parts.len() == tag.split('+').count()
+                && parts.len() <= 4
+                && parts.into_iter().all(&atomic)
         };
         if n.params.contains_key("exceptSpells") {
             // CR 106.6. Everything but the cost of a spell.
@@ -4543,7 +4563,8 @@ impl World {
                 Some(
                     "spell:creature-of-chosen-type"
                     | "spell:of-chosen-type"
-                    | "ability:of-chosen-type",
+                    | "ability:of-chosen-type"
+                    | "spell:of-chosen-color",
                 ) if !resolving => Ok(Some(ManaRestriction::only_for([]))),
                 Some("spell:instant-or-sorcery") => Ok(Some(ManaRestriction::only_for([
                     "spell:instant",
@@ -4608,33 +4629,52 @@ impl World {
             .map_or_else(|| std::slice::from_ref(spend), Vec::as_slice);
         if !values
             .iter()
-            .any(|v| v.as_str().is_some_and(|s| s.ends_with("of-chosen-type")))
+            .any(|v| v.as_str().is_some_and(|s| s.contains("of-chosen-")))
         {
             return Some(restriction);
         }
         let choice = self.memories.get(id).and_then(|m| m.choice("chosenType"));
+        let color = self.memories.get(id).and_then(|m| m.choice("chosenColor"));
+        let bound = |tag: &str| {
+            if tag == "spell:of-chosen-color" {
+                let Some(crate::memory::ChoiceValue::Color(letter)) = color else {
+                    return None;
+                };
+                let word = match letter.to_ascii_lowercase().as_str() {
+                    "w" | "white" => "white",
+                    "u" | "blue" => "blue",
+                    "b" | "black" => "black",
+                    "r" | "red" => "red",
+                    "g" | "green" => "green",
+                    _ => return None,
+                };
+                return Some(format!("spell:color:{word}"));
+            }
+            if let Some(prefix) = tag.strip_suffix(":of-chosen-type") {
+                return match choice? {
+                    crate::memory::ChoiceValue::CreatureType(ty) => {
+                        Some(format!("{prefix}:subtype:{}", ty.to_ascii_lowercase()))
+                    }
+                    crate::memory::ChoiceValue::CardType(ty) => {
+                        Some(format!("{prefix}:{}", ty.to_ascii_lowercase()))
+                    }
+                    _ => None,
+                };
+            }
+            if let Some(prefix) = tag.strip_suffix(":creature-of-chosen-type") {
+                if let Some(crate::memory::ChoiceValue::CreatureType(ty)) = choice {
+                    return Some(format!("{prefix}:creature:{}", ty.to_ascii_lowercase()));
+                }
+                return None;
+            }
+            Some(tag.to_owned())
+        };
+        // A tag without its choice allows nothing.
         let tags: Vec<String> = values
             .iter()
             .filter_map(|v| {
-                let tag = v.as_str()?;
-                if let Some(prefix) = tag.strip_suffix(":of-chosen-type") {
-                    return match choice? {
-                        crate::memory::ChoiceValue::CreatureType(ty) => {
-                            Some(format!("{prefix}:subtype:{}", ty.to_ascii_lowercase()))
-                        }
-                        crate::memory::ChoiceValue::CardType(ty) => {
-                            Some(format!("{prefix}:{}", ty.to_ascii_lowercase()))
-                        }
-                        _ => None,
-                    };
-                }
-                if let Some(prefix) = tag.strip_suffix(":creature-of-chosen-type") {
-                    if let Some(crate::memory::ChoiceValue::CreatureType(ty)) = choice {
-                        return Some(format!("{prefix}:creature:{}", ty.to_ascii_lowercase()));
-                    }
-                    return None;
-                }
-                Some(tag.to_owned())
+                let parts: Option<Vec<String>> = v.as_str()?.split('+').map(bound).collect();
+                parts.map(|parts| parts.join("+"))
             })
             .collect();
         Some(crate::mana::ManaRestriction::only_for(
@@ -6846,6 +6886,16 @@ impl World {
         {
             purpose.tags.insert("cost:has-x".into());
         }
+        // CR 717.2a. The abilities that give a Class its next level.
+        let levels = |a: ActivatedAbilityAST| {
+            a.effect.iter().any(|i| {
+                matches!(i, fineprint_dsl::effect::Instruction::SetDesignation { kind, .. }
+                    if kind.starts_with("class.level."))
+            })
+        };
+        if self.activation(source, name).is_some_and(levels) {
+            purpose.tags.insert("ability:class-level".into());
+        }
         let colorless = |c: &CostAST| {
             matches!(c, CostAST::PayMana { mana }
                 if mana.symbols().contains(&ManaSymbol::Colorless))
@@ -6988,6 +7038,7 @@ impl World {
         }
         if face_down {
             purpose.tags.insert("spell:face-down".into());
+            purpose.tags.insert("spell:no-abilities".into());
             purpose.tags.insert("spell:colorless".into());
             purpose.tags.insert("spell:permanent".into());
             purpose.tags.insert("spell:creature".into());
@@ -7038,6 +7089,21 @@ impl World {
                 };
                 crate::objects::base_colors(face.mana_cost.as_ref(), face.color_indicator, cda)
             };
+            use fineprint_dsl::card::ColorBitmask as Colors;
+            for (color, word) in [
+                (Colors::WHITE, "white"),
+                (Colors::BLUE, "blue"),
+                (Colors::BLACK, "black"),
+                (Colors::RED, "red"),
+                (Colors::GREEN, "green"),
+            ] {
+                if colors.bits() & color.bits() != 0 {
+                    purpose.tags.insert(format!("spell:color:{word}"));
+                }
+            }
+            if face.abilities.is_empty() {
+                purpose.tags.insert("spell:no-abilities".into());
+            }
             // A Kindred spell can share a creature subtype without
             // satisfying a restriction that also requires Creature.
             if has_type(face, "Creature") {

@@ -484,6 +484,15 @@ impl DesignationHost for World {
         }
     }
     fn set_object_designation(&mut self, id: ObjectId, key: &str, to: Option<DesignationValue>) {
+        // CR 101.2, 701.60a. A permanent that can't become suspected doesn't.
+        if key == "Suspected"
+            && to.is_some()
+            && self
+                .live_rules()
+                .is_ok_and(|rules| self.banned_for(&rules, "SUSPECT", id))
+        {
+            return;
+        }
         let result = if let Some(value) = to {
             // CR 701.37c. Store the actual announced value on this
             // incarnation, independent of counter replacements and removal.
